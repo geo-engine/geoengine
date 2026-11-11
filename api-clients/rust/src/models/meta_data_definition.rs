@@ -19,6 +19,7 @@ pub enum MetaDataDefinition {
     GdalMetaDataNetCdfCf(Box<models::GdalMetadataNetCdfCf>),
     GdalMetaDataList(Box<models::GdalMetaDataList>),
     GdalMultiBand(Box<models::GdalMultiBand>),
+    GdalMdMetaData(Box<models::GdalMdMetaData>),
 }
 
 impl Default for MetaDataDefinition {
@@ -40,6 +41,7 @@ impl Serialize for MetaDataDefinition {
             Self::GdalMetaDataNetCdfCf(x) => ("GdalMetaDataNetCdfCf", serde_json::to_value(x)),
             Self::GdalMetaDataList(x) => ("GdalMetaDataList", serde_json::to_value(x)),
             Self::GdalMultiBand(x) => ("GdalMultiBand", serde_json::to_value(x)),
+            Self::GdalMdMetaData(x) => ("GdalMdMetaData", serde_json::to_value(x)),
         };
         let mut value = value.map_err(serde::ser::Error::custom)?;
         // the union variant decides the tag, as serde(tag) would, even if the variant left it unset or set another value
@@ -64,7 +66,8 @@ impl<'de> Deserialize<'de> for MetaDataDefinition {
             Some("GdalMetaDataNetCdfCf") => serde_json::from_value(value).map(Self::GdalMetaDataNetCdfCf).map_err(serde::de::Error::custom),
             Some("GdalMetaDataList") => serde_json::from_value(value).map(Self::GdalMetaDataList).map_err(serde::de::Error::custom),
             Some("GdalMultiBand") => serde_json::from_value(value).map(Self::GdalMultiBand).map_err(serde::de::Error::custom),
-            Some(tag) => Err(serde::de::Error::unknown_variant(tag, &["MockMetaData", "OgrMetaData", "GdalMetaDataRegular", "GdalStatic", "GdalMetaDataNetCdfCf", "GdalMetaDataList", "GdalMultiBand"])),
+            Some("GdalMdMetaData") => serde_json::from_value(value).map(Self::GdalMdMetaData).map_err(serde::de::Error::custom),
+            Some(tag) => Err(serde::de::Error::unknown_variant(tag, &["MockMetaData", "OgrMetaData", "GdalMetaDataRegular", "GdalStatic", "GdalMetaDataNetCdfCf", "GdalMetaDataList", "GdalMultiBand", "GdalMdMetaData"])),
             None => Err(serde::de::Error::missing_field("type")),
         }
     }
