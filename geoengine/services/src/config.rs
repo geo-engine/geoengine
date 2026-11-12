@@ -262,6 +262,8 @@ pub struct QueryContext {
     /// The largest error in input pixels of the approximate coordinate transformation of a raster
     /// reprojection, for a `Warp` without `approximationErrorThreshold`; `0` projects exactly
     pub reprojection_approximation_error_px: geoengine_datatypes::util::NonNegativeFiniteF64,
+    /// Sub-queries of one query that may run at once, see `QueryParallelism`
+    pub available_parallelism_per_query: usize,
 }
 
 impl QueryContext {

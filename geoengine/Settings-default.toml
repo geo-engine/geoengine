@@ -80,6 +80,9 @@ warp_mode_max_memory_per_tile_mb = 64
 # Rows of output pixels are projected exactly only at a few points and interpolated in between,
 # which is much faster. `0.125` is the default of `gdalwarp -et`; `0` projects every pixel exactly.
 reprojection_approximation_error_px = 0.125
+# Sub-queries of one query that may run at once. 1 = sequential (default); e.g. 4 runs the
+# sub-queries of reprojection, downsampling etc. in parallel. A query always gets at least one.
+available_parallelism_per_query = 1
 
 [expression]
 # seconds a compiled expression stays in the cache without being requested; running queries keep
