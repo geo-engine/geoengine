@@ -7,7 +7,7 @@ use geoengine_datatypes::primitives::{CacheTtlSeconds, MAX_CACHE_TTL_SECONDS, Ti
 use geoengine_datatypes::util::test::TestDefault;
 use geoengine_expression::ExpressionDependencies;
 use geoengine_operators::cache::new_raster_cache::{
-    BlockReadMode, DEFAULT_MIN_BLOCK_TTL_SECONDS, NewRasterCacheEnum,
+    BlockReadMode, ChildQueryPlanning, DEFAULT_MIN_BLOCK_TTL_SECONDS, NewRasterCacheEnum,
 };
 use geoengine_operators::processing::ExpressionCacheConfig;
 use geoengine_operators::util::WarpMethods;
@@ -861,6 +861,18 @@ pub struct Cache {
     pub block_reads: BlockReadMode,
     /// With block reads, the least time file blocks and headers stay cached
     pub min_block_ttl_seconds: u32,
+    /// With the new raster cache, the child query streams a cached operator keeps open at once
+    pub max_open_child_queries: NonZeroUsize,
+    /// With the new raster cache, the tiles a query looks up and plans together, in whole time steps
+    pub plan_window_tiles: NonZeroUsize,
+    /// With the new raster cache, cached tiles a query decompresses ahead and new tiles it
+    /// compresses beside the stream
+    pub tile_read_ahead: NonZeroUsize,
+    /// With the new raster cache, how long a query waits for a tile that another query computes
+    pub max_claim_wait_ms: u64,
+    /// With the new raster cache, how much later another query may reach a tile, in tiles, for a
+    /// query to wait for it
+    pub max_claim_lead_tiles: usize,
 }
 
 impl Cache {
@@ -885,7 +897,14 @@ impl Cache {
             Arc::new(
                 NewRasterCacheEnum::new_lru(self.new_raster_cache_size_in_bytes())
                     .with_min_block_ttl(CacheTtlSeconds::new(self.min_block_ttl_seconds))
-                    .with_block_read_mode(self.block_reads),
+                    .with_block_read_mode(self.block_reads)
+                    .with_child_query_planning(ChildQueryPlanning {
+                        max_open_child_queries: self.max_open_child_queries,
+                        plan_window_tiles: self.plan_window_tiles,
+                        tile_read_ahead: self.tile_read_ahead,
+                        max_claim_wait: Duration::from_millis(self.max_claim_wait_ms),
+                        max_claim_lead: self.max_claim_lead_tiles,
+                    }),
             )
         })
     }
@@ -955,6 +974,11 @@ impl TestDefault for Cache {
             default_ttl_seconds: 0,
             block_reads: BlockReadMode::Auto,
             min_block_ttl_seconds: DEFAULT_MIN_BLOCK_TTL_SECONDS,
+            max_open_child_queries: ChildQueryPlanning::default().max_open_child_queries,
+            plan_window_tiles: ChildQueryPlanning::default().plan_window_tiles,
+            tile_read_ahead: ChildQueryPlanning::default().tile_read_ahead,
+            max_claim_wait_ms: 1000,
+            max_claim_lead_tiles: ChildQueryPlanning::default().max_claim_lead,
         }
     }
 }

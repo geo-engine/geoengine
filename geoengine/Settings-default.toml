@@ -444,6 +444,27 @@ block_reads = "auto"
 # also for data whose TTL is shorter or 0, so that the tiles of a view share them. The server warns
 # at startup if `default_ttl_seconds` is lower. With 0, data with a TTL of 0 is read in windows.
 min_block_ttl_seconds = 60
+# With `enable_new_raster_cache`, a cached operator fetches the tiles it misses in few, large child
+# queries instead of one per tile, and merges their streams with its hits. The most child query
+# streams it keeps open at once: a stream waiting for its turn holds memory, not CPU. More streams
+# let fewer queries cover a scattered cache state.
+max_open_child_queries = 16
+# With `enable_new_raster_cache`, the tiles (positions × bands) a query looks up and plans together.
+# A window takes as many whole time steps as fit, at least one, and one child query can span them, so
+# a small area over many time steps is one child query, not one per tile. Its cached tiles stay
+# pinned in the cache until they are served, so this bounds the memory a query pins.
+plan_window_tiles = 256
+# With `enable_new_raster_cache`, the cached tiles a query decompresses ahead of its stream, and the
+# new tiles it compresses into the cache beside it, each at most.
+tile_read_ahead = 16
+# With `enable_new_raster_cache`, the most milliseconds a query waits for a tile that a concurrent
+# query is computing, before it computes the tile itself. Concurrent queries for the same tiles then
+# compute each tile once. With 0, queries do not wait: each computes the tiles it misses itself.
+max_claim_wait_ms = 1000
+# With `enable_new_raster_cache`, a query only waits for such a tile if the other query has at most
+# this many more tiles (positions × bands) to emit before it than this query. Otherwise it computes
+# the tile too: a map view inside a running export must not wait for the export's later tiles.
+max_claim_lead_tiles = 16
 
 [stac_cache]
 # maximum size of the STAC query cache in MB

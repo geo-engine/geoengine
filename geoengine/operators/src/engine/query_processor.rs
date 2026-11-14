@@ -145,6 +145,13 @@ pub trait RasterQueryProcessor:
         ctx: &'a dyn QueryContext,
     ) -> Result<BoxStream<'a, Result<TimeInterval>>>;
 
+    /// Whether the stream already computes several tiles at once, e.g. a source that reads ahead.
+    /// A cache then does not split its queries into parallel stripes, which would only add
+    /// queries. Wrappers forward it.
+    fn reads_ahead(&self) -> bool {
+        false
+    }
+
     async fn time_query<'a>(
         &'a self,
         query: TimeInterval,
@@ -332,6 +339,10 @@ where
 #[async_trait]
 impl<T: Pixel> RasterQueryProcessor for BoxRasterQueryProcessor<T> {
     type RasterType = T;
+
+    fn reads_ahead(&self) -> bool {
+        self.as_ref().reads_ahead()
+    }
 
     async fn _time_query<'a>(
         &'a self,
