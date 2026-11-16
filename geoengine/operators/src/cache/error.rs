@@ -53,8 +53,4 @@ pub enum CacheError {
         expected: String,
         found: String,
     },
-    #[snafu(display("Could not resolve the time query needed to look up the cache: {message}"))]
-    TimeQueryFailed {
-        message: String,
-    },
 }

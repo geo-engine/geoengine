@@ -1326,10 +1326,6 @@ where
 {
     type RasterType = T;
 
-    fn reads_ahead(&self) -> bool {
-        self.source.reads_ahead()
-    }
-
     async fn _time_query<'a>(
         &'a self,
         query: TimeInterval,

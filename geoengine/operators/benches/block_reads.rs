@@ -336,8 +336,9 @@ enum Query {
     /// An export of the whole scene and, started shortly after it, a view inside of it. The view
     /// needs tiles that the export computes late in its stream, which a view must not wait for.
     SceneAndView(Vec<GridBoundingBox2D>),
-    /// The same export twice, the second started shortly after the first. With costly tiles
-    /// this is where computing each tile once pays most.
+    /// The same export twice, the second started shortly after the first. Both compute every
+    /// tile that is not cached yet when they look: this measures the cost of not sharing work
+    /// that is still running.
     SceneTwice,
 }
 

@@ -357,7 +357,7 @@ impl Env {
         let parallelism = setting(
             &settings,
             "query_context.available_parallelism_per_query",
-            1,
+            8,
         );
         let query_ctx = Arc::new(query_ctx(
             &runtime,

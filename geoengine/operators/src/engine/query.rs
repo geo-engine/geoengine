@@ -84,7 +84,7 @@ impl QueryParallelism {
 }
 
 /// Parallel, so tests exercise concurrent work; servers read
-/// `[query_context] available_parallelism_per_query` (default 1).
+/// `[query_context] available_parallelism_per_query` (default 8).
 impl TestDefault for QueryParallelism {
     fn test_default() -> Self {
         Self::new(4)

@@ -80,9 +80,12 @@ warp_mode_max_memory_per_tile_mb = 64
 # Rows of output pixels are projected exactly only at a few points and interpolated in between,
 # which is much faster. `0.125` is the default of `gdalwarp -et`; `0` projects every pixel exactly.
 reprojection_approximation_error_px = 0.125
-# Sub-queries of one query that may run at once. 1 = sequential (default); e.g. 4 runs the
-# sub-queries of reprojection, downsampling etc. in parallel. A query always gets at least one.
-available_parallelism_per_query = 1
+# Sub-queries of one query that may run at once: the sub-queries of reprojection, downsampling
+# etc., and the child queries of the new raster cache. 1 = sequential. A query always gets at
+# least one. With `[cache] enable_new_raster_cache`, 1 makes large cold queries of CPU-heavy
+# operators up to twice as slow (measured: a reprojected scene 2.8 s instead of 1.5 s), as that
+# cache computes the tiles it misses one after the other without it.
+available_parallelism_per_query = 8
 
 [expression]
 # seconds a compiled expression stays in the cache without being requested; running queries keep
@@ -452,7 +455,8 @@ max_open_child_queries = 16
 # With `enable_new_raster_cache`, the tiles (positions × bands) a query looks up and plans together.
 # A window takes as many whole time steps as fit, at least one, and one child query can span them, so
 # a small area over many time steps is one child query, not one per tile. Its cached tiles stay
-# pinned in the cache until they are served, so this bounds the memory a query pins.
+# pinned in the cache until they are served, so this bounds the memory a query over several time
+# steps pins. A single time step is always one window, however many tiles it has.
 plan_window_tiles = 256
 # With `enable_new_raster_cache`, the cached tiles a query decompresses ahead of its stream, and the
 # new tiles it compresses into the cache beside it, each at most.
