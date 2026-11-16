@@ -6,7 +6,11 @@
 //! operator and its source queries, not remote reads.
 //!
 //! `cargo bench -p geoengine-operators --bench raster_cache`
-#![allow(clippy::unwrap_used, reason = "okay in benchmarks")]
+#![allow(
+    clippy::unwrap_used,
+    clippy::print_stdout,
+    reason = "okay in benchmarks"
+)]
 
 mod common;
 
@@ -135,7 +139,7 @@ fn raster_cache(c: &mut Criterion) {
             b.iter_custom(|iters| cold(&env, &cache, &series, 1, iters));
         });
         computed_series.print("expression_series_cold");
-        let before = cache.merge_stats();
+        let before = cache.stats();
         let mut iterations = 0;
         group.bench_function("expression_series_cold", |b| {
             b.iter_custom(|iters| {
@@ -143,7 +147,7 @@ fn raster_cache(c: &mut Criterion) {
                 cold(&env, &cache, &computed_series, 1, iters)
             });
         });
-        let after = cache.merge_stats();
+        let after = cache.stats();
         println!(
             "expression_series_cold: {:.1} child queries per iteration",
             (after.box_queries - before.box_queries) as f64 / iterations.max(1) as f64

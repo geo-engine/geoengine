@@ -336,6 +336,9 @@ enum Query {
     /// An export of the whole scene and, started shortly after it, a view inside of it. The view
     /// needs tiles that the export computes late in its stream, which a view must not wait for.
     SceneAndView(Vec<GridBoundingBox2D>),
+    /// The same export twice, the second started shortly after the first. With costly tiles
+    /// this is where computing each tile once pays most.
+    SceneTwice,
 }
 
 /// How long the export runs before the view starts: long enough to look up its first tiles.
@@ -426,6 +429,7 @@ impl Counts {
                 stored: self.cache.stored - earlier.cache.stored,
                 inserts_joined: self.cache.inserts_joined - earlier.cache.inserts_joined,
                 reads_joined: self.cache.reads_joined - earlier.cache.reads_joined,
+                box_queries: self.cache.box_queries - earlier.cache.box_queries,
             },
         }
     }
@@ -457,6 +461,7 @@ impl Counts {
 /// Runs the queries one after another and returns a hash of all tiles.
 #[allow(
     clippy::too_many_arguments,
+    clippy::too_many_lines,
     reason = "a bench runner; the arguments are its cases"
 )]
 async fn run(
@@ -469,6 +474,34 @@ async fn run(
     hash_tiles: bool,
     view_times: &Mutex<ViewTimes>,
 ) -> u64 {
+    if matches!(query, Query::SceneTwice) {
+        let first = Box::pin(run(
+            env,
+            source.clone(),
+            bands,
+            &Query::Scene,
+            cache.clone(),
+            cache_tiles,
+            hash_tiles,
+            view_times,
+        ));
+        let second = async {
+            tokio::time::sleep(EXPORT_HEAD_START).await;
+            Box::pin(run(
+                env,
+                source,
+                bands,
+                &Query::Scene,
+                cache,
+                cache_tiles,
+                hash_tiles,
+                view_times,
+            ))
+            .await
+        };
+        let (first, second) = tokio::join!(first, second);
+        return first ^ second.rotate_left(1);
+    }
     if let Query::SceneAndView(view) = query {
         let export = Box::pin(run(
             env,
@@ -555,7 +588,9 @@ async fn run(
 
     let windows = match query {
         Query::Windows(windows) => in_grid(windows),
-        Query::Scene | Query::Views(_) | Query::SceneAndView(_) => vec![scene],
+        Query::Scene | Query::Views(_) | Query::SceneAndView(_) | Query::SceneTwice => {
+            vec![scene]
+        }
     };
     let query_ctx = new_query_ctx();
 
@@ -821,6 +856,11 @@ fn operator_cases(prefix: &str, operator: &TypedRasterOperator, size: usize) -> 
         operator.clone(),
         Query::SceneAndView(view.remove(0)),
     ));
+    cases.push(Case::new(
+        format!("{prefix}/scene_twice"),
+        operator.clone(),
+        Query::SceneTwice,
+    ));
     cases
 }
 
@@ -1012,6 +1052,32 @@ fn block_reads(c: &mut Criterion) {
             &common::neighborhood_sum(source(&cog, None), 3),
             size,
         ));
+        // 225 input pixels per output pixel: a tile costs CPU time, not I/O
+        cases.extend(operator_cases(
+            "cog_neighborhood_15",
+            &common::neighborhood_sum(source(&cog, None), 15),
+            size,
+        ));
+        // runs sub-queries of its own, with the same permits as the cache's stripes
+        cases.extend(operator_cases(
+            "cog_mercator",
+            &common::mercator(source(&cog, None)),
+            size,
+        ));
+        // four bands per tile: the largest buffers of the merge
+        cases.extend(
+            operator_cases(
+                "cog_stack4",
+                &common::stack(
+                    (1..=4)
+                        .map(|slope| common::scale(source(&cog, None), f64::from(slope), 0.))
+                        .collect(),
+                ),
+                size,
+            )
+            .into_iter()
+            .map(|case| case.bands(4)),
+        );
         if std::env::var_os("GEOENGINE_BENCH_JP2").is_some() {
             let jp2 = jp2();
             for (suffix, open_option) in TILE_AS_BLOCK {
@@ -1040,16 +1106,6 @@ fn block_reads(c: &mut Criterion) {
                     &settings,
                     "cache.plan_window_tiles",
                     defaults.plan_window_tiles,
-                ),
-                max_claim_wait: Duration::from_millis(common::setting(
-                    &settings,
-                    "cache.max_claim_wait_ms",
-                    1000,
-                )),
-                max_claim_lead: common::setting(
-                    &settings,
-                    "cache.max_claim_lead_tiles",
-                    defaults.max_claim_lead,
                 ),
                 ..defaults
             }),
@@ -1127,7 +1183,10 @@ fn block_reads(c: &mut Criterion) {
                             seconds.push(start.elapsed().as_secs_f64());
                         }
                         println!("{id}: rounds {seconds:.3?} s");
-                        println!("{id}: since start {:?}", cache.merge_stats());
+                        println!(
+                            "{id}: {} box queries since start",
+                            cache.stats().box_queries
+                        );
                         Counts::now(server, pool, cache).since(before).print(
                             &id,
                             "per round",
