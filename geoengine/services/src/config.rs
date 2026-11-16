@@ -868,11 +868,6 @@ pub struct Cache {
     /// With the new raster cache, cached tiles a query decompresses ahead and new tiles it
     /// compresses beside the stream
     pub tile_read_ahead: NonZeroUsize,
-    /// With the new raster cache, how long a query waits for a tile that another query computes
-    pub max_claim_wait_ms: u64,
-    /// With the new raster cache, how much later another query may reach a tile, in tiles, for a
-    /// query to wait for it
-    pub max_claim_lead_tiles: usize,
 }
 
 impl Cache {
@@ -902,8 +897,6 @@ impl Cache {
                         max_open_child_queries: self.max_open_child_queries,
                         plan_window_tiles: self.plan_window_tiles,
                         tile_read_ahead: self.tile_read_ahead,
-                        max_claim_wait: Duration::from_millis(self.max_claim_wait_ms),
-                        max_claim_lead: self.max_claim_lead_tiles,
                     }),
             )
         })
@@ -977,8 +970,6 @@ impl TestDefault for Cache {
             max_open_child_queries: ChildQueryPlanning::default().max_open_child_queries,
             plan_window_tiles: ChildQueryPlanning::default().plan_window_tiles,
             tile_read_ahead: ChildQueryPlanning::default().tile_read_ahead,
-            max_claim_wait_ms: 1000,
-            max_claim_lead_tiles: ChildQueryPlanning::default().max_claim_lead,
         }
     }
 }

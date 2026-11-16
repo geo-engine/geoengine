@@ -457,14 +457,6 @@ plan_window_tiles = 256
 # With `enable_new_raster_cache`, the cached tiles a query decompresses ahead of its stream, and the
 # new tiles it compresses into the cache beside it, each at most.
 tile_read_ahead = 16
-# With `enable_new_raster_cache`, the most milliseconds a query waits for a tile that a concurrent
-# query is computing, before it computes the tile itself. Concurrent queries for the same tiles then
-# compute each tile once. With 0, queries do not wait: each computes the tiles it misses itself.
-max_claim_wait_ms = 1000
-# With `enable_new_raster_cache`, a query only waits for such a tile if the other query has at most
-# this many more tiles (positions × bands) to emit before it than this query. Otherwise it computes
-# the tile too: a map view inside a running export must not wait for the export's later tiles.
-max_claim_lead_tiles = 16
 
 [stac_cache]
 # maximum size of the STAC query cache in MB

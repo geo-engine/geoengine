@@ -27,11 +27,8 @@ use std::num::NonZeroUsize;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 
-mod claims;
 mod merge;
 mod plan;
-
-pub use claims::MergeStats;
 
 pub struct NewRasterCache<Store> {
     store: Store,
@@ -59,13 +56,6 @@ pub struct ChildQueryPlanning {
     /// Cached tiles a query decompresses ahead of the stream, and new tiles it compresses into
     /// the cache beside the stream, each at most.
     pub tile_read_ahead: NonZeroUsize,
-    /// How long a query waits for a tile that another query is computing before it computes the
-    /// tile itself. Zero turns this off: concurrent queries then compute the tiles they share
-    /// each on their own.
-    pub max_claim_wait: std::time::Duration,
-    /// How many more tiles (positions × bands) the query computing a tile may have to emit before
-    /// it than a query that needs it, for that query to wait instead of computing it too.
-    pub max_claim_lead: usize,
 }
 
 impl Default for ChildQueryPlanning {
@@ -74,8 +64,6 @@ impl Default for ChildQueryPlanning {
             max_open_child_queries: NonZeroUsize::new(16).expect("not zero"),
             plan_window_tiles: NonZeroUsize::new(256).expect("not zero"),
             tile_read_ahead: NonZeroUsize::new(16).expect("not zero"),
-            max_claim_wait: std::time::Duration::from_secs(1),
-            max_claim_lead: 16,
         }
     }
 }
@@ -116,7 +104,6 @@ impl TestDefault for NewRasterCacheEnum {
                 total_size: Arc::new(AtomicUsize::new(0)),
                 storing: DashSet::default(),
                 block_reads: SingleRead::default(),
-                claims: claims::Claims::default(),
                 counters: CacheCounters::default(),
             },
             min_block_ttl: CacheTtlSeconds::new(DEFAULT_MIN_BLOCK_TTL_SECONDS),
@@ -143,7 +130,6 @@ impl NewRasterCacheEnum {
                 total_size: Arc::new(AtomicUsize::new(0)),
                 storing: DashSet::default(),
                 block_reads: SingleRead::default(),
-                claims: claims::Claims::default(),
                 counters: CacheCounters::default(),
             },
             min_block_ttl: CacheTtlSeconds::new(DEFAULT_MIN_BLOCK_TTL_SECONDS),
@@ -160,7 +146,6 @@ impl NewRasterCacheEnum {
                 total_size: Arc::new(AtomicUsize::new(0)),
                 storing: DashSet::default(),
                 block_reads: SingleRead::default(),
-                claims: claims::Claims::default(),
                 counters: CacheCounters::default(),
             },
             min_block_ttl: CacheTtlSeconds::new(DEFAULT_MIN_BLOCK_TTL_SECONDS),
@@ -271,19 +256,16 @@ impl NewRasterCacheEnum {
             .await
     }
 
+    /// Counts a child query for a box of tiles, see [`CacheStats::box_queries`].
+    fn count_box_query(&self) {
+        let counters = match self {
+            NewRasterCacheEnum::InMemoryCompressedRasterTile2DFifo(cache) => &cache.store.counters,
+            NewRasterCacheEnum::InMemoryCompressedRasterTile2DLru(cache) => &cache.store.counters,
+        };
+        counters.box_queries.fetch_add(1, Ordering::Relaxed);
+    }
+
     /// The reads of block units that callers share: tiles that miss the same unit read it once.
-    /// The tiles that queries are computing right now.
-    pub fn merge_stats(&self) -> MergeStats {
-        self.claims().stats()
-    }
-
-    fn claims(&self) -> &claims::Claims {
-        match self {
-            NewRasterCacheEnum::InMemoryCompressedRasterTile2DFifo(cache) => &cache.store.claims,
-            NewRasterCacheEnum::InMemoryCompressedRasterTile2DLru(cache) => &cache.store.claims,
-        }
-    }
-
     pub(crate) fn block_reads(&self) -> &SingleRead<BlockKey, UnitRead> {
         match self {
             NewRasterCacheEnum::InMemoryCompressedRasterTile2DFifo(cache) => {
@@ -803,8 +785,6 @@ pub struct InMemoryCacheStore<SF, ES> {
     storing: DashSet<Arc<CacheKey>>,
     /// See [`NewRasterCacheEnum::block_reads`].
     block_reads: SingleRead<BlockKey, UnitRead>,
-    /// the tiles that queries are computing right now, see [`claims`]
-    claims: claims::Claims,
     counters: CacheCounters,
 }
 
@@ -814,6 +794,7 @@ struct CacheCounters {
     misses: AtomicU64,
     stored: AtomicU64,
     inserts_joined: AtomicU64,
+    box_queries: AtomicU64,
 }
 
 /// What a cache was asked since it was created.
@@ -827,6 +808,8 @@ pub struct CacheStats {
     pub inserts_joined: u64,
     /// block reads that waited for a read of the same unit another caller had started
     pub reads_joined: u64,
+    /// child queries for a box of missing tiles
+    pub box_queries: u64,
 }
 
 impl<SF, ES> InMemoryCacheStore<SF, ES> {
@@ -838,6 +821,7 @@ impl<SF, ES> InMemoryCacheStore<SF, ES> {
             stored: counters.stored.load(Ordering::Relaxed),
             inserts_joined: counters.inserts_joined.load(Ordering::Relaxed),
             reads_joined: self.block_reads.joined(),
+            box_queries: counters.box_queries.load(Ordering::Relaxed),
         }
     }
 }
@@ -1616,6 +1600,7 @@ mod tests {
                 stored: 1,
                 inserts_joined: 1,
                 reads_joined: 0,
+                box_queries: 0,
             }
         );
     }

@@ -3,7 +3,6 @@
 //! order (time, tile row, tile column, band).
 
 use super::TypedRasterTile2D;
-use super::claims::ClaimGuard;
 use super::plan::{PlanGrid, PlannedBox};
 use super::{
     CacheKey, ChildQueryPlanning, NewRasterCacheEnum, SizeTrackedEntry, StorageFormat,
@@ -20,9 +19,7 @@ use geoengine_datatypes::primitives::{BandSelection, RasterQueryRectangle, TimeI
 use geoengine_datatypes::raster::{GridBoundingBox2D, Pixel, RasterTile2D, TileInformation};
 use std::collections::VecDeque;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::task::{Context, Poll};
-use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
 type CachedEntry = Arc<SizeTrackedEntry<TypedCompressedRasterTile2D>>;
@@ -78,10 +75,6 @@ struct Window<'a, T: Pixel> {
     /// per cell (tile in stream order × band position): the cached entry, taken when it is
     /// emitted. Holding it pins the entry, so it cannot be evicted before its turn.
     hits: Vec<Option<CachedEntry>>,
-    /// per cell: the claim of another query that is computing the tile, see [`super::claims`]
-    claimed: Vec<Option<watch::Receiver<()>>>,
-    /// per cell: this query's claim on a tile it computes, until its box takes it
-    own_claims: Vec<Option<ClaimGuard>>,
     /// decompressions of the next cached tiles, in cell order, started ahead of the merge
     loads: VecDeque<(usize, JoinHandle<Result<TypedRasterTile2D>>)>,
     /// the first cell whose cached tile has no load started yet
@@ -90,15 +83,10 @@ struct Window<'a, T: Pixel> {
     inserts: VecDeque<JoinHandle<()>>,
     /// whether the window warned about a tile whose time is not its step's
     warned_time_mismatch: bool,
-    /// whether a wait for another query's claim ran out: the window waits no more, so a stalled
-    /// claimant costs one `max_claim_wait`, not one per tile it claimed
-    claim_wait_expired: bool,
     /// per planned box, by id: its child stream while it is open
     boxes: Vec<Option<OpenBox<'a, T>>>,
     open: usize,
     next_cell: usize,
-    /// `next_cell` for the claims of this window, see [`super::claims`]
-    progress: Arc<AtomicUsize>,
 }
 
 struct OpenBox<'a, T> {
@@ -117,8 +105,6 @@ struct OpenBox<'a, T> {
     /// polled when the merge needs their tile: measured, reading ahead in a single stream did
     /// not pay, as the child (e.g. a GDAL source) reads ahead itself.
     permit: Option<ParallelismPermit>,
-    /// the claims on its tiles that it has not delivered yet, in delivery order
-    claims: VecDeque<Option<ClaimGuard>>,
 }
 
 impl<'a, T> Merge<'a, T>
@@ -178,44 +164,16 @@ where
 
         let cells = times.len() * query.tiles.len() * query.bands.len();
         let mut hits = Vec::with_capacity(cells);
-        let mut claimed = Vec::with_capacity(cells);
-        let mut own_claims = Vec::with_capacity(cells);
         let mut missing_bands = Vec::with_capacity(times.len() * query.tiles.len());
-        let use_claims = !query.planning.max_claim_wait.is_zero();
-        let progress = Arc::new(AtomicUsize::new(0));
-        let claims = query.cache.claims();
         for &time in &times {
             for tile in &query.tiles {
                 let mut missing = Vec::new();
                 for (position, &band) in query.bands.iter().enumerate() {
-                    let key = tile_key(query, band, time, tile);
-                    let entry = query.cache.get(&key).await?;
-                    let cell = hits.len();
-                    // Claim a missing tile at once, so that concurrent queries that look it up
-                    // at the same time agree on who computes it. A tile another query claimed
-                    // gets no box: the merge waits for it.
-                    let (own, other) = match entry {
-                        Some(_) => (None, None),
-                        None if !use_claims => (None, None),
-                        None => match claims.claim(key.clone(), &query.bands, &progress, cell) {
-                            Some(own) => (Some(own), None),
-                            None => (
-                                None,
-                                claims.waiter(
-                                    &key,
-                                    &query.bands,
-                                    cell,
-                                    query.planning.max_claim_lead,
-                                ),
-                            ),
-                        },
-                    };
-                    if entry.is_none() && other.is_none() {
+                    let entry = query.cache.get(&tile_key(query, band, time, tile)).await?;
+                    if entry.is_none() {
                         missing.push(position);
                     }
                     hits.push(entry);
-                    claimed.push(other);
-                    own_claims.push(own);
                 }
                 missing_bands.push(missing);
             }
@@ -241,17 +199,13 @@ where
             times,
             plan,
             hits,
-            claimed,
-            own_claims,
             loads: VecDeque::new(),
             next_load: 0,
             inserts: VecDeque::new(),
             warned_time_mismatch: false,
-            claim_wait_expired: false,
             boxes: Vec::new(),
             open: 0,
             next_cell: 0,
-            progress,
         }))
     }
 }
@@ -266,10 +220,7 @@ where
         let tile = cell / query.bands.len();
 
         self.start_loads(query);
-        let result = if let Some(released) = self.claimed[cell].take() {
-            self.claimed_tile(query, released, tile, band_position)
-                .await?
-        } else if self
+        let result = if self
             .loads
             .front()
             .is_some_and(|(load_cell, _)| *load_cell == cell)
@@ -291,7 +242,6 @@ where
         };
 
         self.next_cell += 1;
-        self.progress.store(self.next_cell, Ordering::Relaxed);
         Ok(result)
     }
 
@@ -314,7 +264,7 @@ where
     /// query. With permits, it splits the row into column stripes: boxes side by side are
     /// interleaved, so each produces its part of a row while the merge serves the others, and
     /// they run in parallel with a buffer of one row each. `None` if no box fits in the open
-    /// slots, which only happens ahead of the merge, see [`Self::claimed_tile`].
+    /// slots, which does not happen where the merge needs one, see [`super::plan`].
     async fn open_box(&mut self, query: &CacheQuery<'a, T>, tile: usize) -> Result<Option<usize>> {
         let max_open = query.planning.max_open_child_queries.get();
         let run = self.plan.row_run(tile);
@@ -377,23 +327,10 @@ where
             .source
             .query(self.box_query(query, &planned), query.ctx)
             .await?;
-        let counters = query.cache.claims().counters();
-        counters.box_queries.fetch_add(1, Ordering::Relaxed);
+        query.cache.count_box_query();
 
         debug_assert_eq!(planned.id, self.boxes.len(), "box ids count up from 0");
         let cells = planned.tile_count() * planned.bands.len();
-        let mut claims = VecDeque::with_capacity(cells);
-        for time in planned.times.clone() {
-            for row in planned.rows.clone() {
-                for col in planned.cols.clone() {
-                    let tile = self.plan.index(time, row, col);
-                    for &position in &planned.bands {
-                        claims
-                            .push_back(self.own_claims[tile * query.bands.len() + position].take());
-                    }
-                }
-            }
-        }
         self.boxes.push(Some(OpenBox {
             stream,
             buffer: VecDeque::new(),
@@ -401,7 +338,6 @@ where
             remaining: cells,
             read_ahead_limit: planned.cols.len() * planned.bands.len(),
             permit,
-            claims,
         }));
         self.open += 1;
         Ok(Some(planned.id))
@@ -410,12 +346,12 @@ where
     /// Polls the boxes that read ahead, and box `id` in any case, until each is pending or has
     /// its buffer full. All streams register the merge's waker, so a tile that is ready in any
     /// of them wakes it.
-    fn fill_buffers(&mut self, cx: &mut Context<'_>, id: Option<usize>) {
+    fn fill_buffers(&mut self, cx: &mut Context<'_>, id: usize) {
         for (index, open_box) in self.boxes.iter_mut().enumerate() {
             let Some(open_box) = open_box else {
                 continue;
             };
-            if Some(index) != id && open_box.permit.is_none() {
+            if index != id && open_box.permit.is_none() {
                 continue;
             }
             while open_box.unread > 0 && open_box.buffer.len() < open_box.read_ahead_limit {
@@ -438,7 +374,7 @@ where
         cx: &mut Context<'_>,
         id: usize,
     ) -> Poll<Option<Result<RasterTile2D<T>>>> {
-        self.fill_buffers(cx, Some(id));
+        self.fill_buffers(cx, id);
 
         let open_box = self.boxes[id]
             .as_mut()
@@ -494,108 +430,23 @@ where
             .as_mut()
             .expect("a box is open until it delivered its last tile");
         open_box.remaining -= 1;
-        let claim = open_box.claims.pop_front().flatten();
         if open_box.remaining == 0 {
             // finished: drop the stream and its permit, so its slot is free for the next box
             self.boxes[id] = None;
             self.open -= 1;
         }
 
-        self.accept(query, delivered, tile, band_position, claim)
-            .await
-    }
-
-    /// Waits until another query has computed the claimed tile and reads it from the cache, or
-    /// computes it alone if it is not cached after all (not cacheable, the other query was
-    /// dropped) or the wait takes longer than `max_claim_wait`.
-    ///
-    /// While it waits, the box of the next tile that this query misses already fills its buffer.
-    /// Otherwise overlapping queries run one after the other: each waits for a tile of the one
-    /// before it and computes its own tiles only afterwards (measured with five requests that
-    /// share a tile with their neighbour: 190 ms instead of 62 ms).
-    async fn claimed_tile(
-        &mut self,
-        query: &CacheQuery<'a, T>,
-        mut released: watch::Receiver<()>,
-        tile: usize,
-        band_position: usize,
-    ) -> Result<RasterTile2D<T>> {
-        // Two queries can wait for each other across nested caches (see the plan doc); the
-        // bound ends that with a duplicate tile.
-        let counters = query.cache.claims().counters();
-        if !self.claim_wait_expired {
-            let start = std::time::Instant::now();
-            let ahead = self.box_ahead(query, tile).await?;
-            let wait = tokio::time::timeout(query.planning.max_claim_wait, released.changed());
-            tokio::pin!(wait);
-            let expired = std::future::poll_fn(|cx| {
-                self.fill_buffers(cx, ahead);
-                wait.as_mut().poll(cx).map(|released| released.is_err())
-            })
-            .await;
-            if expired {
-                self.claim_wait_expired = true;
-            }
-            counters.claim_waits.fetch_add(1, Ordering::Relaxed);
-            counters
-                .claim_wait_micros
-                .fetch_add(start.elapsed().as_micros() as u64, Ordering::Relaxed);
-        }
-
-        let time = self.times[tile / query.tiles.len()];
-        let tile_info = &query.tiles[tile % query.tiles.len()];
-        let band = query.bands[band_position];
-        if let Some(entry) = query
-            .cache
-            .get(&tile_key(query, band, time, tile_info))
-            .await?
-        {
-            return T::map_enum_to_tile(StorageFormat::load(entry).await?);
-        }
-
-        // a single-tile query outside the bound of open streams; it ends with this tile
-        counters.claim_fallbacks.fetch_add(1, Ordering::Relaxed);
-        let delivered = query
-            .source
-            .query(
-                RasterQueryRectangle::new(
-                    tile_info.global_pixel_bounds(),
-                    time,
-                    BandSelection::new_single(band),
-                ),
-                query.ctx,
-            )
-            .await?
-            .next()
-            .await
-            .ok_or(CacheError::SourceProducedNoTile)??;
-        self.accept(query, delivered, tile, band_position, None)
-            .await
-    }
-
-    /// The box that delivers the next tile from `tile` on that this query misses (of `tile`
-    /// itself it can miss another band), opened if it has none yet and one fits. Only this one box works ahead of the merge, so a waiting query
-    /// polls one child stream without a permit, as a computing one does.
-    async fn box_ahead(&mut self, query: &CacheQuery<'a, T>, tile: usize) -> Result<Option<usize>> {
-        // a box is open until it delivered its last tile, so every box of a later tile is open
-        let open_ahead = (tile..self.hits.len() / query.bands.len())
-            .find_map(|next| Some((next, self.plan.owner(next)?)));
-        match (self.plan.next_needing_box(tile), open_ahead) {
-            (Some(next), Some((owned, id))) if owned < next => Ok(Some(id)),
-            (Some(next), _) => self.open_box(query, next).await,
-            (None, open_ahead) => Ok(open_ahead.map(|(_, id)| id)),
-        }
+        self.accept(query, delivered, tile, band_position).await
     }
 
     /// Checks that `delivered` is the tile the stream needs at `tile` and `band_position`,
-    /// starts caching it, and releases the claim on it once it is cached.
+    /// and starts caching it.
     async fn accept(
         &mut self,
         query: &CacheQuery<'a, T>,
         delivered: RasterTile2D<T>,
         tile: usize,
         band_position: usize,
-        claim: Option<ClaimGuard>,
     ) -> Result<RasterTile2D<T>> {
         let time = self.times[tile / query.tiles.len()];
         let tile_info = &query.tiles[tile % query.tiles.len()];
@@ -646,8 +497,6 @@ where
             if let Err(err) = cache.insert(key, tile).await {
                 tracing::warn!("Failed to populate raster cache: {err}");
             }
-            // waiters read the tile from the cache once it is released
-            drop(claim);
         }));
 
         Ok(delivered)
@@ -976,8 +825,6 @@ mod tests {
             plan_window_tiles: NonZeroUsize::new(window_tiles).unwrap(),
             // small, so the tests also cover a full read-ahead
             tile_read_ahead: NonZeroUsize::new(3).unwrap(),
-            max_claim_wait: std::time::Duration::from_secs(10),
-            max_claim_lead: ChildQueryPlanning::default().max_claim_lead,
         }
     }
 
@@ -1429,16 +1276,6 @@ mod tests {
         }
     }
 
-    /// Asserts that no cell reached the child twice.
-    fn assert_requested_once(log: &QueryLog) {
-        let mut requested = HashSet::new();
-        for query in log.queries.lock().unwrap().iter() {
-            for cell in cells_of(query) {
-                assert!(requested.insert(cell), "cell {cell:?} requested twice");
-            }
-        }
-    }
-
     async fn collect(
         processor: &BoxRasterQueryProcessor<u8>,
         query: RasterQueryRectangle,
@@ -1453,182 +1290,54 @@ mod tests {
             .unwrap()
     }
 
+    /// Concurrent queries share the tiles that are in the cache, not the ones another query is
+    /// computing: each computes what it misses when it looks, in its own child queries. Waiting
+    /// for another query's tiles was measured and removed: that query computes them only when
+    /// its consumer pulls, so the waiting one had to guess how long to wait, and every guess
+    /// cost requests/s under load or the gain for long queries.
     #[tokio::test]
-    async fn it_computes_the_tiles_of_identical_concurrent_queries_once() {
+    async fn it_answers_concurrent_queries_for_the_same_tiles() {
         let delay = std::time::Duration::from_millis(1);
-        // a window over all steps claims all tiles at lookup, long before it computes the last
         for window in [STEP, TIMES * STEP] {
-            let (processor, ctx, log) = shared(planning(16, window), delay).await;
-            let query = full_query(&[0, 1]);
+            let (processor, ctx, _) = shared(planning(16, window), delay).await;
+            // also in another band order, which is another stream order
+            let (forward, backward) = (full_query(&[0, 1]), full_query(&[1, 0]));
 
-            let (a, b) = tokio::join!(
-                collect(&processor, query.clone(), &ctx),
-                collect(&processor, query.clone(), &ctx)
+            // and one that overlaps them in part
+            let part = columns_query(2..6, &[0, 1]);
+
+            let (a, b, c, d) = tokio::join!(
+                collect(&processor, forward.clone(), &ctx),
+                collect(&processor, forward.clone(), &ctx),
+                collect(&processor, backward.clone(), &ctx),
+                collect(&processor, part.clone(), &ctx)
             );
 
-            assert_fixture_tiles(&a, &query);
-            assert_fixture_tiles(&b, &query);
-            assert_requested_once(&log);
+            assert_fixture_tiles(&a, &forward);
+            assert_fixture_tiles(&b, &forward);
+            assert_fixture_tiles(&c, &backward);
+            assert_fixture_tiles(&d, &part);
         }
     }
 
+    /// A query whose consumer stopped reading holds nothing that another query needs.
     #[tokio::test]
-    async fn it_computes_the_overlap_of_concurrent_queries_once() {
-        let delay = std::time::Duration::from_millis(1);
-        let (processor, ctx, log) = shared(planning(16, STEP), delay).await;
-        let (left, right) = (columns_query(0..4, &[0, 1]), columns_query(2..6, &[0, 1]));
-
-        let (a, b) = tokio::join!(
-            collect(&processor, left.clone(), &ctx),
-            collect(&processor, right.clone(), &ctx)
-        );
-
-        assert_fixture_tiles(&a, &left);
-        assert_fixture_tiles(&b, &right);
-        assert_requested_once(&log);
-    }
-
-    /// A chain of overlapping requests, as the 256 px requests of a map view that share 512 px
-    /// tiles: request `i` needs the tiles `i` and `i + 1` of one row. Each computes its own tile
-    /// while it waits for the one it shares, so they do not run one after the other (which took
-    /// more than six tile times before, measured 190 ms with 30 ms per tile).
-    #[tokio::test(flavor = "multi_thread")]
-    async fn it_computes_its_own_tiles_while_it_waits_for_a_claimed_one() {
-        let delay = std::time::Duration::from_millis(50);
-        let request = |col: usize| {
-            RasterQueryRectangle::new(
-                GridBoundingBox2D::new(
-                    [0, (col * TILE) as isize],
-                    [TILE as isize - 1, ((col + 2) * TILE) as isize - 1],
-                )
-                .unwrap(),
-                time_step(0),
-                BandSelection::first(),
-            )
-        };
-        let (processor, ctx, log) = shared(planning(16, STEP), delay).await;
-
-        let start = std::time::Instant::now();
-        futures::future::join_all((0..COLS - 1).map(|col| {
-            let (processor, ctx) = (&processor, &ctx);
-            async move {
-                let tiles = collect(processor, request(col), ctx).await;
-                assert_eq!(tiles.len(), 2);
-                for (got, col) in tiles.iter().zip([col, col + 1]) {
-                    let mut want = fixture_tile((0, 0, col, 0));
-                    want.cache_hint = got.cache_hint;
-                    assert_eq!(got, &want);
-                }
-            }
-        }))
-        .await;
-        let elapsed = start.elapsed();
-
-        assert_requested_once(&log);
-        // no request computes more than two tiles, and all compute at the same time
-        assert!(elapsed < 4 * delay, "took {elapsed:?}");
-    }
-
-    #[tokio::test]
-    async fn it_does_not_wait_across_band_orders() {
-        let delay = std::time::Duration::from_millis(1);
-        let (processor, ctx, _) = shared(planning(16, STEP), delay).await;
-        let (forward, backward) = (full_query(&[0, 1]), full_query(&[1, 0]));
-
-        let (a, b) = tokio::time::timeout(std::time::Duration::from_secs(5), async {
-            tokio::join!(
-                collect(&processor, forward.clone(), &ctx),
-                collect(&processor, backward.clone(), &ctx)
-            )
-        })
-        .await
-        .expect("no query waits for the other in a cycle");
-
-        assert_fixture_tiles(&a, &forward);
-        assert_fixture_tiles(&b, &backward);
-    }
-
-    #[tokio::test]
-    async fn it_computes_a_tile_itself_when_its_claimant_is_dropped() {
-        let (processor, ctx, _) = shared(planning(16, STEP), std::time::Duration::ZERO).await;
+    async fn it_does_not_wait_for_a_query_that_does_not_go_on() {
+        let (processor, ctx, _) =
+            shared(planning(16, TIMES * STEP), std::time::Duration::ZERO).await;
         let query = full_query(&[0, 1]);
 
-        // the claimant takes one tile and holds the claims on the rest of its box
-        let mut claimant = processor.query(query.clone(), &ctx).await.unwrap();
-        claimant.next().await.unwrap().unwrap();
+        let mut stalled = processor.query(query.clone(), &ctx).await.unwrap();
+        stalled.next().await.unwrap().unwrap();
 
-        let waiter = async { collect(&processor, query.clone(), &ctx).await };
-        let dropper = async {
-            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-            drop(claimant);
-        };
-        let (tiles, ()) = tokio::join!(waiter, dropper);
-
-        assert_fixture_tiles(&tiles, &query);
-    }
-
-    #[tokio::test]
-    async fn it_stops_waiting_for_a_claimant_that_does_not_go_on() {
-        // a window over all steps: the stalled query claims every tile
-        for window in [STEP, TIMES * STEP] {
-            let mut planning = planning(16, window);
-            planning.max_claim_wait = std::time::Duration::from_millis(20);
-            let (processor, ctx, _) = shared(planning, std::time::Duration::ZERO).await;
-            let query = full_query(&[0, 1]);
-
-            // its consumer stops reading, so it never delivers the rest of its box
-            let mut stalled = processor.query(query.clone(), &ctx).await.unwrap();
-            stalled.next().await.unwrap().unwrap();
-
-            // waiting the bound for each of its 240 tiles would take 4.8 s
-            let tiles = tokio::time::timeout(
-                std::time::Duration::from_secs(2),
-                collect(&processor, query.clone(), &ctx),
-            )
-            .await
-            .expect("the waiter waits the bound once, then computes the tiles itself");
-            assert_fixture_tiles(&tiles, &query);
-            drop(stalled);
-        }
-    }
-
-    #[tokio::test]
-    async fn it_does_not_wait_for_a_tile_late_in_another_querys_stream() {
-        // a long wait, so a query that waits does not finish within the test's bound
-        let mut planning = planning(16, STEP);
-        planning.max_claim_wait = std::time::Duration::from_secs(10);
-        let (processor, ctx, _) = shared(planning, std::time::Duration::ZERO).await;
-
-        // an export that took one tile and claimed the rest of the first step
-        let mut export = processor.query(full_query(&[0, 1]), &ctx).await.unwrap();
-        export.next().await.unwrap().unwrap();
-
-        // a view of the last tile of that step, which the export emits after 58 more tiles
-        let view = RasterQueryRectangle::new(
-            GridBoundingBox2D::new(
-                [((ROWS - 1) * TILE) as isize, ((COLS - 1) * TILE) as isize],
-                [(ROWS * TILE) as isize - 1, (COLS * TILE) as isize - 1],
-            )
-            .unwrap(),
-            time_step(0),
-            BandSelection::new(vec![0, 1]).unwrap(),
-        );
         let tiles = tokio::time::timeout(
             std::time::Duration::from_secs(2),
-            collect(&processor, view, &ctx),
+            collect(&processor, query.clone(), &ctx),
         )
         .await
-        .expect("the view computes the tile itself");
-
-        assert_eq!(tiles.len(), 2);
-        for (got, band) in tiles.iter().zip([0, 1]) {
-            let mut want = fixture_tile((0, ROWS - 1, COLS - 1, band));
-            want.cache_hint = got.cache_hint;
-            assert_eq!(got, &want);
-        }
-        let stats = ctx.new_raster_cache.as_ref().unwrap().merge_stats();
-        assert_eq!(stats.claim_waits, 0);
-        drop(export);
+        .expect("the second query computes the tiles itself");
+        assert_fixture_tiles(&tiles, &query);
+        drop(stalled);
     }
 
     #[tokio::test]
