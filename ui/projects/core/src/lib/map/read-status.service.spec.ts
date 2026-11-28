@@ -104,6 +104,21 @@ describe('ReadStatusService', () => {
         expect(throttled()).toBe(true);
     });
 
+    it('clears the hint and stops polling when the processing graph becomes unknown', async () => {
+        const processingGraphId = signal<string | undefined>(GRAPH);
+        const throttled = watch(signal(true), processingGraphId);
+
+        await advance(3010);
+        expect(throttled()).toBe(true);
+        const calls = readStatusHandler.mock.calls.length;
+
+        processingGraphId.set(undefined);
+        await advance(5000);
+
+        expect(throttled()).toBe(false);
+        expect(readStatusHandler).toHaveBeenCalledTimes(calls);
+    });
+
     it('ignores the rate limits of other processing graphs', async () => {
         readStatusHandler.mockResolvedValue([rateLimited('0f9e8d7c-6b5a-5f4e-9d3c-2b1a0f9e8d7c')]);
         const throttled = watch(signal(true));

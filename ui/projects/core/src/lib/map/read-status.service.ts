@@ -1,6 +1,6 @@
 import {Injectable, Injector, Signal, inject} from '@angular/core';
 import {toObservable, toSignal} from '@angular/core/rxjs-interop';
-import {Observable, concat, defer, distinctUntilChanged, exhaustMap, filter, map, of, share, switchMap, timer} from 'rxjs';
+import {Observable, concat, defer, distinctUntilChanged, exhaustMap, map, of, share, switchMap, timer} from 'rxjs';
 import {ProcessingGraphReadStatus} from '@geoengine/api-client';
 import {UserService} from '@geoengine/common';
 import {UUID} from '../backend/backend.model';
@@ -32,17 +32,18 @@ export class ReadStatusService {
     /**
      * Whether the reads of the processing graph are rate limited. Asks the backend only once
      * `loading` has been `true` for `DELAYS.READ_STATUS.AFTER_LOADING` and as long as it stays so,
-     * so a layer that loads fast costs nothing. `false` while the processing graph is unknown.
+     * so a layer that loads fast costs nothing. `false` while the processing graph is unknown, also
+     * if it becomes unknown again: the layer then stops waiting for the poll.
      *
      * Call it in an injection context, e.g. a field initializer, or pass an `injector`: the signal
      * lives as long as that context.
      */
     throttled(loading: Signal<boolean>, processingGraphId: Signal<UUID | undefined>, injector = inject(Injector)): Signal<boolean> {
-        const id$ = toObservable(processingGraphId, {injector}).pipe(filter((id) => id !== undefined));
+        const id$ = toObservable(processingGraphId, {injector});
         return toSignal(this.throttledStream(toObservable(loading, {injector}), id$), {initialValue: false, injector});
     }
 
-    private throttledStream(loading: Observable<boolean>, processingGraphId: Observable<UUID>): Observable<boolean> {
+    private throttledStream(loading: Observable<boolean>, processingGraphId: Observable<UUID | undefined>): Observable<boolean> {
         return loading.pipe(
             distinctUntilChanged(),
             switchMap((isLoading) =>
@@ -52,7 +53,9 @@ export class ReadStatusService {
                           timer(this.config.DELAYS.READ_STATUS.AFTER_LOADING).pipe(
                               switchMap(() => processingGraphId),
                               switchMap((id) =>
-                                  this.statuses$.pipe(map((statuses) => statuses.some((status) => status.processingGraphId === id))),
+                                  id === undefined
+                                      ? of(false)
+                                      : this.statuses$.pipe(map((statuses) => statuses.some((status) => status.processingGraphId === id))),
                               ),
                           ),
                       )
