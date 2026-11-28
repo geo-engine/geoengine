@@ -366,7 +366,7 @@ export class SessionApi extends runtime.BaseAPI {
 
     /**
      * Clients can poll this while a layer loads for long, to tell users why its tiles are late.
-     * Lists the processing graphs whose queries in the current session wait for reads that their data source rate limits, e.g. with HTTP 429. Empty while nothing is rate limited.
+     * Lists the processing graphs whose queries in the current session wait for reads that their data source rate limits, e.g. with HTTP 429. This includes reads that wait for a free worker while all workers retry rate limited reads, also those of other sessions. Empty while nothing is rate limited.
      */
     async readStatusHandlerRaw(initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<Array<ProcessingGraphReadStatus>>> {
         const requestOptions = await this.readStatusHandlerRequestOpts();
@@ -377,7 +377,7 @@ export class SessionApi extends runtime.BaseAPI {
 
     /**
      * Clients can poll this while a layer loads for long, to tell users why its tiles are late.
-     * Lists the processing graphs whose queries in the current session wait for reads that their data source rate limits, e.g. with HTTP 429. Empty while nothing is rate limited.
+     * Lists the processing graphs whose queries in the current session wait for reads that their data source rate limits, e.g. with HTTP 429. This includes reads that wait for a free worker while all workers retry rate limited reads, also those of other sessions. Empty while nothing is rate limited.
      */
     async readStatusHandler(initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<Array<ProcessingGraphReadStatus>> {
         const response = await this.readStatusHandlerRaw(initOverrides);

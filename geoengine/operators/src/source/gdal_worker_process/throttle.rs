@@ -141,7 +141,8 @@ pub fn report_throttled(event: ThrottleEvent) {
 }
 
 /// Hears about the reads of a query that their data source rate limits, e.g. to tell the user
-/// why tiles take long. Set per query, see `GdalProcessPoolAccess::read_status_listener`.
+/// why tiles take long. This includes reads that wait in the queue of the pool while all workers
+/// retry rate limited reads, also those of other queries. Set per query, see `GdalProcessPoolAccess::read_status_listener`.
 ///
 /// For each rate limited read, `read_throttled` is called for every [`ObservedThrottle`] (`first`
 /// for the first one), then `throttled_read_ended` exactly once: when the read is done, failed,

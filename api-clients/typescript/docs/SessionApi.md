@@ -9,7 +9,7 @@ All URIs are relative to *https://geoengine.io/api*
 | [**logoutHandler**](SessionApi.md#logouthandler) | **POST** /logout | Ends a session. |
 | [**oidcInit**](SessionApi.md#oidcinit) | **POST** /oidcInit | Initializes the Open Id Connect login procedure by requesting a parametrized url to the configured Id Provider. |
 | [**oidcLogin**](SessionApi.md#oidclogin) | **POST** /oidcLogin | Creates a session for a user via a login with Open Id Connect. This call must be preceded by a call to oidcInit and match the parameters of that call. |
-| [**readStatusHandler**](SessionApi.md#readstatushandler) | **GET** /session/readStatus | Lists the processing graphs whose queries in the current session wait for reads that their data source rate limits, e.g. with HTTP 429. Empty while nothing is rate limited. |
+| [**readStatusHandler**](SessionApi.md#readstatushandler) | **GET** /session/readStatus | Lists the processing graphs whose queries in the current session wait for reads that their data source rate limits, e.g. with HTTP 429. This includes reads that wait for a free worker while all workers retry rate limited reads, also those of other sessions. Empty while nothing is rate limited. |
 | [**registerUserHandler**](SessionApi.md#registeruserhandler) | **POST** /user | Registers a user. |
 | [**sessionHandler**](SessionApi.md#sessionhandler) | **GET** /session | Retrieves details about the current session. |
 | [**sessionProjectHandler**](SessionApi.md#sessionprojecthandler) | **POST** /session/project/{project} | Sets the active project of the session. |
@@ -341,7 +341,7 @@ No authorization required
 
 > Array&lt;ProcessingGraphReadStatus&gt; readStatusHandler()
 
-Lists the processing graphs whose queries in the current session wait for reads that their data source rate limits, e.g. with HTTP 429. Empty while nothing is rate limited.
+Lists the processing graphs whose queries in the current session wait for reads that their data source rate limits, e.g. with HTTP 429. This includes reads that wait for a free worker while all workers retry rate limited reads, also those of other sessions. Empty while nothing is rate limited.
 
 Clients can poll this while a layer loads for long, to tell users why its tiles are late.
 

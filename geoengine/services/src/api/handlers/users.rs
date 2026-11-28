@@ -236,7 +236,9 @@ fn seconds(duration: std::time::Duration) -> NonNegativeFiniteF64 {
 }
 
 /// Lists the processing graphs whose queries in the current session wait for reads that their
-/// data source rate limits, e.g. with HTTP 429. Empty while nothing is rate limited.
+/// data source rate limits, e.g. with HTTP 429. This includes reads that wait for a free worker
+/// while all workers retry rate limited reads, also those of other sessions. Empty while
+/// nothing is rate limited.
 ///
 /// Clients can poll this while a layer loads for long, to tell users why its tiles are late.
 #[utoipa::path(

@@ -64,7 +64,7 @@ class TestSessionApi(unittest.TestCase):
     def test_read_status_handler(self) -> None:
         """Test case for read_status_handler
 
-        Lists the processing graphs whose queries in the current session wait for reads that their data source rate limits, e.g. with HTTP 429. Empty while nothing is rate limited.
+        Lists the processing graphs whose queries in the current session wait for reads that their data source rate limits, e.g. with HTTP 429. This includes reads that wait for a free worker while all workers retry rate limited reads, also those of other sessions. Empty while nothing is rate limited.
         """
         pass
 

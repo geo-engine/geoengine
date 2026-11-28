@@ -4845,7 +4845,7 @@
         "tags": [
           "Session"
         ],
-        "summary": "Lists the processing graphs whose queries in the current session wait for reads that their\ndata source rate limits, e.g. with HTTP 429. Empty while nothing is rate limited.",
+        "summary": "Lists the processing graphs whose queries in the current session wait for reads that their\ndata source rate limits, e.g. with HTTP 429. This includes reads that wait for a free worker\nwhile all workers retry rate limited reads, also those of other sessions. Empty while\nnothing is rate limited.",
         "description": "Clients can poll this while a layer loads for long, to tell users why its tiles are late.",
         "operationId": "read_status_handler",
         "responses": {
