@@ -8,7 +8,7 @@
 
 use serde::{Deserialize, Serialize};
 use std::sync::{Arc, LazyLock, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// A request of a read was rate limited by its data source and is retried.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -17,6 +17,26 @@ pub struct ThrottleEvent {
     pub http_status: u16,
     /// The pause before the next attempt.
     pub retry_in: Duration,
+}
+
+/// A [`ThrottleEvent`] and when the pool received it from the worker.
+///
+/// Callers that join a read later get the event with its original time, so that an old rate
+/// limit does not count as a new one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ObservedThrottle {
+    pub event: ThrottleEvent,
+    pub at: Instant,
+}
+
+impl ObservedThrottle {
+    /// `event`, received now.
+    pub fn now(event: ThrottleEvent) -> Self {
+        Self {
+            event,
+            at: Instant::now(),
+        }
+    }
 }
 
 /// The HTTP statuses that mean that a data source rate limits requests.
@@ -123,11 +143,11 @@ pub fn report_throttled(event: ThrottleEvent) {
 /// Hears about the reads of a query that their data source rate limits, e.g. to tell the user
 /// why tiles take long. Set per query, see `GdalProcessPoolAccess::read_status_listener`.
 ///
-/// For each rate limited read, `read_throttled` is called for every [`ThrottleEvent`] (`first`
+/// For each rate limited read, `read_throttled` is called for every [`ObservedThrottle`] (`first`
 /// for the first one), then `throttled_read_ended` exactly once: when the read is done, failed,
 /// or the caller stopped waiting for it.
 pub trait ReadStatusListener: Send + Sync {
-    fn read_throttled(&self, event: ThrottleEvent, first: bool);
+    fn read_throttled(&self, throttle: ObservedThrottle, first: bool);
     fn throttled_read_ended(&self);
 }
 
@@ -136,7 +156,7 @@ pub trait ReadStatusListener: Send + Sync {
 pub struct NoopReadStatusListener;
 
 impl ReadStatusListener for NoopReadStatusListener {
-    fn read_throttled(&self, _event: ThrottleEvent, _first: bool) {}
+    fn read_throttled(&self, _throttle: ObservedThrottle, _first: bool) {}
 
     fn throttled_read_ended(&self) {}
 }

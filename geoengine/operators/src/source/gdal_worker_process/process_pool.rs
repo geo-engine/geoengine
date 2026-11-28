@@ -23,7 +23,7 @@ use super::{
         IpcProcessRasterResult, RasterInfo, WorkerRequest, WorkerResponse,
     },
     process_impl::{ChildProcessGuard, WorkerConfig, spawn_ipc_server_process},
-    throttle::{ReadStatusListener, ThrottleEvent},
+    throttle::{ObservedThrottle, ReadStatusListener, ThrottleEvent},
 };
 
 // --- Core Structural Parameters & Tuning Constants ---
@@ -313,10 +313,11 @@ struct InFlightRead {
     status: ReadStatus,
 }
 
-/// The latest [`ThrottleEvent`] of a read, `None` while its data source did not rate limit it.
+/// The latest [`ThrottleEvent`] of a read and when it arrived, `None` while its data source did
+/// not rate limit it.
 /// Shared by all callers of a deduplicated read, so that each of them can tell its user. The
 /// worker's companion thread updates it while the read runs.
-type ReadStatus = Arc<tokio::sync::watch::Sender<Option<ThrottleEvent>>>;
+type ReadStatus = Arc<tokio::sync::watch::Sender<Option<ObservedThrottle>>>;
 
 type SharedResult = Option<
     Arc<(
@@ -658,7 +659,7 @@ impl GdalProcessPool {
                             retry_in = ?event.retry_in,
                             "GDAL worker read is rate limited"
                         );
-                        status.send_replace(Some(event));
+                        status.send_replace(Some(ObservedThrottle::now(event)));
                     })
                 })
                 .and_then(|response| match response {
@@ -1255,8 +1256,8 @@ struct ThrottleReport<'l> {
 }
 
 impl ThrottleReport<'_> {
-    fn report(&mut self, event: ThrottleEvent) {
-        self.listener.read_throttled(event, !self.throttled);
+    fn report(&mut self, throttle: ObservedThrottle) {
+        self.listener.read_throttled(throttle, !self.throttled);
         self.throttled = true;
     }
 }
@@ -1272,16 +1273,17 @@ impl Drop for ThrottleReport<'_> {
 /// Waits for the result of a read, reporting its rate limits to `listener` meanwhile.
 async fn await_shared_result(
     rx: &mut tokio::sync::watch::Receiver<SharedResult>,
-    status_rx: &mut tokio::sync::watch::Receiver<Option<ThrottleEvent>>,
+    status_rx: &mut tokio::sync::watch::Receiver<Option<ObservedThrottle>>,
     listener: &dyn ReadStatusListener,
 ) -> Result<(), GdalProcessPoolError> {
     let mut throttle_report = ThrottleReport {
         listener,
         throttled: false,
     };
-    // a follower may join a read that is already rate limited
-    if let Some(event) = *status_rx.borrow_and_update() {
-        throttle_report.report(event);
+    // a follower may join a read that is already rate limited; it reports the event with the
+    // time it arrived, so that an old rate limit does not look new
+    if let Some(throttle) = *status_rx.borrow_and_update() {
+        throttle_report.report(throttle);
     }
     let mut status_open = true;
     while rx.borrow().is_none() {
@@ -1295,8 +1297,8 @@ async fn await_shared_result(
             changed = status_rx.changed(), if status_open => {
                 // the status closes when the read ends, its result follows
                 status_open = changed.is_ok();
-                if let Some(event) = status_open.then(|| *status_rx.borrow_and_update()).flatten() {
-                    throttle_report.report(event);
+                if let Some(throttle) = status_open.then(|| *status_rx.borrow_and_update()).flatten() {
+                    throttle_report.report(throttle);
                 }
             }
         }
@@ -2403,10 +2405,10 @@ mod tests {
             super::super::process_common::GdalDataGridVariant::AllValid { data } if data == vec![1]));
 
         let calls = listener.0.lock().unwrap();
-        let Some((Some((event, true)), "throttled")) = calls.first() else {
+        let Some((Some((throttle, true)), "throttled")) = calls.first() else {
             panic!("expected a rate limited request, got {:?}", *calls);
         };
-        assert_eq!(event.http_status, 429);
+        assert_eq!(throttle.event.http_status, 429);
         assert_eq!(calls.last(), Some(&(None, "ended")));
     }
 
@@ -2821,20 +2823,20 @@ mod tests {
         assert!(follower.await.unwrap().is_ok());
     }
 
-    /// A call of a [`ReadStatusListener`]: the event and `first` of `read_throttled`, `None` for
-    /// `throttled_read_ended`, and the name of the method.
-    type ListenerCall = (Option<(ThrottleEvent, bool)>, &'static str);
+    /// A call of a [`ReadStatusListener`]: the throttle and `first` of `read_throttled`, `None`
+    /// for `throttled_read_ended`, and the name of the method.
+    type ListenerCall = (Option<(ObservedThrottle, bool)>, &'static str);
 
     /// Records the calls of a [`ReadStatusListener`].
     #[derive(Default)]
     struct RecordingListener(Mutex<Vec<ListenerCall>>);
 
     impl ReadStatusListener for RecordingListener {
-        fn read_throttled(&self, event: ThrottleEvent, first: bool) {
+        fn read_throttled(&self, throttle: ObservedThrottle, first: bool) {
             self.0
                 .lock()
                 .unwrap()
-                .push((Some((event, first)), "throttled"));
+                .push((Some((throttle, first)), "throttled"));
         }
 
         fn throttled_read_ended(&self) {
@@ -2864,17 +2866,19 @@ mod tests {
             tokio::spawn(async move { leader_dispatcher.read_data::<u8>(msg_a.request).await });
         let queued = held.recv().await.unwrap();
 
-        queued.status.send_replace(Some(throttle_event(500)));
+        let first = ObservedThrottle::now(throttle_event(500));
+        queued.status.send_replace(Some(first));
         tokio::time::sleep(Duration::from_millis(20)).await;
 
-        // joins the read after its first event
+        // joins the read after its first event, which it reports with its original time
         let follower_dispatcher =
             GdalPoolDispatcher::new(pool).with_read_status_listener(follower_listener.clone());
         let follower =
             tokio::spawn(async move { follower_dispatcher.read_data::<u8>(msg_b.request).await });
         tokio::time::sleep(Duration::from_millis(20)).await;
 
-        queued.status.send_replace(Some(throttle_event(1000)));
+        let second = ObservedThrottle::now(throttle_event(1000));
+        queued.status.send_replace(Some(second));
         tokio::time::sleep(Duration::from_millis(20)).await;
 
         let _ = queued.respond_to.send(empty_read_result());
@@ -2885,16 +2889,16 @@ mod tests {
         assert_eq!(
             *leader_listener.0.lock().unwrap(),
             vec![
-                (Some((throttle_event(500), true)), "throttled"),
-                (Some((throttle_event(1000), false)), "throttled"),
+                (Some((first, true)), "throttled"),
+                (Some((second, false)), "throttled"),
                 (None, "ended"),
             ]
         );
         assert_eq!(
             *follower_listener.0.lock().unwrap(),
             vec![
-                (Some((throttle_event(500), true)), "throttled"),
-                (Some((throttle_event(1000), false)), "throttled"),
+                (Some((first, true)), "throttled"),
+                (Some((second, false)), "throttled"),
                 (None, "ended"),
             ]
         );
@@ -2924,7 +2928,8 @@ mod tests {
         let dispatcher = GdalPoolDispatcher::new(pool).with_read_status_listener(listener.clone());
         let read = tokio::spawn(async move { dispatcher.read_data::<u8>(msg.request).await });
         let queued = held.recv().await.unwrap();
-        queued.status.send_replace(Some(throttle_event(500)));
+        let throttle = ObservedThrottle::now(throttle_event(500));
+        queued.status.send_replace(Some(throttle));
         tokio::time::sleep(Duration::from_millis(20)).await;
 
         read.abort();
@@ -2932,10 +2937,7 @@ mod tests {
 
         assert_eq!(
             *listener.0.lock().unwrap(),
-            vec![
-                (Some((throttle_event(500), true)), "throttled"),
-                (None, "ended"),
-            ]
+            vec![(Some((throttle, true)), "throttled"), (None, "ended")]
         );
     }
 

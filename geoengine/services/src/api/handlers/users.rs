@@ -1376,7 +1376,7 @@ mod tests {
     ) {
         use crate::util::Identifier;
         use geoengine_operators::source::gdal_worker_process::{
-            GdalProcessPoolAccess, ThrottleEvent,
+            GdalProcessPoolAccess, ObservedThrottle, ThrottleEvent,
         };
 
         let session = create_session_helper(&app_ctx).await;
@@ -1391,10 +1391,10 @@ mod tests {
             .unwrap();
         let listener = query_ctx.read_status_listener();
         listener.read_throttled(
-            ThrottleEvent {
+            ObservedThrottle::now(ThrottleEvent {
                 http_status: 429,
                 retry_in: Duration::from_millis(1500),
-            },
+            }),
             true,
         );
 
@@ -1419,7 +1419,7 @@ mod tests {
     ) {
         use crate::util::Identifier;
         use geoengine_operators::source::gdal_worker_process::{
-            GdalProcessPoolAccess, ThrottleEvent,
+            GdalProcessPoolAccess, ObservedThrottle, ThrottleEvent,
         };
 
         let session = create_session_helper(&app_ctx).await;
@@ -1430,10 +1430,10 @@ mod tests {
             .query_context_reported_as(queried, ComputationId::new(), reported)
             .unwrap();
         query_ctx.read_status_listener().read_throttled(
-            ThrottleEvent {
+            ObservedThrottle::now(ThrottleEvent {
                 http_status: 429,
                 retry_in: Duration::from_secs(1),
-            },
+            }),
             true,
         );
 

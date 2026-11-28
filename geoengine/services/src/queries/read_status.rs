@@ -5,7 +5,9 @@
 use crate::contexts::SessionId;
 use crate::processing_graphs::processing_graph::ProcessingGraphId;
 use dashmap::{DashMap, mapref::entry::Entry};
-use geoengine_operators::source::gdal_worker_process::{ReadStatusListener, ThrottleEvent};
+use geoengine_operators::source::gdal_worker_process::{
+    ObservedThrottle, ReadStatusListener, ThrottleEvent,
+};
 use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -85,12 +87,13 @@ impl ReadStatusRegistry {
             .collect()
     }
 
+    /// Records `throttle` at the time it arrived, not now: a query that joins a read that was
+    /// rate limited long ago must not make the old rate limit visible again.
     fn read_throttled(
         &self,
         key: (SessionId, ProcessingGraphId),
-        event: ThrottleEvent,
+        throttle: ObservedThrottle,
         first: bool,
-        now: Instant,
     ) {
         match self.entries.entry(key) {
             Entry::Occupied(mut occupied) => {
@@ -98,17 +101,20 @@ impl ReadStatusRegistry {
                 if first {
                     reads.count = reads.count.saturating_add(1);
                 }
-                reads.last_event_at = now;
-                reads.last_event = event;
+                if throttle.at >= reads.last_event_at {
+                    reads.last_event_at = throttle.at;
+                    reads.last_event = throttle.event;
+                }
+                reads.since = reads.since.min(throttle.at);
             }
             // a read that is not `first` only finds no entry if it raced with its own end,
             // so it counts as a new read either way
             Entry::Vacant(vacant) => {
                 vacant.insert(ThrottledReads {
                     count: NonZeroUsize::MIN,
-                    since: now,
-                    last_event_at: now,
-                    last_event: event,
+                    since: throttle.at,
+                    last_event_at: throttle.at,
+                    last_event: throttle.event,
                 });
             }
         }
@@ -133,9 +139,8 @@ struct QueryReadStatusListener {
 }
 
 impl ReadStatusListener for QueryReadStatusListener {
-    fn read_throttled(&self, event: ThrottleEvent, first: bool) {
-        self.registry
-            .read_throttled(self.key, event, first, Instant::now());
+    fn read_throttled(&self, throttle: ObservedThrottle, first: bool) {
+        self.registry.read_throttled(self.key, throttle, first);
     }
 
     fn throttled_read_ended(&self) {
@@ -155,6 +160,10 @@ mod tests {
         }
     }
 
+    fn observed(event: ThrottleEvent, at: Instant) -> ObservedThrottle {
+        ObservedThrottle { event, at }
+    }
+
     #[test]
     fn it_reports_the_throttled_reads_of_a_session() {
         let registry = ReadStatusRegistry::new(Duration::from_secs(30));
@@ -163,15 +172,14 @@ mod tests {
         let graph = ProcessingGraphId::new();
         let start = Instant::now();
 
-        registry.read_throttled((session, graph), event(500), true, start);
-        registry.read_throttled((session, graph), event(500), true, start);
+        registry.read_throttled((session, graph), observed(event(500), start), true);
+        registry.read_throttled((session, graph), observed(event(500), start), true);
         registry.read_throttled(
             (session, graph),
-            event(1000),
+            observed(event(1000), start + Duration::from_secs(1)),
             false,
-            start + Duration::from_secs(1),
         );
-        registry.read_throttled((other_session, graph), event(500), true, start);
+        registry.read_throttled((other_session, graph), observed(event(500), start), true);
 
         assert_eq!(
             registry.session_status_at(session, start + Duration::from_secs(2)),
@@ -191,8 +199,8 @@ mod tests {
         let graph = ProcessingGraphId::new();
         let start = Instant::now();
 
-        registry.read_throttled((session, graph), event(500), true, start);
-        registry.read_throttled((session, graph), event(500), true, start);
+        registry.read_throttled((session, graph), observed(event(500), start), true);
+        registry.read_throttled((session, graph), observed(event(500), start), true);
 
         registry.throttled_read_ended((session, graph));
         assert_eq!(
@@ -212,7 +220,7 @@ mod tests {
         let graph = ProcessingGraphId::new();
         let start = Instant::now();
 
-        registry.read_throttled((session, graph), event(500), true, start);
+        registry.read_throttled((session, graph), observed(event(500), start), true);
 
         assert_eq!(
             registry
@@ -227,13 +235,48 @@ mod tests {
     }
 
     #[test]
+    fn it_keeps_the_time_of_an_event_that_is_reported_late() {
+        let registry = ReadStatusRegistry::new(Duration::from_secs(30));
+        let session = SessionId::new();
+        let graph = ProcessingGraphId::new();
+        let start = Instant::now();
+
+        registry.read_throttled((session, graph), observed(event(500), start), true);
+        // a query joins the read later and reports its old event, then the original read ends
+        registry.read_throttled((session, graph), observed(event(500), start), true);
+        registry.throttled_read_ended((session, graph));
+
+        assert_eq!(
+            registry.session_status_at(session, start + Duration::from_secs(31)),
+            [],
+            "the old event does not count as new"
+        );
+    }
+
+    #[test]
+    fn it_keeps_the_latest_event_when_an_older_one_arrives_later() {
+        let registry = ReadStatusRegistry::new(Duration::from_secs(30));
+        let session = SessionId::new();
+        let graph = ProcessingGraphId::new();
+        let start = Instant::now();
+        let later = start + Duration::from_secs(5);
+
+        registry.read_throttled((session, graph), observed(event(1000), later), true);
+        registry.read_throttled((session, graph), observed(event(500), start), true);
+
+        let status = registry.session_status_at(session, later);
+        assert_eq!(status[0].last_event, event(1000));
+        assert_eq!(status[0].throttled_for, Duration::from_secs(5));
+    }
+
+    #[test]
     fn it_reports_through_the_listener_of_a_query() {
         let registry = Arc::new(ReadStatusRegistry::new(Duration::from_secs(30)));
         let session = SessionId::new();
         let graph = ProcessingGraphId::new();
         let listener = registry.listener(session, graph);
 
-        listener.read_throttled(event(500), true);
+        listener.read_throttled(ObservedThrottle::now(event(500)), true);
         assert_eq!(registry.session_status(session).len(), 1);
 
         listener.throttled_read_ended();

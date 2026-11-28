@@ -26,7 +26,8 @@ pub use process_pool::{
 pub use reader::{GdalPoolReader, GdalProcessReadResult};
 pub use reader_mode::{GdalReaderMode, OverviewReaderState, ReaderState};
 pub use throttle::{
-    NoopReadStatusListener, ReadStatusListener, ThrottleEvent, noop_read_status_listener,
+    NoopReadStatusListener, ObservedThrottle, ReadStatusListener, ThrottleEvent,
+    noop_read_status_listener,
 };
 
 /// Computes a reduced-resolution spatial grid for a given overview level.
