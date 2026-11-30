@@ -9,6 +9,7 @@ use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::net::{TcpListener, TcpStream};
+use std::num::NonZeroU32;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -28,36 +29,63 @@ pub struct RangeServer {
     limiter: Option<Arc<Limiter>>,
 }
 
-/// The requests a server answers at most: `requests_per_second` on average, and `burst` at once
+/// The requests a server answers at most: `requests` per `per` on average, and `burst` at once
 /// after a pause. It answers the others with HTTP 429.
 #[derive(Debug, Clone, Copy)]
 pub struct RateLimit {
-    pub requests_per_second: f64,
-    pub burst: f64,
+    pub requests: NonZeroU32,
+    pub per: Duration,
+    pub burst: NonZeroU32,
 }
 
-/// A token bucket for a [`RateLimit`], shared by all connections of a server.
+impl RateLimit {
+    /// The time in which a server that answered no request may answer `burst` requests again.
+    pub fn refill_time(&self) -> Duration {
+        self.per
+            .mul_f64(f64::from(self.burst.get()) / f64::from(self.requests.get()))
+    }
+
+    /// The requests that the server may answer more after `elapsed`, as a fraction, so that
+    /// the time between requests adds up.
+    fn requests_in(&self, elapsed: Duration) -> f64 {
+        elapsed.as_secs_f64() / self.per.as_secs_f64() * f64::from(self.requests.get())
+    }
+}
+
+/// The requests a server with a [`RateLimit`] may answer at once.
+struct TokenBucket {
+    /// At most `burst`. A fraction, as requests accrue continuously over time and are spent
+    /// one by one.
+    available_requests: f64,
+    /// When `available_requests` last grew by the time since then.
+    refilled_at: Instant,
+}
+
+/// The [`TokenBucket`] of a [`RateLimit`], shared by all connections of a server.
 struct Limiter {
     limit: RateLimit,
-    bucket: Mutex<(f64, Instant)>,
-    rejected: AtomicU64,
+    bucket: Mutex<TokenBucket>,
+    /// The requests that the server answered with HTTP 429 since the last reset.
+    requests_answered_with_429: AtomicU64,
 }
 
 impl Limiter {
     /// Whether the server answers a request now.
     fn admit(&self) -> bool {
         let mut bucket = self.bucket.lock().expect("bucket lock");
-        let (tokens, refilled) = &mut *bucket;
         let now = Instant::now();
-        *tokens = (*tokens
-            + now.duration_since(*refilled).as_secs_f64() * self.limit.requests_per_second)
-            .min(self.limit.burst);
-        *refilled = now;
-        if *tokens >= 1. {
-            *tokens -= 1.;
+        bucket.available_requests = (bucket.available_requests
+            + self
+                .limit
+                .requests_in(now.duration_since(bucket.refilled_at)))
+        .min(f64::from(self.limit.burst.get()));
+        bucket.refilled_at = now;
+        if bucket.available_requests >= 1. {
+            bucket.available_requests -= 1.;
             true
         } else {
-            self.rejected.fetch_add(1, Ordering::Relaxed);
+            self.requests_answered_with_429
+                .fetch_add(1, Ordering::Relaxed);
             false
         }
     }
@@ -81,8 +109,11 @@ impl RangeServer {
         let limiter = limit.map(|limit| {
             Arc::new(Limiter {
                 limit,
-                bucket: Mutex::new((limit.burst, Instant::now())),
-                rejected: AtomicU64::new(0),
+                bucket: Mutex::new(TokenBucket {
+                    available_requests: f64::from(limit.burst.get()),
+                    refilled_at: Instant::now(),
+                }),
+                requests_answered_with_429: AtomicU64::new(0),
             })
         });
 
@@ -108,10 +139,10 @@ impl RangeServer {
     }
 
     /// The requests answered with HTTP 429 since the last reset.
-    pub fn rejected(&self) -> u64 {
-        self.limiter
-            .as_ref()
-            .map_or(0, |limiter| limiter.rejected.load(Ordering::Relaxed))
+    pub fn requests_answered_with_429(&self) -> u64 {
+        self.limiter.as_ref().map_or(0, |limiter| {
+            limiter.requests_answered_with_429.load(Ordering::Relaxed)
+        })
     }
 
     /// The GDAL path of a file in the served directory.
@@ -183,7 +214,9 @@ impl RangeServer {
     pub fn reset(&self) {
         self.counters.lock().expect("counter lock").clear();
         if let Some(limiter) = &self.limiter {
-            limiter.rejected.store(0, Ordering::Relaxed);
+            limiter
+                .requests_answered_with_429
+                .store(0, Ordering::Relaxed);
         }
     }
 }

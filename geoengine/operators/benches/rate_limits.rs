@@ -57,6 +57,7 @@ use geoengine_operators::{
     util::gdal::{gdal_open_dataset, gdal_parameters_from_dataset, raster_descriptor_from_dataset},
 };
 use std::{
+    num::NonZeroU32,
     path::{Path, PathBuf},
     sync::Arc,
     time::{Duration, Instant},
@@ -191,7 +192,7 @@ async fn read_all(env: &Env, datasets: &[NamedData], start: Instant) -> Vec<Dura
 struct Round {
     limited: Duration,
     limited_served: u64,
-    limited_rejected: u64,
+    limited_answered_with_429: u64,
     unlimited_first: Duration,
     unlimited_last: Duration,
 }
@@ -204,10 +205,12 @@ fn median(mut values: Vec<f64>) -> f64 {
 fn main() {
     let mut env = Env::new();
     let latency = Duration::from_millis(env_number("GEOENGINE_BENCH_LATENCY_MS", 20));
-    let requests_per_second = env_number("GEOENGINE_BENCH_RATE_LIMIT", 20.);
+    let requests_per_second: NonZeroU32 =
+        env_number("GEOENGINE_BENCH_RATE_LIMIT", NonZeroU32::new(20).unwrap());
     let limit = RateLimit {
-        requests_per_second,
-        burst: 2. * requests_per_second,
+        requests: requests_per_second,
+        per: Duration::from_secs(1),
+        burst: requests_per_second.saturating_mul(NonZeroU32::new(2).unwrap()),
     };
     let rounds = env_number("GEOENGINE_BENCH_ROUNDS", 3_usize);
 
@@ -247,7 +250,7 @@ fn main() {
     for round in 1..=rounds {
         env.clear_gdal_caches();
         // the bucket of the limited server fills up again
-        std::thread::sleep(Duration::from_secs_f64(limit.burst / requests_per_second));
+        std::thread::sleep(limit.refill_time());
         limited_server.reset();
         unlimited_server.reset();
 
@@ -263,7 +266,7 @@ fn main() {
         let result = Round {
             limited: limited_times.into_iter().max().unwrap(),
             limited_served: limited_server.totals().0,
-            limited_rejected: limited_server.rejected(),
+            limited_answered_with_429: limited_server.requests_answered_with_429(),
             unlimited_first: unlimited_times.iter().copied().min().unwrap(),
             unlimited_last: unlimited_times.into_iter().max().unwrap(),
         };
@@ -271,7 +274,7 @@ fn main() {
             "round {round}: limited {:.1} s, {} requests served, {} answered with 429; unlimited first tile {:.2} s, last tile {:.2} s",
             result.limited.as_secs_f64(),
             result.limited_served,
-            result.limited_rejected,
+            result.limited_answered_with_429,
             result.unlimited_first.as_secs_f64(),
             result.unlimited_last.as_secs_f64(),
         );
@@ -283,7 +286,7 @@ fn main() {
         "median: limited {:.1} s, {:.0} requests served, {:.0} answered with 429; unlimited first tile {:.2} s, last tile {:.2} s",
         column(|r| r.limited.as_secs_f64()),
         column(|r| r.limited_served as f64),
-        column(|r| r.limited_rejected as f64),
+        column(|r| r.limited_answered_with_429 as f64),
         column(|r| r.unlimited_first.as_secs_f64()),
         column(|r| r.unlimited_last.as_secs_f64()),
     );
