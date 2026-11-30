@@ -186,12 +186,9 @@ pub async fn render_tile<C: ApplicationContext>(
         .and_then(Symbology::into_raster_symbology)
         .map(|symbology| symbology.raster_colorizer);
     // the user knows the layer's processing graph, not the one around it that the tile is read
-    // with; registered like `/layers/{provider}/{layer}/processingGraphId` does, so the ids match
-    let layer_processing_graph = ctx
-        .db()
-        .register_processing_graph(layer.processing_graph.clone())
-        .instrument(debug_span!("register_layer_processing_graph"))
-        .await?;
+    // with; its id is the hash of the graph, as `/layers/{provider}/{layer}/processingGraphId`
+    // registers it, so that no tile writes to the database for it
+    let layer_processing_graph = ProcessingGraphId::from_hash(&layer.processing_graph);
     let tile = tile_on_grid(
         layer.processing_graph,
         &execution_context,
@@ -358,12 +355,9 @@ pub async fn render_coverage_tile<C: ApplicationContext>(
         .await?;
 
     // the user knows the layer's processing graph, not the one around it that the tile is read
-    // with; registered like `/layers/{provider}/{layer}/processingGraphId` does, so the ids match
-    let layer_processing_graph = ctx
-        .db()
-        .register_processing_graph(layer.processing_graph.clone())
-        .instrument(debug_span!("register_layer_processing_graph"))
-        .await?;
+    // with; its id is the hash of the graph, as `/layers/{provider}/{layer}/processingGraphId`
+    // registers it, so that no tile writes to the database for it
+    let layer_processing_graph = ProcessingGraphId::from_hash(&layer.processing_graph);
     // nearest neighbour, so that the values are values of the data
     let tile = tile_on_grid(layer.processing_graph, &execution_context, &query, |_| {
         Ok((WarpMethods::NEAREST, ()))
