@@ -150,8 +150,10 @@ where
     D: FnMut(&E, Duration) -> bool,
     L: FnMut(&E, RetryDecision),
 {
-    let now = Instant::now();
-    let start = now.checked_sub(progress.elapsed).unwrap_or(now);
+    // the time of earlier attempts is an offset, not a start in the past: `Instant` may not
+    // reach back that far, e.g. shortly after the host booted
+    let resumed = Instant::now();
+    let elapsed = || progress.elapsed.saturating_add(resumed.elapsed());
     let mut attempt = progress.failed_attempts + 1;
 
     loop {
@@ -167,7 +169,7 @@ where
             Some(GiveUpReason::RetriesExhausted)
         } else if limits
             .max_duration
-            .is_some_and(|max_duration| start.elapsed().saturating_add(delay) > max_duration)
+            .is_some_and(|max_duration| elapsed().saturating_add(delay) > max_duration)
         {
             Some(GiveUpReason::DurationExhausted)
         } else {
@@ -185,7 +187,7 @@ where
                 error,
                 progress: RetryProgress {
                     failed_attempts: attempt,
-                    elapsed: start.elapsed(),
+                    elapsed: elapsed(),
                 },
                 delay,
             };
