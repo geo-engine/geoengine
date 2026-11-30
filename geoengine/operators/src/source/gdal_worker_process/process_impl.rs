@@ -1713,7 +1713,7 @@ mod tests {
             panic!("expected a read handed back, got {outcome:?}");
         };
         assert!(error.is_rate_limited(), "{error:?}");
-        assert_eq!(progress.failed_attempts, 2);
+        assert_eq!(progress.next_attempt.get(), 3);
         assert_eq!(delay, Duration::from_secs(2));
         assert!(start.elapsed() >= Duration::from_secs(1));
 
@@ -1725,7 +1725,7 @@ mod tests {
             Some(RetryProgress::default()),
         );
         assert!(
-            matches!(outcome, RetryOutcome::Deferred { progress, .. } if progress.failed_attempts == 1),
+            matches!(outcome, RetryOutcome::Deferred { progress, .. } if progress.next_attempt.get() == 2),
             "{outcome:?}"
         );
         assert!(start.elapsed() < Duration::from_secs(1));

@@ -312,7 +312,7 @@ impl DeferredRetry {
     /// The progress of the read when it starts again at `now`.
     fn progress_at(&self, now: Instant) -> RetryProgress {
         RetryProgress {
-            failed_attempts: self.progress.failed_attempts,
+            next_attempt: self.progress.next_attempt,
             elapsed: self
                 .progress
                 .elapsed
@@ -2967,7 +2967,7 @@ mod tests {
             HandedBackRead {
                 event: throttle.event,
                 progress: RetryProgress {
-                    failed_attempts: 1,
+                    next_attempt: NonZeroUsize::new(2).unwrap(),
                     elapsed: Duration::from_secs(1),
                 },
             },
@@ -2997,8 +2997,8 @@ mod tests {
         assert_eq!(
             queue[0]
                 .deferred
-                .map(|deferred| deferred.progress.failed_attempts),
-            Some(1),
+                .map(|deferred| deferred.progress.next_attempt.get()),
+            Some(2),
             "the rate limited read retries first"
         );
         assert_eq!(
@@ -3042,7 +3042,7 @@ mod tests {
         state.try_dispatch();
 
         let retry = read_job(rx0.try_recv().unwrap()).retry;
-        assert_eq!(retry.failed_attempts, 1);
+        assert_eq!(retry.next_attempt.get(), 2);
         assert!(retry.elapsed >= Duration::from_secs(1), "the wait counts");
     }
 

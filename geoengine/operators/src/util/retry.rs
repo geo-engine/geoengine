@@ -1,3 +1,4 @@
+use std::num::NonZeroUsize;
 use std::time::{Duration, Instant};
 
 use futures::Future;
@@ -77,12 +78,22 @@ pub enum GiveUpReason {
 
 /// How far a retry loop of [`retry_sync_resumable`] got, so that another one, e.g. in another
 /// process, can continue it within the same limits.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct RetryProgress {
-    /// The number of attempts that failed so far.
-    pub failed_attempts: usize,
+    /// The number of the next attempt, counted from 1: one more than the attempts that failed.
+    pub next_attempt: NonZeroUsize,
     /// The time since the first attempt.
     pub elapsed: Duration,
+}
+
+impl Default for RetryProgress {
+    /// Before the first attempt.
+    fn default() -> Self {
+        Self {
+            next_attempt: NonZeroUsize::MIN,
+            elapsed: Duration::ZERO,
+        }
+    }
 }
 
 /// How [`retry_sync_resumable`] ended.
@@ -154,7 +165,7 @@ where
     // reach back that far, e.g. shortly after the host booted
     let resumed = Instant::now();
     let elapsed = || progress.elapsed.saturating_add(resumed.elapsed());
-    let mut attempt = progress.failed_attempts + 1;
+    let mut attempt = progress.next_attempt.get();
 
     loop {
         let error = match f() {
@@ -186,7 +197,8 @@ where
             return RetryOutcome::Deferred {
                 error,
                 progress: RetryProgress {
-                    failed_attempts: attempt,
+                    next_attempt: NonZeroUsize::new(attempt.saturating_add(1))
+                        .unwrap_or(NonZeroUsize::MAX),
                     elapsed: elapsed(),
                 },
                 delay,
@@ -476,7 +488,7 @@ mod tests {
         else {
             panic!("expected a deferred retry, got {outcome:?}");
         };
-        assert_eq!(progress.failed_attempts, 1);
+        assert_eq!(progress.next_attempt.get(), 2);
         assert_eq!(delay, Duration::from_secs(1));
 
         // the third failed attempt pauses for 4 s, the fourth is the last retry
@@ -484,7 +496,7 @@ mod tests {
         let outcome: RetryOutcome<(), _> = retry_sync_resumable(
             &limits,
             RetryProgress {
-                failed_attempts: 2,
+                next_attempt: NonZeroUsize::new(3).unwrap(),
                 elapsed: Duration::ZERO,
             },
             || Err(TestError::Transient),
@@ -496,13 +508,13 @@ mod tests {
         assert!(matches!(
             outcome,
             RetryOutcome::Deferred { delay, progress, .. }
-                if delay == Duration::from_secs(4) && progress.failed_attempts == 3
+                if delay == Duration::from_secs(4) && progress.next_attempt.get() == 4
         ));
 
         let outcome: RetryOutcome<(), _> = retry_sync_resumable(
             &limits,
             RetryProgress {
-                failed_attempts: 3,
+                next_attempt: NonZeroUsize::new(4).unwrap(),
                 elapsed: Duration::ZERO,
             },
             || Err(TestError::Transient),
@@ -532,7 +544,7 @@ mod tests {
         let outcome: RetryOutcome<(), _> = retry_sync_resumable(
             &limits,
             RetryProgress {
-                failed_attempts: 1,
+                next_attempt: NonZeroUsize::new(2).unwrap(),
                 elapsed: Duration::from_secs(9),
             },
             || Err(TestError::Transient),
