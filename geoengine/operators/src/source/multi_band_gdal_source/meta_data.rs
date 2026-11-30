@@ -59,11 +59,18 @@ impl Clone for Box<dyn MultiBandGdalMetaData> {
 
 /// The answer to [`MultiBandGdalMetaData::footprints`]: in parts of time steps in a row, where
 /// each step has data.
-pub type MultiBandGdalFootprints = BoxStream<'static, Result<Vec<(TimeInterval, StepFootprint)>>>;
+pub type MultiBandGdalFootprints = BoxStream<'static, Result<Vec<StepFootprint>>>;
 
 /// Where a time step has data.
 #[derive(Clone, Debug, PartialEq)]
-pub enum StepFootprint {
+pub struct StepFootprint {
+    pub time: TimeInterval,
+    pub area: StepArea,
+}
+
+/// Where in a time step there is data.
+#[derive(Clone, Debug, PartialEq)]
+pub enum StepArea {
     /// Somewhere in the query; the provider did not tell where, e.g. from a count of a catalog.
     Somewhere,
     /// Within these areas; none for a step without data.

@@ -37,7 +37,8 @@ pub use loading_info::{
     GdalMultiBand, MultiBandGdalLoadingInfo, MultiBandGdalLoadingInfoPart, TileFile,
 };
 pub use meta_data::{
-    MultiBandGdalFootprints, MultiBandGdalMetaData, MultiBandGdalMetaDataProvider, StepFootprint,
+    MultiBandGdalFootprints, MultiBandGdalMetaData, MultiBandGdalMetaDataProvider, StepArea,
+    StepFootprint,
 };
 use num::FromPrimitive;
 use serde::{Deserialize, Serialize};
@@ -404,13 +405,13 @@ where
                     crate::util::spawn_blocking_with_thread_pool(thread_pool.clone(), move || {
                         steps
                             .into_iter()
-                            .map(|(time, footprint)| {
-                                let bounds = match footprint {
+                            .map(|StepFootprint { time, area }| {
+                                let bounds = match area {
                                     // the provider did not tell where: the whole query
-                                    StepFootprint::Somewhere => {
+                                    StepArea::Somewhere => {
                                         FootprintBounds::from_boxes([query_bounds], max_boxes)
                                     }
-                                    StepFootprint::Areas(areas) => FootprintBounds::from_boxes(
+                                    StepArea::Areas(areas) => FootprintBounds::from_boxes(
                                         areas.iter().filter_map(|area| {
                                             geo_transform
                                                 .spatial_to_grid_bounds(area)
@@ -1216,14 +1217,14 @@ mod tests {
                         .into_iter()
                         .map(|step| {
                             // with data in every second step; otherwise from the files, of which it has none
-                            let footprint = if knows_availability
+                            let area = if knows_availability
                                 && step.start().inner().div_euclid(STEP_MS) % 2 == 0
                             {
-                                StepFootprint::Somewhere
+                                StepArea::Somewhere
                             } else {
-                                StepFootprint::Areas(vec![])
+                                StepArea::Areas(vec![])
                             };
-                            (step, footprint)
+                            StepFootprint { time: step, area }
                         })
                         .collect()
                 })
