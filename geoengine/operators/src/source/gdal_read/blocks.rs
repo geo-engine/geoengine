@@ -259,7 +259,7 @@ impl BlockIo {
             }
             .into()
         };
-        if file_level.factor.get() * file_factor.get() != factor.get() && newly_cached {
+        if file_level.factor.checked_mul(file_factor) != Some(factor) && newly_cached {
             tracing::info!(
                 "{} has no overview level {factor}, its level {} is read and resampled",
                 params.file_path.display(),
@@ -689,7 +689,7 @@ fn level_read(
     let columns = source_pixels(start_x, out_x, factor, layout.size_x, full_x)?;
     // the read's size in the file's own full-resolution pixels; for a coarser file, the pixels
     // of the level the output takes, as the size in the dataset's pixels is not the file's
-    let (size_x, size_y) = if file_factor.get() == 1 {
+    let (size_x, size_y) = if file_factor == NonZeroUsize::MIN {
         read_advise.gdal_read_widow.gdal_window_size()
     } else {
         (
