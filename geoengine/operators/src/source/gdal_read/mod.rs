@@ -274,6 +274,8 @@ impl FileRead {
                 } else {
                     reader_mode.tiling_to_dataset_read_advise(&file_grid, grid)
                 };
+                // only overview levels read coarser files: at the full resolution they have no
+                // read advise, as their grid is not the dataset's
                 let file_factor = reader_mode
                     .coarser_file_factor(&file_grid)
                     .unwrap_or(NonZeroUsize::MIN);
