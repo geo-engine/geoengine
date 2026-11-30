@@ -46,8 +46,7 @@ use snafu::ensure;
 use std::marker::PhantomData;
 use std::num::NonZeroU32;
 use std::time::Instant;
-use tokio_util::task::AbortOnDropHandle;
-use tracing::{Instrument as _, debug, trace};
+use tracing::{debug, trace};
 
 mod error;
 mod loading_info;
@@ -191,9 +190,9 @@ where
 
     /// The `parts` of a meta data answer, read ahead. The first part is read before this returns,
     /// so its errors come right away. The next part is read in the background while the caller
-    /// works on the current one, so at most two parts are held at a time. Unlike
-    /// [`crate::util::spawn_stream`], which reads its capacity plus one items ahead, it reads only one,
-    /// because a part can cost searches of a remote catalogue that are wasted if the query ends early.
+    /// works on the current one, so at most two parts are held at a time. Only one part is read
+    /// ahead, because a part can cost searches of a remote catalogue that are wasted if the query
+    /// ends early.
     async fn read_ahead<Part: Send + 'static>(
         mut parts: BoxStream<'static, Result<Part>>,
         ctx: &dyn QueryContext,
@@ -201,33 +200,8 @@ where
         let Some(first) = parts.try_next().await? else {
             return Ok(parts);
         };
-
-        let (sender, receiver) = tokio::sync::mpsc::channel(1);
-        let task = AbortOnDropHandle::new(
-            ctx.processing_runtime().spawn(
-                async move {
-                    // wait until the caller took the part before, then read the next one
-                    while let Ok(permit) = sender.reserve().await {
-                        match parts.next().await {
-                            Some(part) => permit.send(part),
-                            None => return,
-                        }
-                    }
-                }
-                .in_current_span(),
-            ),
-        );
-
-        let rest_parts = stream::unfold(Some((receiver, task)), |state| async move {
-            let (mut receiver, task) = state?;
-            match receiver.recv().await {
-                Some(part) => Some((part, Some((receiver, task)))),
-                // the task ended; a panic must not look like the end of the data
-                None => task.await.err().map(|error| (Err(error.into()), None)),
-            }
-        });
-
-        Ok(stream::once(async { Ok(first) }).chain(rest_parts).boxed())
+        let rest = crate::util::spawn_stream(&ctx.processing_runtime(), 1, async { Ok(parts) });
+        Ok(stream::once(async { Ok(first) }).chain(rest).boxed())
     }
 }
 
