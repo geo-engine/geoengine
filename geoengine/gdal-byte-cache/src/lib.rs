@@ -337,6 +337,8 @@ pub fn install(config: &ByteCacheConfig) -> std::io::Result<&'static ByteCache> 
         (*callbacks).read_multi_range = Some(read_multi_range);
         (*callbacks).advise_read = Some(advise_read);
         (*callbacks).eof = Some(eof);
+        (*callbacks).error = Some(error);
+        (*callbacks).clear_err = Some(clear_err);
         (*callbacks).close = Some(close);
         // no buffering on top: the cache file and the page cache are the buffer
         (*callbacks).nBufferSize = 0;
@@ -404,7 +406,8 @@ unsafe fn inner_path(filename: *const c_char) -> Option<CString> {
 /// Deletes the least recently used remote files while the directory holds more than
 /// `size_bytes`, down to [`LOW_WATERMARK_PERCENT`] of it; with a size of 0, all of them. Counts
 /// the allocated blocks, not the length, as the files are sparse. Touches only files the cache
-/// names ([`is_cache_stem`]). Also deletes the version links of deleted files.
+/// names ([`is_cache_stem`]). Also deletes the version links of deleted files, and links that
+/// workers left behind when they died.
 /// Returns the bytes kept and the files deleted.
 ///
 /// # Errors
@@ -428,6 +431,16 @@ pub fn sweep(directory: &Path, size_bytes: u64) -> std::io::Result<(u64, u64)> {
                 .ok()
                 .and_then(|target| target.to_str()?.rsplit(' ').next().map(str::to_string));
             links.push((path, stem));
+            continue;
+        }
+        // a link a worker was replacing when it died (see `share`)
+        if meta.is_symlink() && stem_ok {
+            let old = meta
+                .modified()
+                .is_ok_and(|at| at.elapsed().is_ok_and(|age| age > TOUCH_INTERVAL));
+            if old {
+                let _ = std::fs::remove_file(&path);
+            }
             continue;
         }
         let ours = meta.is_file()
@@ -528,6 +541,28 @@ impl CacheFile {
         ChunkLock::wait(&self.file, self.size + first, count, limit)
     }
 
+    /// The chunks of `first..=last` whose map bytes other handles hold locks on, as runs in any
+    /// order: what other workers download right now.
+    fn locked(&self, first: u64, last: u64) -> Vec<(u64, u64)> {
+        let mut held = Vec::new();
+        // the kernel reports one conflicting lock per call, not always the first
+        let mut open = vec![(first, last)];
+        while let Some((a, b)) = open.pop() {
+            let Some((c, d)) = conflicting_lock(&self.file, self.size + a, b - a + 1) else {
+                continue;
+            };
+            let (c, d) = (c.saturating_sub(self.size).max(a), (d - self.size).min(b));
+            held.push((c, d));
+            if a < c {
+                open.push((a, c - 1));
+            }
+            if d < b {
+                open.push((d + 1, b));
+            }
+        }
+        held
+    }
+
     fn allocated(&self) -> u64 {
         self.file.metadata().map_or(u64::MAX, |m| m.blocks() * 512)
     }
@@ -598,6 +633,30 @@ fn fcntl_lock(
     }
 }
 
+/// The first and last byte of a lock another open file description holds in bytes
+/// `start..start + len`, if any. `None` also if the file system has no such locks.
+fn conflicting_lock(file: &File, start: u64, len: u64) -> Option<(u64, u64)> {
+    // SAFETY: an all-zero `flock` is valid; the fields below are set as `fcntl` expects
+    let mut lock: libc::flock = unsafe { std::mem::zeroed() };
+    lock.l_type = libc::F_WRLCK as libc::c_short;
+    lock.l_whence = libc::SEEK_SET as libc::c_short;
+    lock.l_start = start as libc::off_t;
+    lock.l_len = len as libc::off_t;
+    // SAFETY: a valid descriptor and a valid `flock`, which the kernel fills
+    if unsafe { libc::fcntl(file.as_raw_fd(), libc::F_OFD_GETLK, &raw mut lock) } != 0
+        || c_int::from(lock.l_type) == libc::F_UNLCK
+    {
+        return None;
+    }
+    let first = (lock.l_start as u64).max(start);
+    // a length of 0 is a lock to the end of the file
+    let last = match lock.l_len {
+        0 => start + len - 1,
+        n => (lock.l_start as u64 + n as u64 - 1).min(start + len - 1),
+    };
+    (first <= last).then_some((first, last))
+}
+
 /// An open file: the inner handle, its cache file, and the position.
 struct Handle {
     cache: &'static ByteCache,
@@ -610,6 +669,8 @@ struct Handle {
     size: u64,
     position: u64,
     eof: bool,
+    /// a read failed, e.g. a download; GDAL asks for it to tell a failure from the file's end
+    failed: bool,
     /// when this handle last marked its file as used
     touched: Instant,
     /// the cache's `fetch_chunks`
@@ -634,9 +695,9 @@ impl Handle {
             self.touched = Instant::now();
         }
         let Some(file) = &self.file else {
-            return self
-                .inner_read(offset, &mut buffer[..len])
-                .map_or(0, |()| len);
+            let read = self.inner_read(offset, &mut buffer[..len]);
+            self.failed |= read.is_err();
+            return read.map_or(0, |()| len);
         };
         let (first, last) = (offset / CHUNK_SIZE, (end - 1) / CHUNK_SIZE);
         let present = file.present(first, last);
@@ -650,6 +711,7 @@ impl Handle {
             .map(|(a, b)| self.widen(file, first + a, first + b))
             .collect();
         let Ok(fetched) = self.fetch(file, &wanted) else {
+            self.failed = true;
             return 0;
         };
         let mut downloaded = vec![false; present.len()];
@@ -676,6 +738,7 @@ impl Handle {
                 // e.g. a disk error: the cached bytes are unknown, so read them from the source
                 && self.inner_read(from, part).is_err()
             {
+                self.failed = true;
                 return 0;
             }
         }
@@ -713,19 +776,60 @@ impl Handle {
     /// under locks on their map bytes, so that other workers missing the same chunks wait and
     /// then read them. Several runs are downloaded in one round, which the remote file systems
     /// do in parallel. Returns the downloaded runs by their first chunk.
+    ///
+    /// First the parts nobody else downloads, then the parts others hold locks on: waiting for
+    /// those first would put this worker's own request behind theirs, though the two can run at
+    /// the same time.
     fn fetch(&self, file: &CacheFile, wanted: &[(u64, u64)]) -> Result<Vec<(u64, Vec<u8>)>, ()> {
         // No locks for chunks that cannot be stored (the file's share is used up, or writes
         // fail): workers waiting for them would find them missing and download them one by one.
         let room = self.cache.max_file_bytes.saturating_sub(file.allocated()) / CHUNK_SIZE;
-        let _locks: Vec<_> = if room == 0 || self.unstored.get() {
-            Vec::new()
-        } else {
-            // ascending, so workers that want the same runs never wait for each other in a circle
-            wanted
-                .iter()
-                .map(|&(a, b)| file.lock(a, b - a + 1, self.cache.lock_wait))
-                .collect()
-        };
+        if room == 0 || self.unstored.get() {
+            return self.fetch_runs(file, wanted, None);
+        }
+        // one limit for all waits of a read, however many runs it has
+        let deadline = Instant::now() + self.cache.lock_wait;
+        let (mut free, mut busy) = (Vec::new(), Vec::new());
+        for &(a, b) in wanted {
+            let held = merge(file.locked(a, b));
+            let mut next = a;
+            for &(c, d) in &held {
+                if next < c {
+                    free.push((next, c - 1));
+                }
+                next = d + 1;
+            }
+            if next <= b {
+                free.push((next, b));
+            }
+            busy.extend(held);
+        }
+        let mut fetched = self.fetch_runs(file, &free, Some(deadline))?;
+        fetched.extend(self.fetch_runs(file, &busy, Some(deadline))?);
+        Ok(fetched)
+    }
+
+    /// [`Self::fetch`] for runs that are locked together, until `deadline`; without one, without
+    /// locks.
+    fn fetch_runs(
+        &self,
+        file: &CacheFile,
+        wanted: &[(u64, u64)],
+        deadline: Option<Instant>,
+    ) -> Result<Vec<(u64, Vec<u8>)>, ()> {
+        if wanted.is_empty() {
+            return Ok(Vec::new());
+        }
+        // ascending, so workers that want the same runs never wait for each other in a circle
+        let _locks: Vec<_> = deadline
+            .into_iter()
+            .flat_map(|deadline| {
+                wanted.iter().map(move |&(a, b)| {
+                    let limit = deadline.saturating_duration_since(Instant::now());
+                    file.lock(a, b - a + 1, limit)
+                })
+            })
+            .collect();
         let mut missing = Vec::new();
         for &(a, b) in wanted {
             let now = file.present(a, b);
@@ -1152,6 +1256,7 @@ unsafe extern "C" fn open(
         size,
         position: 0,
         eof: false,
+        failed: false,
         touched: Instant::now(),
         fetch_chunks: cache.fetch_chunks,
         unstored: std::cell::Cell::new(false),
@@ -1306,7 +1411,8 @@ unsafe extern "C" fn read(
     let buffer = unsafe { std::slice::from_raw_parts_mut(buffer.cast::<u8>(), len) };
     let got = h.read_at(h.position, buffer);
     h.position += got as u64;
-    if got < len {
+    // short without a failure: the end of the file
+    if got < len && !h.failed {
         h.eof = true;
     }
     got / size
@@ -1363,6 +1469,16 @@ unsafe fn byte_ranges(
 
 unsafe extern "C" fn eof(file: *mut c_void) -> c_int {
     c_int::from(unsafe { handle(file) }.eof)
+}
+
+unsafe extern "C" fn error(file: *mut c_void) -> c_int {
+    c_int::from(unsafe { handle(file) }.failed)
+}
+
+unsafe extern "C" fn clear_err(file: *mut c_void) {
+    let h = unsafe { handle(file) };
+    h.failed = false;
+    h.eof = false;
 }
 
 unsafe extern "C" fn close(file: *mut c_void) -> c_int {
@@ -1487,6 +1603,7 @@ mod tests {
             size,
             position: 0,
             eof: false,
+            failed: false,
             touched: Instant::now(),
             fetch_chunks: 1,
             unstored: std::cell::Cell::new(false),
@@ -2338,6 +2455,101 @@ mod tests {
             bytes[offset as usize..][..100]
         );
         assert!(start.elapsed() < TEST_LOCK_WAIT, "waited");
+    }
+
+    /// A read's own request must not wait behind another worker's download of other chunks.
+    #[test]
+    fn it_downloads_what_nobody_else_does_before_it_waits() {
+        let _ = cache();
+        let len = 3 * CHUNK_SIZE as usize;
+        let (_dir, path, bytes) = file(len);
+        let other = file_of(&path, 34, len as u64);
+        let hanging = other.lock(1, 1, Duration::ZERO).unwrap();
+        // seen by other handles only: a handle's own locks never conflict with it
+        assert_eq!(other.locked(0, 2), []);
+        assert_eq!(file_of(&path, 34, len as u64).locked(0, 2), [(1, 1)]);
+
+        let cached = cached_path(&path, 34);
+        std::thread::scope(|scope| {
+            let read = scope.spawn(|| read_range(&cached, 0, len));
+            std::thread::sleep(TEST_LOCK_WAIT / 3);
+            assert_eq!(other.present(0, 2), [1, 0, 1], "while it waits for chunk 1");
+            drop(hanging);
+            assert_eq!(read.join().unwrap(), bytes);
+        });
+    }
+
+    #[test]
+    fn it_waits_once_for_all_locks_of_a_read() {
+        let _ = cache();
+        let len = 3 * CHUNK_SIZE as usize;
+        let (_dir, path, bytes) = file(len);
+        let other = file_of(&path, 35, len as u64);
+        let _first = other.lock(0, 1, Duration::ZERO).unwrap();
+        let _last = other.lock(2, 1, Duration::ZERO).unwrap();
+
+        let start = Instant::now();
+        assert_eq!(read_range(&cached_path(&path, 35), 0, len), bytes);
+        let waited = start.elapsed();
+        assert!(waited >= TEST_LOCK_WAIT, "waited {waited:?}");
+        assert!(waited < TEST_LOCK_WAIT * 3 / 2, "waited {waited:?}");
+    }
+
+    #[test]
+    fn it_reports_a_failed_read_as_an_error_not_as_the_end_of_the_file() {
+        let _ = cache();
+        let (_dir, path, _) = file(10);
+        // as a remote file that lost its end after it was opened
+        let mut handle = handle_on(&path, 36, 2 * CHUNK_SIZE);
+        let mut buffer = vec![0_u8; 100];
+        let file: *mut c_void = (&raw mut handle).cast();
+        // SAFETY: a handle and a buffer of 100 bytes
+        unsafe {
+            assert_eq!(seek(file, CHUNK_SIZE, 0), 0);
+            assert_eq!(read(file, buffer.as_mut_ptr().cast(), 1, 100), 0);
+            assert_eq!((error(file), eof(file)), (1, 0));
+            clear_err(file);
+            assert_eq!(error(file), 0);
+            // beyond the end: no failure
+            assert_eq!(seek(file, 2 * CHUNK_SIZE, 0), 0);
+            assert_eq!(read(file, buffer.as_mut_ptr().cast(), 1, 100), 0);
+            assert_eq!((error(file), eof(file)), (0, 1));
+        }
+        close(&handle);
+    }
+
+    #[test]
+    fn it_sweeps_links_that_dead_workers_left_behind() {
+        let dir = tempfile::tempdir().unwrap();
+        let old = dir.path().join(format!("{}.123-0", key(1)));
+        let new = dir.path().join(format!("{}.123-1", key(2)));
+        for link in [&old, &new] {
+            std::os::unix::fs::symlink("1 2 3", link).unwrap();
+        }
+        let path = CString::new(old.as_os_str().as_encoded_bytes()).unwrap();
+        let hour_ago = libc::timespec {
+            tv_sec: SystemTime::now()
+                .duration_since(SystemTime::UNIX_EPOCH)
+                .unwrap()
+                .as_secs() as libc::time_t
+                - 3600,
+            tv_nsec: 0,
+        };
+        // SAFETY: a valid path and two times
+        let set = unsafe {
+            libc::utimensat(
+                libc::AT_FDCWD,
+                path.as_ptr(),
+                [hour_ago, hour_ago].as_ptr(),
+                libc::AT_SYMLINK_NOFOLLOW,
+            )
+        };
+        assert_eq!(set, 0);
+
+        sweep(dir.path(), 1 << 30).unwrap();
+
+        assert!(old.symlink_metadata().is_err());
+        assert!(new.symlink_metadata().is_ok(), "may still be renamed");
     }
 
     #[test]
