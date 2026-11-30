@@ -918,6 +918,19 @@ where
     ) -> Result<BoxStream<'a, Result<TimeInterval>>> {
         self.source.time_query(query, ctx).await
     }
+
+    async fn _footprint_query<'a>(
+        &'a self,
+        query: RasterQueryRectangle,
+        _precision: crate::engine::FootprintPrecision,
+        ctx: &'a dyn crate::engine::QueryContext,
+    ) -> Result<futures::stream::BoxStream<'a, Result<crate::engine::Footprint>>> {
+        // shortcut: data anywhere, the footprint of its source would have to be moved to its grid
+        // and grown by what each output pixel reads; do that with a footprint test
+        Ok(crate::engine::unknown_footprints(
+            self.time_query(query.time_interval(), ctx).await?,
+        ))
+    }
 }
 
 #[async_trait]
@@ -1394,6 +1407,16 @@ where
         ctx: &'a dyn QueryContext,
     ) -> Result<BoxStream<'a, Result<TimeInterval>>> {
         self.source.time_query(query, ctx).await
+    }
+
+    async fn _footprint_query<'a>(
+        &'a self,
+        query: RasterQueryRectangle,
+        precision: crate::engine::FootprintPrecision,
+        ctx: &'a dyn crate::engine::QueryContext,
+    ) -> Result<futures::stream::BoxStream<'a, Result<crate::engine::Footprint>>> {
+        // a type conversion keeps where the data is
+        self.source.footprint_query(query, precision, ctx).await
     }
 }
 
