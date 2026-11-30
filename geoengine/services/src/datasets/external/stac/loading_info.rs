@@ -247,7 +247,7 @@ impl MultiBandGdalMetaData for StacMultiBandMetaData {
                             .map(|(time, has_data)| StepFootprint {
                                 time,
                                 area: if has_data {
-                                    StepArea::Somewhere
+                                    StepArea::DataWithoutAreas
                                 } else {
                                     StepArea::Areas(Vec::new())
                                 },
@@ -4805,7 +4805,7 @@ mod grid_request_tests {
             [
                 StepFootprint {
                     time: interval(3),
-                    area: StepArea::Somewhere
+                    area: StepArea::DataWithoutAreas
                 },
                 StepFootprint {
                     time: interval(4),
@@ -4863,7 +4863,7 @@ mod grid_request_tests {
             .await
             .unwrap();
         assert_eq!(rest[0].area, StepArea::Areas(vec![]));
-        assert_eq!(rest[1].area, StepArea::Somewhere);
+        assert_eq!(rest[1].area, StepArea::DataWithoutAreas);
     }
 
     #[tokio::test]
@@ -4891,7 +4891,7 @@ mod grid_request_tests {
             .first_availability(bounds(0.1, 0.4), window(5, 7))
             .await
             .unwrap();
-        assert_eq!(info[0].area, StepArea::Somewhere);
+        assert_eq!(info[0].area, StepArea::DataWithoutAreas);
         assert_eq!(info[1].area, StepArea::Areas(vec![]));
     }
 
@@ -4928,7 +4928,7 @@ mod grid_request_tests {
             .first_availability(bounds(0.1, 0.4), window(3, 5))
             .await
             .unwrap();
-        assert_eq!(info[0].area, StepArea::Somewhere);
+        assert_eq!(info[0].area, StepArea::DataWithoutAreas);
         assert_eq!(info[1].area, StepArea::Areas(vec![]));
         assert_eq!(starts.lock().unwrap().len(), 0);
 
@@ -5086,7 +5086,7 @@ mod grid_request_tests {
             .first_availability(bounds(0.1, 0.4), window(3, 5))
             .await
             .unwrap();
-        assert_eq!(info[0].area, StepArea::Somewhere);
+        assert_eq!(info[0].area, StepArea::DataWithoutAreas);
         assert_eq!(info[1].area, StepArea::Areas(vec![]));
         assert_eq!(starts.lock().unwrap().len(), 2);
     }

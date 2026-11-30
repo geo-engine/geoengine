@@ -408,7 +408,7 @@ where
                             .map(|StepFootprint { time, area }| {
                                 let bounds = match area {
                                     // the provider did not tell where: the whole query
-                                    StepArea::Somewhere => {
+                                    StepArea::DataWithoutAreas => {
                                         FootprintBounds::from_boxes([query_bounds], max_boxes)
                                     }
                                     StepArea::Areas(areas) => FootprintBounds::from_boxes(
@@ -1220,7 +1220,7 @@ mod tests {
                             let area = if knows_availability
                                 && step.start().inner().div_euclid(STEP_MS) % 2 == 0
                             {
-                                StepArea::Somewhere
+                                StepArea::DataWithoutAreas
                             } else {
                                 StepArea::Areas(vec![])
                             };

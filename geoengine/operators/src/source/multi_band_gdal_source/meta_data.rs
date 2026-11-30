@@ -71,8 +71,8 @@ pub struct StepFootprint {
 /// Where in a time step there is data.
 #[derive(Clone, Debug, PartialEq)]
 pub enum StepArea {
-    /// Somewhere in the query; the provider did not tell where, e.g. from a count of a catalog.
-    Somewhere,
+    /// There is data in the query, but the provider gives no areas, e.g. from a count of a catalog.
+    DataWithoutAreas,
     /// Within these areas; none for a step without data.
     Areas(Vec<SpatialPartition2D>),
 }
