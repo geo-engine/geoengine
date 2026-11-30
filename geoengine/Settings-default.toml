@@ -334,8 +334,9 @@ endpoint = "http://127.0.0.1:4317"
 
 [gdal_process_pool.worker.retry]
 # Limits for retrying a failed open or read of a file in a GDAL worker. A dataset sets how often
-# its files are retried (STAC: 99 times); pauses start at 1 s and double. A missing file or a
-# denied access is never retried. A worker that retries holds one of `max_active_processes`, also
+# its files are retried (STAC: 99 times); pauses start at 1 s and double. A rate limit (HTTP 429
+# or 503) does not count against these retries: it is retried within `max_duration_seconds`,
+# also for datasets without retries. A missing file or a denied access is never retried. A worker that retries holds one of `max_active_processes`, also
 # after the request was cancelled, so retries are capped in time.
 # A worker waits out the rate limit (HTTP 429 or 503) of a read itself for up to
 # `rate_limit_wait_in_worker_seconds`, then hands the read to the pool. The pool retries it after

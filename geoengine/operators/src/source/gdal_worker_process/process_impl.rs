@@ -517,6 +517,9 @@ impl GdalHandling {
                 result
             },
             IpcProcessError::is_permanent,
+            // a rate limit is retried within `max_duration_seconds`, also for datasets without
+            // retries, as GDAL did before it left rate limits to the worker
+            |error| !error.is_rate_limited(),
             // a short rate limit is waited out here, a longer one by the pool
             |error, delay| {
                 if progress.is_none() || !error.is_rate_limited() {
@@ -1722,6 +1725,40 @@ mod tests {
             "{outcome:?}"
         );
         assert!(start.elapsed() < Duration::from_secs(1));
+    }
+
+    /// A rate limit does not count against the retries of a dataset: one without retries is
+    /// retried too, within `max_duration_seconds`.
+    #[test]
+    #[serial_test::serial]
+    fn it_retries_rate_limits_of_datasets_without_retries() {
+        hide_gdal_errors();
+
+        let server = Server::run();
+        server.expect(
+            Expectation::matching(request::path("/bucket/slow.tif"))
+                .times(1..)
+                .respond_with(s3_error(429, "SlowDown")),
+        );
+        expect_empty_s3_listings(&server);
+        let params = GdalDatasetParameters {
+            retry: None,
+            ..s3_mock_params(&server, "slow.tif")
+        };
+
+        let outcome = GdalHandling::load_raster_info_resumable(
+            &mut GdalDatasetHolder::new(WorkerRetryConfig {
+                rate_limit_wait_in_worker_seconds: 0,
+                ..WorkerRetryConfig::default()
+            }),
+            &params,
+            Some(RetryProgress::default()),
+        );
+
+        assert!(
+            matches!(outcome, RetryOutcome::Deferred { ref error, .. } if error.is_rate_limited()),
+            "the rate limit is retried by the pool, not given up: {outcome:?}"
+        );
     }
 
     #[test]

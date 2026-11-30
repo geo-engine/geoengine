@@ -119,6 +119,7 @@ where
         RetryProgress::default(),
         f,
         is_permanent,
+        |_| true,
         |_, _| false,
         on_failure,
     ) {
@@ -130,17 +131,22 @@ where
 /// [`retry_sync`] that continues from `progress`, and that returns instead of pausing before a
 /// retry of an error for which `defer` is true, so that the caller schedules the retry. `defer`
 /// gets the error and the pause that the retry would wait for here.
-pub fn retry_sync_resumable<F, T, E, P, D, L>(
+///
+/// An error for which `counts_against_max_retries` is false is retried within `max_duration`
+/// of the `limits` only, however often it occurs, e.g. a rate limit that a data source keeps up.
+pub fn retry_sync_resumable<F, T, E, P, C, D, L>(
     limits: &SyncRetryLimits,
     progress: RetryProgress,
     mut f: F,
     is_permanent: P,
+    counts_against_max_retries: C,
     mut defer: D,
     mut on_failure: L,
 ) -> RetryOutcome<T, E>
 where
     F: FnMut() -> std::result::Result<T, E>,
     P: Fn(&E) -> bool,
+    C: Fn(&E) -> bool,
     D: FnMut(&E, Duration) -> bool,
     L: FnMut(&E, RetryDecision),
 {
@@ -157,7 +163,7 @@ where
 
         let give_up = if is_permanent(&error) {
             Some(GiveUpReason::Permanent)
-        } else if attempt > limits.max_retries {
+        } else if counts_against_max_retries(&error) && attempt > limits.max_retries {
             Some(GiveUpReason::RetriesExhausted)
         } else if limits
             .max_duration
@@ -458,6 +464,7 @@ mod tests {
             RetryProgress::default(),
             || Err(TestError::Transient),
             |e| *e == TestError::Permanent,
+            |_| true,
             |_, _| true,
             |_, _| {},
         );
@@ -480,6 +487,7 @@ mod tests {
             },
             || Err(TestError::Transient),
             |e| *e == TestError::Permanent,
+            |_| true,
             |_, _| true,
             |_, decision| decisions.push(decision),
         );
@@ -497,6 +505,7 @@ mod tests {
             },
             || Err(TestError::Transient),
             |e| *e == TestError::Permanent,
+            |_| true,
             |_, _| true,
             |_, decision| decisions.push(decision),
         );
@@ -526,10 +535,39 @@ mod tests {
             },
             || Err(TestError::Transient),
             |e| *e == TestError::Permanent,
+            |_| true,
             |_, _| true,
             |_, _| {},
         );
 
         assert_eq!(outcome, RetryOutcome::Done(Err(TestError::Transient)));
+    }
+
+    #[test]
+    fn it_retries_errors_that_do_not_count_against_max_retries_within_the_duration() {
+        let mut calls = 0;
+        let mut decisions = Vec::new();
+
+        let outcome = retry_sync_resumable(
+            &SyncRetryLimits {
+                max_duration: Some(Duration::from_secs(1)),
+                ..sync_limits(0)
+            },
+            RetryProgress::default(),
+            || {
+                calls += 1;
+                if calls < 4 {
+                    Err(TestError::Transient)
+                } else {
+                    Ok(calls)
+                }
+            },
+            |e| *e == TestError::Permanent,
+            |_| false,
+            |_, _| false,
+            |_, decision| decisions.push(decision),
+        );
+
+        assert_eq!(outcome, RetryOutcome::Done(Ok(4)), "{decisions:?}");
     }
 }
