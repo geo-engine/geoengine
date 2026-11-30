@@ -687,30 +687,32 @@ fn level_read(
     let full_x = NonZeroUsize::new(full.size_x.checked_mul(file_factor.get())?)?;
     let rows = source_pixels(start_y, out_y, factor, layout.size_y, full_y)?;
     let columns = source_pixels(start_x, out_x, factor, layout.size_x, full_x)?;
+    let (&first_row, &last_row) = (rows.first()?, rows.last()?);
+    let (&first_column, &last_column) = (columns.first()?, columns.last()?);
     // the read's size in the file's own full-resolution pixels; for a coarser file, the pixels
     // of the level the output takes, as the size in the dataset's pixels is not the file's
     let (size_x, size_y) = if file_factor == NonZeroUsize::MIN {
         read_advise.gdal_read_widow.gdal_window_size()
     } else {
         (
-            (columns[columns.len() - 1] - columns[0] + 1) * file_level.factor.get(),
-            (rows[rows.len() - 1] - rows[0] + 1) * file_level.factor.get(),
+            (last_column - first_column + 1) * file_level.factor.get(),
+            (last_row - first_row + 1) * file_level.factor.get(),
         )
     };
     // the pixels the output takes, as a read of the finer level starting at its first one
     let advise = GdalReadAdvise {
         gdal_read_widow: GdalReadWindow::new(
             GridIdx2D::new([
-                (rows[0] * file_level.factor.get()) as isize,
-                (columns[0] * file_level.factor.get()) as isize,
+                (first_row * file_level.factor.get()) as isize,
+                (first_column * file_level.factor.get()) as isize,
             ]),
             GridShape2D::new([size_y, size_x]),
         ),
         read_window_bounds: GridBoundingBox2D::new_min_max(
             0,
-            (rows[rows.len() - 1] - rows[0]) as isize,
+            (last_row - first_row) as isize,
             0,
-            (columns[columns.len() - 1] - columns[0]) as isize,
+            (last_column - first_column) as isize,
         )
         .ok()?,
         ..read_advise
