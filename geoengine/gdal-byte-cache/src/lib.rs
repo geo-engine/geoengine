@@ -614,6 +614,8 @@ struct Handle {
     touched: Instant,
     /// the cache's `fetch_chunks`
     fetch_chunks: u64,
+    /// whether the last chunks could not be written, e.g. a full directory
+    unstored: std::cell::Cell<bool>,
 }
 
 impl Handle {
@@ -712,11 +714,18 @@ impl Handle {
     /// then read them. Several runs are downloaded in one round, which the remote file systems
     /// do in parallel. Returns the downloaded runs by their first chunk.
     fn fetch(&self, file: &CacheFile, wanted: &[(u64, u64)]) -> Result<Vec<(u64, Vec<u8>)>, ()> {
-        // ascending, so workers that want the same runs never wait for each other in a circle
-        let _locks: Vec<_> = wanted
-            .iter()
-            .map(|&(a, b)| file.lock(a, b - a + 1, self.cache.lock_wait))
-            .collect();
+        // No locks for chunks that cannot be stored (the file's share is used up, or writes
+        // fail): workers waiting for them would find them missing and download them one by one.
+        let room = self.cache.max_file_bytes.saturating_sub(file.allocated()) / CHUNK_SIZE;
+        let _locks: Vec<_> = if room == 0 || self.unstored.get() {
+            Vec::new()
+        } else {
+            // ascending, so workers that want the same runs never wait for each other in a circle
+            wanted
+                .iter()
+                .map(|&(a, b)| file.lock(a, b - a + 1, self.cache.lock_wait))
+                .collect()
+        };
         let mut missing = Vec::new();
         for &(a, b) in wanted {
             let now = file.present(a, b);
@@ -742,8 +751,12 @@ impl Handle {
             // its share by their runs; lock the whole map while checking if that matters.
             let room = self.cache.max_file_bytes.saturating_sub(file.allocated()) / CHUNK_SIZE;
             let chunks = (d - c + 1).min(room);
-            if chunks > 0 && file.store(*c, chunks, bytes).is_err() {
-                self.cache.failed_write();
+            if chunks > 0 {
+                let failed = file.store(*c, chunks, bytes).is_err();
+                self.unstored.set(failed);
+                if failed {
+                    self.cache.failed_write();
+                }
             }
         }
         Ok(fetched)
@@ -952,11 +965,26 @@ fn known(cache: &ByteCache, key: &str, inner: &CStr) -> Option<Version> {
     Some(version)
 }
 
+/// The target of the link of a remote file that does not exist.
+const MISSING: &str = "missing";
+
+/// Whether a worker found less than [`ByteCacheConfig::version_check`] ago that the remote file
+/// does not exist. The sweep deletes such links, so a new file is found after its interval at the
+/// latest.
+fn known_missing(cache: &ByteCache, key: &str, inner: &CStr) -> bool {
+    let link = version_link(cache, key, inner.to_bytes());
+    let fresh = std::fs::symlink_metadata(&link)
+        .and_then(|meta| meta.modified())
+        .is_ok_and(|at| at.elapsed().is_ok_and(|age| age < cache.version_trust));
+    fresh && std::fs::read_link(&link).is_ok_and(|target| target.as_os_str() == MISSING)
+}
+
 /// Whether this or another worker knew a version of the remote file, even an outdated one: the
 /// cache then holds the file's start, so checking the version need not download it again.
 fn seen(cache: &ByteCache, key: &str, inner: &CStr) -> bool {
     lock(&cache.versions).contains(&(key.to_string(), inner.to_bytes().to_vec()))
-        || std::fs::symlink_metadata(version_link(cache, key, inner.to_bytes())).is_ok()
+        || std::fs::read_link(version_link(cache, key, inner.to_bytes()))
+            .is_ok_and(|target| target.as_os_str() != MISSING)
 }
 
 /// Runs `f` with an open of a remote file downloading only the least of its start
@@ -972,7 +1000,6 @@ unsafe fn with_least_ingest<R>(f: impl FnOnce() -> R) -> R {
 /// Remembers the version of a remote file that the inner file system just reported, for this
 /// worker and, through its link, for the others.
 fn remember(cache: &ByteCache, key: &str, inner: &CStr, stat: &libc::stat64) -> Version {
-    static TEMPORARY: AtomicU64 = AtomicU64::new(0);
     let (size, mtime) = (stat.st_size as u64, stat.st_mtime);
     let mut hash = Sha256::new();
     hash.update(key.as_bytes());
@@ -990,20 +1017,30 @@ fn remember(cache: &ByteCache, key: &str, inner: &CStr, stat: &libc::stat64) -> 
         (key.to_string(), inner.to_bytes().to_vec()),
         (version.clone(), Instant::now()),
     );
-    // replaced at once by a rename, so another worker reads the old or the new version
+    share(
+        cache,
+        key,
+        inner,
+        &format!("{size} {mtime} {}", version.stem),
+    );
+    version
+}
+
+/// Sets the link of a remote file to `target`, for the other workers.
+fn share(cache: &ByteCache, key: &str, inner: &CStr, target: &str) {
+    static TEMPORARY: AtomicU64 = AtomicU64::new(0);
+    // replaced at once by a rename, so another worker reads the old or the new target
     let link = version_link(cache, key, inner.to_bytes());
     let temporary = link.with_extension(format!(
         "{}-{}",
         std::process::id(),
         TEMPORARY.fetch_add(1, Ordering::Relaxed)
     ));
-    let target = format!("{size} {mtime} {}", version.stem);
     if std::os::unix::fs::symlink(target, &temporary).is_ok()
         && std::fs::rename(&temporary, &link).is_err()
     {
         let _ = std::fs::remove_file(&temporary);
     }
-    version
 }
 
 /// Runs `f` with the GDAL config option `name` set to `value` in this thread.
@@ -1055,7 +1092,16 @@ unsafe extern "C" fn open(
     });
     let (version, handle) = match known {
         Some(version) => (version, std::ptr::null_mut()),
+        // the workers that waited while another one found no file need not ask again
+        None if known_missing(cache, key, &inner) => {
+            set_errno(true);
+            return std::ptr::null_mut();
+        }
         None => {
+            // GDAL keeps a file's size and modification time for the life of the process, so
+            // without this, a worker that knew the file would report its old version unasked
+            // SAFETY: a valid path
+            unsafe { gdal_sys::VSICurlPartialClearCache(inner.as_ptr()) };
             // SAFETY: a valid path and buffer; the handle is closed in `close` or below. Opened as
             // without the cache, with errors reported, so that a missing file stays "not found"
             // (see `open_failed`); the stat after it is answered from what the open learned.
@@ -1063,7 +1109,11 @@ unsafe extern "C" fn open(
                 VSIErrorReset();
                 let handle = gdal_sys::VSIFOpenExL(inner.as_ptr(), c"rb".as_ptr(), 1);
                 if handle.is_null() {
-                    open_failed();
+                    let not_found = not_found();
+                    if not_found {
+                        share(cache, key, &inner, MISSING);
+                    }
+                    set_errno(not_found);
                     return None;
                 }
                 let mut stat: libc::stat64 = std::mem::zeroed();
@@ -1104,27 +1154,32 @@ unsafe extern "C" fn open(
         eof: false,
         touched: Instant::now(),
         fetch_chunks: cache.fetch_chunks,
+        unstored: std::cell::Cell::new(false),
     }))
     .cast()
 }
 
-/// Sets `errno` for GDAL, which reports a failed open of the plugin as `<path>: strerror(errno)`:
-/// "No such file or directory" for a remote file that does not exist (HTTP 404, or an object
-/// store's "object not found"), as the worker tells missing files by that message, and an I/O
-/// error otherwise, not whatever `errno` was left.
+/// Whether the inner open failed because the remote file does not exist: HTTP 404, or an object
+/// store's "object not found".
 ///
 /// # Safety
 /// Call right after the inner open failed, before other GDAL calls.
-unsafe fn open_failed() {
+unsafe fn not_found() -> bool {
     // SAFETY: GDAL returns its last error and message, the message valid until the next error
-    let not_found = unsafe {
+    unsafe {
         let msg = VSIGetLastErrorMsg();
         VSIGetLastErrorNo() == VSIE_OBJECT_NOT_FOUND
             || (!msg.is_null()
                 && CStr::from_ptr(msg)
                     .to_bytes()
                     .starts_with(b"HTTP response code: 404"))
-    };
+    }
+}
+
+/// Sets `errno` for GDAL, which reports a failed open of the plugin as `<path>: strerror(errno)`:
+/// "No such file or directory" for a remote file that does not exist, as the worker tells missing
+/// files by that message, and an I/O error otherwise, not whatever `errno` was left.
+fn set_errno(not_found: bool) {
     // SAFETY: the calling thread's errno
     unsafe { *libc::__errno_location() = if not_found { libc::ENOENT } else { libc::EIO } };
 }
@@ -1163,6 +1218,12 @@ unsafe extern "C" fn stat(
         }
         return 0;
     }
+    if known_missing(cache, key, &inner) {
+        return -1;
+    }
+    // as in `open`: GDAL must ask, not answer from what this process knew
+    // SAFETY: a valid path
+    unsafe { gdal_sys::VSICurlPartialClearCache(inner.as_ptr()) };
     // SAFETY: the buffer is GDAL's, filled by the inner file system
     let result = if seen(cache, key, &inner) {
         unsafe { with_least_ingest(|| gdal_sys::VSIStatExL(inner.as_ptr(), stat_buf, flags)) }
@@ -1428,6 +1489,7 @@ mod tests {
             eof: false,
             touched: Instant::now(),
             fetch_chunks: 1,
+            unstored: std::cell::Cell::new(false),
         }
     }
 
@@ -2140,6 +2202,142 @@ mod tests {
             [1, 1, 1, 1, 0, 1]
         );
         close(&handle);
+    }
+
+    /// Sets the options for reading from the range server over HTTP; process-wide, hence serial.
+    fn remote_options() {
+        for (name, value) in [
+            ("CPL_VSIL_CURL_ALLOWED_EXTENSIONS", ".tif"),
+            ("GDAL_DISABLE_READDIR_ON_OPEN", "EMPTY_DIR"),
+            ("GDAL_HTTP_NETRC", "NO"),
+        ] {
+            gdal::config::set_config_option(name, value).unwrap();
+        }
+    }
+
+    /// As after the version check interval: this worker's memory of the file's version is gone and
+    /// the shared link is an hour old.
+    fn outdate(n: u64, remote: &Path) {
+        let (_, cache) = cache();
+        lock(&cache.versions).clear();
+        let link = CString::new(
+            version_link(cache, &key(n), remote.as_os_str().as_encoded_bytes())
+                .into_os_string()
+                .into_encoded_bytes(),
+        )
+        .unwrap();
+        let hour_ago = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap()
+            .as_secs() as libc::time_t
+            - 3600;
+        let old = libc::timespec {
+            tv_sec: hour_ago,
+            tv_nsec: 0,
+        };
+        // SAFETY: a valid path and two times
+        let set = unsafe {
+            libc::utimensat(
+                libc::AT_FDCWD,
+                link.as_ptr(),
+                [old, old].as_ptr(),
+                libc::AT_SYMLINK_NOFOLLOW,
+            )
+        };
+        assert_eq!(set, 0);
+    }
+
+    fn size_of(path: &CStr) -> Option<i64> {
+        // SAFETY: a valid path and buffer
+        unsafe {
+            let mut stat: libc::stat64 = std::mem::zeroed();
+            (gdal_sys::VSIStatExL(path.as_ptr(), (&raw mut stat).cast(), 0) == 0)
+                .then_some(stat.st_size)
+        }
+    }
+
+    /// GDAL keeps what it learned about a file, so the check must make it ask again.
+    #[test]
+    #[serial_test::serial]
+    fn it_notices_a_replaced_file_in_the_worker_that_knew_it() {
+        let _ = cache();
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("a.tif"), vec![1_u8; 1000]).unwrap();
+        let server =
+            super::test_range_server::RangeServer::start(dir.path().into(), Duration::ZERO);
+        let remote = PathBuf::from(server.vsicurl_path("a.tif"));
+        let cached = CString::new(wrap(&remote, &key(31)).unwrap().to_str().unwrap()).unwrap();
+        remote_options();
+        assert_eq!(read_range(&cached, 0, 2000), vec![1_u8; 1000]);
+
+        std::fs::write(dir.path().join("a.tif"), vec![2_u8; 500]).unwrap();
+        assert_eq!(size_of(&cached), Some(1000), "trusted for the interval");
+        outdate(31, &remote);
+
+        assert_eq!(size_of(&cached), Some(500));
+        assert_eq!(read_range(&cached, 0, 2000), vec![2_u8; 500]);
+    }
+
+    /// A missing file is asked for once, not by every worker that waited for the first to ask.
+    #[test]
+    #[serial_test::serial]
+    fn it_shares_that_a_file_does_not_exist() {
+        let _ = cache();
+        let dir = tempfile::tempdir().unwrap();
+        let server =
+            super::test_range_server::RangeServer::start(dir.path().into(), Duration::ZERO);
+        let remote = PathBuf::from(server.vsicurl_path("none.tif"));
+        let cached = CString::new(wrap(&remote, &key(32)).unwrap().to_str().unwrap()).unwrap();
+        remote_options();
+        let open = || {
+            // SAFETY: a valid path; a file that opens is closed
+            unsafe {
+                *libc::__errno_location() = 0;
+                let file = gdal_sys::VSIFOpenL(cached.as_ptr(), c"rb".as_ptr());
+                let errno = *libc::__errno_location();
+                if !file.is_null() {
+                    gdal_sys::VSIFCloseL(file);
+                }
+                (file.is_null(), errno)
+            }
+        };
+        assert_eq!(open(), (true, libc::ENOENT));
+        let requests = server.not_found();
+        assert!(requests > 0);
+
+        // as another worker: GDAL's own knowledge of the file is gone
+        unsafe { gdal_sys::VSICurlClearCache() };
+        assert_eq!(open(), (true, libc::ENOENT));
+        assert_eq!(size_of(&cached), None);
+        assert_eq!(server.not_found(), requests, "not asked again");
+
+        // the file appears: found once the link is outdated or swept
+        std::fs::write(dir.path().join("none.tif"), [3_u8; 10]).unwrap();
+        sweep(&cache().1.directory, 1 << 40).unwrap();
+        assert_eq!(read_range(&cached, 0, 10), vec![3_u8; 10]);
+    }
+
+    /// Chunks that cannot be stored are not locked: waiting for them saves no download.
+    #[test]
+    fn it_waits_for_no_chunks_of_a_file_that_used_up_its_share() {
+        let _ = cache();
+        let len = 300 * CHUNK_SIZE as usize;
+        let (_dir, path, bytes) = file(len);
+        assert_eq!(read_range(&cached_path(&path, 33), 0, len), bytes);
+        let other = file_of(&path, 33, len as u64);
+        // file systems that allocate late report the blocks only then
+        other.file.sync_all().unwrap();
+        assert!(other.allocated() >= TEST_FILE_CAP);
+        assert_eq!(other.present(299, 299), [0], "beyond the share");
+        let _hanging = other.lock(299, 1, Duration::ZERO).unwrap();
+
+        let start = Instant::now();
+        let offset = 299 * CHUNK_SIZE;
+        assert_eq!(
+            read_range(&cached_path(&path, 33), offset, 100),
+            bytes[offset as usize..][..100]
+        );
+        assert!(start.elapsed() < TEST_LOCK_WAIT, "waited");
     }
 
     #[test]
