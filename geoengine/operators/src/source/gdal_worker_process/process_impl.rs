@@ -2,14 +2,14 @@ use super::{
     GdalDatasetGeoTransform, GdalDatasetParameters, GdalMetadataMapping,
     process_common::{
         GdalDataGridVariant, GdalIpcPayload, GdalReadAdvise, GdalReadWindow, IpcProcessError,
-        IpcProcessGdalErrorKind, RasterInfo, level_of_factor,
+        RasterInfo, level_of_factor,
     },
-    throttle::{ThrottleEvent, report_throttled, throttling_status_of_error_message},
+    throttle::report_throttled,
 };
 use crate::util::{
     GdalConfigOptions,
     gdal::{band_levels, gdal_open_ex_gdal_error, identify_spatial_reference},
-    retry::{RetryDecision, SyncRetryLimits, retry_sync},
+    retry::{RetryDecision, RetryOutcome, RetryProgress, SyncRetryLimits, retry_sync_resumable},
 };
 use float_cmp::approx_eq;
 use gdal::{
@@ -411,6 +411,18 @@ impl GdalDatasetHolder {
     }
 }
 
+/// The pauses of the GDAL process pool between attempts of the reads of a data source that
+/// rate limits them, see `DomainGate`: as a worker pauses between retries of one read.
+pub(super) fn rate_limit_backoff(config: WorkerRetryConfig) -> SyncRetryLimits {
+    SyncRetryLimits {
+        max_retries: usize::MAX,
+        initial_delay: GDAL_RETRY_INITIAL_BACKOFF,
+        backoff_factor: GDAL_RETRY_EXPONENTIAL_BACKOFF_FACTOR,
+        max_delay: Some(Duration::from_secs(config.max_backoff_seconds)),
+        max_duration: None,
+    }
+}
+
 pub struct GdalHandling;
 
 impl GdalHandling {
@@ -463,19 +475,25 @@ impl GdalHandling {
     /// open and the read with backoff within the dataset's number of retries and the
     /// [`WorkerRetryConfig`] of `cache`. Remote paths clear their VSI cache on failure. A missing
     /// file or a denied access is never retried.
+    ///
+    /// With a `progress`, the retries continue from it, and a rate limited attempt is not retried
+    /// here but returned as [`RetryOutcome::Deferred`]: the pool then pauses all reads of the data
+    /// source instead of each worker on its own.
     fn open_with_retry<R>(
         cache: &mut GdalDatasetHolder,
         dataset_params: &GdalDatasetParameters,
+        progress: Option<RetryProgress>,
         read: impl Fn(&mut GdalDataset, &GdalDatasetParameters) -> Result<R, IpcProcessError>,
-    ) -> Result<R, IpcProcessError> {
+    ) -> RetryOutcome<R, IpcProcessError> {
         let is_remote = dataset_params.is_remote();
         let limits = Self::retry_limits(dataset_params, cache.retry);
         let dp = &dataset_params;
 
         // Wrap both OPEN and READ actions inside the retry loop
 
-        retry_sync(
+        retry_sync_resumable(
             &limits,
+            progress.unwrap_or_default(),
             || {
                 let ds = match cache.get_or_open(dp) {
                     Ok(dataset) => dataset,
@@ -494,6 +512,7 @@ impl GdalHandling {
                 })
             },
             IpcProcessError::is_permanent,
+            |error| progress.is_some() && error.is_rate_limited(),
             |error, decision| {
                 Self::log_retry_decision(dp, &limits, error, decision);
                 Self::report_rate_limited_retry(error, decision);
@@ -501,22 +520,23 @@ impl GdalHandling {
         )
     }
 
+    /// The result of [`Self::open_with_retry`] without a progress, which never defers.
+    fn retried_in_place<R>(
+        outcome: RetryOutcome<R, IpcProcessError>,
+    ) -> Result<R, IpcProcessError> {
+        match outcome {
+            RetryOutcome::Done(result) => result,
+            RetryOutcome::Deferred { error, .. } => Err(error),
+        }
+    }
+
     /// Reports a retry of a read that the data source rate limited, see [`report_throttled`].
     fn report_rate_limited_retry(error: &IpcProcessError, decision: RetryDecision) {
-        let RetryDecision::RetryAfter { delay, .. } = decision else {
-            return;
-        };
-        let IpcProcessError::GdalError {
-            kind: IpcProcessGdalErrorKind::RateLimited,
-            details,
-        } = error
-        else {
-            return;
-        };
-        report_throttled(ThrottleEvent {
-            http_status: throttling_status_of_error_message(details).unwrap_or(429),
-            retry_in: delay,
-        });
+        if let RetryDecision::RetryAfter { delay, .. } = decision
+            && let Some(event) = error.throttle_event(delay)
+        {
+            report_throttled(event);
+        }
     }
 
     ///
@@ -530,7 +550,25 @@ impl GdalHandling {
         read_advise: GdalReadAdvise,
         level_factor: Option<NonZeroUsize>,
     ) -> Result<super::process_common::GdalIpcPayload<T>, IpcProcessError> {
-        Self::open_with_retry(cache, dataset_params, |ds, params| {
+        Self::retried_in_place(Self::load_tile_data_resumable(
+            cache,
+            dataset_params,
+            read_advise,
+            level_factor,
+            None,
+        ))
+    }
+
+    /// [`Self::load_tile_data_with_dataset_retry`] that continues the retries from `progress`
+    /// and defers rate limited ones to the caller, see [`Self::open_with_retry`].
+    pub fn load_tile_data_resumable<T: Pixel + GdalType + FromPrimitive>(
+        cache: &mut GdalDatasetHolder,
+        dataset_params: &GdalDatasetParameters,
+        read_advise: GdalReadAdvise,
+        level_factor: Option<NonZeroUsize>,
+        progress: Option<RetryProgress>,
+    ) -> RetryOutcome<super::process_common::GdalIpcPayload<T>, IpcProcessError> {
+        Self::open_with_retry(cache, dataset_params, progress, |ds, params| {
             Self::load_tile_data(ds, params, read_advise, level_factor)
         })
     }
@@ -545,7 +583,21 @@ impl GdalHandling {
         cache: &mut GdalDatasetHolder,
         dataset_params: &GdalDatasetParameters,
     ) -> Result<RasterInfo, IpcProcessError> {
-        Self::open_with_retry(cache, dataset_params, |ds, params| {
+        Self::retried_in_place(Self::load_raster_info_resumable(
+            cache,
+            dataset_params,
+            None,
+        ))
+    }
+
+    /// [`Self::load_raster_info_with_dataset_retry`] that continues the retries from `progress`
+    /// and defers rate limited ones to the caller, see [`Self::open_with_retry`].
+    pub fn load_raster_info_resumable(
+        cache: &mut GdalDatasetHolder,
+        dataset_params: &GdalDatasetParameters,
+        progress: Option<RetryProgress>,
+    ) -> RetryOutcome<RasterInfo, IpcProcessError> {
+        Self::open_with_retry(cache, dataset_params, progress, |ds, params| {
             let band = ds.rasterband(params.rasterband_channel)?;
             let band_type = band.band_type();
             let data_type = RasterDataType::from_gdal_data_type(band_type).map_err(|_| {
@@ -1245,7 +1297,12 @@ mod tests {
             spawn_ipc_server_process::<WorkerRequest, WorkerResponse>(&WorkerConfig::default())
                 .unwrap();
 
-        sender.send(WorkerRequest::Read(Box::new(msg))).unwrap();
+        sender
+            .send(WorkerRequest::Read {
+                message: Box::new(msg),
+                retry: None,
+            })
+            .unwrap();
         let rx_result = receiver
             .recv()
             .inspect_err(|e| panic!("IPC receive: {e:?}"))

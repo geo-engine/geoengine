@@ -75,30 +75,84 @@ pub enum GiveUpReason {
     DurationExhausted,
 }
 
+/// How far a retry loop of [`retry_sync_resumable`] got, so that another one, e.g. in another
+/// process, can continue it within the same limits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+pub struct RetryProgress {
+    /// The number of attempts that failed so far.
+    pub failed_attempts: usize,
+    /// The time since the first attempt.
+    pub elapsed: Duration,
+}
+
+/// How [`retry_sync_resumable`] ended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RetryOutcome<T, E> {
+    /// The value or the error that is not retried.
+    Done(std::result::Result<T, E>),
+    /// The error is retried, but by the caller: the next attempt is due after `delay` and
+    /// continues from `progress`.
+    Deferred {
+        error: E,
+        progress: RetryProgress,
+        delay: Duration,
+    },
+}
+
 /// Calls `f` until it succeeds, it fails with an error for which `is_permanent` is true, or the
 /// `limits` are reached. Pauses between attempts grow exponentially and block the thread.
 ///
 /// `on_failure` is called after every failed attempt with what happens next, e.g. for logging.
 pub fn retry_sync<F, T, E, P, L>(
     limits: &SyncRetryLimits,
-    mut f: F,
+    f: F,
     is_permanent: P,
-    mut on_failure: L,
+    on_failure: L,
 ) -> std::result::Result<T, E>
 where
     F: FnMut() -> std::result::Result<T, E>,
     P: Fn(&E) -> bool,
     L: FnMut(&E, RetryDecision),
 {
-    let start = Instant::now();
-    let mut delay = limits.initial_delay;
-    let mut attempt = 1;
+    match retry_sync_resumable(
+        limits,
+        RetryProgress::default(),
+        f,
+        is_permanent,
+        |_| false,
+        on_failure,
+    ) {
+        RetryOutcome::Done(result) => result,
+        RetryOutcome::Deferred { error, .. } => Err(error),
+    }
+}
+
+/// [`retry_sync`] that continues from `progress`, and that returns instead of pausing before a
+/// retry of an error for which `defer` is true, so that the caller schedules the retry.
+pub fn retry_sync_resumable<F, T, E, P, D, L>(
+    limits: &SyncRetryLimits,
+    progress: RetryProgress,
+    mut f: F,
+    is_permanent: P,
+    defer: D,
+    mut on_failure: L,
+) -> RetryOutcome<T, E>
+where
+    F: FnMut() -> std::result::Result<T, E>,
+    P: Fn(&E) -> bool,
+    D: Fn(&E) -> bool,
+    L: FnMut(&E, RetryDecision),
+{
+    let now = Instant::now();
+    let start = now.checked_sub(progress.elapsed).unwrap_or(now);
+    let mut attempt = progress.failed_attempts + 1;
 
     loop {
         let error = match f() {
-            Ok(value) => return Ok(value),
+            Ok(value) => return RetryOutcome::Done(Ok(value)),
             Err(error) => error,
         };
+        let delay = limits.delay_before_retry(attempt);
 
         let give_up = if is_permanent(&error) {
             Some(GiveUpReason::Permanent)
@@ -115,17 +169,36 @@ where
 
         if let Some(reason) = give_up {
             on_failure(&error, RetryDecision::GiveUp { attempt, reason });
-            return Err(error);
+            return RetryOutcome::Done(Err(error));
         }
 
         on_failure(&error, RetryDecision::RetryAfter { attempt, delay });
+        if defer(&error) {
+            return RetryOutcome::Deferred {
+                error,
+                progress: RetryProgress {
+                    failed_attempts: attempt,
+                    elapsed: start.elapsed(),
+                },
+                delay,
+            };
+        }
         std::thread::sleep(delay);
-
         attempt += 1;
-        delay = Duration::try_from_secs_f64(delay.as_secs_f64() * limits.backoff_factor)
-            .unwrap_or(Duration::MAX);
-        if let Some(max_delay) = limits.max_delay {
-            delay = delay.min(max_delay);
+    }
+}
+
+impl SyncRetryLimits {
+    /// The pause after the failed `attempt`, counted from 1.
+    pub fn delay_before_retry(&self, attempt: usize) -> Duration {
+        let exponent = i32::try_from(attempt.saturating_sub(1)).unwrap_or(i32::MAX);
+        let delay = Duration::try_from_secs_f64(
+            self.initial_delay.as_secs_f64() * self.backoff_factor.powi(exponent),
+        )
+        .unwrap_or(Duration::MAX);
+        match self.max_delay {
+            Some(max_delay) => delay.min(max_delay),
+            None => delay,
         }
     }
 }
@@ -369,5 +442,93 @@ mod tests {
             })
         );
         assert!(start.elapsed() < Duration::from_millis(100));
+    }
+
+    #[test]
+    fn retry_sync_resumable_defers_and_continues_within_the_limits() {
+        let limits = SyncRetryLimits {
+            initial_delay: Duration::from_secs(1),
+            max_delay: Some(Duration::from_secs(4)),
+            ..sync_limits(3)
+        };
+
+        let outcome: RetryOutcome<(), _> = retry_sync_resumable(
+            &limits,
+            RetryProgress::default(),
+            || Err(TestError::Transient),
+            |e| *e == TestError::Permanent,
+            |_| true,
+            |_, _| {},
+        );
+        let RetryOutcome::Deferred {
+            progress, delay, ..
+        } = outcome
+        else {
+            panic!("expected a deferred retry, got {outcome:?}");
+        };
+        assert_eq!(progress.failed_attempts, 1);
+        assert_eq!(delay, Duration::from_secs(1));
+
+        // the third failed attempt pauses for 4 s, the fourth is the last retry
+        let mut decisions = Vec::new();
+        let outcome: RetryOutcome<(), _> = retry_sync_resumable(
+            &limits,
+            RetryProgress {
+                failed_attempts: 2,
+                elapsed: Duration::ZERO,
+            },
+            || Err(TestError::Transient),
+            |e| *e == TestError::Permanent,
+            |_| true,
+            |_, decision| decisions.push(decision),
+        );
+        assert!(matches!(
+            outcome,
+            RetryOutcome::Deferred { delay, progress, .. }
+                if delay == Duration::from_secs(4) && progress.failed_attempts == 3
+        ));
+
+        let outcome: RetryOutcome<(), _> = retry_sync_resumable(
+            &limits,
+            RetryProgress {
+                failed_attempts: 3,
+                elapsed: Duration::ZERO,
+            },
+            || Err(TestError::Transient),
+            |e| *e == TestError::Permanent,
+            |_| true,
+            |_, decision| decisions.push(decision),
+        );
+        assert_eq!(outcome, RetryOutcome::Done(Err(TestError::Transient)));
+        assert_eq!(
+            decisions.last(),
+            Some(&RetryDecision::GiveUp {
+                attempt: 4,
+                reason: GiveUpReason::RetriesExhausted
+            })
+        );
+    }
+
+    #[test]
+    fn retry_sync_resumable_counts_the_elapsed_time_of_earlier_attempts() {
+        let limits = SyncRetryLimits {
+            initial_delay: Duration::from_secs(1),
+            max_duration: Some(Duration::from_secs(10)),
+            ..sync_limits(99)
+        };
+
+        let outcome: RetryOutcome<(), _> = retry_sync_resumable(
+            &limits,
+            RetryProgress {
+                failed_attempts: 1,
+                elapsed: Duration::from_secs(9),
+            },
+            || Err(TestError::Transient),
+            |e| *e == TestError::Permanent,
+            |_| true,
+            |_, _| {},
+        );
+
+        assert_eq!(outcome, RetryOutcome::Done(Err(TestError::Transient)));
     }
 }

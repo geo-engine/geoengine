@@ -335,6 +335,10 @@ endpoint = "http://127.0.0.1:4317"
 # its files are retried (STAC: 99 times); pauses start at 1 s and double. A missing file or a
 # denied access is never retried. A worker that retries holds one of `max_active_processes`, also
 # after the request was cancelled, so retries are capped in time.
+# Reads of remote files that the data source rate limits (HTTP 429 or 503) are not retried by
+# their worker: the pool pauses all reads of the same host or bucket and credentials, lets one
+# read probe the data source after the pause, and releases the others once it gets through. The
+# pause of a data source grows like that of a read, within `max_backoff_seconds`.
 # Longest pause between two attempts.
 max_backoff_seconds = 8
 # No retry starts after this time from the first attempt. A tile waiting for its files longer

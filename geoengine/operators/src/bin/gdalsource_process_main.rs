@@ -7,7 +7,7 @@ use geoengine_operators::source::gdal_worker_process::{
     GdalDatasetParameters, OpenTelemetryConfig, WorkerConfig, WorkerLoggingConfig,
     process_common::{
         GdalIpcBytePayload, GdalReadAdvise, GdalRequest, IpcChannelMessagePayload,
-        IpcChannelResult, IpcProcessError, IpcProcessRasterResult, WorkerRequest, WorkerResponse,
+        IpcChannelResult, IpcProcessError, WorkerRequest, WorkerResponse,
     },
     process_impl::{GdalDatasetHolder, GdalHandling, WorkerRetryConfig, setup_client},
     throttle::{
@@ -15,6 +15,7 @@ use geoengine_operators::source::gdal_worker_process::{
         set_throttle_reporter,
     },
 };
+use geoengine_operators::util::retry::{RetryOutcome, RetryProgress};
 use ipc_channel::ipc::IpcSender;
 use num::FromPrimitive;
 use opentelemetry::trace::TracerProvider as _;
@@ -271,6 +272,7 @@ fn handle_request(
         read_id: _,
         request,
     }: IpcChannelMessagePayload,
+    retry: Option<RetryProgress>,
     dataset_cache: &mut GdalDatasetHolder,
     sender: &IpcSender<WorkerResponse>,
 ) -> Result<(), IpcProcessError> {
@@ -284,12 +286,15 @@ fn handle_request(
             read_advise,
             data_type,
             level_factor,
+            retry,
             dataset_cache,
             sender,
         ),
-        GdalRequest::Header => send_result(
-            GdalHandling::load_raster_info_with_dataset_retry(dataset_cache, &dataset_params)
-                .map(IpcChannelResult::RasterInfo),
+        GdalRequest::Header => send_outcome(
+            map_done(
+                GdalHandling::load_raster_info_resumable(dataset_cache, &dataset_params, retry),
+                |info| Ok(IpcChannelResult::RasterInfo(info)),
+            ),
             sender,
         ),
     }
@@ -300,6 +305,7 @@ fn raster_type_dispatch(
     read_advise: GdalReadAdvise,
     data_type: geoengine_datatypes::raster::RasterDataType,
     level_factor: Option<NonZeroUsize>,
+    retry: Option<RetryProgress>,
     dataset_cache: &mut GdalDatasetHolder,
     sender: &IpcSender<WorkerResponse>,
 ) -> Result<(), IpcProcessError> {
@@ -310,6 +316,7 @@ fn raster_type_dispatch(
                 dataset_params,
                 read_advise,
                 level_factor,
+                retry,
                 dataset_cache,
                 sender,
             )
@@ -347,8 +354,8 @@ fn run(token: Token, retry: WorkerRetryConfig) {
 
     // Loop runs indefinitely, reusing the process and its GDAL dataset cache
     while let Ok(message) = receiver.recv() {
-        let payload = match message {
-            WorkerRequest::Read(message) => message.0,
+        let (payload, retry) = match message {
+            WorkerRequest::Read { message, retry } => (message.0, retry),
             WorkerRequest::ClearCaches => {
                 dataset_cache.clear_caches();
                 if sender.send(WorkerResponse::CachesCleared).is_err() {
@@ -367,7 +374,7 @@ fn run(token: Token, retry: WorkerRetryConfig) {
         .entered();
 
         // If helper returns an error, it means the underlying IPC channel is completely broken
-        if let Err(err) = handle_request(payload, &mut dataset_cache, &sender) {
+        if let Err(err) = handle_request(payload, retry, &mut dataset_cache, &sender) {
             tracing::error!("Fatal IPC channel error: {err:?}. Exiting worker thread.");
             break;
         }
@@ -378,28 +385,66 @@ fn read_and_send<T: GdalType + Pixel + FromPrimitive>(
     dataset_params: &GdalDatasetParameters,
     read_advise: GdalReadAdvise,
     level_factor: Option<NonZeroUsize>,
+    retry: Option<RetryProgress>,
     dataset_cache: &mut GdalDatasetHolder,
     sender: &IpcSender<WorkerResponse>,
 ) -> Result<(), IpcProcessError> {
-    let result = GdalHandling::load_tile_data_with_dataset_retry::<T>(
+    let outcome = GdalHandling::load_tile_data_resumable::<T>(
         dataset_cache,
         dataset_params,
         read_advise,
         level_factor,
+        retry,
+    );
+    send_outcome(
+        map_done(outcome, |payload| {
+            GdalIpcBytePayload::try_from(payload)
+                .map(IpcChannelResult::Raster)
+                .map_err(Into::into)
+        }),
+        sender,
     )
-    .and_then(|p| GdalIpcBytePayload::try_from(p).map_err(Into::into))
-    .map(IpcChannelResult::Raster);
-
-    send_result(result, sender)
 }
 
-/// Sends a worker result back to the server.
-fn send_result(
-    result: IpcProcessRasterResult,
+/// Maps the value of a finished read, keeping a deferred retry.
+fn map_done<T, U>(
+    outcome: RetryOutcome<T, IpcProcessError>,
+    f: impl FnOnce(T) -> Result<U, IpcProcessError>,
+) -> RetryOutcome<U, IpcProcessError> {
+    match outcome {
+        RetryOutcome::Done(result) => RetryOutcome::Done(result.and_then(f)),
+        RetryOutcome::Deferred {
+            error,
+            progress,
+            delay,
+        } => RetryOutcome::Deferred {
+            error,
+            progress,
+            delay,
+        },
+    }
+}
+
+/// Sends the result of a read back to the server, or that the server is to retry the rate
+/// limited read.
+fn send_outcome(
+    outcome: RetryOutcome<IpcChannelResult, IpcProcessError>,
     sender: &IpcSender<WorkerResponse>,
 ) -> Result<(), IpcProcessError> {
+    let response = match outcome {
+        RetryOutcome::Done(result) => WorkerResponse::ReadResult(result),
+        RetryOutcome::Deferred {
+            error,
+            progress,
+            delay,
+        } => match error.throttle_event(delay) {
+            Some(event) => WorkerResponse::RateLimited { event, progress },
+            // only rate limited attempts are deferred
+            None => WorkerResponse::ReadResult(Err(error)),
+        },
+    };
     // Propagate channel send errors directly up out of the handler
-    sender.send(WorkerResponse::ReadResult(result))?;
+    sender.send(response)?;
 
     Ok(())
 }

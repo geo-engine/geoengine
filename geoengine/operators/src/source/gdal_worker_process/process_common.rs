@@ -15,6 +15,7 @@ use std::{
 
 use super::throttle::{ThrottleEvent, throttling_status_of_error_message};
 use super::{GdalDatasetGeoTransform, GdalDatasetParameters, GridAndProperties};
+use crate::util::retry::RetryProgress;
 
 /// This struct is used to advise the GDAL reader how to read the data from the dataset.
 /// The Processing graph is as follows:
@@ -209,7 +210,12 @@ pub type IpcProcessRasterResult = Result<IpcChannelResult, IpcProcessError>;
 /// Commands executed sequentially by each GDAL worker.
 #[derive(Debug, Serialize, Deserialize)]
 pub enum WorkerRequest {
-    Read(Box<IpcChannelMessage>),
+    /// Reads the message. With a `retry`, its retries continue from it, and rate limited attempts
+    /// are not retried by the worker but answered with [`WorkerResponse::RateLimited`].
+    Read {
+        message: Box<IpcChannelMessage>,
+        retry: Option<RetryProgress>,
+    },
     ClearCaches,
 }
 
@@ -221,6 +227,12 @@ pub enum WorkerResponse {
     /// A request of the running read was rate limited and is retried. A worker sends any number
     /// of these before the `ReadResult` of the read, see [`super::throttle`].
     Throttled(ThrottleEvent),
+    /// The data source rate limited the read and it is to be retried after `event.retry_in`,
+    /// continuing from `progress`. Sent instead of the `ReadResult`.
+    RateLimited {
+        event: ThrottleEvent,
+        progress: RetryProgress,
+    },
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -654,6 +666,33 @@ impl IpcProcessError {
 
     /// Whether retrying cannot help: the file does not exist, access to it is denied, or it
     /// cannot be read in this environment.
+    /// Whether the data source rate limited the request, e.g. with HTTP 429.
+    pub fn is_rate_limited(&self) -> bool {
+        matches!(
+            self,
+            Self::GdalError {
+                kind: IpcProcessGdalErrorKind::RateLimited,
+                ..
+            }
+        )
+    }
+
+    /// The [`ThrottleEvent`] of a rate limited request that is retried after `retry_in`, `None`
+    /// for other errors.
+    pub fn throttle_event(&self, retry_in: std::time::Duration) -> Option<ThrottleEvent> {
+        let Self::GdalError {
+            kind: IpcProcessGdalErrorKind::RateLimited,
+            details,
+        } = self
+        else {
+            return None;
+        };
+        Some(ThrottleEvent {
+            http_status: throttling_status_of_error_message(details).unwrap_or(429),
+            retry_in,
+        })
+    }
+
     pub fn is_permanent(&self) -> bool {
         self.is_file_not_found()
             || matches!(
