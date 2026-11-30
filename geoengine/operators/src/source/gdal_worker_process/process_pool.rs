@@ -48,6 +48,22 @@ const INITIAL_SPAWN_DELAY_MS: u64 = 15;
 const THROTTLING_THRESHOLD_MS: u64 = 2;
 const THROTTLING_THRESHOLD_DURATION: Duration = Duration::from_millis(THROTTLING_THRESHOLD_MS);
 
+/// The index of a worker of the pool in `BrokerState::workers`, from 0 to the number of workers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+struct WorkerId(usize);
+
+impl WorkerId {
+    fn index(self) -> usize {
+        self.0
+    }
+}
+
+impl std::fmt::Display for WorkerId {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
 /// Max lookahead horizontal threshold for sweeps over unique datasets.
 const MAX_ELIGIBLE_SCAN_DEPTH: usize = 16;
 
@@ -181,7 +197,7 @@ impl WorkerAffinity {
 }
 
 struct WorkerProcess {
-    _id: usize,
+    _id: WorkerId,
     job_tx: mpsc::UnboundedSender<WorkerCommand>,
     child_guard: ChildProcessGuard,
     // A single, unified state representing what the GDAL process last worked on.
@@ -318,23 +334,23 @@ enum BrokerCommand {
     ClearCaches(oneshot::Sender<Vec<CacheClearAcknowledgement>>),
     Read(Box<QueuedRequest>),
     ReturnWorker {
-        worker_id: usize,
+        worker_id: WorkerId,
         dataset_hash: u64,
         band: usize,
         window: Option<GridBoundingBox2D>,
         read_failed: bool,
     },
     WorkerCachesCleared {
-        worker_id: usize,
+        worker_id: WorkerId,
     },
     /// The read of the worker is rate limited, see [`BrokerState::worker_throttled`].
     WorkerThrottled {
-        worker_id: usize,
+        worker_id: WorkerId,
         throttle: ObservedThrottle,
     },
     /// The worker handed a rate limited read back, see [`BrokerState::read_deferred`].
     ReadDeferred {
-        worker_id: usize,
+        worker_id: WorkerId,
         job: Box<WorkerJob>,
         band: usize,
         window: Option<GridBoundingBox2D>,
@@ -342,14 +358,14 @@ enum BrokerCommand {
         handed_back: HandedBackRead,
     },
     WorkerDied {
-        worker_id: usize,
+        worker_id: WorkerId,
         dataset_hash: u64,
     },
     WorkerDiedDuringClear {
-        worker_id: usize,
+        worker_id: WorkerId,
     },
     WorkerReplaced {
-        worker_id: usize,
+        worker_id: WorkerId,
         child_guard: ChildProcessGuard,
         job_tx: mpsc::UnboundedSender<WorkerCommand>,
     },
@@ -544,7 +560,7 @@ impl GdalProcessPool {
             let wc2 = wc.clone();
             let workers = tokio::task::spawn_blocking(move || {
                 let mut w = Vec::with_capacity(number_of_processes);
-                for id in 0..number_of_processes {
+                for id in (0..number_of_processes).map(WorkerId) {
                     let (child_guard, _join_handle, job_tx) =
                         Self::create_worker_with_id(id, b_tx_clone_2.clone(), &wc)
                             .expect("Failed to create worker");
@@ -617,7 +633,7 @@ impl GdalProcessPool {
     }
 
     fn create_worker_with_id(
-        worker_id: usize,
+        worker_id: WorkerId,
         broker_tx: mpsc::Sender<BrokerCommand>,
         worker_config: &WorkerConfig,
     ) -> Result<
@@ -629,7 +645,7 @@ impl GdalProcessPool {
         GdalProcessPoolError,
     > {
         let mut config = worker_config.clone();
-        config.logging.worker_id = worker_id;
+        config.logging.worker_id = worker_id.index();
 
         let (guard, tx, rx) = spawn_ipc_server_process::<WorkerRequest, WorkerResponse>(&config)?;
 
@@ -646,7 +662,7 @@ impl GdalProcessPool {
     }
 
     fn worker_companion_loop(
-        worker_id: usize,
+        worker_id: WorkerId,
         sender: &IpcSender<WorkerRequest>,
         receiver: &IpcReceiver<WorkerResponse>,
         job_rx: &mut mpsc::UnboundedReceiver<WorkerCommand>,
@@ -692,7 +708,7 @@ impl GdalProcessPool {
 
             let _span = tracing::info_span!(
                 "gdal_worker_companion",
-                worker_id = worker_id,
+                worker_id = worker_id.index(),
                 read_id = job.request.0.read_id.as_deref().unwrap_or(""),
                 dataset = %job.request.0.dataset_params.file_path.display(),
                 band = band,
@@ -748,7 +764,7 @@ impl GdalProcessPool {
     /// Runs the read of `job` on the worker. Its result, or the rate limit that the worker
     /// handed the read back for, with the progress of its retries.
     fn read_on_worker(
-        worker_id: usize,
+        worker_id: WorkerId,
         sender: &IpcSender<WorkerRequest>,
         receiver: &IpcReceiver<WorkerResponse>,
         job: &WorkerJob,
@@ -804,7 +820,7 @@ impl GdalProcessPool {
     }
 
     fn respawn_worker(
-        worker_id: usize,
+        worker_id: WorkerId,
         state: &mut BrokerState,
         broker_tx: &mpsc::Sender<BrokerCommand>,
         worker_config: &WorkerConfig,
@@ -938,7 +954,7 @@ impl GdalProcessPool {
                     } => {
                         state.release_read_capacity(dataset_hash);
                         state.set_affinity(worker_id, None);
-                        state.workers[worker_id].throttled = None;
+                        state.workers[worker_id.index()].throttled = None;
                         Self::respawn_worker(worker_id, &mut state, &broker_tx, &worker_config);
                     }
                     BrokerCommand::WorkerDiedDuringClear { worker_id } => {
@@ -949,7 +965,7 @@ impl GdalProcessPool {
                         child_guard,
                         job_tx,
                     } => {
-                        if let Some(worker) = state.workers.get_mut(worker_id) {
+                        if let Some(worker) = state.workers.get_mut(worker_id.index()) {
                             worker.child_guard = child_guard;
                             worker.job_tx = job_tx;
                             worker.pending_clears = 0;
@@ -983,7 +999,7 @@ impl GdalProcessPool {
 // Encapsulates all state variables and synchronous routing logic inside the broker.
 struct BrokerState {
     /// Unordered: `swap_remove` reorders it, so recency comes from `WorkerAffinity::timestamp`.
-    idle_workers: Vec<usize>,
+    idle_workers: Vec<WorkerId>,
     workers: Vec<WorkerProcess>,
     dataset_registry: FastHashMap<u64, DatasetSlot>,
     active_datasets: VecDeque<u64>,
@@ -1003,7 +1019,7 @@ impl BrokerState {
         max_active_processes: usize,
         strategy: SchedulingStrategy,
     ) -> Self {
-        let idle_workers = (0..workers.len()).collect();
+        let idle_workers = (0..workers.len()).map(WorkerId).collect();
         let mut dataset_holders = FastHashMap::default();
         for affinity in workers.iter().filter_map(|w| w.affinity.as_ref()) {
             *dataset_holders.entry(affinity.dataset_hash).or_default() += 1;
@@ -1027,9 +1043,10 @@ impl BrokerState {
         // On a clear failure, its companion can exit without dropping a queued read.
         self.idle_workers.clear();
         (0..self.workers.len())
+            .map(WorkerId)
             .map(|worker_id| {
                 self.set_affinity(worker_id, None);
-                let worker = &mut self.workers[worker_id];
+                let worker = &mut self.workers[worker_id.index()];
                 let (tx, rx) = oneshot::channel();
                 worker.pending_clears += 1;
                 // Retain rx even if sending fails, so the caller reports the disconnection.
@@ -1039,15 +1056,15 @@ impl BrokerState {
             .collect()
     }
 
-    fn finish_clearing_worker(&mut self, worker_id: usize) {
-        let worker = &mut self.workers[worker_id];
+    fn finish_clearing_worker(&mut self, worker_id: WorkerId) {
+        let worker = &mut self.workers[worker_id.index()];
         worker.pending_clears -= 1;
         if worker.pending_clears == 0 {
             self.idle_workers.push(worker_id);
         }
     }
 
-    fn remove_worker(&mut self, worker_id: usize) {
+    fn remove_worker(&mut self, worker_id: WorkerId) {
         self.idle_workers.retain(|&id| id != worker_id);
     }
 
@@ -1104,7 +1121,7 @@ impl BrokerState {
     #[inline]
     pub fn release_worker(
         &mut self,
-        worker_id: usize,
+        worker_id: WorkerId,
         dataset_hash: u64,
         band: usize,
         window: Option<GridBoundingBox2D>,
@@ -1113,7 +1130,7 @@ impl BrokerState {
         self.release_read_capacity(dataset_hash);
 
         // A clear queued behind this read closes the dataset.
-        let pending_clear = self.workers[worker_id].pending_clears > 0;
+        let pending_clear = self.workers[worker_id.index()].pending_clears > 0;
         let affinity = (!read_failed && !pending_clear).then(|| WorkerAffinity {
             dataset_hash,
             band,
@@ -1121,20 +1138,20 @@ impl BrokerState {
             timestamp: Instant::now(),
         });
         self.set_affinity(worker_id, affinity);
-        self.workers[worker_id].throttled = None;
+        self.workers[worker_id.index()].throttled = None;
 
-        if self.workers[worker_id].pending_clears == 0 {
+        if self.workers[worker_id.index()].pending_clears == 0 {
             self.idle_workers.push(worker_id);
         }
     }
 
     /// Records that the read of the worker is rate limited. Events of a read that the worker
     /// finished already are ignored.
-    fn worker_throttled(&mut self, worker_id: usize, throttle: ObservedThrottle) {
+    fn worker_throttled(&mut self, worker_id: WorkerId, throttle: ObservedThrottle) {
         if self.idle_workers.contains(&worker_id) {
             return;
         }
-        let Some(worker) = self.workers.get_mut(worker_id) else {
+        let Some(worker) = self.workers.get_mut(worker_id.index()) else {
             return;
         };
         if worker.throttled.is_none_or(|old| old.at <= throttle.at) {
@@ -1148,7 +1165,7 @@ impl BrokerState {
     /// reads of the dataset wait behind it, while the worker is free for other datasets.
     fn read_deferred(
         &mut self,
-        worker_id: usize,
+        worker_id: WorkerId,
         job: WorkerJob,
         band: usize,
         window: Option<GridBoundingBox2D>,
@@ -1279,8 +1296,8 @@ impl BrokerState {
     }
 
     /// Records what the worker holds open, keeping `dataset_holders` in sync.
-    fn set_affinity(&mut self, worker_id: usize, affinity: Option<WorkerAffinity>) {
-        let Some(worker) = self.workers.get_mut(worker_id) else {
+    fn set_affinity(&mut self, worker_id: WorkerId, affinity: Option<WorkerAffinity>) {
+        let Some(worker) = self.workers.get_mut(worker_id.index()) else {
             return;
         };
         if let Some(old) = worker.affinity.take()
@@ -1421,7 +1438,7 @@ impl BrokerState {
         for (idle_idx, &worker_id) in self.idle_workers.iter().enumerate() {
             let rank = self
                 .workers
-                .get(worker_id)
+                .get(worker_id.index())
                 .expect("Idle worker ID missing from registry - invariant broken")
                 .rank_for_job(
                     dataset_hash,
@@ -1441,10 +1458,10 @@ impl BrokerState {
     }
 
     /// Sends the request to the worker and records the worker as holding its dataset.
-    fn start_read(&mut self, worker_id: usize, req: QueuedRequest, now: Instant) {
+    fn start_read(&mut self, worker_id: WorkerId, req: QueuedRequest, now: Instant) {
         let worker = self
             .workers
-            .get(worker_id)
+            .get(worker_id.index())
             .expect("Selected worker ID missing from registry - invariant broken");
 
         let affinity = match &worker.affinity {
@@ -1477,7 +1494,7 @@ impl BrokerState {
         {
             let _span = tracing::debug_span!(
                 "gdal_broker_dispatch",
-                worker_id = worker_id,
+                worker_id = worker_id.index(),
                 affinity = affinity,
                 dataset = %req.request.0.dataset_params.file_path.display(),
                 read_id = req.request.0.read_id.as_deref().unwrap_or(""),
@@ -1497,7 +1514,7 @@ impl BrokerState {
         }
 
         self.set_affinity(worker_id, Some(busy_affinity));
-        self.workers[worker_id].throttled = None;
+        self.workers[worker_id.index()].throttled = None;
     }
 }
 
@@ -2105,7 +2122,7 @@ mod tests {
             .expect("failed to spawn dummy process");
         let (job_tx, job_rx) = mpsc::unbounded_channel();
         let wp = WorkerProcess {
-            _id: id,
+            _id: WorkerId(id),
             job_tx,
             child_guard: ChildProcessGuard::from_child(child),
             affinity: None,
@@ -2173,15 +2190,15 @@ mod tests {
                 panic!("Expected second clear");
             };
             if active_read {
-                state.release_worker(0, 100, 1, Some(bounds), false);
+                state.release_worker(WorkerId(0), 100, 1, Some(bounds), false);
             }
             let (next, _next_response) = make_request(200, 1, bounds);
             state.enqueue_request(next);
             state.try_dispatch();
-            assert_eq!(state.idle_workers, [] as [usize; 0]);
+            assert_eq!(state.idle_workers, [] as [WorkerId; 0]);
             assert_eq!(state.global_active_count, 0);
 
-            state.finish_clearing_worker(0);
+            state.finish_clearing_worker(WorkerId(0));
             state.try_dispatch();
             assert!(matches!(
                 jobs.try_recv(),
@@ -2189,11 +2206,11 @@ mod tests {
             ));
             assert_eq!(state.global_active_count, 0);
 
-            state.finish_clearing_worker(0);
+            state.finish_clearing_worker(WorkerId(0));
             state.try_dispatch();
             assert_eq!(read_job(jobs.try_recv().unwrap()).dataset_hash, 200);
             assert_eq!(state.global_active_count, 1);
-            assert_eq!(state.idle_workers, [] as [usize; 0]);
+            assert_eq!(state.idle_workers, [] as [WorkerId; 0]);
         }
     }
 
@@ -2217,15 +2234,15 @@ mod tests {
         let second = read_job(jobs1.try_recv().unwrap());
 
         let _cleared = state.clear_caches();
-        state.release_worker(0, first.dataset_hash, 1, Some(bounds), false);
-        state.remove_worker(0);
+        state.release_worker(WorkerId(0), first.dataset_hash, 1, Some(bounds), false);
+        state.remove_worker(WorkerId(0));
         assert_eq!(state.global_active_count, 1);
         assert_eq!(state.dataset_registry[&second.dataset_hash].active_count, 1);
-        assert_eq!(state.idle_workers, [] as [usize; 0]);
+        assert_eq!(state.idle_workers, [] as [WorkerId; 0]);
 
         // A failed read still releases its reserved capacity.
         state.release_read_capacity(second.dataset_hash);
-        state.remove_worker(1);
+        state.remove_worker(WorkerId(1));
         assert_eq!(state.global_active_count, 0);
         assert!(!state.dataset_registry.contains_key(&second.dataset_hash));
     }
@@ -2267,7 +2284,11 @@ mod tests {
             let (finished, completion) = oneshot::channel();
             let companion = std::thread::spawn(move || {
                 GdalProcessPool::worker_companion_loop(
-                    0, &sender, &receiver, &mut jobs, &broker_tx,
+                    WorkerId(0),
+                    &sender,
+                    &receiver,
+                    &mut jobs,
+                    &broker_tx,
                 );
                 let _ = finished.send(());
             });
@@ -2873,7 +2894,7 @@ mod tests {
         assert_eq!(state.dataset_holders.get(&100), Some(&1));
 
         state.release_worker(
-            0,
+            WorkerId(0),
             job.dataset_hash,
             1,
             Some(window([0, 0], [255, 255])),
@@ -2881,7 +2902,7 @@ mod tests {
         );
 
         assert_eq!(state.idle_workers.len(), 1);
-        assert_eq!(state.idle_workers[0], 0);
+        assert_eq!(state.idle_workers[0], WorkerId(0));
         assert_eq!(state.global_active_count, 0);
         assert!(state.workers[0].affinity.is_some());
         assert!(
@@ -2904,7 +2925,7 @@ mod tests {
     /// after `retry_in`.
     fn defer(
         state: &mut BrokerState,
-        worker_id: usize,
+        worker_id: WorkerId,
         job: WorkerJob,
         at: Instant,
         retry_in: Duration,
@@ -2948,7 +2969,7 @@ mod tests {
         assert_eq!(job.retry, RetryProgress::default());
         state.enqueue_request(second);
         let now = Instant::now();
-        defer(&mut state, 0, job, now, Duration::from_secs(5));
+        defer(&mut state, WorkerId(0), job, now, Duration::from_secs(5));
 
         let queue = &state.dataset_registry[&100].queue;
         assert_eq!(queue.len(), 2);
@@ -2994,7 +3015,7 @@ mod tests {
         let job = read_job(rx0.try_recv().unwrap());
         let start = Instant::now();
         let at = start.checked_sub(Duration::from_secs(10)).unwrap();
-        defer(&mut state, 0, job, at, Duration::from_secs(1));
+        defer(&mut state, WorkerId(0), job, at, Duration::from_secs(1));
         assert_eq!(state.next_retry_due(start), None, "the retry is due");
 
         state.try_dispatch();
@@ -3014,10 +3035,16 @@ mod tests {
         state.try_dispatch();
         let job = read_job(rx0.try_recv().unwrap());
         drop(read_rx);
-        defer(&mut state, 0, job, Instant::now(), Duration::from_secs(1));
+        defer(
+            &mut state,
+            WorkerId(0),
+            job,
+            Instant::now(),
+            Duration::from_secs(1),
+        );
 
         assert!(state.dataset_registry.is_empty());
-        assert_eq!(state.idle_workers, vec![0]);
+        assert_eq!(state.idle_workers, vec![WorkerId(0)]);
     }
 
     #[test]
@@ -3041,16 +3068,16 @@ mod tests {
 
         let earlier = Instant::now();
         let throttle = throttle_at(earlier + Duration::from_secs(1));
-        state.worker_throttled(0, throttle);
+        state.worker_throttled(WorkerId(0), throttle);
         state.tell_queue_about_rate_limits();
         assert_eq!(*queued_status.borrow(), Some(throttle));
 
         // an older event, e.g. reported late, does not replace it
-        state.worker_throttled(0, throttle_at(earlier));
+        state.worker_throttled(WorkerId(0), throttle_at(earlier));
         state.tell_queue_about_rate_limits();
         assert_eq!(*queued_status.borrow(), Some(throttle));
 
-        state.release_worker(0, job.dataset_hash, 1, Some(w), false);
+        state.release_worker(WorkerId(0), job.dataset_hash, 1, Some(w), false);
         assert_eq!(state.workers[0].throttled, None);
     }
 
@@ -3074,7 +3101,7 @@ mod tests {
         state.try_dispatch();
 
         let throttle = throttle_at(Instant::now());
-        state.worker_throttled(0, throttle);
+        state.worker_throttled(WorkerId(0), throttle);
         state.tell_queue_about_rate_limits();
         assert_eq!(
             *queued_status.borrow(),
@@ -3082,7 +3109,7 @@ mod tests {
             "worker 1 may finish soon and start the queued read"
         );
 
-        state.worker_throttled(1, throttle);
+        state.worker_throttled(WorkerId(1), throttle);
         state.tell_queue_about_rate_limits();
         assert_eq!(*queued_status.borrow(), Some(throttle));
     }
@@ -3103,9 +3130,9 @@ mod tests {
         let _ = read_job(rx0.try_recv().unwrap());
         state.enqueue_request(queued);
         state.try_dispatch();
-        assert_eq!(state.idle_workers, vec![1]);
+        assert_eq!(state.idle_workers, vec![WorkerId(1)]);
 
-        state.worker_throttled(0, throttle_at(Instant::now()));
+        state.worker_throttled(WorkerId(0), throttle_at(Instant::now()));
         state.tell_queue_about_rate_limits();
         assert_eq!(*queued_status.borrow(), None);
     }
@@ -3127,7 +3154,13 @@ mod tests {
         let first = read_job(rx0.try_recv().unwrap()).dataset_hash;
         assert_eq!(state.global_active_count, 1);
 
-        state.release_worker(0, first, 1, Some(window([0, 0], [255, 255])), false);
+        state.release_worker(
+            WorkerId(0),
+            first,
+            1,
+            Some(window([0, 0], [255, 255])),
+            false,
+        );
         state.try_dispatch();
         let second = read_job(rx0.try_recv().unwrap()).dataset_hash;
 
@@ -3273,7 +3306,7 @@ mod tests {
 
         let mut state = BrokerState::new(vec![w0, w1, w2], 4, 4, SchedulingStrategy::GlobalMatrix);
         // most recently released worker first, as `swap_remove` tends to leave it
-        state.idle_workers = vec![2, 1, 0];
+        state.idle_workers = [2, 1, 0].map(WorkerId).to_vec();
 
         let (req, _resp) = make_request(400, 1, window([0, 0], [255, 255]));
         state.enqueue_request(req);
@@ -3315,7 +3348,7 @@ mod tests {
         state.enqueue_request(req);
         state.try_dispatch();
         let job = read_job(rx0.try_recv().unwrap());
-        state.release_worker(0, job.dataset_hash, 1, Some(w), true);
+        state.release_worker(WorkerId(0), job.dataset_hash, 1, Some(w), true);
 
         assert!(state.workers[0].affinity.is_none());
         assert!(state.dataset_holders.is_empty());
