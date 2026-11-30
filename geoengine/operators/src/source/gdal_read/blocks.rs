@@ -245,7 +245,7 @@ impl BlockIo {
         else {
             return Err(IpcProcessError::MissingOverviewLevel {
                 file: params.file_path.display().to_string(),
-                factor,
+                factor: own_factor,
             }
             .into());
         };
@@ -259,9 +259,11 @@ impl BlockIo {
             }
             .into()
         };
-        if file_level.factor.checked_mul(file_factor) != Some(factor) && newly_cached {
+        // a coarser file whose factor does not divide the level, e.g. 6 for 8, has no level to
+        // miss: it reads its own level below and resamples it
+        if file_level.factor != own_factor && newly_cached {
             tracing::info!(
-                "{} has no overview level {factor}, its level {} is read and resampled",
+                "{} has no overview level {own_factor}, its level {} is read and resampled",
                 params.file_path.display(),
                 file_level.factor,
             );
