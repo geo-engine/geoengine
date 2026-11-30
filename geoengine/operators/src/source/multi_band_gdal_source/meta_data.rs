@@ -19,8 +19,9 @@ pub trait MultiBandGdalMetaData: Debug + Send + Sync {
     /// The result descriptor of the dataset.
     async fn result_descriptor(&self) -> Result<RasterResultDescriptor>;
 
-    /// The gap-free time steps that intersect `time`, one by one, so a caller that takes the
-    /// first ones pays only for them.
+    /// The gap-free time steps that intersect `time`, as a stream. A provider that computes its
+    /// steps, like one with a regular time dimension, builds them as the caller reads them, so a
+    /// caller that takes the first ones pays only for them.
     async fn time_steps(
         &self,
         time: TimeInterval,
@@ -38,7 +39,7 @@ pub trait MultiBandGdalMetaData: Debug + Send + Sync {
         &self,
         query: QueryRectangle<SpatialPartition2D, BandSelection>,
         _precision: FootprintPrecision,
-    ) -> Result<BoxStream<'static, Result<Vec<(TimeInterval, StepFootprint)>>>> {
+    ) -> Result<MultiBandGdalFootprints> {
         let bands = query.attributes().as_vec();
         let parts = self
             .loading_info(MultiBandGdalLoadingInfoQueryRectangle::with_query_rectangle(query))
@@ -55,6 +56,10 @@ impl Clone for Box<dyn MultiBandGdalMetaData> {
         self.box_clone()
     }
 }
+
+/// The answer to [`MultiBandGdalMetaData::footprints`]: in parts of time steps in a row, where
+/// each step has data.
+pub type MultiBandGdalFootprints = BoxStream<'static, Result<Vec<(TimeInterval, StepFootprint)>>>;
 
 /// Where a time step has data.
 #[derive(Clone, Debug, PartialEq)]

@@ -36,7 +36,9 @@ use geoengine_datatypes::{
 pub use loading_info::{
     GdalMultiBand, MultiBandGdalLoadingInfo, MultiBandGdalLoadingInfoPart, TileFile,
 };
-pub use meta_data::{MultiBandGdalMetaData, MultiBandGdalMetaDataProvider, StepFootprint};
+pub use meta_data::{
+    MultiBandGdalFootprints, MultiBandGdalMetaData, MultiBandGdalMetaDataProvider, StepFootprint,
+};
 use num::FromPrimitive;
 use serde::{Deserialize, Serialize};
 use snafu::ensure;
@@ -1204,7 +1206,7 @@ mod tests {
             &self,
             query: QueryRectangle<SpatialPartition2D, BandSelection>,
             precision: FootprintPrecision,
-        ) -> Result<BoxStream<'static, Result<Vec<(TimeInterval, StepFootprint)>>>> {
+        ) -> Result<MultiBandGdalFootprints> {
             let knows_availability =
                 precision == FootprintPrecision::Availability && self.knows_availability;
             Ok(self

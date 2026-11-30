@@ -32,7 +32,7 @@ use geoengine_operators::engine::{
 use geoengine_operators::mock::MockDatasetDataSourceLoadingInfo;
 use geoengine_operators::source::{
     FileNotFoundHandling, GdalDatasetGeoTransform, GdalDatasetParameters, GdalLoadingInfo,
-    GdalRetryOptions, LoadingInfoResolution, MultiBandGdalLoadingInfo,
+    GdalRetryOptions, LoadingInfoResolution, MultiBandGdalFootprints, MultiBandGdalLoadingInfo,
     MultiBandGdalLoadingInfoPart, MultiBandGdalLoadingInfoQueryRectangle, MultiBandGdalMetaData,
     MultiBandGdalMetaDataProvider, OgrSourceDataset, StepFootprint, TileFile,
 };
@@ -225,9 +225,7 @@ impl MultiBandGdalMetaData for StacMultiBandMetaData {
         &self,
         query: QueryRectangle<SpatialPartition2D, BandSelection>,
         precision: FootprintPrecision,
-    ) -> geoengine_operators::util::Result<
-        BoxStream<'static, geoengine_operators::util::Result<Vec<(TimeInterval, StepFootprint)>>>,
-    > {
+    ) -> geoengine_operators::util::Result<MultiBandGdalFootprints> {
         let bounds = query.spatial_bounds();
         let bands = query.attributes().as_vec();
         let one_step_request = self.is_one_step(query.time_interval())?;
@@ -3692,7 +3690,7 @@ mod grid_request_tests {
         StacAssetBand, StacDataProvider, StacDataProviderDefinition, StacGrid, StacItemTime,
         StacProviderDataset, StacProviderDatasetBand, cache::StacQueryCache,
     };
-    use super::{FirstPart as _, StacMultiBandMetaData, stac_query_bbox, stac_query_time_interval};
+    use super::{FirstPart as _, StacMultiBandMetaData, stac_query_bbox};
     use futures::{StreamExt as _, TryStreamExt as _};
     use geoengine_datatypes::primitives::QueryRectangle;
     use geoengine_datatypes::{
@@ -3758,14 +3756,18 @@ mod grid_request_tests {
     }
 
     impl StacMultiBandMetaData {
-        /// The files that the footprints of the first chunk of `time` come from.
+        /// The files that the footprints of the first chunk of `time` come from, chunked and
+        /// searched like in `footprints`.
         async fn first_coverage(
             &self,
             bounds: SpatialPartition2D,
             time: TimeInterval,
         ) -> geoengine_operators::util::Result<MultiBandGdalLoadingInfoPart> {
-            let (chunk, _) =
-                self.first_chunk(stac_query_time_interval(time, self.time_dimension)?)?;
+            let chunk = self
+                .chunks(time)?
+                .try_next()
+                .await?
+                .expect("a time has at least one chunk");
             self.footprint_files(
                 bounds,
                 self.chunk_cells(bounds, chunk)?,
@@ -4207,7 +4209,7 @@ mod grid_request_tests {
     }
 
     #[tokio::test]
-    async fn same_cell_shares_active_search_even_when_cache_cannot_admit_it() {
+    async fn it_shares_the_active_search_of_a_cell_even_when_the_cache_cannot_admit_it() {
         for cache_bytes in [0, 1, 1024 * 1024] {
             let server = Server::run();
             let starts = Arc::new(Mutex::new(Vec::new()));
@@ -4267,7 +4269,7 @@ mod grid_request_tests {
     }
 
     #[tokio::test]
-    async fn tile_spanning_four_cells_gets_all_assets_and_deduplicates_shared_assets() {
+    async fn it_gives_a_tile_spanning_four_cells_all_assets_without_duplicates() {
         use std::collections::HashSet;
         let server = Server::run();
         let starts = Arc::new(Mutex::new(Vec::new()));
