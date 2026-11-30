@@ -75,12 +75,15 @@ where
         // rewrite query to request all input bands from the source. They are all combined in the single output band by means of the expression.
         let source_query = query.select_attributes(BandSelection::first_n(Tuple::num_bands()));
 
+        // a tile whose inputs are all empty is empty, unless the expression makes data of no data
+        let skips_empty = !self.map_no_data || Tuple::maps_no_data_to_no_data(&self.program)?;
+
         let stream =
             self.sources
                 .zip_bands(source_query, ctx)
                 .await?
                 .and_then(move |rasters| async move {
-                    if !self.map_no_data && Tuple::all_empty(&rasters) {
+                    if skips_empty && Tuple::all_empty(&rasters) {
                         return Ok(Tuple::empty_raster(&rasters));
                     }
 
@@ -851,5 +854,55 @@ mod footprint_tests {
                 .iter()
                 .all(|step| step.bounds == FootprintBounds::Unknown)
         );
+    }
+
+    /// Three inputs with data only in tile 0 of the first step. A tile without input data is
+    /// skipped only if the expression keeps no data: one that makes data of no data still
+    /// computes it. (A computed tile without data is empty as well, so the skip saves only the
+    /// computation.)
+    #[tokio::test]
+    async fn it_skips_tiles_without_input_data_only_if_the_expression_keeps_no_data() {
+        let three_inputs = |expression: &str| {
+            let input = || {
+                source(
+                    vec![
+                        tile(0, 0, 0, true),
+                        tile(0, 1, 0, false),
+                        tile(5, 0, 0, false),
+                        tile(5, 1, 0, false),
+                    ],
+                    1,
+                    regular_time(),
+                )
+            };
+            Expression {
+                params: ExpressionParams {
+                    expression: expression.to_string(),
+                    output_type: RasterDataType::U8,
+                    output_band: None,
+                    map_no_data: true,
+                },
+                sources: SingleRasterSource {
+                    raster: stack(vec![input(), input(), input()]),
+                },
+            }
+            .typed()
+        };
+
+        let kept = tiles_with_skipping(three_inputs("A + B + C"), false).await;
+        let made = tiles_with_skipping(
+            three_inputs("if A IS NODATA { 1 } else { A + B + C }"),
+            false,
+        )
+        .await;
+
+        let empty = |tiles: &[geoengine_datatypes::raster::RasterTile2D<u8>]| {
+            tiles
+                .iter()
+                .map(|tile| tile.grid_array.is_empty())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(empty(&kept), [false, true, true, true]);
+        assert_eq!(empty(&made), [false, false, false, false]);
     }
 }
