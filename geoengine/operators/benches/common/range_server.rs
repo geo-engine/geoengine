@@ -1,6 +1,7 @@
 //! A local HTTP server for `/vsicurl/` that answers `HEAD` and `GET` with `Range: bytes=a-b` from
 //! files of one directory. It counts requests and bytes per path and can wait a fixed time
-//! before each answer, so that local files behave like an object store.
+//! before each answer, so that local files behave like an object store. With a [`RateLimit`], it
+//! answers requests beyond it with HTTP 429, like an object store under load.
 
 #![allow(clippy::print_stdout, reason = "the coverage is printed by a bench")]
 
@@ -11,7 +12,7 @@ use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 #[derive(Default)]
 pub struct PathCounters {
@@ -24,28 +25,93 @@ pub struct PathCounters {
 pub struct RangeServer {
     port: u16,
     counters: Arc<Mutex<HashMap<String, Arc<PathCounters>>>>,
+    limiter: Option<Arc<Limiter>>,
+}
+
+/// The requests a server answers at most: `requests_per_second` on average, and `burst` at once
+/// after a pause. It answers the others with HTTP 429.
+#[derive(Debug, Clone, Copy)]
+pub struct RateLimit {
+    pub requests_per_second: f64,
+    pub burst: f64,
+}
+
+/// A token bucket for a [`RateLimit`], shared by all connections of a server.
+struct Limiter {
+    limit: RateLimit,
+    bucket: Mutex<(f64, Instant)>,
+    rejected: AtomicU64,
+}
+
+impl Limiter {
+    /// Whether the server answers a request now.
+    fn admit(&self) -> bool {
+        let mut bucket = self.bucket.lock().expect("bucket lock");
+        let (tokens, refilled) = &mut *bucket;
+        let now = Instant::now();
+        *tokens = (*tokens
+            + now.duration_since(*refilled).as_secs_f64() * self.limit.requests_per_second)
+            .min(self.limit.burst);
+        *refilled = now;
+        if *tokens >= 1. {
+            *tokens -= 1.;
+            true
+        } else {
+            self.rejected.fetch_add(1, Ordering::Relaxed);
+            false
+        }
+    }
 }
 
 impl RangeServer {
     /// Serves the files of `root` on a free local port, waiting `latency` before each answer.
     pub fn start(root: PathBuf, latency: Duration) -> Self {
+        Self::start_with_limit(root, latency, None)
+    }
+
+    /// [`Self::start`] that answers the requests beyond `limit` with HTTP 429.
+    pub fn start_rate_limited(root: PathBuf, latency: Duration, limit: RateLimit) -> Self {
+        Self::start_with_limit(root, latency, Some(limit))
+    }
+
+    fn start_with_limit(root: PathBuf, latency: Duration, limit: Option<RateLimit>) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").expect("a free local port");
         let port = listener.local_addr().expect("a bound address").port();
         let counters: Arc<Mutex<HashMap<String, Arc<PathCounters>>>> = Arc::default();
+        let limiter = limit.map(|limit| {
+            Arc::new(Limiter {
+                limit,
+                bucket: Mutex::new((limit.burst, Instant::now())),
+                rejected: AtomicU64::new(0),
+            })
+        });
 
         let server_counters = counters.clone();
+        let server_limiter = limiter.clone();
         std::thread::spawn(move || {
             for stream in listener.incoming().flatten() {
                 let root = root.clone();
                 let counters = server_counters.clone();
+                let limiter = server_limiter.clone();
                 std::thread::spawn(move || {
                     // a broken connection only ends this connection
-                    let _ = serve_connection(stream, &root, &counters, latency);
+                    let _ = serve_connection(stream, &root, &counters, latency, limiter.as_deref());
                 });
             }
         });
 
-        Self { port, counters }
+        Self {
+            port,
+            counters,
+            limiter,
+        }
+    }
+
+    /// The requests answered with HTTP 429 since the last reset.
+    pub fn rejected(&self) -> u64 {
+        self.limiter
+            .as_ref()
+            .map_or(0, |limiter| limiter.rejected.load(Ordering::Relaxed))
     }
 
     /// The GDAL path of a file in the served directory.
@@ -116,6 +182,9 @@ impl RangeServer {
 
     pub fn reset(&self) {
         self.counters.lock().expect("counter lock").clear();
+        if let Some(limiter) = &self.limiter {
+            limiter.rejected.store(0, Ordering::Relaxed);
+        }
     }
 }
 
@@ -124,6 +193,7 @@ fn serve_connection(
     root: &std::path::Path,
     counters: &Mutex<HashMap<String, Arc<PathCounters>>>,
     latency: Duration,
+    limiter: Option<&Limiter>,
 ) -> std::io::Result<()> {
     let mut reader = BufReader::new(stream.try_clone()?);
     let mut writer = stream;
@@ -160,6 +230,10 @@ fn serve_connection(
 
         if !latency.is_zero() {
             std::thread::sleep(latency);
+        }
+        if limiter.is_some_and(|limiter| !limiter.admit()) {
+            writer.write_all(b"HTTP/1.1 429 Too Many Requests\r\nContent-Length: 0\r\n\r\n")?;
+            continue;
         }
 
         // only plain file names: nothing outside of `root` is served

@@ -100,6 +100,10 @@ name = "gdal_source"
 harness = false
 
 [[bench]]
+name = "rate_limits"
+harness = false
+
+[[bench]]
 name = "reprojection"
 harness = false
 
