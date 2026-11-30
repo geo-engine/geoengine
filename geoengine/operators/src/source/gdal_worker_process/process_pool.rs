@@ -53,6 +53,11 @@ const MAX_ELIGIBLE_SCAN_DEPTH: usize = 16;
 /// Interval for logging the broker statistics.
 const STATS_REPORT_INTERVAL: Duration = Duration::from_secs(30);
 
+/// How often the broker tells the queued reads at most that they wait for rate limited reads,
+/// see `BrokerState::tell_queue_about_throttled_workers`. Well below the expiry of the status of
+/// the server (`[gdal_process_pool.throttling] status_expiry_seconds`), so that the hint stays.
+const QUEUE_HINT_INTERVAL: Duration = Duration::from_secs(5);
+
 type FastHashMap<K, V> = std::collections::HashMap<K, V, BuildHasherDefault<FxHasher>>;
 
 #[derive(Debug, Snafu, Clone)]
@@ -870,7 +875,7 @@ impl GdalProcessPool {
 
             state.try_dispatch();
             if queue_may_wait_for_throttled {
-                state.tell_queue_about_throttled_workers();
+                state.tell_queue_about_throttled_workers(Instant::now());
             }
 
             let elapsed = start_tick.elapsed();
@@ -902,6 +907,9 @@ struct BrokerState {
     stats: BrokerStats,
     /// Number of workers holding each dataset open, to evict duplicates first.
     dataset_holders: FastHashMap<u64, usize>,
+    /// When the broker last told the queued reads that they wait for rate limited reads, `None`
+    /// while they do not.
+    queue_hint_at: Option<Instant>,
 }
 
 impl BrokerState {
@@ -927,6 +935,7 @@ impl BrokerState {
             max_active_processes,
             strategy,
             stats: BrokerStats::default(),
+            queue_hint_at: None,
         }
     }
 
@@ -1077,10 +1086,22 @@ impl BrokerState {
     /// [`Self::throttle_blocking_queue`], so that their users see why their tiles take long.
     /// A queued read keeps the rate limit once it starts, until its own events replace it or
     /// it ends, as its tiles were late because of it.
-    fn tell_queue_about_throttled_workers(&self) {
+    ///
+    /// It visits all queued reads, so it does so at most every [`QUEUE_HINT_INTERVAL`] while
+    /// they wait, not for every read that arrives or every rate limit of a worker. A read that
+    /// arrives meanwhile hears of the rate limit with the next visit.
+    fn tell_queue_about_throttled_workers(&mut self, now: Instant) {
         let Some(throttle) = self.throttle_blocking_queue() else {
+            self.queue_hint_at = None;
             return;
         };
+        if self
+            .queue_hint_at
+            .is_some_and(|at| now < at + QUEUE_HINT_INTERVAL)
+        {
+            return;
+        }
+        self.queue_hint_at = Some(now);
         for req in self
             .dataset_registry
             .values()
@@ -2617,22 +2638,54 @@ mod tests {
         state.enqueue_request(queued);
         state.try_dispatch();
 
-        state.tell_queue_about_throttled_workers();
+        state.tell_queue_about_throttled_workers(Instant::now());
         assert_eq!(*queued_status.borrow(), None, "not throttled yet");
 
         let earlier = Instant::now();
         let throttle = throttle_at(earlier + Duration::from_secs(1));
         state.worker_throttled(0, throttle);
-        state.tell_queue_about_throttled_workers();
+        state.tell_queue_about_throttled_workers(Instant::now());
         assert_eq!(*queued_status.borrow(), Some(throttle));
 
         // an older event, e.g. reported late, does not replace it
         state.worker_throttled(0, throttle_at(earlier));
-        state.tell_queue_about_throttled_workers();
+        state.tell_queue_about_throttled_workers(Instant::now());
         assert_eq!(*queued_status.borrow(), Some(throttle));
 
         state.release_worker(0, job.dataset_hash, 1, Some(w), false);
         assert_eq!(state.workers[0].throttled, None);
+    }
+
+    #[test]
+    fn it_visits_the_queue_at_most_every_hint_interval_while_it_waits() {
+        let (w0, mut rx0) = dummy_worker(0);
+        let mut state = BrokerState::new(vec![w0], 2, 4, SchedulingStrategy::GlobalMatrix);
+        let w = window([0, 0], [255, 255]);
+        let (running, _running_rx) = make_request(100, 1, w);
+        let (first, _first_rx) = make_request(200, 1, w);
+        let (second, _second_rx) = make_request(300, 1, w);
+        let second_status = second.status.clone();
+
+        state.enqueue_request(running);
+        state.try_dispatch();
+        let job = read_job(rx0.try_recv().unwrap());
+        state.enqueue_request(first);
+        let start = Instant::now();
+        let throttle = throttle_at(start);
+        state.worker_throttled(0, throttle);
+        state.tell_queue_about_throttled_workers(start);
+
+        // a read that arrives meanwhile waits for the next visit
+        state.enqueue_request(second);
+        state.tell_queue_about_throttled_workers(start + Duration::from_secs(1));
+        assert_eq!(*second_status.borrow(), None);
+        state.tell_queue_about_throttled_workers(start + QUEUE_HINT_INTERVAL);
+        assert_eq!(*second_status.borrow(), Some(throttle));
+
+        // once the queue does not wait anymore, the next wait is told at once
+        state.release_worker(0, job.dataset_hash, 1, Some(w), false);
+        state.tell_queue_about_throttled_workers(start + QUEUE_HINT_INTERVAL);
+        assert_eq!(state.queue_hint_at, None);
     }
 
     #[test]
@@ -2656,7 +2709,7 @@ mod tests {
 
         let throttle = throttle_at(Instant::now());
         state.worker_throttled(0, throttle);
-        state.tell_queue_about_throttled_workers();
+        state.tell_queue_about_throttled_workers(Instant::now());
         assert_eq!(
             *queued_status.borrow(),
             None,
@@ -2664,7 +2717,7 @@ mod tests {
         );
 
         state.worker_throttled(1, throttle);
-        state.tell_queue_about_throttled_workers();
+        state.tell_queue_about_throttled_workers(Instant::now());
         assert_eq!(*queued_status.borrow(), Some(throttle));
     }
 
@@ -2687,7 +2740,7 @@ mod tests {
         assert_eq!(state.idle_workers, vec![1]);
 
         state.worker_throttled(0, throttle_at(Instant::now()));
-        state.tell_queue_about_throttled_workers();
+        state.tell_queue_about_throttled_workers(Instant::now());
         assert_eq!(*queued_status.borrow(), None);
     }
 
