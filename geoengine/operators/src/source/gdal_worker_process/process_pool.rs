@@ -3,7 +3,8 @@ use crate::util::safe_lock_mutex;
 use dashmap::{DashMap, mapref::entry::Entry};
 use lru::LruCache;
 use snafu::Snafu;
-use std::collections::VecDeque;
+use std::cmp::Reverse;
+use std::collections::{BinaryHeap, VecDeque};
 use std::hash::{BuildHasherDefault, Hasher};
 use std::num::NonZeroUsize;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -1010,6 +1011,9 @@ struct BrokerState {
     stats: BrokerStats,
     /// Number of workers holding each dataset open, to evict duplicates first.
     dataset_holders: FastHashMap<u64, usize>,
+    /// When rate limited reads may start again, see [`Self::next_retry_due`]. May hold the times
+    /// of reads that started or were dropped since, which only wake the broker in vain.
+    retry_wakeups: BinaryHeap<Reverse<Instant>>,
 }
 
 impl BrokerState {
@@ -1035,6 +1039,7 @@ impl BrokerState {
             max_active_processes,
             strategy,
             stats: BrokerStats::default(),
+            retry_wakeups: BinaryHeap::new(),
         }
     }
 
@@ -1186,6 +1191,7 @@ impl BrokerState {
             self.stats.cancelled_dropped += 1;
             return;
         }
+        let due = throttle.at + throttle.event.retry_in;
         let req = QueuedRequest {
             dataset_hash,
             request,
@@ -1195,9 +1201,10 @@ impl BrokerState {
                 progress: handed_back.progress,
                 at: Instant::now(),
                 throttle,
-                due: throttle.at + throttle.event.retry_in,
+                due,
             }),
         };
+        self.retry_wakeups.push(Reverse(due));
         let slot = self
             .dataset_registry
             .entry(dataset_hash)
@@ -1207,6 +1214,16 @@ impl BrokerState {
             });
         if slot.queue.is_empty() {
             self.active_datasets.push_front(dataset_hash);
+        }
+        // the reads of the dataset wait behind it; only this queue changed
+        for waiting in slot.queue.iter().filter(|req| !req.respond_to.is_closed()) {
+            waiting.status.send_if_modified(|status| {
+                let newer = status.is_none_or(|old| old.at < throttle.at);
+                if newer {
+                    *status = Some(throttle);
+                }
+                newer
+            });
         }
         slot.queue.push_front(req);
     }
@@ -1219,13 +1236,17 @@ impl BrokerState {
             .filter(|deferred| now < deferred.due)
     }
 
-    /// When the next rate limited read may start again, after `now`.
-    fn next_retry_due(&self, now: Instant) -> Option<Instant> {
-        self.dataset_registry
-            .values()
-            .filter_map(|slot| Self::waiting_retry(slot, now))
-            .map(|deferred| deferred.due)
-            .min()
+    /// When the next rate limited read may start again, after `now`. Drops the times up to
+    /// `now`, so that it does not visit the queues of all datasets.
+    fn next_retry_due(&mut self, now: Instant) -> Option<Instant> {
+        while self
+            .retry_wakeups
+            .peek()
+            .is_some_and(|Reverse(due)| *due <= now)
+        {
+            self.retry_wakeups.pop();
+        }
+        self.retry_wakeups.peek().map(|Reverse(due)| *due)
     }
 
     /// The latest rate limit of the running reads if queued reads wait for them alone: no
