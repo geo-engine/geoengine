@@ -20,7 +20,8 @@
 //!
 //! The server deletes whole files, least recently used first (by their modification time, which
 //! every open and, once a minute, every read through an open handle sets), when the directory
-//! exceeds its size. A reader that still has a deleted file open keeps reading it. One remote
+//! exceeds its size. A reader that still has a deleted file open keeps reading it, and moves to a
+//! new file within a minute of reads. One remote
 //! file may take at most `max_file_bytes`, so that reading a whole large file cannot empty the
 //! cache.
 //!
@@ -171,12 +172,8 @@ pub struct ByteCache {
     write_failures: AtomicU64,
     /// version and when it was checked, by key and inner path
     versions: std::sync::Mutex<lru::LruCache<FileId, (Version, Instant)>>,
-    /// The file whose bytes workers lock while they ask for a file's version ([`VersionLock`]);
-    /// `None` if it could not be opened: every worker then asks itself.
-    version_locks: Option<File>,
-    /// Held with a lock on `version_locks`: the threads of a process share its open file, and
-    /// such locks do not exclude them from each other.
-    asking: std::sync::Mutex<()>,
+    /// The file whose bytes workers lock while they ask for a file's version ([`VersionLock`]).
+    version_locks: PathBuf,
 }
 
 impl ByteCache {
@@ -310,16 +307,7 @@ pub fn install(config: &ByteCacheConfig) -> std::io::Result<&'static ByteCache> 
         waited: AtomicU64::new(0),
         write_failures: AtomicU64::new(0),
         versions: std::sync::Mutex::new(lru::LruCache::new(REMEMBERED_FILES)),
-        version_locks: OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .mode(0o600)
-            .custom_flags(libc::O_NOFOLLOW)
-            .open(config.directory.join(VERSION_LOCKS))
-            .ok(),
-        asking: std::sync::Mutex::new(()),
+        version_locks: config.directory.join(VERSION_LOCKS),
     }));
     // SAFETY: GDAL copies the callbacks but keeps the prefix pointer, so the prefix is a static
     // string; `cache` is never freed, as every handle refers to it
@@ -664,8 +652,12 @@ struct Handle {
     path: CString,
     /// opened at the first missing chunk, null before: reads from the cache need no request
     inner: std::cell::Cell<*mut gdal_sys::VSILFILE>,
-    /// `None` if it could not be opened, e.g. a full directory: reads then go to the inner file
+    /// `None` if it could not be opened, e.g. a full directory, or the remote file has a newer
+    /// version than this handle opened: reads then go to the inner file
     file: Option<CacheFile>,
+    /// the key and the version this handle opened
+    key: String,
+    stem: String,
     size: u64,
     position: u64,
     eof: bool,
@@ -688,10 +680,7 @@ impl Handle {
         }
         let len = (end - offset) as usize;
         if self.touched.elapsed() >= TOUCH_INTERVAL {
-            // a worker keeps its dataset open, so reads that hit the cache must mark it as used
-            if let Some(file) = &self.file {
-                let _ = file.file.set_modified(SystemTime::now());
-            }
+            self.check_file();
             self.touched = Instant::now();
         }
         let Some(file) = &self.file else {
@@ -743,6 +732,23 @@ impl Handle {
             }
         }
         len
+    }
+
+    /// What a handle that stays open must do now and then, as a worker keeps its datasets open.
+    fn check_file(&mut self) {
+        let Some(file) = &self.file else { return };
+        // The remote file was replaced: this handle's driver read the old version, so it reads
+        // on as without the cache, and stores no bytes of the new version in the old one's file.
+        if known(self.cache, &self.key, &self.path).is_some_and(|now| now.stem != self.stem) {
+            self.file = None;
+        // The sweep deleted the file: move to a new one, so that the deleted one's space is
+        // freed and the chunks this handle downloads reach the other workers again.
+        } else if file.file.metadata().is_ok_and(|meta| meta.nlink() == 0) {
+            self.file = CacheFile::open(&self.cache.directory, &self.stem, self.size).ok();
+        } else {
+            // reads that hit the cache must mark the file as used
+            let _ = file.file.set_modified(SystemTime::now());
+        }
     }
 
     /// The run of missing chunks `a..=b`, widened to multiples of the fetch size as far as the
@@ -1016,25 +1022,33 @@ fn file_hash(key: &str, inner: &[u8]) -> [u8; 32] {
 /// workers that open a file nobody knows at the same time ask once: the others wait and take the
 /// version from its link. Without the lock, e.g. after waiting [`ByteCacheConfig::lock_wait`], a
 /// worker asks itself.
-struct VersionLock<'a> {
-    _process: std::sync::MutexGuard<'a, ()>,
-    _workers: Option<ChunkLock<'a>>,
+struct VersionLock {
+    /// Holds the lock: opened for this lock alone, so that the lock also keeps out the other
+    /// threads of this process, and closing it releases the lock.
+    _file: Option<File>,
 }
 
-impl<'a> VersionLock<'a> {
-    fn wait(cache: &'a ByteCache, key: &str, inner: &CStr) -> Self {
-        let process = lock(&cache.asking);
+impl VersionLock {
+    fn wait(cache: &ByteCache, key: &str, inner: &CStr) -> Self {
         // one of 2^20 bytes per file; files that share a byte only wait for each other
         let hash = file_hash(key, inner.to_bytes());
         let byte = u64::from(u32::from_be_bytes([0, hash[0], hash[1], hash[2]]) >> 4);
-        let workers = cache
-            .version_locks
-            .as_ref()
-            .and_then(|file| ChunkLock::wait(file, byte, 1, cache.lock_wait));
-        Self {
-            _process: process,
-            _workers: workers,
-        }
+        let file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW)
+            .open(&cache.version_locks)
+            .ok()
+            .filter(|file| {
+                // kept until the file closes, not until the `ChunkLock` drops
+                ChunkLock::wait(file, byte, 1, cache.lock_wait)
+                    .map(std::mem::forget)
+                    .is_some()
+            });
+        Self { _file: file }
     }
 }
 
@@ -1253,6 +1267,8 @@ unsafe extern "C" fn open(
         path: inner,
         inner: std::cell::Cell::new(handle),
         file,
+        key: key.to_string(),
+        stem: version.stem,
         size,
         position: 0,
         eof: false,
@@ -1600,6 +1616,8 @@ mod tests {
             path: inner,
             inner: std::cell::Cell::new(file),
             file: Some(file_of(path, n, size)),
+            key: key(n),
+            stem: version_of(path, n).stem,
             size,
             position: 0,
             eof: false,
@@ -2550,6 +2568,76 @@ mod tests {
 
         assert!(old.symlink_metadata().is_err());
         assert!(new.symlink_metadata().is_ok(), "may still be renamed");
+    }
+
+    /// As a handle that was last checked two minutes ago.
+    fn due(handle: &mut Handle) {
+        handle.touched = Instant::now()
+            .checked_sub(2 * TOUCH_INTERVAL)
+            .expect("the machine runs for longer");
+    }
+
+    #[test]
+    fn it_leaves_a_cache_file_that_the_sweep_deleted() {
+        let (_, cache) = cache();
+        let len = 2 * CHUNK_SIZE as usize;
+        let (_dir, path, bytes) = file(len);
+        let mut handle = handle_on(&path, 37, len as u64);
+        let mut buffer = vec![0_u8; 100];
+        assert_eq!(handle.read_at(0, &mut buffer), 100);
+        let cache_file = cache.directory.join(format!("{}.{EXTENSION}", handle.stem));
+        std::fs::remove_file(&cache_file).unwrap();
+
+        due(&mut handle);
+        assert_eq!(handle.read_at(CHUNK_SIZE, &mut buffer), 100);
+
+        assert_eq!(buffer, bytes[CHUNK_SIZE as usize..][..100]);
+        assert!(cache_file.exists(), "a new file");
+        let new = CacheFile::open(&cache.directory, &handle.stem, len as u64).unwrap();
+        assert_eq!(
+            new.present(0, 1),
+            [0, 1],
+            "what it downloads is shared again"
+        );
+        close(&handle);
+    }
+
+    #[test]
+    fn it_stores_no_bytes_in_the_file_of_a_version_that_was_replaced() {
+        let (_, cache) = cache();
+        let len = 2 * CHUNK_SIZE as usize;
+        let (_dir, path, bytes) = file(len);
+        let mut handle = handle_on(&path, 38, len as u64);
+        let old = CacheFile::open(&cache.directory, &handle.stem, len as u64).unwrap();
+        // another worker finds a new version of the remote file
+        let mut stat: libc::stat64 = unsafe { std::mem::zeroed() };
+        stat.st_size = len as i64;
+        stat.st_mtime = 1;
+        let new = remember(cache, &key(38), &handle.path.clone(), &stat);
+        assert_ne!(new.stem, handle.stem);
+
+        due(&mut handle);
+        let mut buffer = vec![0_u8; 100];
+        assert_eq!(handle.read_at(0, &mut buffer), 100);
+
+        assert_eq!(buffer, bytes[..100], "read as without the cache");
+        assert!(handle.file.is_none());
+        assert_eq!(old.present(0, 1), [0, 0]);
+        close(&handle);
+    }
+
+    #[test]
+    fn it_asks_for_the_versions_of_two_files_at_the_same_time() {
+        let (_, cache) = cache();
+        let _held = VersionLock::wait(cache, &key(39), c"/vsicurl/http://host/a.tif");
+
+        let start = Instant::now();
+        let _other = VersionLock::wait(cache, &key(39), c"/vsicurl/http://host/b.tif");
+        assert!(start.elapsed() < TEST_LOCK_WAIT / 2);
+
+        // the same file: kept out, also in the same process
+        let _same = VersionLock::wait(cache, &key(39), c"/vsicurl/http://host/a.tif");
+        assert!(start.elapsed() >= TEST_LOCK_WAIT);
     }
 
     #[test]
