@@ -6,10 +6,13 @@ use geoengine_datatypes::raster::Pixel;
 use geoengine_operators::source::gdal_worker_process::{
     GdalDatasetParameters, OpenTelemetryConfig, WorkerConfig, WorkerLoggingConfig,
     process_common::{
-        GdalIpcBytePayload, GdalReadAdvise, GdalRequest, IpcChannelMessagePayload,
+        GdalIpcBytePayload, GdalReadAdvise, GdalRequest, HandedBackRead, IpcChannelMessagePayload,
         IpcChannelResult, IpcProcessError, WorkerRequest, WorkerResponse,
     },
-    process_impl::{GdalDatasetHolder, GdalHandling, WorkerRetryConfig, setup_client},
+    process_impl::{
+        GDAL_HTTP_RETRY_CODES_WITHOUT_RATE_LIMITS, GdalDatasetHolder, GdalHandling,
+        WorkerRetryConfig, setup_client,
+    },
     throttle::{
         is_throttling_status, parse_gdal_http_retry_warning, report_throttled,
         set_throttle_reporter,
@@ -250,6 +253,11 @@ fn main() {
     let _worker_span =
         tracing::info_span!("gdal_worker", worker_id = worker_config.logging.worker_id,).entered();
 
+    // the worker and the pool retry rate limits, not GDAL; the options below may override it
+    set_gdal_process_global_options(&[(
+        "GDAL_HTTP_RETRY_CODES".to_owned(),
+        GDAL_HTTP_RETRY_CODES_WITHOUT_RATE_LIMITS.to_owned(),
+    )]);
     if let Some(ref opts) = worker_config.gdal_config_options {
         set_gdal_process_global_options(opts);
     }
@@ -290,13 +298,14 @@ fn handle_request(
             dataset_cache,
             sender,
         ),
-        GdalRequest::Header => send_outcome(
-            map_done(
-                GdalHandling::load_raster_info_resumable(dataset_cache, &dataset_params, retry),
-                |info| Ok(IpcChannelResult::RasterInfo(info)),
-            ),
-            sender,
-        ),
+        GdalRequest::Header => {
+            let outcome =
+                GdalHandling::load_raster_info_resumable(dataset_cache, &dataset_params, retry);
+            send_outcome(
+                map_done(outcome, |info| Ok(IpcChannelResult::RasterInfo(info))),
+                sender,
+            )
+        }
     }
 }
 
@@ -438,7 +447,7 @@ fn send_outcome(
             progress,
             delay,
         } => match error.throttle_event(delay) {
-            Some(event) => WorkerResponse::RateLimited { event, progress },
+            Some(event) => WorkerResponse::RateLimited(HandedBackRead { event, progress }),
             // only rate limited attempts are deferred
             None => WorkerResponse::ReadResult(Err(error)),
         },

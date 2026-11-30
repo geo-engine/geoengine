@@ -1176,6 +1176,7 @@ mod tests {
             WorkerRetryConfig {
                 max_backoff_seconds: 8,
                 max_duration_seconds: 180,
+                rate_limit_wait_in_worker_seconds: 2,
             }
         );
         // a local file may set one limit and keeps the other; the environment wins
@@ -1184,7 +1185,7 @@ mod tests {
             retry(Some(local), None),
             WorkerRetryConfig {
                 max_backoff_seconds: 2,
-                max_duration_seconds: 180,
+                ..WorkerRetryConfig::default()
             }
         );
         assert_eq!(
@@ -1192,6 +1193,7 @@ mod tests {
             WorkerRetryConfig {
                 max_backoff_seconds: 2,
                 max_duration_seconds: 20,
+                ..WorkerRetryConfig::default()
             }
         );
     }

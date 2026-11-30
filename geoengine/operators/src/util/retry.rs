@@ -119,7 +119,7 @@ where
         RetryProgress::default(),
         f,
         is_permanent,
-        |_| false,
+        |_, _| false,
         on_failure,
     ) {
         RetryOutcome::Done(result) => result,
@@ -128,19 +128,20 @@ where
 }
 
 /// [`retry_sync`] that continues from `progress`, and that returns instead of pausing before a
-/// retry of an error for which `defer` is true, so that the caller schedules the retry.
+/// retry of an error for which `defer` is true, so that the caller schedules the retry. `defer`
+/// gets the error and the pause that the retry would wait for here.
 pub fn retry_sync_resumable<F, T, E, P, D, L>(
     limits: &SyncRetryLimits,
     progress: RetryProgress,
     mut f: F,
     is_permanent: P,
-    defer: D,
+    mut defer: D,
     mut on_failure: L,
 ) -> RetryOutcome<T, E>
 where
     F: FnMut() -> std::result::Result<T, E>,
     P: Fn(&E) -> bool,
-    D: Fn(&E) -> bool,
+    D: FnMut(&E, Duration) -> bool,
     L: FnMut(&E, RetryDecision),
 {
     let now = Instant::now();
@@ -173,7 +174,7 @@ where
         }
 
         on_failure(&error, RetryDecision::RetryAfter { attempt, delay });
-        if defer(&error) {
+        if defer(&error, delay) {
             return RetryOutcome::Deferred {
                 error,
                 progress: RetryProgress {
@@ -457,7 +458,7 @@ mod tests {
             RetryProgress::default(),
             || Err(TestError::Transient),
             |e| *e == TestError::Permanent,
-            |_| true,
+            |_, _| true,
             |_, _| {},
         );
         let RetryOutcome::Deferred {
@@ -479,7 +480,7 @@ mod tests {
             },
             || Err(TestError::Transient),
             |e| *e == TestError::Permanent,
-            |_| true,
+            |_, _| true,
             |_, decision| decisions.push(decision),
         );
         assert!(matches!(
@@ -496,7 +497,7 @@ mod tests {
             },
             || Err(TestError::Transient),
             |e| *e == TestError::Permanent,
-            |_| true,
+            |_, _| true,
             |_, decision| decisions.push(decision),
         );
         assert_eq!(outcome, RetryOutcome::Done(Err(TestError::Transient)));
@@ -525,7 +526,7 @@ mod tests {
             },
             || Err(TestError::Transient),
             |e| *e == TestError::Permanent,
-            |_| true,
+            |_, _| true,
             |_, _| {},
         );
 

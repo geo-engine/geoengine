@@ -1,12 +1,12 @@
 //! Rate limiting of a data source, as a GDAL worker observes it while it reads.
 //!
 //! Object stores answer too many requests with HTTP 429, S3 also with 503 (`SlowDown`). GDAL
-//! retries such requests itself (`GDAL_HTTP_MAX_RETRY`), and failed reads are retried on top
-//! within `WorkerRetryConfig`, so a read can wait for minutes. A rate limited read of a remote
-//! file is not retried by its worker but handed back to the pool, which holds back all reads of
-//! the same data source and credentials until one of them gets through, see `DomainGate`.
-//! The worker reports each retry as a [`ThrottleEvent`] before the result of the read, so that
-//! callers can tell users why a tile takes long. Reads are never aborted for it.
+//! does not retry them in a worker (`GDAL_HTTP_RETRY_CODES`); the worker retries rate limited
+//! reads within `WorkerRetryConfig`, so a read can wait for minutes. It waits out a short rate
+//! limit itself and hands a longer one back to the pool, which retries the read later and gives
+//! the worker to other reads meanwhile. The worker reports each retry as a [`ThrottleEvent`]
+//! before the result of the read, so that callers can tell users why a tile takes long. Reads
+//! are never aborted for it.
 
 use serde::{Deserialize, Serialize};
 use std::sync::{Arc, LazyLock, OnceLock};

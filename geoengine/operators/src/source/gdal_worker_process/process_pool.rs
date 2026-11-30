@@ -1,4 +1,4 @@
-use crate::util::retry::{RetryProgress, SyncRetryLimits};
+use crate::util::retry::RetryProgress;
 use crate::util::safe_lock_mutex;
 use dashmap::{DashMap, mapref::entry::Entry};
 use lru::LruCache;
@@ -20,13 +20,10 @@ use rustc_hash::FxHasher;
 use super::{
     GdalProcessPoolAccess,
     process_common::{
-        GdalIpcPayload, GdalRequest, IpcChannelMessage, IpcChannelResult, IpcProcessError,
-        IpcProcessRasterResult, RasterInfo, WorkerRequest, WorkerResponse,
+        GdalIpcPayload, GdalRequest, HandedBackRead, IpcChannelMessage, IpcChannelResult,
+        IpcProcessError, IpcProcessRasterResult, RasterInfo, WorkerRequest, WorkerResponse,
     },
-    process_impl::{
-        ChildProcessGuard, WorkerConfig, WorkerRetryConfig, rate_limit_backoff,
-        spawn_ipc_server_process,
-    },
+    process_impl::{ChildProcessGuard, WorkerConfig, spawn_ipc_server_process},
     throttle::{ObservedThrottle, ReadStatusListener, ThrottleEvent},
 };
 
@@ -56,10 +53,6 @@ const MAX_ELIGIBLE_SCAN_DEPTH: usize = 16;
 
 /// Interval for logging the broker statistics.
 const STATS_REPORT_INTERVAL: Duration = Duration::from_secs(30);
-
-/// A gate of a rate limit domain that no read used for this long after it opened for its probe
-/// is dropped, so that the broker does not keep one for every data source ever rate limited.
-const GATE_EXPIRY: Duration = Duration::from_secs(600);
 
 type FastHashMap<K, V> = std::collections::HashMap<K, V, BuildHasherDefault<FxHasher>>;
 
@@ -112,11 +105,9 @@ struct WorkerJob {
     respond_to: oneshot::Sender<ReadResult>,
     dataset_hash: u64,
     status: ReadStatus,
-    /// See [`QueuedRequest::domain`].
-    domain: Option<u64>,
-    /// Where the retries of the read continue. `Some` for reads of a rate limit domain: their
-    /// worker hands rate limited attempts back to the broker instead of retrying them.
-    retry: Option<RetryProgress>,
+    /// Where the retries of the read continue. The worker hands rate limits that last longer
+    /// than `rate_limit_wait_in_worker_seconds` back to the broker.
+    retry: RetryProgress,
 }
 
 #[derive(Debug, Clone)]
@@ -199,8 +190,6 @@ struct WorkerProcess {
     /// The latest rate limit of the read the worker runs, `None` while it is idle or its read
     /// was not rate limited.
     throttled: Option<ObservedThrottle>,
-    /// The rate limit domain of the read the worker runs.
-    domain: Option<u64>,
 }
 
 impl WorkerProcess {
@@ -236,8 +225,6 @@ struct BrokerStats {
 struct DatasetSlot {
     active_count: usize,
     queue: VecDeque<QueuedRequest>,
-    /// The rate limit domain of the dataset, see [`QueuedRequest::domain`].
-    domain: Option<u64>,
 }
 
 impl DatasetSlot {
@@ -287,19 +274,21 @@ struct QueuedRequest {
     /// `await_read_or_abandon`). The broker then drops the request instead of reading it.
     respond_to: oneshot::Sender<ReadResult>,
     status: ReadStatus,
-    /// The data source that rate limits the read together with others, see
-    /// [`GdalDatasetParameters::rate_limit_domain`]; `None` for local files.
-    domain: Option<u64>,
     /// Set once the read was rate limited and handed back to the broker.
     deferred: Option<DeferredRetry>,
 }
 
-/// A rate limited read that waits in the queue for its next attempt.
+/// A rate limited read that waits in the queue for its next attempt. It waits at the front of
+/// the queue of its dataset, so that the other reads of the dataset wait for it.
 #[derive(Debug, Clone, Copy)]
 struct DeferredRetry {
     progress: RetryProgress,
     /// When the broker received the read back, so that its wait counts as retry time.
     at: Instant,
+    /// The rate limit, for the hint of the reads that wait behind it.
+    throttle: ObservedThrottle,
+    /// When the next attempt may start: `retry_in` of the rate limit after it.
+    due: Instant,
 }
 
 impl DeferredRetry {
@@ -313,22 +302,6 @@ impl DeferredRetry {
                 .saturating_add(now.saturating_duration_since(self.at)),
         }
     }
-}
-
-/// Holds back the reads of a rate limit domain after one of them was rate limited, so that the
-/// workers do not retry them all at once against the data source. Once `closed_until` passed,
-/// one read probes the data source; if it ends without a rate limit, the gate opens, otherwise
-/// it closes again for a longer time.
-#[derive(Debug, Clone, Copy)]
-struct DomainGate {
-    closed_until: Instant,
-    /// The rate limits since the gate closed, which lengthen the pause.
-    failures: usize,
-    /// The worker that runs the probe.
-    probe: Option<usize>,
-    /// The latest rate limit, for the hint of the queued reads. Its `retry_in` is the pause of
-    /// the gate.
-    last: ObservedThrottle,
 }
 
 /// Result of a read operation, carrying the IPC payload and the companion
@@ -350,8 +323,6 @@ enum BrokerCommand {
         band: usize,
         window: Option<GridBoundingBox2D>,
         read_failed: bool,
-        /// The read failed because its data source still rate limited it after all retries.
-        rate_limited: bool,
     },
     WorkerCachesCleared {
         worker_id: usize,
@@ -368,7 +339,7 @@ enum BrokerCommand {
         band: usize,
         window: Option<GridBoundingBox2D>,
         throttle: ObservedThrottle,
-        progress: RetryProgress,
+        handed_back: HandedBackRead,
     },
     WorkerDied {
         worker_id: usize,
@@ -585,7 +556,6 @@ impl GdalProcessPool {
                         affinity: None,
                         pending_clears: 0,
                         throttled: None,
-                        domain: None,
                     });
                     std::thread::sleep(Duration::from_millis(INITIAL_SPAWN_DELAY_MS));
                 }
@@ -694,7 +664,7 @@ impl GdalProcessPool {
                             WorkerResponse::CachesCleared => Ok(()),
                             WorkerResponse::ReadResult(_)
                             | WorkerResponse::Throttled(_)
-                            | WorkerResponse::RateLimited { .. } => {
+                            | WorkerResponse::RateLimited(_) => {
                                 Err(IpcProcessError::IpcOther {
                                     msg: "Unexpected worker response: expected CachesCleared, received ReadResult"
                                         .to_owned(),
@@ -734,9 +704,9 @@ impl GdalProcessPool {
             let res = Self::read_on_worker(worker_id, sender, receiver, &job, broker_tx);
             let res = match res {
                 Ok(Ok(result)) => Ok(result),
-                Ok(Err((event, progress))) => {
+                Ok(Err(handed_back)) => {
                     // the broker retries the read once the data source lets it through
-                    let throttle = ObservedThrottle::now(event);
+                    let throttle = ObservedThrottle::now(handed_back.event);
                     job.status.send_replace(Some(throttle));
                     let _ = broker_tx.blocking_send(BrokerCommand::ReadDeferred {
                         worker_id,
@@ -744,7 +714,7 @@ impl GdalProcessPool {
                         band,
                         window,
                         throttle,
-                        progress,
+                        handed_back,
                     });
                     continue;
                 }
@@ -753,7 +723,6 @@ impl GdalProcessPool {
 
             let is_dead = res.is_err();
             let read_failed = matches!(res, Ok(Err(_)));
-            let rate_limited = matches!(&res, Ok(Err(error)) if error.is_rate_limited());
             let _ = job.respond_to.send(ReadResult {
                 result: res,
                 companion_span,
@@ -772,7 +741,6 @@ impl GdalProcessPool {
                 band,
                 window,
                 read_failed,
-                rate_limited,
             });
         }
     }
@@ -785,13 +753,12 @@ impl GdalProcessPool {
         receiver: &IpcReceiver<WorkerResponse>,
         job: &WorkerJob,
         broker_tx: &mpsc::Sender<BrokerCommand>,
-    ) -> Result<Result<IpcProcessRasterResult, (ThrottleEvent, RetryProgress)>, GdalProcessPoolError>
-    {
+    ) -> Result<Result<IpcProcessRasterResult, HandedBackRead>, GdalProcessPoolError> {
         sender
             .send(WorkerRequest::Read {
                 // kept to hand the read back to the broker if it is rate limited
                 message: Box::new(job.request.clone()),
-                retry: job.retry,
+                retry: Some(job.retry),
             })
             .map_err(GdalProcessPoolError::from)?;
         let response = Self::recv_skipping_throttled(receiver, |event| {
@@ -811,7 +778,7 @@ impl GdalProcessPool {
         })?;
         match response {
             WorkerResponse::ReadResult(result) => Ok(Ok(result)),
-            WorkerResponse::RateLimited { event, progress } => Ok(Err((event, progress))),
+            WorkerResponse::RateLimited(handed_back) => Ok(Err(handed_back)),
             WorkerResponse::CachesCleared | WorkerResponse::Throttled(_) => {
                 Err(IpcProcessError::IpcOther {
                     msg: "Unexpected worker response: expected ReadResult, received CachesCleared"
@@ -893,13 +860,12 @@ impl GdalProcessPool {
             max_active_processes,
             Self::STRATEGY,
         );
-        state.rate_limit_backoff = rate_limit_backoff(worker_config.retry);
 
         let mut stats_tick = tokio::time::interval(STATS_REPORT_INTERVAL);
         stats_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
 
         loop {
-            let gate_opening = state.next_gate_opening(Instant::now());
+            let retry_due = state.next_retry_due(Instant::now());
             let first_cmd = tokio::select! {
                 cmd = rx.recv() => match cmd {
                     Some(cmd) => cmd,
@@ -909,8 +875,8 @@ impl GdalProcessPool {
                     state.report_and_reset_stats();
                     continue;
                 }
-                () = sleep_until(gate_opening) => {
-                    // a probe of the domain may start
+                () = sleep_until(retry_due) => {
+                    // a rate limited read may start again
                     state.try_dispatch();
                     continue;
                 }
@@ -942,14 +908,7 @@ impl GdalProcessPool {
                         band,
                         window,
                         read_failed,
-                        rate_limited,
                     } => {
-                        if rate_limited {
-                            state.domain_still_rate_limited(worker_id, Instant::now());
-                            queue_may_wait_for_throttled = true;
-                        } else {
-                            state.open_gate_of(worker_id);
-                        }
                         state.release_worker(worker_id, dataset_hash, band, window, read_failed);
                     }
                     BrokerCommand::ReadDeferred {
@@ -958,9 +917,9 @@ impl GdalProcessPool {
                         band,
                         window,
                         throttle,
-                        progress,
+                        handed_back,
                     } => {
-                        state.read_deferred(worker_id, *job, band, window, throttle, progress);
+                        state.read_deferred(worker_id, *job, band, window, throttle, handed_back);
                         queue_may_wait_for_throttled = true;
                     }
                     BrokerCommand::WorkerCachesCleared { worker_id } => {
@@ -980,7 +939,6 @@ impl GdalProcessPool {
                         state.release_read_capacity(dataset_hash);
                         state.set_affinity(worker_id, None);
                         state.workers[worker_id].throttled = None;
-                        state.probe_ended(worker_id);
                         Self::respawn_worker(worker_id, &mut state, &broker_tx, &worker_config);
                     }
                     BrokerCommand::WorkerDiedDuringClear { worker_id } => {
@@ -1036,10 +994,6 @@ struct BrokerState {
     stats: BrokerStats,
     /// Number of workers holding each dataset open, to evict duplicates first.
     dataset_holders: FastHashMap<u64, usize>,
-    /// The rate limit domains whose reads are held back, see [`DomainGate`].
-    gates: FastHashMap<u64, DomainGate>,
-    /// The shortest pauses of a gate, by the number of rate limits since it closed.
-    rate_limit_backoff: SyncRetryLimits,
 }
 
 impl BrokerState {
@@ -1065,8 +1019,6 @@ impl BrokerState {
             max_active_processes,
             strategy,
             stats: BrokerStats::default(),
-            gates: FastHashMap::default(),
-            rate_limit_backoff: rate_limit_backoff(WorkerRetryConfig::default()),
         }
     }
 
@@ -1138,7 +1090,6 @@ impl BrokerState {
             .or_insert_with(|| DatasetSlot {
                 active_count: 0,
                 queue: VecDeque::new(),
-                domain: req.domain,
             });
 
         if slot.queue.is_empty() {
@@ -1159,7 +1110,6 @@ impl BrokerState {
         window: Option<GridBoundingBox2D>,
         read_failed: bool,
     ) {
-        self.workers[worker_id].domain = None;
         self.release_read_capacity(dataset_hash);
 
         // A clear queued behind this read closes the dataset.
@@ -1192,10 +1142,10 @@ impl BrokerState {
         }
     }
 
-    /// Retries the read that the worker handed back because its data source rate limited it.
-    /// The gate of its domain closes for `retry_in` of the event, but at least for the pause
-    /// that the rate limits since the gate closed call for; the read goes back to the front of
-    /// its queue.
+    /// Retries the read that the worker handed back because its data source rate limited it
+    /// for longer than the worker waits itself. The read goes back to the front of the queue of
+    /// its dataset and starts again after `retry_in` of the rate limit; until then, the other
+    /// reads of the dataset wait behind it, while the worker is free for other datasets.
     fn read_deferred(
         &mut self,
         worker_id: usize,
@@ -1203,20 +1153,16 @@ impl BrokerState {
         band: usize,
         window: Option<GridBoundingBox2D>,
         throttle: ObservedThrottle,
-        progress: RetryProgress,
+        handed_back: HandedBackRead,
     ) {
         let WorkerJob {
             request,
             respond_to,
             dataset_hash,
             status,
-            domain,
             retry: _,
         } = job;
-        if let Some(domain) = domain {
-            self.close_gate(domain, worker_id, throttle);
-        }
-        // the worker may hold no dataset, as a rate limited open leaves it with none
+        // the worker closed the dataset after the rate limit
         self.release_worker(worker_id, dataset_hash, band, window, true);
 
         if respond_to.is_closed() {
@@ -1228,10 +1174,11 @@ impl BrokerState {
             request,
             respond_to,
             status,
-            domain,
             deferred: Some(DeferredRetry {
-                progress,
+                progress: handed_back.progress,
                 at: Instant::now(),
+                throttle,
+                due: throttle.at + throttle.event.retry_in,
             }),
         };
         let slot = self
@@ -1240,7 +1187,6 @@ impl BrokerState {
             .or_insert_with(|| DatasetSlot {
                 active_count: 0,
                 queue: VecDeque::new(),
-                domain,
             });
         if slot.queue.is_empty() {
             self.active_datasets.push_front(dataset_hash);
@@ -1248,94 +1194,20 @@ impl BrokerState {
         slot.queue.push_front(req);
     }
 
-    /// Closes the gate of `domain` after a read of `worker_id` was rate limited.
-    fn close_gate(&mut self, domain: u64, worker_id: usize, throttle: ObservedThrottle) {
-        let gate = self.gates.entry(domain).or_insert(DomainGate {
-            closed_until: throttle.at,
-            failures: 0,
-            probe: None,
-            last: throttle,
-        });
-        gate.failures += 1;
-        let pause = throttle
-            .event
-            .retry_in
-            .max(self.rate_limit_backoff.delay_before_retry(gate.failures));
-        gate.closed_until = gate.closed_until.max(throttle.at + pause);
-        if gate.probe == Some(worker_id) {
-            gate.probe = None;
-        }
-        if gate.last.at <= throttle.at {
-            gate.last = ObservedThrottle {
-                event: ThrottleEvent {
-                    http_status: throttle.event.http_status,
-                    retry_in: pause,
-                },
-                at: throttle.at,
-            };
-        }
+    /// The rate limited read at the front of the queue of `slot` that waits for its retry at
+    /// `now`, see [`Self::read_deferred`].
+    fn waiting_retry(slot: &DatasetSlot, now: Instant) -> Option<DeferredRetry> {
+        slot.peek_first_valid()
+            .and_then(|req| req.deferred)
+            .filter(|deferred| now < deferred.due)
     }
 
-    /// The read of the worker failed because its data source still rate limited it after all
-    /// its retries, so the gate of its domain stays closed, or closes.
-    fn domain_still_rate_limited(&mut self, worker_id: usize, now: Instant) {
-        let Some(domain) = self.workers[worker_id].domain else {
-            return;
-        };
-        let last = self.gates.get(&domain).map_or(
-            ThrottleEvent {
-                http_status: 429,
-                retry_in: Duration::ZERO,
-            },
-            |gate| gate.last.event,
-        );
-        self.close_gate(
-            domain,
-            worker_id,
-            ObservedThrottle {
-                event: ThrottleEvent {
-                    retry_in: Duration::ZERO,
-                    ..last
-                },
-                at: now,
-            },
-        );
-    }
-
-    /// The read of the worker ended without a rate limit, so its data source lets reads through
-    /// again: the gate of its domain opens.
-    fn open_gate_of(&mut self, worker_id: usize) {
-        if let Some(domain) = self.workers[worker_id].domain {
-            self.gates.remove(&domain);
-        }
-    }
-
-    /// The worker died: if it ran the probe of a domain, another read probes.
-    fn probe_ended(&mut self, worker_id: usize) {
-        if let Some(domain) = self.workers[worker_id].domain.take()
-            && let Some(gate) = self.gates.get_mut(&domain)
-            && gate.probe == Some(worker_id)
-        {
-            gate.probe = None;
-        }
-    }
-
-    /// Whether reads of `domain` wait at `now`: its gate is closed, or its probe runs.
-    fn gate_blocks(&self, domain: Option<u64>, now: Instant) -> bool {
-        domain
-            .and_then(|domain| self.gates.get(&domain))
-            .is_some_and(|gate| gate.probe.is_some() || now < gate.closed_until)
-    }
-
-    /// When the next gate opens for its probe, after `now`. Drops gates that no read used for
-    /// [`GATE_EXPIRY`].
-    fn next_gate_opening(&mut self, now: Instant) -> Option<Instant> {
-        self.gates
-            .retain(|_, gate| gate.probe.is_some() || now < gate.closed_until + GATE_EXPIRY);
-        self.gates
+    /// When the next rate limited read may start again, after `now`.
+    fn next_retry_due(&self, now: Instant) -> Option<Instant> {
+        self.dataset_registry
             .values()
-            .filter(|gate| gate.probe.is_none() && now < gate.closed_until)
-            .map(|gate| gate.closed_until)
+            .filter_map(|slot| Self::waiting_retry(slot, now))
+            .map(|deferred| deferred.due)
             .min()
     }
 
@@ -1363,18 +1235,18 @@ impl BrokerState {
     }
 
     /// Tells the queued reads that they wait for rate limited reads, so that their users see
-    /// why their tiles take long: the reads of a domain whose gate is closed or probes, and all
+    /// why their tiles take long: the reads behind a rate limited read of their dataset, and all
     /// reads if they wait for rate limited workers, see [`Self::throttle_blocking_queue`].
     /// A queued read keeps the rate limit once it starts, until its own events replace it or
     /// it ends, as its tiles were late because of it.
     fn tell_queue_about_rate_limits(&self) {
         let workers_throttle = self.throttle_blocking_queue();
         for slot in self.dataset_registry.values() {
-            let gate_throttle = slot
-                .domain
-                .and_then(|domain| self.gates.get(&domain))
-                .map(|gate| gate.last);
-            let Some(throttle) = [workers_throttle, gate_throttle]
+            let retry_throttle = slot
+                .peek_first_valid()
+                .and_then(|req| req.deferred)
+                .map(|deferred| deferred.throttle);
+            let Some(throttle) = [workers_throttle, retry_throttle]
                 .into_iter()
                 .flatten()
                 .max_by_key(|throttle| throttle.at)
@@ -1466,10 +1338,6 @@ impl BrokerState {
             }
 
             let worker_id = self.idle_workers.swap_remove(choice.idle_idx);
-            // the gate is open for its probe, which the next reads of the domain wait for
-            if let Some(gate) = req.domain.and_then(|domain| self.gates.get_mut(&domain)) {
-                gate.probe = Some(worker_id);
-            }
             self.start_read(worker_id, req, now);
         }
     }
@@ -1504,7 +1372,8 @@ impl BrokerState {
                 .dataset_registry
                 .get(&dataset_hash)
                 .expect("Active dataset missing from registry - invariant broken");
-            if slot.active_count >= self.max_dataset_processes || self.gate_blocks(slot.domain, now)
+            if slot.active_count >= self.max_dataset_processes
+                || Self::waiting_retry(slot, now).is_some()
             {
                 continue;
             }
@@ -1620,18 +1489,15 @@ impl BrokerState {
                 respond_to: req.respond_to,
                 dataset_hash: req.dataset_hash,
                 status: req.status,
-                domain: req.domain,
-                retry: req.domain.map(|_| {
-                    req.deferred
-                        .map(|deferred| deferred.progress_at(now))
-                        .unwrap_or_default()
-                }),
+                retry: req
+                    .deferred
+                    .map(|deferred| deferred.progress_at(now))
+                    .unwrap_or_default(),
             })));
         }
 
         self.set_affinity(worker_id, Some(busy_affinity));
         self.workers[worker_id].throttled = None;
-        self.workers[worker_id].domain = req.domain;
     }
 }
 
@@ -1943,7 +1809,6 @@ impl GdalPoolDispatcher {
                     let routing_hash = s_routing.finish();
 
                     let (oneshot_tx, oneshot_rx) = tokio::sync::oneshot::channel();
-                    let domain = request_clone.0.dataset_params.rate_limit_domain();
 
                     let dispatched = pool_clone
                         .broker_tx
@@ -1952,7 +1817,6 @@ impl GdalPoolDispatcher {
                             request: request_clone,
                             respond_to: oneshot_tx,
                             status,
-                            domain,
                             deferred: None,
                         })))
                         .await;
@@ -2020,6 +1884,7 @@ impl GdalProcessPoolAccess for Arc<GdalProcessPool> {
 #[cfg(test)]
 mod tests {
     use super::super::gdal_dataset_params::GdalRetryOptions;
+    use super::super::process_impl::WorkerRetryConfig;
     use super::*;
     use geoengine_datatypes::raster::{GridBoundingBox2D, GridIdx2D};
     use geoengine_datatypes::util::NonZeroFiniteF64;
@@ -2246,7 +2111,6 @@ mod tests {
             affinity: None,
             pending_clears: 0,
             throttled: None,
-            domain: None,
         };
         (wp, job_rx)
     }
@@ -2499,7 +2363,6 @@ mod tests {
                     request: request.request.clone(),
                     respond_to: tx,
                     status: Arc::default(),
-                    domain: None,
                     deferred: None,
                 })))
                 .await
@@ -2755,7 +2618,8 @@ mod tests {
     }
 
     /// A worker reports the rate limit of a request that GDAL retries, and the read still
-    /// succeeds: rate limits never abort a read.
+    /// succeeds: rate limits never abort a read. GDAL only retries rate limits if the options
+    /// say so (`GDAL_HTTP_RETRY_CODES`), as the worker waits for them itself by default.
     #[tokio::test]
     async fn it_reports_rate_limited_http_requests_of_a_real_worker() {
         use httptest::{Expectation, Server, cycle, matchers::request, responders::status_code};
@@ -2813,6 +2677,7 @@ mod tests {
             ("CPL_VSIL_CURL_ALLOWED_EXTENSIONS".into(), ".tif".into()),
             ("GDAL_HTTP_MAX_RETRY".into(), "3".into()),
             ("GDAL_HTTP_RETRY_DELAY".into(), "0.01".into()),
+            ("GDAL_HTTP_RETRY_CODES".into(), "429".into()),
         ]);
         let GdalRequest::Read { read_advise, .. } = &mut request.request.0.request else {
             panic!("expected a pixel read request");
@@ -2889,7 +2754,13 @@ mod tests {
             1,
             1,
             DEFAULT_HEADER_CACHE_ENTRIES,
-            WorkerConfig::default(),
+            WorkerConfig {
+                retry: WorkerRetryConfig {
+                    rate_limit_wait_in_worker_seconds: 0,
+                    ..WorkerRetryConfig::default()
+                },
+                ..WorkerConfig::default()
+            },
         );
         let listener = Arc::new(RecordingListener::default());
         let dispatcher = GdalPoolDispatcher::new(pool).with_read_status_listener(listener.clone());
@@ -2959,7 +2830,6 @@ mod tests {
             request: msg,
             respond_to: tx,
             status: Arc::default(),
-            domain: None,
             deferred: None,
         });
         (req, rx)
@@ -3030,58 +2900,56 @@ mod tests {
         }
     }
 
-    const DOMAIN: u64 = 7;
-
-    /// A request of `dataset_hash` whose data source is `DOMAIN`.
-    fn make_domain_request(
-        dataset_hash: u64,
-    ) -> (Box<QueuedRequest>, oneshot::Receiver<ReadResult>) {
-        let (mut req, rx) = make_request(dataset_hash, 1, window([0, 0], [255, 255]));
-        req.domain = Some(DOMAIN);
-        (req, rx)
-    }
-
-    /// Hands the read of the job back to the broker as rate limited at `at`.
-    fn defer(state: &mut BrokerState, worker_id: usize, job: WorkerJob, at: Instant) {
+    /// Hands the read of the job back to the broker as rate limited at `at`, to be retried
+    /// after `retry_in`.
+    fn defer(
+        state: &mut BrokerState,
+        worker_id: usize,
+        job: WorkerJob,
+        at: Instant,
+        retry_in: Duration,
+    ) {
+        let throttle = ObservedThrottle {
+            event: ThrottleEvent {
+                http_status: 429,
+                retry_in,
+            },
+            at,
+        };
         state.read_deferred(
             worker_id,
             job,
             1,
             Some(window([0, 0], [255, 255])),
-            throttle_at(at),
-            RetryProgress {
-                failed_attempts: 1,
-                elapsed: Duration::from_secs(1),
+            throttle,
+            HandedBackRead {
+                event: throttle.event,
+                progress: RetryProgress {
+                    failed_attempts: 1,
+                    elapsed: Duration::from_secs(1),
+                },
             },
         );
     }
 
     #[test]
-    fn a_rate_limited_read_closes_its_domain_and_waits_at_the_front_of_its_queue() {
+    fn a_rate_limited_read_waits_at_the_front_of_its_queue_until_its_retry_is_due() {
         let (w0, mut rx0) = dummy_worker(0);
         let (w1, mut rx1) = dummy_worker(1);
-        let mut state = BrokerState::new(vec![w0, w1], 1, 2, SchedulingStrategy::GlobalMatrix);
-        let (first, _first_rx) = make_domain_request(100);
-        let (second, _second_rx) = make_domain_request(100);
-        let (local, _local_rx) = make_request(200, 1, window([0, 0], [255, 255]));
+        let mut state = BrokerState::new(vec![w0, w1], 2, 2, SchedulingStrategy::GlobalMatrix);
+        let (first, _first_rx) = make_request(100, 1, window([0, 0], [255, 255]));
+        let (second, _second_rx) = make_request(100, 1, window([256, 0], [511, 255]));
+        let second_status = second.status.clone();
+        let (other, _other_rx) = make_request(200, 1, window([0, 0], [255, 255]));
 
         state.enqueue_request(first);
         state.try_dispatch();
         let job = read_job(rx0.try_recv().unwrap());
-        assert_eq!(
-            job.retry,
-            Some(RetryProgress::default()),
-            "the pool retries rate limits"
-        );
+        assert_eq!(job.retry, RetryProgress::default());
         state.enqueue_request(second);
+        let now = Instant::now();
+        defer(&mut state, 0, job, now, Duration::from_secs(5));
 
-        let at = Instant::now();
-        defer(&mut state, 0, job, at);
-
-        let gate = state.gates[&DOMAIN];
-        // at least the pause of the event (500 ms) and of the first rate limit (1 s)
-        assert_eq!(gate.closed_until, at + Duration::from_secs(1));
-        assert_eq!(gate.last.event.retry_in, Duration::from_secs(1));
         let queue = &state.dataset_registry[&100].queue;
         assert_eq!(queue.len(), 2);
         assert_eq!(
@@ -3091,182 +2959,65 @@ mod tests {
             Some(1),
             "the rate limited read retries first"
         );
+        assert_eq!(
+            state.next_retry_due(now),
+            Some(now + Duration::from_secs(5))
+        );
 
-        // other data sources go on while the domain waits
-        state.enqueue_request(local);
+        // the dataset waits for the retry, other datasets go on
+        state.enqueue_request(other);
         state.try_dispatch();
-        let mut dispatched: Vec<u64> = [rx0.try_recv(), rx1.try_recv()]
+        let dispatched: Vec<u64> = [rx0.try_recv(), rx1.try_recv()]
             .into_iter()
             .flatten()
             .map(|command| read_job(command).dataset_hash)
             .collect();
-        dispatched.sort_unstable();
         assert_eq!(dispatched, vec![200]);
-    }
 
-    #[test]
-    fn an_open_gate_lets_one_probe_through_and_opens_when_it_succeeds() {
-        let (w0, mut rx0) = dummy_worker(0);
-        let (w1, mut rx1) = dummy_worker(1);
-        let mut state = BrokerState::new(vec![w0, w1], 2, 2, SchedulingStrategy::GlobalMatrix);
-        let (first, _first_rx) = make_domain_request(100);
-        let (second, _second_rx) = make_domain_request(100);
-
-        state.enqueue_request(first);
-        state.try_dispatch();
-        let job = read_job(rx0.try_recv().unwrap());
-        let start = Instant::now();
-        defer(
-            &mut state,
-            0,
-            job,
-            start.checked_sub(Duration::from_secs(10)).unwrap(),
-        );
-        state.enqueue_request(second);
-        assert!(state.next_gate_opening(start).is_none(), "the gate is due");
-
-        state.try_dispatch();
-        let probe: Vec<WorkerJob> = [rx0.try_recv(), rx1.try_recv()]
-            .into_iter()
-            .flatten()
-            .map(read_job)
-            .collect();
-        assert_eq!(probe.len(), 1, "only the probe starts");
-        let progress = probe[0].retry.unwrap();
-        assert_eq!(progress.failed_attempts, 1);
-        assert!(
-            progress.elapsed >= Duration::from_secs(1),
-            "the wait counts"
-        );
-        let probe_worker = state.gates[&DOMAIN].probe.unwrap();
-        assert_eq!(state.idle_workers.len(), 1);
-
-        state.open_gate_of(probe_worker);
-        state.release_worker(probe_worker, 100, 1, None, false);
-        assert!(state.gates.is_empty());
-
-        state.try_dispatch();
-        let rest = [rx0.try_recv(), rx1.try_recv()]
-            .into_iter()
-            .flatten()
-            .count();
-        assert_eq!(rest, 1, "the other read starts once the gate is open");
-    }
-
-    #[test]
-    fn a_rate_limited_probe_closes_the_gate_for_longer() {
-        let (w0, mut rx0) = dummy_worker(0);
-        let mut state = BrokerState::new(vec![w0], 1, 1, SchedulingStrategy::GlobalMatrix);
-        let (read, _read_rx) = make_domain_request(100);
-
-        state.enqueue_request(read);
-        state.try_dispatch();
-        let start = Instant::now();
-        defer(
-            &mut state,
-            0,
-            read_job(rx0.try_recv().unwrap()),
-            start.checked_sub(Duration::from_secs(10)).unwrap(),
-        );
-        state.try_dispatch();
-        let probe = read_job(rx0.try_recv().unwrap());
-        assert_eq!(state.gates[&DOMAIN].probe, Some(0));
-
-        defer(&mut state, 0, probe, start);
-
-        let gate = state.gates[&DOMAIN];
-        assert_eq!(gate.failures, 2);
-        assert_eq!(gate.probe, None);
-        assert_eq!(gate.closed_until, start + Duration::from_secs(2));
-        assert_eq!(state.next_gate_opening(start), Some(gate.closed_until));
-        state.try_dispatch();
-        assert!(
-            rx0.try_recv().is_err(),
-            "nothing starts while the gate is closed"
-        );
-    }
-
-    #[test]
-    fn queued_reads_of_a_closed_domain_hear_of_the_rate_limit() {
-        let (w0, mut rx0) = dummy_worker(0);
-        let (w1, _rx1) = dummy_worker(1);
-        let mut state = BrokerState::new(vec![w0, w1], 2, 2, SchedulingStrategy::GlobalMatrix);
-        let (first, _first_rx) = make_domain_request(100);
-        let (second, _second_rx) = make_domain_request(100);
-        let second_status = second.status.clone();
-
-        state.enqueue_request(first);
-        state.try_dispatch();
-        let job = read_job(rx0.try_recv().unwrap());
-        state.enqueue_request(second);
-        defer(&mut state, 0, job, Instant::now());
-        assert_eq!(state.idle_workers.len(), 2, "a worker is free");
-
+        // the reads behind it hear of the rate limit
         state.tell_queue_about_rate_limits();
-
-        assert_eq!(*second_status.borrow(), Some(state.gates[&DOMAIN].last));
+        assert_eq!(
+            second_status.borrow().map(|throttle| throttle.at),
+            Some(now),
+            "the read waits behind a rate limited one"
+        );
     }
 
     #[test]
-    fn the_probe_of_a_dead_worker_is_handed_on() {
+    fn a_due_retry_starts_with_its_progress() {
         let (w0, mut rx0) = dummy_worker(0);
         let mut state = BrokerState::new(vec![w0], 1, 1, SchedulingStrategy::GlobalMatrix);
-        let (read, _read_rx) = make_domain_request(100);
+        let (read, _read_rx) = make_request(100, 1, window([0, 0], [255, 255]));
 
         state.enqueue_request(read);
         state.try_dispatch();
+        let job = read_job(rx0.try_recv().unwrap());
         let start = Instant::now();
-        defer(
-            &mut state,
-            0,
-            read_job(rx0.try_recv().unwrap()),
-            start.checked_sub(Duration::from_secs(10)).unwrap(),
-        );
+        let at = start.checked_sub(Duration::from_secs(10)).unwrap();
+        defer(&mut state, 0, job, at, Duration::from_secs(1));
+        assert_eq!(state.next_retry_due(start), None, "the retry is due");
+
         state.try_dispatch();
-        let _probe = read_job(rx0.try_recv().unwrap());
 
-        state.probe_ended(0);
-
-        assert_eq!(state.gates[&DOMAIN].probe, None);
-        assert_eq!(state.workers[0].domain, None);
+        let retry = read_job(rx0.try_recv().unwrap()).retry;
+        assert_eq!(retry.failed_attempts, 1);
+        assert!(retry.elapsed >= Duration::from_secs(1), "the wait counts");
     }
 
     #[test]
-    fn a_read_that_gives_up_rate_limited_keeps_the_gate_closed() {
+    fn a_read_whose_callers_gave_up_is_not_retried() {
         let (w0, mut rx0) = dummy_worker(0);
         let mut state = BrokerState::new(vec![w0], 1, 1, SchedulingStrategy::GlobalMatrix);
-        let (read, _read_rx) = make_domain_request(100);
+        let (read, read_rx) = make_request(100, 1, window([0, 0], [255, 255]));
 
         state.enqueue_request(read);
         state.try_dispatch();
-        let _job = read_job(rx0.try_recv().unwrap());
-        let now = Instant::now();
+        let job = read_job(rx0.try_recv().unwrap());
+        drop(read_rx);
+        defer(&mut state, 0, job, Instant::now(), Duration::from_secs(1));
 
-        state.domain_still_rate_limited(0, now);
-        state.release_worker(0, 100, 1, None, true);
-
-        let gate = state.gates[&DOMAIN];
-        assert_eq!(gate.closed_until, now + Duration::from_secs(1));
-        assert_eq!(gate.probe, None);
-    }
-
-    #[test]
-    fn unused_gates_expire() {
-        let (w0, _rx0) = dummy_worker(0);
-        let mut state = BrokerState::new(vec![w0], 1, 1, SchedulingStrategy::GlobalMatrix);
-        let now = Instant::now();
-        state.close_gate(DOMAIN, 0, throttle_at(now));
-
-        assert_eq!(
-            state.next_gate_opening(now),
-            Some(now + Duration::from_secs(1))
-        );
-        assert!(!state.gates.is_empty());
-        assert_eq!(
-            state.next_gate_opening(now + GATE_EXPIRY + Duration::from_secs(2)),
-            None
-        );
-        assert!(state.gates.is_empty());
+        assert!(state.dataset_registry.is_empty());
+        assert_eq!(state.idle_workers, vec![0]);
     }
 
     #[test]
@@ -3852,7 +3603,6 @@ mod tests {
         let mut slot = DatasetSlot {
             active_count: 0,
             queue: VecDeque::new(),
-            domain: None,
         };
         let (cancelled_a, resp_a) = make_request(100, 1, w);
         let (cancelled_b, resp_b) = make_request(100, 1, w);

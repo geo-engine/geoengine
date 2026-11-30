@@ -227,12 +227,18 @@ pub enum WorkerResponse {
     /// A request of the running read was rate limited and is retried. A worker sends any number
     /// of these before the `ReadResult` of the read, see [`super::throttle`].
     Throttled(ThrottleEvent),
-    /// The data source rate limited the read and it is to be retried after `event.retry_in`,
-    /// continuing from `progress`. Sent instead of the `ReadResult`.
-    RateLimited {
-        event: ThrottleEvent,
-        progress: RetryProgress,
-    },
+    /// The data source rate limited the read, and the pool is to retry it. Sent instead of the
+    /// `ReadResult`.
+    RateLimited(HandedBackRead),
+}
+
+/// A read that its data source rate limited, which a worker hands back to the pool to retry.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HandedBackRead {
+    /// The rate limit; the read is to be retried after its `retry_in`.
+    pub event: ThrottleEvent,
+    /// Where the retries of the read continue.
+    pub progress: RetryProgress,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]

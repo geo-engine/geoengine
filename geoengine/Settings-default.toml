@@ -293,8 +293,10 @@ GDAL_CACHEMAX = "256"
 GDAL_HTTP_LOW_SPEED_LIMIT = "1024"
 GDAL_HTTP_LOW_SPEED_TIME = "30"
 GDAL_HTTP_CONNECTTIMEOUT = "10"
-# Retry requests that fail with HTTP 429 or 5xx, which object stores answer under load (GDAL's
-# default is no retry, so a single failed request fails the tile).
+# Retry requests that fail with HTTP 5xx, which object stores answer under load (GDAL's
+# default is no retry, so a single failed request fails the tile). GDAL does not retry rate
+# limits (429, 503): a worker sets `GDAL_HTTP_RETRY_CODES = "500,502,504"` unless it is set
+# here, and waits for rate limits itself, see `[gdal_process_pool.worker.retry]`.
 GDAL_HTTP_MAX_RETRY = "5"
 GDAL_HTTP_RETRY_DELAY = "0.5"
 # Threads per worker for decoding (`ALL_CPUS` would start a thread per CPU in every worker). With
@@ -335,16 +337,21 @@ endpoint = "http://127.0.0.1:4317"
 # its files are retried (STAC: 99 times); pauses start at 1 s and double. A missing file or a
 # denied access is never retried. A worker that retries holds one of `max_active_processes`, also
 # after the request was cancelled, so retries are capped in time.
-# Reads of remote files that the data source rate limits (HTTP 429 or 503) are not retried by
-# their worker: the pool pauses all reads of the same host or bucket and credentials, lets one
-# read probe the data source after the pause, and releases the others once it gets through. The
-# pause of a data source grows like that of a read, within `max_backoff_seconds`.
+# A worker waits out the rate limit (HTTP 429 or 503) of a read itself for up to
+# `rate_limit_wait_in_worker_seconds`, then hands the read to the pool. The pool retries it after
+# its pause and gives the worker to other reads meanwhile; the other reads of the same file and
+# options wait behind it.
 # Longest pause between two attempts.
 max_backoff_seconds = 8
 # No retry starts after this time from the first attempt. A tile waiting for its files longer
 # than a reverse proxy's timeout (e.g. nginx's `proxy_read_timeout`) fails anyway, so keep it
 # at most that timeout.
 max_duration_seconds = 180
+# How long a worker waits out a rate limited read itself, as the sum of its pauses, before it
+# hands the read to the pool. Waiting in the worker spares the pool and the other reads of the
+# data source a short rate limit; the pool keeps the workers free for other data sources during a
+# long one. 0 hands every rate limited read to the pool.
+rate_limit_wait_in_worker_seconds = 2
 
 [gdal_process_pool.throttling]
 # How the server tells users that a data source rate limits the reads of their queries (HTTP 429,
