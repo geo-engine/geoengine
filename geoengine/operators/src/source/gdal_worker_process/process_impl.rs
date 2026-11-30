@@ -130,7 +130,7 @@ pub struct WorkerConfig {
 
 /// The HTTP statuses that GDAL retries itself in a worker: those of GDAL's default
 /// (`GDAL_HTTP_RETRY_CODES`) without 429 and 503, which the worker and the pool retry, see
-/// [`WorkerRetryConfig::rate_limit_wait_in_worker_seconds`]. A worker sets it unless its
+/// [`WorkerRetryConfig::rate_limit_wait_in_worker`]. A worker sets it unless its
 /// `gdal_config_options` set `GDAL_HTTP_RETRY_CODES` themselves.
 pub const GDAL_HTTP_RETRY_CODES_WITHOUT_RATE_LIMITS: &str = "500,502,504";
 
@@ -138,31 +138,35 @@ pub const GDAL_HTTP_RETRY_CODES_WITHOUT_RATE_LIMITS: &str = "500,502,504";
 /// of retries of a dataset (`GdalDatasetParameters::retry`), and a missing file or a denied
 /// access is never retried. `[gdal_process_pool.worker.retry]` in the settings; a worker passes
 /// them to its [`GdalDatasetHolder`] at start.
+#[serde_with::serde_as]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
-#[allow(
-    clippy::struct_field_names,
-    reason = "the unit is part of the names of the settings"
-)]
 pub struct WorkerRetryConfig {
-    /// The longest pause between two attempts. Pauses start at 1 s and double.
-    pub max_backoff_seconds: u64,
+    /// The longest pause between two attempts. Pauses start at 1 s and double. Whole seconds in
+    /// the settings, as for the other fields.
+    #[serde(rename = "max_backoff_seconds")]
+    #[serde_as(as = "serde_with::DurationSeconds<u64>")]
+    pub max_backoff: Duration,
     /// No retry starts if its pause would end later than this after the first attempt.
-    pub max_duration_seconds: u64,
+    #[serde(rename = "max_duration_seconds")]
+    #[serde_as(as = "serde_with::DurationSeconds<u64>")]
+    pub max_duration: Duration,
     /// How long a worker waits out the rate limit of a read itself, as the sum of its pauses,
     /// before it hands the read back to the pool, which pauses all reads of the data source.
     /// Waiting in the worker spares the pool and the other reads of the data source a short
     /// rate limit; the pool keeps the workers free for other data sources during a long one.
-    pub rate_limit_wait_in_worker_seconds: u64,
+    #[serde(rename = "rate_limit_wait_in_worker_seconds")]
+    #[serde_as(as = "serde_with::DurationSeconds<u64>")]
+    pub rate_limit_wait_in_worker: Duration,
 }
 
 impl Default for WorkerRetryConfig {
     fn default() -> Self {
         // as `Settings-default.toml`
         Self {
-            max_backoff_seconds: 8,
-            max_duration_seconds: 180,
-            rate_limit_wait_in_worker_seconds: 2,
+            max_backoff: Duration::from_secs(8),
+            max_duration: Duration::from_secs(180),
+            rate_limit_wait_in_worker: Duration::from_secs(2),
         }
     }
 }
@@ -447,8 +451,8 @@ impl GdalHandling {
             max_retries: dataset_params.max_retries().unwrap_or(0),
             initial_delay: GDAL_RETRY_INITIAL_BACKOFF,
             backoff_factor: GDAL_RETRY_EXPONENTIAL_BACKOFF_FACTOR,
-            max_delay: Some(Duration::from_secs(config.max_backoff_seconds)),
-            max_duration: Some(Duration::from_secs(config.max_duration_seconds)),
+            max_delay: Some(config.max_backoff),
+            max_duration: Some(config.max_duration),
         }
     }
 
@@ -495,7 +499,7 @@ impl GdalHandling {
     ) -> RetryOutcome<R, IpcProcessError> {
         let is_remote = dataset_params.is_remote();
         let limits = Self::retry_limits(dataset_params, cache.retry);
-        let wait_in_worker = Duration::from_secs(cache.retry.rate_limit_wait_in_worker_seconds);
+        let wait_in_worker = cache.retry.rate_limit_wait_in_worker;
         let mut waited_in_worker = Duration::ZERO;
         let dp = &dataset_params;
 
@@ -1686,9 +1690,9 @@ mod tests {
         );
         expect_empty_s3_listings(&server);
         let params = s3_mock_params(&server, "slow.tif");
-        let holder = |rate_limit_wait_in_worker_seconds| {
+        let holder = |seconds| {
             GdalDatasetHolder::new(WorkerRetryConfig {
-                rate_limit_wait_in_worker_seconds,
+                rate_limit_wait_in_worker: Duration::from_secs(seconds),
                 ..WorkerRetryConfig::default()
             })
         };
@@ -1748,7 +1752,7 @@ mod tests {
 
         let outcome = GdalHandling::load_raster_info_resumable(
             &mut GdalDatasetHolder::new(WorkerRetryConfig {
-                rate_limit_wait_in_worker_seconds: 0,
+                rate_limit_wait_in_worker: Duration::ZERO,
                 ..WorkerRetryConfig::default()
             }),
             &params,
@@ -1805,9 +1809,9 @@ mod tests {
         let limits = GdalHandling::retry_limits(
             &params,
             WorkerRetryConfig {
-                max_backoff_seconds: 8,
-                max_duration_seconds: 180,
-                rate_limit_wait_in_worker_seconds: 2,
+                max_backoff: Duration::from_secs(8),
+                max_duration: Duration::from_secs(180),
+                rate_limit_wait_in_worker: Duration::from_secs(2),
             },
         );
 

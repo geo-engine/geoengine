@@ -2798,7 +2798,7 @@ mod tests {
             DEFAULT_HEADER_CACHE_ENTRIES,
             WorkerConfig {
                 retry: WorkerRetryConfig {
-                    rate_limit_wait_in_worker_seconds: 0,
+                    rate_limit_wait_in_worker: Duration::ZERO,
                     ..WorkerRetryConfig::default()
                 },
                 ..WorkerConfig::default()
