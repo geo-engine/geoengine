@@ -6,7 +6,7 @@ use crate::{
             permissions::{PermissionListing, PermissionRequest, Resource},
             plots::WrappedPlotOutput,
             processing_graphs::{
-                ProvenanceEntry, RasterFootprintsPrecision, RasterStreamWebsocketResultType,
+                ProvenanceEntry, RasterFootprintsDetail, RasterStreamWebsocketResultType,
             },
             spatial_references::{AxisOrder, SpatialReferenceSpecification},
             tasks::TaskResponse,
@@ -417,7 +417,7 @@ use utoipa::{
             ProjectLayer,
             LayerVisibility,
             RasterStreamWebsocketResultType,
-            RasterFootprintsPrecision,
+            RasterFootprintsDetail,
             CacheTtlSeconds,
 
             SpatialGridDefinition,

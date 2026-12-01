@@ -592,13 +592,13 @@ where
     async fn _footprint_query<'a>(
         &'a self,
         query: RasterQueryRectangle,
-        precision: crate::engine::FootprintPrecision,
+        detail: crate::engine::FootprintDetail,
         ctx: &'a dyn QueryContext,
     ) -> Result<BoxStream<'a, Result<crate::engine::Footprint>>> {
         let (time_interval, state) = self.shift.shift(query.time_interval())?;
         let stream = self
             .processor
-            .footprint_query(query.select_time_interval(time_interval), precision, ctx)
+            .footprint_query(query.select_time_interval(time_interval), detail, ctx)
             .await?;
 
         Ok(stream

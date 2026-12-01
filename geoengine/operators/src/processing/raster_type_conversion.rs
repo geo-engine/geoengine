@@ -206,11 +206,11 @@ where
     async fn _footprint_query<'a>(
         &'a self,
         query: RasterQueryRectangle,
-        precision: crate::engine::FootprintPrecision,
+        detail: crate::engine::FootprintDetail,
         ctx: &'a dyn crate::engine::QueryContext,
     ) -> Result<futures::stream::BoxStream<'a, Result<crate::engine::Footprint>>> {
         self.query_processor
-            .footprint_query(query, precision, ctx)
+            .footprint_query(query, detail, ctx)
             .await
     }
 }

@@ -525,7 +525,7 @@ impl<T: Pixel> RasterQueryProcessor for PolygonRasterizationQueryProcessor<T> {
     async fn _footprint_query<'a>(
         &'a self,
         query: RasterQueryRectangle,
-        _precision: crate::engine::FootprintPrecision,
+        _detail: crate::engine::FootprintDetail,
         ctx: &'a dyn crate::engine::QueryContext,
     ) -> Result<futures::stream::BoxStream<'a, Result<crate::engine::Footprint>>> {
         // shortcut: data anywhere, it could tell the bounds of its polygons; do that with a

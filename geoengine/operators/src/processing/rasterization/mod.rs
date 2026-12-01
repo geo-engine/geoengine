@@ -450,7 +450,7 @@ impl RasterQueryProcessor for GridRasterizationQueryProcessor {
     async fn _footprint_query<'a>(
         &'a self,
         query: RasterQueryRectangle,
-        _precision: crate::engine::FootprintPrecision,
+        _detail: crate::engine::FootprintDetail,
         ctx: &'a dyn crate::engine::QueryContext,
     ) -> crate::util::Result<
         futures::stream::BoxStream<'a, crate::util::Result<crate::engine::Footprint>>,
@@ -611,7 +611,7 @@ impl RasterQueryProcessor for DensityRasterizationQueryProcessor {
     async fn _footprint_query<'a>(
         &'a self,
         query: RasterQueryRectangle,
-        _precision: crate::engine::FootprintPrecision,
+        _detail: crate::engine::FootprintDetail,
         ctx: &'a dyn crate::engine::QueryContext,
     ) -> crate::util::Result<
         futures::stream::BoxStream<'a, crate::util::Result<crate::engine::Footprint>>,

@@ -1,7 +1,7 @@
 
-# RasterFootprintsPrecision
+# RasterFootprintsDetail
 
-How exact the boxes of the footprints of a time step have to be.
+How much the footprints of the time steps tell.
 
 ## Properties
 
@@ -11,11 +11,11 @@ Name | Type
 ## Example
 
 ```typescript
-import type { RasterFootprintsPrecision } from '@geoengine/api-client'
+import type { RasterFootprintsDetail } from '@geoengine/api-client'
 
 // TODO: Update the object below with actual values
 const example = {
-} satisfies RasterFootprintsPrecision
+} satisfies RasterFootprintsDetail
 
 console.log(example)
 
@@ -24,7 +24,7 @@ const exampleJSON: string = JSON.stringify(example)
 console.log(exampleJSON)
 
 // Parse the JSON string back to an object
-const exampleParsed = JSON.parse(exampleJSON) as RasterFootprintsPrecision
+const exampleParsed = JSON.parse(exampleJSON) as RasterFootprintsDetail
 console.log(exampleParsed)
 ```
 

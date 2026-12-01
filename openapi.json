@@ -3876,12 +3876,12 @@
             }
           },
           {
-            "name": "precision",
+            "name": "detail",
             "in": "query",
-            "description": "How exact the boxes have to be. By default `coverage`.",
+            "description": "How much the footprints tell. By default `areas`.",
             "required": false,
             "schema": {
-              "$ref": "#/components/schemas/RasterFootprintsPrecision"
+              "$ref": "#/components/schemas/RasterFootprintsDetail"
             }
           }
         ],
@@ -13365,12 +13365,12 @@
           }
         }
       },
-      "RasterFootprintsPrecision": {
+      "RasterFootprintsDetail": {
         "type": "string",
-        "description": "How exact the boxes of the footprints of a time step have to be.",
+        "description": "How much the footprints of the time steps tell.",
         "enum": [
-          "availability",
-          "coverage"
+          "timeSteps",
+          "areas"
         ]
       },
       "RasterOperator": {

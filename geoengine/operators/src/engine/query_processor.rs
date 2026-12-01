@@ -176,7 +176,7 @@ pub trait RasterQueryProcessor:
     async fn _footprint_query<'a>(
         &'a self,
         query: RasterQueryRectangle,
-        _precision: crate::engine::FootprintPrecision,
+        _detail: crate::engine::FootprintDetail,
         ctx: &'a dyn QueryContext,
     ) -> Result<BoxStream<'a, Result<Footprint>>>;
 
@@ -192,13 +192,13 @@ pub trait RasterQueryProcessor:
     async fn footprint_query<'a>(
         &'a self,
         query: RasterQueryRectangle,
-        precision: crate::engine::FootprintPrecision,
+        detail: crate::engine::FootprintDetail,
         ctx: &'a dyn QueryContext,
     ) -> Result<BoxStream<'a, Result<Footprint>>> {
         #[allow(clippy::used_underscore_items)] // like `query` and `time_query`
         Ok(Box::pin(
             ctx.abort_registration()
-                .wrap(self._footprint_query(query, precision, ctx).await?),
+                .wrap(self._footprint_query(query, detail, ctx).await?),
         ))
     }
 }
@@ -344,10 +344,10 @@ impl<T: Pixel> RasterQueryProcessor for BoxRasterQueryProcessor<T> {
     async fn _footprint_query<'a>(
         &'a self,
         query: RasterQueryRectangle,
-        precision: crate::engine::FootprintPrecision,
+        detail: crate::engine::FootprintDetail,
         ctx: &'a dyn QueryContext,
     ) -> Result<BoxStream<'a, Result<Footprint>>> {
-        self.as_ref().footprint_query(query, precision, ctx).await
+        self.as_ref().footprint_query(query, detail, ctx).await
     }
 }
 

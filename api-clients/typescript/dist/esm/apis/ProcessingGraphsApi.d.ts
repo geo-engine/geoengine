@@ -14,7 +14,7 @@ import { type ProcessingGraph } from '../models/ProcessingGraph';
 import { type ProvenanceEntry } from '../models/ProvenanceEntry';
 import { type RasterDatasetFromProcessingGraph } from '../models/RasterDatasetFromProcessingGraph';
 import { type RasterFootprints } from '../models/RasterFootprints';
-import { type RasterFootprintsPrecision } from '../models/RasterFootprintsPrecision';
+import { type RasterFootprintsDetail } from '../models/RasterFootprintsDetail';
 import { type RasterStreamWebsocketResultType } from '../models/RasterStreamWebsocketResultType';
 import { type SpatialPartition2D } from '../models/SpatialPartition2D';
 import { type TaskResponse } from '../models/TaskResponse';
@@ -57,9 +57,9 @@ export interface GetProcessingGraphFootprintsHandlerRequest {
      */
     limit?: number;
     /**
-     * How exact the boxes have to be. By default `coverage`.
+     * How much the footprints tell. By default `areas`.
      */
-    precision?: RasterFootprintsPrecision;
+    detail?: RasterFootprintsDetail;
 }
 export interface GetProcessingGraphMetadataHandlerRequest {
     /**

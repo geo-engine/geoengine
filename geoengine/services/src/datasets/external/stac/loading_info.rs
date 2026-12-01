@@ -26,7 +26,7 @@ use geoengine_datatypes::spatial_reference::{
 };
 use geoengine_datatypes::util::NonZeroFiniteF64;
 use geoengine_operators::engine::{
-    FootprintPrecision, MetaData, MetaDataProvider, RasterBandDescriptors, RasterResultDescriptor,
+    FootprintDetail, MetaData, MetaDataProvider, RasterBandDescriptors, RasterResultDescriptor,
     TimeDescriptor, VectorResultDescriptor,
 };
 use geoengine_operators::mock::MockDatasetDataSourceLoadingInfo;
@@ -224,7 +224,7 @@ impl MultiBandGdalMetaData for StacMultiBandMetaData {
     async fn footprints(
         &self,
         query: QueryRectangle<SpatialPartition2D, BandSelection>,
-        precision: FootprintPrecision,
+        detail: FootprintDetail,
     ) -> geoengine_operators::util::Result<MultiBandGdalFootprints> {
         let bounds = query.spatial_bounds();
         let bands = query.attributes().as_vec();
@@ -237,7 +237,7 @@ impl MultiBandGdalMetaData for StacMultiBandMetaData {
                 let bands = bands.clone();
                 async move {
                     let cells = metadata.chunk_cells(bounds, chunk)?;
-                    if precision == FootprintPrecision::Availability
+                    if detail == FootprintDetail::TimeSteps
                         && let Some(has_data) = metadata.availability(bounds, &cells).await?
                     {
                         return Ok(cells
@@ -3706,7 +3706,7 @@ mod grid_request_tests {
         util::Identifier,
     };
     use geoengine_operators::{
-        engine::{FootprintPrecision, SpatialGridDescriptor},
+        engine::{FootprintDetail, SpatialGridDescriptor},
         source::{
             MultiBandGdalLoadingInfoPart, MultiBandGdalLoadingInfoQueryRectangle,
             MultiBandGdalMetaData as _, StepArea, StepFootprint,
@@ -3784,7 +3784,7 @@ mod grid_request_tests {
             let part = self
                 .footprints(
                     QueryRectangle::new(bounds, time, BandSelection::first()),
-                    FootprintPrecision::Availability,
+                    FootprintDetail::TimeSteps,
                 )
                 .await?
                 .try_next()
@@ -4672,7 +4672,7 @@ mod grid_request_tests {
         let parts = meta
             .footprints(
                 QueryRectangle::new(bounds(0.1, 0.4), window, BandSelection::first()),
-                FootprintPrecision::Coverage,
+                FootprintDetail::Areas,
             )
             .await
             .unwrap()
@@ -4733,7 +4733,7 @@ mod grid_request_tests {
         let mut parts = meta
             .footprints(
                 QueryRectangle::new(bounds(0.1, 0.4), window, BandSelection::first()),
-                FootprintPrecision::Coverage,
+                FootprintDetail::Areas,
             )
             .await
             .unwrap();

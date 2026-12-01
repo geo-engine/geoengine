@@ -345,7 +345,7 @@ where
     async fn _footprint_query<'a>(
         &'a self,
         query: RasterQueryRectangle,
-        precision: crate::engine::FootprintPrecision,
+        detail: crate::engine::FootprintDetail,
         ctx: &'a dyn QueryContext,
     ) -> Result<BoxStream<'a, Result<Footprint>>> {
         let max_boxes = ctx.footprint_boxes_per_step_limit();
@@ -358,7 +358,7 @@ where
 
         let parts = Self::read_ahead(
             self.meta_data
-                .footprints(spatial_query_rectangle(&query, tiling_grid), precision)
+                .footprints(spatial_query_rectangle(&query, tiling_grid), detail)
                 .await?,
             ctx,
         )
@@ -661,7 +661,7 @@ mod tests {
     use std::str::FromStr;
 
     use super::*;
-    use crate::engine::FootprintPrecision;
+    use crate::engine::FootprintDetail;
     use crate::engine::{
         ExecutionContext, MockExecutionContext, RasterBandDescriptor, StaticMetaData,
         TimeDescriptor,
@@ -1108,7 +1108,7 @@ mod tests {
     struct ChunkedMetaData {
         result_descriptor: RasterResultDescriptor,
         asked: std::sync::Arc<std::sync::Mutex<Vec<TimeInterval>>>,
-        /// Answers an availability query without files, with data in every second step.
+        /// Answers a query for time steps without files, with data in every second step.
         knows_availability: bool,
     }
 
@@ -1172,10 +1172,10 @@ mod tests {
         async fn footprints(
             &self,
             query: QueryRectangle<SpatialPartition2D, BandSelection>,
-            precision: FootprintPrecision,
+            detail: FootprintDetail,
         ) -> Result<MultiBandGdalFootprints> {
             let knows_availability =
-                precision == FootprintPrecision::Availability && self.knows_availability;
+                detail == FootprintDetail::TimeSteps && self.knows_availability;
             Ok(self
                 .parts(query.time_interval())
                 .map_ok(move |steps| {
@@ -1268,7 +1268,7 @@ mod tests {
 
         // ten steps, so four parts of at most three steps
         let mut stream = processor
-            .footprint_query(ten_steps_query(), FootprintPrecision::Coverage, &query_ctx)
+            .footprint_query(ten_steps_query(), FootprintDetail::Areas, &query_ctx)
             .await?;
 
         // only one part ahead of the stream is read, however long the stream waits
@@ -1337,12 +1337,13 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn it_availability_gives_the_query_bounds_to_steps_with_data() -> Result<()> {
+    async fn it_gives_the_query_bounds_to_steps_with_data_when_asked_for_time_steps() -> Result<()>
+    {
         let (processor, query_ctx, _) = chunked_source(true).await?;
         let query = ten_steps_query();
 
         let footprints: Vec<Footprint> = processor
-            .footprint_query(query.clone(), FootprintPrecision::Availability, &query_ctx)
+            .footprint_query(query.clone(), FootprintDetail::TimeSteps, &query_ctx)
             .await?
             .try_collect()
             .await?;
@@ -1363,7 +1364,7 @@ mod tests {
 
         // with boxes asked for, the fake provider does not tell and has no files
         let footprints: Vec<Footprint> = processor
-            .footprint_query(query, FootprintPrecision::Coverage, &query_ctx)
+            .footprint_query(query, FootprintDetail::Areas, &query_ctx)
             .await?
             .try_collect()
             .await?;
@@ -1428,7 +1429,7 @@ mod tests {
         let processor = processor.get_u16().unwrap();
 
         let footprints: Vec<Footprint> = processor
-            .footprint_query(query(0), FootprintPrecision::Coverage, &query_ctx)
+            .footprint_query(query(0), FootprintDetail::Areas, &query_ctx)
             .await?
             .try_collect()
             .await?;
@@ -1467,7 +1468,7 @@ mod tests {
         }
 
         let other_band: Vec<Footprint> = processor
-            .footprint_query(query(1), FootprintPrecision::Coverage, &query_ctx)
+            .footprint_query(query(1), FootprintDetail::Areas, &query_ctx)
             .await?
             .try_collect()
             .await?;

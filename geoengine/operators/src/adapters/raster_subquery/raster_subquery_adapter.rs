@@ -1,7 +1,7 @@
 use super::ApproxProjection;
 use super::raster_subquery_reprojection::with_projector;
 use crate::engine::{
-    Footprint, FootprintBounds, FootprintPrecision, QueryContext, RasterQueryProcessor,
+    Footprint, FootprintBounds, FootprintDetail, QueryContext, RasterQueryProcessor,
     RasterResultDescriptor,
 };
 use crate::error;
@@ -275,7 +275,7 @@ pub async fn subquery_footprints<'a, PixelType, RasterProcessor, SubQuery>(
     query: RasterQueryRectangle,
     tiling_strategy: TilingStrategy,
     sub_query: SubQuery,
-    precision: FootprintPrecision,
+    detail: FootprintDetail,
     query_ctx: &'a dyn QueryContext,
     output_bounds: impl Fn(&[GridBoundingBox2D]) -> Option<Vec<GridBoundingBox2D>>
     + Send
@@ -336,7 +336,7 @@ where
                 query.time_interval(),
                 query.attributes().clone(),
             ),
-            precision,
+            detail,
             query_ctx,
         )
         .await?;

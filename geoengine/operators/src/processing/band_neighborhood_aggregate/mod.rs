@@ -307,7 +307,7 @@ impl RasterQueryProcessor for BandNeighborhoodAggregateProcessor {
     async fn _footprint_query<'a>(
         &'a self,
         query: RasterQueryRectangle,
-        _precision: crate::engine::FootprintPrecision,
+        _detail: crate::engine::FootprintDetail,
         ctx: &'a dyn crate::engine::QueryContext,
     ) -> Result<futures::stream::BoxStream<'a, Result<crate::engine::Footprint>>> {
         // shortcut: data anywhere, it could forward the footprint of its source, if no-data stays

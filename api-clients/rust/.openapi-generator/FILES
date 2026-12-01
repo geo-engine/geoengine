@@ -286,7 +286,7 @@ docs/RasterColorizer.md
 docs/RasterDataType.md
 docs/RasterDatasetFromProcessingGraph.md
 docs/RasterFootprints.md
-docs/RasterFootprintsPrecision.md
+docs/RasterFootprintsDetail.md
 docs/RasterOperator.md
 docs/RasterPropertiesEntryType.md
 docs/RasterPropertiesKey.md
@@ -773,7 +773,7 @@ src/models/raster_colorizer.rs
 src/models/raster_data_type.rs
 src/models/raster_dataset_from_processing_graph.rs
 src/models/raster_footprints.rs
-src/models/raster_footprints_precision.rs
+src/models/raster_footprints_detail.rs
 src/models/raster_operator.rs
 src/models/raster_properties_entry_type.rs
 src/models/raster_properties_key.rs

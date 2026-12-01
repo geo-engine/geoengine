@@ -18,20 +18,20 @@ from enum import Enum
 from typing_extensions import Self
 
 
-class RasterFootprintsPrecision(str, Enum):
+class RasterFootprintsDetail(str, Enum):
     """
-    How exact the boxes of the footprints of a time step have to be.
+    How much the footprints of the time steps tell.
     """
 
     """
     allowed enum values
     """
-    AVAILABILITY = 'availability'
-    COVERAGE = 'coverage'
+    TIMESTEPS = 'timeSteps'
+    AREAS = 'areas'
 
     @classmethod
     def from_json(cls, json_str: str) -> Self:
-        """Create an instance of RasterFootprintsPrecision from a JSON string"""
+        """Create an instance of RasterFootprintsDetail from a JSON string"""
         return cls(json.loads(json_str))
 
 

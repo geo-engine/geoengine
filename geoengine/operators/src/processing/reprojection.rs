@@ -548,7 +548,7 @@ where
     async fn _footprint_query<'a>(
         &'a self,
         query: RasterQueryRectangle,
-        precision: crate::engine::FootprintPrecision,
+        detail: crate::engine::FootprintDetail,
         ctx: &'a dyn QueryContext,
     ) -> Result<BoxStream<'a, Result<crate::engine::Footprint>>> {
         // an output pixel reads the input pixels around the one under it
@@ -564,7 +564,7 @@ where
             query,
             self.tiling_strategy(ctx),
             self.sub_query(),
-            precision,
+            detail,
             ctx,
             output_bounds,
         )

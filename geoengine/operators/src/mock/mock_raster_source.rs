@@ -274,7 +274,7 @@ where
     async fn _footprint_query<'a>(
         &'a self,
         query: RasterQueryRectangle,
-        _precision: crate::engine::FootprintPrecision,
+        _detail: crate::engine::FootprintDetail,
         ctx: &'a dyn crate::engine::QueryContext,
     ) -> Result<stream::BoxStream<'a, Result<Footprint>>> {
         let time_steps: Vec<TimeInterval> = self

@@ -325,10 +325,10 @@ where
     async fn _footprint_query<'a>(
         &'a self,
         query: geoengine_datatypes::primitives::RasterQueryRectangle,
-        precision: crate::engine::FootprintPrecision,
+        detail: crate::engine::FootprintDetail,
         ctx: &'a dyn QueryContext,
     ) -> Result<BoxStream<'a, Result<crate::engine::Footprint>>> {
-        self.processor.footprint_query(query, precision, ctx).await
+        self.processor.footprint_query(query, detail, ctx).await
     }
 }
 

@@ -25,7 +25,7 @@ use crate::adapters::{
     source_box_mapping, subquery_footprints,
 };
 use crate::engine::{
-    Footprint, FootprintPrecision, QueryContext, QueryProcessor, RasterQueryProcessor,
+    Footprint, FootprintDetail, QueryContext, QueryProcessor, RasterQueryProcessor,
     RasterResultDescriptor,
 };
 use crate::util::Result;
@@ -955,7 +955,7 @@ where
     async fn _footprint_query<'a>(
         &'a self,
         query: RasterQueryRectangle,
-        precision: FootprintPrecision,
+        detail: FootprintDetail,
         ctx: &'a dyn QueryContext,
     ) -> Result<BoxStream<'a, Result<Footprint>>> {
         let (tiling_strategy, sub_query) = self.sub_query(ctx);
@@ -978,7 +978,7 @@ where
             query,
             tiling_strategy,
             sub_query,
-            precision,
+            detail,
             ctx,
             output_bounds,
         )
@@ -1448,11 +1448,11 @@ where
     async fn _footprint_query<'a>(
         &'a self,
         query: RasterQueryRectangle,
-        precision: crate::engine::FootprintPrecision,
+        detail: crate::engine::FootprintDetail,
         ctx: &'a dyn crate::engine::QueryContext,
     ) -> Result<futures::stream::BoxStream<'a, Result<crate::engine::Footprint>>> {
         // a type conversion keeps where the data is
-        self.source.footprint_query(query, precision, ctx).await
+        self.source.footprint_query(query, detail, ctx).await
     }
 }
 

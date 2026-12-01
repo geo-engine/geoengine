@@ -546,29 +546,30 @@ pub struct RasterFootprintsQuery {
     /// The number of time steps to answer. At most, and by default, 100.
     #[serde(default = "default_footprint_limit")]
     pub limit: usize,
-    /// How exact the boxes have to be. By default `coverage`.
+    /// How much the footprints tell. By default `areas`.
     #[serde(default)]
-    pub precision: RasterFootprintsPrecision,
+    pub detail: RasterFootprintsDetail,
 }
 
-/// How exact the boxes of the footprints of a time step have to be.
+/// How much the footprints of the time steps tell.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
-pub enum RasterFootprintsPrecision {
-    /// Only whether a time step has data. A step with data may carry the whole queried area as
-    /// its box. This is much cheaper for catalogs that can count items, and it does not
-    /// reject large areas that they can count.
-    Availability,
-    /// The areas in which data may exist, as boxes, as exact as the data source can tell.
+pub enum RasterFootprintsDetail {
+    /// Which time steps have data. A step with data may come without its areas, then with the
+    /// whole queried area as its box. This is much cheaper for catalogs that can count items, and
+    /// it does not reject large areas that they can count.
+    TimeSteps,
+    /// Also the areas in which each step may have data, as boxes, as exact as the data source can
+    /// tell.
     #[default]
-    Coverage,
+    Areas,
 }
 
-impl From<RasterFootprintsPrecision> for geoengine_operators::engine::FootprintPrecision {
-    fn from(value: RasterFootprintsPrecision) -> Self {
+impl From<RasterFootprintsDetail> for geoengine_operators::engine::FootprintDetail {
+    fn from(value: RasterFootprintsDetail) -> Self {
         match value {
-            RasterFootprintsPrecision::Availability => Self::Availability,
-            RasterFootprintsPrecision::Coverage => Self::Coverage,
+            RasterFootprintsDetail::TimeSteps => Self::TimeSteps,
+            RasterFootprintsDetail::Areas => Self::Areas,
         }
     }
 }
@@ -651,7 +652,7 @@ async fn get_processing_graph_footprints_handler<C: ApplicationContext>(
             query.time_interval.into(),
             query.attributes.try_into()?,
             query.limit,
-            query.precision.into(),
+            query.detail.into(),
         ),
     )
     .await?;

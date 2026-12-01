@@ -338,7 +338,7 @@ where
     async fn _footprint_query<'a>(
         &'a self,
         query: RasterQueryRectangle,
-        precision: crate::engine::FootprintPrecision,
+        detail: crate::engine::FootprintDetail,
         ctx: &'a dyn crate::engine::QueryContext,
     ) -> Result<futures::stream::BoxStream<'a, Result<crate::engine::Footprint>>> {
         let tiling_grid = self
@@ -361,7 +361,7 @@ where
             query,
             tiling_grid.generate_data_tiling_strategy(),
             NeighborhoodAggregateTileNeighborhood::<P, A>::new(self.neighborhood.clone()),
-            precision,
+            detail,
             ctx,
             output_bounds,
         )
@@ -852,7 +852,7 @@ mod tests {
     async fn it_visits_only_the_tiles_of_its_data_for_footprints_and_tells_nothing_beyond_the_limit()
      {
         use crate::engine::footprint_test_util::one_of_four_tiles_source;
-        use crate::engine::{Footprint, FootprintBounds, FootprintPrecision};
+        use crate::engine::{Footprint, FootprintBounds, FootprintDetail};
         use futures::TryStreamExt as _;
 
         let mut exe_ctx = MockExecutionContext::test_default();
@@ -885,7 +885,7 @@ mod tests {
         );
         let footprints = async |query_ctx: &crate::engine::MockQueryContext| -> Vec<Footprint> {
             processor
-                .footprint_query(query.clone(), FootprintPrecision::Coverage, query_ctx)
+                .footprint_query(query.clone(), FootprintDetail::Areas, query_ctx)
                 .await
                 .unwrap()
                 .try_collect()
@@ -913,7 +913,7 @@ mod tests {
     async fn it_has_footprints_that_reach_as_far_as_its_neighborhood() {
         use crate::engine::footprint_test_util::assert_data_within_footprints;
         use crate::engine::{
-            FootprintPrecision, RasterBandDescriptors, SpatialGridDescriptor, TimeDescriptor,
+            FootprintDetail, RasterBandDescriptors, SpatialGridDescriptor, TimeDescriptor,
         };
         use crate::mock::{MockRasterSource, MockRasterSourceParams};
         use futures::TryStreamExt as _;
@@ -984,7 +984,7 @@ mod tests {
         );
 
         let footprints: Vec<_> = processor
-            .footprint_query(query.clone(), FootprintPrecision::Coverage, &query_ctx)
+            .footprint_query(query.clone(), FootprintDetail::Areas, &query_ctx)
             .await
             .unwrap()
             .try_collect()

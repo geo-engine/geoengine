@@ -158,8 +158,8 @@ export class ProcessingGraphsApi extends runtime.BaseAPI {
             if (requestParameters['limit'] != null) {
                 queryParameters['limit'] = requestParameters['limit'];
             }
-            if (requestParameters['precision'] != null) {
-                queryParameters['precision'] = requestParameters['precision'];
+            if (requestParameters['detail'] != null) {
+                queryParameters['detail'] = requestParameters['detail'];
             }
             const headerParameters = {};
             if (this.configuration && this.configuration.accessToken) {

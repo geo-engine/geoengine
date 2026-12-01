@@ -246,14 +246,14 @@ where
     async fn _footprint_query<'a>(
         &'a self,
         query: RasterQueryRectangle,
-        precision: crate::engine::FootprintPrecision,
+        detail: crate::engine::FootprintDetail,
         ctx: &'a dyn crate::engine::QueryContext,
     ) -> Result<futures::stream::BoxStream<'a, Result<crate::engine::Footprint>>> {
         let in_spatial_grid = self.source.result_descriptor().spatial_grid_descriptor();
         let out_spatial_grid = self.result_descriptor().spatial_grid_descriptor();
         // the same grid: the tiles are those of the source, as in `_query`
         if in_spatial_grid == out_spatial_grid {
-            return self.source.footprint_query(query, precision, ctx).await;
+            return self.source.footprint_query(query, detail, ctx).await;
         }
         let tiling_grid = out_spatial_grid.tiling_grid_definition(ctx.tiling_specification());
         // an output pixel reads the input pixel under it and at most its neighbours
@@ -271,7 +271,7 @@ where
             query,
             tiling_grid.generate_data_tiling_strategy(),
             self.sub_query(ctx),
-            precision,
+            detail,
             ctx,
             output_bounds,
         )

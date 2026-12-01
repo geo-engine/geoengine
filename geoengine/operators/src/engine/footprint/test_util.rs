@@ -2,7 +2,7 @@
 #![allow(clippy::unwrap_used)]
 
 use crate::engine::{
-    Footprint, FootprintBounds, FootprintPrecision, MockExecutionContext, MultipleRasterSources,
+    Footprint, FootprintBounds, FootprintDetail, MockExecutionContext, MultipleRasterSources,
     ProcessingGraphOperatorPath, RasterBandDescriptor, RasterBandDescriptors, RasterOperator,
     RasterQueryProcessor as _, RasterResultDescriptor, SpatialGridDescriptor, TimeDescriptor,
     TypedRasterOperator,
@@ -209,7 +209,7 @@ async fn checked_footprints_and_bounds(
     );
 
     let footprints: Vec<Footprint> = processor
-        .footprint_query(query.clone(), FootprintPrecision::Coverage, &query_ctx)
+        .footprint_query(query.clone(), FootprintDetail::Areas, &query_ctx)
         .await
         .unwrap()
         .try_collect()

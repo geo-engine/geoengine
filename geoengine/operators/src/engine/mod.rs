@@ -8,7 +8,7 @@ pub use execution_context::{
 };
 pub use footprint::{
     DEFAULT_FOOTPRINT_BOXES_PER_STEP_LIMIT, DEFAULT_FOOTPRINT_TILES_LIMIT, Footprint,
-    FootprintBounds, FootprintCombine, FootprintPrecision, unknown_footprints, zip_footprints,
+    FootprintBounds, FootprintCombine, FootprintDetail, unknown_footprints, zip_footprints,
 };
 pub use initialized_sources::{
     InitializedMultiRasterOrVectorOperator, InitializedMultiRasterOrVectorSource,

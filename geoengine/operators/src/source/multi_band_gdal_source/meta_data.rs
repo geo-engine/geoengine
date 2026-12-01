@@ -1,7 +1,7 @@
 use super::{
     LoadingInfoResolution, MultiBandGdalLoadingInfo, MultiBandGdalLoadingInfoQueryRectangle,
 };
-use crate::engine::{FootprintPrecision, RasterResultDescriptor};
+use crate::engine::{FootprintDetail, RasterResultDescriptor};
 use crate::error::Error;
 use crate::util::Result;
 use async_trait::async_trait;
@@ -40,7 +40,7 @@ pub trait MultiBandGdalMetaData: Debug + Send + Sync {
     async fn footprints(
         &self,
         query: QueryRectangle<SpatialPartition2D, BandSelection>,
-        _precision: FootprintPrecision,
+        _detail: FootprintDetail,
     ) -> Result<MultiBandGdalFootprints> {
         let bands = query.attributes().as_vec();
         let parts = self
