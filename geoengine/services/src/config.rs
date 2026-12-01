@@ -1194,8 +1194,8 @@ mod tests {
         let local =
             |name: &str| format!("[gdal_process_pool.worker.environment]\n{name} = \"YES\"\n");
 
-        // the default turns the search off and sets one BLAS thread; a local table keeps those
-        assert_eq!(searches(None, None), search("NO"));
+        // the default leaves the search unset and sets one BLAS thread; a local table keeps those
+        assert_eq!(searches(None, None), vec![]);
         for local in [None, Some(local("OPJ_TILE_SEARCH"))] {
             let mut environment =
                 worker_config(local.as_deref(), "ENVIRONMENT__OPJ_TILE_SEARCH", None).environment;

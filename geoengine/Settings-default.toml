@@ -321,14 +321,13 @@ GDAL_NUM_THREADS = "4"
 # OpenJPEG and its options:
 # LD_LIBRARY_PATH = "/opt/openjpeg-plt/lib"
 #
-# No speculative tile search in the patched OpenJPEG of geoengine-container: for files without a
-# TLM index it would guess where a tile starts and scan for its marker, which a crafted file can
-# fool into decoding other data. Stock OpenJPEG ignores it.
-OPJ_TILE_SEARCH = "NO"
-# Set "YES" only if every file this deployment will ever read is trusted (e.g. only Sentinel-2
-# from CODE-DE or CREODIAS): OpenJPEG reads the variable from the worker's environment, so it
-# applies to all reads and cannot be set per dataset. For files without a TLM index it then finds
-# a tile without reading every tile header before it. Use it with the 64 KB chunks above.
+# The patched OpenJPEG of geoengine-container can search for tiles speculatively: for files
+# without a TLM index it guesses where a tile starts and scans for its marker, instead of reading
+# every tile header before it. A crafted file can fool it into decoding other data, so it is off
+# unless set. Set "YES" only if every file this deployment will ever read is trusted (e.g. only
+# Sentinel-2 from CODE-DE or CREODIAS): OpenJPEG reads the variable from the worker's environment,
+# so it applies to all reads and cannot be set per dataset. Use it with the 64 KB chunks above.
+# Stock OpenJPEG ignores it.
 # OPJ_TILE_SEARCH = "YES"
 # Searches in the same part of a file wait for each other (default). "NO" lets them read in
 # parallel: faster on files with many nearly empty tiles (sea, no-data), but about 20% more
