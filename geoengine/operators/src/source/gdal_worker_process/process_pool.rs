@@ -318,6 +318,7 @@ impl DeferredRetry {
     fn progress_at(&self, now: Instant) -> RetryProgress {
         RetryProgress {
             next_attempt: self.progress.next_attempt,
+            counted_failures: self.progress.counted_failures,
             elapsed: self
                 .progress
                 .elapsed
@@ -2992,6 +2993,7 @@ mod tests {
                 event: throttle.event,
                 progress: RetryProgress {
                     next_attempt: NonZeroUsize::new(2).unwrap(),
+                    counted_failures: 0,
                     elapsed: Duration::from_secs(1),
                 },
             },

@@ -81,7 +81,11 @@ pub enum GiveUpReason {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct RetryProgress {
     /// The number of the next attempt, counted from 1: one more than the attempts that failed.
+    /// The pause before a retry grows with it.
     pub next_attempt: NonZeroUsize,
+    /// The failed attempts that count against `max_retries`, see `counts_against_max_retries`
+    /// of [`retry_sync_resumable`].
+    pub counted_failures: usize,
     /// The time since the first attempt.
     pub elapsed: Duration,
 }
@@ -91,6 +95,7 @@ impl Default for RetryProgress {
     fn default() -> Self {
         Self {
             next_attempt: NonZeroUsize::MIN,
+            counted_failures: 0,
             elapsed: Duration::ZERO,
         }
     }
@@ -166,6 +171,7 @@ where
     let resumed = Instant::now();
     let elapsed = || progress.elapsed.saturating_add(resumed.elapsed());
     let mut attempt = progress.next_attempt.get();
+    let mut counted_failures = progress.counted_failures;
 
     loop {
         let error = match f() {
@@ -173,10 +179,15 @@ where
             Err(error) => error,
         };
         let delay = limits.delay_before_retry(attempt);
+        // e.g. rate limits in between do not use up the retries of other errors
+        let counts = counts_against_max_retries(&error);
+        if counts {
+            counted_failures += 1;
+        }
 
         let give_up = if is_permanent(&error) {
             Some(GiveUpReason::Permanent)
-        } else if counts_against_max_retries(&error) && attempt > limits.max_retries {
+        } else if counts && counted_failures > limits.max_retries {
             Some(GiveUpReason::RetriesExhausted)
         } else if limits
             .max_duration
@@ -199,6 +210,7 @@ where
                 progress: RetryProgress {
                     next_attempt: NonZeroUsize::new(attempt.saturating_add(1))
                         .unwrap_or(NonZeroUsize::MAX),
+                    counted_failures,
                     elapsed: elapsed(),
                 },
                 delay,
@@ -497,6 +509,7 @@ mod tests {
             &limits,
             RetryProgress {
                 next_attempt: NonZeroUsize::new(3).unwrap(),
+                counted_failures: 2,
                 elapsed: Duration::ZERO,
             },
             || Err(TestError::Transient),
@@ -515,6 +528,7 @@ mod tests {
             &limits,
             RetryProgress {
                 next_attempt: NonZeroUsize::new(4).unwrap(),
+                counted_failures: 3,
                 elapsed: Duration::ZERO,
             },
             || Err(TestError::Transient),
@@ -545,6 +559,7 @@ mod tests {
             &limits,
             RetryProgress {
                 next_attempt: NonZeroUsize::new(2).unwrap(),
+                counted_failures: 1,
                 elapsed: Duration::from_secs(9),
             },
             || Err(TestError::Transient),
@@ -583,5 +598,33 @@ mod tests {
         );
 
         assert_eq!(outcome, RetryOutcome::Done(Ok(4)), "{decisions:?}");
+    }
+
+    #[test]
+    fn it_does_not_count_rate_limits_against_the_retries_of_other_errors() {
+        #[derive(Debug, PartialEq)]
+        enum Answer {
+            RateLimited,
+            ServerError,
+        }
+        let mut answers = vec![
+            Answer::RateLimited,
+            Answer::RateLimited,
+            Answer::ServerError,
+        ];
+        answers.reverse();
+
+        // one retry for errors that count, after two rate limits
+        let outcome = retry_sync_resumable(
+            &sync_limits(1),
+            RetryProgress::default(),
+            || answers.pop().map_or(Ok("read"), Err),
+            |_| false,
+            |answer| *answer != Answer::RateLimited,
+            |_, _| false,
+            |_, _| {},
+        );
+
+        assert_eq!(outcome, RetryOutcome::Done(Ok("read")));
     }
 }
