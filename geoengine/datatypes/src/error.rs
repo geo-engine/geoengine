@@ -330,6 +330,14 @@ pub enum Error {
     TimeStepIterStartMustNotBeBeginOfTime,
 
     #[snafu(display(
+        "{time_instance:?} moved by {step:?} is outside the time that can be represented"
+    ))]
+    TimeStepOutOfBounds {
+        time_instance: TimeInstance,
+        step: crate::primitives::TimeStep,
+    },
+
+    #[snafu(display(
         "The number designated as minimum ({min}) is bigger than the maximum ({max})"
     ))]
     MinMustBeSmallerThanMax {
