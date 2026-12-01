@@ -199,7 +199,6 @@ mod tests {
                             r#type: Default::default(),
                             params: GdalSourceParameters {
                                 data: dataset_name.into(),
-                                overview_level: None,
                             },
                         },
                     )),
@@ -284,7 +283,6 @@ mod tests {
                             r#type: Default::default(),
                             params: GdalSourceParameters {
                                 data: dataset_name.into(),
-                                overview_level: None,
                             },
                         },
                     )),
@@ -426,7 +424,6 @@ mod tests {
                             r#type: Default::default(),
                             params: GdalSourceParameters {
                                 data: dataset_name.into(),
-                                overview_level: None,
                             },
                         },
                     )),
@@ -571,7 +568,6 @@ mod tests {
                                 r#type: Default::default(),
                                 params: GdalSourceParameters {
                                     data: NamedData::with_system_name("ndvi"),
-                                    overview_level: None,
                                 },
                             },
                         )),
