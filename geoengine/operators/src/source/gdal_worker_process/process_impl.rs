@@ -4,7 +4,7 @@ use super::{
         GdalDataGridVariant, GdalIpcPayload, GdalReadAdvise, GdalReadWindow, IpcProcessError,
         RasterInfo, level_of_factor,
     },
-    throttle::report_throttled,
+    throttle::{report_throttled, take_rate_limit_status},
 };
 use crate::util::{
     GdalConfigOptions,
@@ -509,10 +509,20 @@ impl GdalHandling {
             &limits,
             progress.unwrap_or_default(),
             || {
+                // only the rate limits of this attempt
+                let _ = take_rate_limit_status();
                 let result = cache
                     .get_or_open(dp)
                     .map_err(IpcProcessError::from)
-                    .and_then(|ds| read(ds, dataset_params));
+                    .and_then(|ds| read(ds, dataset_params))
+                    .map_err(|error| match take_rate_limit_status() {
+                        // GDAL reported a rate limit, but failed with another error, e.g.
+                        // `IReadBlock failed`, as it does not retry rate limits itself
+                        Some(status) if !error.is_rate_limited() && !error.is_permanent() => {
+                            error.into_rate_limited(status)
+                        }
+                        _ => error,
+                    });
                 if let Err(error) = &result
                     && is_remote
                 {
@@ -1762,6 +1772,39 @@ mod tests {
         assert!(
             matches!(outcome, RetryOutcome::Deferred { ref error, .. } if error.is_rate_limited()),
             "the rate limit is retried by the pool, not given up: {outcome:?}"
+        );
+    }
+
+    /// An attempt during which GDAL reported a rate limit is retried as one, also if GDAL failed
+    /// it with another error, e.g. `IReadBlock failed`.
+    #[test]
+    #[serial_test::serial]
+    fn it_retries_failures_after_a_reported_rate_limit_as_rate_limits() {
+        let mut holder = GdalDatasetHolder::new(WorkerRetryConfig {
+            rate_limit_wait_in_worker: Duration::ZERO,
+            ..WorkerRetryConfig::default()
+        });
+
+        let outcome = GdalHandling::open_with_retry(
+            &mut holder,
+            &get_params(),
+            Some(RetryProgress::default()),
+            |_, _| -> Result<(), IpcProcessError> {
+                super::super::throttle::note_gdal_error_message("HTTP response code: 429");
+                Err(IpcProcessError::GdalError {
+                    kind: IpcProcessGdalErrorKind::Unknown,
+                    details: "IReadBlock failed at X offset 0, Y offset 0".to_owned(),
+                })
+            },
+        );
+
+        let RetryOutcome::Deferred { error, .. } = outcome else {
+            panic!("expected a rate limit handed back, got {outcome:?}");
+        };
+        assert!(error.is_rate_limited(), "{error:?}");
+        assert_eq!(
+            error.throttle_event(Duration::ZERO).unwrap().http_status,
+            429
         );
     }
 

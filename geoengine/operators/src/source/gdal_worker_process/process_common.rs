@@ -696,6 +696,17 @@ impl IpcProcessError {
         )
     }
 
+    /// This error as a rate limit with `http_status`, for an attempt during which GDAL reported
+    /// a rate limit but failed with another error, see
+    /// [`super::throttle::note_gdal_error_message`].
+    #[must_use]
+    pub fn into_rate_limited(self, http_status: u16) -> Self {
+        Self::GdalError {
+            kind: IpcProcessGdalErrorKind::RateLimited,
+            details: format!("HTTP response code: {http_status} of a request of the read: {self}"),
+        }
+    }
+
     /// The [`ThrottleEvent`] of a rate limited request that is retried after `retry_in`, `None`
     /// for other errors.
     pub fn throttle_event(&self, retry_in: std::time::Duration) -> Option<ThrottleEvent> {

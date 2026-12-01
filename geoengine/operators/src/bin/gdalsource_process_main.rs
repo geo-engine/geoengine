@@ -14,8 +14,8 @@ use geoengine_operators::source::gdal_worker_process::{
         WorkerRetryConfig, setup_client,
     },
     throttle::{
-        is_throttling_status, parse_gdal_http_retry_warning, report_throttled,
-        set_throttle_reporter,
+        is_throttling_status, note_gdal_error_message, parse_gdal_http_retry_warning,
+        report_throttled, set_throttle_reporter,
     },
 };
 use geoengine_operators::util::retry::{RetryOutcome, RetryProgress};
@@ -74,6 +74,7 @@ fn reroute_gdal_logging() {
             }
             gdal::errors::CplErrType::Warning => {
                 tracing::warn!(target: LOG_TARGET, "GDAL Warning {error_num}: {error_msg}");
+                note_gdal_error_message(error_msg);
                 // GDAL warns before it retries an HTTP request
                 if let Some(retry) = parse_gdal_http_retry_warning(error_msg)
                     && is_throttling_status(retry.http_status)
@@ -83,6 +84,7 @@ fn reroute_gdal_logging() {
             }
             gdal::errors::CplErrType::Failure => {
                 tracing::error!(target: LOG_TARGET, "GDAL Failure {error_num}: {error_msg}");
+                note_gdal_error_message(error_msg);
             }
             gdal::errors::CplErrType::Fatal => {
                 tracing::error!(target: LOG_TARGET, "GDAL Fatal {error_num}: {error_msg}");

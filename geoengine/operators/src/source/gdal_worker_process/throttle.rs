@@ -9,6 +9,7 @@
 //! are never aborted for it.
 
 use serde::{Deserialize, Serialize};
+use std::sync::atomic::{AtomicU16, Ordering};
 use std::sync::{Arc, LazyLock, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -119,6 +120,29 @@ pub fn throttling_status_of_error_message(msg: &str) -> Option<u16> {
         Some(503)
     } else {
         None
+    }
+}
+
+/// The HTTP status of the latest rate limit that GDAL reported in this process since
+/// [`take_rate_limit_status`], 0 for none. A worker reads one file at a time, so it belongs to
+/// the running attempt; GDAL also reports from its decoder threads, hence an atomic.
+static RATE_LIMIT_STATUS: AtomicU16 = AtomicU16::new(0);
+
+/// Notes a message of GDAL's error handler if it tells of a rate limit, e.g. `HTTP response code:
+/// 429`. GDAL may fail the read later with an error that does not say so, e.g. `IReadBlock
+/// failed`, and the worker still retries it as a rate limit, see [`take_rate_limit_status`].
+pub fn note_gdal_error_message(msg: &str) {
+    if let Some(status) = throttling_status_of_error_message(msg) {
+        RATE_LIMIT_STATUS.store(status, Ordering::Relaxed);
+    }
+}
+
+/// The HTTP status of the rate limit noted since the last call, see
+/// [`note_gdal_error_message`]; `None` if GDAL reported none.
+pub fn take_rate_limit_status() -> Option<u16> {
+    match RATE_LIMIT_STATUS.swap(0, Ordering::Relaxed) {
+        0 => None,
+        status => Some(status),
     }
 }
 
