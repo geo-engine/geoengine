@@ -53,10 +53,19 @@ const MAX_ELIGIBLE_SCAN_DEPTH: usize = 16;
 /// Interval for logging the broker statistics.
 const STATS_REPORT_INTERVAL: Duration = Duration::from_secs(30);
 
-/// How often the broker tells the queued reads at most that they wait for rate limited reads,
-/// see `BrokerState::tell_queue_about_throttled_workers`. Well below the expiry of the status of
-/// the server (`[gdal_process_pool.throttling] status_expiry_seconds`), so that the hint stays.
+/// How often the broker visits all queued reads at most to tell them that they wait for rate
+/// limited reads, see `BrokerState::tell_queue_about_throttled_workers`. Well below the expiry of
+/// the status of the server (`[gdal_process_pool.throttling] status_expiry_seconds`), so that the
+/// hint stays.
 const QUEUE_HINT_INTERVAL: Duration = Duration::from_secs(5);
+
+/// Waits until `deadline`, or forever without one.
+async fn sleep_until_or_never(deadline: Option<Instant>) {
+    match deadline {
+        Some(deadline) => tokio::time::sleep_until(tokio::time::Instant::from_std(deadline)).await,
+        None => std::future::pending().await,
+    }
+}
 
 type FastHashMap<K, V> = std::collections::HashMap<K, V, BuildHasherDefault<FxHasher>>;
 
@@ -795,6 +804,7 @@ impl GdalProcessPool {
         stats_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
 
         loop {
+            let queue_hint_deadline = state.queue_hint_deadline();
             let first_cmd = tokio::select! {
                 cmd = rx.recv() => match cmd {
                     Some(cmd) => cmd,
@@ -802,6 +812,12 @@ impl GdalProcessPool {
                 },
                 _ = stats_tick.tick() => {
                     state.report_and_reset_stats();
+                    continue;
+                }
+                () = sleep_until_or_never(queue_hint_deadline) => {
+                    // not before the deadline, else the visit would be skipped again
+                    let now = queue_hint_deadline.map_or_else(Instant::now, |d| d.max(Instant::now()));
+                    state.tell_queue_about_throttled_workers(now);
                     continue;
                 }
             };
@@ -817,12 +833,15 @@ impl GdalProcessPool {
 
             // whether queued reads may now wait behind rate limited ones
             let mut queue_may_wait_for_throttled = false;
+            // the status of the reads that arrive with this batch
+            let mut new_reads = Vec::new();
             for cmd in batch {
                 match cmd {
                     BrokerCommand::ClearCaches(reply) => {
                         let _ = reply.send(state.clear_caches());
                     }
                     BrokerCommand::Read(req) => {
+                        new_reads.push(req.status.clone());
                         state.enqueue_request(req);
                         queue_may_wait_for_throttled = true;
                     }
@@ -875,6 +894,7 @@ impl GdalProcessPool {
 
             state.try_dispatch();
             if queue_may_wait_for_throttled {
+                state.tell_new_reads_about_throttled_workers(&new_reads);
                 state.tell_queue_about_throttled_workers(Instant::now());
             }
 
@@ -891,6 +911,17 @@ impl GdalProcessPool {
         }
         tracing::error!("GDAL broker loop: channel closed, exiting");
     }
+}
+
+/// Sets the status of a read to `throttle`, unless it already has a newer rate limit.
+fn tell_about_throttle(status: &ReadStatus, throttle: ObservedThrottle) {
+    status.send_if_modified(|status| {
+        let newer = status.is_none_or(|old| old.at < throttle.at);
+        if newer {
+            *status = Some(throttle);
+        }
+        newer
+    });
 }
 
 // Encapsulates all state variables and synchronous routing logic inside the broker.
@@ -910,6 +941,9 @@ struct BrokerState {
     /// When the broker last told the queued reads that they wait for rate limited reads, `None`
     /// while they do not.
     queue_hint_at: Option<Instant>,
+    /// Whether the broker skipped a visit of the queued reads within [`QUEUE_HINT_INTERVAL`],
+    /// so that it visits them once the interval ends, see [`Self::queue_hint_deadline`].
+    queue_hint_pending: bool,
 }
 
 impl BrokerState {
@@ -936,6 +970,7 @@ impl BrokerState {
             strategy,
             stats: BrokerStats::default(),
             queue_hint_at: None,
+            queue_hint_pending: false,
         }
     }
 
@@ -1088,34 +1123,58 @@ impl BrokerState {
     /// it ends, as its tiles were late because of it.
     ///
     /// It visits all queued reads, so it does so at most every [`QUEUE_HINT_INTERVAL`] while
-    /// they wait, not for every read that arrives or every rate limit of a worker. A read that
-    /// arrives meanwhile hears of the rate limit with the next visit.
+    /// they wait, not for every rate limit of a worker. A visit it skips is made up for once the
+    /// interval ends, see [`Self::queue_hint_deadline`], so a newer rate limit reaches the queue
+    /// within the interval. Reads that arrive meanwhile hear of it at once, see
+    /// [`Self::tell_new_reads_about_throttled_workers`].
     fn tell_queue_about_throttled_workers(&mut self, now: Instant) {
         let Some(throttle) = self.throttle_blocking_queue() else {
             self.queue_hint_at = None;
+            self.queue_hint_pending = false;
             return;
         };
         if self
             .queue_hint_at
             .is_some_and(|at| now < at + QUEUE_HINT_INTERVAL)
         {
+            self.queue_hint_pending = true;
             return;
         }
         self.queue_hint_at = Some(now);
+        self.queue_hint_pending = false;
         for req in self
             .dataset_registry
             .values()
             .flat_map(|slot| slot.queue.iter())
             .filter(|req| !req.respond_to.is_closed())
         {
-            req.status.send_if_modified(|status| {
-                let newer = status.is_none_or(|old| old.at < throttle.at);
-                if newer {
-                    *status = Some(throttle);
-                }
-                newer
-            });
+            tell_about_throttle(&req.status, throttle);
         }
+    }
+
+    /// Tells the reads that just arrived, given by their status, that they wait for rate limited
+    /// reads, see [`Self::throttle_blocking_queue`], without waiting for the next visit of the
+    /// queue. Call it after dispatching: a read that already started runs unthrottled, so then
+    /// the queue does not wait for rate limits and no read is told.
+    fn tell_new_reads_about_throttled_workers(&self, new_reads: &[ReadStatus]) {
+        if new_reads.is_empty() {
+            return;
+        }
+        let Some(throttle) = self.throttle_blocking_queue() else {
+            return;
+        };
+        for status in new_reads {
+            tell_about_throttle(status, throttle);
+        }
+    }
+
+    /// When the broker visits the queued reads again to make up for a skipped visit, see
+    /// [`Self::tell_queue_about_throttled_workers`].
+    fn queue_hint_deadline(&self) -> Option<Instant> {
+        self.queue_hint_pending
+            .then_some(self.queue_hint_at)
+            .flatten()
+            .map(|at| at + QUEUE_HINT_INTERVAL)
     }
 
     /// Removes the dataset's slot when nothing is queued or read, so the registry does not keep
@@ -2657,7 +2716,7 @@ mod tests {
     }
 
     #[test]
-    fn it_visits_the_queue_at_most_every_hint_interval_while_it_waits() {
+    fn it_tells_a_read_that_arrives_between_visits_at_once() {
         let (w0, mut rx0) = dummy_worker(0);
         let mut state = BrokerState::new(vec![w0], 2, 4, SchedulingStrategy::GlobalMatrix);
         let w = window([0, 0], [255, 255]);
@@ -2675,17 +2734,53 @@ mod tests {
         state.worker_throttled(0, throttle);
         state.tell_queue_about_throttled_workers(start);
 
-        // a read that arrives meanwhile waits for the next visit
         state.enqueue_request(second);
+        state.try_dispatch();
+        state.tell_new_reads_about_throttled_workers(std::slice::from_ref(&second_status));
         state.tell_queue_about_throttled_workers(start + Duration::from_secs(1));
-        assert_eq!(*second_status.borrow(), None);
-        state.tell_queue_about_throttled_workers(start + QUEUE_HINT_INTERVAL);
         assert_eq!(*second_status.borrow(), Some(throttle));
 
         // once the queue does not wait anymore, the next wait is told at once
         state.release_worker(0, job.dataset_hash, 1, Some(w), false);
-        state.tell_queue_about_throttled_workers(start + QUEUE_HINT_INTERVAL);
+        state.tell_queue_about_throttled_workers(start + Duration::from_secs(1));
         assert_eq!(state.queue_hint_at, None);
+        assert_eq!(state.queue_hint_deadline(), None);
+    }
+
+    #[test]
+    fn it_makes_up_for_a_skipped_visit_once_the_hint_interval_ends() {
+        let (w0, mut rx0) = dummy_worker(0);
+        let mut state = BrokerState::new(vec![w0], 2, 4, SchedulingStrategy::GlobalMatrix);
+        let w = window([0, 0], [255, 255]);
+        let (running, _running_rx) = make_request(100, 1, w);
+        let (queued, _queued_rx) = make_request(200, 1, w);
+        let queued_status = queued.status.clone();
+
+        state.enqueue_request(running);
+        state.try_dispatch();
+        let _job = read_job(rx0.try_recv().unwrap());
+        state.enqueue_request(queued);
+        let start = Instant::now();
+        let first = throttle_at(start);
+        state.worker_throttled(0, first);
+        state.tell_queue_about_throttled_workers(start);
+        assert_eq!(*queued_status.borrow(), Some(first));
+        assert_eq!(state.queue_hint_deadline(), None, "nothing skipped yet");
+
+        // a newer rate limit within the interval waits for the end of the interval
+        let newer = throttle_at(start + Duration::from_secs(1));
+        state.worker_throttled(0, newer);
+        state.tell_queue_about_throttled_workers(start + Duration::from_secs(1));
+        assert_eq!(*queued_status.borrow(), Some(first));
+        assert_eq!(
+            state.queue_hint_deadline(),
+            Some(start + QUEUE_HINT_INTERVAL)
+        );
+
+        // the broker visits the queue at the deadline, also without a new command
+        state.tell_queue_about_throttled_workers(start + QUEUE_HINT_INTERVAL);
+        assert_eq!(*queued_status.borrow(), Some(newer));
+        assert_eq!(state.queue_hint_deadline(), None);
     }
 
     #[test]
