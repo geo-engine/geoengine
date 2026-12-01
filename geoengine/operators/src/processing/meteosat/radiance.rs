@@ -583,7 +583,7 @@ mod tests {
                 sources: SingleRasterSource {
                     raster: one_of_four_tiles_source_with(
                         &test_util::create_properties(None, None, Some(11.0), Some(2.0)),
-                        Measurement::Continuous(ContinuousMeasurement {
+                        &Measurement::Continuous(ContinuousMeasurement {
                             measurement: "raw".into(),
                             unit: None,
                         }),

@@ -1108,7 +1108,7 @@ mod tests {
         let footprints = checked_footprints(operator, &[0]).await;
         let steps = step_boxes(&footprints);
         assert_eq!(steps.len(), 2);
-        assert!(!steps[0].is_empty());
+        assert_ne!(steps[0], []);
         assert!(!footprints[1].bounds.intersects(&tile_box(0)));
     }
 }

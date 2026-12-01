@@ -94,14 +94,14 @@ pub(crate) fn source(
 
 /// Four tiles in a row. Only tile 0 has data, and only in the first of the two time steps.
 pub(crate) fn one_of_four_tiles_source() -> TypedRasterOperator {
-    one_of_four_tiles_source_with(&RasterProperties::default(), Measurement::Unitless)
+    one_of_four_tiles_source_with(&RasterProperties::default(), &Measurement::Unitless)
 }
 
 /// [`one_of_four_tiles_source`] with `properties` on every tile and the `measurement` of its band,
 /// for operators that read them.
 pub(crate) fn one_of_four_tiles_source_with(
     properties: &RasterProperties,
-    measurement: Measurement,
+    measurement: &Measurement,
 ) -> TypedRasterOperator {
     let tiles = [0, 5]
         .into_iter()
@@ -111,7 +111,7 @@ pub(crate) fn one_of_four_tiles_source_with(
             ..tile
         })
         .collect();
-    source_of_tiles(tiles, 1, regular_time(), 4, &measurement)
+    source_of_tiles(tiles, 1, regular_time(), 4, measurement)
 }
 
 fn source_of_tiles(

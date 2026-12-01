@@ -8,6 +8,7 @@ use crate::engine::{
     ProcessingGraphOperatorPath, QueryProcessor, RasterOperator, SingleRasterSource,
     TimeDescriptor, TypedRasterOperator,
 };
+use crate::engine::{Footprint, FootprintBounds};
 use crate::optimization::OptimizationError;
 use crate::util::pixel_aggregation::{
     CountAggregator, FirstAggregator, LastAggregator, MaxAggregator, MeanAggregator, MinAggregator,
@@ -23,10 +24,11 @@ use crate::{
     util::Result,
 };
 use async_trait::async_trait;
-use futures::{Stream, StreamExt};
+use futures::stream::BoxStream;
+use futures::{Stream, StreamExt, TryStreamExt};
 use geoengine_datatypes::primitives::{
     BandSelection, RasterQueryRectangle, RegularTimeDimension, SpatialResolution, TimeFilledItem,
-    TimeInstance,
+    TimeInstance, TimeInterval,
 };
 use geoengine_datatypes::raster::{GridBoundingBox2D, Pixel, RasterDataType, RasterTile2D};
 use geoengine_datatypes::{primitives::TimeStep, raster::TilingSpecification};
@@ -454,15 +456,150 @@ where
     async fn _footprint_query<'a>(
         &'a self,
         query: RasterQueryRectangle,
-        _detail: crate::engine::FootprintDetail,
+        detail: crate::engine::FootprintDetail,
         ctx: &'a dyn crate::engine::QueryContext,
     ) -> Result<futures::stream::BoxStream<'a, Result<crate::engine::Footprint>>> {
-        // shortcut: data anywhere, a window would have to combine the footprints of the source
-        // steps in it; do that with a footprint test
-        Ok(crate::engine::unknown_footprints(
-            self.time_query(query.time_interval(), ctx).await?,
+        let windows = self.time_query(query.time_interval(), ctx).await?;
+        let regular = self
+            .result_descriptor
+            .time
+            .dimension
+            .unwrap_regular()
+            .expect("must be regular as this operator only creates regular time dimensions");
+        // the source steps of all windows the query touches
+        let source_query = RasterQueryRectangle::new(
+            query.spatial_bounds(),
+            regular.intersected_interval(query.time_interval())?,
+            query.attributes().clone(),
+        );
+        let source = self
+            .source
+            .footprint_query(source_query, detail, ctx)
+            .await?;
+        Ok(window_footprints(
+            windows,
+            source,
+            WindowRule::of(&self.aggregation_type),
+            ctx.footprint_boxes_per_step_limit(),
         ))
     }
+}
+
+/// How the footprints of the source steps in a window make the footprint of the window.
+#[derive(Clone, Copy)]
+enum WindowRule {
+    /// data where any step has data, as the aggregation skips steps without
+    Union,
+    /// data only where the first step has data: `first` takes it as it is, and the other
+    /// aggregations that keep no data make a pixel no data that the first step lacks (later empty
+    /// tiles are skipped, see `TileAccumulator::add_tile`)
+    First,
+    /// the last step as it is, with its no data
+    Last,
+}
+
+impl WindowRule {
+    fn of(aggregation: &Aggregation) -> Self {
+        match aggregation {
+            Aggregation::Last {
+                ignore_no_data: false,
+            } => Self::Last,
+            Aggregation::Min { ignore_no_data }
+            | Aggregation::Max { ignore_no_data }
+            | Aggregation::First { ignore_no_data }
+            | Aggregation::Last { ignore_no_data }
+            | Aggregation::Mean { ignore_no_data }
+            | Aggregation::Sum { ignore_no_data }
+            | Aggregation::Count { ignore_no_data }
+            | Aggregation::PercentileEstimate { ignore_no_data, .. } => {
+                if *ignore_no_data {
+                    Self::Union
+                } else {
+                    Self::First
+                }
+            }
+        }
+    }
+}
+
+/// The footprint of each window from the footprints of the source steps that intersect it. Both
+/// streams are read in time order, and only the steps of the current window are held.
+fn window_footprints<'a>(
+    windows: BoxStream<'a, Result<TimeInterval>>,
+    source: BoxStream<'a, Result<Footprint>>,
+    rule: WindowRule,
+    max_boxes: usize,
+) -> BoxStream<'a, Result<Footprint>> {
+    struct State<'a> {
+        windows: BoxStream<'a, Result<TimeInterval>>,
+        source: BoxStream<'a, Result<Footprint>>,
+        /// steps of the window before that reach into the next ones
+        carried: Vec<Footprint>,
+        /// the first step after the window before
+        pending: Option<Footprint>,
+    }
+
+    let state = State {
+        windows,
+        source,
+        carried: Vec::new(),
+        pending: None,
+    };
+    futures::stream::try_unfold(state, move |mut state| async move {
+        let Some(window) = state.windows.try_next().await? else {
+            return Ok(None);
+        };
+
+        let mut steps: Vec<Footprint> = std::mem::take(&mut state.carried)
+            .into_iter()
+            .filter(|step| step.time.intersects(&window))
+            .collect();
+        loop {
+            let next = match state.pending.take() {
+                Some(step) => Some(step),
+                None => state.source.try_next().await?,
+            };
+            match next {
+                Some(step) if step.time.start() < window.end() => {
+                    if step.time.intersects(&window) {
+                        steps.push(step);
+                    }
+                }
+                Some(step) => {
+                    state.pending = Some(step);
+                    break;
+                }
+                None => break,
+            }
+        }
+        state.carried = steps
+            .iter()
+            .filter(|step| step.time.end() > window.end())
+            .cloned()
+            .collect();
+
+        // merging the boxes of many steps is CPU work, which does not run on the async runtime
+        let bounds = crate::util::spawn_blocking(move || {
+            let mut bounds = steps.into_iter().map(|step| step.bounds);
+            match rule {
+                WindowRule::Union => bounds.fold(FootprintBounds::empty(), |all, step| {
+                    all.union(&step, max_boxes)
+                }),
+                WindowRule::First => bounds.next().unwrap_or_else(FootprintBounds::empty),
+                WindowRule::Last => bounds.next_back().unwrap_or_else(FootprintBounds::empty),
+            }
+        })
+        .await?;
+
+        Ok(Some((
+            Footprint {
+                time: window,
+                bounds,
+            },
+            state,
+        )))
+    })
+    .boxed()
 }
 
 #[cfg(test)]
@@ -1978,5 +2115,79 @@ mod tests {
             other => panic!("expected QueryCanceled error after abort, got {other:?}"),
         }
         assert!(result.next().await.is_none());
+    }
+
+    /// Tile 0 of the source has data in the first of the two steps of a window, the other tiles
+    /// in none: the window has data in tile 0 unless the aggregation takes the last step as it is.
+    #[tokio::test]
+    async fn it_has_the_footprints_of_the_steps_its_aggregation_keeps() {
+        use crate::engine::footprint_test_util::{
+            checked_footprints, one_of_four_tiles_source, step_boxes, tile_box,
+        };
+
+        for (aggregation, has_data) in [
+            (
+                Aggregation::Max {
+                    ignore_no_data: true,
+                },
+                true,
+            ),
+            (
+                Aggregation::Count {
+                    ignore_no_data: true,
+                },
+                true,
+            ),
+            (
+                Aggregation::Max {
+                    ignore_no_data: false,
+                },
+                true,
+            ),
+            (
+                Aggregation::Mean {
+                    ignore_no_data: false,
+                },
+                true,
+            ),
+            (
+                Aggregation::First {
+                    ignore_no_data: false,
+                },
+                true,
+            ),
+            (
+                Aggregation::Last {
+                    ignore_no_data: false,
+                },
+                false,
+            ),
+        ] {
+            let operator = TemporalRasterAggregation {
+                params: TemporalRasterAggregationParameters {
+                    aggregation,
+                    window: TimeStep::millis(10).unwrap(),
+                    window_reference: None,
+                    output_type: None,
+                },
+                sources: SingleRasterSource {
+                    raster: one_of_four_tiles_source(),
+                },
+            }
+            .typed();
+
+            let footprints = checked_footprints(operator, &[0]).await;
+            let steps = step_boxes(&footprints);
+            assert_eq!(steps.len(), 1, "{aggregation:?}");
+            assert_eq!(
+                footprints[0].bounds.intersects(&tile_box(0)),
+                has_data,
+                "{aggregation:?}"
+            );
+            assert!(
+                !footprints[0].bounds.intersects(&tile_box(3)),
+                "{aggregation:?}"
+            );
+        }
     }
 }

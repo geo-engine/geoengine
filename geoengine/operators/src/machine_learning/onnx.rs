@@ -1267,6 +1267,7 @@ mod tests {
     /// in any band can have data only in tile 0, one that encodes no data also in tile 1 (where
     /// this model, `a + b`, still gives none, as NaN plus a number is NaN).
     #[tokio::test]
+    #[allow(clippy::too_many_lines)]
     async fn it_has_the_footprints_of_the_input_bands_its_no_data_handling_keeps() {
         use crate::engine::FootprintDetail;
         use crate::engine::footprint_test_util::{assert_data_within_footprints, boxes};
@@ -1321,7 +1322,7 @@ mod tests {
             (MlModelInputNoDataHandling::SkipIfNoData, false),
             (
                 MlModelInputNoDataHandling::EncodedNoData {
-                    no_data_value: f32::NAN.into(),
+                    no_data_value: f32::NAN,
                 },
                 true,
             ),
