@@ -64,6 +64,8 @@ pub(crate) struct StacQueryCache {
     aggregations: Cache<AggregationKey, Arc<Vec<TimeInterval>>>,
     /// the temporal extent of the provider's collection, or that asking for it failed
     collection_time: Cache<(), CollectionTime>,
+    /// the last answer of `collection_time`, which callers get while it is asked again
+    last_collection_time: Mutex<Option<CollectionTime>>,
 }
 
 /// What the collection told about its temporal extent. Either way, `None` reaches the provider for
@@ -73,9 +75,18 @@ enum CollectionTime {
     /// The extent of the collection's answer, `None` if it is open at both ends or a time in it
     /// cannot be read. Kept for `collection_time_ttl_secs`.
     Known(Option<TimeInterval>),
-    /// The request or its answer failed. Kept only for `collection_time_failure_ttl_secs`, so a
-    /// collection endpoint that fails does not delay every caller; then it is asked again.
+    /// The request or its answer failed. Kept only for `collection_time_failure_ttl_secs`; then it
+    /// is asked again, in the background.
     Failed,
+}
+
+impl From<CollectionTime> for Option<TimeInterval> {
+    fn from(time: CollectionTime) -> Self {
+        match time {
+            CollectionTime::Known(time) => time,
+            CollectionTime::Failed => None,
+        }
+    }
 }
 
 /// A known extent is kept long, a failure only briefly, so the collection is asked again soon.
@@ -202,33 +213,56 @@ impl StacQueryCache {
         self.cache.run_pending_tasks().await;
         self.aggregations.invalidate_all();
         self.collection_time.invalidate_all();
+        *self.last_collection_time_lock() = None;
     }
 
     /// The temporal extent of the collection, fetched once for concurrent callers. It is kept
     /// also without a result cache, since every initialization of a source asks for it, and a
     /// failed fetch (`None`) is kept briefly, see `[stac_cache]`.
+    ///
+    /// Only the first callers wait for the fetch. Once there is an answer, also a failure, callers
+    /// get it at once while an expired one is asked again in the background, so a collection
+    /// endpoint that hangs delays no source after the first.
     pub(crate) async fn get_or_fetch_collection_time(
         self: &Arc<Self>,
         fetch: impl Future<Output = Option<Option<TimeInterval>>> + Send + 'static,
     ) -> Option<TimeInterval> {
-        let cache = self.clone();
-        let time = detached(async move {
-            Some(
-                cache
-                    .collection_time
-                    .get_with((), async move {
-                        fetch
-                            .await
-                            .map_or(CollectionTime::Failed, CollectionTime::Known)
-                    })
-                    .await,
-            )
-        })
-        .await;
-        match time {
-            Some(CollectionTime::Known(time)) => time,
-            Some(CollectionTime::Failed) | None => None,
+        if let Some(time) = self.collection_time.get(&()).await {
+            return time.into();
         }
+
+        // a task of its own, so that a caller that goes away does not cancel it for the others
+        let cache = self.clone();
+        let refresh = tokio::spawn(async move {
+            let time = cache
+                .collection_time
+                .get_with((), async move {
+                    fetch
+                        .await
+                        .map_or(CollectionTime::Failed, CollectionTime::Known)
+                })
+                .await;
+            *cache.last_collection_time_lock() = Some(time);
+            time
+        });
+
+        if let Some(last) = *self.last_collection_time_lock() {
+            return last.into();
+        }
+        refresh.await.map_or_else(
+            |error| {
+                warn!("STAC collection time task failed: {error}");
+                None
+            },
+            Into::into,
+        )
+    }
+
+    fn last_collection_time_lock(&self) -> std::sync::MutexGuard<'_, Option<CollectionTime>> {
+        // the value is a plain copy, so a panic while it was held cannot leave it half written
+        self.last_collection_time
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     /// A cache of the given size, for tests and benches: the planning values are fixed so that
@@ -251,6 +285,7 @@ impl StacQueryCache {
             aggregations: aggregation_cache(1_000, ttl),
             // a failure is asked again at once, as tests expect
             collection_time: collection_time_cache(ttl, Duration::ZERO),
+            last_collection_time: Mutex::new(None),
         }
     }
 
@@ -517,20 +552,51 @@ mod tests {
         assert_eq!(cache.get_or_fetch_collection_time(fetch(None)).await, None);
         assert_eq!(fetches.load(Ordering::SeqCst), 1);
 
-        // then the collection is asked again, and its extent is kept without a result cache
+        // then the collection is asked again in the background: the caller gets the failure at
+        // once instead of waiting, and the extent is kept without a result cache
         tokio::time::sleep(std::time::Duration::from_millis(1_100)).await;
         let time = TimeInterval::new_unchecked(0, 10);
         assert_eq!(
             cache
                 .get_or_fetch_collection_time(fetch(Some(Some(time))))
                 .await,
-            Some(time)
+            None
         );
-        assert_eq!(
-            cache.get_or_fetch_collection_time(fetch(Some(None))).await,
-            Some(time)
-        );
+        let mut answer = None;
+        for _ in 0..100 {
+            answer = cache.get_or_fetch_collection_time(fetch(Some(None))).await;
+            if answer.is_some() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        assert_eq!(answer, Some(time));
         assert_eq!(fetches.load(Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
+    async fn it_answers_from_the_last_collection_time_while_the_collection_hangs() {
+        use geoengine_datatypes::util::test::TestDefault;
+
+        let config = crate::config::StacCache {
+            collection_time_failure_ttl_secs: 0,
+            ..crate::config::StacCache::test_default()
+        };
+        let cache = std::sync::Arc::new(StacQueryCache::from_config(&config));
+
+        // the first caller waits for the answer, here a failure
+        assert_eq!(
+            cache.get_or_fetch_collection_time(async { None }).await,
+            None
+        );
+
+        // the failure has expired and the collection hangs: no caller waits for it
+        let hanging = tokio::time::timeout(
+            std::time::Duration::from_secs(1),
+            cache.get_or_fetch_collection_time(std::future::pending()),
+        )
+        .await;
+        assert_eq!(hanging, Ok(None));
     }
     use crate::datasets::external::stac::{
         StacAssetBand, StacProviderDataset, StacProviderDatasetBand,
