@@ -3,7 +3,9 @@ use crate::engine::{
     CanonicOperatorName, MetaData, OperatorData, OperatorName, ProcessingGraphOperatorPath,
     QueryContext, QueryProcessor, SpatialGridDescriptor, TypedRasterOperator,
 };
-use crate::optimization::{OptimizableOperator, OptimizationError};
+use crate::optimization::{
+    OptimizableOperator, OptimizationError, SourceOverviewLevelMustBePowerOfTwo,
+};
 use crate::source::GdalDatasetParameters;
 use crate::source::gdal_read::{
     BlockIo, ensure_overview_level_exists, overview_source, tile_stream,
@@ -34,6 +36,7 @@ use geoengine_datatypes::{
 pub use loading_info::{GdalMultiBand, MultiBandGdalLoadingInfo, TileFile};
 use num::FromPrimitive;
 use serde::{Deserialize, Serialize};
+use snafu::ensure;
 use std::marker::PhantomData;
 use std::num::NonZeroU32;
 use std::time::Instant;
@@ -579,6 +582,14 @@ impl InitializedRasterOperator for InitializedGdalSourceOperator {
         &self,
         target_resolution: SpatialResolution,
     ) -> Result<TypedRasterOperator, OptimizationError> {
+        ensure!(
+            self.overview_level.is_power_of_two(),
+            SourceOverviewLevelMustBePowerOfTwo {
+                data: self.data_name.to_string(),
+                overview_level: self.overview_level.get(),
+            }
+        );
+
         self.ensure_resolution_is_compatible_for_optimization(target_resolution)?;
 
         // a source that loads an overview level already is optimized relative to the full resolution,

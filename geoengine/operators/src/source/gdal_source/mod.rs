@@ -1,5 +1,7 @@
 use crate::cache::new_raster_cache::SupportedRasterDataType;
-use crate::optimization::{OptimizableOperator, OptimizationError};
+use crate::optimization::{
+    OptimizableOperator, OptimizationError, SourceOverviewLevelMustBePowerOfTwo,
+};
 use crate::source::gdal_read::{
     BlockIo, TilePlan, ensure_overview_level_exists, overview_source, tile_stream,
 };
@@ -608,6 +610,14 @@ impl InitializedRasterOperator for InitializedGdalSourceOperator {
         &self,
         target_resolution: SpatialResolution,
     ) -> Result<TypedRasterOperator, OptimizationError> {
+        ensure!(
+            self.overview_level.is_power_of_two(),
+            SourceOverviewLevelMustBePowerOfTwo {
+                data: self.data_name.to_string(),
+                overview_level: self.overview_level.get(),
+            }
+        );
+
         self.ensure_resolution_is_compatible_for_optimization(target_resolution)?;
 
         // a source that loads an overview level already is optimized relative to the full resolution,
@@ -1395,6 +1405,28 @@ mod tests {
             matches!(
                 result,
                 Err(OptimizationError::TargetResolutionMustBeDivisibleBySourceResolution { .. })
+            ),
+            "{result:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn it_does_not_optimize_from_an_overview_level_that_is_no_power_of_two() {
+        let mut exe_ctx = MockExecutionContext::test_default();
+        let ndvi = add_ndvi_dataset(&mut exe_ctx);
+        // the dataset declares no levels, so level 3 is accepted
+        let initialized = initialize_ndvi_at_overview_level(&exe_ctx, ndvi, 3).await;
+
+        // no coarser power-of-two level is a multiple of level 3
+        let result = initialized.optimize(SpatialResolution::new_unchecked(0.6, 0.6));
+
+        assert!(
+            matches!(
+                result,
+                Err(OptimizationError::SourceOverviewLevelMustBePowerOfTwo {
+                    overview_level: 3,
+                    ..
+                })
             ),
             "{result:?}"
         );
