@@ -1378,7 +1378,7 @@ mod tests {
     ) {
         use crate::util::Identifier;
         use geoengine_operators::source::gdal_worker_process::{
-            GdalProcessPoolAccess, ObservedThrottle, ThrottleEvent,
+            GdalProcessPoolAccess, ObservedThrottle, ReadId, ThrottleEvent,
         };
 
         let session = create_session_helper(&app_ctx).await;
@@ -1392,7 +1392,9 @@ mod tests {
             .query_context(processing_graph, ComputationId::new())
             .unwrap();
         let listener = query_ctx.read_status_listener();
+        let read = ReadId::next();
         listener.read_throttled(
+            read,
             ObservedThrottle::now(ThrottleEvent {
                 http_status: 429,
                 retry_in: Duration::from_millis(1500),
@@ -1411,7 +1413,7 @@ mod tests {
         );
         assert_eq!(read_status_test_helper(&app_ctx, &other_session).await, []);
 
-        listener.throttled_read_ended();
+        listener.throttled_read_ended(read);
         assert_eq!(read_status_test_helper(&app_ctx, &session).await, []);
     }
 
@@ -1421,7 +1423,7 @@ mod tests {
     ) {
         use crate::util::Identifier;
         use geoengine_operators::source::gdal_worker_process::{
-            GdalProcessPoolAccess, ObservedThrottle, ThrottleEvent,
+            GdalProcessPoolAccess, ObservedThrottle, ReadId, ThrottleEvent,
         };
 
         let session = create_session_helper(&app_ctx).await;
@@ -1432,6 +1434,7 @@ mod tests {
             .query_context_reported_as(queried, ComputationId::new(), reported)
             .unwrap();
         query_ctx.read_status_listener().read_throttled(
+            ReadId::next(),
             ObservedThrottle::now(ThrottleEvent {
                 http_status: 429,
                 retry_in: Duration::from_secs(1),

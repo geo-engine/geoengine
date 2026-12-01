@@ -23,7 +23,7 @@ use super::{
         IpcProcessRasterResult, RasterInfo, WorkerRequest, WorkerResponse,
     },
     process_impl::{ChildProcessGuard, WorkerConfig, spawn_ipc_server_process},
-    throttle::{ObservedThrottle, ReadStatusListener, ThrottleEvent},
+    throttle::{ObservedThrottle, ReadId, ReadStatusListener, ThrottleEvent},
 };
 
 // --- Core Structural Parameters & Tuning Constants ---
@@ -333,6 +333,7 @@ struct InFlightRead {
     request: IpcChannelMessage,
     tx: InFlightTile,
     status: ReadStatus,
+    id: ReadId,
 }
 
 /// The latest [`ThrottleEvent`] of a read and when it arrived, `None` while its data source did
@@ -1426,12 +1427,14 @@ pub struct GdalPoolDispatcher {
 /// once it had any, also if the caller stops waiting.
 struct ThrottleReport<'l> {
     listener: &'l dyn ReadStatusListener,
+    read: ReadId,
     throttled: bool,
 }
 
 impl ThrottleReport<'_> {
     fn report(&mut self, throttle: ObservedThrottle) {
-        self.listener.read_throttled(throttle, !self.throttled);
+        self.listener
+            .read_throttled(self.read, throttle, !self.throttled);
         self.throttled = true;
     }
 }
@@ -1439,7 +1442,7 @@ impl ThrottleReport<'_> {
 impl Drop for ThrottleReport<'_> {
     fn drop(&mut self) {
         if self.throttled {
-            self.listener.throttled_read_ended();
+            self.listener.throttled_read_ended(self.read);
         }
     }
 }
@@ -1448,10 +1451,12 @@ impl Drop for ThrottleReport<'_> {
 async fn await_shared_result(
     rx: &mut tokio::sync::watch::Receiver<SharedResult>,
     status_rx: &mut tokio::sync::watch::Receiver<Option<ObservedThrottle>>,
+    read: ReadId,
     listener: &dyn ReadStatusListener,
 ) -> Result<(), GdalProcessPoolError> {
     let mut throttle_report = ThrottleReport {
         listener,
+        read,
         throttled: false,
     };
     // a follower may join a read that is already rate limited; it reports the event with the
@@ -1660,7 +1665,7 @@ impl GdalPoolDispatcher {
         request.full_hash(&mut s);
         let tile_key = s.finish();
 
-        let (mut rx, mut status_rx) = {
+        let (mut rx, mut status_rx, read_id) = {
             // holds the shard lock of the key until the entry is dropped
             let entry = self.pool.in_flight_tiles.entry(tile_key);
 
@@ -1672,7 +1677,11 @@ impl GdalPoolDispatcher {
             if let Some(in_flight) = in_flight.filter(|r| same_read(&r.request, &request)) {
                 tracing::trace!("Follower attached to existing fetch: {tile_key}");
                 self.pool.counters.count(&request, true);
-                (in_flight.tx.subscribe(), in_flight.status.subscribe())
+                (
+                    in_flight.tx.subscribe(),
+                    in_flight.status.subscribe(),
+                    in_flight.id,
+                )
             } else {
                 self.pool.counters.count(&request, false);
                 tracing::trace!("Spawning background fetch task for: {tile_key}");
@@ -1680,6 +1689,7 @@ impl GdalPoolDispatcher {
                 let tx = Arc::new(tx);
                 let (status, status_rx) = tokio::sync::watch::channel(None);
                 let status = Arc::new(status);
+                let read_id = ReadId::next();
                 // a different request with the same hash reads on its own, unregistered; either
                 // way the shard lock is released here, before the leader is spawned
                 if let Entry::Vacant(vacant) = entry {
@@ -1687,6 +1697,7 @@ impl GdalPoolDispatcher {
                         request: request.clone(),
                         tx: tx.clone(),
                         status: status.clone(),
+                        id: read_id,
                     });
                 }
 
@@ -1739,12 +1750,18 @@ impl GdalPoolDispatcher {
                     let _ = tx.send(Some(std::sync::Arc::new((leader_res, companion_span))));
                 });
 
-                (rx, status_rx)
+                (rx, status_rx, read_id)
             }
         };
 
         // ALL requests (including the one that spawned the background task) wait for the task.
-        await_shared_result(&mut rx, &mut status_rx, self.read_status_listener.as_ref()).await?;
+        await_shared_result(
+            &mut rx,
+            &mut status_rx,
+            read_id,
+            self.read_status_listener.as_ref(),
+        )
+        .await?;
 
         let shared_res = rx
             .borrow()
@@ -2579,9 +2596,9 @@ mod tests {
         assert!(matches!(payload.data_variant,
             super::super::process_common::GdalDataGridVariant::AllValid { data } if data == vec![1]));
 
-        let calls = listener.0.lock().unwrap();
+        let calls = listener.calls();
         let Some((Some((throttle, true)), "throttled")) = calls.first() else {
-            panic!("expected a rate limited request, got {:?}", *calls);
+            panic!("expected a rate limited request, got {calls:?}");
         };
         assert_eq!(throttle.event.http_status, 429);
         assert_eq!(calls.last(), Some(&(None, "ended")));
@@ -3166,24 +3183,47 @@ mod tests {
         assert!(follower.await.unwrap().is_ok());
     }
 
-    /// A call of a [`ReadStatusListener`]: the throttle and `first` of `read_throttled`, `None`
-    /// for `throttled_read_ended`, and the name of the method.
-    type ListenerCall = (Option<(ObservedThrottle, bool)>, &'static str);
+    /// A call of a [`ReadStatusListener`]: the read, the throttle and `first` of
+    /// `read_throttled`, `None` for `throttled_read_ended`, and the name of the method.
+    type ListenerCall = (ReadId, Option<(ObservedThrottle, bool)>, &'static str);
 
     /// Records the calls of a [`ReadStatusListener`].
     #[derive(Default)]
     struct RecordingListener(Mutex<Vec<ListenerCall>>);
 
     impl ReadStatusListener for RecordingListener {
-        fn read_throttled(&self, throttle: ObservedThrottle, first: bool) {
+        fn read_throttled(&self, read: ReadId, throttle: ObservedThrottle, first: bool) {
             self.0
                 .lock()
                 .unwrap()
-                .push((Some((throttle, first)), "throttled"));
+                .push((read, Some((throttle, first)), "throttled"));
         }
 
-        fn throttled_read_ended(&self) {
-            self.0.lock().unwrap().push((None, "ended"));
+        fn throttled_read_ended(&self, read: ReadId) {
+            self.0.lock().unwrap().push((read, None, "ended"));
+        }
+    }
+
+    impl RecordingListener {
+        /// The calls without their read.
+        fn calls(&self) -> Vec<(Option<(ObservedThrottle, bool)>, &'static str)> {
+            self.0
+                .lock()
+                .unwrap()
+                .iter()
+                .map(|(_, call, name)| (*call, *name))
+                .collect()
+        }
+
+        /// The reads of the calls, each once.
+        fn reads(&self) -> Vec<ReadId> {
+            let mut reads: Vec<ReadId> = Vec::new();
+            for (read, _, _) in self.0.lock().unwrap().iter() {
+                if !reads.contains(read) {
+                    reads.push(*read);
+                }
+            }
+            reads
         }
     }
 
@@ -3230,7 +3270,7 @@ mod tests {
         assert!(follower.await.unwrap().is_ok());
 
         assert_eq!(
-            *leader_listener.0.lock().unwrap(),
+            leader_listener.calls(),
             vec![
                 (Some((first, true)), "throttled"),
                 (Some((second, false)), "throttled"),
@@ -3238,12 +3278,18 @@ mod tests {
             ]
         );
         assert_eq!(
-            *follower_listener.0.lock().unwrap(),
+            follower_listener.calls(),
             vec![
                 (Some((first, true)), "throttled"),
                 (Some((second, false)), "throttled"),
                 (None, "ended"),
             ]
+        );
+        assert_eq!(leader_listener.reads().len(), 1);
+        assert_eq!(
+            leader_listener.reads(),
+            follower_listener.reads(),
+            "the follower reports the read of the leader"
         );
     }
 
@@ -3279,7 +3325,7 @@ mod tests {
         let _ = read.await;
 
         assert_eq!(
-            *listener.0.lock().unwrap(),
+            listener.calls(),
             vec![(Some((throttle, true)), "throttled"), (None, "ended")]
         );
     }

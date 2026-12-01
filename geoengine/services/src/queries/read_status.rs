@@ -6,8 +6,9 @@ use crate::contexts::SessionId;
 use crate::processing_graphs::processing_graph::ProcessingGraphId;
 use dashmap::{DashMap, mapref::entry::Entry};
 use geoengine_operators::source::gdal_worker_process::{
-    ObservedThrottle, ReadStatusListener, ThrottleEvent,
+    ObservedThrottle, ReadId, ReadStatusListener, ThrottleEvent,
 };
+use std::collections::HashMap;
 use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -23,10 +24,12 @@ pub struct ReadStatusRegistry {
     expiry: Duration,
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 struct ThrottledReads {
-    /// A processing graph without rate limited reads has no entry.
-    count: NonZeroUsize,
+    /// The rate limited reads and how many callers of the processing graph wait for each: callers
+    /// of a deduplicated read share it, so it counts once. A processing graph without rate
+    /// limited reads has no entry, so this is never empty.
+    callers: HashMap<ReadId, NonZeroUsize>,
     since: Instant,
     last_event_at: Instant,
     last_event: ThrottleEvent,
@@ -78,11 +81,13 @@ impl ReadStatusRegistry {
             .iter()
             .filter(|entry| entry.key().0 == session)
             .filter(|entry| now.saturating_duration_since(entry.last_event_at) <= self.expiry)
-            .map(|entry| ProcessingGraphReadStatus {
-                processing_graph: entry.key().1,
-                throttled_reads: entry.count,
-                throttled_for: now.saturating_duration_since(entry.since),
-                last_event: entry.last_event,
+            .filter_map(|entry| {
+                Some(ProcessingGraphReadStatus {
+                    processing_graph: entry.key().1,
+                    throttled_reads: NonZeroUsize::new(entry.callers.len())?,
+                    throttled_for: now.saturating_duration_since(entry.since),
+                    last_event: entry.last_event,
+                })
             })
             .collect()
     }
@@ -92,14 +97,23 @@ impl ReadStatusRegistry {
     fn read_throttled(
         &self,
         key: (SessionId, ProcessingGraphId),
+        read: ReadId,
         throttle: ObservedThrottle,
         first: bool,
     ) {
         match self.entries.entry(key) {
             Entry::Occupied(mut occupied) => {
                 let reads = occupied.get_mut();
-                if first {
-                    reads.count = reads.count.saturating_add(1);
+                match reads.callers.entry(read) {
+                    std::collections::hash_map::Entry::Occupied(mut callers) if first => {
+                        *callers.get_mut() = callers.get().saturating_add(1);
+                    }
+                    std::collections::hash_map::Entry::Occupied(_) => {}
+                    // a caller that is not `first` only finds no read if it raced with its own
+                    // end, so it counts as a new caller either way
+                    std::collections::hash_map::Entry::Vacant(vacant) => {
+                        vacant.insert(NonZeroUsize::MIN);
+                    }
                 }
                 if throttle.at >= reads.last_event_at {
                     reads.last_event_at = throttle.at;
@@ -111,7 +125,7 @@ impl ReadStatusRegistry {
             // so it counts as a new read either way
             Entry::Vacant(vacant) => {
                 vacant.insert(ThrottledReads {
-                    count: NonZeroUsize::MIN,
+                    callers: HashMap::from([(read, NonZeroUsize::MIN)]),
                     since: throttle.at,
                     last_event_at: throttle.at,
                     last_event: throttle.event,
@@ -120,14 +134,24 @@ impl ReadStatusRegistry {
         }
     }
 
-    fn throttled_read_ended(&self, key: (SessionId, ProcessingGraphId)) {
-        if let Entry::Occupied(mut occupied) = self.entries.entry(key) {
-            match NonZeroUsize::new(occupied.get().count.get() - 1) {
-                Some(count) => occupied.get_mut().count = count,
-                None => {
-                    occupied.remove();
-                }
+    /// A caller of `read` stopped waiting for it. The read ends with its last caller, the entry
+    /// with its last read.
+    fn throttled_read_ended(&self, key: (SessionId, ProcessingGraphId), read: ReadId) {
+        let Entry::Occupied(mut occupied) = self.entries.entry(key) else {
+            return;
+        };
+        let callers = &mut occupied.get_mut().callers;
+        let Some(count) = callers.get_mut(&read) else {
+            return;
+        };
+        match NonZeroUsize::new(count.get() - 1) {
+            Some(remaining) => *count = remaining,
+            None => {
+                callers.remove(&read);
             }
+        }
+        if callers.is_empty() {
+            occupied.remove();
         }
     }
 }
@@ -139,12 +163,13 @@ struct QueryReadStatusListener {
 }
 
 impl ReadStatusListener for QueryReadStatusListener {
-    fn read_throttled(&self, throttle: ObservedThrottle, first: bool) {
-        self.registry.read_throttled(self.key, throttle, first);
+    fn read_throttled(&self, read: ReadId, throttle: ObservedThrottle, first: bool) {
+        self.registry
+            .read_throttled(self.key, read, throttle, first);
     }
 
-    fn throttled_read_ended(&self) {
-        self.registry.throttled_read_ended(self.key);
+    fn throttled_read_ended(&self, read: ReadId) {
+        self.registry.throttled_read_ended(self.key, read);
     }
 }
 
@@ -171,15 +196,17 @@ mod tests {
         let other_session = SessionId::new();
         let graph = ProcessingGraphId::new();
         let start = Instant::now();
+        let (a, b) = (ReadId::next(), ReadId::next());
 
-        registry.read_throttled((session, graph), observed(event(500), start), true);
-        registry.read_throttled((session, graph), observed(event(500), start), true);
+        registry.read_throttled((session, graph), a, observed(event(500), start), true);
+        registry.read_throttled((session, graph), b, observed(event(500), start), true);
         registry.read_throttled(
             (session, graph),
+            b,
             observed(event(1000), start + Duration::from_secs(1)),
             false,
         );
-        registry.read_throttled((other_session, graph), observed(event(500), start), true);
+        registry.read_throttled((other_session, graph), a, observed(event(500), start), true);
 
         assert_eq!(
             registry.session_status_at(session, start + Duration::from_secs(2)),
@@ -199,17 +226,46 @@ mod tests {
         let graph = ProcessingGraphId::new();
         let start = Instant::now();
 
-        registry.read_throttled((session, graph), observed(event(500), start), true);
-        registry.read_throttled((session, graph), observed(event(500), start), true);
+        let (a, b) = (ReadId::next(), ReadId::next());
 
-        registry.throttled_read_ended((session, graph));
+        registry.read_throttled((session, graph), a, observed(event(500), start), true);
+        registry.read_throttled((session, graph), b, observed(event(500), start), true);
+
+        registry.throttled_read_ended((session, graph), a);
         assert_eq!(
             registry.session_status_at(session, start)[0].throttled_reads,
             NonZeroUsize::MIN
         );
 
-        registry.throttled_read_ended((session, graph));
+        registry.throttled_read_ended((session, graph), b);
         assert_eq!(registry.session_status_at(session, start), []);
+        assert!(registry.entries.is_empty());
+    }
+
+    #[test]
+    fn it_counts_a_read_that_several_callers_share_once() {
+        let registry = ReadStatusRegistry::new(Duration::from_secs(30));
+        let session = SessionId::new();
+        let graph = ProcessingGraphId::new();
+        let start = Instant::now();
+        let read = ReadId::next();
+
+        // two tiles of the processing graph wait for the same deduplicated read
+        registry.read_throttled((session, graph), read, observed(event(500), start), true);
+        registry.read_throttled((session, graph), read, observed(event(500), start), true);
+        assert_eq!(
+            registry.session_status_at(session, start)[0].throttled_reads,
+            NonZeroUsize::MIN
+        );
+
+        registry.throttled_read_ended((session, graph), read);
+        assert_eq!(
+            registry.session_status_at(session, start).len(),
+            1,
+            "the other caller still waits"
+        );
+
+        registry.throttled_read_ended((session, graph), read);
         assert!(registry.entries.is_empty());
     }
 
@@ -220,7 +276,12 @@ mod tests {
         let graph = ProcessingGraphId::new();
         let start = Instant::now();
 
-        registry.read_throttled((session, graph), observed(event(500), start), true);
+        registry.read_throttled(
+            (session, graph),
+            ReadId::next(),
+            observed(event(500), start),
+            true,
+        );
 
         assert_eq!(
             registry
@@ -241,10 +302,12 @@ mod tests {
         let graph = ProcessingGraphId::new();
         let start = Instant::now();
 
-        registry.read_throttled((session, graph), observed(event(500), start), true);
-        // a query joins the read later and reports its old event, then the original read ends
-        registry.read_throttled((session, graph), observed(event(500), start), true);
-        registry.throttled_read_ended((session, graph));
+        let read = ReadId::next();
+
+        registry.read_throttled((session, graph), read, observed(event(500), start), true);
+        // a query joins the read later and reports its old event, then the original caller ends
+        registry.read_throttled((session, graph), read, observed(event(500), start), true);
+        registry.throttled_read_ended((session, graph), read);
 
         assert_eq!(
             registry.session_status_at(session, start + Duration::from_secs(31)),
@@ -261,8 +324,10 @@ mod tests {
         let start = Instant::now();
         let later = start + Duration::from_secs(5);
 
-        registry.read_throttled((session, graph), observed(event(1000), later), true);
-        registry.read_throttled((session, graph), observed(event(500), start), true);
+        let read = ReadId::next();
+
+        registry.read_throttled((session, graph), read, observed(event(1000), later), true);
+        registry.read_throttled((session, graph), read, observed(event(500), start), false);
 
         let status = registry.session_status_at(session, later);
         assert_eq!(status[0].last_event, event(1000));
@@ -276,10 +341,12 @@ mod tests {
         let graph = ProcessingGraphId::new();
         let listener = registry.listener(session, graph);
 
-        listener.read_throttled(ObservedThrottle::now(event(500)), true);
+        let read = ReadId::next();
+
+        listener.read_throttled(read, ObservedThrottle::now(event(500)), true);
         assert_eq!(registry.session_status(session).len(), 1);
 
-        listener.throttled_read_ended();
+        listener.throttled_read_ended(read);
         assert_eq!(registry.session_status(session), []);
     }
 }

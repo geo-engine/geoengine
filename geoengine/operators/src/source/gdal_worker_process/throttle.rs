@@ -7,6 +7,7 @@
 //! takes long. Reads are never aborted for it.
 
 use serde::{Deserialize, Serialize};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -36,6 +37,19 @@ impl ObservedThrottle {
             event,
             at: Instant::now(),
         }
+    }
+}
+
+/// Identifies a read of the pool, which all callers of a deduplicated read share, so that a
+/// [`ReadStatusListener`] can count reads instead of callers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct ReadId(u64);
+
+impl ReadId {
+    /// A new id, unique within the process.
+    pub fn next() -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        Self(NEXT.fetch_add(1, Ordering::Relaxed))
     }
 }
 
@@ -144,12 +158,13 @@ pub fn report_throttled(event: ThrottleEvent) {
 /// why tiles take long. This includes reads that wait in the queue of the pool while all workers
 /// retry rate limited reads, also those of other queries. Set per query, see `GdalProcessPoolAccess::read_status_listener`.
 ///
-/// For each rate limited read, `read_throttled` is called for every [`ObservedThrottle`] (`first`
-/// for the first one), then `throttled_read_ended` exactly once: when the read is done, failed,
-/// or the caller stopped waiting for it.
+/// For each rate limited read and caller, `read_throttled` is called for every
+/// [`ObservedThrottle`] (`first` for the first one), then `throttled_read_ended` exactly once:
+/// when the read is done, failed, or the caller stopped waiting for it. Callers of a deduplicated
+/// read share its [`ReadId`], so a listener of several of them sees each of them with the same id.
 pub trait ReadStatusListener: Send + Sync {
-    fn read_throttled(&self, throttle: ObservedThrottle, first: bool);
-    fn throttled_read_ended(&self);
+    fn read_throttled(&self, read: ReadId, throttle: ObservedThrottle, first: bool);
+    fn throttled_read_ended(&self, read: ReadId);
 }
 
 /// A [`ReadStatusListener`] for contexts without a user to tell, e.g. while operators are
@@ -157,9 +172,9 @@ pub trait ReadStatusListener: Send + Sync {
 pub struct NoopReadStatusListener;
 
 impl ReadStatusListener for NoopReadStatusListener {
-    fn read_throttled(&self, _throttle: ObservedThrottle, _first: bool) {}
+    fn read_throttled(&self, _read: ReadId, _throttle: ObservedThrottle, _first: bool) {}
 
-    fn throttled_read_ended(&self) {}
+    fn throttled_read_ended(&self, _read: ReadId) {}
 }
 
 /// The shared [`NoopReadStatusListener`], so that contexts do not allocate one per query.
