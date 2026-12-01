@@ -26,7 +26,7 @@ pub use process_pool::{
 pub use reader::{GdalPoolReader, GdalProcessReadResult};
 pub use reader_mode::{GdalReaderMode, OverviewReaderState, ReaderState};
 pub use throttle::{
-    NoopReadStatusListener, ObservedThrottle, ReadStatusListener, ThrottleEvent,
+    NoopReadStatusListener, ObservedThrottle, ReadId, ReadStatusListener, ThrottleEvent,
     noop_read_status_listener,
 };
 

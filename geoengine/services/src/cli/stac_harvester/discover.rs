@@ -962,7 +962,15 @@ async fn probe_netcdf_sample_assets(
 
     futures::stream::iter(sample_hrefs)
         .map(|(asset_key, href)| async move {
-            match prober.probe(PathBuf::from(&href), None, None).await {
+            match prober
+                .probe(
+                    PathBuf::from(&href),
+                    None,
+                    None,
+                    geoengine_operators::source::gdal_worker_process::noop_read_status_listener(),
+                )
+                .await
+            {
                 Ok(probe) => Some((asset_key, probe)),
                 Err(error) => {
                     warn!("Skipping NetCDF asset '{asset_key}', could not read {href}: {error}");

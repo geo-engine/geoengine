@@ -25,7 +25,7 @@ use super::{
         IpcProcessError, IpcProcessRasterResult, RasterInfo, WorkerRequest, WorkerResponse,
     },
     process_impl::{ChildProcessGuard, WorkerConfig, spawn_ipc_server_process},
-    throttle::{ObservedThrottle, ReadStatusListener, ThrottleEvent},
+    throttle::{ObservedThrottle, ReadId, ReadStatusListener, ThrottleEvent},
 };
 
 // --- Core Structural Parameters & Tuning Constants ---
@@ -71,9 +71,10 @@ const MAX_ELIGIBLE_SCAN_DEPTH: usize = 16;
 /// Interval for logging the broker statistics.
 const STATS_REPORT_INTERVAL: Duration = Duration::from_secs(30);
 
-/// How often the broker tells the queued reads at most that they wait for rate limited reads,
-/// see `BrokerState::tell_queue_about_rate_limits`. Well below the expiry of the status of
-/// the server (`[gdal_process_pool.throttling] status_expiry_seconds`), so that the hint stays.
+/// How often the broker visits all queued reads at most to tell them that they wait for rate
+/// limited reads, see `BrokerState::tell_queue_about_rate_limits`. Well below the expiry of the
+/// status of the server (`[gdal_process_pool.throttling] status_expiry_seconds`), so that the
+/// hint stays.
 const QUEUE_HINT_INTERVAL: Duration = Duration::from_secs(5);
 
 type FastHashMap<K, V> = std::collections::HashMap<K, V, BuildHasherDefault<FxHasher>>;
@@ -399,6 +400,7 @@ struct InFlightRead {
     request: IpcChannelMessage,
     tx: InFlightTile,
     status: ReadStatus,
+    id: ReadId,
 }
 
 /// The latest [`ThrottleEvent`] of a read and when it arrived, `None` while its data source did
@@ -905,6 +907,7 @@ impl GdalProcessPool {
 
         loop {
             let retry_due = state.next_retry_due(Instant::now());
+            let queue_hint_deadline = state.queue_hint_deadline();
             let first_cmd = tokio::select! {
                 cmd = rx.recv() => match cmd {
                     Some(cmd) => cmd,
@@ -917,6 +920,12 @@ impl GdalProcessPool {
                 () = sleep_until(retry_due) => {
                     // a rate limited read may start again
                     state.try_dispatch();
+                    continue;
+                }
+                () = sleep_until(queue_hint_deadline) => {
+                    // not before the deadline, else the visit would be skipped again
+                    let now = queue_hint_deadline.map_or_else(Instant::now, |d| d.max(Instant::now()));
+                    state.tell_queue_about_rate_limits(now);
                     continue;
                 }
             };
@@ -932,12 +941,15 @@ impl GdalProcessPool {
 
             // whether queued reads may now wait behind rate limited ones
             let mut queue_may_wait_for_throttled = false;
+            // the dataset and status of the reads that arrive with this batch
+            let mut new_reads = Vec::new();
             for cmd in batch {
                 match cmd {
                     BrokerCommand::ClearCaches(reply) => {
                         let _ = reply.send(state.clear_caches());
                     }
                     BrokerCommand::Read(req) => {
+                        new_reads.push((req.dataset_hash, req.status.clone()));
                         state.enqueue_request(req);
                         queue_may_wait_for_throttled = true;
                     }
@@ -1001,6 +1013,7 @@ impl GdalProcessPool {
 
             state.try_dispatch();
             if queue_may_wait_for_throttled {
+                state.tell_new_reads_about_rate_limits(&new_reads, Instant::now());
                 state.tell_queue_about_rate_limits(Instant::now());
             }
 
@@ -1017,6 +1030,17 @@ impl GdalProcessPool {
         }
         tracing::error!("GDAL broker loop: channel closed, exiting");
     }
+}
+
+/// Sets the status of a read to `throttle`, unless it already has a newer rate limit.
+fn tell_about_throttle(status: &ReadStatus, throttle: ObservedThrottle) {
+    status.send_if_modified(|status| {
+        let newer = status.is_none_or(|old| old.at < throttle.at);
+        if newer {
+            *status = Some(throttle);
+        }
+        newer
+    });
 }
 
 // Encapsulates all state variables and synchronous routing logic inside the broker.
@@ -1041,6 +1065,9 @@ struct BrokerState {
     /// When the broker last told the queued reads that they wait for rate limited reads, `None`
     /// while they do not.
     queue_hint_at: Option<Instant>,
+    /// Whether the broker skipped a visit of the queued reads within [`QUEUE_HINT_INTERVAL`],
+    /// so that it visits them once the interval ends, see [`Self::queue_hint_deadline`].
+    queue_hint_pending: bool,
 }
 
 impl BrokerState {
@@ -1069,6 +1096,7 @@ impl BrokerState {
             retry_wakeups: BinaryHeap::new(),
             domain_pauses: FastHashMap::default(),
             queue_hint_at: None,
+            queue_hint_pending: false,
         }
     }
 
@@ -1342,46 +1370,97 @@ impl BrokerState {
     /// it ends, as its tiles were late because of it.
     ///
     /// It visits all queued reads, so it does so at most every [`QUEUE_HINT_INTERVAL`] while
-    /// they wait, not for every read that arrives or every rate limit of a worker. A read that
-    /// arrives meanwhile hears of the rate limit with the next visit.
+    /// they wait, not for every rate limit of a worker. A visit it skips is made up for once the
+    /// interval ends, see [`Self::queue_hint_deadline`], so a newer rate limit reaches the queue
+    /// within the interval. Reads that arrive meanwhile hear of it at once, see
+    /// [`Self::tell_new_reads_about_rate_limits`].
     fn tell_queue_about_rate_limits(&mut self, now: Instant) {
         let workers_throttle = self.throttle_blocking_queue();
         if workers_throttle.is_none() && self.retry_wakeups.is_empty() {
             self.queue_hint_at = None;
+            self.queue_hint_pending = false;
             return;
         }
         if self
             .queue_hint_at
             .is_some_and(|at| now < at + QUEUE_HINT_INTERVAL)
         {
+            self.queue_hint_pending = true;
             return;
         }
         self.queue_hint_at = Some(now);
+        self.queue_hint_pending = false;
         for slot in self.dataset_registry.values() {
-            let retry_throttle = slot
-                .peek_first_valid()
-                .and_then(|req| req.deferred)
-                .map(|deferred| deferred.throttle);
-            let domain_throttle = self
-                .domain_pause(slot.domain, now)
-                .map(|pause| pause.throttle);
-            let Some(throttle) = [workers_throttle, retry_throttle, domain_throttle]
-                .into_iter()
-                .flatten()
-                .max_by_key(|throttle| throttle.at)
-            else {
+            let Some(throttle) = self.queue_throttle_of_slot(slot, workers_throttle, now) else {
                 continue;
             };
             for req in slot.queue.iter().filter(|req| !req.respond_to.is_closed()) {
-                req.status.send_if_modified(|status| {
-                    let newer = status.is_none_or(|old| old.at < throttle.at);
-                    if newer {
-                        *status = Some(throttle);
-                    }
-                    newer
-                });
+                tell_about_throttle(&req.status, throttle);
             }
         }
+    }
+
+    /// The rate limit that the queued reads of `slot` wait for, if any: the latest of the rate
+    /// limited workers (`workers_throttle`, see [`Self::throttle_blocking_queue`]), of the
+    /// rate limited read at the head of its queue, and of the pause of its domain.
+    fn queue_throttle_of_slot(
+        &self,
+        slot: &DatasetSlot,
+        workers_throttle: Option<ObservedThrottle>,
+        now: Instant,
+    ) -> Option<ObservedThrottle> {
+        let retry_throttle = slot
+            .peek_first_valid()
+            .and_then(|req| req.deferred)
+            .map(|deferred| deferred.throttle);
+        let domain_throttle = self
+            .domain_pause(slot.domain, now)
+            .map(|pause| pause.throttle);
+        [workers_throttle, retry_throttle, domain_throttle]
+            .into_iter()
+            .flatten()
+            .max_by_key(|throttle| throttle.at)
+    }
+
+    /// Tells the reads that just arrived, given by their dataset and status, that they wait for
+    /// rate limited reads like the queued reads of their dataset, see
+    /// [`Self::tell_queue_about_rate_limits`], without waiting for the next visit of the queue.
+    /// Call it after dispatching: it visits only the queues of their datasets and skips the
+    /// reads that already started.
+    fn tell_new_reads_about_rate_limits(&self, new_reads: &[(u64, ReadStatus)], now: Instant) {
+        if new_reads.is_empty() {
+            return;
+        }
+        let workers_throttle = self.throttle_blocking_queue();
+        let mut by_dataset: FastHashMap<u64, Vec<&ReadStatus>> = FastHashMap::default();
+        for (dataset_hash, status) in new_reads {
+            by_dataset.entry(*dataset_hash).or_default().push(status);
+        }
+        for (dataset_hash, statuses) in by_dataset {
+            let Some(slot) = self.dataset_registry.get(&dataset_hash) else {
+                continue;
+            };
+            let Some(throttle) = self.queue_throttle_of_slot(slot, workers_throttle, now) else {
+                continue;
+            };
+            for req in slot.queue.iter().filter(|req| {
+                !req.respond_to.is_closed()
+                    && statuses
+                        .iter()
+                        .any(|status| Arc::ptr_eq(status, &req.status))
+            }) {
+                tell_about_throttle(&req.status, throttle);
+            }
+        }
+    }
+
+    /// When the broker visits the queued reads again to make up for a skipped visit, see
+    /// [`Self::tell_queue_about_rate_limits`].
+    fn queue_hint_deadline(&self) -> Option<Instant> {
+        self.queue_hint_pending
+            .then_some(self.queue_hint_at)
+            .flatten()
+            .map(|at| at + QUEUE_HINT_INTERVAL)
     }
 
     /// Removes the dataset's slot when nothing is queued or read, so the registry does not keep
@@ -1649,12 +1728,14 @@ pub struct GdalPoolDispatcher {
 /// once it had any, also if the caller stops waiting.
 struct ThrottleReport<'l> {
     listener: &'l dyn ReadStatusListener,
+    read: ReadId,
     throttled: bool,
 }
 
 impl ThrottleReport<'_> {
     fn report(&mut self, throttle: ObservedThrottle) {
-        self.listener.read_throttled(throttle, !self.throttled);
+        self.listener
+            .read_throttled(self.read, throttle, !self.throttled);
         self.throttled = true;
     }
 }
@@ -1662,7 +1743,7 @@ impl ThrottleReport<'_> {
 impl Drop for ThrottleReport<'_> {
     fn drop(&mut self) {
         if self.throttled {
-            self.listener.throttled_read_ended();
+            self.listener.throttled_read_ended(self.read);
         }
     }
 }
@@ -1671,10 +1752,12 @@ impl Drop for ThrottleReport<'_> {
 async fn await_shared_result(
     rx: &mut tokio::sync::watch::Receiver<SharedResult>,
     status_rx: &mut tokio::sync::watch::Receiver<Option<ObservedThrottle>>,
+    read: ReadId,
     listener: &dyn ReadStatusListener,
 ) -> Result<(), GdalProcessPoolError> {
     let mut throttle_report = ThrottleReport {
         listener,
+        read,
         throttled: false,
     };
     // a follower may join a read that is already rate limited; it reports the event with the
@@ -1883,7 +1966,7 @@ impl GdalPoolDispatcher {
         request.full_hash(&mut s);
         let tile_key = s.finish();
 
-        let (mut rx, mut status_rx) = {
+        let (mut rx, mut status_rx, read_id) = {
             // holds the shard lock of the key until the entry is dropped
             let entry = self.pool.in_flight_tiles.entry(tile_key);
 
@@ -1895,7 +1978,11 @@ impl GdalPoolDispatcher {
             if let Some(in_flight) = in_flight.filter(|r| same_read(&r.request, &request)) {
                 tracing::trace!("Follower attached to existing fetch: {tile_key}");
                 self.pool.counters.count(&request, true);
-                (in_flight.tx.subscribe(), in_flight.status.subscribe())
+                (
+                    in_flight.tx.subscribe(),
+                    in_flight.status.subscribe(),
+                    in_flight.id,
+                )
             } else {
                 self.pool.counters.count(&request, false);
                 tracing::trace!("Spawning background fetch task for: {tile_key}");
@@ -1903,6 +1990,7 @@ impl GdalPoolDispatcher {
                 let tx = Arc::new(tx);
                 let (status, status_rx) = tokio::sync::watch::channel(None);
                 let status = Arc::new(status);
+                let read_id = ReadId::next();
                 // a different request with the same hash reads on its own, unregistered; either
                 // way the shard lock is released here, before the leader is spawned
                 if let Entry::Vacant(vacant) = entry {
@@ -1910,6 +1998,7 @@ impl GdalPoolDispatcher {
                         request: request.clone(),
                         tx: tx.clone(),
                         status: status.clone(),
+                        id: read_id,
                     });
                 }
 
@@ -1965,12 +2054,18 @@ impl GdalPoolDispatcher {
                     let _ = tx.send(Some(std::sync::Arc::new((leader_res, companion_span))));
                 });
 
-                (rx, status_rx)
+                (rx, status_rx, read_id)
             }
         };
 
         // ALL requests (including the one that spawned the background task) wait for the task.
-        await_shared_result(&mut rx, &mut status_rx, self.read_status_listener.as_ref()).await?;
+        await_shared_result(
+            &mut rx,
+            &mut status_rx,
+            read_id,
+            self.read_status_listener.as_ref(),
+        )
+        .await?;
 
         let shared_res = rx
             .borrow()
@@ -2816,9 +2911,9 @@ mod tests {
         assert!(matches!(payload.data_variant,
             super::super::process_common::GdalDataGridVariant::AllValid { data } if data == vec![1]));
 
-        let calls = listener.0.lock().unwrap();
+        let calls = listener.calls();
         let Some((Some((throttle, true)), "throttled")) = calls.first() else {
-            panic!("expected a rate limited request, got {:?}", *calls);
+            panic!("expected a rate limited request, got {calls:?}");
         };
         assert_eq!(throttle.event.http_status, 429);
         assert_eq!(calls.last(), Some(&(None, "ended")));
@@ -2925,9 +3020,9 @@ mod tests {
             assert!(matches!(payload.data_variant,
                 super::super::process_common::GdalDataGridVariant::AllValid { data } if data == vec![1]));
         }
-        let calls = listener.0.lock().unwrap();
+        let calls = listener.calls();
         let Some((Some((throttle, true)), "throttled")) = calls.first() else {
-            panic!("expected a rate limited read, got {:?}", *calls);
+            panic!("expected a rate limited read, got {calls:?}");
         };
         assert_eq!(throttle.event.http_status, 429);
         assert_eq!(calls.last(), Some(&(None, "ended")));
@@ -3288,7 +3383,7 @@ mod tests {
     }
 
     #[test]
-    fn it_visits_the_queue_at_most_every_hint_interval_while_it_waits() {
+    fn it_tells_a_read_that_arrives_between_visits_at_once() {
         let (w0, mut rx0) = dummy_worker(0);
         let mut state = BrokerState::new(vec![w0], 2, 4, SchedulingStrategy::GlobalMatrix);
         let w = window([0, 0], [255, 255]);
@@ -3296,6 +3391,7 @@ mod tests {
         let (first, _first_rx) = make_request(200, 1, w);
         let (second, _second_rx) = make_request(300, 1, w);
         let second_status = second.status.clone();
+        let second_hash = second.dataset_hash;
 
         state.enqueue_request(running);
         state.try_dispatch();
@@ -3306,17 +3402,53 @@ mod tests {
         state.worker_throttled(WorkerId(0), throttle);
         state.tell_queue_about_rate_limits(start);
 
-        // a read that arrives meanwhile waits for the next visit
         state.enqueue_request(second);
+        state.try_dispatch();
+        state.tell_new_reads_about_rate_limits(&[(second_hash, second_status.clone())], start);
         state.tell_queue_about_rate_limits(start + Duration::from_secs(1));
-        assert_eq!(*second_status.borrow(), None);
-        state.tell_queue_about_rate_limits(start + QUEUE_HINT_INTERVAL);
         assert_eq!(*second_status.borrow(), Some(throttle));
 
         // once the queue does not wait anymore, the next wait is told at once
         state.release_worker(WorkerId(0), job.dataset_hash, 1, Some(w), false);
-        state.tell_queue_about_rate_limits(start + QUEUE_HINT_INTERVAL);
+        state.tell_queue_about_rate_limits(start + Duration::from_secs(1));
         assert_eq!(state.queue_hint_at, None);
+        assert_eq!(state.queue_hint_deadline(), None);
+    }
+
+    #[test]
+    fn it_makes_up_for_a_skipped_visit_once_the_hint_interval_ends() {
+        let (w0, mut rx0) = dummy_worker(0);
+        let mut state = BrokerState::new(vec![w0], 2, 4, SchedulingStrategy::GlobalMatrix);
+        let w = window([0, 0], [255, 255]);
+        let (running, _running_rx) = make_request(100, 1, w);
+        let (queued, _queued_rx) = make_request(200, 1, w);
+        let queued_status = queued.status.clone();
+
+        state.enqueue_request(running);
+        state.try_dispatch();
+        let _job = read_job(rx0.try_recv().unwrap());
+        state.enqueue_request(queued);
+        let start = Instant::now();
+        let first = throttle_at(start);
+        state.worker_throttled(WorkerId(0), first);
+        state.tell_queue_about_rate_limits(start);
+        assert_eq!(*queued_status.borrow(), Some(first));
+        assert_eq!(state.queue_hint_deadline(), None, "nothing skipped yet");
+
+        // a newer rate limit within the interval waits for the end of the interval
+        let newer = throttle_at(start + Duration::from_secs(1));
+        state.worker_throttled(WorkerId(0), newer);
+        state.tell_queue_about_rate_limits(start + Duration::from_secs(1));
+        assert_eq!(*queued_status.borrow(), Some(first));
+        assert_eq!(
+            state.queue_hint_deadline(),
+            Some(start + QUEUE_HINT_INTERVAL)
+        );
+
+        // the broker visits the queue at the deadline, also without a new command
+        state.tell_queue_about_rate_limits(start + QUEUE_HINT_INTERVAL);
+        assert_eq!(*queued_status.borrow(), Some(newer));
+        assert_eq!(state.queue_hint_deadline(), None);
     }
 
     #[test]
@@ -3708,24 +3840,47 @@ mod tests {
         assert!(follower.await.unwrap().is_ok());
     }
 
-    /// A call of a [`ReadStatusListener`]: the throttle and `first` of `read_throttled`, `None`
-    /// for `throttled_read_ended`, and the name of the method.
-    type ListenerCall = (Option<(ObservedThrottle, bool)>, &'static str);
+    /// A call of a [`ReadStatusListener`]: the read, the throttle and `first` of
+    /// `read_throttled`, `None` for `throttled_read_ended`, and the name of the method.
+    type ListenerCall = (ReadId, Option<(ObservedThrottle, bool)>, &'static str);
 
     /// Records the calls of a [`ReadStatusListener`].
     #[derive(Default)]
     struct RecordingListener(Mutex<Vec<ListenerCall>>);
 
     impl ReadStatusListener for RecordingListener {
-        fn read_throttled(&self, throttle: ObservedThrottle, first: bool) {
+        fn read_throttled(&self, read: ReadId, throttle: ObservedThrottle, first: bool) {
             self.0
                 .lock()
                 .unwrap()
-                .push((Some((throttle, first)), "throttled"));
+                .push((read, Some((throttle, first)), "throttled"));
         }
 
-        fn throttled_read_ended(&self) {
-            self.0.lock().unwrap().push((None, "ended"));
+        fn throttled_read_ended(&self, read: ReadId) {
+            self.0.lock().unwrap().push((read, None, "ended"));
+        }
+    }
+
+    impl RecordingListener {
+        /// The calls without their read.
+        fn calls(&self) -> Vec<(Option<(ObservedThrottle, bool)>, &'static str)> {
+            self.0
+                .lock()
+                .unwrap()
+                .iter()
+                .map(|(_, call, name)| (*call, *name))
+                .collect()
+        }
+
+        /// The reads of the calls, each once.
+        fn reads(&self) -> Vec<ReadId> {
+            let mut reads: Vec<ReadId> = Vec::new();
+            for (read, _, _) in self.0.lock().unwrap().iter() {
+                if !reads.contains(read) {
+                    reads.push(*read);
+                }
+            }
+            reads
         }
     }
 
@@ -3772,7 +3927,7 @@ mod tests {
         assert!(follower.await.unwrap().is_ok());
 
         assert_eq!(
-            *leader_listener.0.lock().unwrap(),
+            leader_listener.calls(),
             vec![
                 (Some((first, true)), "throttled"),
                 (Some((second, false)), "throttled"),
@@ -3780,12 +3935,18 @@ mod tests {
             ]
         );
         assert_eq!(
-            *follower_listener.0.lock().unwrap(),
+            follower_listener.calls(),
             vec![
                 (Some((first, true)), "throttled"),
                 (Some((second, false)), "throttled"),
                 (None, "ended"),
             ]
+        );
+        assert_eq!(leader_listener.reads().len(), 1);
+        assert_eq!(
+            leader_listener.reads(),
+            follower_listener.reads(),
+            "the follower reports the read of the leader"
         );
     }
 
@@ -3821,7 +3982,7 @@ mod tests {
         let _ = read.await;
 
         assert_eq!(
-            *listener.0.lock().unwrap(),
+            listener.calls(),
             vec![(Some((throttle, true)), "throttled"), (None, "ended")]
         );
     }

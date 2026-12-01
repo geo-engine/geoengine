@@ -8,7 +8,9 @@ use crate::source::GdalDatasetParameters;
 use crate::source::gdal_read::{
     BlockIo, ensure_overview_level_exists, overview_source, tile_stream,
 };
-use crate::source::gdal_worker_process::{GdalReaderMode, OverviewReaderState, ReaderState};
+use crate::source::gdal_worker_process::{
+    GdalReaderMode, OverviewReaderState, ReadStatusListener, ReaderState, noop_read_status_listener,
+};
 use crate::{
     engine::{
         InitializedRasterOperator, RasterOperator, RasterQueryProcessor, RasterResultDescriptor,
@@ -37,6 +39,7 @@ use serde::{Deserialize, Serialize};
 use snafu::ensure;
 use std::marker::PhantomData;
 use std::num::NonZeroU32;
+use std::sync::Arc;
 use std::time::Instant;
 use tracing::{debug, trace};
 
@@ -103,6 +106,10 @@ pub struct MultiBandGdalLoadingInfoQueryRectangle {
     /// For an overview level, metadata may return files that are coarser than the native
     /// resolution, but not coarser than the level, to read less data.
     pub resolution: LoadingInfoResolution,
+    /// Hears about the rate limits of the reads that metadata makes through the GDAL pool, e.g.
+    /// header probes of STAC assets, so that they reach the user of the query like those of its
+    /// tiles. A no-op by default.
+    pub read_status_listener: Arc<dyn ReadStatusListener>,
 }
 
 /// The resolution a source produces its tiles in, relative to the native resolution of the data.
@@ -126,6 +133,7 @@ impl MultiBandGdalLoadingInfoQueryRectangle {
             query_rectangle: QueryRectangle::new(spatial_bounds, time_interval, attributes),
             fetch_tiles,
             resolution: LoadingInfoResolution::Native,
+            read_status_listener: noop_read_status_listener(),
         }
     }
 
@@ -137,6 +145,7 @@ impl MultiBandGdalLoadingInfoQueryRectangle {
             query_rectangle,
             fetch_tiles,
             resolution: LoadingInfoResolution::Native,
+            read_status_listener: noop_read_status_listener(),
         }
     }
 
@@ -144,6 +153,14 @@ impl MultiBandGdalLoadingInfoQueryRectangle {
     #[must_use]
     pub fn with_resolution(mut self, resolution: LoadingInfoResolution) -> Self {
         self.resolution = resolution;
+        self
+    }
+
+    /// Reports the rate limits of the reads of the metadata to `listener`, see
+    /// [`Self::read_status_listener`].
+    #[must_use]
+    pub fn with_read_status_listener(mut self, listener: Arc<dyn ReadStatusListener>) -> Self {
+        self.read_status_listener = listener;
         self
     }
 }
@@ -261,12 +278,15 @@ where
         let loading_info_start = tracing::enabled!(tracing::Level::TRACE).then(Instant::now);
         let loading_info = self
             .meta_data
-            .loading_info(raster_query_rectangle_to_loading_info_query_rectangle(
-                &query,
-                produced_tiling_grid,
-                self.loading_info_resolution(),
-                true,
-            ))
+            .loading_info(
+                raster_query_rectangle_to_loading_info_query_rectangle(
+                    &query,
+                    produced_tiling_grid,
+                    self.loading_info_resolution(),
+                    true,
+                )
+                .with_read_status_listener(ctx.read_status_listener()),
+            )
             .await?;
         if let Some(loading_info_start) = loading_info_start {
             let loading_info_ms = loading_info_start.elapsed().as_millis();
