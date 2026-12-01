@@ -340,8 +340,8 @@ endpoint = "http://127.0.0.1:4317"
 # after the request was cancelled, so retries are capped in time.
 # A worker waits out the rate limit (HTTP 429 or 503) of a read itself for up to
 # `rate_limit_wait_in_worker_seconds`, then hands the read to the pool. The pool retries it after
-# its pause and gives the worker to other reads meanwhile; the other reads of the same file and
-# options wait behind it.
+# its pause and gives the worker to other reads meanwhile; the other reads of the same host or
+# bucket with the same credentials wait until then.
 # Longest pause between two attempts.
 max_backoff_seconds = 8
 # No retry starts after this time from the first attempt. A tile waiting for its files longer
