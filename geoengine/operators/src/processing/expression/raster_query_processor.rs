@@ -74,6 +74,12 @@ where
     ) -> Result<BoxStream<'b, Result<Self::Output>>> {
         // rewrite query to request all input bands from the source. They are all combined in the single output band by means of the expression.
         let source_query = query.select_attributes(BandSelection::first_n(Tuple::num_bands()));
+        // the result of a pixel whose inputs are all no data, the same for every tile
+        let empty_result = if self.map_no_data {
+            Tuple::no_data_result(&self.program)?
+        } else {
+            None
+        };
 
         let stream =
             self.sources
@@ -97,7 +103,9 @@ where
 
                     let out = crate::util::spawn_blocking_with_thread_pool(
                         ctx.thread_pool().clone(),
-                        move || Tuple::compute_expression(rasters, &program, map_no_data),
+                        move || {
+                            Tuple::compute_expression(rasters, &program, map_no_data, empty_result)
+                        },
                     )
                     .await??;
 
@@ -151,7 +159,7 @@ where
         //   `fn(A) -> 1`, any pixel can have data.
         let combine = if !self.map_no_data {
             FootprintCombine::Intersection
-        } else if Tuple::maps_no_data_to_no_data(&self.program)? {
+        } else if Tuple::no_data_result(&self.program)?.is_none() {
             FootprintCombine::Union
         } else {
             // the expression can turn no-data into data anywhere
@@ -205,16 +213,19 @@ trait ExpressionTupleProcessor<TO: Pixel>: Send + Sync {
         CacheHint,
     );
 
+    /// Computes the expression for each pixel. `empty_result` is the result of a pixel whose
+    /// inputs are all no data, see [`Self::no_data_result`], and `None` without `map_no_data`.
     fn compute_expression(
         tuple: Self::Tuple,
         program: &LinkedExpression,
         map_no_data: bool,
+        empty_result: Option<f64>,
     ) -> Result<GridOrEmpty2D<TO>>;
 
     fn num_bands() -> u32;
 
-    /// Whether the expression gives no data if all of its inputs are no data.
-    fn maps_no_data_to_no_data(program: &LinkedExpression) -> Result<bool>;
+    /// The result of the expression if all of its inputs are no data, `None` for no data.
+    fn no_data_result(program: &LinkedExpression) -> Result<Option<f64>>;
 
     async fn time_query<'a>(
         &'a self,
@@ -284,7 +295,8 @@ where
     fn compute_expression(
         raster: Self::Tuple,
         program: &LinkedExpression,
-        map_no_data: bool,
+        _map_no_data: bool,
+        empty_result: Option<f64>,
     ) -> Result<GridOrEmpty2D<TO>> {
         let expression = unsafe {
             // we have to "trust" that the function has the signature we expect
@@ -292,16 +304,7 @@ where
                 .function_1::<Option<f64>>()
                 .map_err(RasterExpressionError::from)?
         };
-
-        if raster.is_empty() && !map_no_data {
-            return Ok(GridOrEmpty::new_empty_shape(raster.grid_shape()));
-        }
-
-        let empty_result = if map_no_data {
-            expression(None).map(TO::from_)
-        } else {
-            None
-        };
+        let empty_result = empty_result.map(TO::from_);
 
         if raster.is_empty() {
             return match empty_result {
@@ -333,14 +336,14 @@ where
         1
     }
 
-    fn maps_no_data_to_no_data(program: &LinkedExpression) -> Result<bool> {
+    fn no_data_result(program: &LinkedExpression) -> Result<Option<f64>> {
         let expression = unsafe {
             // we have to "trust" that the function has the signature we expect
             program
                 .function_1::<Option<f64>>()
                 .map_err(RasterExpressionError::from)?
         };
-        Ok(expression(None).is_none())
+        Ok(expression(None))
     }
 
     async fn time_query<'a>(
@@ -437,6 +440,7 @@ where
         rasters: Self::Tuple,
         program: &LinkedExpression,
         map_no_data: bool,
+        empty_result: Option<f64>,
     ) -> Result<GridOrEmpty2D<TO>> {
         let expression = unsafe {
             // we have to "trust" that the function has the signature we expect
@@ -445,17 +449,8 @@ where
                 .map_err(RasterExpressionError::from)?
         };
 
-        if !map_no_data && rasters.0.is_empty() && rasters.1.is_empty() {
-            return Ok(GridOrEmpty::new_empty_shape(rasters.0.grid_shape()));
-        }
-
-        let empty_result = if map_no_data {
-            expression(None, None).map(TO::from_)
-        } else {
-            None
-        };
-
         if rasters.0.is_empty() && rasters.1.is_empty() {
+            let empty_result = empty_result.map(TO::from_);
             return match empty_result {
                 Some(value) => Ok(GridOrEmpty::new_grid(MaskedGrid2D::new_filled(
                     rasters.0.grid_shape(),
@@ -500,14 +495,14 @@ where
         2
     }
 
-    fn maps_no_data_to_no_data(program: &LinkedExpression) -> Result<bool> {
+    fn no_data_result(program: &LinkedExpression) -> Result<Option<f64>> {
         let expression = unsafe {
             // we have to "trust" that the function has the signature we expect
             program
                 .function_2::<Option<f64>, Option<f64>>()
                 .map_err(RasterExpressionError::from)?
         };
-        Ok(expression(None, None).is_none())
+        Ok(expression(None, None))
     }
 
     async fn time_query<'a>(
@@ -646,31 +641,15 @@ macro_rules! impl_expression_tuple_processor {
                 rasters: Self::Tuple,
                 program: &LinkedExpression,
                 map_no_data: bool,
+                empty_result: Option<f64>,
             ) -> Result<GridOrEmpty2D<TO>> {
                 let expression: Symbol<$FN_T> = unsafe {
                     // we have to "trust" that the function has the signature we expect
                     program.function_nary().map_err(RasterExpressionError::from)?
                 };
 
-                let all_empty = rasters.iter().all(|r| r.grid_array.is_empty());
-
-                if all_empty && !map_no_data {
-                    return Ok(GridOrEmpty::new_empty_shape(rasters[0].grid_shape()));
-                };
-
-                // call expression with $N None values correctly:
-                let empty_result = if map_no_data {
-                    expression(
-                        $(
-                            { let _ = $I; None } // this is a nice trick to get the correct number of None values for the function call
-                        ),+
-                    ).map(TO::from_)
-                } else {
-                    None
-                };
-
-                if all_empty {
-                    return match empty_result {
+                if rasters.iter().all(|r| r.grid_array.is_empty()) {
+                    return match empty_result.map(TO::from_) {
                         Some(value) => Ok(GridOrEmpty::new_grid(MaskedGrid2D::new_filled(
                             rasters[0].grid_shape(),
                             value,
@@ -708,7 +687,7 @@ macro_rules! impl_expression_tuple_processor {
                 $N
             }
 
-            fn maps_no_data_to_no_data(program: &LinkedExpression) -> Result<bool> {
+            fn no_data_result(program: &LinkedExpression) -> Result<Option<f64>> {
                 let expression: Symbol<$FN_T> = unsafe {
                     // we have to "trust" that the function has the signature we expect
                     program.function_nary().map_err(RasterExpressionError::from)?
@@ -716,10 +695,9 @@ macro_rules! impl_expression_tuple_processor {
                 // call expression with $N None values correctly:
                 Ok(expression(
                     $(
-                        { let _ = $I; None }
+                        { let _ = $I; None } // this is a nice trick to get the correct number of None values for the function call
                     ),+
-                )
-                .is_none())
+                ))
             }
 
             async fn time_query<'a>(
