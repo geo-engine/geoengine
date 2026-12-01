@@ -1059,6 +1059,10 @@ struct BrokerState {
     dataset_holders: FastHashMap<u64, usize>,
     /// When rate limited reads may start again, see [`Self::next_retry_due`]. May hold the times
     /// of reads that started or were dropped since, which only wake the broker in vain.
+    ///
+    /// They only wake the broker. Whether a read may start is decided at the read itself (see
+    /// [`Self::waiting_retry`]), so a time is dropped once it passed: a read that finds no free
+    /// worker then starts with the next `try_dispatch`, e.g. when a worker returns.
     retry_wakeups: BinaryHeap<Reverse<Instant>>,
     /// The rate limit domains whose reads wait, see [`DomainPause`].
     domain_pauses: FastHashMap<RateLimitDomain, DomainPause>,
@@ -3206,6 +3210,47 @@ mod tests {
             Some(now),
             "the read waits behind a rate limited one"
         );
+    }
+
+    /// The time of a retry leaves the wakeups once it passed, also if no worker was free to
+    /// start the read then: the read starts as soon as a worker is free.
+    #[test]
+    fn it_starts_a_due_retry_when_a_worker_is_free_after_its_wakeup_passed() {
+        let (w0, mut rx0) = dummy_worker(0);
+        let mut state = BrokerState::new(vec![w0], 1, 1, SchedulingStrategy::GlobalMatrix);
+        let (retried, _retried_rx) = make_request(100, 1, window([0, 0], [255, 255]));
+        let (other, _other_rx) = make_request(200, 1, window([0, 0], [255, 255]));
+
+        state.enqueue_request(retried);
+        state.try_dispatch();
+        let job = read_job(rx0.try_recv().unwrap());
+        defer(
+            &mut state,
+            WorkerId(0),
+            job,
+            Instant::now(),
+            Duration::from_millis(200),
+        );
+        // the worker reads another dataset while the retry waits
+        state.enqueue_request(other);
+        state.try_dispatch();
+        assert_eq!(read_job(rx0.try_recv().unwrap()).dataset_hash, 200);
+
+        std::thread::sleep(Duration::from_millis(250));
+        assert_eq!(
+            state.next_retry_due(Instant::now()),
+            None,
+            "the wakeup passed"
+        );
+        state.try_dispatch();
+        assert!(rx0.try_recv().is_err(), "no worker is free");
+
+        state.release_worker(WorkerId(0), 200, 1, None, false);
+        state.try_dispatch();
+
+        let job = read_job(rx0.try_recv().unwrap());
+        assert_eq!(job.dataset_hash, 100);
+        assert_eq!(job.retry.next_attempt.get(), 2);
     }
 
     #[test]
