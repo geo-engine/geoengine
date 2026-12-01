@@ -1263,7 +1263,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn it_the_footprint_stream_asks_for_a_long_range_part_by_part() -> Result<()> {
+    async fn it_asks_for_the_footprints_of_a_long_range_part_by_part() -> Result<()> {
         let (processor, query_ctx, asked) = chunked_source(true).await?;
 
         // ten steps, so four parts of at most three steps

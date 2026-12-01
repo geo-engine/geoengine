@@ -4033,7 +4033,7 @@ mod grid_request_tests {
     }
 
     #[tokio::test]
-    async fn time_only_queries_reject_unsupported_time_dimensions_without_stac_requests() {
+    async fn it_rejects_unsupported_time_dimensions_for_time_queries_without_stac_requests() {
         let server = Server::run();
         let mut provider = provider(
             &server,
