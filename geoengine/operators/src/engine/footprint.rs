@@ -246,20 +246,27 @@ pub fn zip_footprints(
             return Ok(None);
         };
 
-        let bounds = {
-            let covering = zip
-                .heads
-                .iter()
-                .map(|head| {
-                    head.as_ref()
-                        .filter(|head| {
-                            head.time.start() <= time.start() && time.end() <= head.time.end()
-                        })
-                        .map(|head| &head.bounds)
-                })
-                .collect::<Vec<_>>();
-            combine_bounds(combine, &covering, max_boxes)
-        };
+        // the boxes are shared, so the copies for the blocking task are cheap
+        let covering = zip
+            .heads
+            .iter()
+            .map(|head| {
+                head.as_ref()
+                    .filter(|head| {
+                        head.time.start() <= time.start() && time.end() <= head.time.end()
+                    })
+                    .map(|head| head.bounds.clone())
+            })
+            .collect::<Vec<_>>();
+        // merging the boxes is CPU work, which does not run on the async runtime
+        let bounds = crate::util::spawn_blocking(move || {
+            combine_bounds(
+                combine,
+                &covering.iter().map(Option::as_ref).collect::<Vec<_>>(),
+                max_boxes,
+            )
+        })
+        .await?;
 
         for head in &mut zip.heads {
             if head
