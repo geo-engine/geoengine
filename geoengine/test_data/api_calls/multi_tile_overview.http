@@ -41,6 +41,7 @@ Authorization: Bearer {{anonymousSession.response.body.$.id}}
 
 ###
 
+# The dataset has 1800x900 pixels, so the optimizer reads this 900x450 map from overview level 2.
 GET http://localhost:3030/api/wms/{{workflow.response.body.$.id}}?REQUEST=GetMap&SERVICE=WMS&VERSION=1.3.0&FORMAT=image%2Fpng&STYLES=custom%3A{{colorizer}}&TRANSPARENT=true&layers={{workflow.response.body.$.id}}&time=2025-01-01T00%3A00%3A00.000Z&EXCEPTIONS=application%2Fjson&WIDTH=900&HEIGHT=450&CRS=EPSG%3A4326&BBOX=-90%2C-180%2C90%2C180
 Authorization: Bearer {{anonymousSession.response.body.$.id}}
 
