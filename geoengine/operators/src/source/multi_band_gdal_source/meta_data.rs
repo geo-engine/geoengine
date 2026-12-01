@@ -1,12 +1,9 @@
-use super::{
-    LoadingInfoResolution, MultiBandGdalLoadingInfo, MultiBandGdalLoadingInfoQueryRectangle,
-};
+use super::{MultiBandGdalLoadingInfo, MultiBandGdalLoadingInfoQueryRectangle};
 use crate::engine::{FootprintDetail, RasterResultDescriptor};
 use crate::error::Error;
 use crate::util::Result;
 use async_trait::async_trait;
 use futures::stream::BoxStream;
-use futures::{StreamExt, TryStreamExt};
 use geoengine_datatypes::dataset::DataId;
 use geoengine_datatypes::primitives::{
     BandSelection, QueryRectangle, SpatialPartition2D, TimeInterval,
@@ -35,24 +32,13 @@ pub trait MultiBandGdalMetaData: Debug + Send + Sync {
         query: MultiBandGdalLoadingInfoQueryRectangle,
     ) -> Result<MultiBandGdalLoadingInfo>;
 
-    /// Where the time steps of `query` have data, in parts of steps in a row. By default the
-    /// areas of the files of each step; a provider that can tell it cheaper overrides it.
+    /// Where the time steps of `query` have data, in parts of steps in a row. It has no default,
+    /// so that each provider answers it the cheapest way it can, e.g. without the files to read.
     async fn footprints(
         &self,
         query: QueryRectangle<SpatialPartition2D, BandSelection>,
-        _detail: FootprintDetail,
-    ) -> Result<MultiBandGdalFootprints> {
-        let bands = query.attributes().as_vec();
-        let parts = self
-            .loading_info(
-                MultiBandGdalLoadingInfoQueryRectangle::with_query_rectangle(
-                    query,
-                    LoadingInfoResolution::Native,
-                ),
-            )
-            .await?;
-        Ok(parts.map_ok(move |part| part.footprints(&bands)).boxed())
-    }
+        detail: FootprintDetail,
+    ) -> Result<MultiBandGdalFootprints>;
 
     /// A boxed copy, for `Clone` of `Box<dyn MultiBandGdalMetaData>`.
     fn box_clone(&self) -> Box<dyn MultiBandGdalMetaData>;

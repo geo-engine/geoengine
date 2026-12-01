@@ -1,6 +1,6 @@
-use super::meta_data::{MultiBandGdalMetaData, StepFootprint};
+use super::meta_data::{MultiBandGdalFootprints, MultiBandGdalMetaData, StepFootprint};
 use super::{GdalDatasetParameters, MultiBandGdalLoadingInfoQueryRectangle};
-use crate::engine::{RasterResultDescriptor, StaticMetaData};
+use crate::engine::{FootprintDetail, RasterResultDescriptor, StaticMetaData};
 use crate::source::gdal_read::TilePlan;
 use futures::{
     StreamExt, future,
@@ -8,7 +8,8 @@ use futures::{
 };
 use geoengine_datatypes::{
     primitives::{
-        CacheHint, CacheTtlSeconds, SpatialPartition2D, SpatialPartitioned, TimeInterval,
+        BandSelection, CacheHint, CacheTtlSeconds, QueryRectangle, SpatialPartition2D,
+        SpatialPartitioned, TimeInterval,
     },
     raster::TileInformation,
 };
@@ -80,6 +81,18 @@ impl MultiBandGdalMetaData
             return Ok(stream::empty().boxed());
         }
         Ok(stream::once(future::ready(Ok(part))).boxed())
+    }
+
+    async fn footprints(
+        &self,
+        query: QueryRectangle<SpatialPartition2D, BandSelection>,
+        _detail: FootprintDetail,
+    ) -> crate::util::Result<MultiBandGdalFootprints> {
+        // the same steps as `time_steps`
+        let time = query.time_interval();
+        let mut steps = self.loading_info.footprints(&query.attributes().as_vec());
+        steps.retain(|step| step.time.intersects(&time));
+        Ok(stream::once(future::ready(Ok(steps))).boxed())
     }
 
     fn box_clone(&self) -> Box<dyn MultiBandGdalMetaData> {

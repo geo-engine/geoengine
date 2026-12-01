@@ -25,21 +25,21 @@ use futures::{StreamExt, TryStreamExt, future, stream, stream::BoxStream};
 use geoengine_datatypes::dataset::{DataId, DatasetId};
 use geoengine_datatypes::error::BoxedResultExt;
 use geoengine_datatypes::primitives::{
-    RasterQueryRectangle, TimeDimension, TimeInstance, TryIrregularTimeFillIterExt,
-    TryRegularTimeFillIterExt,
+    BandSelection, QueryRectangle, RasterQueryRectangle, TimeDimension, TimeInstance,
+    TryIrregularTimeFillIterExt, TryRegularTimeFillIterExt,
 };
 use geoengine_datatypes::primitives::{TimeInterval, VectorQueryRectangle};
 use geoengine_datatypes::raster::{GridBoundingBoxExt, SpatialGridDefinition};
 use geoengine_datatypes::util::Identifier;
-use geoengine_operators::engine::TypedResultDescriptor;
+use geoengine_operators::engine::{FootprintDetail, TypedResultDescriptor};
 use geoengine_operators::engine::{
     MetaData, MetaDataProvider, RasterResultDescriptor, VectorResultDescriptor,
 };
 use geoengine_operators::mock::MockDatasetDataSourceLoadingInfo;
 use geoengine_operators::source::{
-    GdalDatasetParameters, GdalLoadingInfo, MultiBandGdalLoadingInfo, MultiBandGdalLoadingInfoPart,
-    MultiBandGdalLoadingInfoQueryRectangle, MultiBandGdalMetaData, MultiBandGdalMetaDataProvider,
-    OgrSourceDataset, TileFile,
+    GdalDatasetParameters, GdalLoadingInfo, MultiBandGdalFootprints, MultiBandGdalLoadingInfo,
+    MultiBandGdalLoadingInfoPart, MultiBandGdalLoadingInfoQueryRectangle, MultiBandGdalMetaData,
+    MultiBandGdalMetaDataProvider, OgrSourceDataset, StepFootprint, TileFile,
 };
 use postgres_types::{FromSql, ToSql};
 use tokio_postgres::Transaction;
@@ -1067,6 +1067,38 @@ where
         Ok(stream::once(future::ready(Ok(first))).chain(rest).boxed())
     }
 
+    async fn footprints(
+        &self,
+        query: QueryRectangle<geoengine_datatypes::primitives::SpatialPartition2D, BandSelection>,
+        _detail: FootprintDetail,
+    ) -> Result<MultiBandGdalFootprints, geoengine_operators::error::Error> {
+        let conn = self.db.conn_pool.get().await.map_err(|e| {
+            geoengine_operators::error::Error::MetaData {
+                source: Box::new(e),
+            }
+        })?;
+        let time_steps = create_gap_free_time_steps(self.dataset_id, query.time_interval(), &conn)
+            .await
+            .map_err(|e| geoengine_operators::error::Error::MetaData {
+                source: Box::new(e),
+            })?;
+        drop(conn);
+
+        // in the parts of `loading_info`, so a long time range does not hold the areas of all steps
+        let provider = self.clone();
+        Ok(stream::iter(time_steps)
+            .try_chunks(self.part_steps)
+            .map_err(|e| geoengine_operators::error::Error::MetaData {
+                source: Box::new(e.1),
+            })
+            .and_then(move |time_steps| {
+                let provider = provider.clone();
+                let query = query.clone();
+                async move { provider.footprints_part(time_steps, &query).await }
+            })
+            .boxed())
+    }
+
     fn box_clone(&self) -> Box<dyn MultiBandGdalMetaData> {
         Box::new(self.clone())
     }
@@ -1086,15 +1118,7 @@ where
         time_steps: Vec<TimeInterval>,
         query: &MultiBandGdalLoadingInfoQueryRectangle,
     ) -> Result<MultiBandGdalLoadingInfoPart, geoengine_operators::error::Error> {
-        // the queried time within the time steps of this part
-        let query_time = query.query_rectangle.time_interval();
-        let files_time = match (time_steps.first(), time_steps.last()) {
-            (Some(first), Some(last)) => TimeInterval::new(
-                query_time.start().max(first.start()),
-                query_time.end().min(last.end()),
-            )?,
-            _ => query_time,
-        };
+        let files_time = files_time(query.query_rectangle.time_interval(), &time_steps)?;
 
         let rows = conn
             .query(
@@ -1152,6 +1176,76 @@ where
             self.dataset_cache_ttl, // fall back to the dataset TTL, then the context default
         ))
     }
+
+    /// Where some time steps in a row have data: the areas of their files. Unlike [`Self::part`]
+    /// it reads only the area and time of each file, not how to open it.
+    async fn footprints_part(
+        &self,
+        time_steps: Vec<TimeInterval>,
+        query: &QueryRectangle<geoengine_datatypes::primitives::SpatialPartition2D, BandSelection>,
+    ) -> Result<Vec<StepFootprint>, geoengine_operators::error::Error> {
+        let conn = self.db.conn_pool.get().await.map_err(|e| {
+            geoengine_operators::error::Error::MetaData {
+                source: Box::new(e),
+            }
+        })?;
+        let rows = conn
+            .query(
+                "
+        SELECT
+            bbox, time
+        FROM
+            dataset_tiles
+        WHERE
+            dataset_id = $1 AND
+            spatial_partition2d_intersects(bbox, $2) AND
+            time_interval_intersects(time, $3) AND
+            band = ANY($4)",
+                &[
+                    &self.dataset_id,
+                    &query.spatial_bounds(),
+                    &files_time(query.time_interval(), &time_steps)?,
+                    &query.attributes().as_slice(),
+                ],
+            )
+            .await
+            .map_err(|e| geoengine_operators::error::Error::MetaData {
+                source: Box::new(e),
+            })?;
+        let files: Vec<(
+            geoengine_datatypes::primitives::SpatialPartition2D,
+            TimeInterval,
+        )> = rows
+            .into_iter()
+            .map(|row| (row.get(0), row.get(1)))
+            .collect();
+
+        Ok(time_steps
+            .into_iter()
+            .map(|time| StepFootprint {
+                time,
+                areas: files
+                    .iter()
+                    .filter(|(_, file_time)| time.intersects(file_time))
+                    .map(|(area, _)| *area)
+                    .collect(),
+            })
+            .collect())
+    }
+}
+
+/// The queried time within the time steps of a part.
+fn files_time(
+    query_time: TimeInterval,
+    time_steps: &[TimeInterval],
+) -> Result<TimeInterval, geoengine_operators::error::Error> {
+    Ok(match (time_steps.first(), time_steps.last()) {
+        (Some(first), Some(last)) => TimeInterval::new(
+            query_time.start().max(first.start()),
+            query_time.end().min(last.end()),
+        )?,
+        _ => query_time,
+    })
 }
 
 #[derive(Debug, Clone, PartialEq, ToSql, FromSql)]
