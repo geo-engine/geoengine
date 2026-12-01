@@ -2,14 +2,17 @@ use super::{
     GdalDatasetGeoTransform, GdalDatasetParameters, GdalMetadataMapping,
     process_common::{
         GdalDataGridVariant, GdalIpcPayload, GdalReadAdvise, GdalReadWindow, IpcProcessError,
-        RasterInfo, level_of_factor,
+        IpcProcessGdalErrorKind, RasterInfo, level_of_factor,
     },
     throttle::{report_throttled, take_rate_limit_status},
 };
 use crate::util::{
     GdalConfigOptions,
     gdal::{band_levels, gdal_open_ex_gdal_error, identify_spatial_reference},
-    retry::{RetryDecision, RetryOutcome, RetryProgress, SyncRetryLimits, retry_sync_resumable},
+    retry::{
+        GiveUpReason, RetryDecision, RetryOutcome, RetryProgress, SyncRetryLimits,
+        retry_sync_resumable,
+    },
 };
 use float_cmp::approx_eq;
 use gdal::{
@@ -499,6 +502,32 @@ impl GdalHandling {
     ) -> RetryOutcome<R, IpcProcessError> {
         let is_remote = dataset_params.is_remote();
         let limits = Self::retry_limits(dataset_params, cache.retry);
+        // a read handed back waited in the queue of the pool, which counts towards its retries:
+        // without time left, it does not ask the data source again
+        if let Some(progress) = progress
+            && progress.next_attempt.get() > 1
+            && limits
+                .max_duration
+                .is_some_and(|max_duration| progress.elapsed >= max_duration)
+        {
+            let error = IpcProcessError::GdalError {
+                kind: IpcProcessGdalErrorKind::RateLimited,
+                details: format!(
+                    "rate limited for longer than max_duration_seconds ({:?})",
+                    progress.elapsed
+                ),
+            };
+            Self::log_retry_decision(
+                dataset_params,
+                &limits,
+                &error,
+                RetryDecision::GiveUp {
+                    attempt: progress.next_attempt.get(),
+                    reason: GiveUpReason::DurationExhausted,
+                },
+            );
+            return RetryOutcome::Done(Err(error));
+        }
         let wait_in_worker = cache.retry.rate_limit_wait_in_worker;
         let mut waited_in_worker = Duration::ZERO;
         let dp = &dataset_params;
@@ -1805,6 +1834,31 @@ mod tests {
         assert_eq!(
             error.throttle_event(Duration::ZERO).unwrap().http_status,
             429
+        );
+    }
+
+    /// A read that waited in the queue of the pool for longer than `max_duration_seconds` gives
+    /// up without asking the data source again.
+    #[test]
+    #[serial_test::serial]
+    fn it_gives_up_a_resumed_read_without_time_left_before_the_attempt() {
+        // the server fails the test on any request
+        let server = Server::run();
+        let progress = RetryProgress {
+            next_attempt: NonZeroUsize::new(2).unwrap(),
+            counted_failures: 0,
+            elapsed: WorkerRetryConfig::default().max_duration,
+        };
+
+        let outcome = GdalHandling::load_raster_info_resumable(
+            &mut GdalDatasetHolder::default(),
+            &s3_mock_params(&server, "slow.tif"),
+            Some(progress),
+        );
+
+        assert!(
+            matches!(outcome, RetryOutcome::Done(Err(ref error)) if error.is_rate_limited()),
+            "{outcome:?}"
         );
     }
 
