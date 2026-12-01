@@ -211,7 +211,7 @@ pub type IpcProcessRasterResult = Result<IpcChannelResult, IpcProcessError>;
 #[derive(Debug, Serialize, Deserialize)]
 pub enum WorkerRequest {
     /// Reads the message. With a `retry`, its retries continue from it, and rate limited attempts
-    /// are not retried by the worker but answered with [`WorkerResponse::RateLimited`].
+    /// are not retried by the worker but answered with [`WorkerResponse::HandedBack`].
     Read {
         message: Box<IpcChannelMessage>,
         retry: Option<RetryProgress>,
@@ -224,12 +224,25 @@ pub enum WorkerRequest {
 pub enum WorkerResponse {
     ReadResult(IpcProcessRasterResult),
     CachesCleared,
-    /// A request of the running read was rate limited and is retried. A worker sends any number
-    /// of these before the `ReadResult` of the read, see [`super::throttle`].
+    /// A request of the running read was rate limited and is retried, the read goes on. A
+    /// worker sends any number of these before the `ReadResult` or `HandedBack` of the read, so
+    /// that users hear of the rate limit while they wait, see [`super::throttle`].
     Throttled(ThrottleEvent),
-    /// The data source rate limited the read, and the pool is to retry it. Sent instead of the
-    /// `ReadResult`.
-    RateLimited(HandedBackRead),
+    /// The data source rate limited the read for longer than the worker waits itself, and the
+    /// pool is to retry it later. Ends the read instead of a `ReadResult`.
+    HandedBack(HandedBackRead),
+}
+
+impl WorkerResponse {
+    /// The name of the variant, for errors about unexpected responses.
+    pub fn variant_name(&self) -> &'static str {
+        match self {
+            Self::ReadResult(_) => "ReadResult",
+            Self::CachesCleared => "CachesCleared",
+            Self::Throttled(_) => "Throttled",
+            Self::HandedBack(_) => "HandedBack",
+        }
+    }
 }
 
 /// A read that its data source rate limited, which a worker hands back to the pool to retry.

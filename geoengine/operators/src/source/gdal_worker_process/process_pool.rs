@@ -684,15 +684,13 @@ impl GdalProcessPool {
                         .and_then(|()| Self::recv_skipping_throttled(receiver, |_| {}))
                         .and_then(|response| match response {
                             WorkerResponse::CachesCleared => Ok(()),
-                            WorkerResponse::ReadResult(_)
-                            | WorkerResponse::Throttled(_)
-                            | WorkerResponse::RateLimited(_) => {
-                                Err(IpcProcessError::IpcOther {
-                                    msg: "Unexpected worker response: expected CachesCleared, received ReadResult"
-                                        .to_owned(),
-                                }
-                                .into())
+                            other => Err(IpcProcessError::IpcOther {
+                                msg: format!(
+                                    "Unexpected worker response: expected CachesCleared, received {}",
+                                    other.variant_name()
+                                ),
                             }
+                            .into()),
                         });
                     let failed = result.is_err();
                     let notification = if failed {
@@ -800,11 +798,13 @@ impl GdalProcessPool {
         })?;
         match response {
             WorkerResponse::ReadResult(result) => Ok(Ok(result)),
-            WorkerResponse::RateLimited(handed_back) => Ok(Err(handed_back)),
-            WorkerResponse::CachesCleared | WorkerResponse::Throttled(_) => {
+            WorkerResponse::HandedBack(handed_back) => Ok(Err(handed_back)),
+            other @ (WorkerResponse::CachesCleared | WorkerResponse::Throttled(_)) => {
                 Err(IpcProcessError::IpcOther {
-                    msg: "Unexpected worker response: expected ReadResult, received CachesCleared"
-                        .to_owned(),
+                    msg: format!(
+                        "Unexpected worker response: expected ReadResult or HandedBack, received {}",
+                        other.variant_name()
+                    ),
                 }
                 .into())
             }

@@ -447,7 +447,7 @@ fn send_outcome(
             progress,
             delay,
         } => match error.throttle_event(delay) {
-            Some(event) => WorkerResponse::RateLimited(HandedBackRead { event, progress }),
+            Some(event) => WorkerResponse::HandedBack(HandedBackRead { event, progress }),
             // only rate limited attempts are deferred
             None => WorkerResponse::ReadResult(Err(error)),
         },
