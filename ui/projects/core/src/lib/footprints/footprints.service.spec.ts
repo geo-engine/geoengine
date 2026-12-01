@@ -1,7 +1,7 @@
 import {TestBed} from '@angular/core/testing';
 import {BehaviorSubject, Observable, of} from 'rxjs';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
-import {RasterFootprints, RasterFootprintsPrecision, TimeStepFootprintStatus} from '@geoengine/api-client';
+import {RasterFootprints, RasterFootprintsDetail, TimeStepFootprintStatus} from '@geoengine/api-client';
 import {LayersService, ProcessingGraphsService, RasterLayerMetadata, Time} from '@geoengine/common';
 import {FootprintsService} from './footprints.service';
 import {MapService} from '../map/map.service';
@@ -16,7 +16,7 @@ describe('FootprintsService overlay', () => {
         vi.fn<
             (
                 id: string,
-                query: {precision?: RasterFootprintsPrecision; limit?: number; spatialBounds?: string; timeInterval?: string},
+                query: {detail?: RasterFootprintsDetail; limit?: number; spatialBounds?: string; timeInterval?: string},
             ) => Promise<RasterFootprints>
         >();
 
@@ -106,7 +106,7 @@ describe('FootprintsService overlay', () => {
     }
 
     const boxesRequests = (): number =>
-        getFootprints.mock.calls.filter(([, query]) => query.precision === RasterFootprintsPrecision.Coverage).length;
+        getFootprints.mock.calls.filter(([, query]) => query.detail === RasterFootprintsDetail.Areas).length;
 
     it('asks for the boxes of its step alone', async () => {
         const service = createService();
@@ -129,7 +129,7 @@ describe('FootprintsService overlay', () => {
         expect(boxesRequests()).toBe(1);
     });
 
-    it('asks the calendar for availability only', async () => {
+    it('asks the calendar for time steps only', async () => {
         const service = createService();
 
         openCalendar(service);
@@ -137,7 +137,7 @@ describe('FootprintsService overlay', () => {
 
         const windowRequests = getFootprints.mock.calls.filter(([, query]) => query.limit === 100);
         expect(windowRequests.length).toBeGreaterThan(0);
-        expect(windowRequests.every(([, query]) => query.precision === RasterFootprintsPrecision.Availability)).toBe(true);
+        expect(windowRequests.every(([, query]) => query.detail === RasterFootprintsDetail.TimeSteps)).toBe(true);
     });
 
     it('asks for the graph of the layer the app set', async () => {
@@ -157,15 +157,15 @@ describe('FootprintsService overlay', () => {
         openCalendar(service);
         await settle();
 
-        const bounds = (precision: RasterFootprintsPrecision): string | undefined =>
-            getFootprints.mock.calls.find(([, query]) => query.precision === precision)?.[1].spatialBounds;
-        expect(bounds(RasterFootprintsPrecision.Coverage)).toBe('-0.25,-0.25,1.25,1.25');
-        expect(bounds(RasterFootprintsPrecision.Availability)).toBe('-0.05,-0.05,1.05,1.05');
+        const bounds = (detail: RasterFootprintsDetail): string | undefined =>
+            getFootprints.mock.calls.find(([, query]) => query.detail === detail)?.[1].spatialBounds;
+        expect(bounds(RasterFootprintsDetail.Areas)).toBe('-0.25,-0.25,1.25,1.25');
+        expect(bounds(RasterFootprintsDetail.TimeSteps)).toBe('-0.05,-0.05,1.05,1.05');
     });
 
     it('asks no dates for a view moved inside the buffer of the asked one, but for a view leaving it', async () => {
         const datesRequests = (): number =>
-            getFootprints.mock.calls.filter(([, query]) => query.precision === RasterFootprintsPrecision.Availability).length;
+            getFootprints.mock.calls.filter(([, query]) => query.detail === RasterFootprintsDetail.TimeSteps).length;
         const service = createService();
         service.datesNeeded.set(true);
         await settle();
@@ -550,7 +550,7 @@ describe('FootprintsService overlay', () => {
         function answerDates(dates: RasterFootprints['steps'], coverage: RasterFootprints = FOOTPRINTS): void {
             let isFirst = true;
             getFootprints.mockImplementation((_id, query) => {
-                if (query.precision === RasterFootprintsPrecision.Coverage) return Promise.resolve(coverage);
+                if (query.detail === RasterFootprintsDetail.Areas) return Promise.resolve(coverage);
                 const answer = isFirst ? {...FOOTPRINTS, steps: dates} : FOOTPRINTS;
                 isFirst = false;
                 return Promise.resolve(answer);
@@ -567,7 +567,7 @@ describe('FootprintsService overlay', () => {
 
             const windowRequests = getFootprints.mock.calls.filter(([, query]) => query.limit === 100);
             expect(windowRequests.length).toBeGreaterThan(0);
-            expect(windowRequests.every(([, query]) => query.precision === RasterFootprintsPrecision.Availability)).toBe(true);
+            expect(windowRequests.every(([, query]) => query.detail === RasterFootprintsDetail.TimeSteps)).toBe(true);
         });
 
         it('does not load the dates again when the calendar opens on dates the app shows already', async () => {
@@ -620,7 +620,7 @@ describe('FootprintsService overlay', () => {
         it('tells nothing about the selected date from a month the open calendar shows without it', async () => {
             // a step with data on every day that is asked for
             getFootprints.mockImplementation((_id, query) => {
-                if (query.precision === RasterFootprintsPrecision.Coverage) return Promise.resolve(FOOTPRINTS);
+                if (query.detail === RasterFootprintsDetail.Areas) return Promise.resolve(FOOTPRINTS);
                 const [start, end] = (query.timeInterval ?? '').split('/').map((time) => Date.parse(time));
                 const days = Array.from({length: Math.round((end - start) / 86_400_000)}, (_, i) => ({
                     time: {start: start + i * 86_400_000, end: start + (i + 1) * 86_400_000},
@@ -650,7 +650,7 @@ describe('FootprintsService overlay', () => {
             service.datesNeeded.set(true);
             await settle();
             const starts = getFootprints.mock.calls
-                .filter(([, query]) => query.precision === RasterFootprintsPrecision.Availability)
+                .filter(([, query]) => query.detail === RasterFootprintsDetail.TimeSteps)
                 .map(([, query]) => Date.parse((query.timeInterval ?? '').split('/')[0]));
             // the selected time is the first of the month: seven hours before it, in the month before
             expect(starts[0]).toBe(Date.UTC(2026, 2, 31, 17));
@@ -715,7 +715,7 @@ describe('FootprintsService overlay', () => {
         it('shows no dates before the selected one while the part of the dates with it still loads', async () => {
             let answerRest: (footprints: RasterFootprints) => void = () => undefined;
             getFootprints.mockImplementation((_id, query) => {
-                if (query.precision === RasterFootprintsPrecision.Coverage) return Promise.resolve(FOOTPRINTS);
+                if (query.detail === RasterFootprintsDetail.Areas) return Promise.resolve(FOOTPRINTS);
                 // the first part, the month the window starts in, ends before the selected date
                 if (getFootprints.mock.calls.length === 1)
                     return Promise.resolve({...FOOTPRINTS, steps: [day(-2, TimeStepFootprintStatus.Data)]});
