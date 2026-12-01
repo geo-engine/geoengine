@@ -29,6 +29,7 @@ use geoengine_operators::engine::{
     VectorResultDescriptor,
 };
 use geoengine_operators::mock::MockDatasetDataSourceLoadingInfo;
+use geoengine_operators::source::gdal_worker_process::ReadStatusListener;
 use geoengine_operators::source::{
     FileNotFoundHandling, GdalDatasetGeoTransform, GdalDatasetParameters, GdalLoadingInfo,
     GdalRetryOptions, LoadingInfoResolution, MultiBandGdalLoadingInfo,
@@ -235,11 +236,13 @@ impl
             .map(|(step, (cell, bbox))| {
                 let metadata = self.clone();
                 let url = items_url.clone();
+                // a search that another query started already reports to that query only
+                let listener = query.read_status_listener.clone();
                 self.query_cache.get_or_fetch(
                     self.dataset.clone(),
                     cell,
                     step,
-                    move || async move { metadata.search_bbox(url, bbox, step).await },
+                    move || async move { metadata.search_bbox(url, bbox, step, &listener).await },
                 )
             })
             .buffer_unordered(self.max_concurrent_cell_searches.get())
@@ -438,6 +441,7 @@ impl StacMultiBandMetaData {
         items_url: Url,
         bbox: geoengine_datatypes::primitives::BoundingBox2D,
         time_interval: TimeInterval,
+        read_status_listener: &Arc<dyn ReadStatusListener>,
     ) -> geoengine_operators::util::Result<Vec<StacTileFile>> {
         let mut files = Vec::new();
         let mut unprobed_assets = Vec::new();
@@ -465,7 +469,8 @@ impl StacMultiBandMetaData {
         }
 
         let probed_assets = unprobed_assets.len();
-        self.add_probed_assets(unprobed_assets, &mut files).await?;
+        self.add_probed_assets(unprobed_assets, &mut files, read_status_listener)
+            .await?;
         debug!(
             dataset = %self.dataset.name,
             %bbox,
@@ -780,6 +785,7 @@ impl StacMultiBandMetaData {
         &self,
         unprobed_assets: Vec<UnprobedAsset>,
         files: &mut Vec<StacTileFile>,
+        read_status_listener: &Arc<dyn ReadStatusListener>,
     ) -> geoengine_operators::util::Result<()> {
         if unprobed_assets.is_empty() {
             return Ok(());
@@ -798,6 +804,7 @@ impl StacMultiBandMetaData {
                         file_path.clone(),
                         self.s3_config.as_ref(),
                         self.cache_ttl_secs,
+                        read_status_listener.clone(),
                     )
                     .await
                     .map(|probe| (file_path, probe))
@@ -1353,6 +1360,7 @@ mod tests {
         MetaData, MetaDataProvider, ProcessingGraphOperatorPath, RasterBandDescriptor,
         RasterResultDescriptor,
     };
+    use geoengine_operators::source::gdal_worker_process::noop_read_status_listener;
     use geoengine_operators::source::{
         MultiBandGdalLoadingInfo, MultiBandGdalLoadingInfoQueryRectangle,
     };
@@ -2393,7 +2401,10 @@ mod tests {
         meta.cache_ttl_secs = Some(CacheTtlSeconds::new(60));
         let items_url = Url::parse(&server.url_str("/collections/sentinel-2-l2a/items")).unwrap();
         let bbox = BoundingBox2D::new((-11.0, 74.9).into(), (-10.8, 75.0).into()).unwrap();
-        let files = match meta.search_bbox(items_url, bbox, day(1)).await {
+        let files = match meta
+            .search_bbox(items_url, bbox, day(1), &noop_read_status_listener())
+            .await
+        {
             Ok(files) => files,
             Err(geoengine_operators::error::Error::LoadingInfo { source })
                 if source

@@ -167,6 +167,13 @@ pub trait ReadStatusListener: Send + Sync {
     fn throttled_read_ended(&self, read: ReadId);
 }
 
+/// Lets structs that hold a listener derive `Debug`.
+impl std::fmt::Debug for dyn ReadStatusListener {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("ReadStatusListener")
+    }
+}
+
 /// A [`ReadStatusListener`] for contexts without a user to tell, e.g. while operators are
 /// initialized or in tests.
 pub struct NoopReadStatusListener;
