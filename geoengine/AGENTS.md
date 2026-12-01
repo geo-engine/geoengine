@@ -110,8 +110,10 @@ Supporting crates: `expression` (used by `operators` and `services`), `macros` (
   Reuse it rather than writing your own tile loop.
 - **Cache**: when `[cache] enabled` is set, every operator in a graph is wrapped in a cache operator, not only the output.
   Results must therefore be deterministic for a given query, and operators must propagate the `cache_hint` of their input tiles and chunks.
-- **Threads**: run CPU-heavy work on the shared thread pool from `ctx.thread_pool()`.
-  Never block the async runtime, and do not create your own thread pools.
+- **Threads**: never block the async runtime.
+  Run CPU-heavy work with `crate::util::spawn_blocking`.
+  Work that parallelizes with Rayon runs on the shared thread pool from `ctx.thread_pool()`, via `crate::util::spawn_blocking_with_thread_pool`.
+  Do not create your own thread pools.
 - **GDAL**: GDAL runs in separate `gdalsource-process` worker processes, so GDAL state such as config options does not carry over from the server process.
   Pass it with the dataset parameters (`gdal_config_options`).
 
