@@ -15,10 +15,6 @@ pub enum OptimizationError {
         source_resolution: SpatialResolution,
         target_resolution: SpatialResolution,
     },
-    SourcesMustNotUseOverviews {
-        data: String,
-        oveview_level: u32,
-    },
     OptimizationNotYetImplementedForOperator {
         operator: String,
     },

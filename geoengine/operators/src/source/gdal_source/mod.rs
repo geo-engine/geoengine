@@ -1,5 +1,5 @@
 use crate::cache::new_raster_cache::SupportedRasterDataType;
-use crate::optimization::{OptimizableOperator, OptimizationError, SourcesMustNotUseOverviews};
+use crate::optimization::{OptimizableOperator, OptimizationError};
 use crate::source::gdal_read::{
     BlockIo, TilePlan, ensure_overview_level_exists, overview_source, tile_stream,
 };
@@ -610,21 +610,16 @@ impl InitializedRasterOperator for InitializedGdalSourceOperator {
     ) -> Result<TypedRasterOperator, OptimizationError> {
         self.ensure_resolution_is_compatible_for_optimization(target_resolution)?;
 
-        // TODO: handle cases where the original processing graph explicitly loads overviews in the source
-        ensure!(
-            self.overview_level.get() == 1,
-            SourcesMustNotUseOverviews {
-                data: self.data_name.to_string(),
-                oveview_level: self.overview_level.get()
-            }
+        // a source that loads an overview level already is optimized relative to the full resolution,
+        // so it continues from its level instead of starting over
+        let native_resolution = self.original_resolution_spatial_grid.map_or_else(
+            || {
+                self.produced_result_descriptor
+                    .spatial_grid
+                    .spatial_resolution()
+            },
+            |grid| grid.geo_transform().spatial_resolution(),
         );
-
-        // as overview level is always 0 for now, the result descriptor contains the native resolution
-        // TODO: when allowing to optimize upon overview levels, compute the native resolution first
-        let native_resolution = self
-            .produced_result_descriptor
-            .spatial_grid
-            .spatial_resolution();
 
         Ok(overview_source(
             native_resolution,
@@ -1322,5 +1317,86 @@ mod tests {
         );
 
         assert!(tile.unwrap().tiles_equal_ignoring_cache_hint(&expected));
+    }
+
+    async fn initialize_ndvi_at_overview_level(
+        exe_ctx: &MockExecutionContext,
+        data: NamedData,
+        overview_level: u32,
+    ) -> Box<dyn InitializedRasterOperator> {
+        GdalSource {
+            params: GdalSourceParameters::new_with_overview_level(
+                data,
+                NonZeroU32::new(overview_level).unwrap(),
+            ),
+        }
+        .typed()
+        .initialize(ProcessingGraphOperatorPath::initialize_root(), exe_ctx)
+        .await
+        .unwrap()
+    }
+
+    #[tokio::test]
+    async fn it_optimizes_from_an_overview_level() {
+        let mut exe_ctx = MockExecutionContext::test_default();
+        let ndvi = add_ndvi_dataset(&mut exe_ctx);
+        let initialized = initialize_ndvi_at_overview_level(&exe_ctx, ndvi, 2).await;
+
+        // the full resolution is 0.1, so 0.4 is level 4
+        let optimized = initialized
+            .optimize(SpatialResolution::new_unchecked(0.4, 0.4))
+            .unwrap();
+
+        let TypedRasterOperator::GdalSource(optimized) = optimized else {
+            panic!("the optimized operator should be a GDAL source, was {optimized:?}");
+        };
+        assert_eq!(optimized.params.overview_level, NonZeroU32::new(4));
+    }
+
+    #[tokio::test]
+    async fn it_downsamples_from_an_overview_level_beyond_the_declared_levels() {
+        let mut exe_ctx = MockExecutionContext::test_default();
+        let mut meta_data = crate::util::gdal::create_ndvi_meta_data();
+        meta_data.result_descriptor.spatial_grid = meta_data
+            .result_descriptor
+            .spatial_grid
+            .with_max_overview_level(NonZeroU32::new(4));
+        let ndvi = NamedData::with_system_name("ndvi");
+        let id: geoengine_datatypes::dataset::DataId =
+            geoengine_datatypes::dataset::DatasetId::from_u128(1).into();
+        exe_ctx.add_meta_data(id, ndvi.clone(), Box::new(meta_data));
+        let initialized = initialize_ndvi_at_overview_level(&exe_ctx, ndvi, 2).await;
+
+        // level 16 is not declared, so level 4 is read and downsampled
+        let optimized = initialized
+            .optimize(SpatialResolution::new_unchecked(1.6, 1.6))
+            .unwrap();
+
+        let TypedRasterOperator::Downsampling(downsampling) = optimized else {
+            panic!("the optimized operator should be a downsampling, was {optimized:?}");
+        };
+        let TypedRasterOperator::GdalSource(source) = downsampling.sources.raster else {
+            panic!("the downsampling should read a GDAL source");
+        };
+        assert_eq!(source.params.overview_level, NonZeroU32::new(4));
+    }
+
+    #[tokio::test]
+    async fn it_does_not_optimize_from_an_overview_level_to_a_resolution_that_is_no_multiple_of_it()
+    {
+        let mut exe_ctx = MockExecutionContext::test_default();
+        let ndvi = add_ndvi_dataset(&mut exe_ctx);
+        let initialized = initialize_ndvi_at_overview_level(&exe_ctx, ndvi, 2).await;
+
+        // 0.3 is a multiple of the full resolution 0.1, but not of level 2
+        let result = initialized.optimize(SpatialResolution::new_unchecked(0.3, 0.3));
+
+        assert!(
+            matches!(
+                result,
+                Err(OptimizationError::TargetResolutionMustBeDivisibleBySourceResolution { .. })
+            ),
+            "{result:?}"
+        );
     }
 }
