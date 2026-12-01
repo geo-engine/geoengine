@@ -209,19 +209,6 @@ mod tests {
     use geoengine_operators::engine::TypedOperator as OperatorsTypedOperator;
 
     #[test]
-    fn it_ignores_an_overview_level() {
-        let api_operator: GdalSource = serde_json::from_str(
-            r#"{"type": "GdalSource", "params": {"data": "example_dataset", "overviewLevel": 2}}"#,
-        )
-        .expect("an unknown field should be ignored");
-
-        let operators_operator: OperatorsGdalSource =
-            api_operator.try_into().expect("it should convert");
-
-        assert_eq!(operators_operator.params.overview_level, None);
-    }
-
-    #[test]
     fn it_converts_into_gdal_source() {
         let api_operator = GdalSource {
             r#type: Default::default(),

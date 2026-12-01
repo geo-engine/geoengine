@@ -65,10 +65,25 @@ pub fn raster_operator_from_runtime(
     RasterOperator::try_from(operator)
 }
 
+/// The API cannot express an overview level, so a stored processing graph that reads one is not
+/// shown as if it read the full resolution. Level 1 is the full resolution.
+fn ensure_no_overview_level(
+    data: &geoengine_datatypes::dataset::NamedData,
+    overview_level: Option<std::num::NonZeroU32>,
+) -> anyhow::Result<()> {
+    if let Some(overview_level) = overview_level.filter(|level| level.get() > 1) {
+        anyhow::bail!(
+            "the processing graph reads overview level {overview_level} of `{data}`, which the API cannot express"
+        );
+    }
+    Ok(())
+}
+
 impl TryFrom<&OperatorsGdalSource> for GdalSource {
     type Error = anyhow::Error;
 
     fn try_from(value: &OperatorsGdalSource) -> Result<Self, Self::Error> {
+        ensure_no_overview_level(&value.params.data, value.params.overview_level)?;
         Ok(Self {
             r#type: Default::default(),
             params: GdalSourceParameters {
@@ -82,6 +97,7 @@ impl TryFrom<&OperatorsMultiBandGdalSource> for MultiBandGdalSource {
     type Error = anyhow::Error;
 
     fn try_from(value: &OperatorsMultiBandGdalSource) -> Result<Self, Self::Error> {
+        ensure_no_overview_level(&value.params.data, value.params.overview_level)?;
         Ok(Self {
             r#type: Default::default(),
             params: GdalSourceParameters {
@@ -1134,5 +1150,21 @@ mod tests {
 
             assert_eq!(round_tripped.params, operator.params);
         }
+    }
+
+    #[test]
+    fn it_does_not_convert_a_gdal_source_that_reads_an_overview_level() {
+        let source = |overview_level| geoengine_operators::source::GdalSource {
+            params: geoengine_operators::source::GdalSourceParameters {
+                data: geoengine_datatypes::dataset::NamedData::with_system_name("ndvi"),
+                overview_level: std::num::NonZeroU32::new(overview_level),
+            },
+        };
+
+        let error = GdalSource::try_from(&source(4)).expect_err("level 4 cannot be expressed");
+        assert!(error.to_string().contains("overview level 4"), "{error}");
+
+        // level 1 is the full resolution
+        GdalSource::try_from(&source(1)).expect("level 1 should convert");
     }
 }
