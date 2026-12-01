@@ -37,7 +37,8 @@ pub use loading_info::{
     GdalMultiBand, MultiBandGdalLoadingInfo, MultiBandGdalLoadingInfoPart, TileFile,
 };
 pub use meta_data::{
-    MultiBandGdalFootprints, MultiBandGdalMetaData, MultiBandGdalMetaDataProvider, StepFootprint,
+    MultiBandGdalFootprints, MultiBandGdalMetaData, MultiBandGdalMetaDataProvider, StepArea,
+    StepFootprint,
 };
 use num::FromPrimitive;
 use serde::{Deserialize, Serialize};
@@ -45,8 +46,7 @@ use snafu::ensure;
 use std::marker::PhantomData;
 use std::num::NonZeroU32;
 use std::time::Instant;
-use tokio_util::task::AbortOnDropHandle;
-use tracing::{Instrument as _, debug, trace};
+use tracing::{debug, trace};
 
 mod error;
 mod loading_info;
@@ -122,27 +122,21 @@ impl MultiBandGdalLoadingInfoQueryRectangle {
         time_interval: TimeInterval,
         attributes: BandSelection,
     ) -> Self {
-        Self::with_query_rectangle(QueryRectangle::new(
-            spatial_bounds,
-            time_interval,
-            attributes,
-        ))
+        Self::with_query_rectangle(
+            QueryRectangle::new(spatial_bounds, time_interval, attributes),
+            LoadingInfoResolution::Native,
+        )
     }
 
+    /// The query for tiles in `resolution`.
     pub fn with_query_rectangle(
         query_rectangle: QueryRectangle<SpatialPartition2D, BandSelection>,
+        resolution: LoadingInfoResolution,
     ) -> Self {
         Self {
             query_rectangle,
-            resolution: LoadingInfoResolution::Native,
+            resolution,
         }
-    }
-
-    /// Sets the resolution the source produces its tiles in.
-    #[must_use]
-    pub fn with_resolution(mut self, resolution: LoadingInfoResolution) -> Self {
-        self.resolution = resolution;
-        self
     }
 }
 
@@ -190,9 +184,9 @@ where
 
     /// The `parts` of a meta data answer, read ahead. The first part is read before this returns,
     /// so its errors come right away. The next part is read in the background while the caller
-    /// works on the current one, so at most two parts are held at a time. Unlike
-    /// [`crate::util::spawn_stream`], which reads its capacity plus one items ahead, it reads only one,
-    /// because a part can cost searches of a remote catalogue that are wasted if the query ends early.
+    /// works on the current one, so at most two parts are held at a time. Only one part is read
+    /// ahead, because a part can cost searches of a remote catalogue that are wasted if the query
+    /// ends early.
     async fn read_ahead<Part: Send + 'static>(
         mut parts: BoxStream<'static, Result<Part>>,
         ctx: &dyn QueryContext,
@@ -200,33 +194,8 @@ where
         let Some(first) = parts.try_next().await? else {
             return Ok(parts);
         };
-
-        let (sender, receiver) = tokio::sync::mpsc::channel(1);
-        let task = AbortOnDropHandle::new(
-            ctx.processing_runtime().spawn(
-                async move {
-                    // wait until the caller took the part before, then read the next one
-                    while let Ok(permit) = sender.reserve().await {
-                        match parts.next().await {
-                            Some(part) => permit.send(part),
-                            None => return,
-                        }
-                    }
-                }
-                .in_current_span(),
-            ),
-        );
-
-        let rest_parts = stream::unfold(Some((receiver, task)), |state| async move {
-            let (mut receiver, task) = state?;
-            match receiver.recv().await {
-                Some(part) => Some((part, Some((receiver, task)))),
-                // the task ended; a panic must not look like the end of the data
-                None => task.await.err().map(|error| (Err(error.into()), None)),
-            }
-        });
-
-        Ok(stream::once(async { Ok(first) }).chain(rest_parts).boxed())
+        let rest = crate::util::spawn_stream(&ctx.processing_runtime(), 1, async { Ok(parts) });
+        Ok(stream::once(async { Ok(first) }).chain(rest).boxed())
     }
 }
 
@@ -301,8 +270,8 @@ where
                 .loading_info(
                     MultiBandGdalLoadingInfoQueryRectangle::with_query_rectangle(
                         spatial_query_rectangle(&query, produced_tiling_grid),
-                    )
-                    .with_resolution(self.loading_info_resolution()),
+                        self.loading_info_resolution(),
+                    ),
                 )
                 .await?,
             ctx,
@@ -376,7 +345,7 @@ where
     async fn _footprint_query<'a>(
         &'a self,
         query: RasterQueryRectangle,
-        precision: crate::engine::FootprintPrecision,
+        detail: crate::engine::FootprintDetail,
         ctx: &'a dyn QueryContext,
     ) -> Result<BoxStream<'a, Result<Footprint>>> {
         let max_boxes = ctx.footprint_boxes_per_step_limit();
@@ -389,40 +358,38 @@ where
 
         let parts = Self::read_ahead(
             self.meta_data
-                .footprints(spatial_query_rectangle(&query, tiling_grid), precision)
+                .footprints(spatial_query_rectangle(&query, tiling_grid), detail)
                 .await?,
             ctx,
         )
         .await?;
 
-        let thread_pool = ctx.thread_pool().clone();
         Ok(parts
             .and_then(move |steps| {
-                // merging the boxes of many files is CPU work, which runs on the thread pool, not
-                // on the async runtime
-                let task =
-                    crate::util::spawn_blocking_with_thread_pool(thread_pool.clone(), move || {
-                        steps
-                            .into_iter()
-                            .map(|(time, footprint)| {
-                                let bounds = match footprint {
-                                    // the provider did not tell where: the whole query
-                                    StepFootprint::Somewhere => {
-                                        FootprintBounds::from_boxes([query_bounds], max_boxes)
-                                    }
-                                    StepFootprint::Areas(areas) => FootprintBounds::from_boxes(
-                                        areas.iter().filter_map(|area| {
-                                            geo_transform
-                                                .spatial_to_grid_bounds(area)
-                                                .intersection(&query_bounds)
-                                        }),
-                                        max_boxes,
-                                    ),
-                                };
-                                Ok(Footprint { time, bounds })
-                            })
-                            .collect::<Vec<Result<Footprint>>>()
-                    });
+                // merging the boxes of many files is CPU work, which does not run on the async
+                // runtime
+                let task = crate::util::spawn_blocking(move || {
+                    steps
+                        .into_iter()
+                        .map(|StepFootprint { time, area }| {
+                            let bounds = match area {
+                                // the provider did not tell where: the whole query
+                                StepArea::DataWithoutAreas => {
+                                    FootprintBounds::from_boxes([query_bounds], max_boxes)
+                                }
+                                StepArea::Areas(areas) => FootprintBounds::from_boxes(
+                                    areas.iter().filter_map(|area| {
+                                        geo_transform
+                                            .spatial_to_grid_bounds(area)
+                                            .intersection(&query_bounds)
+                                    }),
+                                    max_boxes,
+                                ),
+                            };
+                            Ok(Footprint { time, bounds })
+                        })
+                        .collect::<Vec<Result<Footprint>>>()
+                });
                 async move { Ok(task.await?) }
             })
             .map_ok(stream::iter)
@@ -694,7 +661,7 @@ mod tests {
     use std::str::FromStr;
 
     use super::*;
-    use crate::engine::FootprintPrecision;
+    use crate::engine::FootprintDetail;
     use crate::engine::{
         ExecutionContext, MockExecutionContext, RasterBandDescriptor, StaticMetaData,
         TimeDescriptor,
@@ -1141,7 +1108,7 @@ mod tests {
     struct ChunkedMetaData {
         result_descriptor: RasterResultDescriptor,
         asked: std::sync::Arc<std::sync::Mutex<Vec<TimeInterval>>>,
-        /// Answers an availability query without files, with data in every second step.
+        /// Answers a query for time steps without files, with data in every second step.
         knows_availability: bool,
     }
 
@@ -1205,10 +1172,10 @@ mod tests {
         async fn footprints(
             &self,
             query: QueryRectangle<SpatialPartition2D, BandSelection>,
-            precision: FootprintPrecision,
+            detail: FootprintDetail,
         ) -> Result<MultiBandGdalFootprints> {
             let knows_availability =
-                precision == FootprintPrecision::Availability && self.knows_availability;
+                detail == FootprintDetail::TimeSteps && self.knows_availability;
             Ok(self
                 .parts(query.time_interval())
                 .map_ok(move |steps| {
@@ -1216,14 +1183,14 @@ mod tests {
                         .into_iter()
                         .map(|step| {
                             // with data in every second step; otherwise from the files, of which it has none
-                            let footprint = if knows_availability
+                            let area = if knows_availability
                                 && step.start().inner().div_euclid(STEP_MS) % 2 == 0
                             {
-                                StepFootprint::Somewhere
+                                StepArea::DataWithoutAreas
                             } else {
-                                StepFootprint::Areas(vec![])
+                                StepArea::Areas(vec![])
                             };
-                            (step, footprint)
+                            StepFootprint { time: step, area }
                         })
                         .collect()
                 })
@@ -1296,12 +1263,12 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn it_the_footprint_stream_asks_for_a_long_range_part_by_part() -> Result<()> {
+    async fn it_asks_for_the_footprints_of_a_long_range_part_by_part() -> Result<()> {
         let (processor, query_ctx, asked) = chunked_source(true).await?;
 
         // ten steps, so four parts of at most three steps
         let mut stream = processor
-            .footprint_query(ten_steps_query(), FootprintPrecision::Coverage, &query_ctx)
+            .footprint_query(ten_steps_query(), FootprintDetail::Areas, &query_ctx)
             .await?;
 
         // only one part ahead of the stream is read, however long the stream waits
@@ -1370,12 +1337,13 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn it_availability_gives_the_query_bounds_to_steps_with_data() -> Result<()> {
+    async fn it_gives_the_query_bounds_to_steps_with_data_when_asked_for_time_steps() -> Result<()>
+    {
         let (processor, query_ctx, _) = chunked_source(true).await?;
         let query = ten_steps_query();
 
         let footprints: Vec<Footprint> = processor
-            .footprint_query(query.clone(), FootprintPrecision::Availability, &query_ctx)
+            .footprint_query(query.clone(), FootprintDetail::TimeSteps, &query_ctx)
             .await?
             .try_collect()
             .await?;
@@ -1396,7 +1364,7 @@ mod tests {
 
         // with boxes asked for, the fake provider does not tell and has no files
         let footprints: Vec<Footprint> = processor
-            .footprint_query(query, FootprintPrecision::Coverage, &query_ctx)
+            .footprint_query(query, FootprintDetail::Areas, &query_ctx)
             .await?
             .try_collect()
             .await?;
@@ -1461,7 +1429,7 @@ mod tests {
         let processor = processor.get_u16().unwrap();
 
         let footprints: Vec<Footprint> = processor
-            .footprint_query(query(0), FootprintPrecision::Coverage, &query_ctx)
+            .footprint_query(query(0), FootprintDetail::Areas, &query_ctx)
             .await?
             .try_collect()
             .await?;
@@ -1500,7 +1468,7 @@ mod tests {
         }
 
         let other_band: Vec<Footprint> = processor
-            .footprint_query(query(1), FootprintPrecision::Coverage, &query_ctx)
+            .footprint_query(query(1), FootprintDetail::Areas, &query_ctx)
             .await?
             .try_collect()
             .await?;

@@ -316,7 +316,7 @@ __all__ = [
     "RasterDataType",
     "RasterDatasetFromProcessingGraph",
     "RasterFootprints",
-    "RasterFootprintsPrecision",
+    "RasterFootprintsDetail",
     "RasterOperator",
     "RasterPropertiesEntryType",
     "RasterPropertiesKey",
@@ -809,7 +809,7 @@ from geoengine_api_client.models.raster_colorizer import RasterColorizer as Rast
 from geoengine_api_client.models.raster_data_type import RasterDataType as RasterDataType
 from geoengine_api_client.models.raster_dataset_from_processing_graph import RasterDatasetFromProcessingGraph as RasterDatasetFromProcessingGraph
 from geoengine_api_client.models.raster_footprints import RasterFootprints as RasterFootprints
-from geoengine_api_client.models.raster_footprints_precision import RasterFootprintsPrecision as RasterFootprintsPrecision
+from geoengine_api_client.models.raster_footprints_detail import RasterFootprintsDetail as RasterFootprintsDetail
 from geoengine_api_client.models.raster_operator import RasterOperator as RasterOperator
 from geoengine_api_client.models.raster_properties_entry_type import RasterPropertiesEntryType as RasterPropertiesEntryType
 from geoengine_api_client.models.raster_properties_key import RasterPropertiesKey as RasterPropertiesKey

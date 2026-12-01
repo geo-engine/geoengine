@@ -1,5 +1,7 @@
-use super::{MultiBandGdalLoadingInfo, MultiBandGdalLoadingInfoQueryRectangle};
-use crate::engine::{FootprintPrecision, RasterResultDescriptor};
+use super::{
+    LoadingInfoResolution, MultiBandGdalLoadingInfo, MultiBandGdalLoadingInfoQueryRectangle,
+};
+use crate::engine::{FootprintDetail, RasterResultDescriptor};
 use crate::error::Error;
 use crate::util::Result;
 use async_trait::async_trait;
@@ -38,11 +40,16 @@ pub trait MultiBandGdalMetaData: Debug + Send + Sync {
     async fn footprints(
         &self,
         query: QueryRectangle<SpatialPartition2D, BandSelection>,
-        _precision: FootprintPrecision,
+        _detail: FootprintDetail,
     ) -> Result<MultiBandGdalFootprints> {
         let bands = query.attributes().as_vec();
         let parts = self
-            .loading_info(MultiBandGdalLoadingInfoQueryRectangle::with_query_rectangle(query))
+            .loading_info(
+                MultiBandGdalLoadingInfoQueryRectangle::with_query_rectangle(
+                    query,
+                    LoadingInfoResolution::Native,
+                ),
+            )
             .await?;
         Ok(parts.map_ok(move |part| part.footprints(&bands)).boxed())
     }
@@ -59,13 +66,20 @@ impl Clone for Box<dyn MultiBandGdalMetaData> {
 
 /// The answer to [`MultiBandGdalMetaData::footprints`]: in parts of time steps in a row, where
 /// each step has data.
-pub type MultiBandGdalFootprints = BoxStream<'static, Result<Vec<(TimeInterval, StepFootprint)>>>;
+pub type MultiBandGdalFootprints = BoxStream<'static, Result<Vec<StepFootprint>>>;
 
 /// Where a time step has data.
 #[derive(Clone, Debug, PartialEq)]
-pub enum StepFootprint {
-    /// Somewhere in the query; the provider did not tell where, e.g. from a count of a catalog.
-    Somewhere,
+pub struct StepFootprint {
+    pub time: TimeInterval,
+    pub area: StepArea,
+}
+
+/// Where in a time step there is data.
+#[derive(Clone, Debug, PartialEq)]
+pub enum StepArea {
+    /// There is data in the query, but the provider gives no areas, e.g. from a count of a catalog.
+    DataWithoutAreas,
     /// Within these areas; none for a step without data.
     Areas(Vec<SpatialPartition2D>),
 }

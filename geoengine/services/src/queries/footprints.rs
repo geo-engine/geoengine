@@ -20,8 +20,8 @@ use geoengine_datatypes::{
 use geoengine_operators::{
     call_on_generic_raster_processor,
     engine::{
-        ExecutionContext, Footprint, FootprintBounds, FootprintPrecision,
-        ProcessingGraphOperatorPath, QueryContext, TypedRasterQueryProcessor,
+        ExecutionContext, Footprint, FootprintBounds, FootprintDetail, ProcessingGraphOperatorPath,
+        QueryContext, TypedRasterQueryProcessor,
     },
 };
 
@@ -33,7 +33,7 @@ pub async fn raster_footprints<C: SessionContext>(
     time_interval: TimeInterval,
     bands: BandSelection,
     limit: usize,
-    precision: FootprintPrecision,
+    detail: FootprintDetail,
 ) -> Result<RasterFootprints> {
     let operator = ctx
         .db()
@@ -90,7 +90,7 @@ pub async fn raster_footprints<C: SessionContext>(
     );
 
     // a query that needs too many catalog searches fails with `FootprintQueryTooLarge`
-    let footprints = query_footprints(&processor, query, precision, &query_ctx).await?;
+    let footprints = query_footprints(&processor, query, detail, &query_ctx).await?;
 
     Ok(RasterFootprints {
         spatial_reference: spatial_reference.into(),
@@ -133,11 +133,11 @@ async fn bounded_time_steps(
 async fn query_footprints(
     processor: &TypedRasterQueryProcessor,
     query: RasterQueryRectangle,
-    precision: FootprintPrecision,
+    detail: FootprintDetail,
     query_ctx: &dyn QueryContext,
 ) -> Result<Vec<Footprint>, geoengine_operators::error::Error> {
     call_on_generic_raster_processor!(
-        processor, p => p.footprint_query(query, precision, query_ctx).await
+        processor, p => p.footprint_query(query, detail, query_ctx).await
     )?
     .try_collect()
     .await

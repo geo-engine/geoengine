@@ -147,6 +147,7 @@ pub trait GeoEngineDb:
 pub struct QueryContextImpl {
     chunk_byte_size: ChunkByteSize,
     footprint_boxes_per_step_limit: usize,
+    footprint_tiles_limit: usize,
     tiling_specification: TilingSpecification,
     thread_pool: Arc<ThreadPool>,
     default_cache_ttl: CacheTtlSeconds,
@@ -176,6 +177,7 @@ impl QueryContextImpl {
             chunk_byte_size,
             footprint_boxes_per_step_limit:
                 geoengine_operators::engine::DEFAULT_FOOTPRINT_BOXES_PER_STEP_LIMIT,
+            footprint_tiles_limit: geoengine_operators::engine::DEFAULT_FOOTPRINT_TILES_LIMIT,
             tiling_specification,
             thread_pool,
             default_cache_ttl,
@@ -210,6 +212,7 @@ impl QueryContextImpl {
             chunk_byte_size,
             footprint_boxes_per_step_limit:
                 geoengine_operators::engine::DEFAULT_FOOTPRINT_BOXES_PER_STEP_LIMIT,
+            footprint_tiles_limit: geoengine_operators::engine::DEFAULT_FOOTPRINT_TILES_LIMIT,
             tiling_specification,
             thread_pool,
             default_cache_ttl,
@@ -234,6 +237,13 @@ impl QueryContextImpl {
         self.footprint_boxes_per_step_limit = footprint_boxes_per_step_limit;
         self
     }
+
+    /// Sets the most output tiles whose source an operator visits for a footprint query.
+    #[must_use]
+    pub fn with_footprint_tiles_limit(mut self, footprint_tiles_limit: usize) -> Self {
+        self.footprint_tiles_limit = footprint_tiles_limit;
+        self
+    }
 }
 
 #[async_trait::async_trait]
@@ -244,6 +254,10 @@ impl QueryContext for QueryContextImpl {
 
     fn footprint_boxes_per_step_limit(&self) -> usize {
         self.footprint_boxes_per_step_limit
+    }
+
+    fn footprint_tiles_limit(&self) -> usize {
+        self.footprint_tiles_limit
     }
 
     fn thread_pool(&self) -> &Arc<ThreadPool> {

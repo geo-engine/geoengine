@@ -26,7 +26,7 @@ use geoengine_datatypes::spatial_reference::{
 };
 use geoengine_datatypes::util::NonZeroFiniteF64;
 use geoengine_operators::engine::{
-    FootprintPrecision, MetaData, MetaDataProvider, RasterBandDescriptors, RasterResultDescriptor,
+    FootprintDetail, MetaData, MetaDataProvider, RasterBandDescriptors, RasterResultDescriptor,
     TimeDescriptor, VectorResultDescriptor,
 };
 use geoengine_operators::mock::MockDatasetDataSourceLoadingInfo;
@@ -34,7 +34,7 @@ use geoengine_operators::source::{
     FileNotFoundHandling, GdalDatasetGeoTransform, GdalDatasetParameters, GdalLoadingInfo,
     GdalRetryOptions, LoadingInfoResolution, MultiBandGdalFootprints, MultiBandGdalLoadingInfo,
     MultiBandGdalLoadingInfoPart, MultiBandGdalLoadingInfoQueryRectangle, MultiBandGdalMetaData,
-    MultiBandGdalMetaDataProvider, OgrSourceDataset, StepFootprint, TileFile,
+    MultiBandGdalMetaDataProvider, OgrSourceDataset, StepArea, StepFootprint, TileFile,
 };
 use itertools::Itertools;
 use stac::Item;
@@ -224,7 +224,7 @@ impl MultiBandGdalMetaData for StacMultiBandMetaData {
     async fn footprints(
         &self,
         query: QueryRectangle<SpatialPartition2D, BandSelection>,
-        precision: FootprintPrecision,
+        detail: FootprintDetail,
     ) -> geoengine_operators::util::Result<MultiBandGdalFootprints> {
         let bounds = query.spatial_bounds();
         let bands = query.attributes().as_vec();
@@ -237,20 +237,20 @@ impl MultiBandGdalMetaData for StacMultiBandMetaData {
                 let bands = bands.clone();
                 async move {
                     let cells = metadata.chunk_cells(bounds, chunk)?;
-                    if precision == FootprintPrecision::Availability
+                    if detail == FootprintDetail::TimeSteps
                         && let Some(has_data) = metadata.availability(bounds, &cells).await?
                     {
                         return Ok(cells
                             .time_steps
                             .into_iter()
                             .zip(has_data)
-                            .map(|(step, has_data)| {
-                                let footprint = if has_data {
-                                    StepFootprint::Somewhere
+                            .map(|(time, has_data)| StepFootprint {
+                                time,
+                                area: if has_data {
+                                    StepArea::DataWithoutAreas
                                 } else {
-                                    StepFootprint::Areas(Vec::new())
-                                };
-                                (step, footprint)
+                                    StepArea::Areas(Vec::new())
+                                },
                             })
                             .collect());
                     }
@@ -2580,13 +2580,12 @@ mod tests {
             (Some(8), 60.),
             (Some(64), 60.),
         ] {
-            let mut query =
-                MultiBandGdalLoadingInfoQueryRectangle::new(bounds, time, BandSelection::first());
-            if let Some(level) = level {
-                query = query.with_resolution(LoadingInfoResolution::OverviewLevel(
-                    NonZeroU32::new(level).unwrap(),
-                ));
-            }
+            let query = MultiBandGdalLoadingInfoQueryRectangle::with_query_rectangle(
+                QueryRectangle::new(bounds, time, BandSelection::first()),
+                level.map_or(LoadingInfoResolution::Native, |level| {
+                    LoadingInfoResolution::OverviewLevel(NonZeroU32::new(level).unwrap())
+                }),
+            );
             let info = meta.first_part(query).await.unwrap();
             let tile = TileInformation::new(
                 GridIdx2D::new([0, 0]),
@@ -3707,10 +3706,10 @@ mod grid_request_tests {
         util::Identifier,
     };
     use geoengine_operators::{
-        engine::{FootprintPrecision, SpatialGridDescriptor},
+        engine::{FootprintDetail, SpatialGridDescriptor},
         source::{
             MultiBandGdalLoadingInfoPart, MultiBandGdalLoadingInfoQueryRectangle,
-            MultiBandGdalMetaData as _, StepFootprint,
+            MultiBandGdalMetaData as _, StepArea, StepFootprint,
         },
     };
     use httptest::{
@@ -3781,11 +3780,11 @@ mod grid_request_tests {
             &self,
             bounds: SpatialPartition2D,
             time: TimeInterval,
-        ) -> geoengine_operators::util::Result<Vec<(TimeInterval, StepFootprint)>> {
+        ) -> geoengine_operators::util::Result<Vec<StepFootprint>> {
             let part = self
                 .footprints(
                     QueryRectangle::new(bounds, time, BandSelection::first()),
-                    FootprintPrecision::Availability,
+                    FootprintDetail::TimeSteps,
                 )
                 .await?
                 .try_next()
@@ -4034,7 +4033,7 @@ mod grid_request_tests {
     }
 
     #[tokio::test]
-    async fn time_only_queries_reject_unsupported_time_dimensions_without_stac_requests() {
+    async fn it_rejects_unsupported_time_dimensions_for_time_queries_without_stac_requests() {
         let server = Server::run();
         let mut provider = provider(
             &server,
@@ -4673,7 +4672,7 @@ mod grid_request_tests {
         let parts = meta
             .footprints(
                 QueryRectangle::new(bounds(0.1, 0.4), window, BandSelection::first()),
-                FootprintPrecision::Coverage,
+                FootprintDetail::Areas,
             )
             .await
             .unwrap()
@@ -4734,25 +4733,25 @@ mod grid_request_tests {
         let mut parts = meta
             .footprints(
                 QueryRectangle::new(bounds(0.1, 0.4), window, BandSelection::first()),
-                FootprintPrecision::Coverage,
+                FootprintDetail::Areas,
             )
             .await
             .unwrap();
 
         // the first part has the steps up to the end of the chunk, the second one the next chunk
         let first = parts.try_next().await.unwrap().unwrap();
-        assert_eq!(first.first().map(|(step, _)| *step), Some(interval(1)));
+        assert_eq!(first.first().map(|step| step.time), Some(interval(1)));
         assert_eq!(
-            first.last().map(|(step, _)| step.end()),
+            first.last().map(|step| step.time.end()),
             Some(DateTime::new_utc(2026, 1, 7, 0, 0, 0).into())
         );
         let second = parts.try_next().await.unwrap().unwrap();
         assert_eq!(
-            second.first().map(|(step, _)| step.start()),
+            second.first().map(|step| step.time.start()),
             Some(DateTime::new_utc(2026, 1, 7, 0, 0, 0).into())
         );
         assert_eq!(
-            second.last().map(|(step, _)| step.end()),
+            second.last().map(|step| step.time.end()),
             Some(DateTime::new_utc(2026, 2, 6, 0, 0, 0).into())
         );
 
@@ -4803,8 +4802,14 @@ mod grid_request_tests {
         assert_eq!(
             info,
             [
-                (interval(3), StepFootprint::Somewhere),
-                (interval(4), StepFootprint::Areas(vec![]))
+                StepFootprint {
+                    time: interval(3),
+                    area: StepArea::DataWithoutAreas
+                },
+                StepFootprint {
+                    time: interval(4),
+                    area: StepArea::Areas(vec![])
+                }
             ]
         );
         assert_eq!(starts.lock().unwrap().len(), 0);
@@ -4850,14 +4855,14 @@ mod grid_request_tests {
             .first_availability(bounds(0.1, 0.4), window(3, 4))
             .await
             .unwrap();
-        assert_eq!(month[0].1, StepFootprint::Areas(vec![]));
+        assert_eq!(month[0].area, StepArea::Areas(vec![]));
 
         let rest = meta
             .first_availability(bounds(0.1, 0.4), window(4, 6))
             .await
             .unwrap();
-        assert_eq!(rest[0].1, StepFootprint::Areas(vec![]));
-        assert_eq!(rest[1].1, StepFootprint::Somewhere);
+        assert_eq!(rest[0].area, StepArea::Areas(vec![]));
+        assert_eq!(rest[1].area, StepArea::DataWithoutAreas);
     }
 
     #[tokio::test]
@@ -4885,8 +4890,8 @@ mod grid_request_tests {
             .first_availability(bounds(0.1, 0.4), window(5, 7))
             .await
             .unwrap();
-        assert_eq!(info[0].1, StepFootprint::Somewhere);
-        assert_eq!(info[1].1, StepFootprint::Areas(vec![]));
+        assert_eq!(info[0].area, StepArea::DataWithoutAreas);
+        assert_eq!(info[1].area, StepArea::Areas(vec![]));
     }
 
     #[tokio::test]
@@ -4922,8 +4927,8 @@ mod grid_request_tests {
             .first_availability(bounds(0.1, 0.4), window(3, 5))
             .await
             .unwrap();
-        assert_eq!(info[0].1, StepFootprint::Somewhere);
-        assert_eq!(info[1].1, StepFootprint::Areas(vec![]));
+        assert_eq!(info[0].area, StepArea::DataWithoutAreas);
+        assert_eq!(info[1].area, StepArea::Areas(vec![]));
         assert_eq!(starts.lock().unwrap().len(), 0);
 
         meta.first_part(query(bounds(0.1, 0.4), interval(4)))
@@ -4966,7 +4971,7 @@ mod grid_request_tests {
         let world = SpatialPartition2D::new((-180., 90.).into(), (180., -90.).into()).unwrap();
 
         let info = meta.first_availability(world, window(3, 5)).await.unwrap();
-        assert_eq!(info[1].1, StepFootprint::Areas(vec![]));
+        assert_eq!(info[1].area, StepArea::Areas(vec![]));
 
         meta.first_part(query(bounds(0.1, 0.4), interval(4)))
             .await
@@ -5002,7 +5007,7 @@ mod grid_request_tests {
             .unwrap();
 
         // without the aggregation, the area of the file found
-        assert!(matches!(&info[0].1, StepFootprint::Areas(areas) if areas.len() == 1));
+        assert!(matches!(&info[0].area, StepArea::Areas(areas) if areas.len() == 1));
         assert_eq!(starts.lock().unwrap().len(), 1);
     }
 
@@ -5035,7 +5040,7 @@ mod grid_request_tests {
             .unwrap();
 
         // without the aggregation, the area of the file found
-        assert!(matches!(&info[0].1, StepFootprint::Areas(areas) if areas.len() == 1));
+        assert!(matches!(&info[0].area, StepArea::Areas(areas) if areas.len() == 1));
         assert_eq!(starts.lock().unwrap().len(), 1);
     }
 
@@ -5080,8 +5085,8 @@ mod grid_request_tests {
             .first_availability(bounds(0.1, 0.4), window(3, 5))
             .await
             .unwrap();
-        assert_eq!(info[0].1, StepFootprint::Somewhere);
-        assert_eq!(info[1].1, StepFootprint::Areas(vec![]));
+        assert_eq!(info[0].area, StepArea::DataWithoutAreas);
+        assert_eq!(info[1].area, StepArea::Areas(vec![]));
         assert_eq!(starts.lock().unwrap().len(), 2);
     }
 

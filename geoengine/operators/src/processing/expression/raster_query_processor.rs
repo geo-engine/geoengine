@@ -138,7 +138,7 @@ where
     async fn _footprint_query<'a>(
         &'a self,
         query: RasterQueryRectangle,
-        precision: crate::engine::FootprintPrecision,
+        detail: crate::engine::FootprintDetail,
         ctx: &'a dyn QueryContext,
     ) -> Result<BoxStream<'a, Result<Footprint>>> {
         // A footprint is a superset, so an expression that turns data into no-data, like
@@ -166,7 +166,7 @@ where
                 self.sources
                     .footprint_query(
                         query.select_attributes(BandSelection::new(vec![band])?),
-                        precision,
+                        detail,
                         ctx,
                     )
                     .await?,
@@ -227,7 +227,7 @@ trait ExpressionTupleProcessor<TO: Pixel>: Send + Sync {
     async fn footprint_query<'a>(
         &'a self,
         query: RasterQueryRectangle,
-        precision: crate::engine::FootprintPrecision,
+        detail: crate::engine::FootprintDetail,
         ctx: &'a dyn QueryContext,
     ) -> Result<BoxStream<'a, Result<Footprint>>>;
 }
@@ -354,10 +354,10 @@ where
     async fn footprint_query<'a>(
         &'a self,
         query: RasterQueryRectangle,
-        precision: crate::engine::FootprintPrecision,
+        detail: crate::engine::FootprintDetail,
         ctx: &'a dyn QueryContext,
     ) -> Result<BoxStream<'a, Result<Footprint>>> {
-        self.raster.footprint_query(query, precision, ctx).await
+        self.raster.footprint_query(query, detail, ctx).await
     }
 }
 
@@ -521,10 +521,10 @@ where
     async fn footprint_query<'a>(
         &'a self,
         query: RasterQueryRectangle,
-        precision: crate::engine::FootprintPrecision,
+        detail: crate::engine::FootprintDetail,
         ctx: &'a dyn QueryContext,
     ) -> Result<BoxStream<'a, Result<Footprint>>> {
-        self.raster.footprint_query(query, precision, ctx).await
+        self.raster.footprint_query(query, detail, ctx).await
     }
 }
 
@@ -733,10 +733,10 @@ macro_rules! impl_expression_tuple_processor {
             async fn footprint_query<'a>(
                 &'a self,
                 query: RasterQueryRectangle,
-                precision: crate::engine::FootprintPrecision,
+                detail: crate::engine::FootprintDetail,
                 ctx: &'a dyn QueryContext,
             ) -> Result<BoxStream<'a, Result<Footprint>>> {
-                self.raster.footprint_query(query, precision, ctx).await
+                self.raster.footprint_query(query, detail, ctx).await
             }
         }
 

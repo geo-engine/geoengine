@@ -428,7 +428,7 @@ where
     async fn _footprint_query<'a>(
         &'a self,
         query: RasterQueryRectangle,
-        precision: crate::engine::FootprintPrecision,
+        detail: crate::engine::FootprintDetail,
         ctx: &'a dyn crate::engine::QueryContext,
     ) -> Result<BoxStream<'a, Result<Footprint>>> {
         // Each source answers for its own bands. The streams are zipped, like the time streams
@@ -465,7 +465,7 @@ where
                 source
                     .footprint_query(
                         query.select_attributes(BandSelection::new(bands)?),
-                        precision,
+                        detail,
                         ctx,
                     )
                     .await?,

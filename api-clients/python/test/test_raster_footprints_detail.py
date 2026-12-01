@@ -14,10 +14,10 @@
 
 import unittest
 
-from geoengine_api_client.models.raster_footprints_precision import RasterFootprintsPrecision
+from geoengine_api_client.models.raster_footprints_detail import RasterFootprintsDetail
 
-class TestRasterFootprintsPrecision(unittest.TestCase):
-    """RasterFootprintsPrecision unit test stubs"""
+class TestRasterFootprintsDetail(unittest.TestCase):
+    """RasterFootprintsDetail unit test stubs"""
 
     def setUp(self):
         pass
@@ -25,9 +25,9 @@ class TestRasterFootprintsPrecision(unittest.TestCase):
     def tearDown(self):
         pass
 
-    def testRasterFootprintsPrecision(self):
-        """Test RasterFootprintsPrecision"""
-        # inst = RasterFootprintsPrecision()
+    def testRasterFootprintsDetail(self):
+        """Test RasterFootprintsDetail"""
+        # inst = RasterFootprintsDetail()
 
 if __name__ == '__main__':
     unittest.main()

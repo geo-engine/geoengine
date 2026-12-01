@@ -63,6 +63,12 @@ multi_band_gdal_source_read_ahead = 16
 # The number of time steps has no limit here, because footprints are produced step by step. The
 # endpoint returns at most 100 time steps per request.
 footprint_boxes_per_step_limit = 64
+# Operators that read their source once per output tile (Warp, reprojection, neighborhood aggregate,
+# downsampling, interpolation) find the area of the source a footprint query covers by visiting each
+# of its output tiles within their data. Above this many tiles, they answer that each time step may
+# have data anywhere instead, so a footprint query over a large area at a fine resolution does not
+# block the server. A whole screen is some 40 tiles.
+footprint_tiles_limit = 10000
 # Upper limit in MB for the memory that a Warp with the downsampling method `mode` keeps per output
 # tile. It keeps the sums of the weights per distinct value of each output pixel whose input pixels
 # it is still reading. Warp estimates the worst case when it is initialized and rejects the
@@ -412,10 +418,12 @@ max_footprint_searches = 50
 # same view without a request. An entry holds the steps with items of one chunk, a few hundred bytes.
 max_aggregations = 10000
 # The temporal extent of a collection, the time of its datasets, is asked for when a source is initialized, so for
-# every map tile. It is kept this many seconds, also with `size_in_mb` or `ttl_secs` set to 0.
+# every map tile. It is kept this many seconds, also with `size_in_mb` or `ttl_secs` set to 0. Only the first
+# initializations wait for the request; after that, an expired extent is asked again in the background while
+# sources keep the last one.
 collection_time_ttl_secs = 3600
-# A failed request for the temporal extent is kept this many seconds, so that a collection endpoint that fails
-# does not delay every tile with a request and its retry. Until then, the datasets have no time bounds.
+# A failed request for the temporal extent is asked again after this many seconds, in the background. Until an
+# answer comes, the datasets have no time bounds.
 collection_time_failure_ttl_secs = 60
 
 [provider_cache]

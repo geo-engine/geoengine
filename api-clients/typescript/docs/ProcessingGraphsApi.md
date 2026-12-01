@@ -158,7 +158,7 @@ example().catch(console.error);
 
 ## getProcessingGraphFootprintsHandler
 
-> RasterFootprints getProcessingGraphFootprintsHandler(id, spatialBounds, timeInterval, attributes, limit, precision)
+> RasterFootprints getProcessingGraphFootprintsHandler(id, spatialBounds, timeInterval, attributes, limit, detail)
 
 Gets when and where the data of a raster processing graph may exist.
 
@@ -190,8 +190,8 @@ async function example() {
     attributes: attributes_example,
     // number | The number of time steps to answer. At most, and by default, 100. (optional)
     limit: 56,
-    // RasterFootprintsPrecision | How exact the boxes have to be. By default `coverage`. (optional)
-    precision: ...,
+    // RasterFootprintsDetail | How much the footprints tell. By default `areas`. (optional)
+    detail: ...,
   } satisfies GetProcessingGraphFootprintsHandlerRequest;
 
   try {
@@ -216,7 +216,7 @@ example().catch(console.error);
 | **timeInterval** | `string` |  | [Defaults to `undefined`] |
 | **attributes** | `string` |  | [Defaults to `undefined`] |
 | **limit** | `number` | The number of time steps to answer. At most, and by default, 100. | [Optional] [Defaults to `undefined`] |
-| **precision** | `RasterFootprintsPrecision` | How exact the boxes have to be. By default &#x60;coverage&#x60;. | [Optional] [Defaults to `undefined`] [Enum: availability, coverage] |
+| **detail** | `RasterFootprintsDetail` | How much the footprints tell. By default &#x60;areas&#x60;. | [Optional] [Defaults to `undefined`] [Enum: timeSteps, areas] |
 
 ### Return type
 

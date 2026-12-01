@@ -288,7 +288,7 @@ where
     async fn _footprint_query<'a>(
         &'a self,
         query: RasterQueryRectangle,
-        precision: crate::engine::FootprintPrecision,
+        detail: crate::engine::FootprintDetail,
         ctx: &'a dyn QueryContext,
     ) -> Result<BoxStream<'a, Result<crate::engine::Footprint>>> {
         // Bands can come from different files that cover different areas. So the footprint is the
@@ -309,7 +309,7 @@ where
         self.source
             .footprint_query(
                 query.select_attributes(BandSelection::new(input_bands)?),
-                precision,
+                detail,
                 ctx,
             )
             .await

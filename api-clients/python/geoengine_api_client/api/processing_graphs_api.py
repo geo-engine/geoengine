@@ -24,7 +24,7 @@ from geoengine_api_client.models.processing_graph import ProcessingGraph
 from geoengine_api_client.models.provenance_entry import ProvenanceEntry
 from geoengine_api_client.models.raster_dataset_from_processing_graph import RasterDatasetFromProcessingGraph
 from geoengine_api_client.models.raster_footprints import RasterFootprints
-from geoengine_api_client.models.raster_footprints_precision import RasterFootprintsPrecision
+from geoengine_api_client.models.raster_footprints_detail import RasterFootprintsDetail
 from geoengine_api_client.models.raster_stream_websocket_result_type import RasterStreamWebsocketResultType
 from geoengine_api_client.models.spatial_partition2_d import SpatialPartition2D
 from geoengine_api_client.models.task_response import TaskResponse
@@ -600,7 +600,7 @@ class ProcessingGraphsApi:
         time_interval: StrictStr,
         attributes: StrictStr,
         limit: Annotated[Optional[Annotated[int, Field(strict=True, ge=0)]], Field(description="The number of time steps to answer. At most, and by default, 100.")] = None,
-        precision: Annotated[Optional[RasterFootprintsPrecision], Field(description="How exact the boxes have to be. By default `coverage`.")] = None,
+        detail: Annotated[Optional[RasterFootprintsDetail], Field(description="How much the footprints tell. By default `areas`.")] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -627,8 +627,8 @@ class ProcessingGraphsApi:
         :type attributes: str
         :param limit: The number of time steps to answer. At most, and by default, 100.
         :type limit: int
-        :param precision: How exact the boxes have to be. By default `coverage`.
-        :type precision: RasterFootprintsPrecision
+        :param detail: How much the footprints tell. By default `areas`.
+        :type detail: RasterFootprintsDetail
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
                                  timeout. It can also be a pair (tuple) of
@@ -657,7 +657,7 @@ class ProcessingGraphsApi:
             time_interval=time_interval,
             attributes=attributes,
             limit=limit,
-            precision=precision,
+            detail=detail,
             _request_auth=_request_auth,
             _content_type=_content_type,
             _headers=_headers,
@@ -687,7 +687,7 @@ class ProcessingGraphsApi:
         time_interval: StrictStr,
         attributes: StrictStr,
         limit: Annotated[Optional[Annotated[int, Field(strict=True, ge=0)]], Field(description="The number of time steps to answer. At most, and by default, 100.")] = None,
-        precision: Annotated[Optional[RasterFootprintsPrecision], Field(description="How exact the boxes have to be. By default `coverage`.")] = None,
+        detail: Annotated[Optional[RasterFootprintsDetail], Field(description="How much the footprints tell. By default `areas`.")] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -714,8 +714,8 @@ class ProcessingGraphsApi:
         :type attributes: str
         :param limit: The number of time steps to answer. At most, and by default, 100.
         :type limit: int
-        :param precision: How exact the boxes have to be. By default `coverage`.
-        :type precision: RasterFootprintsPrecision
+        :param detail: How much the footprints tell. By default `areas`.
+        :type detail: RasterFootprintsDetail
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
                                  timeout. It can also be a pair (tuple) of
@@ -744,7 +744,7 @@ class ProcessingGraphsApi:
             time_interval=time_interval,
             attributes=attributes,
             limit=limit,
-            precision=precision,
+            detail=detail,
             _request_auth=_request_auth,
             _content_type=_content_type,
             _headers=_headers,
@@ -774,7 +774,7 @@ class ProcessingGraphsApi:
         time_interval: StrictStr,
         attributes: StrictStr,
         limit: Annotated[Optional[Annotated[int, Field(strict=True, ge=0)]], Field(description="The number of time steps to answer. At most, and by default, 100.")] = None,
-        precision: Annotated[Optional[RasterFootprintsPrecision], Field(description="How exact the boxes have to be. By default `coverage`.")] = None,
+        detail: Annotated[Optional[RasterFootprintsDetail], Field(description="How much the footprints tell. By default `areas`.")] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -801,8 +801,8 @@ class ProcessingGraphsApi:
         :type attributes: str
         :param limit: The number of time steps to answer. At most, and by default, 100.
         :type limit: int
-        :param precision: How exact the boxes have to be. By default `coverage`.
-        :type precision: RasterFootprintsPrecision
+        :param detail: How much the footprints tell. By default `areas`.
+        :type detail: RasterFootprintsDetail
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
                                  timeout. It can also be a pair (tuple) of
@@ -831,7 +831,7 @@ class ProcessingGraphsApi:
             time_interval=time_interval,
             attributes=attributes,
             limit=limit,
-            precision=precision,
+            detail=detail,
             _request_auth=_request_auth,
             _content_type=_content_type,
             _headers=_headers,
@@ -856,7 +856,7 @@ class ProcessingGraphsApi:
         time_interval,
         attributes,
         limit,
-        precision,
+        detail,
         _request_auth,
         _content_type,
         _headers,
@@ -897,9 +897,9 @@ class ProcessingGraphsApi:
             
             _query_params.append(('limit', limit))
             
-        if precision is not None:
+        if detail is not None:
             
-            _query_params.append(('precision', precision.value))
+            _query_params.append(('detail', detail.value))
             
         # process the header parameters
         # process the form parameters

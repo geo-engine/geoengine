@@ -15,6 +15,10 @@ use std::sync::Arc;
 /// stays cheap: it takes the product of the numbers of boxes.
 pub const DEFAULT_FOOTPRINT_BOXES_PER_STEP_LIMIT: usize = 64;
 
+/// The most output tiles whose source an operator visits for a footprint query if nothing else is
+/// configured, see `footprint_tiles_limit` of the query context.
+pub const DEFAULT_FOOTPRINT_TILES_LIMIT: usize = 10_000;
+
 /// Where a raster may contain data in one time step of a query, in the raster's pixel space.
 ///
 /// This is a superset of the valid pixels: a box can hold no-data, but outside of the boxes there
@@ -242,20 +246,27 @@ pub fn zip_footprints(
             return Ok(None);
         };
 
-        let bounds = {
-            let covering = zip
-                .heads
-                .iter()
-                .map(|head| {
-                    head.as_ref()
-                        .filter(|head| {
-                            head.time.start() <= time.start() && time.end() <= head.time.end()
-                        })
-                        .map(|head| &head.bounds)
-                })
-                .collect::<Vec<_>>();
-            combine_bounds(combine, &covering, max_boxes)
-        };
+        // the boxes are shared, so the copies for the blocking task are cheap
+        let covering = zip
+            .heads
+            .iter()
+            .map(|head| {
+                head.as_ref()
+                    .filter(|head| {
+                        head.time.start() <= time.start() && time.end() <= head.time.end()
+                    })
+                    .map(|head| head.bounds.clone())
+            })
+            .collect::<Vec<_>>();
+        // merging the boxes is CPU work, which does not run on the async runtime
+        let bounds = crate::util::spawn_blocking(move || {
+            combine_bounds(
+                combine,
+                &covering.iter().map(Option::as_ref).collect::<Vec<_>>(),
+                max_boxes,
+            )
+        })
+        .await?;
 
         for head in &mut zip.heads {
             if head
@@ -272,21 +283,22 @@ pub fn zip_footprints(
     .boxed()
 }
 
-/// How exact the boxes of a footprint stream have to be: `Availability` answers *when* there is
-/// data, `Coverage` also *where*. Both are one query, because every operator combines them by the
-/// same rule. A source may answer more exactly than asked.
+/// How much a footprint stream has to tell: `TimeSteps` *which* time steps have data, `Areas` also
+/// *where*. Both are one query, because every operator combines them by the same rule. A source may
+/// tell more than asked.
 ///
 /// It is a hint for the source on how much to look up, not a promise about the answer: a step
 /// can be `Unknown` under both, e.g. behind an expression that turns no-data into data. Only
 /// sources decide by it, all other operators pass it on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum FootprintPrecision {
-    /// Only whether a step has data. A step with data may carry the whole query bounds as its
-    /// box. This is enough to skip empty steps, and it is much cheaper than boxes.
-    Availability,
-    /// The areas in which data may exist, as exact as the source can tell. This is enough to skip
-    /// empty tiles.
-    Coverage,
+pub enum FootprintDetail {
+    /// Which time steps have data. A step with data may come without its areas, then with the
+    /// whole query bounds as its box. This is enough to skip empty steps, and it is much cheaper
+    /// than areas.
+    TimeSteps,
+    /// Also the areas in which each step may have data, as exact as the source can tell. This is
+    /// enough to skip empty tiles.
+    Areas,
 }
 
 /// The answer of a processor that knows its time steps but not where their data is.
@@ -341,7 +353,7 @@ mod tests {
         );
 
         let mut footprints = processor
-            .footprint_query(query, FootprintPrecision::Coverage, &query_ctx)
+            .footprint_query(query, FootprintDetail::Areas, &query_ctx)
             .await
             .unwrap();
         abort.abort();

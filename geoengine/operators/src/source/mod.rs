@@ -23,7 +23,7 @@ pub use self::multi_band_gdal_source::{
     GdalSourceParameters as MultiBandGdalSourceParameters, LoadingInfoResolution,
     MultiBandGdalFootprints, MultiBandGdalLoadingInfo, MultiBandGdalLoadingInfoPart,
     MultiBandGdalLoadingInfoQueryRectangle, MultiBandGdalMetaData, MultiBandGdalMetaDataProvider,
-    MultiBandGdalSource, StepFootprint, TileFile,
+    MultiBandGdalSource, StepArea, StepFootprint, TileFile,
 };
 pub use self::ogr_source::{
     AttributeFilter, CsvHeader, FormatSpecifics, OgrSource, OgrSourceColumnSpec, OgrSourceDataset,

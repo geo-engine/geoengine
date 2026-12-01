@@ -273,10 +273,7 @@ impl MockExecutionContext {
         named_data: NamedData,
         meta_data: Box<dyn MultiBandGdalMetaData>,
     ) {
-        self.meta_data.insert(
-            data.clone(),
-            Box::new(meta_data) as Box<dyn Any + Send + Sync>,
-        );
+        self.meta_data.insert(data.clone(), Box::new(meta_data));
 
         self.named_data.insert(named_data, data);
     }

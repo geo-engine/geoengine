@@ -43,10 +43,10 @@ import {
     RasterFootprintsToJSON,
 } from '../models/RasterFootprints';
 import {
-    type RasterFootprintsPrecision,
-    RasterFootprintsPrecisionFromJSON,
-    RasterFootprintsPrecisionToJSON,
-} from '../models/RasterFootprintsPrecision';
+    type RasterFootprintsDetail,
+    RasterFootprintsDetailFromJSON,
+    RasterFootprintsDetailToJSON,
+} from '../models/RasterFootprintsDetail';
 import {
     type RasterStreamWebsocketResultType,
     RasterStreamWebsocketResultTypeFromJSON,
@@ -108,9 +108,9 @@ export interface GetProcessingGraphFootprintsHandlerRequest {
      */
     limit?: number;
     /**
-     * How exact the boxes have to be. By default `coverage`.
+     * How much the footprints tell. By default `areas`.
      */
-    precision?: RasterFootprintsPrecision;
+    detail?: RasterFootprintsDetail;
 }
 
 export interface GetProcessingGraphMetadataHandlerRequest {
@@ -335,8 +335,8 @@ export class ProcessingGraphsApi extends runtime.BaseAPI {
             queryParameters['limit'] = requestParameters['limit'];
         }
 
-        if (requestParameters['precision'] != null) {
-            queryParameters['precision'] = requestParameters['precision'];
+        if (requestParameters['detail'] != null) {
+            queryParameters['detail'] = requestParameters['detail'];
         }
 
         const headerParameters: runtime.HTTPHeaders = {};
