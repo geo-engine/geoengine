@@ -34,7 +34,7 @@ use geoengine_operators::source::{
     FileNotFoundHandling, GdalDatasetGeoTransform, GdalDatasetParameters, GdalLoadingInfo,
     GdalRetryOptions, LoadingInfoResolution, MultiBandGdalFootprints, MultiBandGdalLoadingInfo,
     MultiBandGdalLoadingInfoPart, MultiBandGdalLoadingInfoQueryRectangle, MultiBandGdalMetaData,
-    MultiBandGdalMetaDataProvider, OgrSourceDataset, StepArea, StepFootprint, TileFile,
+    MultiBandGdalMetaDataProvider, OgrSourceDataset, StepFootprint, TileFile,
 };
 use itertools::Itertools;
 use stac::Item;
@@ -246,11 +246,8 @@ impl MultiBandGdalMetaData for StacMultiBandMetaData {
                             .zip(has_data)
                             .map(|(time, has_data)| StepFootprint {
                                 time,
-                                area: if has_data {
-                                    StepArea::DataWithoutAreas
-                                } else {
-                                    StepArea::Areas(Vec::new())
-                                },
+                                // an aggregation tells no areas, so the one of the query
+                                areas: if has_data { vec![bounds] } else { Vec::new() },
                             })
                             .collect());
                     }
@@ -3709,7 +3706,7 @@ mod grid_request_tests {
         engine::{FootprintDetail, SpatialGridDescriptor},
         source::{
             MultiBandGdalLoadingInfoPart, MultiBandGdalLoadingInfoQueryRectangle,
-            MultiBandGdalMetaData as _, StepArea, StepFootprint,
+            MultiBandGdalMetaData as _, StepFootprint,
         },
     };
     use httptest::{
@@ -4804,11 +4801,11 @@ mod grid_request_tests {
             [
                 StepFootprint {
                     time: interval(3),
-                    area: StepArea::DataWithoutAreas
+                    areas: vec![bounds(0., 1.)]
                 },
                 StepFootprint {
                     time: interval(4),
-                    area: StepArea::Areas(vec![])
+                    areas: vec![]
                 }
             ]
         );
@@ -4855,14 +4852,14 @@ mod grid_request_tests {
             .first_availability(bounds(0.1, 0.4), window(3, 4))
             .await
             .unwrap();
-        assert_eq!(month[0].area, StepArea::Areas(vec![]));
+        assert_eq!(month[0].areas, vec![]);
 
         let rest = meta
             .first_availability(bounds(0.1, 0.4), window(4, 6))
             .await
             .unwrap();
-        assert_eq!(rest[0].area, StepArea::Areas(vec![]));
-        assert_eq!(rest[1].area, StepArea::DataWithoutAreas);
+        assert_eq!(rest[0].areas, vec![]);
+        assert_eq!(rest[1].areas, vec![bounds(0.1, 0.4)]);
     }
 
     #[tokio::test]
@@ -4890,8 +4887,8 @@ mod grid_request_tests {
             .first_availability(bounds(0.1, 0.4), window(5, 7))
             .await
             .unwrap();
-        assert_eq!(info[0].area, StepArea::DataWithoutAreas);
-        assert_eq!(info[1].area, StepArea::Areas(vec![]));
+        assert_eq!(info[0].areas, vec![bounds(0.1, 0.4)]);
+        assert_eq!(info[1].areas, vec![]);
     }
 
     #[tokio::test]
@@ -4927,8 +4924,8 @@ mod grid_request_tests {
             .first_availability(bounds(0.1, 0.4), window(3, 5))
             .await
             .unwrap();
-        assert_eq!(info[0].area, StepArea::DataWithoutAreas);
-        assert_eq!(info[1].area, StepArea::Areas(vec![]));
+        assert_eq!(info[0].areas, vec![bounds(0.1, 0.4)]);
+        assert_eq!(info[1].areas, vec![]);
         assert_eq!(starts.lock().unwrap().len(), 0);
 
         meta.first_part(query(bounds(0.1, 0.4), interval(4)))
@@ -4971,7 +4968,7 @@ mod grid_request_tests {
         let world = SpatialPartition2D::new((-180., 90.).into(), (180., -90.).into()).unwrap();
 
         let info = meta.first_availability(world, window(3, 5)).await.unwrap();
-        assert_eq!(info[1].area, StepArea::Areas(vec![]));
+        assert_eq!(info[1].areas, vec![]);
 
         meta.first_part(query(bounds(0.1, 0.4), interval(4)))
             .await
@@ -5007,7 +5004,8 @@ mod grid_request_tests {
             .unwrap();
 
         // without the aggregation, the area of the file found
-        assert!(matches!(&info[0].area, StepArea::Areas(areas) if areas.len() == 1));
+        assert_eq!(info[0].areas.len(), 1);
+        assert_ne!(info[0].areas, vec![bounds(0.1, 0.4)]);
         assert_eq!(starts.lock().unwrap().len(), 1);
     }
 
@@ -5040,7 +5038,8 @@ mod grid_request_tests {
             .unwrap();
 
         // without the aggregation, the area of the file found
-        assert!(matches!(&info[0].area, StepArea::Areas(areas) if areas.len() == 1));
+        assert_eq!(info[0].areas.len(), 1);
+        assert_ne!(info[0].areas, vec![bounds(0.1, 0.4)]);
         assert_eq!(starts.lock().unwrap().len(), 1);
     }
 
@@ -5085,8 +5084,8 @@ mod grid_request_tests {
             .first_availability(bounds(0.1, 0.4), window(3, 5))
             .await
             .unwrap();
-        assert_eq!(info[0].area, StepArea::DataWithoutAreas);
-        assert_eq!(info[1].area, StepArea::Areas(vec![]));
+        assert_eq!(info[0].areas, vec![bounds(0.1, 0.4)]);
+        assert_eq!(info[1].areas, vec![]);
         assert_eq!(starts.lock().unwrap().len(), 2);
     }
 

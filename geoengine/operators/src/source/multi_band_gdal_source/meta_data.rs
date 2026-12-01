@@ -72,16 +72,9 @@ pub type MultiBandGdalFootprints = BoxStream<'static, Result<Vec<StepFootprint>>
 #[derive(Clone, Debug, PartialEq)]
 pub struct StepFootprint {
     pub time: TimeInterval,
-    pub area: StepArea,
-}
-
-/// Where in a time step there is data.
-#[derive(Clone, Debug, PartialEq)]
-pub enum StepArea {
-    /// There is data in the query, but the provider gives no areas, e.g. from a count of a catalog.
-    DataWithoutAreas,
-    /// Within these areas; none for a step without data.
-    Areas(Vec<SpatialPartition2D>),
+    /// The areas with data; none for a step without data. A provider that only knows that the
+    /// step has data in the query, e.g. from a count of a catalog, gives the area of the query.
+    pub areas: Vec<SpatialPartition2D>,
 }
 
 /// Gives the [`MultiBandGdalMetaData`] of a dataset. A provider without multi band GDAL datasets

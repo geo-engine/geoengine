@@ -1,4 +1,4 @@
-use super::meta_data::{MultiBandGdalMetaData, StepArea, StepFootprint};
+use super::meta_data::{MultiBandGdalMetaData, StepFootprint};
 use super::{GdalDatasetParameters, MultiBandGdalLoadingInfoQueryRectangle};
 use crate::engine::{RasterResultDescriptor, StaticMetaData};
 use crate::source::gdal_read::TilePlan;
@@ -145,7 +145,7 @@ impl MultiBandGdalLoadingInfoPart {
             .iter()
             .map(|&time| StepFootprint {
                 time,
-                area: StepArea::Areas(self.file_bounds(time, bands).collect()),
+                areas: self.file_bounds(time, bands).collect(),
             })
             .collect()
     }
@@ -303,11 +303,11 @@ mod tests {
             vec![
                 StepFootprint {
                     time: TimeInterval::new_unchecked(0, 5),
-                    area: StepArea::Areas(vec![area]),
+                    areas: vec![area],
                 },
                 StepFootprint {
                     time: TimeInterval::new_unchecked(5, 10),
-                    area: StepArea::Areas(vec![]),
+                    areas: vec![],
                 },
             ]
         );
