@@ -367,8 +367,10 @@ where
             .tiling_geo_transform();
         let query_bounds = query.spatial_bounds();
         let max_boxes = ctx.footprint_boxes_per_step_limit();
+        let default_cache_ttl = self.default_cache_ttl;
         let files = stream::iter(loading_info.info).map_ok(move |slice| crate::engine::Footprint {
             time: slice.time,
+            cache_ttl: slice.cache_ttl.unwrap_or(default_cache_ttl),
             bounds: crate::engine::FootprintBounds::from_boxes(
                 slice.params.and_then(|params| {
                     geo_transform

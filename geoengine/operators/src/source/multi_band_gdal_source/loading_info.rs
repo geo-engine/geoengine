@@ -146,6 +146,7 @@ impl MultiBandGdalLoadingInfoPart {
             .map(|&time| StepFootprint {
                 time,
                 area: StepArea::Areas(self.file_bounds(time, bands).collect()),
+                cache_ttl: self.cache_ttl,
             })
             .collect()
     }
@@ -191,7 +192,11 @@ impl MultiBandGdalLoadingInfoPart {
     }
 
     pub fn cache_hint(&self, default_ttl: CacheTtlSeconds) -> CacheHint {
-        self.cache_ttl.unwrap_or(default_ttl).into()
+        self.cache_ttl(default_ttl).into()
+    }
+
+    pub fn cache_ttl(&self, default_ttl: CacheTtlSeconds) -> CacheTtlSeconds {
+        self.cache_ttl.unwrap_or(default_ttl)
     }
 
     /// The plan of one output tile, with its files highest z-index first.
@@ -304,10 +309,12 @@ mod tests {
                 StepFootprint {
                     time: TimeInterval::new_unchecked(0, 5),
                     area: StepArea::Areas(vec![area]),
+                    cache_ttl: None,
                 },
                 StepFootprint {
                     time: TimeInterval::new_unchecked(5, 10),
                     area: StepArea::Areas(vec![]),
+                    cache_ttl: None,
                 },
             ]
         );

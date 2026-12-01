@@ -1,7 +1,7 @@
 use super::{
     LoadingInfoResolution, MultiBandGdalLoadingInfo, MultiBandGdalLoadingInfoQueryRectangle,
 };
-use crate::engine::{FootprintDetail, RasterResultDescriptor};
+use crate::engine::{FootprintDetail, FootprintPurpose, RasterResultDescriptor};
 use crate::error::Error;
 use crate::util::Result;
 use async_trait::async_trait;
@@ -9,7 +9,7 @@ use futures::stream::BoxStream;
 use futures::{StreamExt, TryStreamExt};
 use geoengine_datatypes::dataset::DataId;
 use geoengine_datatypes::primitives::{
-    BandSelection, QueryRectangle, SpatialPartition2D, TimeInterval,
+    BandSelection, CacheTtlSeconds, QueryRectangle, SpatialPartition2D, TimeInterval,
 };
 use std::fmt::Debug;
 
@@ -41,6 +41,7 @@ pub trait MultiBandGdalMetaData: Debug + Send + Sync {
         &self,
         query: QueryRectangle<SpatialPartition2D, BandSelection>,
         _detail: FootprintDetail,
+        _purpose: FootprintPurpose,
     ) -> Result<MultiBandGdalFootprints> {
         let bands = query.attributes().as_vec();
         let parts = self
@@ -73,6 +74,9 @@ pub type MultiBandGdalFootprints = BoxStream<'static, Result<Vec<StepFootprint>>
 pub struct StepFootprint {
     pub time: TimeInterval,
     pub area: StepArea,
+    /// How long the answer holds, as the cache hint of the files it tells about; `None` for the
+    /// default of the source. A tile skipped because of it may be cached only that long.
+    pub cache_ttl: Option<CacheTtlSeconds>,
 }
 
 /// Where in a time step there is data.
