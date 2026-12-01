@@ -39,54 +39,65 @@ pub struct RateLimit {
 }
 
 impl RateLimit {
+    /// The average time between two requests that the server answers.
+    fn interval(&self) -> Duration {
+        self.per / self.requests.get()
+    }
+
     /// The time in which a server that answered no request may answer `burst` requests again.
     pub fn refill_time(&self) -> Duration {
-        self.per
-            .mul_f64(f64::from(self.burst.get()) / f64::from(self.requests.get()))
-    }
-
-    /// The requests that the server may answer more after `elapsed`, as a fraction, so that
-    /// the time between requests adds up.
-    fn requests_in(&self, elapsed: Duration) -> f64 {
-        elapsed.as_secs_f64() / self.per.as_secs_f64() * f64::from(self.requests.get())
+        self.interval() * self.burst.get()
     }
 }
 
-/// The requests a server with a [`RateLimit`] may answer at once.
-struct TokenBucket {
-    /// At most `burst`. A fraction, as requests accrue continuously over time and are spent
-    /// one by one.
-    available_requests: f64,
-    /// When `available_requests` last grew by the time since then.
-    refilled_at: Instant,
-}
-
-/// The [`TokenBucket`] of a [`RateLimit`], shared by all connections of a server.
+/// The [`RateLimit`] of a server, shared by all its connections, as a generic cell rate
+/// algorithm: lock-free, and without fractions of requests.
 struct Limiter {
     limit: RateLimit,
-    bucket: Mutex<TokenBucket>,
+    /// The origin of `theoretical_arrival`.
+    started: Instant,
+    /// When, in nanoseconds since `started`, the server would be done with the requests it
+    /// answered if they had come exactly one `interval` apart. A request is answered if this
+    /// is at most `burst - 1` intervals ahead of now, so that a server that answered nothing for
+    /// a while answers `burst` requests at once.
+    theoretical_arrival: AtomicU64,
     /// The requests that the server answered with HTTP 429 since the last reset.
     requests_answered_with_429: AtomicU64,
 }
 
 impl Limiter {
+    fn new(limit: RateLimit) -> Self {
+        Self {
+            limit,
+            started: Instant::now(),
+            theoretical_arrival: AtomicU64::new(0),
+            requests_answered_with_429: AtomicU64::new(0),
+        }
+    }
+
     /// Whether the server answers a request now.
     fn admit(&self) -> bool {
-        let mut bucket = self.bucket.lock().expect("bucket lock");
-        let now = Instant::now();
-        bucket.available_requests = (bucket.available_requests
-            + self
-                .limit
-                .requests_in(now.duration_since(bucket.refilled_at)))
-        .min(f64::from(self.limit.burst.get()));
-        bucket.refilled_at = now;
-        if bucket.available_requests >= 1. {
-            bucket.available_requests -= 1.;
-            true
-        } else {
-            self.requests_answered_with_429
-                .fetch_add(1, Ordering::Relaxed);
-            false
+        let nanos = |duration: Duration| u64::try_from(duration.as_nanos()).unwrap_or(u64::MAX);
+        let interval = nanos(self.limit.interval());
+        let tolerance = interval.saturating_mul(u64::from(self.limit.burst.get() - 1));
+        let now = nanos(self.started.elapsed());
+        let mut arrival = self.theoretical_arrival.load(Ordering::Relaxed);
+        loop {
+            let from = arrival.max(now);
+            if from - now > tolerance {
+                self.requests_answered_with_429
+                    .fetch_add(1, Ordering::Relaxed);
+                return false;
+            }
+            match self.theoretical_arrival.compare_exchange_weak(
+                arrival,
+                from.saturating_add(interval),
+                Ordering::Relaxed,
+                Ordering::Relaxed,
+            ) {
+                Ok(_) => return true,
+                Err(current) => arrival = current,
+            }
         }
     }
 }
@@ -106,16 +117,7 @@ impl RangeServer {
         let listener = TcpListener::bind("127.0.0.1:0").expect("a free local port");
         let port = listener.local_addr().expect("a bound address").port();
         let counters: Arc<Mutex<HashMap<String, Arc<PathCounters>>>> = Arc::default();
-        let limiter = limit.map(|limit| {
-            Arc::new(Limiter {
-                limit,
-                bucket: Mutex::new(TokenBucket {
-                    available_requests: f64::from(limit.burst.get()),
-                    refilled_at: Instant::now(),
-                }),
-                requests_answered_with_429: AtomicU64::new(0),
-            })
-        });
+        let limiter = limit.map(|limit| Arc::new(Limiter::new(limit)));
 
         let server_counters = counters.clone();
         let server_limiter = limiter.clone();
