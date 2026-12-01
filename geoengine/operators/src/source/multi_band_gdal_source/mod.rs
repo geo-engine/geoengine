@@ -122,27 +122,21 @@ impl MultiBandGdalLoadingInfoQueryRectangle {
         time_interval: TimeInterval,
         attributes: BandSelection,
     ) -> Self {
-        Self::with_query_rectangle(QueryRectangle::new(
-            spatial_bounds,
-            time_interval,
-            attributes,
-        ))
+        Self::with_query_rectangle(
+            QueryRectangle::new(spatial_bounds, time_interval, attributes),
+            LoadingInfoResolution::Native,
+        )
     }
 
+    /// The query for tiles in `resolution`.
     pub fn with_query_rectangle(
         query_rectangle: QueryRectangle<SpatialPartition2D, BandSelection>,
+        resolution: LoadingInfoResolution,
     ) -> Self {
         Self {
             query_rectangle,
-            resolution: LoadingInfoResolution::Native,
+            resolution,
         }
-    }
-
-    /// Sets the resolution the source produces its tiles in.
-    #[must_use]
-    pub fn with_resolution(mut self, resolution: LoadingInfoResolution) -> Self {
-        self.resolution = resolution;
-        self
     }
 }
 
@@ -276,8 +270,8 @@ where
                 .loading_info(
                     MultiBandGdalLoadingInfoQueryRectangle::with_query_rectangle(
                         spatial_query_rectangle(&query, produced_tiling_grid),
-                    )
-                    .with_resolution(self.loading_info_resolution()),
+                        self.loading_info_resolution(),
+                    ),
                 )
                 .await?,
             ctx,

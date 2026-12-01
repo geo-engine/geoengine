@@ -1,4 +1,6 @@
-use super::{MultiBandGdalLoadingInfo, MultiBandGdalLoadingInfoQueryRectangle};
+use super::{
+    LoadingInfoResolution, MultiBandGdalLoadingInfo, MultiBandGdalLoadingInfoQueryRectangle,
+};
 use crate::engine::{FootprintPrecision, RasterResultDescriptor};
 use crate::error::Error;
 use crate::util::Result;
@@ -42,7 +44,12 @@ pub trait MultiBandGdalMetaData: Debug + Send + Sync {
     ) -> Result<MultiBandGdalFootprints> {
         let bands = query.attributes().as_vec();
         let parts = self
-            .loading_info(MultiBandGdalLoadingInfoQueryRectangle::with_query_rectangle(query))
+            .loading_info(
+                MultiBandGdalLoadingInfoQueryRectangle::with_query_rectangle(
+                    query,
+                    LoadingInfoResolution::Native,
+                ),
+            )
             .await?;
         Ok(parts.map_ok(move |part| part.footprints(&bands)).boxed())
     }

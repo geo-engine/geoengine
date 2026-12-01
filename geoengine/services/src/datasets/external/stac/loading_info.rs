@@ -2580,13 +2580,12 @@ mod tests {
             (Some(8), 60.),
             (Some(64), 60.),
         ] {
-            let mut query =
-                MultiBandGdalLoadingInfoQueryRectangle::new(bounds, time, BandSelection::first());
-            if let Some(level) = level {
-                query = query.with_resolution(LoadingInfoResolution::OverviewLevel(
-                    NonZeroU32::new(level).unwrap(),
-                ));
-            }
+            let query = MultiBandGdalLoadingInfoQueryRectangle::with_query_rectangle(
+                QueryRectangle::new(bounds, time, BandSelection::first()),
+                level.map_or(LoadingInfoResolution::Native, |level| {
+                    LoadingInfoResolution::OverviewLevel(NonZeroU32::new(level).unwrap())
+                }),
+            );
             let info = meta.first_part(query).await.unwrap();
             let tile = TileInformation::new(
                 GridIdx2D::new([0, 0]),
