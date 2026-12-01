@@ -314,12 +314,20 @@ impl Add<TimeStep> for TimeInstance {
             time_instance: self,
         })?;
 
+        let add = |duration| {
+            date_time
+                .checked_add(duration)
+                .context(error::TimeStepOutOfBounds {
+                    time_instance: self,
+                    step: rhs,
+                })
+        };
         let res_date_time = match rhs.granularity {
-            TimeGranularity::Millis => date_time + Duration::milliseconds(i64::from(rhs.step)),
-            TimeGranularity::Seconds => date_time + Duration::seconds(i64::from(rhs.step)),
-            TimeGranularity::Minutes => date_time + Duration::minutes(i64::from(rhs.step)),
-            TimeGranularity::Hours => date_time + Duration::hours(i64::from(rhs.step)),
-            TimeGranularity::Days => date_time + Duration::days(i64::from(rhs.step)),
+            TimeGranularity::Millis => add(Duration::milliseconds(i64::from(rhs.step)))?,
+            TimeGranularity::Seconds => add(Duration::seconds(i64::from(rhs.step)))?,
+            TimeGranularity::Minutes => add(Duration::minutes(i64::from(rhs.step)))?,
+            TimeGranularity::Hours => add(Duration::hours(i64::from(rhs.step)))?,
+            TimeGranularity::Days => add(Duration::days(i64::from(rhs.step)))?,
             TimeGranularity::Months => {
                 let months = u32::from(date_time.month0()) + rhs.step;
                 let month = months % 12 + 1;
@@ -371,12 +379,20 @@ impl Sub<TimeStep> for TimeInstance {
             time_instance: self,
         })?;
 
+        let sub = |duration| {
+            date_time
+                .checked_sub(duration)
+                .context(error::TimeStepOutOfBounds {
+                    time_instance: self,
+                    step: rhs,
+                })
+        };
         let res_date_time = match rhs.granularity {
-            TimeGranularity::Millis => date_time - Duration::milliseconds(i64::from(rhs.step)),
-            TimeGranularity::Seconds => date_time - Duration::seconds(i64::from(rhs.step)),
-            TimeGranularity::Minutes => date_time - Duration::minutes(i64::from(rhs.step)),
-            TimeGranularity::Hours => date_time - Duration::hours(i64::from(rhs.step)),
-            TimeGranularity::Days => date_time - Duration::days(i64::from(rhs.step)),
+            TimeGranularity::Millis => sub(Duration::milliseconds(i64::from(rhs.step)))?,
+            TimeGranularity::Seconds => sub(Duration::seconds(i64::from(rhs.step)))?,
+            TimeGranularity::Minutes => sub(Duration::minutes(i64::from(rhs.step)))?,
+            TimeGranularity::Hours => sub(Duration::hours(i64::from(rhs.step)))?,
+            TimeGranularity::Days => sub(Duration::days(i64::from(rhs.step)))?,
             TimeGranularity::Months => {
                 let months = i64::from(date_time.month0()) - i64::from(rhs.step);
 
@@ -645,6 +661,28 @@ mod tests {
             t_1.as_datetime_string(),
             t_result.as_datetime_string()
         );
+    }
+
+    #[test]
+    fn it_errs_instead_of_panicking_beyond_the_dates_that_can_be_represented() {
+        for granularity in [
+            TimeGranularity::Millis,
+            TimeGranularity::Seconds,
+            TimeGranularity::Minutes,
+            TimeGranularity::Hours,
+            TimeGranularity::Days,
+        ] {
+            // two units, so that even milliseconds leave the time from one millisecond inside
+            let step = TimeStep {
+                granularity,
+                step: 2,
+            };
+            let last = TimeInstance::from_millis_unchecked(TimeInstance::MAX.inner() - 1);
+            let first = TimeInstance::from_millis_unchecked(TimeInstance::MIN.inner() + 1);
+
+            assert!((last + step).is_err(), "{granularity:?}");
+            assert!((first - step).is_err(), "{granularity:?}");
+        }
     }
 
     #[test]

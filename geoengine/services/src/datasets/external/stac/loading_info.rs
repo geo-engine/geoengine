@@ -1705,6 +1705,22 @@ mod tests {
         );
     }
 
+    #[test]
+    fn it_rejects_a_query_up_to_the_end_of_time_without_a_panic() {
+        let dimension =
+            TimeDimension::Regular(RegularTimeDimension::new_with_epoch_origin(TimeStep {
+                granularity: TimeGranularity::Days,
+                step: 1,
+            }));
+        let open_end = TimeInterval::new_unchecked(
+            TimeInstance::from(DateTime::new_utc(2026, 1, 4, 0, 0, 0)),
+            TimeInstance::MAX,
+        );
+
+        // the step after the end of time cannot be represented
+        assert!(stac_query_time_interval(open_end, dimension).is_err());
+    }
+
     #[tokio::test]
     #[allow(clippy::too_many_lines)]
     async fn it_preserves_sentinel_no_data_in_loading_info_and_cache() {

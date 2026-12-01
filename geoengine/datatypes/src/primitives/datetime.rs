@@ -255,6 +255,20 @@ impl DateTime {
             datetime: self.datetime.with_year(year)?,
         })
     }
+
+    /// `self + duration`, or `None` after the last date that can be represented.
+    pub fn checked_add(self, duration: Duration) -> Option<Self> {
+        self.datetime
+            .checked_add_signed(chrono::Duration::milliseconds(duration.num_milliseconds()))
+            .map(|datetime| Self { datetime })
+    }
+
+    /// `self - duration`, or `None` before the first date that can be represented.
+    pub fn checked_sub(self, duration: Duration) -> Option<Self> {
+        self.datetime
+            .checked_sub_signed(chrono::Duration::milliseconds(duration.num_milliseconds()))
+            .map(|datetime| Self { datetime })
+    }
 }
 
 impl FromStr for DateTime {
