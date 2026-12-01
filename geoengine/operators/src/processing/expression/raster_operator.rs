@@ -974,6 +974,96 @@ mod tests {
         );
     }
 
+    /// Three inputs without data. With `mapNoData`, an expression that keeps no data gives an empty
+    /// tile without computing it, one that makes data of no data still computes it. (A computed
+    /// tile without data is empty as well, so the skip saves only the computation.)
+    #[tokio::test]
+    async fn it_skips_tiles_without_input_data_only_if_the_expression_keeps_no_data() {
+        let ctx = MockExecutionContext::new_with_tiling_spec(TilingSpecification {
+            tile_size_in_pixels: [3, 2].into(),
+        });
+        let empty_raster = || {
+            MockRasterSource {
+                params: MockRasterSourceParams {
+                    data: vec![RasterTile2D::<i8>::new_with_tile_info(
+                        TimeInterval::default(),
+                        TileInformation {
+                            global_tile_position: [-1, 0].into(),
+                            tile_size_in_pixels: [3, 2].into(),
+                            global_geo_transform: TestDefault::test_default(),
+                        },
+                        0,
+                        GridOrEmpty::new_empty_shape([3, 2].into()),
+                        CacheHint::no_cache(),
+                    )],
+                    result_descriptor: RasterResultDescriptor {
+                        data_type: RasterDataType::I8,
+                        spatial_reference: SpatialReference::epsg_4326().into(),
+                        time: TimeDescriptor::new_irregular(Some(TimeInterval::default())),
+                        spatial_grid: SpatialGridDescriptor::source_from_parts(
+                            TestDefault::test_default(),
+                            GridBoundingBox2D::new([-3, 0], [-1, 1]).unwrap(),
+                        ),
+                        bands: RasterBandDescriptors::new_single_band(),
+                    },
+                },
+            }
+            .typed()
+        };
+        let compute = async |expression: &str| -> RasterTile2D<i8> {
+            let processor = Expression {
+                params: ExpressionParams {
+                    expression: expression.to_string(),
+                    output_type: RasterDataType::I8,
+                    output_band: None,
+                    map_no_data: true,
+                },
+                sources: SingleRasterSource {
+                    raster: RasterStacker {
+                        params: RasterStackerParams {
+                            rename_bands: RenameBands::Default,
+                        },
+                        sources: MultipleRasterSources {
+                            rasters: vec![empty_raster(), empty_raster(), empty_raster()],
+                        },
+                    }
+                    .typed(),
+                },
+            }
+            .typed()
+            .initialize(ProcessingGraphOperatorPath::initialize_root(), &ctx)
+            .await
+            .unwrap()
+            .query_processor()
+            .unwrap()
+            .get_i8()
+            .unwrap();
+            let query_ctx = ctx.mock_query_context(1.into());
+            let mut tiles: Vec<Result<RasterTile2D<i8>>> = processor
+                .query(
+                    RasterQueryRectangle::new(
+                        GridBoundingBox2D::new([-3, 0], [-1, 1]).unwrap(),
+                        Default::default(),
+                        BandSelection::first(),
+                    ),
+                    &query_ctx,
+                )
+                .await
+                .unwrap()
+                .collect()
+                .await;
+            assert_eq!(tiles.len(), 1);
+            tiles.pop().unwrap().unwrap()
+        };
+
+        assert!(compute("A + B + C").await.is_empty());
+        assert!(
+            !compute("if A IS NODATA { 1 } else { A + B + C }")
+                .await
+                .is_empty()
+        );
+    }
+
     fn make_raster(no_data_value: Option<i8>) -> TypedRasterOperator {
         make_raster_with_cache_hint(no_data_value, CacheHint::no_cache())
     }

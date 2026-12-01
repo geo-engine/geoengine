@@ -75,12 +75,15 @@ where
         // rewrite query to request all input bands from the source. They are all combined in the single output band by means of the expression.
         let source_query = query.select_attributes(BandSelection::first_n(Tuple::num_bands()));
 
+        // a tile whose inputs are all empty is empty, unless the expression makes data of no data
+        let skips_empty = !self.map_no_data || Tuple::maps_no_data_to_no_data(&self.program)?;
+
         let stream =
             self.sources
                 .zip_bands(source_query, ctx)
                 .await?
                 .and_then(move |rasters| async move {
-                    if !self.map_no_data && Tuple::all_empty(&rasters) {
+                    if skips_empty && Tuple::all_empty(&rasters) {
                         return Ok(Tuple::empty_raster(&rasters));
                     }
 
@@ -167,6 +170,9 @@ trait ExpressionTupleProcessor<TO: Pixel>: Send + Sync {
     ) -> Result<GridOrEmpty2D<TO>>;
 
     fn num_bands() -> u32;
+
+    /// Whether the expression gives no data if all of its inputs are no data.
+    fn maps_no_data_to_no_data(program: &LinkedExpression) -> Result<bool>;
 
     async fn time_query<'a>(
         &'a self,
@@ -274,6 +280,16 @@ where
 
     fn num_bands() -> u32 {
         1
+    }
+
+    fn maps_no_data_to_no_data(program: &LinkedExpression) -> Result<bool> {
+        let expression = unsafe {
+            // we have to "trust" that the function has the signature we expect
+            program
+                .function_1::<Option<f64>>()
+                .map_err(RasterExpressionError::from)?
+        };
+        Ok(expression(None).is_none())
     }
 
     async fn time_query<'a>(
@@ -422,6 +438,16 @@ where
 
     fn num_bands() -> u32 {
         2
+    }
+
+    fn maps_no_data_to_no_data(program: &LinkedExpression) -> Result<bool> {
+        let expression = unsafe {
+            // we have to "trust" that the function has the signature we expect
+            program
+                .function_2::<Option<f64>, Option<f64>>()
+                .map_err(RasterExpressionError::from)?
+        };
+        Ok(expression(None, None).is_none())
     }
 
     async fn time_query<'a>(
@@ -611,6 +637,20 @@ macro_rules! impl_expression_tuple_processor {
 
             fn num_bands() -> u32 {
                 $N
+            }
+
+            fn maps_no_data_to_no_data(program: &LinkedExpression) -> Result<bool> {
+                let expression: Symbol<$FN_T> = unsafe {
+                    // we have to "trust" that the function has the signature we expect
+                    program.function_nary().map_err(RasterExpressionError::from)?
+                };
+                // call expression with $N None values correctly:
+                Ok(expression(
+                    $(
+                        { let _ = $I; None }
+                    ),+
+                )
+                .is_none())
             }
 
             async fn time_query<'a>(
