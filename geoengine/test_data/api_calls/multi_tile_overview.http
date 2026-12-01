@@ -22,8 +22,7 @@ Content-Type: application/json
   "operator": {
     "type": "MultiBandGdalSource",
     "params": {
-      "data": "{{dataset.response.body.$.datasetName}}",
-      "overviewLevel": 2
+      "data": "{{dataset.response.body.$.datasetName}}"
     }
   }
 }

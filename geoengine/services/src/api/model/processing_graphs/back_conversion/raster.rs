@@ -73,7 +73,6 @@ impl TryFrom<&OperatorsGdalSource> for GdalSource {
             r#type: Default::default(),
             params: GdalSourceParameters {
                 data: value.params.data.clone().into(),
-                overview_level: value.params.overview_level,
             },
         })
     }
@@ -87,7 +86,6 @@ impl TryFrom<&OperatorsMultiBandGdalSource> for MultiBandGdalSource {
             r#type: Default::default(),
             params: GdalSourceParameters {
                 data: value.params.data.clone().into(),
-                overview_level: value.params.overview_level,
             },
         })
     }

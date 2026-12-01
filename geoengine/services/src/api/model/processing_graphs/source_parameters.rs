@@ -175,7 +175,6 @@ mod tests {
                 r#type: Default::default(),
                 params: GdalSourceParameters {
                     data: NamedData::with_system_name("example_data"),
-                    overview_level: None,
                 },
             }),
         };
@@ -191,7 +190,6 @@ mod tests {
                 r#type: Default::default(),
                 params: GdalSourceParameters {
                     data: NamedData::with_system_name("example_data"),
-                    overview_level: None,
                 },
             })],
         };
@@ -209,7 +207,6 @@ mod tests {
                 r#type: Default::default(),
                 params: GdalSourceParameters {
                     data: NamedData::with_system_name("example_data"),
-                    overview_level: None,
                 },
             })),
         };
@@ -234,7 +231,6 @@ mod tests {
                 r#type: Default::default(),
                 params: GdalSourceParameters {
                     data: NamedData::with_system_name("example_data"),
-                    overview_level: None,
                 },
             })],
         };
