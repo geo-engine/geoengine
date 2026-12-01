@@ -1,9 +1,10 @@
 use crate::{
     engine::{
-        BoxRasterQueryProcessor, CanonicOperatorName, ExecutionContext, InitializedRasterOperator,
-        InitializedSources, Operator, OperatorName, ProcessingGraphOperatorPath, QueryContext,
-        QueryProcessor, RasterBandDescriptor, RasterOperator, RasterQueryProcessor,
-        RasterResultDescriptor, SingleRasterSource, TypedRasterOperator, TypedRasterQueryProcessor,
+        BoxRasterQueryProcessor, CanonicOperatorName, ExecutionContext, FootprintCombine,
+        InitializedRasterOperator, InitializedSources, Operator, OperatorName,
+        ProcessingGraphOperatorPath, QueryContext, QueryProcessor, RasterBandDescriptor,
+        RasterOperator, RasterQueryProcessor, RasterResultDescriptor, SingleRasterSource,
+        TypedRasterOperator, TypedRasterQueryProcessor, zip_footprints,
     },
     error,
     machine_learning::{
@@ -449,13 +450,32 @@ where
     async fn _footprint_query<'a>(
         &'a self,
         query: RasterQueryRectangle,
-        _detail: crate::engine::FootprintDetail,
+        detail: crate::engine::FootprintDetail,
         ctx: &'a dyn crate::engine::QueryContext,
     ) -> Result<futures::stream::BoxStream<'a, Result<crate::engine::Footprint>>> {
-        // shortcut: data anywhere, a model can give data where its input has none; forward the
-        // footprint of its source for models that keep no-data
-        Ok(crate::engine::unknown_footprints(
-            self.time_query(query.time_interval(), ctx).await?,
+        // every output band is computed from all input bands, pixel by pixel; the output mask keeps
+        // a pixel where any input band has data, or for `SkipIfNoData` where all of them have
+        let combine = match self.model_loading_info.metadata.input_no_data_handling {
+            MlModelInputNoDataHandling::EncodedNoData { .. } => FootprintCombine::Union,
+            MlModelInputNoDataHandling::SkipIfNoData => FootprintCombine::Intersection,
+        };
+        let num_bands = self.source.raster_result_descriptor().bands.count();
+        let mut streams = Vec::with_capacity(num_bands as usize);
+        for band in 0..num_bands {
+            streams.push(
+                self.source
+                    .footprint_query(
+                        query.select_attributes(BandSelection::new(vec![band])?),
+                        detail,
+                        ctx,
+                    )
+                    .await?,
+            );
+        }
+        Ok(zip_footprints(
+            streams,
+            combine,
+            ctx.footprint_boxes_per_step_limit(),
         ))
     }
 }
@@ -1241,5 +1261,141 @@ mod tests {
         ];
 
         assert!(expected.tiles_equal_ignoring_cache_hint(&result));
+    }
+
+    /// Band 0 has data in tile 0, band 1 in tiles 0 and 1. A model that skips pixels with no data
+    /// in any band can have data only in tile 0, one that encodes no data also in tile 1 (where
+    /// this model, `a + b`, still gives none, as NaN plus a number is NaN).
+    #[tokio::test]
+    async fn it_has_the_footprints_of_the_input_bands_its_no_data_handling_keeps() {
+        use crate::engine::FootprintDetail;
+        use crate::engine::footprint_test_util::{assert_data_within_footprints, boxes};
+        use futures::TryStreamExt;
+        use geoengine_datatypes::raster::{EmptyGrid2D, GridIntersection};
+
+        let tile = |x: isize, has_data: bool| RasterTile2D::<f32> {
+            time: TimeInterval::new_unchecked(0, 5),
+            tile_position: [-1, x].into(),
+            band: 0,
+            global_geo_transform: TestDefault::test_default(),
+            grid_array: if has_data {
+                Grid::new([512, 512].into(), vec![1.0f32; 512 * 512])
+                    .unwrap()
+                    .into()
+            } else {
+                EmptyGrid2D::new([512, 512].into()).into()
+            },
+            properties: Default::default(),
+            cache_hint: CacheHint::no_cache(),
+        };
+        let result_descriptor = RasterResultDescriptor {
+            data_type: RasterDataType::F32,
+            spatial_reference: SpatialReference::epsg_4326().into(),
+            spatial_grid: SpatialGridDescriptor::new_source(SpatialGridDefinition::new(
+                TestDefault::test_default(),
+                GridBoundingBox2D::new_min_max(-512, -1, 0, 1023).unwrap(),
+            )),
+            time: TimeDescriptor::new_regular_with_epoch(None, TimeStep::millis(5).unwrap()),
+            bands: RasterBandDescriptors::new_single_band(),
+        };
+        let source = |data| {
+            MockRasterSource {
+                params: MockRasterSourceParams {
+                    data,
+                    result_descriptor: result_descriptor.clone(),
+                },
+            }
+            .typed()
+        };
+        let model_name = MlModelName {
+            namespace: None,
+            name: "test_a_plus_b".into(),
+        };
+        let query = RasterQueryRectangle::new(
+            GridBoundingBox2D::new_min_max(-512, -1, 0, 1023).unwrap(),
+            TimeInterval::new_unchecked(0, 5),
+            [0].try_into().unwrap(),
+        );
+
+        for (input_no_data_handling, reaches_second_tile) in [
+            (MlModelInputNoDataHandling::SkipIfNoData, false),
+            (
+                MlModelInputNoDataHandling::EncodedNoData {
+                    no_data_value: f32::NAN.into(),
+                },
+                true,
+            ),
+        ] {
+            let mut exe_ctx = MockExecutionContext::test_default();
+            exe_ctx.tiling_specification.tile_size_in_pixels = GridShape {
+                shape_array: [512, 512],
+            };
+            exe_ctx.ml_models.insert(
+                model_name.clone(),
+                MlModelLoadingInfo {
+                    storage_path: test_data!("ml/onnx/test_a_plus_b.onnx").to_owned(),
+                    metadata: MlModelMetadata {
+                        input_type: RasterDataType::F32,
+                        input_shape: MlTensorShape3D::new_y_x_bands(512, 512, 2),
+                        output_shape: MlTensorShape3D::new_y_x_bands(512, 512, 1),
+                        output_type: RasterDataType::F32,
+                        input_no_data_handling,
+                        output_no_data_handling: MlModelOutputNoDataHandling::NanIsNoData,
+                    },
+                },
+            );
+            let onnx = Onnx {
+                params: OnnxParams::new(model_name.clone()),
+                sources: SingleRasterSource {
+                    raster: RasterStacker {
+                        params: RasterStackerParams {
+                            rename_bands: RenameBands::Default,
+                        },
+                        sources: MultipleRasterSources {
+                            rasters: vec![
+                                source(vec![tile(0, true), tile(1, false)]),
+                                source(vec![tile(0, true), tile(1, true)]),
+                            ],
+                        },
+                    }
+                    .typed(),
+                },
+            }
+            .typed();
+            let processor = onnx
+                .initialize(ProcessingGraphOperatorPath::initialize_root(), &exe_ctx)
+                .await
+                .unwrap()
+                .query_processor()
+                .unwrap()
+                .get_f32()
+                .unwrap();
+            let query_ctx = exe_ctx.mock_query_context_test_default();
+
+            let footprints: Vec<_> = processor
+                .footprint_query(query.clone(), FootprintDetail::Areas, &query_ctx)
+                .await
+                .unwrap()
+                .try_collect()
+                .await
+                .unwrap();
+            let tiles: Vec<_> = processor
+                .raster_query(query.clone(), &query_ctx)
+                .await
+                .unwrap()
+                .try_collect()
+                .await
+                .unwrap();
+
+            assert_data_within_footprints(&tiles, &footprints);
+            let second_tile = GridBoundingBox2D::new_min_max(-512, -1, 512, 1023).unwrap();
+            assert_eq!(
+                boxes(&footprints[0].bounds)
+                    .iter()
+                    .any(|grid_box| grid_box.intersects(&second_tile)),
+                reaches_second_tile,
+                "{input_no_data_handling:?}"
+            );
+        }
     }
 }
