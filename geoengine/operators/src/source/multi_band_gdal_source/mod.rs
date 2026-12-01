@@ -364,34 +364,32 @@ where
         )
         .await?;
 
-        let thread_pool = ctx.thread_pool().clone();
         Ok(parts
             .and_then(move |steps| {
-                // merging the boxes of many files is CPU work, which runs on the thread pool, not
-                // on the async runtime
-                let task =
-                    crate::util::spawn_blocking_with_thread_pool(thread_pool.clone(), move || {
-                        steps
-                            .into_iter()
-                            .map(|StepFootprint { time, area }| {
-                                let bounds = match area {
-                                    // the provider did not tell where: the whole query
-                                    StepArea::DataWithoutAreas => {
-                                        FootprintBounds::from_boxes([query_bounds], max_boxes)
-                                    }
-                                    StepArea::Areas(areas) => FootprintBounds::from_boxes(
-                                        areas.iter().filter_map(|area| {
-                                            geo_transform
-                                                .spatial_to_grid_bounds(area)
-                                                .intersection(&query_bounds)
-                                        }),
-                                        max_boxes,
-                                    ),
-                                };
-                                Ok(Footprint { time, bounds })
-                            })
-                            .collect::<Vec<Result<Footprint>>>()
-                    });
+                // merging the boxes of many files is CPU work, which does not run on the async
+                // runtime
+                let task = crate::util::spawn_blocking(move || {
+                    steps
+                        .into_iter()
+                        .map(|StepFootprint { time, area }| {
+                            let bounds = match area {
+                                // the provider did not tell where: the whole query
+                                StepArea::DataWithoutAreas => {
+                                    FootprintBounds::from_boxes([query_bounds], max_boxes)
+                                }
+                                StepArea::Areas(areas) => FootprintBounds::from_boxes(
+                                    areas.iter().filter_map(|area| {
+                                        geo_transform
+                                            .spatial_to_grid_bounds(area)
+                                            .intersection(&query_bounds)
+                                    }),
+                                    max_boxes,
+                                ),
+                            };
+                            Ok(Footprint { time, bounds })
+                        })
+                        .collect::<Vec<Result<Footprint>>>()
+                });
                 async move { Ok(task.await?) }
             })
             .map_ok(stream::iter)

@@ -307,11 +307,10 @@ where
                 query.attributes().clone(),
             );
             // up to `footprint_tiles_limit` sub-queries, each projected for a reprojection: CPU work,
-            // which runs on the thread pool, not on the async runtime
-            let tiles = crate::util::spawn_blocking_with_thread_pool(
-                query_ctx.thread_pool().clone(),
-                move || tile_source_bounds(&sub_query, tiling_strategy, &visited_query),
-            )
+            // which does not run on the async runtime
+            let tiles = crate::util::spawn_blocking(move || {
+                tile_source_bounds(&sub_query, tiling_strategy, &visited_query)
+            })
             .await??;
             hull(tiles.into_iter().map(|(_, source_bounds)| source_bounds))
         }
@@ -343,27 +342,23 @@ where
         .await?;
     let max_boxes = query_ctx.footprint_boxes_per_step_limit();
     let output_bounds = Arc::new(output_bounds);
-    let thread_pool = query_ctx.thread_pool().clone();
 
     Ok(footprints
         .and_then(move |Footprint { time, bounds }| {
             let output_bounds = output_bounds.clone();
-            let thread_pool = thread_pool.clone();
             async move {
                 let bounds = match bounds {
                     FootprintBounds::Unknown => FootprintBounds::Unknown,
                     // projecting the edges of the boxes is CPU work, see above
                     FootprintBounds::Boxes(source_boxes) => {
-                        crate::util::spawn_blocking_with_thread_pool(thread_pool, move || {
-                            match output_bounds(&source_boxes) {
-                                Some(boxes) => FootprintBounds::from_boxes(
-                                    boxes
-                                        .iter()
-                                        .filter_map(|bounds| bounds.intersection(&query_bounds)),
-                                    max_boxes,
-                                ),
-                                None => FootprintBounds::from_boxes([query_bounds], max_boxes),
-                            }
+                        crate::util::spawn_blocking(move || match output_bounds(&source_boxes) {
+                            Some(boxes) => FootprintBounds::from_boxes(
+                                boxes
+                                    .iter()
+                                    .filter_map(|bounds| bounds.intersection(&query_bounds)),
+                                max_boxes,
+                            ),
+                            None => FootprintBounds::from_boxes([query_bounds], max_boxes),
                         })
                         .await?
                     }
