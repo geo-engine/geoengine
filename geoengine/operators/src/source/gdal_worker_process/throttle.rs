@@ -112,16 +112,20 @@ pub fn parse_gdal_http_retry_warning(msg: &str) -> Option<HttpRetry> {
 /// The throttling HTTP status of the message of a failed GDAL call, if it says that the data
 /// source rate limits requests.
 pub fn throttling_status_of_error_message(msg: &str) -> Option<u16> {
-    const TOO_MANY_REQUESTS: [&str; 5] = [
+    // `response_code=…`: a failed request of a multi-range read, e.g. `Request for <url> range
+    // 0-99 failed with response_code=429`
+    const TOO_MANY_REQUESTS: [&str; 6] = [
         "HTTP response code: 429",
+        "response_code=429",
         "HTTP error code: 429",
         "HTTP error code : 429",
         "Too Many Requests",
         "TooManyRequests",
     ];
     // S3 answers `SlowDown` with a 503
-    const UNAVAILABLE: [&str; 4] = [
+    const UNAVAILABLE: [&str; 5] = [
         "HTTP response code: 503",
+        "response_code=503",
         "HTTP error code: 503",
         "HTTP error code : 503",
         "SlowDown",
@@ -528,6 +532,30 @@ mod tests {
         );
         assert_eq!(
             parse_gdal_http_retry_warning("TIFFReadDirectory: Unknown field with tag 42112"),
+            None
+        );
+    }
+
+    /// The wording of GDAL 3.12 for a failed request of a multi-range read, which GTiff uses for
+    /// the blocks of a remote file.
+    #[test]
+    fn it_finds_rate_limits_in_failed_multi_range_requests() {
+        assert_eq!(
+            throttling_status_of_error_message(
+                "Request for http://127.0.0.1:45033/file_2.tif range 78685-81998 failed with response_code=429"
+            ),
+            Some(429)
+        );
+        assert_eq!(
+            throttling_status_of_error_message(
+                "Request for https://bucket.s3.amazonaws.com/a.tif range 0-99 failed with response_code=503"
+            ),
+            Some(503)
+        );
+        assert_eq!(
+            throttling_status_of_error_message(
+                "Request for https://host/a.tif range 0-99 failed with response_code=404"
+            ),
             None
         );
     }
