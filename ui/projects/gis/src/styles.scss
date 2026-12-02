@@ -1,22 +1,20 @@
-@use 'sass:map';
-@use '@angular/material' as mat;
-@use 'app-theme' as theme;
+@use 'app-theme';
 
 :root {
-    --geoengine-primary-color: #{mat.get-theme-color(theme.$geoengine-theme, primary)};
-    --geoengine-accent-color: #{mat.get-theme-color(theme.$geoengine-theme, accent)};
-    --geoengine-warn-color: #{mat.get-theme-color(theme.$geoengine-theme, warn)};
+    --geoengine-primary-color: var(--mat-sys-primary);
+    --geoengine-accent-color: var(--mat-sys-tertiary);
+    --geoengine-warn-color: var(--mat-sys-error);
 
-    --geoengine-faded-accent-color: #{mat.m2-get-color-from-palette(theme.$geoengine-accent, 0.32)};
+    --geoengine-faded-accent-color: color-mix(in srgb, var(--mat-sys-tertiary) 32%, transparent);
 
-    --geoengine-foreground-text-color: #{mat.get-theme-color(theme.$geoengine-theme, foreground, text)};
-    --geoengine-foreground-secondary-text-color: #{mat.get-theme-color(theme.$geoengine-theme, foreground, secondary-text)};
+    --geoengine-foreground-text-color: var(--mat-sys-on-surface);
+    --geoengine-foreground-secondary-text-color: var(--mat-sys-on-surface-variant);
 
-    --geoengine-background-color: #{map.get(map.get(theme.$geoengine-theme, background), background)};
-    --geoengine-background-hover-color: #{mat.get-theme-color(theme.$geoengine-theme, background, hover)};
-    --geoengine-card-background-color: #{mat.get-theme-color(theme.$geoengine-theme, background, card)};
+    --geoengine-background-color: var(--mat-sys-surface);
+    --geoengine-background-hover-color: color-mix(in srgb, var(--mat-sys-on-surface) 8%, transparent);
+    --geoengine-card-background-color: var(--mat-sys-surface);
 
-    --geoengine-divider-color: #{mat.get-theme-color(theme.$geoengine-theme, foreground, divider)};
+    --geoengine-divider-color: var(--mat-sys-outline-variant);
 
     font-family: Poppins, sans-serif;
     font-size: 16px;
@@ -28,5 +26,5 @@ body {
 }
 
 a {
-    color: mat.get-theme-color(theme.$geoengine-theme, foreground, secondary-text);
+    color: var(--mat-sys-on-surface-variant);
 }
