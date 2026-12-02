@@ -236,13 +236,14 @@ impl
             .map(|(step, (cell, bbox))| {
                 let metadata = self.clone();
                 let url = items_url.clone();
-                // a search that another query started already reports to that query only
-                let listener = query.read_status_listener.clone();
                 self.query_cache.get_or_fetch(
                     self.dataset.clone(),
                     cell,
                     step,
-                    move || async move { metadata.search_bbox(url, bbox, step, &listener).await },
+                    query.read_status_listener.clone(),
+                    move |listener| async move {
+                        metadata.search_bbox(url, bbox, step, &listener).await
+                    },
                 )
             })
             .buffer_unordered(self.max_concurrent_cell_searches.get())
