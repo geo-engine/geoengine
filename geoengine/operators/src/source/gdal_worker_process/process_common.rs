@@ -150,12 +150,28 @@ pub struct IpcChannelMessagePayload {
 }
 
 impl IpcChannelMessagePayload {
-    /// The pixel window a read targets; `None` for header reads.
-    pub fn read_window_bounds(&self) -> Option<GridBoundingBox2D> {
-        match &self.request {
-            GdalRequest::Read { read_advise, .. } => Some(read_advise.read_window_bounds),
-            GdalRequest::Header => None,
-        }
+    /// The pixels of the file a read covers, in full-resolution pixels, so that reads of different
+    /// levels compare; `None` for header reads.
+    pub fn full_resolution_read_bounds(&self) -> Option<GridBoundingBox2D> {
+        let (read_advise, level_factor) = match &self.request {
+            GdalRequest::Read {
+                read_advise,
+                level_factor,
+                ..
+            } => (read_advise, level_factor),
+            GdalRequest::Header => return None,
+        };
+        // a resampled read (`None`) reads its window from the full resolution
+        let factor = level_factor.map_or(1, |factor| factor.get() as isize);
+        let (x, y) = read_advise.gdal_read_widow.gdal_window_start();
+        let (size_x, size_y) = read_advise.gdal_read_widow.gdal_window_size();
+        GridBoundingBox2D::new_min_max(
+            y * factor,
+            (y + size_y as isize) * factor - 1,
+            x * factor,
+            (x + size_x as isize) * factor - 1,
+        )
+        .ok()
     }
 }
 
@@ -677,6 +693,23 @@ impl IpcProcessError {
             }
         )
     }
+
+    /// Whether retrying cannot help: the file does not exist, access to it is denied, or it
+    /// cannot be read in this environment.
+    pub fn is_permanent(&self) -> bool {
+        self.is_file_not_found()
+            || matches!(
+                self,
+                Self::GdalError {
+                    kind: IpcProcessGdalErrorKind::AccessDenied
+                        | IpcProcessGdalErrorKind::UserfaultfdUnavailable,
+                    ..
+                } | Self::Io {
+                    kind: IpcProcessIoErrorKind::PermissionDenied,
+                    ..
+                }
+            )
+    }
 }
 
 impl From<std::io::Error> for IpcProcessError {
@@ -696,6 +729,37 @@ impl From<std::io::Error> for IpcProcessError {
     }
 }
 
+/// Whether the message of a failed `GDALOpenEx` says that the file does not exist: a local file,
+/// an HTTP 404, or a missing object or bucket in an object store (GDAL's `CPLE_ObjectNotFound`
+/// and `CPLE_BucketNotFound`, e.g. `ObjectNotFound: NoSuchKey` from S3).
+fn is_open_file_not_found_message(msg: &str) -> bool {
+    msg == "HTTP response code: 404"
+        || msg.ends_with("No such file or directory")
+        || [
+            "ObjectNotFound",
+            "NoSuchKey",
+            "BucketNotFound",
+            "NoSuchBucket",
+        ]
+        .iter()
+        .any(|pattern| msg.contains(pattern))
+}
+
+/// Whether the message of a failed `GDALOpenEx` says that access to the file was denied, as
+/// object stores report it (GDAL's `CPLE_AccessDenied`, `CPLE_InvalidCredentials` and
+/// `CPLE_SignatureDoesNotMatch`), or an HTTP 403.
+fn is_open_access_denied_message(msg: &str) -> bool {
+    msg == "HTTP response code: 403"
+        || [
+            "AccessDenied",
+            "InvalidCredentials",
+            "InvalidAccessKeyId",
+            "SignatureDoesNotMatch",
+        ]
+        .iter()
+        .any(|pattern| msg.contains(pattern))
+}
+
 impl From<gdal::errors::GdalError> for IpcProcessError {
     /// Maps a raw GDAL library error into a strongly-typed structural variant
     /// before serialization across the IPC channel.
@@ -708,11 +772,14 @@ impl From<gdal::errors::GdalError> for IpcProcessError {
                 IpcProcessGdalErrorKind::UserfaultfdUnavailable
             }
             gdal::errors::GdalError::NullPointer { method_name, msg }
-                if *method_name == "GDALOpenEx"
-                    && (*msg == "HTTP response code: 404"
-                        || msg.ends_with("No such file or directory")) =>
+                if *method_name == "GDALOpenEx" && is_open_file_not_found_message(msg) =>
             {
                 IpcProcessGdalErrorKind::FileNotFound
+            }
+            gdal::errors::GdalError::NullPointer { method_name, msg }
+                if *method_name == "GDALOpenEx" && is_open_access_denied_message(msg) =>
+            {
+                IpcProcessGdalErrorKind::AccessDenied
             }
             gdal::errors::GdalError::NullPointer { .. }
             | gdal::errors::GdalError::OgrError { .. } => IpcProcessGdalErrorKind::InvalidDataset,

@@ -255,7 +255,6 @@ pub async fn session_and_ndvi_multi_band_layer_id(
             r#type: Default::default(),
             params: GdalSourceParameters {
                 data: dataset.name.into(),
-                overview_level: None,
             },
         }));
 

@@ -37,15 +37,13 @@ class TestGdalSource(unittest.TestCase):
             return GdalSource(
                 type = 'GdalSource',
                 params = geoengine_api_client.models.gdal_source_parameters.GdalSourceParameters(
-                    data = '', 
-                    overview_level = 1, )
+                    data = '', )
             )
         else:
             return GdalSource(
                 type = 'GdalSource',
                 params = geoengine_api_client.models.gdal_source_parameters.GdalSourceParameters(
-                    data = '', 
-                    overview_level = 1, ),
+                    data = '', ),
         )
         """
 

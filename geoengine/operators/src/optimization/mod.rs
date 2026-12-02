@@ -15,9 +15,11 @@ pub enum OptimizationError {
         source_resolution: SpatialResolution,
         target_resolution: SpatialResolution,
     },
-    SourcesMustNotUseOverviews {
+    /// Coarser levels are powers of two, so they are multiples of the loaded level only if it is
+    /// one too.
+    SourceOverviewLevelMustBePowerOfTwo {
         data: String,
-        oveview_level: u32,
+        overview_level: u32,
     },
     OptimizationNotYetImplementedForOperator {
         operator: String,

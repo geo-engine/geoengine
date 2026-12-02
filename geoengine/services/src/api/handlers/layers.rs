@@ -2804,7 +2804,6 @@ mod tests {
             r#type: Default::default(),
             params: GdalSourceParameters {
                 data: response.dataset.into(),
-                overview_level: None,
             },
         };
 
