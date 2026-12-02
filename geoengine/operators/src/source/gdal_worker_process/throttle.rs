@@ -153,8 +153,32 @@ pub fn note_gdal_error_message(msg: &str) {
     }
 }
 
+/// Notes a debug message of GDAL's `/vsicurl/` and its relatives if it tells of a rate limited
+/// request, e.g. `VSICURL: Got response_code=429` or `S3: Got response_code=503`.
+///
+/// GDAL reports a rate limited range request of a block only this way: the read then fails with
+/// e.g. `IReadBlock failed`, without an error that names the status. A worker turns on these debug
+/// messages with [`super::process_impl::GDAL_CPL_DEBUG_HTTP_KEYS`].
+pub fn note_gdal_debug_message(msg: &str) {
+    if let Some(status) = http_status_of_gdal_debug_message(msg)
+        && is_throttling_status(status)
+    {
+        RATE_LIMIT_STATUS.store(status, Ordering::Relaxed);
+    }
+}
+
+/// The HTTP status of a debug message of GDAL about an answered request, e.g. `VSICURL: Got
+/// response_code=429`.
+fn http_status_of_gdal_debug_message(msg: &str) -> Option<u16> {
+    let (_, rest) = msg.split_once("Got response_code=")?;
+    let digits = rest
+        .find(|c: char| !c.is_ascii_digit())
+        .map_or(rest, |end| &rest[..end]);
+    digits.parse().ok()
+}
+
 /// The HTTP status of the rate limit noted since the last call, see
-/// [`note_gdal_error_message`]; `None` if GDAL reported none.
+/// [`note_gdal_error_message`] and [`note_gdal_debug_message`]; `None` if GDAL reported none.
 pub fn take_rate_limit_status() -> Option<u16> {
     match RATE_LIMIT_STATUS.swap(0, Ordering::Relaxed) {
         0 => None,
@@ -504,6 +528,33 @@ mod tests {
         );
         assert_eq!(
             parse_gdal_http_retry_warning("TIFFReadDirectory: Unknown field with tag 42112"),
+            None
+        );
+    }
+
+    /// The wording of GDAL 3.12 for range requests of `/vsicurl/` and `/vsis3/`.
+    #[test]
+    fn it_parses_the_http_status_of_gdal_debug_messages() {
+        assert_eq!(
+            http_status_of_gdal_debug_message("VSICURL: Got response_code=429"),
+            Some(429)
+        );
+        assert_eq!(
+            http_status_of_gdal_debug_message("S3: Got response_code=503"),
+            Some(503)
+        );
+        assert_eq!(
+            http_status_of_gdal_debug_message("VSICURL: Got response_code=206"),
+            Some(206)
+        );
+        assert_eq!(
+            http_status_of_gdal_debug_message(
+                "VSICURL: Downloading 196608-262429 (https://host/a.tif)..."
+            ),
+            None
+        );
+        assert_eq!(
+            http_status_of_gdal_debug_message("GTiff: ScanDirectories()"),
             None
         );
     }

@@ -10,12 +10,12 @@ use geoengine_operators::source::gdal_worker_process::{
         IpcChannelResult, IpcProcessError, WorkerRequest, WorkerResponse,
     },
     process_impl::{
-        GDAL_HTTP_RETRY_CODES_WITHOUT_RATE_LIMITS, GdalDatasetHolder, GdalHandling,
-        WorkerRetryConfig, setup_client,
+        GDAL_CPL_DEBUG_HTTP_KEYS, GDAL_HTTP_RETRY_CODES_WITHOUT_RATE_LIMITS, GdalDatasetHolder,
+        GdalHandling, WorkerRetryConfig, setup_client,
     },
     throttle::{
-        is_throttling_status, note_gdal_error_message, parse_gdal_http_retry_warning,
-        report_throttled, set_throttle_reporter,
+        is_throttling_status, note_gdal_debug_message, note_gdal_error_message,
+        parse_gdal_http_retry_warning, report_throttled, set_throttle_reporter,
     },
 };
 use geoengine_operators::util::retry::{RetryOutcome, RetryProgress};
@@ -71,6 +71,8 @@ fn reroute_gdal_logging() {
             }
             gdal::errors::CplErrType::Debug => {
                 tracing::debug!(target: LOG_TARGET, "GDAL Debug {error_num}: {error_msg}");
+                // GDAL tells of a rate limited range request of a block only here
+                note_gdal_debug_message(error_msg);
             }
             gdal::errors::CplErrType::Warning => {
                 tracing::warn!(target: LOG_TARGET, "GDAL Warning {error_num}: {error_msg}");
@@ -255,11 +257,15 @@ fn main() {
     let _worker_span =
         tracing::info_span!("gdal_worker", worker_id = worker_config.logging.worker_id,).entered();
 
-    // the worker and the pool retry rate limits, not GDAL; the options below may override it
-    set_gdal_process_global_options(&[(
-        "GDAL_HTTP_RETRY_CODES".to_owned(),
-        GDAL_HTTP_RETRY_CODES_WITHOUT_RATE_LIMITS.to_owned(),
-    )]);
+    // the worker and the pool retry rate limits, not GDAL, and learn of them from GDAL's debug
+    // messages of HTTP requests; the options below may override it
+    set_gdal_process_global_options(&[
+        (
+            "GDAL_HTTP_RETRY_CODES".to_owned(),
+            GDAL_HTTP_RETRY_CODES_WITHOUT_RATE_LIMITS.to_owned(),
+        ),
+        ("CPL_DEBUG".to_owned(), GDAL_CPL_DEBUG_HTTP_KEYS.to_owned()),
+    ]);
     if let Some(ref opts) = worker_config.gdal_config_options {
         set_gdal_process_global_options(opts);
     }

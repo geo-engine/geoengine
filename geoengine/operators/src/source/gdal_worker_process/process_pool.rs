@@ -3032,6 +3032,184 @@ mod tests {
         assert_eq!(calls.last(), Some(&(None, "ended")));
     }
 
+    /// Answers `HEAD` and `GET` with `Range: bytes=a-b` from `bytes`, and the first `GET` whose
+    /// range contains `throttled_offset` with HTTP 429.
+    struct RangeResponder {
+        bytes: Arc<Vec<u8>>,
+        throttled_offset: usize,
+        /// How many requests for `throttled_offset` are left to answer with 429.
+        throttled: Arc<std::sync::atomic::AtomicUsize>,
+    }
+
+    impl httptest::responders::Responder for RangeResponder {
+        fn respond<'a>(
+            &mut self,
+            req: &'a httptest::http::Request<httptest::bytes::Bytes>,
+        ) -> std::pin::Pin<
+            Box<
+                dyn std::future::Future<Output = httptest::http::Response<httptest::bytes::Bytes>>
+                    + Send
+                    + 'a,
+            >,
+        > {
+            let len = self.bytes.len();
+            let response = httptest::http::Response::builder().header("Accept-Ranges", "bytes");
+            let response = if req.method() == httptest::http::Method::HEAD {
+                response
+                    .status(200)
+                    .header("Content-Length", len.to_string())
+                    .body(httptest::bytes::Bytes::new())
+            } else {
+                let (start, end) = req
+                    .headers()
+                    .get("Range")
+                    .and_then(|range| range.to_str().ok()?.strip_prefix("bytes=")?.split_once('-'))
+                    .map_or((0, len - 1), |(start, end)| {
+                        let start: usize = start.parse().unwrap();
+                        let end = end.parse::<usize>().map_or(len - 1, |end| end.min(len - 1));
+                        (start, end)
+                    });
+                if (start..=end).contains(&self.throttled_offset)
+                    && self
+                        .throttled
+                        .try_update(
+                            std::sync::atomic::Ordering::SeqCst,
+                            std::sync::atomic::Ordering::SeqCst,
+                            |left| left.checked_sub(1),
+                        )
+                        .is_ok()
+                {
+                    response
+                        .status(429)
+                        .header("Content-Length", "0")
+                        .body(httptest::bytes::Bytes::new())
+                } else {
+                    response
+                        .status(206)
+                        .header("Content-Range", format!("bytes {start}-{end}/{len}"))
+                        .header("Content-Length", (end - start + 1).to_string())
+                        .body(httptest::bytes::Bytes::copy_from_slice(
+                            &self.bytes[start..=end],
+                        ))
+                }
+            };
+            let response = response.unwrap();
+            Box::pin(async move { response })
+        }
+    }
+
+    /// A 429 for a block after the file was opened makes GDAL fail the read with an error that
+    /// does not tell of the rate limit (`IReadBlock failed`), as GDAL does not retry it itself.
+    /// The real worker learns of the rate limit from GDAL's error handler and retries the read as
+    /// a rate limit, also for a dataset without retries.
+    #[tokio::test]
+    async fn it_retries_a_rate_limited_block_read_that_gdal_fails_with_another_error() {
+        use gdal::Metadata;
+        use httptest::{Expectation, Server, matchers::request};
+        const SIZE: usize = 512;
+        const THROTTLED_REQUESTS: usize = 2;
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("tiled.tif");
+        {
+            let mut source = gdal::DriverManager::get_driver_by_name("MEM")
+                .unwrap()
+                .create_with_band_type::<u8, _>("", SIZE, SIZE, 1)
+                .unwrap();
+            source
+                .set_geo_transform(&[0., 1., 0., 0., 0., -1.])
+                .unwrap();
+            source.rasterband(1).unwrap().fill(7., None).unwrap();
+            let options = gdal::raster::RasterCreationOptions::from_iter([
+                "TILED=YES",
+                "BLOCKXSIZE=256",
+                "BLOCKYSIZE=256",
+                "COMPRESS=NONE",
+            ]);
+            source
+                .create_copy(
+                    &gdal::DriverManager::get_driver_by_name("GTiff").unwrap(),
+                    &path,
+                    &options,
+                )
+                .unwrap();
+        }
+        // the byte offset of the last tile, which the read below needs
+        let last_tile_offset: usize = gdal::Dataset::open(&path)
+            .unwrap()
+            .rasterband(1)
+            .unwrap()
+            .metadata_item("BLOCK_OFFSET_1_1", "TIFF")
+            .expect("GTiff should tell the offset of a block")
+            .parse()
+            .unwrap();
+        let bytes = Arc::new(std::fs::read(&path).unwrap());
+        assert!(
+            last_tile_offset > 16384,
+            "the last tile must not be part of the header chunk, at {last_tile_offset}"
+        );
+
+        let throttled = Arc::new(std::sync::atomic::AtomicUsize::new(THROTTLED_REQUESTS));
+        let server = Server::run();
+        for method in ["HEAD", "GET"] {
+            server.expect(
+                Expectation::matching(request::method_path(method, "/tiled.tif"))
+                    .times(1..)
+                    .respond_with(RangeResponder {
+                        bytes: bytes.clone(),
+                        throttled_offset: last_tile_offset,
+                        throttled: throttled.clone(),
+                    }),
+            );
+        }
+
+        let pool = GdalProcessPool::new(
+            1,
+            1,
+            1,
+            DEFAULT_HEADER_CACHE_ENTRIES,
+            WorkerConfig {
+                retry: WorkerRetryConfig {
+                    rate_limit_wait_in_worker: Duration::ZERO,
+                    ..WorkerRetryConfig::default()
+                },
+                ..WorkerConfig::default()
+            },
+        );
+        let listener = Arc::new(RecordingListener::default());
+        let dispatcher = GdalPoolDispatcher::new(pool).with_read_status_listener(listener.clone());
+
+        let mut request = one_pixel_request(server.url_str("/tiled.tif").into());
+        let params = &mut request.0.dataset_params;
+        params.width = SIZE;
+        params.height = SIZE;
+        params.gdal_config_options = Some(vec![
+            ("GDAL_DISABLE_READDIR_ON_OPEN".into(), "EMPTY_DIR".into()),
+            ("CPL_VSIL_CURL_ALLOWED_EXTENSIONS".into(), ".tif".into()),
+        ]);
+        // no retries of the dataset: only the rate limit may be retried
+        params.retry = None;
+        let GdalRequest::Read { read_advise, .. } = &mut request.0.request else {
+            panic!("expected a pixel read request");
+        };
+        let last = isize::try_from(SIZE).unwrap() - 1;
+        read_advise.gdal_read_widow = GdalReadWindow::new([last, last].into(), [1, 1].into());
+
+        let payload = dispatcher.read_data::<u8>(request).await.unwrap();
+
+        assert!(
+            throttled.load(std::sync::atomic::Ordering::SeqCst) == 0,
+            "the block read was rate limited"
+        );
+        assert!(matches!(payload.data_variant,
+            super::super::process_common::GdalDataGridVariant::AllValid { data } if data == vec![7]));
+        let calls = listener.calls();
+        let Some((Some((throttle, true)), "throttled")) = calls.first() else {
+            panic!("expected a rate limited read, got {calls:?}");
+        };
+        assert_eq!(throttle.event.http_status, 429);
+        assert_eq!(calls.last(), Some(&(None, "ended")));
+    }
+
     fn make_request(
         dataset_hash: u64,
         band: usize,

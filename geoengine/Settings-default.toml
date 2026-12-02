@@ -307,7 +307,9 @@ GDAL_HTTP_CONNECTTIMEOUT = "10"
 # Retry requests that fail with HTTP 5xx, which object stores answer under load (GDAL's
 # default is no retry, so a single failed request fails the tile). GDAL does not retry rate
 # limits (429, 503): a worker sets `GDAL_HTTP_RETRY_CODES = "500,502,504"` unless it is set
-# here, and waits for rate limits itself, see `[gdal_process_pool.worker.retry]`.
+# here, and waits for rate limits itself, see `[gdal_process_pool.worker.retry]`. To learn of
+# rate limited block reads, which GDAL only tells in debug messages, a worker also sets
+# `CPL_DEBUG = "VSICURL,S3,GS,AZURE,ADLS,OSS,SWIFT,WEBHDFS"` unless it is set here.
 GDAL_HTTP_MAX_RETRY = "5"
 GDAL_HTTP_RETRY_DELAY = "0.5"
 # Threads per worker for decoding (`ALL_CPUS` would start a thread per CPU in every worker). With

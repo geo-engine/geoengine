@@ -137,6 +137,13 @@ pub struct WorkerConfig {
 /// `gdal_config_options` set `GDAL_HTTP_RETRY_CODES` themselves.
 pub const GDAL_HTTP_RETRY_CODES_WITHOUT_RATE_LIMITS: &str = "500,502,504";
 
+/// The debug categories (`CPL_DEBUG`) of GDAL's `/vsicurl/` and its relatives for object stores,
+/// which a worker turns on. GDAL tells of a rate limited range request of a block only in their
+/// debug messages (`VSICURL: Got response_code=429`), and fails the read with an error that does
+/// not name the status, see [`super::throttle::note_gdal_debug_message`]. A worker sets it unless
+/// its `gdal_config_options` set `CPL_DEBUG` themselves.
+pub const GDAL_CPL_DEBUG_HTTP_KEYS: &str = "VSICURL,S3,GS,AZURE,ADLS,OSS,SWIFT,WEBHDFS";
+
 /// Limits for retrying a failed GDAL open or read in a worker. They apply on top of the number
 /// of retries of a dataset (`GdalDatasetParameters::retry`), and a missing file or a denied
 /// access is never retried. `[gdal_process_pool.worker.retry]` in the settings; a worker passes
@@ -1819,7 +1826,8 @@ mod tests {
             &get_params(),
             Some(RetryProgress::default()),
             |_, _| -> Result<(), IpcProcessError> {
-                super::super::throttle::note_gdal_error_message("HTTP response code: 429");
+                // as GDAL tells of a rate limited range request of a block
+                super::super::throttle::note_gdal_debug_message("VSICURL: Got response_code=429");
                 Err(IpcProcessError::GdalError {
                     kind: IpcProcessGdalErrorKind::Unknown,
                     details: "IReadBlock failed at X offset 0, Y offset 0".to_owned(),
