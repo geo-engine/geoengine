@@ -536,7 +536,7 @@ mod tests {
         );
     }
 
-    /// The wording of GDAL 3.12 for a failed request of a multi-range read, which GTiff uses for
+    /// The wording of GDAL 3.12 for a failed request of a multi-range read, which `GTiff` uses for
     /// the blocks of a remote file.
     #[test]
     fn it_finds_rate_limits_in_failed_multi_range_requests() {
