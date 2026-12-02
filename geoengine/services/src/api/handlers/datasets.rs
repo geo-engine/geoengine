@@ -5779,6 +5779,80 @@ mod tests {
     }
 
     #[ge_context::test]
+    async fn it_tells_the_footprints_of_a_dataset_like_its_files(
+        app_ctx: PostgresContext<NoTls>,
+    ) -> Result<()> {
+        let (ctx, dataset_name) = add_multi_tile_dataset(&app_ctx, false, true).await?;
+        let db = ctx.db();
+        let dataset_id = db
+            .resolve_dataset_name_to_id(&dataset_name)
+            .await?
+            .expect("the dataset exists");
+        let meta_data = db
+            .multi_band_gdal_meta_data(
+                &DataId::Internal(InternalDataId {
+                    dataset_id: dataset_id.into(),
+                    r#type:
+                        crate::api::model::datatypes::InternalDataIdTypeTag::InternalDataIdTypeTag,
+                })
+                .into(),
+            )
+            .await?;
+        // 40 monthly steps in two parts, the tiles are in the last four months
+        let query = geoengine_datatypes::primitives::QueryRectangle::new(
+            SpatialPartition2D::new_unchecked((-180., 90.).into(), (180., -90.).into()),
+            TimeInterval::new(
+                geoengine_datatypes::primitives::TimeInstance::from_str("2022-01-01T00:00:00Z")
+                    .unwrap(),
+                geoengine_datatypes::primitives::TimeInstance::from_str("2025-05-01T00:00:00Z")
+                    .unwrap(),
+            )?,
+            BandSelection::first(),
+        );
+        let sorted = |mut steps: Vec<geoengine_operators::source::StepFootprint>| {
+            use geoengine_datatypes::primitives::AxisAlignedRectangle;
+            for step in &mut steps {
+                step.areas.sort_by(|a, b| {
+                    let key = |area: &SpatialPartition2D| {
+                        let (ul, lr) = (area.upper_left(), area.lower_right());
+                        [ul.x, ul.y, lr.x, lr.y]
+                    };
+                    key(a).partial_cmp(&key(b)).expect("finite coordinates")
+                });
+            }
+            steps
+        };
+
+        let footprints: Vec<Vec<_>> = meta_data
+            .footprints(
+                query.clone(),
+                geoengine_operators::engine::FootprintDetail::Areas,
+                geoengine_operators::engine::FootprintPurpose::Query,
+            )
+            .await?
+            .try_collect()
+            .await?;
+        let of_files: Vec<Vec<_>> = meta_data
+            .loading_info(
+                MultiBandGdalLoadingInfoQueryRectangle::with_query_rectangle(
+                    query,
+                    geoengine_operators::source::LoadingInfoResolution::Native,
+                ),
+            )
+            .await?
+            .map_ok(|part| part.footprints(&[0]))
+            .try_collect()
+            .await?;
+
+        assert_eq!(footprints.iter().map(Vec::len).collect::<Vec<_>>(), [32, 8]);
+        let (footprints, of_files) = (sorted(footprints.concat()), sorted(of_files.concat()));
+        assert!(footprints.iter().any(|step| !step.areas.is_empty()));
+        assert_eq!(footprints, of_files);
+
+        Ok(())
+    }
+
+    #[ge_context::test]
     #[allow(clippy::too_many_lines)]
     async fn it_answers_multiband_time_queries(app_ctx: PostgresContext<NoTls>) -> Result<()> {
         let (ctx, dataset_name) = add_multi_tile_dataset(&app_ctx, false, false).await?;

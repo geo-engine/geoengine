@@ -1,12 +1,9 @@
-use super::{
-    LoadingInfoResolution, MultiBandGdalLoadingInfo, MultiBandGdalLoadingInfoQueryRectangle,
-};
+use super::{MultiBandGdalLoadingInfo, MultiBandGdalLoadingInfoQueryRectangle};
 use crate::engine::{FootprintDetail, FootprintPurpose, RasterResultDescriptor};
 use crate::error::Error;
 use crate::util::Result;
 use async_trait::async_trait;
 use futures::stream::BoxStream;
-use futures::{StreamExt, TryStreamExt};
 use geoengine_datatypes::dataset::DataId;
 use geoengine_datatypes::primitives::{
     BandSelection, CacheTtlSeconds, QueryRectangle, SpatialPartition2D, TimeInterval,
@@ -35,25 +32,14 @@ pub trait MultiBandGdalMetaData: Debug + Send + Sync {
         query: MultiBandGdalLoadingInfoQueryRectangle,
     ) -> Result<MultiBandGdalLoadingInfo>;
 
-    /// Where the time steps of `query` have data, in parts of steps in a row. By default the
-    /// areas of the files of each step; a provider that can tell it cheaper overrides it.
+    /// Where the time steps of `query` have data, in parts of steps in a row. It has no default,
+    /// so that each provider answers it the cheapest way it can, e.g. without the files to read.
     async fn footprints(
         &self,
         query: QueryRectangle<SpatialPartition2D, BandSelection>,
-        _detail: FootprintDetail,
-        _purpose: FootprintPurpose,
-    ) -> Result<MultiBandGdalFootprints> {
-        let bands = query.attributes().as_vec();
-        let parts = self
-            .loading_info(
-                MultiBandGdalLoadingInfoQueryRectangle::with_query_rectangle(
-                    query,
-                    LoadingInfoResolution::Native,
-                ),
-            )
-            .await?;
-        Ok(parts.map_ok(move |part| part.footprints(&bands)).boxed())
-    }
+        detail: FootprintDetail,
+        purpose: FootprintPurpose,
+    ) -> Result<MultiBandGdalFootprints>;
 
     /// A boxed copy, for `Clone` of `Box<dyn MultiBandGdalMetaData>`.
     fn box_clone(&self) -> Box<dyn MultiBandGdalMetaData>;
@@ -73,19 +59,12 @@ pub type MultiBandGdalFootprints = BoxStream<'static, Result<Vec<StepFootprint>>
 #[derive(Clone, Debug, PartialEq)]
 pub struct StepFootprint {
     pub time: TimeInterval,
-    pub area: StepArea,
+    /// The areas with data; none for a step without data. A provider that only knows that the
+    /// step has data in the query, e.g. from a count of a catalog, gives the area of the query.
+    pub areas: Vec<SpatialPartition2D>,
     /// How long the answer holds, as the cache hint of the files it tells about; `None` for the
     /// default of the source. A tile skipped because of it may be cached only that long.
     pub cache_ttl: Option<CacheTtlSeconds>,
-}
-
-/// Where in a time step there is data.
-#[derive(Clone, Debug, PartialEq)]
-pub enum StepArea {
-    /// There is data in the query, but the provider gives no areas, e.g. from a count of a catalog.
-    DataWithoutAreas,
-    /// Within these areas; none for a step without data.
-    Areas(Vec<SpatialPartition2D>),
 }
 
 /// Gives the [`MultiBandGdalMetaData`] of a dataset. A provider without multi band GDAL datasets
