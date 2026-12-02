@@ -37,8 +37,7 @@ pub use loading_info::{
     GdalMultiBand, MultiBandGdalLoadingInfo, MultiBandGdalLoadingInfoPart, TileFile,
 };
 pub use meta_data::{
-    MultiBandGdalFootprints, MultiBandGdalMetaData, MultiBandGdalMetaDataProvider, StepArea,
-    StepFootprint,
+    MultiBandGdalFootprints, MultiBandGdalMetaData, MultiBandGdalMetaDataProvider, StepFootprint,
 };
 use num::FromPrimitive;
 use serde::{Deserialize, Serialize};
@@ -371,21 +370,15 @@ where
                 let task = crate::util::spawn_blocking(move || {
                     steps
                         .into_iter()
-                        .map(|StepFootprint { time, area }| {
-                            let bounds = match area {
-                                // the provider did not tell where: the whole query
-                                StepArea::DataWithoutAreas => {
-                                    FootprintBounds::from_boxes([query_bounds], max_boxes)
-                                }
-                                StepArea::Areas(areas) => FootprintBounds::from_boxes(
-                                    areas.iter().filter_map(|area| {
-                                        geo_transform
-                                            .spatial_to_grid_bounds(area)
-                                            .intersection(&query_bounds)
-                                    }),
-                                    max_boxes,
-                                ),
-                            };
+                        .map(|StepFootprint { time, areas }| {
+                            let bounds = FootprintBounds::from_boxes(
+                                areas.iter().filter_map(|area| {
+                                    geo_transform
+                                        .spatial_to_grid_bounds(area)
+                                        .intersection(&query_bounds)
+                                }),
+                                max_boxes,
+                            );
                             Ok(Footprint { time, bounds })
                         })
                         .collect::<Vec<Result<Footprint>>>()
@@ -1176,6 +1169,7 @@ mod tests {
         ) -> Result<MultiBandGdalFootprints> {
             let knows_availability =
                 detail == FootprintDetail::TimeSteps && self.knows_availability;
+            let query_area = query.spatial_bounds();
             Ok(self
                 .parts(query.time_interval())
                 .map_ok(move |steps| {
@@ -1183,14 +1177,14 @@ mod tests {
                         .into_iter()
                         .map(|step| {
                             // with data in every second step; otherwise from the files, of which it has none
-                            let area = if knows_availability
+                            let areas = if knows_availability
                                 && step.start().inner().div_euclid(STEP_MS) % 2 == 0
                             {
-                                StepArea::DataWithoutAreas
+                                vec![query_area]
                             } else {
-                                StepArea::Areas(vec![])
+                                vec![]
                             };
-                            StepFootprint { time: step, area }
+                            StepFootprint { time: step, areas }
                         })
                         .collect()
                 })

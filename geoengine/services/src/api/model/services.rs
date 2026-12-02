@@ -1176,6 +1176,10 @@ pub struct StacDataProviderDefinition {
     /// faster. Days without items are stored as empty for the grid cells inside the view, so
     /// their map tiles need no search. Map tiles and the boxes of a date on the map still search.
     /// Omitted values do not use it.
+    ///
+    /// Do not set it for a source whose items cover several time steps, like composites of ten
+    /// days on daily steps: the aggregation counts an item only in the step of its start, so the
+    /// later steps would read as empty.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub datetime_frequency_aggregation: Option<bool>,
     /// The time of the datasets. Omitted values come from the temporal extent of the collection,
