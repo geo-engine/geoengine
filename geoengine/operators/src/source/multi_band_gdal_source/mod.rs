@@ -3,7 +3,9 @@ use crate::engine::{
     CanonicOperatorName, MetaData, OperatorData, OperatorName, ProcessingGraphOperatorPath,
     QueryContext, QueryProcessor, SpatialGridDescriptor, TypedRasterOperator,
 };
-use crate::optimization::{OptimizableOperator, OptimizationError, SourcesMustNotUseOverviews};
+use crate::optimization::{
+    OptimizableOperator, OptimizationError, SourceOverviewLevelMustBePowerOfTwo,
+};
 use crate::source::GdalDatasetParameters;
 use crate::source::gdal_read::{
     BlockIo, ensure_overview_level_exists, overview_source, tile_stream,
@@ -600,23 +602,26 @@ impl InitializedRasterOperator for InitializedGdalSourceOperator {
         &self,
         target_resolution: SpatialResolution,
     ) -> Result<TypedRasterOperator, OptimizationError> {
-        self.ensure_resolution_is_compatible_for_optimization(target_resolution)?;
-
-        // TODO: handle cases where the original processing graph explicitly loads overviews in the source
         ensure!(
-            self.overview_level.get() == 1,
-            SourcesMustNotUseOverviews {
+            self.overview_level.is_power_of_two(),
+            SourceOverviewLevelMustBePowerOfTwo {
                 data: self.data_name.to_string(),
-                oveview_level: self.overview_level.get()
+                overview_level: self.overview_level.get(),
             }
         );
 
-        // as overview level is always 0 for now, the result descriptor contains the native resolution
-        // TODO: when allowing to optimize upon overview levels, compute the native resolution first
-        let native_resolution = self
-            .produced_result_descriptor
-            .spatial_grid
-            .spatial_resolution();
+        self.ensure_resolution_is_compatible_for_optimization(target_resolution)?;
+
+        // a source that loads an overview level already is optimized relative to the full resolution,
+        // so it continues from its level instead of starting over
+        let native_resolution = self.original_resolution_spatial_grid.map_or_else(
+            || {
+                self.produced_result_descriptor
+                    .spatial_grid
+                    .spatial_resolution()
+            },
+            |grid| grid.geo_transform().spatial_resolution(),
+        );
 
         Ok(overview_source(
             native_resolution,
@@ -2532,5 +2537,37 @@ mod tests {
             grid.validity_mask.data, expected_grid.validity_mask.data,
             "validity mask mismatch"
         );
+    }
+
+    #[tokio::test]
+    async fn it_optimizes_from_an_overview_level() {
+        let mut exe_ctx = MockExecutionContext::test_default();
+        let time_steps = vec![TimeInterval::new_unchecked(
+            TimeInstance::from_str("2025-01-01T00:00:00Z").unwrap(),
+            TimeInstance::from_str("2025-02-01T00:00:00Z").unwrap(),
+        )];
+        let files = tiles_by_file_name(&["2025-01-01_tile_x0_y0_b0.tif"]);
+        let data = add_multi_tile_dataset(&mut exe_ctx, files, time_steps);
+
+        let initialized = MultiBandGdalSource {
+            params: GdalSourceParameters::new_with_overview_level(
+                data,
+                NonZeroU32::new(2).unwrap(),
+            ),
+        }
+        .typed()
+        .initialize(ProcessingGraphOperatorPath::initialize_root(), &exe_ctx)
+        .await
+        .unwrap();
+
+        // the full resolution is 0.2, so 0.8 is level 4
+        let optimized = initialized
+            .optimize(SpatialResolution::new_unchecked(0.8, 0.8))
+            .unwrap();
+
+        let TypedRasterOperator::MultiBandGdalSource(optimized) = optimized else {
+            panic!("the optimized operator should be a multi-band GDAL source, was {optimized:?}");
+        };
+        assert_eq!(optimized.params.overview_level, NonZeroU32::new(4));
     }
 }

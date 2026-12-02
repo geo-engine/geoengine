@@ -35,9 +35,9 @@ class LayerTests(unittest.TestCase):
                     "params": {"renameBands": {"type": "rename", "values": ["blue", "green", "red"]}},
                     "sources": {
                         "rasters": [
-                            {"type": "GdalSource", "params": {"data": "ne2_raster_blue", "overviewLevel": None}},
-                            {"type": "GdalSource", "params": {"data": "ne2_raster_green", "overviewLevel": None}},
-                            {"type": "GdalSource", "params": {"data": "ne2_raster_red", "overviewLevel": None}},
+                            {"type": "GdalSource", "params": {"data": "ne2_raster_blue"}},
+                            {"type": "GdalSource", "params": {"data": "ne2_raster_green"}},
+                            {"type": "GdalSource", "params": {"data": "ne2_raster_red"}},
                         ]
                     },
                     "type": "RasterStacker",
@@ -220,7 +220,7 @@ class LayerTests(unittest.TestCase):
                 layer_id=ge.LayerId(UUID("86c81654-e572-42ed-96ee-8b38ebcd84ab")),
                 provider_id=ge.LayerProviderId(UUID("ac50ed0d-c9a0-41f8-9ce8-35fc9e38299b")),
                 processing_graph={
-                    "operator": {"params": {"data": "ndvi", "overviewLevel": None}, "type": "GdalSource"},
+                    "operator": {"params": {"data": "ndvi"}, "type": "GdalSource"},
                     "type": "Raster",
                 },
                 symbology=None,
@@ -240,7 +240,7 @@ class LayerTests(unittest.TestCase):
             layer_id=LayerId(UUID("9ee3619e-d0f9-4ced-9c44-3d407c3aed69")),
             provider_id=LayerProviderId(UUID("ac50ed0d-c9a0-41f8-9ce8-35fc9e38299b")),
             processing_graph={
-                "operator": {"params": {"data": "ndvi", "overviewLevel": None}, "type": "GdalSource"},
+                "operator": {"params": {"data": "ndvi"}, "type": "GdalSource"},
                 "type": "Raster",
             },
             symbology=RasterSymbology.from_response(

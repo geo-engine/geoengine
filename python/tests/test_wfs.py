@@ -238,7 +238,7 @@ class WfsTests(unittest.TestCase):
                         "rasters": [
                             {
                                 "type": "GdalSource",
-                                "params": {"data": "ndvi", "overviewLevel": None},
+                                "params": {"data": "ndvi"},
                             }
                         ],
                     },
@@ -407,7 +407,7 @@ class WfsTests(unittest.TestCase):
                         "rasters": [
                             {
                                 "type": "GdalSource",
-                                "params": {"data": "ndvi", "overviewLevel": None},
+                                "params": {"data": "ndvi"},
                             }
                         ],
                     },
@@ -619,7 +619,7 @@ class WfsTests(unittest.TestCase):
                     "rasters": [
                         {
                             "type": "GdalSource",
-                            "params": {"data": "ndvi", "overviewLevel": None},
+                            "params": {"data": "ndvi"},
                         }
                     ],
                 },

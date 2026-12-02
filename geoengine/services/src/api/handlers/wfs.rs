@@ -1079,10 +1079,7 @@ x;y
                     "rasters": [{
                         "type": "GdalSource",
                         "params": {
-
-                            "data": ndvi_name,
-                            "overviewLevel:": null
-
+                            "data": ndvi_name
                         }
                     }],
                 }
