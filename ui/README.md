@@ -65,7 +65,10 @@ rm -r .angular/cache
 ### Apps
 
 - The default app is the GIS app. It is located in `projects/gis`.
-- Dashboards are located under `projects/dashboards`.
+- VAT is a build variant of the GIS (`ng build gis --configuration vat`, `just ui build vat`, `just ui run vat`).
+  Its additions are in `projects/gis/src/variants/vat`.
+- `projects/eodyssey` and `projects/manager` are the other maintained apps.
+- `projects/attic` holds legacy dashboards that are no longer built or tested.
 
 ## Configuration
 

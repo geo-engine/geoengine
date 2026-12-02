@@ -31,7 +31,7 @@ enum LayerStatus {
 }
 
 @Component({
-    selector: 'geoengine-gfbio-basket-dialog',
+    selector: 'geoengine-gfbio-collection-dialog',
     templateUrl: './gfbio-collection-dialog.component.html',
     styleUrls: ['./gfbio-collection-dialog.component.scss'],
     changeDetection: ChangeDetectionStrategy.OnPush,

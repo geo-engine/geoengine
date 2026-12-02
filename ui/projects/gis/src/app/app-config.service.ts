@@ -1,12 +1,16 @@
 import {Injectable} from '@angular/core';
 import {mergeDeepOverrideLists} from '@geoengine/common';
 import {CoreConfig, CoreConfigStructure, DEFAULT_CORE_CONFIG} from '@geoengine/core';
+import {APP_VARIANT} from './variant';
 
 interface Components {
     readonly PLAYBACK: {
         readonly AVAILABLE: boolean;
     };
     readonly MAP_RESOLUTION_EXTENT_OVERLAY: {
+        readonly AVAILABLE: boolean;
+    };
+    readonly TASKS: {
         readonly AVAILABLE: boolean;
     };
 }
@@ -20,7 +24,7 @@ interface AppConfigStructure extends CoreConfigStructure {
     readonly ROUTES: Routes;
 }
 
-const APP_CONFIG_DEFAULTS = mergeDeepOverrideLists(DEFAULT_CORE_CONFIG, {
+const GIS_CONFIG_DEFAULTS = mergeDeepOverrideLists(DEFAULT_CORE_CONFIG, {
     COMPONENTS: {
         PLAYBACK: {
             AVAILABLE: false,
@@ -30,6 +34,9 @@ const APP_CONFIG_DEFAULTS = mergeDeepOverrideLists(DEFAULT_CORE_CONFIG, {
         },
         MAP_RESOLUTION_EXTENT_OVERLAY: {
             AVAILABLE: false,
+        },
+        TASKS: {
+            AVAILABLE: true,
         },
     },
     BRANDING: {
@@ -42,6 +49,8 @@ const APP_CONFIG_DEFAULTS = mergeDeepOverrideLists(DEFAULT_CORE_CONFIG, {
         MANAGER: true,
     },
 }) as AppConfigStructure;
+
+const APP_CONFIG_DEFAULTS = mergeDeepOverrideLists(GIS_CONFIG_DEFAULTS, APP_VARIANT.configDefaults);
 
 @Injectable()
 export class AppConfig extends CoreConfig {
