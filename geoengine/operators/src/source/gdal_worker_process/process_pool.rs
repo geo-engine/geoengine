@@ -919,7 +919,7 @@ impl GdalProcessPool {
                 }
                 () = sleep_until(retry_due) => {
                     // a rate limited read may start again
-                    state.try_dispatch();
+                    state.start_due_retries(Instant::now());
                     continue;
                 }
                 () = sleep_until(queue_hint_deadline) => {
@@ -1061,8 +1061,9 @@ struct BrokerState {
     /// of reads that started or were dropped since, which only wake the broker in vain.
     ///
     /// They only wake the broker. Whether a read may start is decided at the read itself (see
-    /// [`Self::waiting_retry`]), so a time is dropped once it passed: a read that finds no free
-    /// worker then starts with the next `try_dispatch`, e.g. when a worker returns.
+    /// [`Self::waiting_retry`]), so a time is dropped once the broker dispatched after it passed
+    /// ([`Self::start_due_retries`]): a read that found no free worker then starts with the next
+    /// `try_dispatch`, e.g. when a worker returns.
     retry_wakeups: BinaryHeap<Reverse<Instant>>,
     /// The rate limit domains whose reads wait, see [`DomainPause`].
     domain_pauses: FastHashMap<RateLimitDomain, DomainPause>,
@@ -1328,11 +1329,18 @@ impl BrokerState {
             .filter(|pause| now < pause.until)
     }
 
-    /// When the next rate limited read may start again, after `now`. Drops the times up to
-    /// `now` and the pauses of domains that ended, so that it does not visit the queues of all
-    /// datasets.
+    /// When the broker wakes next to start rate limited reads, see [`Self::start_due_retries`].
+    /// A time that already passed is kept until then, so that the broker wakes at once and
+    /// dispatches, also if it served something else when the time passed. Drops the pauses of
+    /// domains that ended at `now`, so that it does not visit the queues of all datasets.
     fn next_retry_due(&mut self, now: Instant) -> Option<Instant> {
         self.domain_pauses.retain(|_, pause| now < pause.until);
+        self.retry_wakeups.peek().map(|Reverse(due)| *due)
+    }
+
+    /// Starts the rate limited reads whose retry is due at `now`, as far as workers are free,
+    /// and drops the times up to `now` from [`Self::retry_wakeups`].
+    fn start_due_retries(&mut self, now: Instant) {
         while self
             .retry_wakeups
             .peek()
@@ -1340,7 +1348,7 @@ impl BrokerState {
         {
             self.retry_wakeups.pop();
         }
-        self.retry_wakeups.peek().map(|Reverse(due)| *due)
+        self.try_dispatch();
     }
 
     /// The latest rate limit of the running reads if queued reads wait for them alone: no
@@ -3415,13 +3423,13 @@ mod tests {
         assert_eq!(read_job(rx0.try_recv().unwrap()).dataset_hash, 200);
 
         std::thread::sleep(Duration::from_millis(250));
+        state.start_due_retries(Instant::now());
+        assert!(rx0.try_recv().is_err(), "no worker is free");
         assert_eq!(
             state.next_retry_due(Instant::now()),
             None,
             "the wakeup passed"
         );
-        state.try_dispatch();
-        assert!(rx0.try_recv().is_err(), "no worker is free");
 
         state.release_worker(WorkerId(0), 200, 1, None, false);
         state.try_dispatch();
@@ -3429,6 +3437,44 @@ mod tests {
         let job = read_job(rx0.try_recv().unwrap());
         assert_eq!(job.dataset_hash, 100);
         assert_eq!(job.retry.next_attempt.get(), 2);
+    }
+
+    /// The time of a retry may pass while the broker serves something else, e.g. its stats or
+    /// the queue hint, without a dispatch in between. It still wakes the broker then, which
+    /// starts the read on the free worker.
+    #[test]
+    fn it_starts_a_retry_whose_time_passed_while_the_broker_did_something_else() {
+        let (w0, mut rx0) = dummy_worker(0);
+        let mut state = BrokerState::new(vec![w0], 1, 1, SchedulingStrategy::GlobalMatrix);
+        let (retried, _retried_rx) = make_request(100, 1, window([0, 0], [255, 255]));
+
+        state.enqueue_request(retried);
+        state.try_dispatch();
+        let job = read_job(rx0.try_recv().unwrap());
+        defer(
+            &mut state,
+            WorkerId(0),
+            job,
+            Instant::now(),
+            Duration::from_millis(50),
+        );
+        assert!(
+            state.next_retry_due(Instant::now()).is_some(),
+            "the broker waits for the retry"
+        );
+
+        // the broker serves another branch of its loop while the time passes
+        std::thread::sleep(Duration::from_millis(100));
+
+        let now = Instant::now();
+        let due = state
+            .next_retry_due(now)
+            .expect("the passed time still wakes the broker");
+        assert!(due <= now, "the broker wakes at once");
+        state.start_due_retries(now);
+        let job = read_job(rx0.try_recv().expect("the free worker starts the retry"));
+        assert_eq!(job.dataset_hash, 100);
+        assert_eq!(state.next_retry_due(Instant::now()), None);
     }
 
     #[test]
@@ -3443,9 +3489,12 @@ mod tests {
         let start = Instant::now();
         let at = start.checked_sub(Duration::from_secs(10)).unwrap();
         defer(&mut state, WorkerId(0), job, at, Duration::from_secs(1));
-        assert_eq!(state.next_retry_due(start), None, "the retry is due");
+        assert!(
+            state.next_retry_due(start).is_some_and(|due| due <= start),
+            "the retry is due, so the broker wakes at once"
+        );
 
-        state.try_dispatch();
+        state.start_due_retries(start);
 
         let retry = read_job(rx0.try_recv().unwrap()).retry;
         assert_eq!(retry.next_attempt.get(), 2);
@@ -3535,10 +3584,10 @@ mod tests {
         let at = start.checked_sub(Duration::from_secs(10)).unwrap();
         defer(&mut state, worker, job, at, Duration::from_secs(1));
         state.enqueue_request(same_bucket);
-        assert_eq!(state.next_retry_due(start), None);
+        assert!(state.next_retry_due(start).is_some_and(|due| due <= start));
         assert!(state.domain_pauses.is_empty(), "the pause ended");
 
-        state.try_dispatch();
+        state.start_due_retries(start);
 
         let mut dispatched: Vec<u64> = receivers
             .iter_mut()
