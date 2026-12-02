@@ -309,7 +309,9 @@ GDAL_HTTP_CONNECTTIMEOUT = "10"
 # limits (429, 503): a worker sets `GDAL_HTTP_RETRY_CODES = "500,502,504"` unless it is set
 # here, and waits for rate limits itself, see `[gdal_process_pool.worker.retry]`. To learn of
 # rate limited block reads, which GDAL only tells in debug messages, a worker also sets
-# `CPL_DEBUG = "VSICURL,S3,GS,AZURE,ADLS,OSS,SWIFT,WEBHDFS"` unless it is set here.
+# `CPL_DEBUG = "VSICURL,S3,GS,AZURE,ADLS,OSS,SWIFT,WEBHDFS"`, or adds these to a `CPL_DEBUG` set
+# here or in a dataset. Workers log these messages only with `GDAL=debug` in the `log_spec` of
+# `[gdal_process_pool.worker.logging]`.
 GDAL_HTTP_MAX_RETRY = "5"
 GDAL_HTTP_RETRY_DELAY = "0.5"
 # Threads per worker for decoding (`ALL_CPUS` would start a thread per CPU in every worker). With

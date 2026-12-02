@@ -3083,7 +3083,7 @@ mod tests {
     /// A 429 for a block after the file was opened makes GDAL fail the read with an error that
     /// does not tell of the rate limit (`IReadBlock failed`), as GDAL does not retry it itself.
     /// The real worker learns of the rate limit from GDAL's error handler and retries the read as
-    /// a rate limit, also for a dataset without retries.
+    /// a rate limit, also for a dataset without retries and with `CPL_DEBUG=OFF`.
     #[tokio::test]
     async fn it_retries_a_rate_limited_block_read_that_gdal_fails_with_another_error() {
         use gdal::Metadata;
@@ -3167,6 +3167,8 @@ mod tests {
         params.gdal_config_options = Some(vec![
             ("GDAL_DISABLE_READDIR_ON_OPEN".into(), "EMPTY_DIR".into()),
             ("CPL_VSIL_CURL_ALLOWED_EXTENSIONS".into(), ".tif".into()),
+            // must not turn off the debug messages that tell of the rate limit
+            ("CPL_DEBUG".into(), "OFF".into()),
         ]);
         // no retries of the dataset: only the rate limit may be retried
         params.retry = None;

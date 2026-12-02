@@ -140,9 +140,33 @@ pub const GDAL_HTTP_RETRY_CODES_WITHOUT_RATE_LIMITS: &str = "500,502,504";
 /// The debug categories (`CPL_DEBUG`) of GDAL's `/vsicurl/` and its relatives for object stores,
 /// which a worker turns on. GDAL tells of a rate limited range request of a block only in their
 /// debug messages (`VSICURL: Got response_code=429`), and fails the read with an error that does
-/// not name the status, see [`super::throttle::note_gdal_debug_message`]. A worker sets it unless
-/// its `gdal_config_options` set `CPL_DEBUG` themselves.
+/// not name the status, see [`super::throttle::note_gdal_debug_message`]. A configured
+/// `CPL_DEBUG` keeps them, see [`cpl_debug_with_http_keys`].
 pub const GDAL_CPL_DEBUG_HTTP_KEYS: &str = "VSICURL,S3,GS,AZURE,ADLS,OSS,SWIFT,WEBHDFS";
+
+/// `CPL_DEBUG` with [`GDAL_CPL_DEBUG_HTTP_KEYS`] added to a configured `value`, so that no
+/// configuration turns off the detection of rate limited block reads.
+///
+/// GDAL shows all categories for `ON` and an empty value, and otherwise those that occur in the
+/// value, so `OFF` becomes `OFF,VSICURL,…`.
+pub fn cpl_debug_with_http_keys(value: Option<&str>) -> String {
+    let Some(value) = value else {
+        return GDAL_CPL_DEBUG_HTTP_KEYS.to_owned();
+    };
+    if value.is_empty() || value.eq_ignore_ascii_case("ON") {
+        return value.to_owned();
+    }
+
+    let value_upper = value.to_ascii_uppercase();
+    GDAL_CPL_DEBUG_HTTP_KEYS
+        .split(',')
+        .filter(|key| !value_upper.contains(key))
+        .fold(value.to_owned(), |mut cpl_debug, key| {
+            cpl_debug.push(',');
+            cpl_debug.push_str(key);
+            cpl_debug
+        })
+}
 
 /// Limits for retrying a failed GDAL open or read in a worker. They apply on top of the number
 /// of retries of a dataset (`GdalDatasetParameters::retry`), and a missing file or a denied
@@ -1151,6 +1175,26 @@ mod tests {
             global_tile_position: [0, 0].into(),
             global_geo_transform: real_geotransform,
         }
+    }
+
+    #[test]
+    fn it_keeps_the_http_debug_messages_in_cpl_debug() {
+        assert_eq!(cpl_debug_with_http_keys(None), GDAL_CPL_DEBUG_HTTP_KEYS);
+        assert_eq!(cpl_debug_with_http_keys(Some("ON")), "ON");
+        assert_eq!(cpl_debug_with_http_keys(Some("on")), "on");
+        assert_eq!(cpl_debug_with_http_keys(Some("")), "");
+        assert_eq!(
+            cpl_debug_with_http_keys(Some("OFF")),
+            "OFF,VSICURL,S3,GS,AZURE,ADLS,OSS,SWIFT,WEBHDFS"
+        );
+        assert_eq!(
+            cpl_debug_with_http_keys(Some("GTiff,vsicurl,S3")),
+            "GTiff,vsicurl,S3,GS,AZURE,ADLS,OSS,SWIFT,WEBHDFS"
+        );
+        assert_eq!(
+            cpl_debug_with_http_keys(Some(GDAL_CPL_DEBUG_HTTP_KEYS)),
+            GDAL_CPL_DEBUG_HTTP_KEYS
+        );
     }
 
     #[test]

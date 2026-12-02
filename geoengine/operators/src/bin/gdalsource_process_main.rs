@@ -10,8 +10,8 @@ use geoengine_operators::source::gdal_worker_process::{
         IpcChannelResult, IpcProcessError, WorkerRequest, WorkerResponse,
     },
     process_impl::{
-        GDAL_CPL_DEBUG_HTTP_KEYS, GDAL_HTTP_RETRY_CODES_WITHOUT_RATE_LIMITS, GdalDatasetHolder,
-        GdalHandling, WorkerRetryConfig, setup_client,
+        GDAL_HTTP_RETRY_CODES_WITHOUT_RATE_LIMITS, GdalDatasetHolder, GdalHandling,
+        WorkerRetryConfig, cpl_debug_with_http_keys, setup_client,
     },
     throttle::{
         is_throttling_status, note_gdal_debug_message, note_gdal_error_message,
@@ -93,6 +93,15 @@ fn reroute_gdal_logging() {
             }
         }
     });
+}
+
+/// The `CPL_DEBUG` that GDAL sees, from the config options or the environment; `None` if unset.
+fn configured_cpl_debug() -> Option<String> {
+    // GDAL returns the default for an unset option, so it must be no plausible value
+    const UNSET: &str = "\u{1}unset";
+    gdal::config::get_config_option("CPL_DEBUG", UNSET)
+        .ok()
+        .filter(|value| value != UNSET)
 }
 
 /// Configure GDAL process-global options once before any dataset is opened.
@@ -257,18 +266,20 @@ fn main() {
     let _worker_span =
         tracing::info_span!("gdal_worker", worker_id = worker_config.logging.worker_id,).entered();
 
-    // the worker and the pool retry rate limits, not GDAL, and learn of them from GDAL's debug
-    // messages of HTTP requests; the options below may override it
-    set_gdal_process_global_options(&[
-        (
-            "GDAL_HTTP_RETRY_CODES".to_owned(),
-            GDAL_HTTP_RETRY_CODES_WITHOUT_RATE_LIMITS.to_owned(),
-        ),
-        ("CPL_DEBUG".to_owned(), GDAL_CPL_DEBUG_HTTP_KEYS.to_owned()),
-    ]);
+    // the worker and the pool retry rate limits, not GDAL; the options below may override it
+    set_gdal_process_global_options(&[(
+        "GDAL_HTTP_RETRY_CODES".to_owned(),
+        GDAL_HTTP_RETRY_CODES_WITHOUT_RATE_LIMITS.to_owned(),
+    )]);
     if let Some(ref opts) = worker_config.gdal_config_options {
         set_gdal_process_global_options(opts);
     }
+    // they learn of rate limits from GDAL's debug messages of HTTP requests, which no option
+    // may turn off
+    set_gdal_process_global_options(&[(
+        "CPL_DEBUG".to_owned(),
+        cpl_debug_with_http_keys(configured_cpl_debug().as_deref()),
+    )]);
     reroute_gdal_logging();
     run(token, worker_config.retry);
 

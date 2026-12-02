@@ -1,3 +1,4 @@
+use super::process_impl::cpl_debug_with_http_keys;
 use crate::error::Error; // TODO: figure out more scoped errors!
 use crate::util::Result; // TODO: use Result with more scoped errors.
 use crate::util::input::float_option_with_nan;
@@ -156,8 +157,17 @@ impl GdalDatasetParameters {
     ///
     /// Per-open options such as `GDAL_DISABLE_READDIR_ON_OPEN` or
     /// `CPL_VSIL_CURL_ALLOWED_EXTENSIONS` can be overridden per request here.
+    ///
+    /// A `CPL_DEBUG` keeps the debug messages that the worker detects rate limits in, see
+    /// [`cpl_debug_with_http_keys`].
     pub fn gdal_config_options_for_request(&self) -> Option<Vec<(String, String)>> {
-        self.gdal_config_options.clone()
+        let mut options = self.gdal_config_options.clone()?;
+        for (key, value) in &mut options {
+            if key == "CPL_DEBUG" {
+                *value = cpl_debug_with_http_keys(Some(value));
+            }
+        }
+        Some(options)
     }
 
     pub fn max_retries(&self) -> Option<usize> {
@@ -441,6 +451,29 @@ mod rate_limit_domain_tests {
 
     fn domain(path: &str, options: &[(&str, &str)]) -> Option<RateLimitDomain> {
         params(path, options).rate_limit_domain()
+    }
+
+    #[test]
+    fn it_keeps_the_http_debug_messages_in_the_config_options_of_a_request() {
+        let with_options = params(
+            "/vsis3/bucket/a.tif",
+            &[("CPL_DEBUG", "OFF"), ("GDAL_HTTP_MAX_RETRY", "3")],
+        );
+
+        assert_eq!(
+            with_options.gdal_config_options_for_request(),
+            Some(vec![
+                (
+                    "CPL_DEBUG".to_owned(),
+                    "OFF,VSICURL,S3,GS,AZURE,ADLS,OSS,SWIFT,WEBHDFS".to_owned()
+                ),
+                ("GDAL_HTTP_MAX_RETRY".to_owned(), "3".to_owned()),
+            ])
+        );
+        assert_eq!(
+            params("/vsis3/bucket/a.tif", &[]).gdal_config_options_for_request(),
+            None
+        );
     }
 
     #[test]
