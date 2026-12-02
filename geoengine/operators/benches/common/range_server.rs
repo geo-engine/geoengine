@@ -24,6 +24,7 @@ pub struct PathCounters {
 pub struct RangeServer {
     port: u16,
     counters: Arc<Mutex<HashMap<String, Arc<PathCounters>>>>,
+    not_found: Arc<AtomicU64>,
 }
 
 impl RangeServer {
@@ -34,18 +35,25 @@ impl RangeServer {
         let counters: Arc<Mutex<HashMap<String, Arc<PathCounters>>>> = Arc::default();
 
         let server_counters = counters.clone();
+        let not_found: Arc<AtomicU64> = Arc::default();
+        let server_not_found = not_found.clone();
         std::thread::spawn(move || {
             for stream in listener.incoming().flatten() {
                 let root = root.clone();
                 let counters = server_counters.clone();
+                let not_found = server_not_found.clone();
                 std::thread::spawn(move || {
                     // a broken connection only ends this connection
-                    let _ = serve_connection(stream, &root, &counters, latency);
+                    let _ = serve_connection(stream, &root, &counters, &not_found, latency);
                 });
             }
         });
 
-        Self { port, counters }
+        Self {
+            port,
+            counters,
+            not_found,
+        }
     }
 
     /// The GDAL path of a file in the served directory.
@@ -65,6 +73,11 @@ impl RangeServer {
                     bytes + c.bytes.load(Ordering::Relaxed),
                 )
             })
+    }
+
+    /// Requests for files that do not exist, since the start.
+    pub fn not_found(&self) -> u64 {
+        self.not_found.load(Ordering::Relaxed)
     }
 
     /// `GET` requests served for all paths since the last reset.
@@ -123,6 +136,7 @@ fn serve_connection(
     stream: TcpStream,
     root: &std::path::Path,
     counters: &Mutex<HashMap<String, Arc<PathCounters>>>,
+    not_found: &AtomicU64,
     latency: Duration,
 ) -> std::io::Result<()> {
     let mut reader = BufReader::new(stream.try_clone()?);
@@ -170,6 +184,7 @@ fn serve_connection(
         .then(|| std::fs::File::open(&file_path).ok())
         .flatten();
         let Some(mut file) = file else {
+            not_found.fetch_add(1, Ordering::Relaxed);
             writer.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n")?;
             continue;
         };

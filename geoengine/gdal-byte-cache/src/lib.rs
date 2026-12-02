@@ -20,7 +20,8 @@
 //!
 //! The server deletes whole files, least recently used first (by their modification time, which
 //! every open and, once a minute, every read through an open handle sets), when the directory
-//! exceeds its size. A reader that still has a deleted file open keeps reading it. One remote
+//! exceeds its size. A reader that still has a deleted file open keeps reading it, and moves to a
+//! new file within a minute of reads. One remote
 //! file may take at most `max_file_bytes`, so that reading a whole large file cannot empty the
 //! cache.
 //!
@@ -29,7 +30,7 @@
 //! allowed to download but it is not. The version adds the file's size and modification time
 //! (`Last-Modified`), so a changed file gets a new file. The worker that asked the remote file
 //! system for a version shares it with the others through a symbolic link `<hash>.version` whose
-//! target is the version. For [`VERSION_CHECK_INTERVAL`], opening a known file costs no request,
+//! target is the version. For [`ByteCacheConfig::version_check`], opening a known file costs no request,
 //! and the remote file is only opened when a chunk is missing. After that time, or at once after
 //! [`ByteCache::forget`], a worker asks again. While the link's cache file exists, asking again
 //! downloads only the least of the file's start, whatever the dataset's
@@ -65,6 +66,9 @@ const EXTENSION: &str = "cache";
 /// The extension of the links through which workers share the versions of remote files.
 const VERSION_EXTENSION: &str = "version";
 
+/// The name of the file whose bytes workers lock while they ask for the version of a remote file.
+const VERSION_LOCKS: &str = "versions.lock";
+
 /// Remote GDAL file systems whose files are read through the cache.
 const REMOTE_FILE_SYSTEMS: [&str; 7] = [
     "/vsicurl/",
@@ -77,16 +81,10 @@ const REMOTE_FILE_SYSTEMS: [&str; 7] = [
 ];
 
 /// Files whose version a process remembers, so that it asks the remote file system for a file's
-/// version once per [`VERSION_CHECK_INTERVAL`], not for every handle (GDAL opens one per decoding
+/// version once per [`ByteCacheConfig::version_check`], not for every handle (GDAL opens one per decoding
 /// thread).
 const REMEMBERED_FILES: std::num::NonZeroUsize =
     std::num::NonZeroUsize::new(4096).expect("not zero");
-
-/// How long a process trusts a file's version before asking the remote file system again. A
-/// replaced file gets a new cache file by then if its size or modification time changed; if the
-/// remote file system reports no modification time, only after a read of it failed
-/// ([`ByteCache::forget`]).
-pub const VERSION_CHECK_INTERVAL: Duration = Duration::from_secs(60);
 
 /// The sweep deletes down to this share of the size, so that it does not delete on every run.
 const LOW_WATERMARK_PERCENT: u64 = 90;
@@ -118,6 +116,17 @@ pub struct ByteCacheConfig {
     /// how long a worker waits for chunks another worker downloads before it downloads them
     /// itself, so that a download stuck in retries does not stall every worker that needs it
     pub lock_wait: Duration,
+    /// How long the workers trust a file's version before asking the remote file system again. A
+    /// replaced file gets a new cache file by then if its size or modification time changed; if
+    /// the remote file system reports no modification time, only after a read of it failed
+    /// ([`ByteCache::forget`]).
+    pub version_check: Duration,
+    /// The least a worker downloads for missing chunks: it widens a missing run to multiples of
+    /// this size, as far as the chunks around it are missing too. More bytes, fewer requests.
+    pub fetch_bytes: u64,
+    /// Extensions of the remote files read through the cache, without the dot and in any case,
+    /// e.g. `tif` and `jp2`. Other files, e.g. `NetCDF`, are read directly.
+    pub file_extensions: Vec<String>,
 }
 
 /// Chunk counters of a process since the last [`ByteCache::take_counts`].
@@ -152,12 +161,19 @@ pub struct ByteCache {
     directory: PathBuf,
     max_file_bytes: u64,
     lock_wait: Duration,
+    version_trust: Duration,
+    /// [`ByteCacheConfig::fetch_bytes`] in chunks, at least 1
+    fetch_chunks: u64,
+    /// [`ByteCacheConfig::file_extensions`]
+    file_extensions: Vec<String>,
     hits: AtomicU64,
     misses: AtomicU64,
     waited: AtomicU64,
     write_failures: AtomicU64,
     /// version and when it was checked, by key and inner path
     versions: std::sync::Mutex<lru::LruCache<FileId, (Version, Instant)>>,
+    /// The file whose bytes workers lock while they ask for a file's version ([`VersionLock`]).
+    version_locks: PathBuf,
 }
 
 impl ByteCache {
@@ -169,6 +185,12 @@ impl ByteCache {
             waited: self.waited.swap(0, Ordering::Relaxed),
             write_failures: self.write_failures.swap(0, Ordering::Relaxed),
         }
+    }
+
+    /// Whether the worker reads `path` through the cache: its extension is one of
+    /// [`ByteCacheConfig::file_extensions`]. [`wrap`] decides whether it is a remote file.
+    pub fn caches(&self, path: &Path) -> bool {
+        has_extension(path, &self.file_extensions)
     }
 
     /// Forgets the versions of the remote file `inner` (e.g. `/vsicurl/https://...`), so that the
@@ -277,11 +299,15 @@ pub fn install(config: &ByteCacheConfig) -> std::io::Result<&'static ByteCache> 
         directory: config.directory.clone(),
         max_file_bytes: config.max_file_bytes,
         lock_wait: config.lock_wait,
+        version_trust: config.version_check,
+        fetch_chunks: (config.fetch_bytes / CHUNK_SIZE).max(1),
+        file_extensions: config.file_extensions.clone(),
         hits: AtomicU64::new(0),
         misses: AtomicU64::new(0),
         waited: AtomicU64::new(0),
         write_failures: AtomicU64::new(0),
         versions: std::sync::Mutex::new(lru::LruCache::new(REMEMBERED_FILES)),
+        version_locks: config.directory.join(VERSION_LOCKS),
     }));
     // SAFETY: GDAL copies the callbacks but keeps the prefix pointer, so the prefix is a static
     // string; `cache` is never freed, as every handle refers to it
@@ -295,8 +321,12 @@ pub fn install(config: &ByteCacheConfig) -> std::io::Result<&'static ByteCache> 
         (*callbacks).tell = Some(tell);
         (*callbacks).seek = Some(seek);
         (*callbacks).read = Some(read);
+        // COG reads were as fast with multi-range reads as with advised reads and threaded decoding
         (*callbacks).read_multi_range = Some(read_multi_range);
+        (*callbacks).advise_read = Some(advise_read);
         (*callbacks).eof = Some(eof);
+        (*callbacks).error = Some(error);
+        (*callbacks).clear_err = Some(clear_err);
         (*callbacks).close = Some(close);
         // no buffering on top: the cache file and the page cache are the buffer
         (*callbacks).nBufferSize = 0;
@@ -322,6 +352,17 @@ pub fn install(config: &ByteCacheConfig) -> std::io::Result<&'static ByteCache> 
 pub fn wrap(path: &Path, key: &str) -> Option<PathBuf> {
     let path = path.to_str()?;
     (is_cache_stem(key) && is_remote(path)).then(|| PathBuf::from(format!("{PREFIX}{key}{path}")))
+}
+
+/// Whether the file name of `path` ends in one of `extensions`, ignoring case and a URL's query.
+fn has_extension(path: &Path, extensions: &[String]) -> bool {
+    let Some(path) = path.to_str() else {
+        return false;
+    };
+    let path = path.split(['?', '#']).next().unwrap_or(path);
+    let name = path.rsplit('/').next().unwrap_or(path);
+    name.rsplit_once('.')
+        .is_some_and(|(_, extension)| extensions.iter().any(|e| e.eq_ignore_ascii_case(extension)))
 }
 
 fn is_remote(path: &str) -> bool {
@@ -353,7 +394,8 @@ unsafe fn inner_path(filename: *const c_char) -> Option<CString> {
 /// Deletes the least recently used remote files while the directory holds more than
 /// `size_bytes`, down to [`LOW_WATERMARK_PERCENT`] of it; with a size of 0, all of them. Counts
 /// the allocated blocks, not the length, as the files are sparse. Touches only files the cache
-/// names ([`is_cache_stem`]). Also deletes the version links of deleted files.
+/// names ([`is_cache_stem`]). Also deletes the version links of deleted files, and links that
+/// workers left behind when they died.
 /// Returns the bytes kept and the files deleted.
 ///
 /// # Errors
@@ -377,6 +419,16 @@ pub fn sweep(directory: &Path, size_bytes: u64) -> std::io::Result<(u64, u64)> {
                 .ok()
                 .and_then(|target| target.to_str()?.rsplit(' ').next().map(str::to_string));
             links.push((path, stem));
+            continue;
+        }
+        // a link a worker was replacing when it died (see `share`)
+        if meta.is_symlink() && stem_ok {
+            let old = meta
+                .modified()
+                .is_ok_and(|at| at.elapsed().is_ok_and(|age| age > TOUCH_INTERVAL));
+            if old {
+                let _ = std::fs::remove_file(&path);
+            }
             continue;
         }
         let ours = meta.is_file()
@@ -477,6 +529,28 @@ impl CacheFile {
         ChunkLock::wait(&self.file, self.size + first, count, limit)
     }
 
+    /// The chunks of `first..=last` whose map bytes other handles hold locks on, as runs in any
+    /// order: what other workers download right now.
+    fn locked(&self, first: u64, last: u64) -> Vec<(u64, u64)> {
+        let mut held = Vec::new();
+        // the kernel reports one conflicting lock per call, not always the first
+        let mut open = vec![(first, last)];
+        while let Some((a, b)) = open.pop() {
+            let Some((c, d)) = conflicting_lock(&self.file, self.size + a, b - a + 1) else {
+                continue;
+            };
+            let (c, d) = (c.saturating_sub(self.size).max(a), (d - self.size).min(b));
+            held.push((c, d));
+            if a < c {
+                open.push((a, c - 1));
+            }
+            if d < b {
+                open.push((d + 1, b));
+            }
+        }
+        held
+    }
+
     fn allocated(&self) -> u64 {
         self.file.metadata().map_or(u64::MAX, |m| m.blocks() * 512)
     }
@@ -547,6 +621,30 @@ fn fcntl_lock(
     }
 }
 
+/// The first and last byte of a lock another open file description holds in bytes
+/// `start..start + len`, if any. `None` also if the file system has no such locks.
+fn conflicting_lock(file: &File, start: u64, len: u64) -> Option<(u64, u64)> {
+    // SAFETY: an all-zero `flock` is valid; the fields below are set as `fcntl` expects
+    let mut lock: libc::flock = unsafe { std::mem::zeroed() };
+    lock.l_type = libc::F_WRLCK as libc::c_short;
+    lock.l_whence = libc::SEEK_SET as libc::c_short;
+    lock.l_start = start as libc::off_t;
+    lock.l_len = len as libc::off_t;
+    // SAFETY: a valid descriptor and a valid `flock`, which the kernel fills
+    if unsafe { libc::fcntl(file.as_raw_fd(), libc::F_OFD_GETLK, &raw mut lock) } != 0
+        || c_int::from(lock.l_type) == libc::F_UNLCK
+    {
+        return None;
+    }
+    let first = (lock.l_start as u64).max(start);
+    // a length of 0 is a lock to the end of the file
+    let last = match lock.l_len {
+        0 => start + len - 1,
+        n => (lock.l_start as u64 + n as u64 - 1).min(start + len - 1),
+    };
+    (first <= last).then_some((first, last))
+}
+
 /// An open file: the inner handle, its cache file, and the position.
 struct Handle {
     cache: &'static ByteCache,
@@ -554,13 +652,23 @@ struct Handle {
     path: CString,
     /// opened at the first missing chunk, null before: reads from the cache need no request
     inner: std::cell::Cell<*mut gdal_sys::VSILFILE>,
-    /// `None` if it could not be opened, e.g. a full directory: reads then go to the inner file
+    /// `None` if it could not be opened, e.g. a full directory, or the remote file has a newer
+    /// version than this handle opened: reads then go to the inner file
     file: Option<CacheFile>,
+    /// the key and the version this handle opened
+    key: String,
+    stem: String,
     size: u64,
     position: u64,
     eof: bool,
+    /// a read failed, e.g. a download; GDAL asks for it to tell a failure from the file's end
+    failed: bool,
     /// when this handle last marked its file as used
     touched: Instant,
+    /// the cache's `fetch_chunks`
+    fetch_chunks: u64,
+    /// whether the last chunks could not be written, e.g. a full directory
+    unstored: std::cell::Cell<bool>,
 }
 
 impl Handle {
@@ -572,57 +680,41 @@ impl Handle {
         }
         let len = (end - offset) as usize;
         if self.touched.elapsed() >= TOUCH_INTERVAL {
-            // a worker keeps its dataset open, so reads that hit the cache must mark it as used
-            if let Some(file) = &self.file {
-                let _ = file.file.set_modified(SystemTime::now());
-            }
+            self.check_file();
             self.touched = Instant::now();
         }
         let Some(file) = &self.file else {
-            return self
-                .inner_read(offset, &mut buffer[..len])
-                .map_or(0, |()| len);
+            let read = self.inner_read(offset, &mut buffer[..len]);
+            self.failed |= read.is_err();
+            return read.map_or(0, |()| len);
         };
         let (first, last) = (offset / CHUNK_SIZE, (end - 1) / CHUNK_SIZE);
         let present = file.present(first, last);
         let hits: u64 = present.iter().map(|&b| u64::from(b == 1)).sum();
         self.cache.hits.fetch_add(hits, Ordering::Relaxed);
 
-        // download each run of missing chunks once: under a lock on its map bytes, so that other
-        // workers missing them wait and then read them. Downloaded bytes go straight to the
-        // caller's buffer.
+        // download the runs of missing chunks once, see `fetch`. Downloaded bytes go straight to
+        // the caller's buffer.
+        let wanted: Vec<(u64, u64)> = runs(present.len(), |i| present[i] != 1)
+            .into_iter()
+            .map(|(a, b)| self.widen(file, first + a, first + b))
+            .collect();
+        let Ok(fetched) = self.fetch(file, &wanted) else {
+            self.failed = true;
+            return 0;
+        };
         let mut downloaded = vec![false; present.len()];
-        for (a, b) in runs(present.len(), |i| present[i] != 1) {
-            let (a, b) = (first + a, first + b);
-            let _lock = file.lock(a, b - a + 1, self.cache.lock_wait);
-            let now = file.present(a, b);
-            let missing = runs(now.len(), |i| now[i] != 1);
-            let still = missing.iter().map(|(c, d)| d - c + 1).sum::<u64>();
-            self.cache
-                .waited
-                .fetch_add(b - a + 1 - still, Ordering::Relaxed);
-            for (c, d) in missing {
-                let (c, d) = (a + c, a + d);
-                let start = c * CHUNK_SIZE;
-                let mut bytes = vec![0_u8; (d * CHUNK_SIZE + self.chunk_len(d) - start) as usize];
-                if self.inner_read(start, &mut bytes).is_err() {
-                    return 0;
-                }
-                self.cache.misses.fetch_add(d - c + 1, Ordering::Relaxed);
-                // as many chunks as the file's share still holds; the rest is served, not stored.
-                // shortcut: workers storing runs of one file at once may each see room and exceed
-                // its share by their runs; lock the whole map while checking if that matters.
-                let room = self.cache.max_file_bytes.saturating_sub(file.allocated()) / CHUNK_SIZE;
-                let chunks = (d - c + 1).min(room);
-                if chunks > 0 && file.store(c, chunks, &bytes).is_err() {
-                    self.cache.failed_write();
-                }
-                let (from, to) = (offset.max(start), end.min(start + bytes.len() as u64));
+        for (c, bytes) in &fetched {
+            let start = c * CHUNK_SIZE;
+            let (from, to) = (offset.max(start), end.min(start + bytes.len() as u64));
+            if from < to {
                 buffer[(from - offset) as usize..(to - offset) as usize]
                     .copy_from_slice(&bytes[(from - start) as usize..(to - start) as usize]);
-                for chunk in c..=d {
-                    downloaded[(chunk - first) as usize] = true;
-                }
+            }
+            // a widened run reaches beyond the read
+            let d = c + (bytes.len() as u64).div_ceil(CHUNK_SIZE) - 1;
+            for chunk in (*c).max(first)..=d.min(last) {
+                downloaded[(chunk - first) as usize] = true;
             }
         }
 
@@ -635,19 +727,184 @@ impl Handle {
                 // e.g. a disk error: the cached bytes are unknown, so read them from the source
                 && self.inner_read(from, part).is_err()
             {
+                self.failed = true;
                 return 0;
             }
         }
         len
     }
 
+    /// What a handle that stays open must do now and then, as a worker keeps its datasets open.
+    fn check_file(&mut self) {
+        let Some(file) = &self.file else { return };
+        // The remote file was replaced: this handle's driver read the old version, so it reads
+        // on as without the cache, and stores no bytes of the new version in the old one's file.
+        if known(self.cache, &self.key, &self.path).is_some_and(|now| now.stem != self.stem) {
+            self.file = None;
+        // The sweep deleted the file: move to a new one, so that the deleted one's space is
+        // freed and the chunks this handle downloads reach the other workers again.
+        } else if file.file.metadata().is_ok_and(|meta| meta.nlink() == 0) {
+            self.file = CacheFile::open(&self.cache.directory, &self.stem, self.size).ok();
+        } else {
+            // reads that hit the cache must mark the file as used
+            let _ = file.file.set_modified(SystemTime::now());
+        }
+    }
+
+    /// The run of missing chunks `a..=b`, widened to multiples of the fetch size as far as the
+    /// chunks before and after it are missing, too: one request then also brings what the next
+    /// reads would ask for one by one.
+    fn widen(&self, file: &CacheFile, a: u64, b: u64) -> (u64, u64) {
+        let n = self.fetch_chunks;
+        if n <= 1 {
+            return (a, b);
+        }
+        let low = a / n * n;
+        let high = ((b / n + 1) * n - 1).min((self.size - 1) / CHUNK_SIZE);
+        let before = if low < a {
+            file.present(low, a - 1)
+        } else {
+            Vec::new()
+        };
+        let after = if b < high {
+            file.present(b + 1, high)
+        } else {
+            Vec::new()
+        };
+        let missing = |byte: &&u8| **byte != 1;
+        (
+            a - before.iter().rev().take_while(missing).count() as u64,
+            b + after.iter().take_while(missing).count() as u64,
+        )
+    }
+
+    /// Downloads what is still missing of the runs `wanted` (ascending, apart) and stores it:
+    /// under locks on their map bytes, so that other workers missing the same chunks wait and
+    /// then read them. Several runs are downloaded in one round, which the remote file systems
+    /// do in parallel. Returns the downloaded runs by their first chunk.
+    ///
+    /// First the parts nobody else downloads, then the parts others hold locks on: waiting for
+    /// those first would put this worker's own request behind theirs, though the two can run at
+    /// the same time.
+    fn fetch(&self, file: &CacheFile, wanted: &[(u64, u64)]) -> Result<Vec<(u64, Vec<u8>)>, ()> {
+        // No locks for chunks that cannot be stored (the file's share is used up, or writes
+        // fail): workers waiting for them would find them missing and download them one by one.
+        let room = self.cache.max_file_bytes.saturating_sub(file.allocated()) / CHUNK_SIZE;
+        if room == 0 || self.unstored.get() {
+            return self.fetch_runs(file, wanted, None);
+        }
+        // one limit for all waits of a read, however many runs it has
+        let deadline = Instant::now() + self.cache.lock_wait;
+        let (mut free, mut busy) = (Vec::new(), Vec::new());
+        for &(a, b) in wanted {
+            let held = merge(file.locked(a, b));
+            let mut next = a;
+            for &(c, d) in &held {
+                if next < c {
+                    free.push((next, c - 1));
+                }
+                next = d + 1;
+            }
+            if next <= b {
+                free.push((next, b));
+            }
+            busy.extend(held);
+        }
+        let mut fetched = self.fetch_runs(file, &free, Some(deadline))?;
+        fetched.extend(self.fetch_runs(file, &busy, Some(deadline))?);
+        Ok(fetched)
+    }
+
+    /// [`Self::fetch`] for runs that are locked together, until `deadline`; without one, without
+    /// locks.
+    fn fetch_runs(
+        &self,
+        file: &CacheFile,
+        wanted: &[(u64, u64)],
+        deadline: Option<Instant>,
+    ) -> Result<Vec<(u64, Vec<u8>)>, ()> {
+        if wanted.is_empty() {
+            return Ok(Vec::new());
+        }
+        // ascending, so workers that want the same runs never wait for each other in a circle
+        let _locks: Vec<_> = deadline
+            .into_iter()
+            .flat_map(|deadline| {
+                wanted.iter().map(move |&(a, b)| {
+                    let limit = deadline.saturating_duration_since(Instant::now());
+                    file.lock(a, b - a + 1, limit)
+                })
+            })
+            .collect();
+        let mut missing = Vec::new();
+        for &(a, b) in wanted {
+            let now = file.present(a, b);
+            let still = runs(now.len(), |i| now[i] != 1);
+            let count = still.iter().map(|(c, d)| d - c + 1).sum::<u64>();
+            self.cache
+                .waited
+                .fetch_add(b - a + 1 - count, Ordering::Relaxed);
+            missing.extend(still.into_iter().map(|(c, d)| (a + c, a + d)));
+        }
+        let mut fetched: Vec<(u64, Vec<u8>)> = missing
+            .iter()
+            .map(|&(c, d)| {
+                let len = d * CHUNK_SIZE + self.chunk_len(d) - c * CHUNK_SIZE;
+                (c, vec![0_u8; len as usize])
+            })
+            .collect();
+        self.inner_read_runs(&mut fetched)?;
+        for ((c, bytes), &(_, d)) in fetched.iter().zip(&missing) {
+            self.cache.misses.fetch_add(d - c + 1, Ordering::Relaxed);
+            // as many chunks as the file's share still holds; the rest is served, not stored.
+            // shortcut: workers storing runs of one file at once may each see room and exceed
+            // its share by their runs; lock the whole map while checking if that matters.
+            let room = self.cache.max_file_bytes.saturating_sub(file.allocated()) / CHUNK_SIZE;
+            let chunks = (d - c + 1).min(room);
+            if chunks > 0 {
+                let failed = file.store(*c, chunks, bytes).is_err();
+                self.unstored.set(failed);
+                if failed {
+                    self.cache.failed_write();
+                }
+            }
+        }
+        Ok(fetched)
+    }
+
+    /// Downloads the missing chunks of the byte ranges `(offset, length)` that a driver is about
+    /// to read, all in one round: the reads then find them in the cache. Not for a file near its
+    /// share, whose chunks would not be stored and so be downloaded twice.
+    fn prefetch(&self, ranges: &[(u64, u64)]) {
+        let Some(file) = &self.file else { return };
+        let mut wanted = Vec::new();
+        for &(offset, len) in ranges {
+            let end = offset.saturating_add(len).min(self.size);
+            if offset >= end {
+                continue;
+            }
+            let (first, last) = (offset / CHUNK_SIZE, (end - 1) / CHUNK_SIZE);
+            let present = file.present(first, last);
+            wanted.extend(
+                runs(present.len(), |i| present[i] != 1)
+                    .into_iter()
+                    .map(|(a, b)| self.widen(file, first + a, first + b)),
+            );
+        }
+        let wanted = merge(wanted);
+        let bytes = wanted.iter().map(|(a, b)| (b - a + 1) * CHUNK_SIZE).sum();
+        if self.cache.max_file_bytes.saturating_sub(file.allocated()) >= bytes {
+            // a failure shows again in the read that needs the bytes
+            let _ = self.fetch(file, &wanted);
+        }
+    }
+
     fn chunk_len(&self, index: u64) -> u64 {
         CHUNK_SIZE.min(self.size - index * CHUNK_SIZE)
     }
 
-    /// Reads exactly `buffer.len()` bytes at `start` from the inner file, which it opens first if
-    /// this handle has not yet.
-    fn inner_read(&self, start: u64, buffer: &mut [u8]) -> Result<(), ()> {
+    /// The inner file, which it opens first if this handle has not yet.
+    fn inner(&self) -> Result<*mut gdal_sys::VSILFILE, ()> {
         if self.inner.get().is_null() {
             // SAFETY: a valid path; the handle is closed in `close`. The size is known, so the open
             // need not download the file's start (`GDAL_INGESTED_BYTES_AT_OPEN`, at least one chunk)
@@ -659,7 +916,12 @@ impl Handle {
             }
             self.inner.set(inner);
         }
-        let inner = self.inner.get();
+        Ok(self.inner.get())
+    }
+
+    /// Reads exactly `buffer.len()` bytes at `start` from the inner file.
+    fn inner_read(&self, start: u64, buffer: &mut [u8]) -> Result<(), ()> {
+        let inner = self.inner()?;
         // SAFETY: `inner` is open until `close`, and `buffer` holds `buffer.len()` bytes
         let got = unsafe {
             if gdal_sys::VSIFSeekL(inner, start, 0 /* SEEK_SET */) != 0 {
@@ -669,6 +931,48 @@ impl Handle {
         };
         (got == buffer.len()).then_some(()).ok_or(())
     }
+
+    /// Fills the buffers of `runs`, each from its first chunk on, from the inner file: several in
+    /// one multi-range read.
+    fn inner_read_runs(&self, runs: &mut [(u64, Vec<u8>)]) -> Result<(), ()> {
+        if let [(c, bytes)] = runs {
+            return self.inner_read(*c * CHUNK_SIZE, bytes);
+        }
+        if runs.is_empty() {
+            return Ok(());
+        }
+        let inner = self.inner()?;
+        let offsets: Vec<u64> = runs.iter().map(|(c, _)| c * CHUNK_SIZE).collect();
+        let sizes: Vec<usize> = runs.iter().map(|(_, bytes)| bytes.len()).collect();
+        let mut data: Vec<*mut c_void> = runs
+            .iter_mut()
+            .map(|(_, bytes)| bytes.as_mut_ptr().cast())
+            .collect();
+        // SAFETY: `inner` is open until `close`; each buffer holds its size
+        let result = unsafe {
+            gdal_sys::VSIFReadMultiRangeL(
+                c_int::try_from(runs.len()).map_err(|_| ())?,
+                data.as_mut_ptr(),
+                offsets.as_ptr(),
+                sizes.as_ptr(),
+                inner,
+            )
+        };
+        (result == 0).then_some(()).ok_or(())
+    }
+}
+
+/// Runs `(first, last)` sorted, with those that overlap or touch joined.
+fn merge(mut runs: Vec<(u64, u64)>) -> Vec<(u64, u64)> {
+    runs.sort_unstable();
+    let mut out: Vec<(u64, u64)> = Vec::new();
+    for (a, b) in runs {
+        match out.last_mut() {
+            Some((_, last)) if a <= *last + 1 => *last = (*last).max(b),
+            _ => out.push((a, b)),
+        }
+    }
+    out
 }
 
 /// The runs `(first, last)` of consecutive indices below `len` that `pick` selects.
@@ -699,21 +1003,61 @@ fn lock<T>(mutex: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 /// The link through which workers share the version of a remote file: a SHA-256 of key and inner
 /// path.
 fn version_link(cache: &ByteCache, key: &str, inner: &[u8]) -> PathBuf {
+    cache.directory.join(format!(
+        "{}.{VERSION_EXTENSION}",
+        hex(&file_hash(key, inner))
+    ))
+}
+
+/// A SHA-256 of key and inner path.
+fn file_hash(key: &str, inner: &[u8]) -> [u8; 32] {
     let mut hash = Sha256::new();
     hash.update(key.as_bytes());
     hash.update([0]);
     hash.update(inner);
-    cache
-        .directory
-        .join(format!("{}.{VERSION_EXTENSION}", hex(&hash.finalize())))
+    hash.finalize().into()
+}
+
+/// Held by the one worker that asks the remote file system for the version of a file, so that
+/// workers that open a file nobody knows at the same time ask once: the others wait and take the
+/// version from its link. Without the lock, e.g. after waiting [`ByteCacheConfig::lock_wait`], a
+/// worker asks itself.
+struct VersionLock {
+    /// Holds the lock: opened for this lock alone, so that the lock also keeps out the other
+    /// threads of this process, and closing it releases the lock.
+    _file: Option<File>,
+}
+
+impl VersionLock {
+    fn wait(cache: &ByteCache, key: &str, inner: &CStr) -> Self {
+        // one of 2^20 bytes per file; files that share a byte only wait for each other
+        let hash = file_hash(key, inner.to_bytes());
+        let byte = u64::from(u32::from_be_bytes([0, hash[0], hash[1], hash[2]]) >> 4);
+        let file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW)
+            .open(&cache.version_locks)
+            .ok()
+            .filter(|file| {
+                // kept until the file closes, not until the `ChunkLock` drops
+                ChunkLock::wait(file, byte, 1, cache.lock_wait)
+                    .map(std::mem::forget)
+                    .is_some()
+            });
+        Self { _file: file }
+    }
 }
 
 /// The version of a remote file that this or another worker checked less than
-/// [`VERSION_CHECK_INTERVAL`] ago.
+/// [`ByteCacheConfig::version_check`] ago.
 fn known(cache: &ByteCache, key: &str, inner: &CStr) -> Option<Version> {
     let id = (key.to_string(), inner.to_bytes().to_vec());
     if let Some((version, checked)) = lock(&cache.versions).get(&id)
-        && checked.elapsed() < VERSION_CHECK_INTERVAL
+        && checked.elapsed() < cache.version_trust
     {
         return Some(version.clone());
     }
@@ -724,7 +1068,7 @@ fn known(cache: &ByteCache, key: &str, inner: &CStr) -> Option<Version> {
         .ok()?
         .elapsed()
         .ok()?;
-    if age >= VERSION_CHECK_INTERVAL {
+    if age >= cache.version_trust {
         return None;
     }
     let target = std::fs::read_link(&link).ok()?;
@@ -739,11 +1083,26 @@ fn known(cache: &ByteCache, key: &str, inner: &CStr) -> Option<Version> {
     Some(version)
 }
 
+/// The target of the link of a remote file that does not exist.
+const MISSING: &str = "missing";
+
+/// Whether a worker found less than [`ByteCacheConfig::version_check`] ago that the remote file
+/// does not exist. The sweep deletes such links, so a new file is found after its interval at the
+/// latest.
+fn known_missing(cache: &ByteCache, key: &str, inner: &CStr) -> bool {
+    let link = version_link(cache, key, inner.to_bytes());
+    let fresh = std::fs::symlink_metadata(&link)
+        .and_then(|meta| meta.modified())
+        .is_ok_and(|at| at.elapsed().is_ok_and(|age| age < cache.version_trust));
+    fresh && std::fs::read_link(&link).is_ok_and(|target| target.as_os_str() == MISSING)
+}
+
 /// Whether this or another worker knew a version of the remote file, even an outdated one: the
 /// cache then holds the file's start, so checking the version need not download it again.
 fn seen(cache: &ByteCache, key: &str, inner: &CStr) -> bool {
     lock(&cache.versions).contains(&(key.to_string(), inner.to_bytes().to_vec()))
-        || std::fs::symlink_metadata(version_link(cache, key, inner.to_bytes())).is_ok()
+        || std::fs::read_link(version_link(cache, key, inner.to_bytes()))
+            .is_ok_and(|target| target.as_os_str() != MISSING)
 }
 
 /// Runs `f` with an open of a remote file downloading only the least of its start
@@ -759,7 +1118,6 @@ unsafe fn with_least_ingest<R>(f: impl FnOnce() -> R) -> R {
 /// Remembers the version of a remote file that the inner file system just reported, for this
 /// worker and, through its link, for the others.
 fn remember(cache: &ByteCache, key: &str, inner: &CStr, stat: &libc::stat64) -> Version {
-    static TEMPORARY: AtomicU64 = AtomicU64::new(0);
     let (size, mtime) = (stat.st_size as u64, stat.st_mtime);
     let mut hash = Sha256::new();
     hash.update(key.as_bytes());
@@ -777,20 +1135,30 @@ fn remember(cache: &ByteCache, key: &str, inner: &CStr, stat: &libc::stat64) -> 
         (key.to_string(), inner.to_bytes().to_vec()),
         (version.clone(), Instant::now()),
     );
-    // replaced at once by a rename, so another worker reads the old or the new version
+    share(
+        cache,
+        key,
+        inner,
+        &format!("{size} {mtime} {}", version.stem),
+    );
+    version
+}
+
+/// Sets the link of a remote file to `target`, for the other workers.
+fn share(cache: &ByteCache, key: &str, inner: &CStr, target: &str) {
+    static TEMPORARY: AtomicU64 = AtomicU64::new(0);
+    // replaced at once by a rename, so another worker reads the old or the new target
     let link = version_link(cache, key, inner.to_bytes());
     let temporary = link.with_extension(format!(
         "{}-{}",
         std::process::id(),
         TEMPORARY.fetch_add(1, Ordering::Relaxed)
     ));
-    let target = format!("{size} {mtime} {}", version.stem);
     if std::os::unix::fs::symlink(target, &temporary).is_ok()
         && std::fs::rename(&temporary, &link).is_err()
     {
         let _ = std::fs::remove_file(&temporary);
     }
-    version
 }
 
 /// Runs `f` with the GDAL config option `name` set to `value` in this thread.
@@ -834,9 +1202,24 @@ unsafe extern "C" fn open(
     let Ok(inner) = CString::new(inner) else {
         return std::ptr::null_mut();
     };
-    let (version, handle) = match known(cache, key, &inner) {
+    let mut version_lock = None;
+    let known = known(cache, key, &inner).or_else(|| {
+        // another worker may ask for the version right now: wait for it and its answer
+        version_lock = Some(VersionLock::wait(cache, key, &inner));
+        self::known(cache, key, &inner)
+    });
+    let (version, handle) = match known {
         Some(version) => (version, std::ptr::null_mut()),
+        // the workers that waited while another one found no file need not ask again
+        None if known_missing(cache, key, &inner) => {
+            set_errno(true);
+            return std::ptr::null_mut();
+        }
         None => {
+            // GDAL keeps a file's size and modification time for the life of the process, so
+            // without this, a worker that knew the file would report its old version unasked
+            // SAFETY: a valid path
+            unsafe { gdal_sys::VSICurlPartialClearCache(inner.as_ptr()) };
             // SAFETY: a valid path and buffer; the handle is closed in `close` or below. Opened as
             // without the cache, with errors reported, so that a missing file stays "not found"
             // (see `open_failed`); the stat after it is answered from what the open learned.
@@ -844,7 +1227,11 @@ unsafe extern "C" fn open(
                 VSIErrorReset();
                 let handle = gdal_sys::VSIFOpenExL(inner.as_ptr(), c"rb".as_ptr(), 1);
                 if handle.is_null() {
-                    open_failed();
+                    let not_found = not_found();
+                    if not_found {
+                        share(cache, key, &inner, MISSING);
+                    }
+                    set_errno(not_found);
                     return None;
                 }
                 let mut stat: libc::stat64 = std::mem::zeroed();
@@ -870,6 +1257,7 @@ unsafe extern "C" fn open(
             checked
         }
     };
+    drop(version_lock);
     let size = version.size;
     let file = CacheFile::open(&cache.directory, &version.stem, size)
         .inspect_err(|_| cache.failed_write())
@@ -879,31 +1267,40 @@ unsafe extern "C" fn open(
         path: inner,
         inner: std::cell::Cell::new(handle),
         file,
+        key: key.to_string(),
+        stem: version.stem,
         size,
         position: 0,
         eof: false,
+        failed: false,
         touched: Instant::now(),
+        fetch_chunks: cache.fetch_chunks,
+        unstored: std::cell::Cell::new(false),
     }))
     .cast()
 }
 
-/// Sets `errno` for GDAL, which reports a failed open of the plugin as `<path>: strerror(errno)`:
-/// "No such file or directory" for a remote file that does not exist (HTTP 404, or an object
-/// store's "object not found"), as the worker tells missing files by that message, and an I/O
-/// error otherwise, not whatever `errno` was left.
+/// Whether the inner open failed because the remote file does not exist: HTTP 404, or an object
+/// store's "object not found".
 ///
 /// # Safety
 /// Call right after the inner open failed, before other GDAL calls.
-unsafe fn open_failed() {
+unsafe fn not_found() -> bool {
     // SAFETY: GDAL returns its last error and message, the message valid until the next error
-    let not_found = unsafe {
+    unsafe {
         let msg = VSIGetLastErrorMsg();
         VSIGetLastErrorNo() == VSIE_OBJECT_NOT_FOUND
             || (!msg.is_null()
                 && CStr::from_ptr(msg)
                     .to_bytes()
                     .starts_with(b"HTTP response code: 404"))
-    };
+    }
+}
+
+/// Sets `errno` for GDAL, which reports a failed open of the plugin as `<path>: strerror(errno)`:
+/// "No such file or directory" for a remote file that does not exist, as the worker tells missing
+/// files by that message, and an I/O error otherwise, not whatever `errno` was left.
+fn set_errno(not_found: bool) {
     // SAFETY: the calling thread's errno
     unsafe { *libc::__errno_location() = if not_found { libc::ENOENT } else { libc::EIO } };
 }
@@ -926,7 +1323,12 @@ unsafe extern "C" fn stat(
     };
     // `VSIStatBufL` is `stat64` on Linux, opaque in the bindings
     let buffer = stat_buf.cast::<libc::stat64>();
-    if let Some(version) = known(cache, key, &inner) {
+    let mut version_lock = None;
+    let known = known(cache, key, &inner).or_else(|| {
+        version_lock = Some(VersionLock::wait(cache, key, &inner));
+        self::known(cache, key, &inner)
+    });
+    if let Some(version) = known {
         // SAFETY: GDAL passes a buffer for one stat
         unsafe {
             let stat_buf = buffer;
@@ -937,6 +1339,12 @@ unsafe extern "C" fn stat(
         }
         return 0;
     }
+    if known_missing(cache, key, &inner) {
+        return -1;
+    }
+    // as in `open`: GDAL must ask, not answer from what this process knew
+    // SAFETY: a valid path
+    unsafe { gdal_sys::VSICurlPartialClearCache(inner.as_ptr()) };
     // SAFETY: the buffer is GDAL's, filled by the inner file system
     let result = if seen(cache, key, &inner) {
         unsafe { with_least_ingest(|| gdal_sys::VSIStatExL(inner.as_ptr(), stat_buf, flags)) }
@@ -1019,7 +1427,8 @@ unsafe extern "C" fn read(
     let buffer = unsafe { std::slice::from_raw_parts_mut(buffer.cast::<u8>(), len) };
     let got = h.read_at(h.position, buffer);
     h.position += got as u64;
-    if got < len {
+    // short without a failure: the end of the file
+    if got < len && !h.failed {
         h.eof = true;
     }
     got / size
@@ -1033,7 +1442,10 @@ unsafe extern "C" fn read_multi_range(
     sizes: *const usize,
 ) -> c_int {
     let h = unsafe { handle(file) };
-    for i in 0..usize::try_from(ranges).unwrap_or(0) {
+    let ranges = usize::try_from(ranges).unwrap_or(0);
+    // SAFETY: GDAL passes `ranges` offsets and sizes
+    h.prefetch(&unsafe { byte_ranges(ranges, offsets, sizes) });
+    for i in 0..ranges {
         // SAFETY: GDAL passes `ranges` buffers, offsets and sizes
         let (buffer, offset, size) = unsafe { (*data.add(i), *offsets.add(i), *sizes.add(i)) };
         if size == 0 {
@@ -1047,8 +1459,42 @@ unsafe extern "C" fn read_multi_range(
     0
 }
 
+/// The ranges a driver is about to read: their missing chunks are downloaded in one round.
+unsafe extern "C" fn advise_read(
+    file: *mut c_void,
+    ranges: c_int,
+    offsets: *const gdal_sys::vsi_l_offset,
+    sizes: *const usize,
+) {
+    let h = unsafe { handle(file) };
+    // SAFETY: GDAL passes `ranges` offsets and sizes
+    h.prefetch(&unsafe { byte_ranges(usize::try_from(ranges).unwrap_or(0), offsets, sizes) });
+}
+
+/// # Safety
+/// `offsets` and `sizes` must hold `ranges` values.
+unsafe fn byte_ranges(
+    ranges: usize,
+    offsets: *const gdal_sys::vsi_l_offset,
+    sizes: *const usize,
+) -> Vec<(u64, u64)> {
+    (0..ranges)
+        .map(|i| unsafe { (*offsets.add(i), *sizes.add(i) as u64) })
+        .collect()
+}
+
 unsafe extern "C" fn eof(file: *mut c_void) -> c_int {
     c_int::from(unsafe { handle(file) }.eof)
+}
+
+unsafe extern "C" fn error(file: *mut c_void) -> c_int {
+    c_int::from(unsafe { handle(file) }.failed)
+}
+
+unsafe extern "C" fn clear_err(file: *mut c_void) {
+    let h = unsafe { handle(file) };
+    h.failed = false;
+    h.eof = false;
 }
 
 unsafe extern "C" fn close(file: *mut c_void) -> c_int {
@@ -1095,6 +1541,9 @@ mod tests {
                 size_bytes: 1 << 30,
                 max_file_bytes: TEST_FILE_CAP,
                 lock_wait: TEST_LOCK_WAIT,
+                version_check: Duration::from_secs(60),
+                fetch_bytes: CHUNK_SIZE,
+                file_extensions: vec!["tif".into()],
             })
             .unwrap();
             (dir, cache)
@@ -1167,10 +1616,15 @@ mod tests {
             path: inner,
             inner: std::cell::Cell::new(file),
             file: Some(file_of(path, n, size)),
+            key: key(n),
+            stem: version_of(path, n).stem,
             size,
             position: 0,
             eof: false,
+            failed: false,
             touched: Instant::now(),
+            fetch_chunks: 1,
+            unstored: std::cell::Cell::new(false),
         }
     }
 
@@ -1557,6 +2011,52 @@ mod tests {
         );
     }
 
+    /// Workers that open a file nobody knows at the same time: one asks for its version, the
+    /// others wait for the answer.
+    #[test]
+    #[serial_test::serial]
+    fn it_asks_once_for_a_version_that_several_open_at_once() {
+        let _ = cache();
+        // slow answers, so that the opens overlap
+        let server = super::test_range_server::RangeServer::start(
+            test_data("raster/landcover"),
+            Duration::from_millis(200),
+        );
+        let remote = PathBuf::from(server.vsicurl_path("landcover.tif"));
+        for (name, value) in [
+            ("CPL_VSIL_CURL_ALLOWED_EXTENSIONS", ".tif"),
+            ("GDAL_DISABLE_READDIR_ON_OPEN", "EMPTY_DIR"),
+            ("GDAL_HTTP_NETRC", "NO"),
+        ] {
+            gdal::config::set_config_option(name, value).unwrap();
+        }
+        let open = |n: u64| {
+            let path = CString::new(wrap(&remote, &key(n)).unwrap().to_str().unwrap()).unwrap();
+            // SAFETY: a valid path; closed at once
+            unsafe {
+                let file = gdal_sys::VSIFOpenL(path.as_ptr(), c"rb".as_ptr());
+                assert!(!file.is_null());
+                gdal_sys::VSIFCloseL(file);
+            }
+        };
+        open(13);
+        let (alone, _) = server.totals();
+        assert!(alone > 0);
+
+        // another key, so nobody knows the version; GDAL's own knowledge of the file is gone
+        unsafe { gdal_sys::VSICurlClearCache() };
+        std::thread::scope(|scope| {
+            for _ in 0..3 {
+                scope.spawn(|| open(14));
+            }
+        });
+        assert_eq!(
+            server.totals().0,
+            2 * alone,
+            "asked once more, not three times"
+        );
+    }
+
     /// The inner directory's listing, so that drivers find sibling files by one listing.
     #[test]
     fn it_lists_the_inner_directory() {
@@ -1781,6 +2281,385 @@ mod tests {
         let mut handle = handle_on(&path, 20, 10);
         assert_eq!(handle.read_at(u64::MAX, &mut [0_u8; 8]), 0);
         close(&handle);
+    }
+
+    #[test]
+    fn it_downloads_whole_fetch_sizes_around_a_missing_chunk() {
+        let len = 40 * CHUNK_SIZE as usize + 5;
+        let (_dir, path, bytes) = file(len);
+        let mut handle = handle_on(&path, 21, len as u64);
+        let read = |handle: &mut Handle, chunk: u64| {
+            let mut buffer = [0_u8; 100];
+            let offset = chunk * CHUNK_SIZE + 7;
+            assert_eq!(handle.read_at(offset, &mut buffer), 100);
+            assert_eq!(buffer[..], bytes[offset as usize..offset as usize + 100]);
+        };
+        let cached = |handle: &Handle| -> Vec<u64> {
+            let map = handle.file.as_ref().unwrap().present(0, 40);
+            (0..=40).filter(|&i| map[i as usize] == 1).collect()
+        };
+
+        read(&mut handle, 19); // one chunk, as the fetch size is one
+        assert_eq!(cached(&handle), [19]);
+
+        handle.fetch_chunks = 16;
+        read(&mut handle, 21); // its multiple is 16..=31, of which 19 is cached
+        assert_eq!(cached(&handle), (19..=31).collect::<Vec<_>>());
+        read(&mut handle, 39); // the last multiple ends with the file
+        assert_eq!(cached(&handle), (19..=40).collect::<Vec<_>>());
+        close(&handle);
+    }
+
+    #[test]
+    fn it_downloads_the_missing_runs_of_one_read_together() {
+        let len = 6 * CHUNK_SIZE as usize;
+        let (_dir, path, bytes) = file(len);
+        let mut handle = handle_on(&path, 22, len as u64);
+        let mut one = [0_u8; 10];
+        assert_eq!(handle.read_at(2 * CHUNK_SIZE, &mut one), 10); // chunk 2 is cached
+
+        // chunks 1 and 3 are missing around it
+        let mut buffer = vec![0_u8; 3 * CHUNK_SIZE as usize];
+        assert_eq!(handle.read_at(CHUNK_SIZE, &mut buffer), buffer.len());
+        assert_eq!(
+            buffer[..],
+            bytes[CHUNK_SIZE as usize..4 * CHUNK_SIZE as usize]
+        );
+        assert_eq!(
+            handle.file.as_ref().unwrap().present(0, 5),
+            [0, 1, 1, 1, 0, 0]
+        );
+
+        // ranges a driver announces are there before it reads them
+        handle.prefetch(&[(0, 10), (5 * CHUNK_SIZE + 3, 10)]);
+        assert_eq!(
+            handle.file.as_ref().unwrap().present(0, 5),
+            [1, 1, 1, 1, 0, 1]
+        );
+        close(&handle);
+    }
+
+    /// Sets the options for reading from the range server over HTTP; process-wide, hence serial.
+    fn remote_options() {
+        for (name, value) in [
+            ("CPL_VSIL_CURL_ALLOWED_EXTENSIONS", ".tif"),
+            ("GDAL_DISABLE_READDIR_ON_OPEN", "EMPTY_DIR"),
+            ("GDAL_HTTP_NETRC", "NO"),
+        ] {
+            gdal::config::set_config_option(name, value).unwrap();
+        }
+    }
+
+    /// As after the version check interval: this worker's memory of the file's version is gone and
+    /// the shared link is an hour old.
+    fn outdate(n: u64, remote: &Path) {
+        let (_, cache) = cache();
+        lock(&cache.versions).clear();
+        let link = CString::new(
+            version_link(cache, &key(n), remote.as_os_str().as_encoded_bytes())
+                .into_os_string()
+                .into_encoded_bytes(),
+        )
+        .unwrap();
+        let hour_ago = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap()
+            .as_secs() as libc::time_t
+            - 3600;
+        let old = libc::timespec {
+            tv_sec: hour_ago,
+            tv_nsec: 0,
+        };
+        // SAFETY: a valid path and two times
+        let set = unsafe {
+            libc::utimensat(
+                libc::AT_FDCWD,
+                link.as_ptr(),
+                [old, old].as_ptr(),
+                libc::AT_SYMLINK_NOFOLLOW,
+            )
+        };
+        assert_eq!(set, 0);
+    }
+
+    fn size_of(path: &CStr) -> Option<i64> {
+        // SAFETY: a valid path and buffer
+        unsafe {
+            let mut stat: libc::stat64 = std::mem::zeroed();
+            (gdal_sys::VSIStatExL(path.as_ptr(), (&raw mut stat).cast(), 0) == 0)
+                .then_some(stat.st_size)
+        }
+    }
+
+    /// GDAL keeps what it learned about a file, so the check must make it ask again.
+    #[test]
+    #[serial_test::serial]
+    fn it_notices_a_replaced_file_in_the_worker_that_knew_it() {
+        let _ = cache();
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("a.tif"), vec![1_u8; 1000]).unwrap();
+        let server =
+            super::test_range_server::RangeServer::start(dir.path().into(), Duration::ZERO);
+        let remote = PathBuf::from(server.vsicurl_path("a.tif"));
+        let cached = CString::new(wrap(&remote, &key(31)).unwrap().to_str().unwrap()).unwrap();
+        remote_options();
+        assert_eq!(read_range(&cached, 0, 2000), vec![1_u8; 1000]);
+
+        std::fs::write(dir.path().join("a.tif"), vec![2_u8; 500]).unwrap();
+        assert_eq!(size_of(&cached), Some(1000), "trusted for the interval");
+        outdate(31, &remote);
+
+        assert_eq!(size_of(&cached), Some(500));
+        assert_eq!(read_range(&cached, 0, 2000), vec![2_u8; 500]);
+    }
+
+    /// A missing file is asked for once, not by every worker that waited for the first to ask.
+    #[test]
+    #[serial_test::serial]
+    fn it_shares_that_a_file_does_not_exist() {
+        let _ = cache();
+        let dir = tempfile::tempdir().unwrap();
+        let server =
+            super::test_range_server::RangeServer::start(dir.path().into(), Duration::ZERO);
+        let remote = PathBuf::from(server.vsicurl_path("none.tif"));
+        let cached = CString::new(wrap(&remote, &key(32)).unwrap().to_str().unwrap()).unwrap();
+        remote_options();
+        let open = || {
+            // SAFETY: a valid path; a file that opens is closed
+            unsafe {
+                *libc::__errno_location() = 0;
+                let file = gdal_sys::VSIFOpenL(cached.as_ptr(), c"rb".as_ptr());
+                let errno = *libc::__errno_location();
+                if !file.is_null() {
+                    gdal_sys::VSIFCloseL(file);
+                }
+                (file.is_null(), errno)
+            }
+        };
+        assert_eq!(open(), (true, libc::ENOENT));
+        let requests = server.not_found();
+        assert!(requests > 0);
+
+        // as another worker: GDAL's own knowledge of the file is gone
+        unsafe { gdal_sys::VSICurlClearCache() };
+        assert_eq!(open(), (true, libc::ENOENT));
+        assert_eq!(size_of(&cached), None);
+        assert_eq!(server.not_found(), requests, "not asked again");
+
+        // the file appears: found once the link is outdated or swept
+        std::fs::write(dir.path().join("none.tif"), [3_u8; 10]).unwrap();
+        sweep(&cache().1.directory, 1 << 40).unwrap();
+        assert_eq!(read_range(&cached, 0, 10), vec![3_u8; 10]);
+    }
+
+    /// Chunks that cannot be stored are not locked: waiting for them saves no download.
+    #[test]
+    fn it_waits_for_no_chunks_of_a_file_that_used_up_its_share() {
+        let _ = cache();
+        let len = 300 * CHUNK_SIZE as usize;
+        let (_dir, path, bytes) = file(len);
+        assert_eq!(read_range(&cached_path(&path, 33), 0, len), bytes);
+        let other = file_of(&path, 33, len as u64);
+        // file systems that allocate late report the blocks only then
+        other.file.sync_all().unwrap();
+        assert!(other.allocated() >= TEST_FILE_CAP);
+        assert_eq!(other.present(299, 299), [0], "beyond the share");
+        let _hanging = other.lock(299, 1, Duration::ZERO).unwrap();
+
+        let start = Instant::now();
+        let offset = 299 * CHUNK_SIZE;
+        assert_eq!(
+            read_range(&cached_path(&path, 33), offset, 100),
+            bytes[offset as usize..][..100]
+        );
+        assert!(start.elapsed() < TEST_LOCK_WAIT, "waited");
+    }
+
+    /// A read's own request must not wait behind another worker's download of other chunks.
+    #[test]
+    fn it_downloads_what_nobody_else_does_before_it_waits() {
+        let _ = cache();
+        let len = 3 * CHUNK_SIZE as usize;
+        let (_dir, path, bytes) = file(len);
+        let other = file_of(&path, 34, len as u64);
+        let hanging = other.lock(1, 1, Duration::ZERO).unwrap();
+        // seen by other handles only: a handle's own locks never conflict with it
+        assert_eq!(other.locked(0, 2), []);
+        assert_eq!(file_of(&path, 34, len as u64).locked(0, 2), [(1, 1)]);
+
+        let cached = cached_path(&path, 34);
+        std::thread::scope(|scope| {
+            let read = scope.spawn(|| read_range(&cached, 0, len));
+            std::thread::sleep(TEST_LOCK_WAIT / 3);
+            assert_eq!(other.present(0, 2), [1, 0, 1], "while it waits for chunk 1");
+            drop(hanging);
+            assert_eq!(read.join().unwrap(), bytes);
+        });
+    }
+
+    #[test]
+    fn it_waits_once_for_all_locks_of_a_read() {
+        let _ = cache();
+        let len = 3 * CHUNK_SIZE as usize;
+        let (_dir, path, bytes) = file(len);
+        let other = file_of(&path, 35, len as u64);
+        let _first = other.lock(0, 1, Duration::ZERO).unwrap();
+        let _last = other.lock(2, 1, Duration::ZERO).unwrap();
+
+        let start = Instant::now();
+        assert_eq!(read_range(&cached_path(&path, 35), 0, len), bytes);
+        let waited = start.elapsed();
+        assert!(waited >= TEST_LOCK_WAIT, "waited {waited:?}");
+        assert!(waited < TEST_LOCK_WAIT * 3 / 2, "waited {waited:?}");
+    }
+
+    #[test]
+    fn it_reports_a_failed_read_as_an_error_not_as_the_end_of_the_file() {
+        let _ = cache();
+        let (_dir, path, _) = file(10);
+        // as a remote file that lost its end after it was opened
+        let mut handle = handle_on(&path, 36, 2 * CHUNK_SIZE);
+        let mut buffer = vec![0_u8; 100];
+        let file: *mut c_void = (&raw mut handle).cast();
+        // SAFETY: a handle and a buffer of 100 bytes
+        unsafe {
+            assert_eq!(seek(file, CHUNK_SIZE, 0), 0);
+            assert_eq!(read(file, buffer.as_mut_ptr().cast(), 1, 100), 0);
+            assert_eq!((error(file), eof(file)), (1, 0));
+            clear_err(file);
+            assert_eq!(error(file), 0);
+            // beyond the end: no failure
+            assert_eq!(seek(file, 2 * CHUNK_SIZE, 0), 0);
+            assert_eq!(read(file, buffer.as_mut_ptr().cast(), 1, 100), 0);
+            assert_eq!((error(file), eof(file)), (0, 1));
+        }
+        close(&handle);
+    }
+
+    #[test]
+    fn it_sweeps_links_that_dead_workers_left_behind() {
+        let dir = tempfile::tempdir().unwrap();
+        let old = dir.path().join(format!("{}.123-0", key(1)));
+        let new = dir.path().join(format!("{}.123-1", key(2)));
+        for link in [&old, &new] {
+            std::os::unix::fs::symlink("1 2 3", link).unwrap();
+        }
+        let path = CString::new(old.as_os_str().as_encoded_bytes()).unwrap();
+        let hour_ago = libc::timespec {
+            tv_sec: SystemTime::now()
+                .duration_since(SystemTime::UNIX_EPOCH)
+                .unwrap()
+                .as_secs() as libc::time_t
+                - 3600,
+            tv_nsec: 0,
+        };
+        // SAFETY: a valid path and two times
+        let set = unsafe {
+            libc::utimensat(
+                libc::AT_FDCWD,
+                path.as_ptr(),
+                [hour_ago, hour_ago].as_ptr(),
+                libc::AT_SYMLINK_NOFOLLOW,
+            )
+        };
+        assert_eq!(set, 0);
+
+        sweep(dir.path(), 1 << 30).unwrap();
+
+        assert!(old.symlink_metadata().is_err());
+        assert!(new.symlink_metadata().is_ok(), "may still be renamed");
+    }
+
+    /// As a handle that was last checked two minutes ago.
+    fn due(handle: &mut Handle) {
+        handle.touched = Instant::now()
+            .checked_sub(2 * TOUCH_INTERVAL)
+            .expect("the machine runs for longer");
+    }
+
+    #[test]
+    fn it_leaves_a_cache_file_that_the_sweep_deleted() {
+        let (_, cache) = cache();
+        let len = 2 * CHUNK_SIZE as usize;
+        let (_dir, path, bytes) = file(len);
+        let mut handle = handle_on(&path, 37, len as u64);
+        let mut buffer = vec![0_u8; 100];
+        assert_eq!(handle.read_at(0, &mut buffer), 100);
+        let cache_file = cache.directory.join(format!("{}.{EXTENSION}", handle.stem));
+        std::fs::remove_file(&cache_file).unwrap();
+
+        due(&mut handle);
+        assert_eq!(handle.read_at(CHUNK_SIZE, &mut buffer), 100);
+
+        assert_eq!(buffer, bytes[CHUNK_SIZE as usize..][..100]);
+        assert!(cache_file.exists(), "a new file");
+        let new = CacheFile::open(&cache.directory, &handle.stem, len as u64).unwrap();
+        assert_eq!(
+            new.present(0, 1),
+            [0, 1],
+            "what it downloads is shared again"
+        );
+        close(&handle);
+    }
+
+    #[test]
+    fn it_stores_no_bytes_in_the_file_of_a_version_that_was_replaced() {
+        let (_, cache) = cache();
+        let len = 2 * CHUNK_SIZE as usize;
+        let (_dir, path, bytes) = file(len);
+        let mut handle = handle_on(&path, 38, len as u64);
+        let old = CacheFile::open(&cache.directory, &handle.stem, len as u64).unwrap();
+        // another worker finds a new version of the remote file
+        let mut stat: libc::stat64 = unsafe { std::mem::zeroed() };
+        stat.st_size = len as i64;
+        stat.st_mtime = 1;
+        let new = remember(cache, &key(38), &handle.path.clone(), &stat);
+        assert_ne!(new.stem, handle.stem);
+
+        due(&mut handle);
+        let mut buffer = vec![0_u8; 100];
+        assert_eq!(handle.read_at(0, &mut buffer), 100);
+
+        assert_eq!(buffer, bytes[..100], "read as without the cache");
+        assert!(handle.file.is_none());
+        assert_eq!(old.present(0, 1), [0, 0]);
+        close(&handle);
+    }
+
+    #[test]
+    fn it_asks_for_the_versions_of_two_files_at_the_same_time() {
+        let (_, cache) = cache();
+        let _held = VersionLock::wait(cache, &key(39), c"/vsicurl/http://host/a.tif");
+
+        let start = Instant::now();
+        let _other = VersionLock::wait(cache, &key(39), c"/vsicurl/http://host/b.tif");
+        assert!(start.elapsed() < TEST_LOCK_WAIT / 2);
+
+        // the same file: kept out, also in the same process
+        let _same = VersionLock::wait(cache, &key(39), c"/vsicurl/http://host/a.tif");
+        assert!(start.elapsed() >= TEST_LOCK_WAIT);
+    }
+
+    #[test]
+    fn it_merges_runs() {
+        assert_eq!(
+            merge(vec![(8, 9), (0, 3), (2, 5), (6, 6), (11, 12)]),
+            [(0, 6), (8, 9), (11, 12)]
+        );
+    }
+
+    #[test]
+    fn it_caches_only_files_with_a_listed_extension() {
+        let extensions = ["tif".to_string(), "jp2".to_string()];
+        let cached = |path: &str| has_extension(Path::new(path), &extensions);
+
+        assert!(cached("/vsis3/bucket/scene/B04.tif"));
+        assert!(cached("/vsis3/bucket/scene/B04.JP2"));
+        assert!(cached("/vsicurl/https://host/a.tif?token=x.nc&b=c/d"));
+        assert!(!cached("/vsis3/bucket/cube.nc"));
+        assert!(!cached("/vsicurl/https://host/a.nc?format=.tif"));
+        assert!(!cached("/vsis3/bucket.tif/scene"));
+        assert!(!cached("/vsis3/bucket/tif"));
     }
 
     #[test]
