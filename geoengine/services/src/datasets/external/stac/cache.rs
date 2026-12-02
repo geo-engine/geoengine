@@ -1,16 +1,25 @@
 use crate::config::{StacCache, get_config_element};
 use crate::datasets::external::stac::{StacProviderDataset, StacTileFile};
+use dashmap::DashMap;
 use futures::FutureExt;
 use geoengine_datatypes::primitives::TimeInterval;
 use geoengine_datatypes::raster::GridIdx2D;
-use geoengine_operators::{error::Error, source::gdal_worker_process::GdalMetadataMapping};
+use geoengine_operators::{
+    error::Error,
+    source::gdal_worker_process::{
+        ActiveThrottles, GdalMetadataMapping, ReadStatusListener, WatchReadStatusListener,
+        forward_active_throttles,
+    },
+};
 use moka::future::Cache;
 use std::{
     future::Future,
+    num::NonZeroUsize,
     panic::AssertUnwindSafe,
     sync::{Arc, Mutex},
     time::Duration,
 };
+use tokio::sync::watch;
 use tracing::trace;
 
 pub(crate) type StacQueryCacheResult = Result<Arc<Vec<StacTileFile>>, Arc<Error>>;
@@ -53,8 +62,14 @@ pub(crate) fn result_bytes(result: &[StacTileFile]) -> usize {
 /// Moka's `try_get_with` is the sole owner of same-key in-flight matching.
 /// The dataset registry assigns stable compact keys while retaining full
 /// `PartialEq` comparisons, including fields containing floating-point data.
+///
+/// The rate limits of a running search reach every caller that waits for it, see `in_flight`.
 pub(crate) struct StacQueryCache {
     cache: Cache<Key, Arc<Vec<StacTileFile>>>,
+    /// The rate limited reads of each running search, which all of its callers forward to their
+    /// own listener, like the callers of a deduplicated read in the GDAL pool, see
+    /// [`InFlightHandle`].
+    in_flight: DashMap<Key, InFlightSearch>,
     datasets: Mutex<Vec<StacProviderDataset>>,
     max_bytes: usize,
     ttl: Duration,
@@ -67,6 +82,69 @@ impl std::fmt::Debug for StacQueryCache {
             .field("max_bytes", &self.max_bytes)
             .field("ttl", &self.ttl)
             .finish_non_exhaustive()
+    }
+}
+
+/// The channel for the rate limits of the searches of a key, and how many callers hold it.
+#[derive(Debug)]
+struct InFlightSearch {
+    throttles: watch::Sender<ActiveThrottles>,
+    holders: NonZeroUsize,
+}
+
+/// A caller's hold on the channel of the searches of a key in `StacQueryCache::in_flight`.
+///
+/// The channel lives as long as a caller holds it, not as long as a search runs: a caller that
+/// took the channel just before a search ended may start the next search in Moka, and callers
+/// that join it later must watch the same channel. A new channel only replaces one that nobody
+/// waits on anymore.
+struct InFlightHandle {
+    cache: Arc<StacQueryCache>,
+    key: Key,
+    throttles: watch::Sender<ActiveThrottles>,
+}
+
+impl InFlightHandle {
+    fn join(cache: &Arc<StacQueryCache>, key: Key) -> Self {
+        // counting under the lock of the entry, so that the last holder cannot remove it while
+        // another caller joins
+        let throttles = match cache.in_flight.entry(key) {
+            dashmap::Entry::Occupied(mut occupied) => {
+                let search = occupied.get_mut();
+                search.holders = search.holders.saturating_add(1);
+                search.throttles.clone()
+            }
+            dashmap::Entry::Vacant(vacant) => {
+                let (throttles, _) = watch::channel(ActiveThrottles::new());
+                vacant.insert(InFlightSearch {
+                    throttles: throttles.clone(),
+                    holders: NonZeroUsize::MIN,
+                });
+                throttles
+            }
+        };
+        Self {
+            cache: cache.clone(),
+            key,
+            throttles,
+        }
+    }
+}
+
+impl Drop for InFlightHandle {
+    fn drop(&mut self) {
+        let dashmap::Entry::Occupied(mut occupied) = self.cache.in_flight.entry(self.key) else {
+            return;
+        };
+        if !occupied.get().throttles.same_channel(&self.throttles) {
+            return;
+        }
+        match NonZeroUsize::new(occupied.get().holders.get() - 1) {
+            Some(holders) => occupied.get_mut().holders = holders,
+            None => {
+                occupied.remove();
+            }
+        }
     }
 }
 
@@ -113,6 +191,7 @@ impl StacQueryCache {
             .build();
         Self {
             cache,
+            in_flight: DashMap::new(),
             datasets: Mutex::new(Vec::new()),
             max_bytes,
             ttl,
@@ -125,15 +204,19 @@ impl StacQueryCache {
     /// request does not cancel work shared with other callers. Errors are shared
     /// with current waiters and remain retryable; successful results rejected
     /// by size or TTL admission are still returned to current waiters.
+    ///
+    /// `fetch` gets the listener for the rate limits of the search. They reach the `listener` of
+    /// every caller that waits for the search, also if the caller that started it stopped waiting.
     pub(crate) async fn get_or_fetch<F, Fut>(
         self: &Arc<Self>,
         dataset: StacProviderDataset,
         cell: GridIdx2D,
         time: TimeInterval,
+        listener: Arc<dyn ReadStatusListener>,
         fetch: F,
     ) -> StacQueryCacheResult
     where
-        F: FnOnce() -> Fut + Send + 'static,
+        F: FnOnce(Arc<dyn ReadStatusListener>) -> Fut + Send + 'static,
         Fut: Future<Output = Result<Vec<StacTileFile>, Error>> + Send + 'static,
     {
         let key = Key {
@@ -157,10 +240,25 @@ impl StacQueryCache {
             return Ok(result);
         }
 
+        // concurrent callers share the channel, so whichever caller's `fetch` Moka runs, its
+        // rate limits reach all of them
+        let in_flight = InFlightHandle::join(self, key);
+        let active_throttles = in_flight.throttles.subscribe();
+        let search_listener: Arc<dyn ReadStatusListener> =
+            Arc::new(WatchReadStatusListener(in_flight.throttles.clone()));
+        let fetch = move || fetch(search_listener);
+
         // Detaching the task is essential: dropping the request that first
         // missed must not cancel Moka's initializer and restart the HTTP call.
         let cache = self.clone();
-        match tokio::spawn(async move { cache.get_or_initialize(key, fetch).await }).await {
+        let task = tokio::spawn(async move {
+            let output = cache.get_or_initialize(key, fetch).await;
+            // held in the detached task, so that callers that join later find the channel also
+            // if this caller stopped waiting, and so that it goes when all callers are done
+            drop(in_flight);
+            output
+        });
+        match forward_active_throttles(active_throttles, listener.as_ref(), task).await {
             Ok(output) => output,
             Err(error) => Err(Arc::new(Error::QueryingProcessorFailed {
                 source: Box::new(error),
@@ -265,7 +363,9 @@ impl StacQueryCache {
 
 #[cfg(test)]
 mod tests {
-    use super::{StacQueryCache, StacQueryCacheResult, StacTileFile, result_bytes};
+    use super::{
+        InFlightHandle, Key, StacQueryCache, StacQueryCacheResult, StacTileFile, result_bytes,
+    };
     use crate::datasets::external::stac::{
         StacAssetBand, StacProviderDataset, StacProviderDatasetBand,
     };
@@ -274,7 +374,13 @@ mod tests {
         raster::{GeoTransform, GridBoundingBox2D, GridIdx2D, RasterDataType},
         spatial_reference::SpatialReference,
     };
-    use geoengine_operators::{engine::SpatialGridDescriptor, error::Error};
+    use geoengine_operators::{
+        engine::SpatialGridDescriptor,
+        error::Error,
+        source::gdal_worker_process::{
+            ObservedThrottle, ReadId, ReadStatusListener, ThrottleEvent, noop_read_status_listener,
+        },
+    };
     use std::{
         future::Future,
         sync::{
@@ -314,7 +420,13 @@ mod tests {
         Fut: Future<Output = Result<Vec<StacTileFile>, Error>> + Send + 'static,
     {
         cache
-            .get_or_fetch(dataset, GridIdx2D::new_y_x(0, x), time, fetch)
+            .get_or_fetch(
+                dataset,
+                GridIdx2D::new_y_x(0, x),
+                time,
+                noop_read_status_listener(),
+                move |_listener| fetch(),
+            )
             .await
     }
 
@@ -497,6 +609,165 @@ mod tests {
         gate.notify_one();
         follower.await.unwrap().unwrap();
         assert_eq!(count.load(Ordering::SeqCst), 1);
+    }
+
+    #[derive(Debug, Clone, Copy, PartialEq)]
+    enum Recorded {
+        Throttled { read: ReadId, first: bool },
+        Ended(ReadId),
+    }
+
+    #[derive(Default)]
+    struct RecordingListener(std::sync::Mutex<Vec<Recorded>>);
+
+    impl RecordingListener {
+        fn recorded(&self) -> Vec<Recorded> {
+            self.0.lock().unwrap().clone()
+        }
+
+        async fn wait_for(&self, count: usize) {
+            for _ in 0..64 {
+                if self.recorded().len() >= count {
+                    return;
+                }
+                tokio::task::yield_now().await;
+            }
+            panic!("expected {count} events, got {:?}", self.recorded());
+        }
+    }
+
+    impl ReadStatusListener for RecordingListener {
+        fn read_throttled(&self, read: ReadId, _throttle: ObservedThrottle, first: bool) {
+            self.0
+                .lock()
+                .unwrap()
+                .push(Recorded::Throttled { read, first });
+        }
+
+        fn throttled_read_ended(&self, read: ReadId) {
+            self.0.lock().unwrap().push(Recorded::Ended(read));
+        }
+    }
+
+    #[tokio::test]
+    async fn rate_limits_of_a_shared_search_reach_every_waiting_caller() {
+        let time = TimeInterval::new_unchecked(0_i64, 10_i64);
+        let cache = Arc::new(StacQueryCache::new(4096, Duration::from_mins(1)));
+        let read = ReadId::next();
+        let release = Arc::new(tokio::sync::Notify::new());
+        let initiating_listener = Arc::new(RecordingListener::default());
+        let initiating = tokio::spawn({
+            let cache = cache.clone();
+            let listener = initiating_listener.clone();
+            let release = release.clone();
+            async move {
+                cache
+                    .get_or_fetch(
+                        dataset("same"),
+                        GridIdx2D::new_y_x(0, 0),
+                        time,
+                        listener,
+                        move |search_listener| async move {
+                            search_listener.read_throttled(
+                                read,
+                                ObservedThrottle::now(ThrottleEvent {
+                                    http_status: 429,
+                                    retry_in: Duration::from_secs(1),
+                                }),
+                                true,
+                            );
+                            release.notified().await;
+                            search_listener.throttled_read_ended(read);
+                            Ok(Vec::new())
+                        },
+                    )
+                    .await
+            }
+        });
+        initiating_listener.wait_for(1).await;
+
+        // the query that started the search stops waiting, the search goes on
+        initiating.abort();
+        initiating_listener.wait_for(2).await;
+
+        let follower_listener = Arc::new(RecordingListener::default());
+        let follower = tokio::spawn({
+            let cache = cache.clone();
+            let listener = follower_listener.clone();
+            async move {
+                cache
+                    .get_or_fetch(
+                        dataset("same"),
+                        GridIdx2D::new_y_x(0, 0),
+                        time,
+                        listener,
+                        |_listener| async { panic!("the search runs already") },
+                    )
+                    .await
+            }
+        });
+        follower_listener.wait_for(1).await;
+
+        release.notify_one();
+        follower.await.unwrap().unwrap();
+
+        let expected = vec![
+            Recorded::Throttled { read, first: true },
+            Recorded::Ended(read),
+        ];
+        assert_eq!(initiating_listener.recorded(), expected);
+        assert_eq!(follower_listener.recorded(), expected);
+        assert!(cache.in_flight.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_caller_that_joins_as_a_search_ends_watches_the_next_search_of_the_key() {
+        let time = TimeInterval::new_unchecked(0_i64, 10_i64);
+        // results are not cached, so the next caller of the key starts a new search
+        let cache = Arc::new(StacQueryCache::new(0, Duration::from_mins(1)));
+        let key = Key {
+            dataset_id: cache.dataset_id(dataset("same")),
+            cell: GridIdx2D::new_y_x(0, 0),
+            time_start: 0,
+            time_end: 10,
+        };
+
+        // a caller that took the channel, but has not reached Moka before the search ended
+        let joined = InFlightHandle::join(&cache, key);
+        let active_throttles = joined.throttles.subscribe();
+        get(cache.clone(), dataset("same"), 0, time, || async {
+            Ok(Vec::new())
+        })
+        .await
+        .unwrap();
+        assert!(cache.in_flight.contains_key(&key));
+
+        // the next search of the key reports to the channel that the caller watches
+        let read = ReadId::next();
+        cache
+            .get_or_fetch(
+                dataset("same"),
+                key.cell,
+                time,
+                noop_read_status_listener(),
+                move |search_listener| async move {
+                    search_listener.read_throttled(
+                        read,
+                        ObservedThrottle::now(ThrottleEvent {
+                            http_status: 429,
+                            retry_in: Duration::from_secs(1),
+                        }),
+                        true,
+                    );
+                    Ok(Vec::new())
+                },
+            )
+            .await
+            .unwrap();
+        assert!(active_throttles.borrow().contains_key(&read));
+
+        drop(joined);
+        assert!(cache.in_flight.is_empty());
     }
 
     async fn shared_uncached_success_contract(max_bytes: usize, ttl: Duration) {

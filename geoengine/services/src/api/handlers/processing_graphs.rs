@@ -1321,7 +1321,6 @@ mod tests {
                 r#type: Default::default(),
                 params: GdalSourceParameters {
                     data: dataset.into(),
-                    overview_level: None,
                 },
             }))
             .try_into()
@@ -1431,7 +1430,6 @@ mod tests {
                 r#type: Default::default(),
                 params: GdalSourceParameters {
                     data: dataset_name.clone().into(),
-                    overview_level: None,
                 },
             }))
             .try_into()
@@ -1571,7 +1569,6 @@ mod tests {
                 r#type: Default::default(),
                 params: GdalSourceParameters {
                     data: dataset.into(),
-                    overview_level: None,
                 },
             }))
             .try_into()
@@ -1685,7 +1682,6 @@ mod tests {
                 r#type: Default::default(),
                 params: GdalSourceParameters {
                     data: dataset.into(),
-                    overview_level: None,
                 },
             }))
             .try_into()

@@ -1297,14 +1297,14 @@ mod tests {
         let mut config = WorkerConfig::default();
         config
             .environment
-            .push(("OPJ_PLT_MIN_GAP".to_string(), "131072".to_string()));
+            .push(("OPJ_TILE_INDEX_CACHE".to_string(), "NO".to_string()));
         let (child_guard, _sender, _receiver) =
             spawn_ipc_server_process::<WorkerRequest, WorkerResponse>(&config).unwrap();
 
         let environment =
             std::fs::read(format!("/proc/{}/environ", child_guard.child.id())).unwrap();
         let environment: Vec<&[u8]> = environment.split(|&byte| byte == 0).collect();
-        assert!(environment.contains(&b"OPJ_PLT_MIN_GAP=131072".as_slice()));
+        assert!(environment.contains(&b"OPJ_TILE_INDEX_CACHE=NO".as_slice()));
         assert!(environment.contains(&b"OPENBLAS_NUM_THREADS=1".as_slice()));
         assert!(environment.contains(&b"OMP_NUM_THREADS=1".as_slice()));
     }

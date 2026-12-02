@@ -9206,8 +9206,7 @@
           {
             "type": "GdalSource",
             "params": {
-              "data": "ndvi",
-              "overviewLevel": null
+              "data": "ndvi"
             }
           }
         ]
@@ -9225,18 +9224,6 @@
             "examples": [
               "ndvi"
             ]
-          },
-          "overviewLevel": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "format": "int32",
-            "description": "*Optional*: overview level to use, i.e., how many times coarser than the native resolution\nthe data is read. `1` is the native resolution.\n\nIf not provided, the data source will determine the resolution, i.e., uses its native resolution.",
-            "examples": [
-              2
-            ],
-            "minimum": 1
           }
         }
       },
@@ -10874,8 +10861,7 @@
           {
             "type": "MultiBandGdalSource",
             "params": {
-              "data": "sentinel-2-l2a_EPSG32632_U16_10",
-              "overviewLevel": null
+              "data": "sentinel-2-l2a_EPSG32632_U16_10"
             }
           }
         ]
