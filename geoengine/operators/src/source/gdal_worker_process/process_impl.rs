@@ -547,10 +547,14 @@ impl GdalHandling {
             || {
                 // only the rate limits of this attempt
                 let _ = take_rate_limit_status();
+                let mut opened = false;
                 let result = cache
                     .get_or_open(dp)
                     .map_err(IpcProcessError::from)
-                    .and_then(|ds| read(ds, dataset_params))
+                    .and_then(|ds| {
+                        opened = true;
+                        read(ds, dataset_params)
+                    })
                     .map_err(|error| match take_rate_limit_status() {
                         // GDAL reported a rate limit, but failed with another error, e.g.
                         // `IReadBlock failed`, as it does not retry rate limits itself
@@ -562,7 +566,7 @@ impl GdalHandling {
                 if let Err(error) = &result
                     && is_remote
                 {
-                    Self::clear_caches_after_failure(cache, dp, error);
+                    Self::clear_caches_after_failure(cache, dp, error, opened);
                 }
                 result
             },
@@ -590,17 +594,22 @@ impl GdalHandling {
     }
 
     /// Clears what GDAL cached of a remote file after a failed attempt, so that the next one
-    /// asks the data source again. After a rate limit, the worker closes the dataset and clears
-    /// all of GDAL's remote file caches: GDAL keeps a failed state of the file that clearing the
-    /// cache of its path does not remove, so that every further attempt fails without a request
-    /// (GDAL 3.12, with `GDAL_HTTP_RETRY_CODES` set). A worker holds only one dataset open, so
-    /// this only drops the caches of that file.
+    /// asks the data source again. After a rate limit while the file was opened, the worker
+    /// closes the dataset and clears all of GDAL's remote file caches: GDAL keeps a failed state
+    /// of the file that clearing the cache of its path does not remove, so that every further
+    /// attempt fails without a request (GDAL 3.12, with `GDAL_HTTP_RETRY_CODES` set). A worker
+    /// holds only one dataset open, so this only drops the caches of that file.
+    ///
+    /// After a rate limit of a block read of an `opened` file, it keeps the dataset open and
+    /// clears only the cache of its path, so that the retry does not open the file again: under
+    /// a rate limit, every request of a new open risks another 429.
     fn clear_caches_after_failure(
         cache: &mut GdalDatasetHolder,
         dataset_params: &GdalDatasetParameters,
         error: &IpcProcessError,
+        opened: bool,
     ) {
-        if error.is_rate_limited() {
+        if error.is_rate_limited() && !opened {
             cache.clear_caches();
         } else {
             Self::clear_gdal_vsi_cache_for_path(&dataset_params.file_path_for_open());
