@@ -1361,7 +1361,7 @@ class SessionApi:
         _headers: Optional[Dict[StrictStr, Any]] = None,
         _host_index: Annotated[StrictInt, Field(ge=0, le=0)] = 0,
     ) -> List[ProcessingGraphReadStatus]:
-        """Lists the processing graphs whose queries in the current session wait for reads that their data source rate limits, e.g. with HTTP 429. This includes reads that wait for a free worker while all workers retry rate limited reads, also those of other sessions. Empty while nothing is rate limited.
+        """Lists the processing graphs whose queries in the current session wait for reads that their data source rate limits, e.g. with HTTP 429. This includes reads that wait for a free worker while all workers retry rate limited reads, also those of other sessions, and the requests to the search API of a data connector, e.g. STAC. Empty while nothing is rate limited.
 
         Clients can poll this while a layer loads for long, to tell users why its tiles are late.
 
@@ -1424,7 +1424,7 @@ class SessionApi:
         _headers: Optional[Dict[StrictStr, Any]] = None,
         _host_index: Annotated[StrictInt, Field(ge=0, le=0)] = 0,
     ) -> ApiResponse[List[ProcessingGraphReadStatus]]:
-        """Lists the processing graphs whose queries in the current session wait for reads that their data source rate limits, e.g. with HTTP 429. This includes reads that wait for a free worker while all workers retry rate limited reads, also those of other sessions. Empty while nothing is rate limited.
+        """Lists the processing graphs whose queries in the current session wait for reads that their data source rate limits, e.g. with HTTP 429. This includes reads that wait for a free worker while all workers retry rate limited reads, also those of other sessions, and the requests to the search API of a data connector, e.g. STAC. Empty while nothing is rate limited.
 
         Clients can poll this while a layer loads for long, to tell users why its tiles are late.
 
@@ -1487,7 +1487,7 @@ class SessionApi:
         _headers: Optional[Dict[StrictStr, Any]] = None,
         _host_index: Annotated[StrictInt, Field(ge=0, le=0)] = 0,
     ) -> RESTResponseType:
-        """Lists the processing graphs whose queries in the current session wait for reads that their data source rate limits, e.g. with HTTP 429. This includes reads that wait for a free worker while all workers retry rate limited reads, also those of other sessions. Empty while nothing is rate limited.
+        """Lists the processing graphs whose queries in the current session wait for reads that their data source rate limits, e.g. with HTTP 429. This includes reads that wait for a free worker while all workers retry rate limited reads, also those of other sessions, and the requests to the search API of a data connector, e.g. STAC. Empty while nothing is rate limited.
 
         Clients can poll this while a layer loads for long, to tell users why its tiles are late.
 

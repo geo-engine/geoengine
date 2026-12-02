@@ -5,14 +5,15 @@
 //! top (`WorkerRetryConfig`), so a read can wait for minutes. The worker reports each retry as a
 //! [`ThrottleEvent`] before the result of the read, so that callers can tell users why a tile
 //! takes long. Reads are never aborted for it.
+//!
+//! Data connectors report the rate limits of their own requests the same way, e.g. the STAC
+//! provider those of its search API, so a [`ReadStatusListener`] hears of both.
 
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::future::Future;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, OnceLock};
 use std::time::{Duration, Instant};
-use tokio::sync::watch;
 
 /// A request of a read was rate limited by its data source and is retried.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -194,94 +195,57 @@ pub fn noop_read_status_listener() -> Arc<dyn ReadStatusListener> {
     NOOP.clone()
 }
 
-/// The reads of an operation that several callers share, e.g. a STAC search, that are currently
-/// rate limited, each with its latest [`ObservedThrottle`].
-pub type ActiveThrottles = HashMap<ReadId, ObservedThrottle>;
-
-/// The [`ReadStatusListener`] of an operation that several callers share. It publishes the rate
-/// limited reads of the operation in a [`watch`] channel, and each caller forwards them to its
-/// own listener with [`forward_active_throttles`], like the callers of a deduplicated read in the
-/// pool. A caller that joins later learns about the reads that are already rate limited.
-pub struct WatchReadStatusListener(pub watch::Sender<ActiveThrottles>);
-
-impl ReadStatusListener for WatchReadStatusListener {
-    fn read_throttled(&self, read: ReadId, throttle: ObservedThrottle, _first: bool) {
-        self.0.send_modify(|reads| {
-            reads.insert(read, throttle);
-        });
-    }
-
-    fn throttled_read_ended(&self, read: ReadId) {
-        self.0
-            .send_if_modified(|reads| reads.remove(&read).is_some());
-    }
-}
-
-/// Awaits `until` and meanwhile tells `listener` about the rate limited reads in `active`, see
-/// [`WatchReadStatusListener`]. Reads it reported end for `listener` when they leave `active`, or
-/// when `until` finishes or is dropped.
+/// The rate limited reads that a caller reported to its [`ReadStatusListener`], with the time of
+/// the last [`ObservedThrottle`] of each.
 ///
-/// Like the status of a read in the pool, the channel merges updates, so a read that is rate
-/// limited and ends between two updates may not be reported.
-pub async fn forward_active_throttles<T>(
-    mut active: watch::Receiver<ActiveThrottles>,
-    listener: &dyn ReadStatusListener,
-    until: impl Future<Output = T>,
-) -> T {
-    let mut forwarded = ForwardedThrottles {
-        listener,
-        reported: HashMap::new(),
-    };
-    // a clone, so that the listener is not called while the channel is locked
-    let reads = active.borrow_and_update().clone();
-    forwarded.update(&reads);
-
-    let mut until = std::pin::pin!(until);
-    let mut open = true;
-    loop {
-        tokio::select! {
-            output = &mut until => return output,
-            changed = active.changed(), if open => {
-                open = changed.is_ok();
-                if open {
-                    let reads = active.borrow_and_update().clone();
-                    forwarded.update(&reads);
-                }
-            }
-        }
-    }
-}
-
-/// The reads that [`forward_active_throttles`] reported to a listener, with the time of the
-/// last [`ObservedThrottle`] of each. They end for the listener when it is dropped.
-struct ForwardedThrottles<'l> {
+/// It keeps the contract of the listener: the first report of a read is marked `first`, an
+/// observation it already reported is not reported again, and every reported read ends exactly
+/// once, at the latest when the guard is dropped, e.g. because the caller stopped waiting.
+pub struct ReportedThrottles<'l> {
     listener: &'l dyn ReadStatusListener,
     reported: HashMap<ReadId, Instant>,
 }
 
-impl ForwardedThrottles<'_> {
-    fn update(&mut self, active: &ActiveThrottles) {
+impl<'l> ReportedThrottles<'l> {
+    pub fn new(listener: &'l dyn ReadStatusListener) -> Self {
+        Self {
+            listener,
+            reported: HashMap::new(),
+        }
+    }
+
+    /// Reports `throttle` for `read`, unless it was already reported.
+    pub fn report(&mut self, read: ReadId, throttle: ObservedThrottle) {
+        match self.reported.insert(read, throttle.at) {
+            None => self.listener.read_throttled(read, throttle, true),
+            Some(reported_at) if reported_at != throttle.at => {
+                self.listener.read_throttled(read, throttle, false);
+            }
+            Some(_) => {}
+        }
+    }
+
+    /// Ends `read` if it was reported.
+    pub fn end(&mut self, read: ReadId) {
+        if self.reported.remove(&read).is_some() {
+            self.listener.throttled_read_ended(read);
+        }
+    }
+
+    /// Ends the reported reads that `still_throttled` rejects.
+    pub fn end_unless(&mut self, mut still_throttled: impl FnMut(ReadId) -> bool) {
         let listener = self.listener;
         self.reported.retain(|read, _| {
-            let still_active = active.contains_key(read);
-            if !still_active {
+            let keep = still_throttled(*read);
+            if !keep {
                 listener.throttled_read_ended(*read);
             }
-            still_active
+            keep
         });
-        for (read, throttle) in active {
-            match self.reported.insert(*read, throttle.at) {
-                None => listener.read_throttled(*read, *throttle, true),
-                Some(reported_at) if reported_at != throttle.at => {
-                    listener.read_throttled(*read, *throttle, false);
-                }
-                Some(_) => {}
-            }
-        }
     }
 }
 
-impl Drop for ForwardedThrottles<'_> {
+impl Drop for ReportedThrottles<'_> {
     fn drop(&mut self) {
         for read in self.reported.keys() {
             self.listener.throttled_read_ended(*read);
@@ -331,109 +295,48 @@ mod tests {
         }
     }
 
-    async fn yield_a_few_times() {
-        for _ in 0..4 {
-            tokio::task::yield_now().await;
-        }
-    }
-
-    #[tokio::test]
-    async fn it_forwards_the_rate_limits_of_a_shared_operation_to_a_caller_that_joins_late() {
-        let (sender, _) = watch::channel(ActiveThrottles::new());
-        let shared = WatchReadStatusListener(sender.clone());
-
-        let ended_before = ReadId::next();
-        shared.read_throttled(ended_before, ObservedThrottle::now(EVENT), true);
-        shared.throttled_read_ended(ended_before);
-
+    #[test]
+    fn it_reports_each_observation_once_and_ends_reported_reads_once() {
+        let listener = RecordingListener::default();
         let read = ReadId::next();
-        let old = ObservedThrottle {
+        let other = ReadId::next();
+        let first = ObservedThrottle::now(EVENT);
+        let later = ObservedThrottle {
             event: EVENT,
-            at: Instant::now().checked_sub(Duration::from_secs(60)).unwrap(),
+            at: first.at + Duration::from_secs(1),
         };
-        shared.read_throttled(read, old, true);
-
-        let recorder = RecordingListener::default();
-        let newer = ObservedThrottle::now(EVENT);
-        let (done, until) = tokio::sync::oneshot::channel::<()>();
-        tokio::join!(
-            forward_active_throttles(sender.subscribe(), &recorder, until),
-            async {
-                yield_a_few_times().await;
-                shared.read_throttled(read, newer, false);
-                yield_a_few_times().await;
-                shared.throttled_read_ended(read);
-                yield_a_few_times().await;
-                done.send(()).unwrap();
-            }
-        )
-        .0
-        .unwrap();
+        {
+            let mut reported = ReportedThrottles::new(&listener);
+            reported.report(read, first);
+            reported.report(read, first);
+            reported.report(read, later);
+            reported.report(other, first);
+            reported.end_unless(|r| r == read);
+            reported.end(other);
+        }
 
         assert_eq!(
-            recorder.recorded(),
+            listener.recorded(),
             vec![
                 Recorded::Throttled {
                     read,
-                    at: old.at,
+                    at: first.at,
                     first: true
                 },
                 Recorded::Throttled {
                     read,
-                    at: newer.at,
+                    at: later.at,
                     first: false
                 },
+                Recorded::Throttled {
+                    read: other,
+                    at: first.at,
+                    first: true
+                },
+                Recorded::Ended(other),
                 Recorded::Ended(read),
             ]
         );
-    }
-
-    #[tokio::test]
-    async fn it_ends_the_rate_limits_only_for_the_caller_that_stops_waiting() {
-        let (sender, _) = watch::channel(ActiveThrottles::new());
-        let shared = WatchReadStatusListener(sender.clone());
-        let read = ReadId::next();
-        let throttle = ObservedThrottle::now(EVENT);
-
-        let leaving = RecordingListener::default();
-        let staying = RecordingListener::default();
-        let (leave, leaving_until) = tokio::sync::oneshot::channel::<()>();
-        let (done, staying_until) = tokio::sync::oneshot::channel::<()>();
-        let (left, stayed, ()) = tokio::join!(
-            forward_active_throttles(sender.subscribe(), &leaving, leaving_until),
-            forward_active_throttles(sender.subscribe(), &staying, staying_until),
-            async {
-                yield_a_few_times().await;
-                shared.read_throttled(read, throttle, true);
-                yield_a_few_times().await;
-                leave.send(()).unwrap();
-                yield_a_few_times().await;
-                assert_eq!(
-                    staying.recorded(),
-                    vec![Recorded::Throttled {
-                        read,
-                        at: throttle.at,
-                        first: true
-                    }]
-                );
-                shared.throttled_read_ended(read);
-                yield_a_few_times().await;
-                done.send(()).unwrap();
-            }
-        );
-        left.unwrap();
-        stayed.unwrap();
-
-        let expected = vec![
-            Recorded::Throttled {
-                read,
-                at: throttle.at,
-                first: true,
-            },
-            Recorded::Ended(read),
-        ];
-        assert_eq!(leaving.recorded(), expected);
-        assert_eq!(staying.recorded(), expected);
     }
 
     #[test]

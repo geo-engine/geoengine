@@ -80,9 +80,11 @@ enum StacQueryState {
     Finished,
 }
 
+/// Fetches one page of a STAC search, telling `listener` while the STAC API rate limits it.
 async fn query_stac_item_collection(
     client: &StacClient,
     query_state: &StacQueryState,
+    listener: &dyn ReadStatusListener,
 ) -> geoengine_operators::util::Result<(stac::ItemCollection, StacQueryState)> {
     let request_policy = RetryPolicy::new().stop_on_status(&[400, 404]);
 
@@ -97,7 +99,7 @@ async fn query_stac_item_collection(
 
             let request = client.get(query_url.clone()).query(query_params);
             let item_collection: stac::ItemCollection = client
-                .execute_json(request, &request_policy)
+                .execute_json(request, &request_policy, listener)
                 .await
                 .map_err(
                     |e| geoengine_operators::error::Error::QueryingProcessorFailed {
@@ -128,7 +130,7 @@ async fn query_stac_item_collection(
 
             let request = client.get(next_url.clone());
             let item_collection: stac::ItemCollection = client
-                .execute_json(request, &request_policy)
+                .execute_json(request, &request_policy, listener)
                 .await
                 .map_err(
                     |e| geoengine_operators::error::Error::QueryingProcessorFailed {
@@ -452,7 +454,9 @@ impl StacMultiBandMetaData {
         };
 
         while !matches!(state, StacQueryState::Finished) {
-            let (collection, next_state) = query_stac_item_collection(&self.client, &state).await?;
+            let (collection, next_state) =
+                query_stac_item_collection(&self.client, &state, read_status_listener.as_ref())
+                    .await?;
             for item in collection.items {
                 self.collect_stac_item(
                     &item,
@@ -1361,7 +1365,9 @@ mod tests {
         MetaData, MetaDataProvider, ProcessingGraphOperatorPath, RasterBandDescriptor,
         RasterResultDescriptor,
     };
-    use geoengine_operators::source::gdal_worker_process::noop_read_status_listener;
+    use geoengine_operators::source::gdal_worker_process::{
+        NoopReadStatusListener, noop_read_status_listener,
+    };
     use geoengine_operators::source::{
         MultiBandGdalLoadingInfo, MultiBandGdalLoadingInfoQueryRectangle,
     };
@@ -2643,7 +2649,7 @@ mod tests {
             query_url: Url::parse(&server.url_str("/initial-items")).unwrap(),
             query_params: vec![],
         };
-        query_stac_item_collection(&client, &initial_query)
+        query_stac_item_collection(&client, &initial_query, &NoopReadStatusListener)
             .await
             .expect("initial authenticated STAC request should succeed");
 
@@ -2651,7 +2657,7 @@ mod tests {
             next_url: Url::parse(&server.url_str("/next-items")).unwrap(),
         };
         let cloned_client = client.clone();
-        query_stac_item_collection(&cloned_client, &next_page_query)
+        query_stac_item_collection(&cloned_client, &next_page_query, &NoopReadStatusListener)
             .await
             .expect("authenticated STAC pagination request should succeed");
 
@@ -2671,7 +2677,7 @@ mod tests {
             query_url: Url::parse(&server.url_str("/refreshed-items")).unwrap(),
             query_params: vec![],
         };
-        query_stac_item_collection(&cloned_client, &refreshed_query)
+        query_stac_item_collection(&cloned_client, &refreshed_query, &NoopReadStatusListener)
             .await
             .expect("refreshed authenticated STAC request should succeed");
     }
@@ -3072,6 +3078,7 @@ mod grid_request_tests {
         spatial_reference::SpatialReference,
         util::Identifier,
     };
+    use geoengine_operators::source::gdal_worker_process::NoopReadStatusListener;
     use geoengine_operators::{
         engine::{MetaData, MetaDataProvider, RasterResultDescriptor, SpatialGridDescriptor},
         source::{MultiBandGdalLoadingInfo, MultiBandGdalLoadingInfoQueryRectangle},
@@ -3587,6 +3594,7 @@ mod grid_request_tests {
             .execute_json::<Value>(
                 provider.client.get(server.url_str("/quota-discovery")),
                 &crate::util::retry::RetryPolicy::new(),
+                &NoopReadStatusListener,
             )
             .await
             .unwrap();
@@ -3954,6 +3962,69 @@ mod grid_request_tests {
     }
 
     #[tokio::test]
+    async fn it_tells_the_query_while_the_stac_api_rate_limits_its_search() {
+        use geoengine_operators::source::gdal_worker_process::{
+            ObservedThrottle, ReadId, ReadStatusListener,
+        };
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        #[derive(Default)]
+        struct RecordingListener(Mutex<Vec<(Option<u16>, ReadId)>>);
+
+        impl ReadStatusListener for RecordingListener {
+            fn read_throttled(&self, read: ReadId, throttle: ObservedThrottle, _first: bool) {
+                self.0
+                    .lock()
+                    .unwrap()
+                    .push((Some(throttle.event.http_status), read));
+            }
+
+            fn throttled_read_ended(&self, read: ReadId) {
+                self.0.lock().unwrap().push((None, read));
+            }
+        }
+
+        let server = Server::run();
+        let attempts = Arc::new(AtomicUsize::new(0));
+        server.expect(
+            Expectation::matching(request::method_path("GET", "/collections/test/items"))
+                .times(2)
+                .respond_with(move || {
+                    let first = attempts.fetch_add(1, Ordering::SeqCst) == 0;
+                    responders::status_code(if first { 429 } else { 200 })
+                        .append_header("Content-Type", "application/json")
+                        .append_header("Retry-After", "1")
+                        .body(
+                            serde_json::to_string(&collection(&[item("retried", 0.)], None))
+                                .unwrap(),
+                        )
+                }),
+        );
+        let provider = provider(
+            &server,
+            0,
+            StacGrid {
+                target_number_of_cells: 64_800,
+            },
+        );
+        let listener = Arc::new(RecordingListener::default());
+        let mut rate_limited = query(bounds(0.1, 0.4), interval(3));
+        rate_limited.read_status_listener = listener.clone();
+        let info = metadata(&provider, 0)
+            .await
+            .loading_info(rate_limited)
+            .await
+            .unwrap();
+        assert_file(&info, 0., "retried");
+
+        let heard = listener.0.lock().unwrap().clone();
+        let [(Some(429), read), (None, ended)] = heard.as_slice() else {
+            panic!("expected one rate limit that ends, heard {heard:?}");
+        };
+        assert_eq!(read, ended);
+    }
+
+    #[tokio::test]
     async fn it_returns_exhausted_rate_limit_retries_without_exponential_backoff() {
         let server = Server::run();
         server.expect(
@@ -3972,7 +4043,7 @@ mod grid_request_tests {
         };
         let result = tokio::time::timeout(
             Duration::from_secs(12),
-            super::query_stac_item_collection(&client, &state),
+            super::query_stac_item_collection(&client, &state, &NoopReadStatusListener),
         )
         .await
         .expect("ten rate-limit attempts should finish with fixed cooldowns");
@@ -4037,6 +4108,7 @@ mod grid_request_tests {
                         .client
                         .get(server.url_str("/collections/other/items")),
                     &crate::util::retry::RetryPolicy::new(),
+                    &NoopReadStatusListener,
                 )
                 .await
                 .unwrap();

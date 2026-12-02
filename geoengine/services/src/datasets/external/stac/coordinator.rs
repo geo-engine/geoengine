@@ -20,11 +20,19 @@
 //! then join its tail again. A 429 sets a shared cooldown; retries also back off
 //! unless the server supplies quota windows or usable retry timing. Admission
 //! waits for the cooldown and all quota constraints.
+//!
+//! A 429 is reported to the [`ReadStatusListener`] of the request that received it,
+//! see [`StacClient::execute_json`]. While its cooldown lasts, every
+//! request that waits in the coordinator is told about it, since all of them wait
+//! for the rate limit. Pacing by learned quota windows is not reported.
 use super::{StacProviderAuthentication, auth::StacAuthentication};
 use crate::util::retry::{RetryAction, RetryPolicy, retry_http_with_action};
 use chrono::{DateTime, Utc};
 use dashmap::{DashMap, mapref::entry::Entry};
 use futures_util::{FutureExt, StreamExt, stream::FuturesUnordered};
+use geoengine_operators::source::gdal_worker_process::{
+    ObservedThrottle, ReadId, ReadStatusListener, ReportedThrottles, ThrottleEvent,
+};
 use reqwest::header::{HeaderMap, RETRY_AFTER};
 use serde::de::DeserializeOwned;
 use snafu::Snafu;
@@ -36,7 +44,7 @@ use std::{
     sync::{Arc, Weak},
     time::{Duration, Instant, SystemTime},
 };
-use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore, mpsc, oneshot};
+use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore, mpsc, oneshot, watch};
 use url::Url;
 
 /// Duration of the initial ten-request rate-limit window.
@@ -350,6 +358,8 @@ pub(super) struct ActorChannels {
     jobs: mpsc::Sender<AttemptJob>,
     capacity: Arc<Semaphore>,
     cancellations: Arc<Notify>,
+    /// The 429 that set the current cooldown, `None` once admission resumes.
+    cooldown: watch::Sender<Option<ObservedThrottle>>,
     identity: Identity,
     registry: Weak<CoordinatorMap>,
     // Replacement actors for the same identity share its registry slot.
@@ -473,6 +483,7 @@ impl StacRequestRegistry {
             tokio::spawn(run_actor(
                 jobs,
                 channels.cancellations.clone(),
+                channels.cooldown.clone(),
                 Arc::downgrade(&channels),
                 dispatch,
             ));
@@ -491,6 +502,7 @@ impl StacRequestRegistry {
                 jobs,
                 capacity: Arc::new(Semaphore::new(MAX_PENDING_ATTEMPTS)),
                 cancellations: Arc::new(Notify::new()),
+                cooldown: watch::channel(None).0,
                 identity,
                 registry,
                 registry_slot,
@@ -650,17 +662,22 @@ impl StacClient {
     /// authentication restricted to the configured origin. All failures
     /// share the policy's attempt budget. Retries rejoin FIFO admission after
     /// backoff, unless server quota information controls the retry delay.
+    ///
+    /// Tells `listener` while the request is rate limited: from a 429 of one of its attempts,
+    /// or while it waits in the coordinator during the cooldown of another request's 429, until
+    /// the cooldown ends or the request is done.
     pub(crate) async fn execute_json<T: DeserializeOwned>(
         &self,
         request: reqwest::RequestBuilder,
         policy: &RetryPolicy,
+        listener: &dyn ReadStatusListener,
     ) -> Result<T, StacClientError> {
         let request = request.build()?;
         let channels = self
             .request_registry
             .shared(&self.origin, self.coordinator_authentication.as_ref())?;
         let operation_name = format!("Fetch STAC items from {}", request.url());
-        retry_http_with_action(
+        let attempts = retry_http_with_action(
             || async {
                 let reply = match self.execute_attempt(&channels, &request).await {
                     Ok(reply) => reply,
@@ -677,8 +694,22 @@ impl StacClient {
             &operation_name,
             policy,
             |error| error.status().map(|status| status.as_u16()),
-        )
-        .await
+        );
+
+        // The actor publishes every 429 in the cooldown before it replies, so watching the
+        // cooldown covers the attempts of this request as well as other requests' 429s.
+        let read = ReadId::next();
+        let mut reported = ReportedThrottles::new(listener);
+        let mut cooldown = channels.cooldown.subscribe();
+        report_cooldown(&mut cooldown, read, &mut reported);
+
+        let mut attempts = std::pin::pin!(attempts);
+        loop {
+            tokio::select! {
+                result = &mut attempts => return result,
+                Ok(()) = cooldown.changed() => report_cooldown(&mut cooldown, read, &mut reported),
+            }
+        }
     }
 
     /// Submit one owned attempt and wait for quota feedback before decoding.
@@ -725,6 +756,19 @@ impl StacClient {
     }
 }
 
+/// Reports the latest `cooldown` of the coordinator as the rate limit of `read`, or ends it
+/// once admission resumes.
+fn report_cooldown(
+    cooldown: &mut watch::Receiver<Option<ObservedThrottle>>,
+    read: ReadId,
+    reported: &mut ReportedThrottles<'_>,
+) {
+    match *cooldown.borrow_and_update() {
+        Some(throttle) => reported.report(read, throttle),
+        None => reported.end(read),
+    }
+}
+
 async fn run_attempt(job: AttemptJob, completed_before: usize) -> AttemptCompletion {
     let AttemptJob {
         client,
@@ -755,6 +799,7 @@ async fn run_attempt(job: AttemptJob, completed_before: usize) -> AttemptComplet
 async fn run_actor<F>(
     mut receiver: mpsc::Receiver<AttemptJob>,
     cancellations: Arc<Notify>,
+    cooldown: watch::Sender<Option<ObservedThrottle>>,
     coordinator: Weak<ActorChannels>,
     dispatch: F,
 ) where
@@ -776,7 +821,12 @@ async fn run_actor<F>(
 
     loop {
         while let Some(Some(completion)) = running.next().now_or_never() {
-            complete_attempt(&mut state, completion);
+            complete_attempt(&mut state, completion, &cooldown);
+        }
+        // admission resumes, so waiting requests are no longer rate limited
+        let cooldown_until = state.cooldown_until.filter(|until| *until > Instant::now());
+        if cooldown_until.is_none() {
+            cooldown.send_if_modified(|throttle| throttle.take().is_some());
         }
 
         let mut deadline = None;
@@ -808,9 +858,10 @@ async fn run_actor<F>(
             biased;
             outcome = running.next(), if !running.is_empty() => {
                 if let Some(completion) = outcome {
-                    complete_attempt(&mut state, completion);
+                    complete_attempt(&mut state, completion, &cooldown);
                 }
             },
+            () = async { if let Some(until) = cooldown_until { tokio::time::sleep_until(until.into()).await } }, if cooldown_until.is_some() && cooldown.borrow().is_some() => {},
             () = cancellations.notified() => queued.retain(|job| !job.reply.is_closed()),
             job = receiver.recv(), if jobs_open => match job {
                 Some(job) => queued.push_back(job),
@@ -827,7 +878,11 @@ async fn run_actor<F>(
     }
 }
 
-fn complete_attempt(state: &mut State, completion: AttemptCompletion) {
+fn complete_attempt(
+    state: &mut State,
+    completion: AttemptCompletion,
+    cooldown: &watch::Sender<Option<ObservedThrottle>>,
+) {
     let AttemptCompletion {
         completed_before,
         reply,
@@ -850,8 +905,18 @@ fn complete_attempt(state: &mut State, completion: AttemptCompletion) {
             };
         let has_retry_timing = feedback.has_retry_timing;
         state.observe(feedback, now, completed_before);
-        response.status() == reqwest::StatusCode::TOO_MANY_REQUESTS
-            && (has_retry_timing || !state.windows.is_empty())
+        let too_many_requests = response.status() == reqwest::StatusCode::TOO_MANY_REQUESTS;
+        if too_many_requests && let Some(until) = state.cooldown_until {
+            // before the reply, so that the request that received the 429 hears of it, too
+            cooldown.send_replace(Some(ObservedThrottle {
+                event: ThrottleEvent {
+                    http_status: 429,
+                    retry_in: until.saturating_duration_since(now),
+                },
+                at: now,
+            }));
+        }
+        too_many_requests && (has_retry_timing || !state.windows.is_empty())
     } else {
         false
     };
@@ -1048,6 +1113,10 @@ mod tests {
     mod registry;
     mod retry;
     mod state;
+
+    use geoengine_operators::source::gdal_worker_process::{
+        NoopReadStatusListener, ObservedThrottle, ReadId, ReadStatusListener,
+    };
 
     use super::*;
     use std::sync::Mutex;
@@ -1273,6 +1342,7 @@ mod tests {
             .execute_json(
                 request,
                 &RetryPolicy::new().max_retries(4).initial_delay_ms(1),
+                &NoopReadStatusListener,
             )
             .await
             .unwrap();
@@ -1300,7 +1370,11 @@ mod tests {
             let url = server.url_str(path);
             tasks.spawn(async move {
                 client
-                    .execute_json::<Value>(client.get(url), &RetryPolicy::new())
+                    .execute_json::<Value>(
+                        client.get(url),
+                        &RetryPolicy::new(),
+                        &NoopReadStatusListener,
+                    )
                     .await
                     .unwrap()
             });
@@ -1344,7 +1418,11 @@ mod tests {
         let first_url = server.url_str("/items");
         let first = tokio::spawn(async move {
             first_client
-                .execute_json::<Value>(first_client.get(first_url), &RetryPolicy::new())
+                .execute_json::<Value>(
+                    first_client.get(first_url),
+                    &RetryPolicy::new(),
+                    &NoopReadStatusListener,
+                )
                 .await
         });
         tokio::time::timeout(Duration::from_secs(1), async {
@@ -1359,7 +1437,11 @@ mod tests {
 
         let result = tokio::time::timeout(
             Duration::from_secs(1),
-            client.execute_json::<Value>(client.get(server.url_str("/items")), &RetryPolicy::new()),
+            client.execute_json::<Value>(
+                client.get(server.url_str("/items")),
+                &RetryPolicy::new(),
+                &NoopReadStatusListener,
+            ),
         )
         .await
         .expect("the next caller should proceed after cancellation")
@@ -1383,6 +1465,7 @@ mod tests {
             .execute_json::<serde_json::Value>(
                 client.get(server.url_str("/missing")),
                 &RetryPolicy::new().stop_on_status(&[400, 404]),
+                &NoopReadStatusListener,
             )
             .await
             .unwrap_err();
