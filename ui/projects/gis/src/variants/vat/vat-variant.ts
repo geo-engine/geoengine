@@ -1,0 +1,89 @@
+import {DestroyRef, inject} from '@angular/core';
+import {takeUntilDestroyed} from '@angular/core/rxjs-interop';
+import {MatDialog} from '@angular/material/dialog';
+import {ActivatedRoute, ParamMap} from '@angular/router';
+import {mergeMap} from 'rxjs/operators';
+import {LayersService, UserService} from '@geoengine/common';
+import {GfBioCollectionDialogComponent} from './gfbio-collection/gfbio-collection-dialog.component';
+import {HelpComponent} from './help/help.component';
+import {SplashDialogComponent} from './splash-dialog/splash-dialog.component';
+import {AppVariant} from '../../app/app-variant';
+
+/** The data connector of the GFBio collections, whose collections can be opened with the query parameter `collectionId`. */
+const GFBIO_COLLECTIONS_DATA_PROVIDER_ID = 'f64e2d5b-3b80-476a-83f5-c330956b2909';
+
+/**
+ * VAT (Visualization, Analysis and Transformation System) of NFDI4Biodiversity:
+ * the GIS with its own branding, a help panel, a splash dialog and links to GFBio collections.
+ *
+ * Build it with `ng build gis --configuration production,vat`.
+ */
+export const APP_VARIANT: AppVariant = {
+    configDefaults: {
+        COMPONENTS: {
+            MAP_RESOLUTION_EXTENT_OVERLAY: {
+                AVAILABLE: true,
+            },
+            TASKS: {
+                AVAILABLE: false,
+            },
+        },
+        BRANDING: {
+            LOGO_URL: 'assets/vat_logo.svg',
+            LOGO_ALT_URL: 'assets/vat_logo_white.svg',
+            PAGE_TITLE: 'VAT: Visualization, Analysis and Transformation System',
+            HOMEPAGE: {
+                URL: 'https://www.gfbio.org',
+                BUTTON_IMAGE_URL: 'assets/logo_gfbio.png',
+                BUTTON_ALT_TEXT: 'GFBio Portal',
+                BUTTON_TOOLTIP_TEXT: 'Back to GFBio Portal',
+            },
+        },
+        ROUTES: {
+            MANAGER: false,
+        },
+    },
+    navigationButtons: [
+        {
+            sidenavConfig: {component: HelpComponent},
+            icon: {
+                type: 'icon',
+                name: 'help',
+            },
+            tooltip: 'Help',
+        },
+    ],
+    initialize: openCollectionOrSplashDialog,
+};
+
+/**
+ * Opens the GFBio collection of the query parameter `collectionId`.
+ * Without one, it shows the splash dialog unless the user turned it off.
+ */
+function openCollectionOrSplashDialog(): void {
+    const route = inject(ActivatedRoute);
+    const dialog = inject(MatDialog);
+    const layersService = inject(LayersService);
+    const userService = inject(UserService);
+
+    const openDialog = async (params: ParamMap): Promise<void> => {
+        const collectionId = params.get('collectionId');
+        if (collectionId) {
+            const result = await layersService.getLayerCollectionItems(GFBIO_COLLECTIONS_DATA_PROVIDER_ID, `collections/${collectionId}`);
+            dialog.open(GfBioCollectionDialogComponent, {data: {result}});
+            return;
+        }
+
+        const showSplash = userService.getSettingFromLocalStorage(SplashDialogComponent.SPLASH_DIALOG_NAME);
+        if (showSplash === null || JSON.parse(showSplash)) {
+            dialog.open(SplashDialogComponent, {});
+        }
+    };
+
+    route.queryParamMap
+        .pipe(
+            mergeMap((params) => openDialog(params)),
+            takeUntilDestroyed(inject(DestroyRef)),
+        )
+        .subscribe();
+}

@@ -609,12 +609,7 @@ jobs:
         gis
         eodyssey
         manager
-        dashboards/gfbio
-        dashboards/data-atlas
-        dashboards/nfdi-portal-demo
-        dashboards/ebv-analyzer
-        dashboards/ecometrics
-        dashboards/esg-indicator-service
+        vat
 
     steps:
       - name: Checkout

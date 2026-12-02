@@ -4,7 +4,7 @@ import {MatDialogContent} from '@angular/material/dialog';
 import {CoreModule} from '@geoengine/core';
 
 @Component({
-    selector: 'geoengine-gfbio-splash-dialog',
+    selector: 'geoengine-vat-splash-dialog',
     templateUrl: './splash-dialog.component.html',
     styleUrls: ['./splash-dialog.component.scss'],
     changeDetection: ChangeDetectionStrategy.OnPush,

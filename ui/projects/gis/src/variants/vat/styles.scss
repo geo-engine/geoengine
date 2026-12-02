@@ -33,3 +33,8 @@ body {
 a {
     color: mat.m2-get-color-from-palette(map.get(theme.$geoengine-theme, foreground), secondary-text);
 }
+
+// show the GFBio logo of the homepage button in white on the primary color
+.homepage-button img {
+    filter: brightness(600%);
+}

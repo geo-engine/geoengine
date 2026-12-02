@@ -343,7 +343,7 @@ jobs:
       matrix:
         app: 
           - {project: gis, name: gis}
-          - {project: gfbio, name: vat}
+          - {project: vat, name: vat}
           - {project: eodyssey, name: eodyssey}
 
     runs-on: ubuntu-26.04
@@ -371,9 +371,6 @@ jobs:
         run: |
           echo "BUILD_TAG=${{matrix.app.project}}" >> $GITHUB_ENV
 
-      - name: Modify `BUILD_TAG` if dashboard
-        if: contains(fromJSON('["gis", "manager", "eodyssey"]'), env.BUILD_TAG) == false
-        run: echo "BUILD_TAG=dashboards/${{env.BUILD_TAG}}" >> $GITHUB_ENV
     
       - uses: extractions/setup-just@v4
 

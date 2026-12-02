@@ -19,7 +19,11 @@ Inside this directory, drop the module prefix from the `just` recipes below (`ju
 
 ## Structure
 
-- `projects/common` and `projects/core` are libraries consumed by the apps as `@geoengine/common` / `@geoengine/core`. The apps are `gis`, `enhanced-data-viewer`, `manager` and `dashboards/*`.
+- `projects/common` and `projects/core` are libraries consumed by the apps as `@geoengine/common` / `@geoengine/core`. The apps are `gis`, `eodyssey` and `manager`.
+- VAT is a build variant of `gis`: `just ui build vat` and `just ui run vat` use the `vat` configuration of the `gis` project.
+  Its build configuration replaces `projects/gis/src/app/variant.ts` with `projects/gis/src/variants/vat/vat-variant.ts` and sets its own index, styles and assets, so none of its code ends up in the plain GIS.
+  Extend the GIS for VAT through the `AppVariant` interface (`projects/gis/src/app/app-variant.ts`) instead of copying GIS code.
+- `projects/attic` holds legacy dashboards. They are not built, linted or tested; don't change them (see its README).
 - `tsconfig.json` resolves the libraries from `./dist/<lib>` **before** `./projects/<lib>/src`. **Don't leave built `dist/common` or `dist/core` behind**: the apps would compile against stale builds instead of the sources. No recipe cleans them up, so delete them yourself. Don't build `common` into `dist/` to make another build pass.
 - Before writing a new component, service or style, check whether `common` or `core` already provides it. Put code shared between apps there rather than in an app.
 
