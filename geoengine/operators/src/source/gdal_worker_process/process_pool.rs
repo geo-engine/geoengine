@@ -25,7 +25,7 @@ use super::{
         IpcProcessError, IpcProcessRasterResult, RasterInfo, WorkerRequest, WorkerResponse,
     },
     process_impl::{ChildProcessGuard, WorkerConfig, spawn_ipc_server_process},
-    throttle::{ObservedThrottle, ReadId, ReadStatusListener, ThrottleEvent},
+    throttle::{ObservedThrottle, ReadId, ReadStatusListener, ReportedThrottles, ThrottleEvent},
 };
 
 // --- Core Structural Parameters & Tuning Constants ---
@@ -1736,30 +1736,6 @@ pub struct GdalPoolDispatcher {
     read_status_listener: Arc<dyn ReadStatusListener>,
 }
 
-/// Tells a [`ReadStatusListener`] about the [`ThrottleEvent`]s of one read, and that it ended
-/// once it had any, also if the caller stops waiting.
-struct ThrottleReport<'l> {
-    listener: &'l dyn ReadStatusListener,
-    read: ReadId,
-    throttled: bool,
-}
-
-impl ThrottleReport<'_> {
-    fn report(&mut self, throttle: ObservedThrottle) {
-        self.listener
-            .read_throttled(self.read, throttle, !self.throttled);
-        self.throttled = true;
-    }
-}
-
-impl Drop for ThrottleReport<'_> {
-    fn drop(&mut self) {
-        if self.throttled {
-            self.listener.throttled_read_ended(self.read);
-        }
-    }
-}
-
 /// Waits for the result of a read, reporting its rate limits to `listener` meanwhile.
 async fn await_shared_result(
     rx: &mut tokio::sync::watch::Receiver<SharedResult>,
@@ -1767,35 +1743,33 @@ async fn await_shared_result(
     read: ReadId,
     listener: &dyn ReadStatusListener,
 ) -> Result<(), GdalProcessPoolError> {
-    let mut throttle_report = ThrottleReport {
-        listener,
-        read,
-        throttled: false,
-    };
+    let mut reported = ReportedThrottles::new(listener);
     // a follower may join a read that is already rate limited; it reports the event with the
     // time it arrived, so that an old rate limit does not look new
-    if let Some(throttle) = *status_rx.borrow_and_update() {
-        throttle_report.report(throttle);
-    }
-    let mut status_open = true;
+    report_status(status_rx, read, &mut reported);
     while rx.borrow().is_none() {
         tokio::select! {
-            changed = rx.changed() => {
-                if changed.is_err() {
+            result_sent = rx.changed() => {
+                if result_sent.is_err() {
                     // Background task panicked before sending
                     return Err(GdalProcessPoolError::WorkerPanic);
                 }
             }
-            changed = status_rx.changed(), if status_open => {
-                // the status closes when the read ends, its result follows
-                status_open = changed.is_ok();
-                if let Some(throttle) = status_open.then(|| *status_rx.borrow_and_update()).flatten() {
-                    throttle_report.report(throttle);
-                }
-            }
+            Ok(()) = status_rx.changed() => report_status(status_rx, read, &mut reported),
         }
     }
     Ok(())
+}
+
+/// Reports the latest rate limit in the status of `read`, if it has one.
+fn report_status(
+    status_rx: &mut tokio::sync::watch::Receiver<Option<ObservedThrottle>>,
+    read: ReadId,
+    reported: &mut ReportedThrottles<'_>,
+) {
+    if let Some(throttle) = *status_rx.borrow_and_update() {
+        reported.report(read, throttle);
+    }
 }
 
 struct LeaderCleanupGuard {
