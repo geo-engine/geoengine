@@ -420,16 +420,17 @@ impl KernelProjection {
             .geo_transform()
             .grid_to_spatial_bounds(&out_bounds);
         Ok(
-            reproject_tile_bounds(out_partition, self.out_srs, self.in_srs)?.map(|in_partition| {
-                let bounds = self
-                    .grids
-                    .in_spatial_grid
-                    .geo_transform()
-                    .spatial_to_grid_bounds(&in_partition);
-                let [min_y, min_x] = bounds.min_index().0;
-                let [max_y, max_x] = bounds.max_index().0;
-                GridBoundingBox2D::new_unchecked([min_y - 1, min_x - 1], [max_y + 1, max_x + 1])
-            }),
+            reproject_tile_bounds(out_partition, self.out_srs, self.in_srs, &self.grids.poles)?
+                .map(|in_partition| {
+                    let bounds = self
+                        .grids
+                        .in_spatial_grid
+                        .geo_transform()
+                        .spatial_to_grid_bounds(&in_partition);
+                    let [min_y, min_x] = bounds.min_index().0;
+                    let [max_y, max_x] = bounds.max_index().0;
+                    GridBoundingBox2D::new_unchecked([min_y - 1, min_x - 1], [max_y + 1, max_x + 1])
+                }),
         )
     }
 }
@@ -874,6 +875,10 @@ where
     /// With `projection`, `mode` checks for each output tile that its footprints keep at most
     /// `mode_memory_budget` bytes (see [`mode_memory_of_spans`]). Without, the footprints are the
     /// same for all tiles, so [`mode_memory_per_tile`] checks that once at initialization.
+    #[allow(
+        clippy::large_types_passed_by_value,
+        reason = "the projection is moved into the processor"
+    )]
     pub fn new(
         source: Q,
         kernel: WarpKernel,

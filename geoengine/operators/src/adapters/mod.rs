@@ -13,9 +13,9 @@ pub use raster_stacker::{
     PartialQueryRect, QueryWrapper, RasterStackerAdapter, RasterStackerSource,
 };
 pub use raster_subquery::{
-    ApproxProjection, FoldTileAccu, FoldTileAccuMut, RasterSubQueryAdapter, SubQueryTileAggregator,
-    TileReprojectionSubQuery, TileReprojectionSubqueryGridInfo, fold_by_coordinate_lookup_future,
-    reproject_tile_bounds,
+    ApproxProjection, FoldTileAccu, FoldTileAccuMut, PoleBounds, RasterSubQueryAdapter,
+    SubQueryTileAggregator, TileReprojectionSubQuery, TileReprojectionSubqueryGridInfo,
+    fold_by_coordinate_lookup_future, reproject_tile_bounds,
 };
 pub use simple_raster_stacker::{
     SimpleRasterStackerAdapter, SimpleRasterStackerError, SimpleRasterStackerSource,

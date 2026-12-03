@@ -18,7 +18,7 @@
 //! parameters, validation and output grid, but initialize to an [`InitializedWarp`] onto that grid,
 //! so they share its processors and its `optimize`, which returns a `Warp`.
 
-use crate::adapters::TileReprojectionSubqueryGridInfo;
+use crate::adapters::{PoleBounds, TileReprojectionSubqueryGridInfo};
 use crate::engine::{
     CanonicOperatorName, ExecutionContext, InitializedRasterOperator, InitializedSources, Operator,
     OperatorName, ProcessingGraphOperatorPath, RasterOperator, RasterQueryProcessor,
@@ -367,6 +367,11 @@ impl<O: InitializedRasterOperator> InitializedWarp<O> {
             out_spatial_grid: out_grid
                 .tiling_grid_definition(tiling_specification)
                 .tiling_spatial_grid_definition(),
+            poles: if source_srs == target_srs {
+                PoleBounds::default()
+            } else {
+                PoleBounds::new(target_srs, source_srs)?
+            },
         };
 
         let reproject = always_reproject || source_srs != target_srs;
