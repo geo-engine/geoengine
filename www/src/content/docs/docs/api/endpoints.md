@@ -124,9 +124,10 @@ The request and response bodies are described in the OpenAPI specification and t
 
 ## Plots
 
-| Method | Path         | Session | Description       |
-| ------ | ------------ | ------- | ----------------- |
-| `GET`  | `/plot/{id}` | yes     | Generates a plot. |
+| Method | Path                       | Session | Description                                                 |
+| ------ | -------------------------- | ------- | ----------------------------------------------------------- |
+| `GET`  | `/plot/{id}`               | yes     | Generates a plot.                                           |
+| `GET`  | `/plot/{provider}/{layer}` | yes     | Generates the plot of a layer, e.g. of a plot in a project. |
 
 ## Processing Graphs
 
@@ -136,6 +137,7 @@ The request and response bodies are described in the OpenAPI specification and t
 | `POST` | `/processingGraphs`                      | yes     | Registers a new processing graph.                                                                                                                                                     |
 | `GET`  | `/processingGraphs/{id}`                 | yes     | Retrieves an existing processing graph.                                                                                                                                               |
 | `GET`  | `/processingGraphs/{id}/allMetadata/zip` | yes     | Gets a ZIP archive of the processing graph, its provenance and the output metadata.                                                                                                   |
+| `GET`  | `/processingGraphs/{id}/footprints`      | yes     | Gets when and where the data of a raster processing graph may exist.                                                                                                                  |
 | `GET`  | `/processingGraphs/{id}/metadata`        | yes     | Gets the result metadata of a processing graph                                                                                                                                        |
 | `GET`  | `/processingGraphs/{id}/provenance`      | yes     | Gets the provenance of all datasets used in a processing graph.                                                                                                                       |
 | `GET`  | `/processingGraphs/{id}/rasterStream`    | yes     | Query a processing graph raster result as a stream of tiles via a websocket connection.                                                                                               |

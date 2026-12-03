@@ -224,6 +224,12 @@ pub enum Error {
         limit: usize,
     },
 
+    #[snafu(display("Band {band} does not exist, the processing graph has {count} bands"))]
+    FootprintBandOutOfRange {
+        band: u32,
+        count: u32,
+    },
+
     UploadFieldMissingFileName,
     UnknownUploadId,
     PathIsNotAFile,
@@ -388,6 +394,11 @@ pub enum Error {
     #[snafu(context(false))]
     LayerDb {
         source: crate::layers::LayerDbError,
+    },
+
+    #[snafu(context(false), display("{source}"))]
+    ProjectDb {
+        source: crate::projects::error::ProjectDbError,
     },
 
     #[snafu(display("Operator '{operator}' is unknown"))]

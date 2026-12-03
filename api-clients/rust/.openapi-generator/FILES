@@ -243,11 +243,9 @@ docs/PermissionsApi.md
 docs/PieChart.md
 docs/PieChartCountType.md
 docs/PieChartParameters.md
-docs/Plot.md
 docs/PlotOperator.md
 docs/PlotOutputFormat.md
 docs/PlotResultDescriptor.md
-docs/PlotUpdate.md
 docs/PlotsApi.md
 docs/PointInPolygonFilter.md
 docs/PointInPolygonFilterSource.md
@@ -268,7 +266,9 @@ docs/ProcessingGraph.md
 docs/ProcessingGraphsApi.md
 docs/Project.md
 docs/ProjectLayer.md
+docs/ProjectLayerUpdate.md
 docs/ProjectListing.md
+docs/ProjectOrderBy.md
 docs/ProjectResource.md
 docs/ProjectUpdateToken.md
 docs/ProjectVersion.md
@@ -285,6 +285,7 @@ docs/RasterBandDescriptor.md
 docs/RasterColorizer.md
 docs/RasterDataType.md
 docs/RasterDatasetFromProcessingGraph.md
+docs/RasterFootprints.md
 docs/RasterOperator.md
 docs/RasterPropertiesEntryType.md
 docs/RasterPropertiesKey.md
@@ -414,6 +415,8 @@ docs/TimeShiftParameters.md
 docs/TimeShiftParametersAbsolute.md
 docs/TimeShiftParametersRelative.md
 docs/TimeStep.md
+docs/TimeStepFootprint.md
+docs/TimeStepFootprintStatus.md
 docs/TypedDataProviderDefinition.md
 docs/TypedGeometry.md
 docs/TypedGeometryMultiLineString.md
@@ -729,11 +732,9 @@ src/models/permission_request.rs
 src/models/pie_chart.rs
 src/models/pie_chart_count_type.rs
 src/models/pie_chart_parameters.rs
-src/models/plot.rs
 src/models/plot_operator.rs
 src/models/plot_output_format.rs
 src/models/plot_result_descriptor.rs
-src/models/plot_update.rs
 src/models/point_in_polygon_filter.rs
 src/models/point_in_polygon_filter_source.rs
 src/models/point_symbology.rs
@@ -752,7 +753,9 @@ src/models/polygon_symbology.rs
 src/models/processing_graph.rs
 src/models/project.rs
 src/models/project_layer.rs
+src/models/project_layer_update.rs
 src/models/project_listing.rs
+src/models/project_order_by.rs
 src/models/project_resource.rs
 src/models/project_update_token.rs
 src/models/project_version.rs
@@ -768,6 +771,7 @@ src/models/raster_band_descriptor.rs
 src/models/raster_colorizer.rs
 src/models/raster_data_type.rs
 src/models/raster_dataset_from_processing_graph.rs
+src/models/raster_footprints.rs
 src/models/raster_operator.rs
 src/models/raster_properties_entry_type.rs
 src/models/raster_properties_key.rs
@@ -894,6 +898,8 @@ src/models/time_shift_parameters.rs
 src/models/time_shift_parameters_absolute.rs
 src/models/time_shift_parameters_relative.rs
 src/models/time_step.rs
+src/models/time_step_footprint.rs
+src/models/time_step_footprint_status.rs
 src/models/typed_data_provider_definition.rs
 src/models/typed_geometry.rs
 src/models/typed_geometry_multi_line_string.rs
