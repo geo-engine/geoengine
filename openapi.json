@@ -3878,7 +3878,7 @@
           {
             "name": "detail",
             "in": "query",
-            "description": "How much the footprints tell. By default `areas`.",
+            "description": "How much the footprints tell. `timeSteps`: only which time steps have data, without\n`bounds`. `areas` (the default): also the boxes in which each step may have data.",
             "required": false,
             "schema": {
               "$ref": "#/components/schemas/RasterFootprintsDetail"
@@ -16807,7 +16807,8 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/SpatialPartition2D"
-            }
+            },
+            "description": "The boxes in which the step may have data. Empty if the status is not `data`, or if only\nthe time steps were asked for (`detail=timeSteps`)."
           }
         }
       },

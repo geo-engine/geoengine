@@ -546,7 +546,8 @@ pub struct RasterFootprintsQuery {
     /// The number of time steps to answer. At most, and by default, 100.
     #[serde(default = "default_footprint_limit")]
     pub limit: usize,
-    /// How much the footprints tell. By default `areas`.
+    /// How much the footprints tell. `timeSteps`: only which time steps have data, without
+    /// `bounds`. `areas` (the default): also the boxes in which each step may have data.
     #[serde(default)]
     pub detail: RasterFootprintsDetail,
 }
@@ -555,9 +556,8 @@ pub struct RasterFootprintsQuery {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub enum RasterFootprintsDetail {
-    /// Which time steps have data. A step with data may come without its areas, then with the
-    /// whole queried area as its box. This is much cheaper for catalogs that can count items, and
-    /// it does not reject large areas that they can count.
+    /// Only which time steps have data: the `bounds` of every step are empty. This is much cheaper
+    /// for catalogs that can count items, and it does not reject large areas that they can count.
     TimeSteps,
     /// Also the areas in which each step may have data, as boxes, as exact as the data source can
     /// tell.
@@ -578,7 +578,8 @@ impl From<RasterFootprintsDetail> for geoengine_operators::engine::FootprintDeta
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub enum TimeStepFootprintStatus {
-    /// Data may exist inside of `bounds`. A box can still hold no-data, e.g. clouds.
+    /// Data may exist: inside of `bounds`, or anywhere in the queried area if only the time steps
+    /// were asked for. A box can still hold no-data, e.g. clouds.
     Data,
     /// There is certainly no data.
     Empty,
@@ -592,6 +593,8 @@ pub enum TimeStepFootprintStatus {
 pub struct TimeStepFootprint {
     pub time: TimeInterval,
     pub status: TimeStepFootprintStatus,
+    /// The boxes in which the step may have data. Empty if the status is not `data`, or if only
+    /// the time steps were asked for (`detail=timeSteps`).
     pub bounds: Vec<ApiSpatialPartition2D>,
 }
 
