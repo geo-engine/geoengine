@@ -37,3 +37,14 @@ The flows that lead to each screenshot are in `e2e/screenshot-flows/<app>.json`,
   Images within the tolerance stay unchanged, so a different JPEG encoder or minor anti-aliasing do not create new files.
   `--force` rewrites all of them, e.g. after changing the viewport or the tolerance.
 - Check the changed images in the diff of the PR.
+- The job `ui / screenshots` of the CI compares them in the devcontainer.
+  Screenshots taken on another Linux machine match there, because:
+    - the lock file pins Playwright and so the build of Chromium
+    - all texts use the fonts from npm (Poppins, Material Icons) instead of system fonts
+    - the screenshots wait until these fonts are loaded
+    - headless Chromium renders in software
+    - the apps ignore a local `assets/config.json`
+
+    On macOS or Windows, Chromium renders text differently: update the screenshots in the devcontainer there.
+
+- If the CI fails, the report of each app is in the artifact `ui-screenshot-report-…` (`playwright-report/<app>`), with the expected, actual and diff image.

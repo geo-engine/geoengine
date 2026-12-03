@@ -19,6 +19,11 @@ async function stableScreenshot(page: Page, mask: ReadonlyArray<Locator>): Promi
     const take = (): Promise<Buffer> =>
         page.screenshot({type: 'jpeg', quality: JPEG_QUALITY, animations: 'disabled', caret: 'hide', mask: [...mask]});
 
+    // the fonts come from npm, so they are the same everywhere, unlike the system fonts that are shown until they are loaded
+    await page.evaluate(async () => {
+        await document.fonts.ready;
+    });
+
     let previous = await take();
     for (let attempt = 1; attempt < MAX_STABLE_ATTEMPTS; attempt++) {
         await page.waitForTimeout(500);
@@ -39,6 +44,8 @@ for (const file of readdirSync(flowsDir).filter((name) => name.endsWith('.json')
     test.describe(app, {tag: `@${app}`}, () => {
         for (const [name, flow] of Object.entries(flows)) {
             test(name, async ({page, baseURL}) => {
+                // a local `assets/config.json` (ignored by git) would change the apps, so they use their defaults, as in CI
+                await page.route('**/assets/config.json', (route) => route.fulfill({status: 404}));
                 // no fixed clock: OpenLayers fades in tiles over time, so they would stay invisible
                 const {failures, mask} = await runFlow(page, baseURL ?? '/', flow);
                 expect(failures, 'all steps of the flow succeed').toEqual([]);
