@@ -55,6 +55,7 @@ screenshot-backend prebuilt="false": common::_clear
     cd ../geoengine && \
         GEOENGINE__POSTGRES__SCHEMA=screenshots \
         GEOENGINE__POSTGRES__CLEAR_DATABASE_ON_START=true \
+        GEOENGINE__WEB__EXTERNAL_ADDRESS=http://localhost:3030/api \
         GEOENGINE__DATAPROVIDER__LAYER_DEFS_PATH=../ui/e2e/backend/layer_defs \
         GEOENGINE__DATAPROVIDER__LAYER_COLLECTION_DEFS_PATH=../ui/e2e/backend/layer_collection_defs \
         {{ if prebuilt == "true" { "./target/debug/geoengine-server" } else { "just run" } }}
