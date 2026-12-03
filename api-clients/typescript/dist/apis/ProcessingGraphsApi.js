@@ -161,8 +161,8 @@ class ProcessingGraphsApi extends runtime.BaseAPI {
             if (requestParameters['limit'] != null) {
                 queryParameters['limit'] = requestParameters['limit'];
             }
-            if (requestParameters['detail'] != null) {
-                queryParameters['detail'] = requestParameters['detail'];
+            if (requestParameters['includeAreas'] != null) {
+                queryParameters['includeAreas'] = requestParameters['includeAreas'];
             }
             const headerParameters = {};
             if (this.configuration && this.configuration.accessToken) {

@@ -546,32 +546,15 @@ pub struct RasterFootprintsQuery {
     /// The number of time steps to answer. At most, and by default, 100.
     #[serde(default = "default_footprint_limit")]
     pub limit: usize,
-    /// How much the footprints tell. `timeSteps`: only which time steps have data, without
-    /// `bounds`. `areas` (the default): also the boxes in which each step may have data.
-    #[serde(default)]
-    pub detail: RasterFootprintsDetail,
+    /// Whether the answer has the boxes in which each time step may have data (the default).
+    /// `false`: only which time steps have data, without `bounds`. This is much cheaper for
+    /// catalogs that can count items, and it does not reject large areas that they can count.
+    #[serde(default = "default_include_areas")]
+    pub include_areas: bool,
 }
 
-/// How much the footprints of the time steps tell.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, ToSchema)]
-#[serde(rename_all = "camelCase")]
-pub enum RasterFootprintsDetail {
-    /// Only which time steps have data: the `bounds` of every step are empty. This is much cheaper
-    /// for catalogs that can count items, and it does not reject large areas that they can count.
-    TimeSteps,
-    /// Also the areas in which each step may have data, as boxes, as exact as the data source can
-    /// tell.
-    #[default]
-    Areas,
-}
-
-impl From<RasterFootprintsDetail> for geoengine_operators::engine::FootprintDetail {
-    fn from(value: RasterFootprintsDetail) -> Self {
-        match value {
-            RasterFootprintsDetail::TimeSteps => Self::TimeSteps,
-            RasterFootprintsDetail::Areas => Self::Areas,
-        }
-    }
+const fn default_include_areas() -> bool {
+    true
 }
 
 /// Whether a time step has data in the queried area.
@@ -594,7 +577,7 @@ pub struct TimeStepFootprint {
     pub time: TimeInterval,
     pub status: TimeStepFootprintStatus,
     /// The boxes in which the step may have data. Empty if the status is not `data`, or if only
-    /// the time steps were asked for (`detail=timeSteps`).
+    /// the time steps were asked for (`includeAreas=false`).
     pub bounds: Vec<ApiSpatialPartition2D>,
 }
 
@@ -655,7 +638,11 @@ async fn get_processing_graph_footprints_handler<C: ApplicationContext>(
             query.time_interval.into(),
             query.attributes.try_into()?,
             query.limit,
-            query.detail.into(),
+            if query.include_areas {
+                geoengine_operators::engine::FootprintDetail::Areas
+            } else {
+                geoengine_operators::engine::FootprintDetail::TimeSteps
+            },
         ),
     )
     .await?;
@@ -1433,6 +1420,30 @@ mod tests {
         assert_eq!(steps.len(), 1, "{body}");
         assert_eq!(steps[0]["status"], "data");
         assert_eq!(steps[0]["bounds"].as_array().unwrap().len(), 1);
+    }
+
+    #[ge_context::test(tiling_spec = "footprints_test_tiling_spec")]
+    async fn it_footprints_without_areas(app_ctx: PostgresContext<NoTls>) {
+        let session = app_ctx.create_anonymous_session().await.unwrap();
+        let ctx = app_ctx.session_context(session.clone());
+        let id = register_footprints_test_graph(&ctx).await;
+
+        let req = test::TestRequest::get()
+            .uri(&format!(
+                "/processingGraphs/{id}/footprints?{FOOTPRINTS_QUERY}&attributes=0&includeAreas=false"
+            ))
+            .append_header((header::AUTHORIZATION, Bearer::new(session.id().to_string())));
+        let res = send_test_request(req, app_ctx).await;
+
+        let res_status = res.status();
+        let res_body = read_body_string(res).await;
+        assert_eq!(res_status, 200, "{res_body:?}");
+
+        let body: serde_json::Value = serde_json::from_str(&res_body).unwrap();
+        let steps = body["steps"].as_array().unwrap();
+        assert_eq!(steps.len(), 1, "{body}");
+        assert_eq!(steps[0]["status"], "data");
+        assert_eq!(steps[0]["bounds"], serde_json::json!([]));
     }
 
     #[ge_context::test(tiling_spec = "footprints_test_tiling_spec")]

@@ -287,7 +287,6 @@ __exportStar(require("./RasterColorizer"), exports);
 __exportStar(require("./RasterDataType"), exports);
 __exportStar(require("./RasterDatasetFromProcessingGraph"), exports);
 __exportStar(require("./RasterFootprints"), exports);
-__exportStar(require("./RasterFootprintsDetail"), exports);
 __exportStar(require("./RasterOperator"), exports);
 __exportStar(require("./RasterPropertiesEntryType"), exports);
 __exportStar(require("./RasterPropertiesKey"), exports);

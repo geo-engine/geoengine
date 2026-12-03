@@ -15,7 +15,7 @@ from pydantic import validate_call, Field, StrictFloat, StrictStr, StrictInt
 from typing import Any, Dict, List, Optional, Tuple, Union
 from typing_extensions import Annotated
 
-from pydantic import Field, StrictBytes, StrictStr
+from pydantic import Field, StrictBool, StrictBytes, StrictStr
 from typing import List, Optional, Tuple, Union
 from typing_extensions import Annotated
 from uuid import UUID
@@ -24,7 +24,6 @@ from geoengine_api_client.models.processing_graph import ProcessingGraph
 from geoengine_api_client.models.provenance_entry import ProvenanceEntry
 from geoengine_api_client.models.raster_dataset_from_processing_graph import RasterDatasetFromProcessingGraph
 from geoengine_api_client.models.raster_footprints import RasterFootprints
-from geoengine_api_client.models.raster_footprints_detail import RasterFootprintsDetail
 from geoengine_api_client.models.raster_stream_websocket_result_type import RasterStreamWebsocketResultType
 from geoengine_api_client.models.spatial_partition2_d import SpatialPartition2D
 from geoengine_api_client.models.task_response import TaskResponse
@@ -600,7 +599,7 @@ class ProcessingGraphsApi:
         time_interval: StrictStr,
         attributes: StrictStr,
         limit: Annotated[Optional[Annotated[int, Field(strict=True, ge=0)]], Field(description="The number of time steps to answer. At most, and by default, 100.")] = None,
-        detail: Annotated[Optional[RasterFootprintsDetail], Field(description="How much the footprints tell. `timeSteps`: only which time steps have data, without `bounds`. `areas` (the default): also the boxes in which each step may have data.")] = None,
+        include_areas: Annotated[Optional[StrictBool], Field(description="Whether the answer has the boxes in which each time step may have data (the default). `false`: only which time steps have data, without `bounds`. This is much cheaper for catalogs that can count items, and it does not reject large areas that they can count.")] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -627,8 +626,8 @@ class ProcessingGraphsApi:
         :type attributes: str
         :param limit: The number of time steps to answer. At most, and by default, 100.
         :type limit: int
-        :param detail: How much the footprints tell. `timeSteps`: only which time steps have data, without `bounds`. `areas` (the default): also the boxes in which each step may have data.
-        :type detail: RasterFootprintsDetail
+        :param include_areas: Whether the answer has the boxes in which each time step may have data (the default). `false`: only which time steps have data, without `bounds`. This is much cheaper for catalogs that can count items, and it does not reject large areas that they can count.
+        :type include_areas: bool
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
                                  timeout. It can also be a pair (tuple) of
@@ -657,7 +656,7 @@ class ProcessingGraphsApi:
             time_interval=time_interval,
             attributes=attributes,
             limit=limit,
-            detail=detail,
+            include_areas=include_areas,
             _request_auth=_request_auth,
             _content_type=_content_type,
             _headers=_headers,
@@ -687,7 +686,7 @@ class ProcessingGraphsApi:
         time_interval: StrictStr,
         attributes: StrictStr,
         limit: Annotated[Optional[Annotated[int, Field(strict=True, ge=0)]], Field(description="The number of time steps to answer. At most, and by default, 100.")] = None,
-        detail: Annotated[Optional[RasterFootprintsDetail], Field(description="How much the footprints tell. `timeSteps`: only which time steps have data, without `bounds`. `areas` (the default): also the boxes in which each step may have data.")] = None,
+        include_areas: Annotated[Optional[StrictBool], Field(description="Whether the answer has the boxes in which each time step may have data (the default). `false`: only which time steps have data, without `bounds`. This is much cheaper for catalogs that can count items, and it does not reject large areas that they can count.")] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -714,8 +713,8 @@ class ProcessingGraphsApi:
         :type attributes: str
         :param limit: The number of time steps to answer. At most, and by default, 100.
         :type limit: int
-        :param detail: How much the footprints tell. `timeSteps`: only which time steps have data, without `bounds`. `areas` (the default): also the boxes in which each step may have data.
-        :type detail: RasterFootprintsDetail
+        :param include_areas: Whether the answer has the boxes in which each time step may have data (the default). `false`: only which time steps have data, without `bounds`. This is much cheaper for catalogs that can count items, and it does not reject large areas that they can count.
+        :type include_areas: bool
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
                                  timeout. It can also be a pair (tuple) of
@@ -744,7 +743,7 @@ class ProcessingGraphsApi:
             time_interval=time_interval,
             attributes=attributes,
             limit=limit,
-            detail=detail,
+            include_areas=include_areas,
             _request_auth=_request_auth,
             _content_type=_content_type,
             _headers=_headers,
@@ -774,7 +773,7 @@ class ProcessingGraphsApi:
         time_interval: StrictStr,
         attributes: StrictStr,
         limit: Annotated[Optional[Annotated[int, Field(strict=True, ge=0)]], Field(description="The number of time steps to answer. At most, and by default, 100.")] = None,
-        detail: Annotated[Optional[RasterFootprintsDetail], Field(description="How much the footprints tell. `timeSteps`: only which time steps have data, without `bounds`. `areas` (the default): also the boxes in which each step may have data.")] = None,
+        include_areas: Annotated[Optional[StrictBool], Field(description="Whether the answer has the boxes in which each time step may have data (the default). `false`: only which time steps have data, without `bounds`. This is much cheaper for catalogs that can count items, and it does not reject large areas that they can count.")] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -801,8 +800,8 @@ class ProcessingGraphsApi:
         :type attributes: str
         :param limit: The number of time steps to answer. At most, and by default, 100.
         :type limit: int
-        :param detail: How much the footprints tell. `timeSteps`: only which time steps have data, without `bounds`. `areas` (the default): also the boxes in which each step may have data.
-        :type detail: RasterFootprintsDetail
+        :param include_areas: Whether the answer has the boxes in which each time step may have data (the default). `false`: only which time steps have data, without `bounds`. This is much cheaper for catalogs that can count items, and it does not reject large areas that they can count.
+        :type include_areas: bool
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
                                  timeout. It can also be a pair (tuple) of
@@ -831,7 +830,7 @@ class ProcessingGraphsApi:
             time_interval=time_interval,
             attributes=attributes,
             limit=limit,
-            detail=detail,
+            include_areas=include_areas,
             _request_auth=_request_auth,
             _content_type=_content_type,
             _headers=_headers,
@@ -856,7 +855,7 @@ class ProcessingGraphsApi:
         time_interval,
         attributes,
         limit,
-        detail,
+        include_areas,
         _request_auth,
         _content_type,
         _headers,
@@ -897,9 +896,9 @@ class ProcessingGraphsApi:
             
             _query_params.append(('limit', limit))
             
-        if detail is not None:
+        if include_areas is not None:
             
-            _query_params.append(('detail', detail.value))
+            _query_params.append(('includeAreas', include_areas))
             
         # process the header parameters
         # process the form parameters

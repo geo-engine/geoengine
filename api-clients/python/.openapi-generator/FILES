@@ -287,7 +287,6 @@ docs/RasterColorizer.md
 docs/RasterDataType.md
 docs/RasterDatasetFromProcessingGraph.md
 docs/RasterFootprints.md
-docs/RasterFootprintsDetail.md
 docs/RasterOperator.md
 docs/RasterPropertiesEntryType.md
 docs/RasterPropertiesKey.md
@@ -776,7 +775,6 @@ geoengine_api_client/models/raster_colorizer.py
 geoengine_api_client/models/raster_data_type.py
 geoengine_api_client/models/raster_dataset_from_processing_graph.py
 geoengine_api_client/models/raster_footprints.py
-geoengine_api_client/models/raster_footprints_detail.py
 geoengine_api_client/models/raster_operator.py
 geoengine_api_client/models/raster_properties_entry_type.py
 geoengine_api_client/models/raster_properties_key.py
@@ -1257,7 +1255,6 @@ test/test_raster_colorizer.py
 test/test_raster_data_type.py
 test/test_raster_dataset_from_processing_graph.py
 test/test_raster_footprints.py
-test/test_raster_footprints_detail.py
 test/test_raster_operator.py
 test/test_raster_properties_entry_type.py
 test/test_raster_properties_key.py
