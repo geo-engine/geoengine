@@ -416,6 +416,10 @@ block_reads = "auto"
 # also for data whose TTL is shorter or 0, so that the tiles of a view share them. The server warns
 # at startup if `default_ttl_seconds` is lower. With 0, data with a TTL of 0 is read in windows.
 min_block_ttl_seconds = 60
+# Join concurrent misses of the same tile of the new raster cache into one computation: the first
+# miss computes the tile and stores it, and the others wait for it and get the same tile. Without it,
+# every concurrent miss computes the tile, so shared inputs are computed once per miss.
+single_flight_tiles = true
 
 [stac_cache]
 # maximum size of the STAC query cache in MB

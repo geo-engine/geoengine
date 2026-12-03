@@ -846,6 +846,11 @@ pub struct Cache {
     pub block_reads: BlockReadMode,
     /// With block reads, the least time file blocks and headers stay cached
     pub min_block_ttl_seconds: u32,
+    /// With the new raster cache, joins concurrent misses of the same tile into one computation:
+    /// the first miss computes the tile, the others wait for it. Without it, every concurrent miss
+    /// computes the tile, so the work of shared inputs is repeated.
+    /// See `NewRasterCacheEnum::with_single_flight`.
+    pub single_flight_tiles: bool,
 }
 
 impl Cache {
@@ -870,7 +875,8 @@ impl Cache {
             Arc::new(
                 NewRasterCacheEnum::new_lru(self.new_raster_cache_size_in_bytes())
                     .with_min_block_ttl(CacheTtlSeconds::new(self.min_block_ttl_seconds))
-                    .with_block_read_mode(self.block_reads),
+                    .with_block_read_mode(self.block_reads)
+                    .with_single_flight(self.single_flight_tiles),
             )
         })
     }
@@ -940,6 +946,7 @@ impl TestDefault for Cache {
             default_ttl_seconds: 0,
             block_reads: BlockReadMode::Auto,
             min_block_ttl_seconds: DEFAULT_MIN_BLOCK_TTL_SECONDS,
+            single_flight_tiles: true,
         }
     }
 }
@@ -1403,6 +1410,22 @@ mod tests {
             }
             .validate()
             .is_err()
+        );
+    }
+
+    #[test]
+    fn it_gives_the_new_raster_cache_the_single_flight_setting() {
+        let cache = |single_flight_tiles| Cache {
+            enabled: true,
+            enable_new_raster_cache: true,
+            single_flight_tiles,
+            ..Cache::test_default()
+        };
+        assert!(cache(true).new_raster_cache().unwrap().single_flight());
+        assert!(!cache(false).new_raster_cache().unwrap().single_flight());
+        assert!(
+            default_element::<Cache>().single_flight_tiles,
+            "single flight is on in the default settings"
         );
     }
 
