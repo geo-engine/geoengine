@@ -727,6 +727,7 @@ where
 mod tests {
     use super::*;
     use futures::StreamExt;
+    use geoengine_datatypes::raster::{TileIdx, TileSize};
     use geoengine_datatypes::{
         primitives::{
             Coordinate2D, RasterQueryRectangle, SpatialResolution, TimeInterval, TimeStep,
@@ -750,8 +751,9 @@ mod tests {
 
     #[tokio::test]
     async fn nearest_neighbor_operator() -> Result<()> {
-        let exe_ctx =
-            MockExecutionContext::new_with_tiling_spec(TilingSpecification::new([2, 2].into()));
+        let exe_ctx = MockExecutionContext::new_with_tiling_spec(TilingSpecification::new(
+            TileSize::new_unchecked(2, 2),
+        ));
 
         // test raster:
         // [0, 10)
@@ -865,8 +867,8 @@ mod tests {
             RasterTile2D::new_with_tile_info(
                 TimeInterval::new_unchecked(0, 10),
                 TileInformation {
-                    global_tile_position: [-2, -1].into(),
-                    tile_size_in_pixels: [2, 2].into(),
+                    tile_position: TileIdx::new_y_x(-2, -1),
+                    tile_size: TileSize::new_unchecked(2, 2),
                     global_geo_transform: TestDefault::test_default(),
                 },
                 0,
@@ -876,8 +878,8 @@ mod tests {
             RasterTile2D::new_with_tile_info(
                 TimeInterval::new_unchecked(0, 10),
                 TileInformation {
-                    global_tile_position: [-2, 0].into(),
-                    tile_size_in_pixels: [2, 2].into(),
+                    tile_position: TileIdx::new_y_x(-2, 0),
+                    tile_size: TileSize::new_unchecked(2, 2),
                     global_geo_transform: TestDefault::test_default(),
                 },
                 0,
@@ -887,8 +889,8 @@ mod tests {
             RasterTile2D::new_with_tile_info(
                 TimeInterval::new_unchecked(0, 10),
                 TileInformation {
-                    global_tile_position: [-2, 1].into(),
-                    tile_size_in_pixels: [2, 2].into(),
+                    tile_position: TileIdx::new_y_x(-2, 1),
+                    tile_size: TileSize::new_unchecked(2, 2),
                     global_geo_transform: TestDefault::test_default(),
                 },
                 0,
@@ -898,8 +900,8 @@ mod tests {
             RasterTile2D::new_with_tile_info(
                 TimeInterval::new_unchecked(0, 10),
                 TileInformation {
-                    global_tile_position: [-2, 2].into(),
-                    tile_size_in_pixels: [2, 2].into(),
+                    tile_position: TileIdx::new_y_x(-2, 2),
+                    tile_size: TileSize::new_unchecked(2, 2),
                     global_geo_transform: TestDefault::test_default(),
                 },
                 0,
@@ -909,8 +911,8 @@ mod tests {
             RasterTile2D::new_with_tile_info(
                 TimeInterval::new_unchecked(0, 10),
                 TileInformation {
-                    global_tile_position: [-1, -1].into(),
-                    tile_size_in_pixels: [2, 2].into(),
+                    tile_position: TileIdx::new_y_x(-1, -1),
+                    tile_size: TileSize::new_unchecked(2, 2),
                     global_geo_transform: TestDefault::test_default(),
                 },
                 0,
@@ -920,8 +922,8 @@ mod tests {
             RasterTile2D::<i8>::new_with_tile_info(
                 TimeInterval::new_unchecked(0, 10),
                 TileInformation {
-                    global_tile_position: [-1, 0].into(),
-                    tile_size_in_pixels: [2, 2].into(),
+                    tile_position: TileIdx::new_y_x(-1, 0),
+                    tile_size: TileSize::new_unchecked(2, 2),
                     global_geo_transform: TestDefault::test_default(),
                 },
                 0,
@@ -931,8 +933,8 @@ mod tests {
             RasterTile2D::new_with_tile_info(
                 TimeInterval::new_unchecked(0, 10),
                 TileInformation {
-                    global_tile_position: [-1, 1].into(),
-                    tile_size_in_pixels: [2, 2].into(),
+                    tile_position: TileIdx::new_y_x(-1, 1),
+                    tile_size: TileSize::new_unchecked(2, 2),
                     global_geo_transform: TestDefault::test_default(),
                 },
                 0,
@@ -942,8 +944,8 @@ mod tests {
             RasterTile2D::new_with_tile_info(
                 TimeInterval::new_unchecked(0, 10),
                 TileInformation {
-                    global_tile_position: [-1, 2].into(),
-                    tile_size_in_pixels: [2, 2].into(),
+                    tile_position: TileIdx::new_y_x(-1, 2),
+                    tile_size: TileSize::new_unchecked(2, 2),
                     global_geo_transform: TestDefault::test_default(),
                 },
                 0,
@@ -953,8 +955,8 @@ mod tests {
             RasterTile2D::new_with_tile_info(
                 TimeInterval::new_unchecked(0, 10),
                 TileInformation {
-                    global_tile_position: [0, -1].into(),
-                    tile_size_in_pixels: [2, 2].into(),
+                    tile_position: TileIdx::new_y_x(0, -1),
+                    tile_size: TileSize::new_unchecked(2, 2),
                     global_geo_transform: TestDefault::test_default(),
                 },
                 0,
@@ -964,8 +966,8 @@ mod tests {
             RasterTile2D::new_with_tile_info(
                 TimeInterval::new_unchecked(0, 10),
                 TileInformation {
-                    global_tile_position: [0, 0].into(),
-                    tile_size_in_pixels: [2, 2].into(),
+                    tile_position: TileIdx::new_y_x(0, 0),
+                    tile_size: TileSize::new_unchecked(2, 2),
                     global_geo_transform: TestDefault::test_default(),
                 },
                 0,
@@ -975,8 +977,8 @@ mod tests {
             RasterTile2D::new_with_tile_info(
                 TimeInterval::new_unchecked(0, 10),
                 TileInformation {
-                    global_tile_position: [0, 1].into(),
-                    tile_size_in_pixels: [2, 2].into(),
+                    tile_position: TileIdx::new_y_x(0, 1),
+                    tile_size: TileSize::new_unchecked(2, 2),
                     global_geo_transform: TestDefault::test_default(),
                 },
                 0,
@@ -986,8 +988,8 @@ mod tests {
             RasterTile2D::new_with_tile_info(
                 TimeInterval::new_unchecked(0, 10),
                 TileInformation {
-                    global_tile_position: [0, 2].into(),
-                    tile_size_in_pixels: [2, 2].into(),
+                    tile_position: TileIdx::new_y_x(0, 2),
+                    tile_size: TileSize::new_unchecked(2, 2),
                     global_geo_transform: TestDefault::test_default(),
                 },
                 0,
@@ -997,8 +999,8 @@ mod tests {
             RasterTile2D::new_with_tile_info(
                 TimeInterval::new_unchecked(10, 20),
                 TileInformation {
-                    global_tile_position: [-2, -1].into(),
-                    tile_size_in_pixels: [2, 2].into(),
+                    tile_position: TileIdx::new_y_x(-2, -1),
+                    tile_size: TileSize::new_unchecked(2, 2),
                     global_geo_transform: TestDefault::test_default(),
                 },
                 0,
@@ -1008,8 +1010,8 @@ mod tests {
             RasterTile2D::new_with_tile_info(
                 TimeInterval::new_unchecked(10, 20),
                 TileInformation {
-                    global_tile_position: [-2, 0].into(),
-                    tile_size_in_pixels: [2, 2].into(),
+                    tile_position: TileIdx::new_y_x(-2, 0),
+                    tile_size: TileSize::new_unchecked(2, 2),
                     global_geo_transform: TestDefault::test_default(),
                 },
                 0,
@@ -1019,8 +1021,8 @@ mod tests {
             RasterTile2D::new_with_tile_info(
                 TimeInterval::new_unchecked(10, 20),
                 TileInformation {
-                    global_tile_position: [-2, 1].into(),
-                    tile_size_in_pixels: [2, 2].into(),
+                    tile_position: TileIdx::new_y_x(-2, 1),
+                    tile_size: TileSize::new_unchecked(2, 2),
                     global_geo_transform: TestDefault::test_default(),
                 },
                 0,
@@ -1030,8 +1032,8 @@ mod tests {
             RasterTile2D::new_with_tile_info(
                 TimeInterval::new_unchecked(10, 20),
                 TileInformation {
-                    global_tile_position: [-2, 2].into(),
-                    tile_size_in_pixels: [2, 2].into(),
+                    tile_position: TileIdx::new_y_x(-2, 2),
+                    tile_size: TileSize::new_unchecked(2, 2),
                     global_geo_transform: TestDefault::test_default(),
                 },
                 0,
@@ -1041,8 +1043,8 @@ mod tests {
             RasterTile2D::new_with_tile_info(
                 TimeInterval::new_unchecked(10, 20),
                 TileInformation {
-                    global_tile_position: [-1, -1].into(),
-                    tile_size_in_pixels: [2, 2].into(),
+                    tile_position: TileIdx::new_y_x(-1, -1),
+                    tile_size: TileSize::new_unchecked(2, 2),
                     global_geo_transform: TestDefault::test_default(),
                 },
                 0,
@@ -1052,8 +1054,8 @@ mod tests {
             RasterTile2D::new_with_tile_info(
                 TimeInterval::new_unchecked(10, 20),
                 TileInformation {
-                    global_tile_position: [-1, 0].into(),
-                    tile_size_in_pixels: [2, 2].into(),
+                    tile_position: TileIdx::new_y_x(-1, 0),
+                    tile_size: TileSize::new_unchecked(2, 2),
                     global_geo_transform: TestDefault::test_default(),
                 },
                 0,
@@ -1063,8 +1065,8 @@ mod tests {
             RasterTile2D::new_with_tile_info(
                 TimeInterval::new_unchecked(10, 20),
                 TileInformation {
-                    global_tile_position: [-1, 1].into(),
-                    tile_size_in_pixels: [2, 2].into(),
+                    tile_position: TileIdx::new_y_x(-1, 1),
+                    tile_size: TileSize::new_unchecked(2, 2),
                     global_geo_transform: TestDefault::test_default(),
                 },
                 0,
@@ -1074,8 +1076,8 @@ mod tests {
             RasterTile2D::new_with_tile_info(
                 TimeInterval::new_unchecked(10, 20),
                 TileInformation {
-                    global_tile_position: [-1, 2].into(),
-                    tile_size_in_pixels: [2, 2].into(),
+                    tile_position: TileIdx::new_y_x(-1, 2),
+                    tile_size: TileSize::new_unchecked(2, 2),
                     global_geo_transform: TestDefault::test_default(),
                 },
                 0,
@@ -1085,8 +1087,8 @@ mod tests {
             RasterTile2D::new_with_tile_info(
                 TimeInterval::new_unchecked(10, 20),
                 TileInformation {
-                    global_tile_position: [0, -1].into(),
-                    tile_size_in_pixels: [2, 2].into(),
+                    tile_position: TileIdx::new_y_x(0, -1),
+                    tile_size: TileSize::new_unchecked(2, 2),
                     global_geo_transform: TestDefault::test_default(),
                 },
                 0,
@@ -1096,8 +1098,8 @@ mod tests {
             RasterTile2D::new_with_tile_info(
                 TimeInterval::new_unchecked(10, 20),
                 TileInformation {
-                    global_tile_position: [0, 0].into(),
-                    tile_size_in_pixels: [2, 2].into(),
+                    tile_position: TileIdx::new_y_x(0, 0),
+                    tile_size: TileSize::new_unchecked(2, 2),
                     global_geo_transform: TestDefault::test_default(),
                 },
                 0,
@@ -1107,8 +1109,8 @@ mod tests {
             RasterTile2D::new_with_tile_info(
                 TimeInterval::new_unchecked(10, 20),
                 TileInformation {
-                    global_tile_position: [0, 1].into(),
-                    tile_size_in_pixels: [2, 2].into(),
+                    tile_position: TileIdx::new_y_x(0, 1),
+                    tile_size: TileSize::new_unchecked(2, 2),
                     global_geo_transform: TestDefault::test_default(),
                 },
                 0,
@@ -1118,8 +1120,8 @@ mod tests {
             RasterTile2D::new_with_tile_info(
                 TimeInterval::new_unchecked(10, 20),
                 TileInformation {
-                    global_tile_position: [0, 2].into(),
-                    tile_size_in_pixels: [2, 2].into(),
+                    tile_position: TileIdx::new_y_x(0, 2),
+                    tile_size: TileSize::new_unchecked(2, 2),
                     global_geo_transform: TestDefault::test_default(),
                 },
                 0,
@@ -1159,8 +1161,9 @@ mod tests {
 
     #[tokio::test]
     async fn it_attaches_cache_hint() -> Result<()> {
-        let exe_ctx =
-            MockExecutionContext::new_with_tiling_spec(TilingSpecification::new([2, 2].into()));
+        let exe_ctx = MockExecutionContext::new_with_tiling_spec(TilingSpecification::new(
+            TileSize::new_unchecked(2, 2),
+        ));
 
         let cache_hint = CacheHint::seconds(1234);
         let raster = make_raster(cache_hint);
@@ -1204,8 +1207,9 @@ mod tests {
     #[tokio::test]
     #[allow(clippy::too_many_lines)]
     async fn it_interpolates_multiple_bands() -> Result<()> {
-        let exe_ctx =
-            MockExecutionContext::new_with_tiling_spec(TilingSpecification::new([2, 2].into()));
+        let exe_ctx = MockExecutionContext::new_with_tiling_spec(TilingSpecification::new(
+            TileSize::new_unchecked(2, 2),
+        ));
         let operator = Interpolation {
             params: InterpolationParams {
                 interpolation: InterpolationMethod::NearestNeighbor,

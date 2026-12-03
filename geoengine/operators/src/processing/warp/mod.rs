@@ -450,7 +450,7 @@ impl<O: InitializedRasterOperator> InitializedWarp<O> {
                 (out_resolution.y() / in_resolution.y()).get(),
                 (out_resolution.x() / in_resolution.x()).get(),
             ),
-            self.tiling_specification.tile_size_in_pixels,
+            self.tiling_specification.tile_size,
             threads,
         );
         kernels::ensure_mode_fits_memory_budget(&estimate, budget, data_type)
@@ -745,10 +745,9 @@ mod tests {
     use geoengine_datatypes::dataset::{DatasetId, NamedData};
     use geoengine_datatypes::primitives::{BandSelection, RasterQueryRectangle, TimeInterval};
     use geoengine_datatypes::raster::{
-        GeoTransform, GridBoundingBox2D, GridBounds, GridIndexAccess, GridShape2D, Pixel,
-        RasterTile2D,
+        GeoTransform, GridBoundingBox2D, GridBounds, GridIndexAccess, Pixel, RasterTile2D,
     };
-    use geoengine_datatypes::raster::{GridContains, GridIdx2D};
+    use geoengine_datatypes::raster::{GridContains, GridIdx2D, TileSize};
     use geoengine_datatypes::test_data;
     use geoengine_datatypes::util::Identifier;
     use geoengine_datatypes::util::test::{
@@ -1106,7 +1105,7 @@ mod tests {
             params: GdalSourceParameters::new(add_ndvi_dataset(&mut exe_ctx)),
         }
         .typed();
-        exe_ctx.tiling_specification = TilingSpecification::new(GridShape2D::new_2d(512, 512));
+        exe_ctx.tiling_specification = TilingSpecification::new(TileSize::default_512());
 
         let reprojection = Reprojection {
             params: ReprojectionParams {
@@ -1149,7 +1148,7 @@ mod tests {
             params: GdalSourceParameters::new(add_ndvi_dataset(&mut exe_ctx)),
         }
         .typed();
-        exe_ctx.tiling_specification = TilingSpecification::new(GridShape2D::new_2d(512, 512));
+        exe_ctx.tiling_specification = TilingSpecification::new(TileSize::default_512());
         let resolution = SpatialResolution::new_unchecked(40_000., 20_000.);
 
         let (descriptor, tiles) = query(
@@ -1183,7 +1182,7 @@ mod tests {
             params: GdalSourceParameters::new(add_ndvi_dataset(&mut exe_ctx)),
         }
         .typed();
-        exe_ctx.tiling_specification = TilingSpecification::new(GridShape2D::new_2d(16, 16));
+        exe_ctx.tiling_specification = TilingSpecification::new(TileSize::new_unchecked(16, 16));
         let tile_size = 16;
 
         // coarser with `average`, finer with `bilinear`, and both with nearest neighbour
@@ -1257,7 +1256,7 @@ mod tests {
             params: GdalSourceParameters::new(add_ndvi_dataset(&mut exe_ctx)),
         }
         .typed();
-        exe_ctx.tiling_specification = TilingSpecification::new(GridShape2D::new_2d(512, 512));
+        exe_ctx.tiling_specification = TilingSpecification::new(TileSize::new_unchecked(512, 512));
         // towards the pole, the footprints of 10 km in the polar stereographic projection grow
         // from 5 × 5 pixels of 0.1° at the reference resolution to up to 1800 pixels. With them,
         // `mode` keeps ≈ 12.3 MB, while the estimate at initialization is ≈ 10 MB.
@@ -1325,7 +1324,7 @@ mod tests {
             params: GdalSourceParameters::new(add_ndvi_dataset(&mut exe_ctx)),
         }
         .typed();
-        exe_ctx.tiling_specification = TilingSpecification::new(GridShape2D::new_2d(512, 512));
+        exe_ctx.tiling_specification = TilingSpecification::new(TileSize::new_unchecked(512, 512));
         let threshold = |px: f64| geoengine_datatypes::util::NonNegativeFiniteF64::new(px).unwrap();
         // in the polar stereographic projection, a row of output pixels is a curve in the input,
         // so a large error lets the interpolation move the pixels, unlike in EPSG:3857
@@ -2031,7 +2030,7 @@ mod tests {
         let input_path = test_data!(format!("raster/warp/{input}.tif")).to_path_buf();
         let input_dataset = gdal_open_dataset(&input_path).unwrap();
         let mut exe_ctx = MockExecutionContext::new_with_tiling_spec(TilingSpecification::new(
-            GridShape2D::new_2d(16, 16),
+            TileSize::new_unchecked(16, 16),
         ));
         let name = NamedData::with_system_name(input);
         exe_ctx.add_meta_data(

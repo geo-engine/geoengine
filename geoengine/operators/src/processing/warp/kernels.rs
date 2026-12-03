@@ -36,8 +36,8 @@ use geoengine_datatypes::primitives::{
 };
 use geoengine_datatypes::raster::{
     GeoTransform, Grid, GridBoundingBox2D, GridBounds, GridIdx2D, GridIndexAccess,
-    GridIntersection, GridOrEmpty, GridShape2D, GridSize, MapElementsParallel, MaskedGrid, Pixel,
-    RasterDataType, RasterTile2D, TileInformation, pixel_from_f64_rounded,
+    GridIntersection, GridOrEmpty, GridShape2D, MapElementsParallel, MaskedGrid, Pixel,
+    RasterDataType, RasterTile2D, TileIdx, TileInformation, TileSize, pixel_from_f64_rounded,
 };
 use geoengine_datatypes::spatial_reference::{
     CoordinateProjection, DefaultCoordinateProjector, SpatialReference,
@@ -237,8 +237,8 @@ impl TileSpans {
     ) -> Result<Self> {
         let [min_y, min_x] = tile_info.global_pixel_bounds().min_index().0;
         let [height, width] = [
-            tile_info.tile_size_in_pixels.axis_size_y(),
-            tile_info.tile_size_in_pixels.axis_size_x(),
+            tile_info.tile_size.axis_size_y(),
+            tile_info.tile_size.axis_size_x(),
         ];
         let out_geo_transform = projection.grids.out_spatial_grid.geo_transform();
         let in_geo_transform = projection.grids.in_spatial_grid.geo_transform();
@@ -555,9 +555,9 @@ fn mode_pixel_bytes(data_type: RasterDataType, footprint_pixels: u64) -> u64 {
 fn mode_memory_of_spans(
     spans: &TileSpans,
     data_type: RasterDataType,
-    tile_shape: GridShape2D,
+    tile_shape: TileSize,
 ) -> ModeMemoryEstimate {
-    let [tile_height, tile_width] = tile_shape.shape_array.map(|size| size as isize);
+    let [tile_height, tile_width] = tile_shape.into_inner().map(|size| size as isize);
     let tile_of = |y: isize, x: isize| [y.div_euclid(tile_height), x.div_euclid(tile_width)];
 
     // the input tiles of the footprints
@@ -629,10 +629,10 @@ fn mode_memory_of_spans(
 pub fn mode_memory_per_tile(
     data_type: RasterDataType,
     (ratio_y, ratio_x): (f64, f64),
-    tile_shape: GridShape2D,
+    tile_shape: TileSize,
     threads: usize,
 ) -> ModeMemoryEstimate {
-    let [tile_height, tile_width] = tile_shape.shape_array.map(|size| size as u64);
+    let [tile_height, tile_width] = tile_shape.into_inner().map(|size| size as u64);
     // the input pixels an output pixel touches along an axis, with partly covered ones at both edges
     let along = |ratio: f64| ratio.ceil() as u64 + 1;
     let footprint_pixels = along(ratio_y).saturating_mul(along(ratio_x));
@@ -951,7 +951,7 @@ where
             output_geo_transform: out_tiling_grid.tiling_geo_transform(),
             mode_memory_budget: (self.kernel == WarpKernel::Mode && self.projection.is_some())
                 .then_some(self.mode_memory_budget),
-            tile_shape: ctx.tiling_specification().tile_size_in_pixels,
+            tile_shape: ctx.tiling_specification().tile_size,
             _phantom_pixel_type: PhantomData,
         };
 
@@ -981,7 +981,7 @@ struct WarpKernelSubQuery<P> {
     /// the limit for the memory of `mode` per output tile, if it is checked per tile
     mode_memory_budget: Option<usize>,
     /// the size of the input tiles
-    tile_shape: GridShape2D,
+    tile_shape: TileSize,
     _phantom_pixel_type: PhantomData<P>,
 }
 
@@ -1073,7 +1073,7 @@ pub struct WarpKernelAccu<P: Pixel> {
     /// row-major, one per pixel of the output tile
     pixels: Vec<PixelState<P>>,
     /// the position of the last input tile, to check that they come row by row
-    last_tile_position: Option<[isize; 2]>,
+    last_tile_position: Option<TileIdx>,
     time: TimeInterval,
     cache_hint: CacheHint,
     pool: Arc<ThreadPool>,
@@ -1109,10 +1109,10 @@ impl<P: Pixel> WarpKernelAccu<P> {
     fn fold(mut self, tile: &RasterTile2D<P>) -> Self {
         let _span = tracing::debug_span!("warp_kernel_fold").entered();
 
-        let tile_position = tile.tile_position.0;
+        let tile_position = tile.tile_position;
         debug_assert!(
             self.last_tile_position
-                .is_none_or(|last| last < tile_position),
+                .is_none_or(|last| last.grid_idx().0 < tile_position.grid_idx().0),
             "input tiles must come row by row, got {tile_position:?} after {:?}",
             self.last_tile_position
         );
@@ -1271,7 +1271,7 @@ impl<P: Pixel> FoldTileAccu for WarpKernelAccu<P> {
 
     async fn into_tile(self) -> Result<RasterTile2D<P>> {
         let kernel = self.kernel;
-        let shape = self.output_tile_info.tile_size_in_pixels;
+        let shape = self.output_tile_info.tile_size.grid_shape();
         let pixels = self.pixels;
         let pool = self.pool.clone();
         let grid = crate::util::spawn_blocking_with_thread_pool(pool, move || {
@@ -1540,7 +1540,7 @@ mod tests {
     fn it_estimates_the_memory_of_mode_per_tile() {
         const MB: u64 = 1024 * 1024;
         let estimate = |data_type, factor: f64| {
-            mode_memory_per_tile(data_type, (factor, factor), [512, 512].into(), 16)
+            mode_memory_per_tile(data_type, (factor, factor), TileSize::default_512(), 16)
         };
 
         // 8 bits keep at most a histogram per open pixel, whatever the factor
@@ -1583,7 +1583,11 @@ mod tests {
 
         // one output tile of 3 × 3 pixels of 2°, so footprints span input tiles
         let out_geo_transform = GeoTransform::new_unchecked((0., 0.).into(), 2., -2.);
-        let out_tile = TileInformation::new([-1, 0].into(), [3, 3].into(), out_geo_transform);
+        let out_tile = TileInformation::new(
+            TileIdx::new_y_x(-1, 0),
+            TileSize::new_unchecked(3, 3),
+            out_geo_transform,
+        );
         let spans = TileSpans::separable(
             WarpKernel::Mode,
             &out_tile.global_pixel_bounds(),
@@ -1659,7 +1663,8 @@ mod tests {
             ],
         };
 
-        let estimate = mode_memory_of_spans(&spans, RasterDataType::U16, [3, 3].into());
+        let estimate =
+            mode_memory_of_spans(&spans, RasterDataType::U16, TileSize::new_unchecked(3, 3));
 
         // at tile (0, 0), the first two pixels are open, with lists of 4 entries
         let entry = size_of::<ModeEntry<u16>>() as u64;
@@ -1673,7 +1678,7 @@ mod tests {
                     pixels: vec![None],
                 },
                 RasterDataType::U16,
-                [3, 3].into(),
+                TileSize::new_unchecked(3, 3),
             )
             .bytes,
             size_of::<PixelState<u64>>() as u64
