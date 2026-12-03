@@ -8,6 +8,7 @@ fn origin(label: &str) -> Url {
 
 fn registry_with_capacity(capacity: usize) -> StacRequestRegistry {
     StacRequestRegistry {
+        ted_grants: Default::default(),
         coordinators: Arc::new(CoordinatorMap {
             entries: DashMap::new(),
             capacity: Arc::new(Semaphore::new(capacity)),
@@ -203,7 +204,7 @@ fn it_returns_an_error_when_submission_races_with_actor_shutdown() {
         .build()
         .unwrap();
     let error = caller_runtime
-        .block_on(client.execute_attempt(&channels, &request))
+        .block_on(client.execute_attempt(&channels, &request, None))
         .unwrap_err();
     assert!(matches!(error, StacClientError::CoordinatorStopped));
 }

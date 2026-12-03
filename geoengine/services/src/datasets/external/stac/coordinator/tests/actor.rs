@@ -20,6 +20,9 @@ fn test_job(
             client,
             request,
             authentication: None,
+            lazy_auth: None,
+            access: None,
+            rejected: None,
             reply,
             permit: coordinator.capacity.clone().try_acquire_owned().unwrap(),
         },
@@ -46,6 +49,7 @@ async fn it_runs_parallel_attempts_and_skips_a_cancelled_fifo_head() {
                         completed_before,
                         reply,
                         response: None,
+                        delegated_token: None,
                         permit,
                     },
                     completion = pending::<AttemptCompletion>() => completion,
@@ -141,6 +145,7 @@ fn controlled_coordinator(
                     completed_before,
                     reply,
                     response,
+                    delegated_token: None,
                     permit: job.permit,
                 }
             }) as RunningAttempt
@@ -164,6 +169,7 @@ fn execute_job_with_policy(
     tokio::spawn(async move {
         // Use the fixture's registry and origin so lookup selects its dispatcher.
         let registry = StacRequestRegistry {
+            ted_grants: Default::default(),
             coordinators: coordinator.registry.upgrade().unwrap(),
         };
         let origin = format!("https://{}/", coordinator.identity.host);

@@ -138,10 +138,22 @@ impl BlockIo {
         })
     }
 
+    /// Use the same credential resolver as direct source reads.
+    #[must_use]
+    pub fn with_worker(mut self, worker: GdalPoolDispatcher) -> Self {
+        self.reader = worker.into();
+        self
+    }
+
     /// Whether the file of `params` is read through blocks: with [`BlockReadMode::Auto`] only
     /// remote files.
     pub fn reads(&self, params: &GdalDatasetParameters) -> bool {
-        !self.remote_only || params.is_remote()
+        (!self.remote_only || params.is_remote())
+            && self.reader.dispatcher().access().is_none_or(|access| {
+                has_shareable_options(params)
+                    && access.cache_decision(&access.file_provenance(params))
+                        == crate::cache::access::CacheAccessDecision::Allow
+            })
     }
 
     /// Whether blocks read for `cache_hint` stay in the cache. If they do not, each tile reads
@@ -225,7 +237,12 @@ impl BlockIo {
     where
         T: Pixel + GdalType + FromPrimitive + SupportedRasterDataType,
     {
-        let file = file_id(params);
+        let access = self.reader.dispatcher().access();
+        if let Some(access) = access {
+            access.check_file(params)?;
+        }
+        let file =
+            file_id_with_access(params, access).ok_or(GdalProcessPoolError::S3AccessUnavailable)?;
         let Some(Header { info, newly_cached }) = self.header(params, &file, cache_hint).await?
         else {
             return Ok(GdalProcessReadResult::FileNotFoundAsNoData);
@@ -446,7 +463,13 @@ impl BlockIo {
 
         let this = self.clone();
         let (params, file_id, level_window) = (params.clone(), file.clone(), *level_window);
-        let unit_key = block_key::<T>(file, &level_window, level_window.unit_of(piece));
+        let unit_key = (
+            block_key::<T>(file, &level_window, level_window.unit_of(piece)),
+            self.reader
+                .dispatcher()
+                .access()
+                .map(crate::source::gdal_worker_process::GdalReadAccess::read_scope),
+        );
         let unit = self
             .cache
             .block_reads()
@@ -780,6 +803,65 @@ pub fn file_id(params: &GdalDatasetParameters) -> Arc<str> {
     serde_json::to_string(params)
         .expect("dataset parameters serialize to JSON")
         .into()
+}
+
+fn has_shareable_options(params: &GdalDatasetParameters) -> bool {
+    params.gdal_open_options.as_ref().is_none_or(|options| {
+        options
+            .iter()
+            .all(|option| option == "USE_TILE_AS_BLOCK=YES")
+    }) && params.gdal_config_options.as_ref().is_none_or(|options| {
+        options.iter().all(|(name, value)| match name.as_str() {
+            "GDAL_DISABLE_READDIR_ON_OPEN" => value == "EMPTY_DIR",
+            "CPL_VSIL_CURL_ALLOWED_EXTENSIONS" => value == ".tif,.tiff,.jp2,.nc",
+            "AWS_S3_ENDPOINT" => !value.contains(['@', '?', '#']),
+            "AWS_VIRTUAL_HOSTING" => value == "FALSE",
+            _ => false,
+        })
+    })
+}
+
+#[derive(serde::Serialize)]
+struct FileContentKey<'a> {
+    namespace: uuid::Uuid,
+    path: &'a std::path::Path,
+    band: usize,
+    geo_transform: &'a crate::source::GdalDatasetGeoTransform,
+    shape: (usize, usize),
+    no_data: Option<u64>,
+    alpha_mask: bool,
+    missing_file: &'a crate::source::FileNotFoundHandling,
+    properties: &'a Option<Vec<crate::source::GdalMetadataMapping>>,
+    open_options: &'a Option<Vec<String>>,
+    address_options: &'a Option<Vec<(String, String)>>,
+}
+
+/// Identifies a credential-free asset for sharing headers and decoded blocks.
+pub fn file_id_with_access(
+    params: &GdalDatasetParameters,
+    access: Option<&dyn crate::source::gdal_worker_process::GdalReadAccess>,
+) -> Option<Arc<str>> {
+    let Some(access) = access else {
+        return Some(file_id(params));
+    };
+    if !has_shareable_options(params) {
+        return None;
+    }
+
+    let key = FileContentKey {
+        namespace: access.content_namespace(),
+        path: &params.file_path,
+        band: params.rasterband_channel,
+        geo_transform: &params.geo_transform,
+        shape: (params.height, params.width),
+        no_data: params.no_data_value.map(f64::to_bits),
+        alpha_mask: params.allow_alphaband_as_mask,
+        missing_file: &params.file_not_found_handling,
+        properties: &params.properties_mapping,
+        open_options: &params.gdal_open_options,
+        address_options: &params.gdal_config_options,
+    };
+    serde_json::to_string(&key).ok().map(Into::into)
 }
 
 fn block_key<T: Pixel>(file: &Arc<str>, level_window: &LevelWindow, block: [usize; 2]) -> BlockKey {

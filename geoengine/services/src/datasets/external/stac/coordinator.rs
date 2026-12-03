@@ -20,11 +20,16 @@
 //! then join its tail again. A 429 sets a shared cooldown; retries also back off
 //! unless the server supplies quota windows or usable retry timing. Admission
 //! waits for the cooldown and all quota constraints.
-use super::{StacProviderAuthentication, auth::StacAuthentication};
+use super::{
+    StacProviderAuthentication,
+    auth::StacAuthentication,
+    delegation::{AccessMode, ProviderAccess},
+};
 use crate::util::retry::{RetryAction, RetryPolicy, retry_http_with_action};
 use chrono::{DateTime, Utc};
 use dashmap::{DashMap, mapref::entry::Entry};
 use futures_util::{FutureExt, StreamExt, stream::FuturesUnordered};
+use oauth2::AccessToken;
 use reqwest::header::{HeaderMap, RETRY_AFTER};
 use serde::de::DeserializeOwned;
 use snafu::Snafu;
@@ -66,6 +71,7 @@ struct Identity {
     client_id: Option<String>,
     username: Option<String>,
     password: Option<String>,
+    delegated_account: Option<(Url, String)>,
 }
 
 impl fmt::Debug for Identity {
@@ -332,13 +338,20 @@ struct AttemptJob {
     client: reqwest::Client,
     request: reqwest::Request,
     authentication: Option<StacAuthentication>,
+    lazy_auth: Option<(
+        Arc<tokio::sync::OnceCell<StacAuthentication>>,
+        StacProviderAuthentication,
+    )>,
+    access: Option<ProviderAccess>,
+    rejected: Option<AccessToken>,
     reply: oneshot::Sender<Result<AttemptReply, StacClientError>>,
     permit: OwnedSemaphorePermit,
 }
 
 #[derive(Debug)]
 struct AttemptReply {
-    response: reqwest::Result<reqwest::Response>,
+    response: Result<reqwest::Response, StacClientError>,
+    delegated_token: Option<AccessToken>,
     server_controls_retry: bool,
 }
 
@@ -379,7 +392,8 @@ struct AttemptCompletion {
     completed_before: usize,
     reply: oneshot::Sender<Result<AttemptReply, StacClientError>>,
     /// `None` indicates that the caller cancelled the attempt.
-    response: Option<reqwest::Result<reqwest::Response>>,
+    response: Option<Result<reqwest::Response, StacClientError>>,
+    delegated_token: Option<AccessToken>,
     permit: OwnedSemaphorePermit,
 }
 
@@ -410,12 +424,17 @@ impl Default for CoordinatorMap {
 #[derive(Clone, Debug, Default)]
 pub struct StacRequestRegistry {
     coordinators: Arc<CoordinatorMap>,
+    pub(super) ted_grants: super::ted::TedGrants,
 }
 
 impl StacRequestRegistry {
     /// Create an empty request registry.
     pub fn new() -> Self {
         Self::default()
+    }
+
+    pub(crate) fn invalidate_session_grants(&self, session: crate::contexts::SessionId) {
+        self.ted_grants.invalidate_session(session);
     }
 
     /// Find or create the coordinator for this origin and authentication.
@@ -512,6 +531,7 @@ fn identity_for(
         client_id: authentication.map(|a| a.client_id.clone()),
         username: authentication.map(|a| a.username.clone()),
         password: authentication.map(|a| a.password.clone()),
+        delegated_account: None,
     }
 }
 
@@ -564,6 +584,8 @@ pub(crate) struct StacClient {
     pub(super) request_registry: StacRequestRegistry,
     coordinator_authentication: Option<StacProviderAuthentication>,
     pub(super) authentication: Option<StacAuthentication>,
+    lazy_auth: Option<Arc<tokio::sync::OnceCell<StacAuthentication>>>,
+    pub(super) access: Option<ProviderAccess>,
 }
 
 impl fmt::Debug for StacClient {
@@ -593,6 +615,10 @@ pub(crate) enum StacClientError {
     RequestNotReplayable,
     #[snafu(display("STAC response contains a rate-limit duration that cannot form a deadline"))]
     InvalidRateLimitTiming,
+    #[snafu(display("STAC delegation is unavailable for this request"))]
+    DelegationUnavailable,
+    #[snafu(display("STAC response returned HTTP {status}"))]
+    UnexpectedStatus { status: reqwest::StatusCode },
 }
 
 impl StacClientError {
@@ -600,7 +626,9 @@ impl StacClientError {
     pub(crate) fn status(&self) -> Option<reqwest::StatusCode> {
         match self {
             Self::Http { source } => source.status(),
-            Self::CoordinatorStopped
+            Self::UnexpectedStatus { status } => Some(*status),
+            Self::DelegationUnavailable
+            | Self::CoordinatorStopped
             | Self::RegistryFull
             | Self::RequestNotReplayable
             | Self::InvalidRateLimitTiming => None,
@@ -622,6 +650,8 @@ impl StacClient {
             request_registry,
             coordinator_authentication: None,
             authentication: None,
+            lazy_auth: None,
+            access: None,
         })
     }
 
@@ -640,6 +670,21 @@ impl StacClient {
         Ok(self)
     }
 
+    pub(crate) fn with_lazy_authentication(
+        mut self,
+        config: Option<StacProviderAuthentication>,
+    ) -> Self {
+        self.lazy_auth = config
+            .as_ref()
+            .map(|_| Arc::new(tokio::sync::OnceCell::new()));
+        self.coordinator_authentication = config;
+        self
+    }
+
+    pub(super) fn http_client(&self) -> &reqwest::Client {
+        &self.client
+    }
+
     /// Builds a GET request using this provider's HTTP transport.
     pub(crate) fn get(&self, url: impl reqwest::IntoUrl) -> reqwest::RequestBuilder {
         self.client.get(url)
@@ -656,25 +701,86 @@ impl StacClient {
         policy: &RetryPolicy,
     ) -> Result<T, StacClientError> {
         let request = request.build()?;
-        let channels = self
-            .request_registry
-            .shared(&self.origin, self.coordinator_authentication.as_ref())?;
-        let operation_name = format!("Fetch STAC items from {}", request.url());
+        let channels = if let Some(access) = &self.access {
+            if !access.profile.permits_stac_url(request.url()) {
+                return Err(StacClientError::DelegationUnavailable);
+            }
+            match &access.mode {
+                AccessMode::Oidc { subject, .. } => {
+                    let mut identity = identity_for(&self.origin, None);
+                    identity.delegated_account =
+                        Some((access.profile.issuer.clone(), subject.clone()));
+                    self.request_registry
+                        .shared_with_dispatch(identity, |job, completed_before| {
+                            Box::pin(run_attempt(job, completed_before))
+                        })?
+                }
+                AccessMode::Unavailable(_) => return Err(StacClientError::DelegationUnavailable),
+                AccessMode::Service | AccessMode::Anonymous(_) => self
+                    .request_registry
+                    .shared(&self.origin, self.coordinator_authentication.as_ref())?,
+            }
+        } else {
+            self.request_registry
+                .shared(&self.origin, self.coordinator_authentication.as_ref())?
+        };
+        let forced_refresh = std::sync::atomic::AtomicBool::new(false);
         retry_http_with_action(
             || async {
-                let reply = match self.execute_attempt(&channels, &request).await {
+                let mut reply = match self.execute_attempt(&channels, &request, None).await {
                     Ok(reply) => reply,
                     Err(error) => return (Err(error), RetryAction::Abort),
                 };
+                if reply
+                    .response
+                    .as_ref()
+                    .is_ok_and(|response| response.status() == 401)
+                    && let Some(rejected) = reply.delegated_token.take()
+                    && !forced_refresh.swap(true, std::sync::atomic::Ordering::Relaxed)
+                {
+                    reply = match self
+                        .execute_attempt(&channels, &request, Some(rejected))
+                        .await
+                    {
+                        Ok(reply) => reply,
+                        Err(error) => return (Err(error), RetryAction::Abort),
+                    };
+                }
                 let action = if reply.server_controls_retry {
                     RetryAction::Scheduled
                 } else {
                     RetryAction::Backoff
                 };
-                let result = async { reply.response?.error_for_status()?.json::<T>().await }.await;
-                (result.map_err(StacClientError::from), action)
+                let result = async {
+                    let response = reply.response?;
+                    if self.access.is_some() && !response.status().is_success() {
+                        return Err(StacClientError::UnexpectedStatus {
+                            status: response.status(),
+                        });
+                    }
+                    response
+                        .error_for_status()?
+                        .json::<T>()
+                        .await
+                        .map_err(|error| StacClientError::from(error.without_url()))
+                }
+                .await;
+                let action = if matches!(&result, Err(StacClientError::DelegationUnavailable))
+                    || (self.access.is_some()
+                        && result
+                            .as_ref()
+                            .err()
+                            .and_then(StacClientError::status)
+                            .is_some_and(|status| {
+                                status.is_redirection() || status == 401 || status == 403
+                            })) {
+                    RetryAction::Abort
+                } else {
+                    action
+                };
+                (result, action)
             },
-            &operation_name,
+            "Fetch STAC items",
             policy,
             |error| error.status().map(|status| status.as_u16()),
         )
@@ -686,6 +792,7 @@ impl StacClient {
         &self,
         channels: &ActorChannels,
         request: &reqwest::Request,
+        rejected: Option<AccessToken>,
     ) -> Result<AttemptReply, StacClientError> {
         let request_copy = request
             .try_clone()
@@ -709,6 +816,12 @@ impl StacClient {
                 .as_ref()
                 .filter(|_| self.origin.origin() == request.url().origin())
                 .cloned(),
+            lazy_auth: self
+                .lazy_auth
+                .clone()
+                .zip(self.coordinator_authentication.clone()),
+            access: self.access.clone(),
+            rejected,
             reply,
             permit,
         };
@@ -730,15 +843,47 @@ async fn run_attempt(job: AttemptJob, completed_before: usize) -> AttemptComplet
         client,
         request,
         authentication,
+        lazy_auth,
+        access,
+        rejected,
         mut reply,
         permit,
     } = job;
+    let mut delegated_token = None;
     let send = async {
-        let mut request = reqwest::RequestBuilder::from_parts(client, request);
-        if let Some(authentication) = authentication {
-            request = request.bearer_auth(authentication.access_token().await);
+        let mut builder = reqwest::RequestBuilder::from_parts(client.clone(), request);
+        match access.as_ref().map(|access| &access.mode) {
+            Some(AccessMode::Oidc { session, .. }) => {
+                let token = session
+                    .token(rejected.as_ref())
+                    .await
+                    .map_err(|_| StacClientError::DelegationUnavailable)?;
+                builder = builder.bearer_auth(token.secret());
+                delegated_token = Some(token);
+            }
+            Some(AccessMode::Unavailable(_)) => return Err(StacClientError::DelegationUnavailable),
+            mode => {
+                if let Some(AccessMode::Anonymous(session)) = mode {
+                    session
+                        .validate()
+                        .await
+                        .map_err(|_| StacClientError::DelegationUnavailable)?;
+                }
+                if let Some((cell, config)) = lazy_auth {
+                    let authentication = cell
+                        .get_or_try_init(|| StacAuthentication::initialize(client, config))
+                        .await
+                        .map_err(|_| StacClientError::DelegationUnavailable)?;
+                    builder = builder.bearer_auth(authentication.access_token().await);
+                } else if let Some(authentication) = authentication {
+                    builder = builder.bearer_auth(authentication.access_token().await);
+                }
+            }
         }
-        request.send().await
+        builder
+            .send()
+            .await
+            .map_err(|error| StacClientError::from(error.without_url()))
     };
     let response = tokio::select! {
         () = reply.closed() => None,
@@ -748,6 +893,7 @@ async fn run_attempt(job: AttemptJob, completed_before: usize) -> AttemptComplet
         completed_before,
         reply,
         response,
+        delegated_token,
         permit,
     }
 }
@@ -832,6 +978,7 @@ fn complete_attempt(state: &mut State, completion: AttemptCompletion) {
         completed_before,
         reply,
         response,
+        delegated_token,
         permit: _permit,
     } = completion;
     state.release();
@@ -857,6 +1004,7 @@ fn complete_attempt(state: &mut State, completion: AttemptCompletion) {
     };
     let _ = reply.send(Ok(AttemptReply {
         response,
+        delegated_token,
         server_controls_retry,
     }));
 }

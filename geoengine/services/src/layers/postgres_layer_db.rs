@@ -964,6 +964,7 @@ where
                 let db = Self {
                     conn_pool: self.conn_pool.clone(),
                     session: self.session.clone(),
+                    stac_session_access: None,
                     provider_registry: self.provider_registry.clone(),
                     stac_request_registry: self.stac_request_registry.clone(),
                     gdal_process_pool: self.gdal_process_pool.clone(),
@@ -977,6 +978,16 @@ where
             })
             .await?;
 
+        if let Some(stac) = provider
+            .as_ref()
+            .as_any()
+            .downcast_ref::<crate::datasets::external::stac::StacDataProvider>()
+            && stac.delegation_profile().is_some()
+        {
+            return Ok(Box::new(
+                stac.bind_session(self.stac_session_access.clone()).await?,
+            ));
+        }
         Ok(Box::new(SharedDataConnector(provider)))
     }
 

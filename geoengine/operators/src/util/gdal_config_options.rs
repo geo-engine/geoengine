@@ -1,14 +1,16 @@
 use super::Result;
 
-/// Set thread local gdal options and revert them on drop
+/// Set process-global GDAL options and restore them on drop.
 pub struct GdalConfigOptions {
     original_configs: Vec<(String, Option<String>)>,
 }
 
 impl GdalConfigOptions {
-    /// Set thread local gdal options and revert them on drop
+    /// Set process-global GDAL options and restore them on drop.
     pub fn new(configs: &[(String, String)]) -> Result<Self> {
-        let mut original_configs = vec![];
+        let mut guard = Self {
+            original_configs: Vec::with_capacity(configs.len()),
+        };
 
         for (key, value) in configs {
             let old = gdal::config::get_config_option(key, "")
@@ -16,18 +18,18 @@ impl GdalConfigOptions {
 
             // TODO: check if overriding existing config (local & global) is ok for the given key
             gdal::config::set_config_option(key, value)?;
-            tracing::trace!("set {key}={value}");
+            tracing::trace!(option = %key, "set GDAL configuration option");
 
-            original_configs.push((key.clone(), old));
+            guard.original_configs.push((key.clone(), old));
         }
 
-        Ok(Self { original_configs })
+        Ok(guard)
     }
 }
 
 impl Drop for GdalConfigOptions {
     fn drop(&mut self) {
-        for (key, value) in &self.original_configs {
+        for (key, value) in self.original_configs.iter().rev() {
             if let Some(value) = value {
                 let _result = gdal::config::set_config_option(key, value);
             } else {
@@ -53,7 +55,7 @@ impl TemporaryGdalThreadLocalConfigOptions {
 
             // TODO: check if overriding existing config (local & global) is ok for the given key
             gdal::config::set_thread_local_config_option(key, value)?;
-            tracing::trace!("set {key}={value}");
+            tracing::trace!(option = %key, "set GDAL configuration option");
 
             original_configs.push((key.clone(), old));
         }

@@ -3,7 +3,10 @@ use crate::config::{ProviderCache, get_config_element};
 use crate::error::Result;
 use geoengine_datatypes::dataset::DataProviderId;
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{
+    Arc,
+    atomic::{AtomicU64, Ordering},
+};
 use std::time::{Duration, Instant};
 use tokio::sync::Mutex;
 
@@ -19,6 +22,7 @@ struct CachedDataConnectorEntry {
 #[derive(Debug)]
 pub struct DataConnectorRegistry {
     entries: Mutex<HashMap<DataProviderId, CachedDataConnectorEntry>>,
+    revision: AtomicU64,
     max_entries: usize,
     max_idle: Duration,
 }
@@ -29,6 +33,7 @@ impl Default for DataConnectorRegistry {
             .expect("ProviderCache config must be present in Settings-default.toml");
         Self {
             entries: Mutex::new(HashMap::default()),
+            revision: AtomicU64::new(0),
             max_entries: config.max_entries,
             max_idle: Duration::from_secs(config.max_idle_secs),
         }
@@ -36,18 +41,18 @@ impl Default for DataConnectorRegistry {
 }
 
 impl DataConnectorRegistry {
+    /// Cache epoch captured when a service creates a session context for a request.
+    pub fn revision(&self) -> u64 {
+        self.revision.load(Ordering::Acquire)
+    }
+
     /// Clear provider-owned metadata caches, retaining initialized connectors.
     pub async fn clear_caches(&self) {
-        let providers: Vec<_> = self
-            .entries
-            .lock()
-            .await
-            .values()
-            .map(|entry| entry.provider.clone())
-            .collect();
-        for provider in providers {
-            provider.clear_cache().await;
+        let entries = self.entries.lock().await;
+        for entry in entries.values() {
+            entry.provider.clear_cache().await;
         }
+        self.revision.fetch_add(1, Ordering::AcqRel);
     }
 
     /// Get a cached data connector, or initialise one and cache it.
@@ -75,7 +80,7 @@ impl DataConnectorRegistry {
         F: FnOnce() -> Fut,
         Fut: std::future::Future<Output = Result<Arc<dyn DataProvider>>>,
     {
-        {
+        let revision = {
             let mut entries = self.entries.lock().await;
             Self::evict(&mut entries, self.max_idle);
 
@@ -83,7 +88,8 @@ impl DataConnectorRegistry {
                 entry.last_used = Instant::now();
                 return Ok(entry.provider.clone());
             }
-        }
+            self.revision()
+        };
 
         let provider = initialize().await?;
 
@@ -95,6 +101,11 @@ impl DataConnectorRegistry {
             return Ok(entry.provider.clone());
         }
 
+        if revision != self.revision() {
+            // A request already holding this connector may finish, but later
+            // requests must load the current provider definition.
+            return Ok(provider);
+        }
         if entries.len() >= self.max_entries {
             Self::evict_lru_one(&mut entries);
         }
@@ -112,7 +123,8 @@ impl DataConnectorRegistry {
 
     pub async fn invalidate_provider(&self, provider_id: DataProviderId) {
         let mut entries = self.entries.lock().await;
-        entries.retain(|key, _| *key != provider_id);
+        entries.remove(&provider_id);
+        self.revision.fetch_add(1, Ordering::AcqRel);
     }
 
     fn evict(entries: &mut HashMap<DataProviderId, CachedDataConnectorEntry>, max_idle: Duration) {
@@ -342,6 +354,7 @@ mod tests {
     fn small_registry() -> DataConnectorRegistry {
         DataConnectorRegistry {
             entries: Mutex::new(HashMap::default()),
+            revision: AtomicU64::new(0),
             max_entries: 2,
             max_idle: Duration::from_mins(1),
         }
@@ -566,6 +579,7 @@ mod tests {
     async fn idle_entry_is_evicted_after_tti() {
         let registry = DataConnectorRegistry {
             entries: Mutex::new(HashMap::default()),
+            revision: AtomicU64::new(0),
             max_entries: 10,
             max_idle: Duration::from_millis(10),
         };
@@ -600,6 +614,7 @@ mod tests {
     async fn access_refreshes_idle_timer() {
         let registry = DataConnectorRegistry {
             entries: Mutex::new(HashMap::default()),
+            revision: AtomicU64::new(0),
             max_entries: 10,
             max_idle: Duration::from_millis(30),
         };

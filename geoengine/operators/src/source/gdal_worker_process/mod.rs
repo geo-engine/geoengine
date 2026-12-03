@@ -1,3 +1,4 @@
+mod credentials;
 mod db_types;
 mod gdal_dataset_params;
 mod grid_and_properties;
@@ -11,6 +12,7 @@ use geoengine_datatypes::raster::{GeoTransform, GridBoundingBox2D, SpatialGridDe
 use num::integer::div_floor;
 use std::num::NonZeroU32;
 
+pub use credentials::{GdalReadAccess, S3ReadCredentials};
 pub use gdal_dataset_params::{
     FileNotFoundHandling, GdalDatasetGeoTransform, GdalDatasetParameters, GdalMetadataMapping,
     GdalRetryOptions, GdalSourceTimePlaceholder, TimeReference,

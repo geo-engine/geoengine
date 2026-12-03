@@ -94,6 +94,14 @@ export interface StacDataProviderDefinition {
      * items lack, as for `NetCDF` assets; omitted values use 8.
      */
     maxConcurrentAssetProbes?: number | null;
+    /**
+     * Server-configured profile for per-session STAC and S3 access.
+     */
+    delegationProfile?: string | null;
+    /**
+     * External role for the collection, qualified by the delegation profile's issuer.
+     */
+    collectionRole?: string | null;
 }
 /**
  * @export

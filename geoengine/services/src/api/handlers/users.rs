@@ -1684,7 +1684,7 @@ mod tests {
             first_access_token: "FIRST_ACCESS_TOKEN".to_string(),
             first_refresh_token: "FIRST_REFRESH_TOKEN".to_string(),
             second_access_token: "SECOND_ACCESS_TOKEN".to_string(),
-            second_refresh_token: "SECOND_REFRESH_TOKEN".to_string(),
+            second_refresh_token: Some("SECOND_REFRESH_TOKEN".to_string()),
             client_side_password: None,
         };
 

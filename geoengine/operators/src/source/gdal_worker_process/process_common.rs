@@ -209,6 +209,7 @@ pub type IpcProcessRasterResult = Result<IpcChannelResult, IpcProcessError>;
 #[derive(Debug, Serialize, Deserialize)]
 pub enum WorkerRequest {
     Read(Box<IpcChannelMessage>),
+    ReadWithS3Credentials(Box<IpcChannelMessage>, super::S3ReadCredentials),
     ClearCaches,
 }
 
@@ -527,6 +528,7 @@ where
 pub enum IpcProcessGdalErrorKind {
     FileNotFound,
     AccessDenied,
+    ExpiredS3Token,
     InvalidDataset,
     ConnectionTimeout,
     /// The netCDF driver needs `userfaultfd` to read files on remote `/vsi` file systems, and the
@@ -600,6 +602,7 @@ impl std::fmt::Display for IpcProcessGdalErrorKind {
         f.write_str(match self {
             Self::FileNotFound => "file not found",
             Self::AccessDenied => "access denied",
+            Self::ExpiredS3Token => "expired S3 credentials",
             Self::InvalidDataset => "invalid dataset",
             Self::ConnectionTimeout => "connection timeout",
             Self::UserfaultfdUnavailable => "remote NetCDF files cannot be read on this server",
@@ -613,6 +616,7 @@ impl std::fmt::Debug for IpcProcessGdalErrorKind {
         f.write_str(match self {
             Self::FileNotFound => "FileNotFound",
             Self::AccessDenied => "AccessDenied",
+            Self::ExpiredS3Token => "ExpiredS3Token",
             Self::InvalidDataset => "InvalidDataset",
             Self::ConnectionTimeout => "ConnectionTimeout",
             Self::UserfaultfdUnavailable => {
@@ -648,6 +652,7 @@ impl IpcProcessError {
                 self,
                 Self::GdalError {
                     kind: IpcProcessGdalErrorKind::AccessDenied
+                        | IpcProcessGdalErrorKind::ExpiredS3Token
                         | IpcProcessGdalErrorKind::UserfaultfdUnavailable,
                     ..
                 } | Self::Io {
@@ -714,6 +719,9 @@ impl From<gdal::errors::GdalError> for IpcProcessError {
 
         // Parse the error structural context cleanly
         let kind = match &err {
+            _ if err_string.contains("ExpiredToken") || err_string.contains("RequestExpired") => {
+                IpcProcessGdalErrorKind::ExpiredS3Token
+            }
             _ if err_string.contains("userfaultfd") => {
                 IpcProcessGdalErrorKind::UserfaultfdUnavailable
             }

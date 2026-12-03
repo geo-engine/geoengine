@@ -24,6 +24,7 @@ use geoengine_datatypes::spatial_reference::{
     CoordinateProjection, DefaultCoordinateProjector, SpatialReference, SpatialReferenceAuthority,
 };
 use geoengine_datatypes::util::NonZeroFiniteF64;
+use geoengine_operators::cache::access::CacheAccessDecision;
 use geoengine_operators::engine::{
     MetaData, MetaDataProvider, RasterBandDescriptors, RasterResultDescriptor, TimeDescriptor,
     VectorResultDescriptor,
@@ -32,7 +33,7 @@ use geoengine_operators::mock::MockDatasetDataSourceLoadingInfo;
 use geoengine_operators::source::{
     FileNotFoundHandling, GdalDatasetGeoTransform, GdalDatasetParameters, GdalLoadingInfo,
     GdalRetryOptions, LoadingInfoResolution, MultiBandGdalLoadingInfo,
-    MultiBandGdalLoadingInfoQueryRectangle, OgrSourceDataset, TileFile,
+    MultiBandGdalLoadingInfoQueryRectangle, OgrSourceDataset, SearchCellProvenance, TileFile,
 };
 use itertools::Itertools;
 use stac::Item;
@@ -65,6 +66,7 @@ pub struct StacMultiBandMetaData {
     item_time: StacItemTime,
     grid: StacGrid,
     asset_prober: asset_probe::AssetProber,
+    file_access: Option<Arc<dyn geoengine_operators::source::gdal_worker_process::GdalReadAccess>>,
 }
 
 #[derive(Debug, Clone)]
@@ -84,79 +86,38 @@ async fn query_stac_item_collection(
     query_state: &StacQueryState,
 ) -> geoengine_operators::util::Result<(stac::ItemCollection, StacQueryState)> {
     let request_policy = RetryPolicy::new().stop_on_status(&[400, 404]);
-
-    match query_state {
+    let (page_url, request) = match query_state {
         StacQueryState::FirstPage {
             query_url,
             query_params,
-        } => {
-            debug!("STAC query first page with parameters: {:?}", query_params);
-
-            let request_started = std::time::Instant::now();
-
-            let request = client.get(query_url.clone()).query(query_params);
-            let item_collection: stac::ItemCollection = client
-                .execute_json(request, &request_policy)
-                .await
-                .map_err(
-                    |e| geoengine_operators::error::Error::QueryingProcessorFailed {
-                        source: Box::new(e),
-                    },
-                )?;
-
-            debug!(
-                "STAC response received in {:?} s",
-                request_started.elapsed().as_secs_f64()
-            );
-
-            let next_state = item_collection
-                .links
-                .iter()
-                .find(|link| link.rel == "next")
-                .and_then(|link| Url::parse(&link.href).ok())
-                .map_or(StacQueryState::Finished, |next_url| {
-                    StacQueryState::NextPage { next_url }
-                });
-
-            Ok((item_collection, next_state))
-        }
-        StacQueryState::NextPage { next_url } => {
-            debug!("STAC query next page with url: {}", next_url);
-
-            let request_started = std::time::Instant::now();
-
-            let request = client.get(next_url.clone());
-            let item_collection: stac::ItemCollection = client
-                .execute_json(request, &request_policy)
-                .await
-                .map_err(
-                    |e| geoengine_operators::error::Error::QueryingProcessorFailed {
-                        source: Box::new(e),
-                    },
-                )?;
-
-            debug!(
-                "STAC response received in {:?} s",
-                request_started.elapsed().as_secs_f64()
-            );
-
-            let next_state = item_collection
-                .links
-                .iter()
-                .find(|link| link.rel == "next")
-                .and_then(|link| Url::parse(&link.href).ok())
-                .map_or(StacQueryState::Finished, |next_url| {
-                    StacQueryState::NextPage { next_url }
-                });
-
-            Ok((item_collection, next_state))
-        }
+        } => (query_url, client.get(query_url.clone()).query(query_params)),
+        StacQueryState::NextPage { next_url } => (next_url, client.get(next_url.clone())),
         StacQueryState::Finished => {
-            Err(geoengine_operators::error::Error::QueryingProcessorFailed {
+            return Err(geoengine_operators::error::Error::QueryingProcessorFailed {
                 source: "no more STAC pages to query".into(),
-            })
+            });
         }
-    }
+    };
+    let item_collection: stac::ItemCollection = client
+        .execute_json(request, &request_policy)
+        .await
+        .map_err(
+            |error| geoengine_operators::error::Error::QueryingProcessorFailed {
+                source: Box::new(error),
+            },
+        )?;
+    let next_state =
+        if let Some(link) = item_collection.links.iter().find(|link| link.rel == "next") {
+            let next_url = page_url.join(&link.href).map_err(|error| {
+                geoengine_operators::error::Error::QueryingProcessorFailed {
+                    source: Box::new(error),
+                }
+            })?;
+            StacQueryState::NextPage { next_url }
+        } else {
+            StacQueryState::Finished
+        };
+    Ok((item_collection, next_state))
 }
 
 #[async_trait]
@@ -203,55 +164,10 @@ impl
         )?;
 
         let (grid, cells) = self.grid_cells(spatial_bounds)?;
-        if cells.clone().next().is_none() {
-            // Preserve the existing empty result for queries outside the CRS area of use.
-            let time_steps = regular_time_steps(self.time_dimension, time_interval)?
-                .collect::<geoengine_operators::util::Result<Vec<_>>>()?;
-            return Ok(MultiBandGdalLoadingInfo::new(
-                time_steps,
-                Vec::new(),
-                self.cache_ttl_secs,
-            ));
-        }
-
         let time_steps = regular_time_steps(self.time_dimension, time_interval)?
             .collect::<geoengine_operators::util::Result<Vec<_>>>()?;
-
-        // Cell bounds do not depend on the time step, so they are projected once.
-        let mut cell_bboxes = Vec::new();
-        for cell in cells {
-            let Some(clipped) = grid.clip_cell_to_extent(cell.bbox) else {
-                continue;
-            };
-            let Some(bbox) = stac_query_bbox(clipped, self.dataset.projection)? else {
-                continue;
-            };
-            cell_bboxes.push((cell.index, bbox));
-        }
-
-        // Searches are created lazily and are independent; the result is sorted and deduplicated below.
-        let searches = time_steps.iter().copied().cartesian_product(cell_bboxes);
-        let mut tile_files = futures::stream::iter(searches)
-            .map(|(step, (cell, bbox))| {
-                let metadata = self.clone();
-                let url = items_url.clone();
-                self.query_cache.get_or_fetch(
-                    self.dataset.clone(),
-                    cell,
-                    step,
-                    move || async move { metadata.search_bbox(url, bbox, step).await },
-                )
-            })
-            .buffer_unordered(self.max_concurrent_cell_searches.get())
-            .map_err(
-                |error| geoengine_operators::error::Error::QueryingProcessorFailed {
-                    source: Box::new(error),
-                },
-            )
-            .try_fold(Vec::new(), |mut files, output| async move {
-                files.extend(output.iter().cloned());
-                Ok(files)
-            })
+        let (mut tile_files, search_cells) = self
+            .search_query_cells(items_url, &time_steps, grid, cells)
             .await?;
 
         tile_files.retain(|file| {
@@ -279,11 +195,11 @@ impl
         };
         dedup_tile_files(&mut tile_files);
 
-        Ok(MultiBandGdalLoadingInfo::new(
-            time_steps,
-            tile_files,
-            self.cache_ttl_secs,
-        ))
+        Ok(
+            MultiBandGdalLoadingInfo::new(time_steps, tile_files, self.cache_ttl_secs)
+                .with_read_access(self.file_access.clone())
+                .with_search_provenance(self.collection_provenance(), search_cells),
+        )
     }
 
     async fn result_descriptor(&self) -> geoengine_operators::util::Result<RasterResultDescriptor> {
@@ -373,12 +289,30 @@ impl
 }
 
 impl StacMultiBandMetaData {
+    fn collection_provenance(&self) -> geoengine_datatypes::primitives::CacheProvenance {
+        self.client.access.as_ref().map_or_else(
+            Default::default,
+            super::delegation::ProviderAccess::collection_provenance,
+        )
+    }
     /// Create metadata for a dataset using the provider's shared client and cache.
     pub fn new(provider: &StacDataProvider, dataset: StacProviderDataset) -> Self {
         Self {
             api_url: provider.api_url.clone(),
             collection_name: provider.collection_name.clone(),
-            s3_config: provider.s3_config.clone(),
+            s3_config: provider.s3_config.as_ref().map(|config| {
+                if let Some(access) = &provider.client.access {
+                    StacProviderS3Config {
+                        endpoint: access.profile.s3_endpoint
+                            [url::Position::BeforeHost..url::Position::AfterPort]
+                            .to_owned(),
+                        access_key: None,
+                        secret_key: None,
+                    }
+                } else {
+                    config.clone()
+                }
+            }),
             time_dimension: provider.time_dimension,
             dataset,
             page_limit: provider.page_limit,
@@ -390,6 +324,7 @@ impl StacMultiBandMetaData {
             item_time: provider.item_time,
             grid: provider.grid,
             asset_prober: provider.asset_prober.clone(),
+            file_access: provider.file_access(),
         }
     }
 
@@ -429,6 +364,99 @@ impl StacMultiBandMetaData {
         Ok((grid, cells))
     }
 
+    async fn search_query_cells(
+        &self,
+        items_url: Url,
+        time_steps: &[TimeInterval],
+        grid: ProjectedStacGrid,
+        cells: StacGridCells,
+    ) -> geoengine_operators::util::Result<(Vec<StacTileFile>, Vec<SearchCellProvenance>)> {
+        // Cell bounds do not depend on the time step, so they are projected once.
+        let mut cell_bboxes = Vec::new();
+        for cell in cells {
+            let Some(clipped) = grid.clip_cell_to_extent(cell.bbox) else {
+                continue;
+            };
+            let Some(bbox) = stac_query_bbox(clipped, self.dataset.projection)? else {
+                continue;
+            };
+            cell_bboxes.push((cell.index, bbox, clipped));
+        }
+
+        // Searches are created lazily and are independent; the result is sorted and deduplicated below.
+        let searches = time_steps.iter().copied().cartesian_product(cell_bboxes);
+        futures::stream::iter(searches)
+            .map(|(step, (cell, bbox, clipped))| {
+                let metadata = self.clone();
+                let url = items_url.clone();
+                let fallback_url = url.clone();
+                async move {
+                    let result = self
+                        .query_cache
+                        .get_or_fetch_scoped(
+                            self.dataset.clone(),
+                            cell,
+                            step,
+                            self.client
+                                .access
+                                .as_ref()
+                                .map(super::delegation::ProviderAccess::scope),
+                            move || async move { metadata.search_cell(url, bbox, step).await },
+                        )
+                        .await?;
+                    let result =
+                        if let Some(access) = &self.client.access {
+                            match access.cache_decision(&result.provenance) {
+                                CacheAccessDecision::Allow => result,
+                                CacheAccessDecision::Miss => Arc::new(
+                                    self.search_cell(fallback_url, bbox, step)
+                                        .await
+                                        .map_err(Arc::new)?,
+                                ),
+                                CacheAccessDecision::Deny => return Err(Arc::new(
+                                    geoengine_operators::error::Error::CachedResourceAccessDenied,
+                                )),
+                            }
+                        } else {
+                            result
+                        };
+                    let provenance = self.client.access.as_ref().map(|_| SearchCellProvenance {
+                        bounds: clipped,
+                        time: step,
+                        provenance: result.provenance,
+                        cacheable: !result.is_empty(),
+                    });
+                    if let Some(access) = &self.file_access {
+                        for file in result.iter() {
+                            access.check_file(&file.file.params).map_err(|error| {
+                                Arc::new(
+                                    geoengine_operators::error::Error::QueryingProcessorFailed {
+                                        source: Box::new(error),
+                                    },
+                                )
+                            })?;
+                        }
+                    }
+                    Ok::<_, Arc<geoengine_operators::error::Error>>((result, provenance))
+                }
+            })
+            .buffer_unordered(self.max_concurrent_cell_searches.get())
+            .map_err(
+                |error| geoengine_operators::error::Error::QueryingProcessorFailed {
+                    source: Box::new(error),
+                },
+            )
+            .try_fold(
+                (Vec::new(), Vec::new()),
+                |(mut files, mut cells), (output, provenance)| async move {
+                    files.extend(output.iter().cloned());
+                    cells.extend(provenance);
+                    Ok((files, cells))
+                },
+            )
+            .await
+    }
+
     /// Search a WGS84 bounding box for a time interval, following all result pages.
     ///
     /// Pagination must finish before this result enters the cache, so failed
@@ -439,6 +467,18 @@ impl StacMultiBandMetaData {
         bbox: geoengine_datatypes::primitives::BoundingBox2D,
         time_interval: TimeInterval,
     ) -> geoengine_operators::util::Result<Vec<StacTileFile>> {
+        Ok(self
+            .search_cell(items_url, bbox, time_interval)
+            .await?
+            .files)
+    }
+
+    async fn search_cell(
+        &self,
+        items_url: Url,
+        bbox: geoengine_datatypes::primitives::BoundingBox2D,
+        time_interval: TimeInterval,
+    ) -> geoengine_operators::util::Result<super::cache::StacCellResult> {
         let mut files = Vec::new();
         let mut unprobed_assets = Vec::new();
         let mut state = StacQueryState::FirstPage {
@@ -464,6 +504,14 @@ impl StacMultiBandMetaData {
             state = next_state;
         }
 
+        let mut provenance = self.collection_provenance();
+        if let Some(access) = &self.client.access {
+            for asset in &unprobed_assets {
+                if let Some(href) = asset.file_path.to_str() {
+                    provenance.add(access.file_dependency(href));
+                }
+            }
+        }
         let probed_assets = unprobed_assets.len();
         self.add_probed_assets(unprobed_assets, &mut files).await?;
         debug!(
@@ -475,7 +523,7 @@ impl StacMultiBandMetaData {
             "STAC search finished"
         );
 
-        Ok(files)
+        Ok(super::cache::StacCellResult { files, provenance })
     }
 
     fn create_stac_query_params(
@@ -550,6 +598,14 @@ impl StacMultiBandMetaData {
         };
         let mut item_files = Vec::new();
         for asset in item.assets.values() {
+            if let Some(access) = &self.client.access {
+                if !self.is_dataset_asset(asset) {
+                    continue;
+                }
+                if !access.permits_asset(&asset.href) {
+                    return Err(crate::error::Error::StacDelegationUnavailable);
+                }
+            }
             self.process_stac_asset(&item_context, asset, &mut item_files, unprobed_assets)?;
         }
         files.extend(item_files.into_iter().map(|(factor, file)| StacTileFile {
@@ -794,10 +850,11 @@ impl StacMultiBandMetaData {
         let probes = futures::stream::iter(file_paths)
             .map(|file_path| async move {
                 self.asset_prober
-                    .probe(
+                    .probe_with_access(
                         file_path.clone(),
                         self.s3_config.as_ref(),
                         self.cache_ttl_secs,
+                        self.file_access.clone(),
                     )
                     .await
                     .map(|probe| (file_path, probe))
@@ -850,10 +907,11 @@ impl StacMultiBandMetaData {
                 source: Box::new(error),
             })?;
             for (_, file) in &asset_files {
-                self.asset_prober.cache_header_for_tile(
+                self.asset_prober.cache_header_for_tile_with_access(
                     &file.params,
                     self.s3_config.as_ref(),
                     self.cache_ttl_secs,
+                    self.file_access.as_deref(),
                 );
             }
             files.extend(asset_files.into_iter().map(|(factor, file)| StacTileFile {
@@ -1369,6 +1427,8 @@ mod tests {
         api_url: String,
     ) -> crate::datasets::external::stac::StacDataProviderDefinition {
         crate::datasets::external::stac::StacDataProviderDefinition {
+            delegation_profile: None,
+            collection_role: None,
             name: "Sentinel 2 L2A from STAC".to_owned(),
             id: provider_id,
             description: String::new(),
@@ -1780,6 +1840,7 @@ mod tests {
                 }))),
             );
             let meta = StacMultiBandMetaData {
+                file_access: None,
                 api_url: definition.api_url,
                 collection_name: collection.to_owned(),
                 s3_config: None,
@@ -1900,6 +1961,7 @@ mod tests {
             }))),
         );
         let meta = StacMultiBandMetaData {
+            file_access: None,
             api_url: definition.api_url,
             collection_name: definition.collection_name,
             s3_config: None,
@@ -1977,6 +2039,7 @@ mod tests {
         let server = Server::run();
         let definition = make_stac_provider_def(DataProviderId::new(), server.url_str("/"));
         let meta = StacMultiBandMetaData {
+            file_access: None,
             api_url: definition.api_url,
             collection_name: definition.collection_name,
             s3_config: None,
@@ -2070,6 +2133,7 @@ mod tests {
             coarser_assets: Vec::new(),
         }];
         let meta = StacMultiBandMetaData {
+            file_access: None,
             api_url: definition.api_url,
             collection_name: definition.collection_name,
             s3_config: None,
@@ -2179,6 +2243,7 @@ mod tests {
             }],
         }];
         let meta = StacMultiBandMetaData {
+            file_access: None,
             api_url: definition.api_url,
             collection_name: definition.collection_name,
             s3_config: None,
@@ -2297,6 +2362,7 @@ mod tests {
             coarser_assets: vec![],
         }];
         StacMultiBandMetaData {
+            file_access: None,
             api_url: definition.api_url,
             collection_name: definition.collection_name,
             s3_config: None,
@@ -2814,6 +2880,8 @@ mod tests {
         let admin_ctx = app_ctx.session_context(admin_session);
 
         let provider_def = crate::datasets::external::stac::StacDataProviderDefinition {
+            delegation_profile: None,
+            collection_role: None,
             name: "Sentinel 2 L2A from STAC".to_owned(),
             id: provider_id,
             description: "Test STAC provider for NDVI processing graph".to_owned(),
@@ -3153,6 +3221,8 @@ mod grid_request_tests {
         };
         let mut provider = StacDataProvider::from_definition_with_request_registry(
             StacDataProviderDefinition {
+                delegation_profile: None,
+                collection_role: None,
                 id: DataProviderId::new(),
                 name: "test".to_owned(),
                 description: String::new(),

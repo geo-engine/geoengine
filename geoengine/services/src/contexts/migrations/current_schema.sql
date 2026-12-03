@@ -939,7 +939,9 @@ CREATE TYPE "StacDataProviderDefinition" AS (
     stac_grid "StacGrid",
     max_concurrent_cell_searches int,
     item_time "StacItemTime",
-    max_concurrent_asset_probes int
+    max_concurrent_asset_probes int,
+    delegation_profile text,
+    collection_role text
 );
 
 CREATE TYPE "DataProviderDefinition" AS (
@@ -1364,7 +1366,9 @@ CREATE TABLE oidc_session_tokens (
     access_token_encryption_nonce bytea,
     access_token_valid_until timestamp with time zone NOT NULL,
     refresh_token bytea,
-    refresh_token_encryption_nonce bytea
+    refresh_token_encryption_nonce bytea,
+    issuer text,
+    access_token_refresh_after timestamp with time zone
 );
 
 CREATE VIEW user_permitted_ml_models

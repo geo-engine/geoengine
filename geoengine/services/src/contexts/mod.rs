@@ -146,6 +146,8 @@ pub trait GeoEngineDb:
 }
 
 pub struct QueryContextImpl {
+    cache_revision: u64,
+    cache_access: Option<Arc<dyn crate::datasets::external::stac::delegation::SessionAccess>>,
     chunk_byte_size: ChunkByteSize,
     tiling_specification: TilingSpecification,
     thread_pool: Arc<ThreadPool>,
@@ -162,6 +164,19 @@ pub struct QueryContextImpl {
 }
 
 impl QueryContextImpl {
+    pub(crate) fn with_cache_access(
+        mut self,
+        access: Arc<dyn crate::datasets::external::stac::delegation::SessionAccess>,
+    ) -> Self {
+        self.cache_access = Some(access);
+        self
+    }
+
+    pub(crate) fn with_cache_revision(mut self, revision: u64) -> Self {
+        self.cache_revision = revision;
+        self
+    }
+
     pub fn new(
         chunk_byte_size: ChunkByteSize,
         tiling_specification: TilingSpecification,
@@ -173,6 +188,8 @@ impl QueryContextImpl {
     ) -> Self {
         let (abort_registration, abort_trigger) = QueryAbortRegistration::new();
         QueryContextImpl {
+            cache_revision: 0,
+            cache_access: None,
             chunk_byte_size,
             tiling_specification,
             thread_pool,
@@ -205,6 +222,8 @@ impl QueryContextImpl {
     ) -> Self {
         let (abort_registration, abort_trigger) = QueryAbortRegistration::new();
         QueryContextImpl {
+            cache_revision: 0,
+            cache_access: None,
             chunk_byte_size,
             tiling_specification,
             thread_pool,
@@ -224,6 +243,17 @@ impl QueryContextImpl {
 
 #[async_trait::async_trait]
 impl QueryContext for QueryContextImpl {
+    fn cache_access(&self) -> &dyn geoengine_operators::cache::access::CacheAccess {
+        self.cache_access.as_ref().map_or(
+            &geoengine_operators::cache::access::PermissiveCacheAccess,
+            |access| access.cache_access(),
+        )
+    }
+
+    fn cache_revision(&self) -> u64 {
+        self.cache_revision
+    }
+
     fn chunk_byte_size(&self) -> ChunkByteSize {
         self.chunk_byte_size
     }

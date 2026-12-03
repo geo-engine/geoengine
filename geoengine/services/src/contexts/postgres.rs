@@ -485,7 +485,12 @@ where
 
     fn session_context(&self, session: Self::Session) -> Self::SessionContext {
         PostgresSessionContext {
+            cache_access: Arc::new(crate::users::postgres_userdb::StacSessionAccess {
+                context: self.clone(),
+                id: session.id,
+            }),
             session,
+            cache_revision: self.provider_registry.revision(),
             context: self.clone(),
         }
     }
@@ -511,8 +516,8 @@ where
                 source: Box::new(Error::OperationRequiresAdminPrivilige),
             });
         }
-        let gdal_result = self.gdal_process_pool.clear_caches().await;
         self.provider_registry.clear_caches().await;
+        let gdal_result = self.gdal_process_pool.clear_caches().await;
         self.tile_cache.clear().await;
         if let Some(cache) = &self.new_raster_cache {
             cache.clear();
@@ -534,6 +539,8 @@ where
     <<Tls as MakeTlsConnect<Socket>>::TlsConnect as TlsConnect<Socket>>::Future: Send,
 {
     session: UserSession,
+    cache_access: Arc<dyn crate::datasets::external::stac::delegation::SessionAccess>,
+    cache_revision: u64,
     context: PostgresContext<Tls>,
 }
 
@@ -561,6 +568,7 @@ where
             self.context.stac_request_registry.clone(),
             self.context.gdal_process_pool.clone(),
         )
+        .with_stac_session_access(self.cache_access.clone())
     }
 
     fn tasks(&self) -> Self::TaskManager {
@@ -590,7 +598,9 @@ where
             Some(Box::new(QuotaCheckerImpl { user_db: self.db() }) as QuotaChecker),
             self.context.gdal_read_ahead,
             self.context.processing_runtime.clone(),
-        ))
+        )
+        .with_cache_revision(self.cache_revision)
+        .with_cache_access(self.cache_access.clone()))
     }
 
     fn execution_context(&self) -> Result<Self::ExecutionContext> {
@@ -644,6 +654,8 @@ where
 {
     pub(crate) conn_pool: Pool<PostgresConnectionManager<Tls>>,
     pub(crate) session: UserSession,
+    pub(crate) stac_session_access:
+        Option<Arc<dyn crate::datasets::external::stac::delegation::SessionAccess>>,
     pub(crate) provider_registry: Arc<DataConnectorRegistry>,
     pub(crate) stac_request_registry: StacRequestRegistry,
     pub(crate) gdal_process_pool: Arc<GdalProcessPool>,
@@ -666,10 +678,19 @@ where
         Self {
             conn_pool,
             session,
+            stac_session_access: None,
             provider_registry,
             stac_request_registry,
             gdal_process_pool,
         }
+    }
+
+    fn with_stac_session_access(
+        mut self,
+        access: Arc<dyn crate::datasets::external::stac::delegation::SessionAccess>,
+    ) -> Self {
+        self.stac_session_access = Some(access);
+        self
     }
 
     /// Check whether the namepsace of the given dataset is allowed for insertion
@@ -5262,7 +5283,7 @@ mod tests {
         assert_eq!(db.quota_used_by_user(&user2).await.unwrap(), 3);
     }
 
-    async fn it_handles_oidc_tokens(app_ctx: PostgresContext<NoTls>) {
+    async fn it_handles_oidc_tokens(app_ctx: PostgresContext<NoTls>, expected_refresh_token: &str) {
         let external_user_claims = UserClaims {
             external_id: SubjectIdentifier::new("Foo bar Id".into()),
             email: "foo@bar.de".into(),
@@ -5291,12 +5312,29 @@ mod tests {
         //Access token duration oidc_login_refresh is 2 sec, i.e., session times out after 2 sec.
         tokio::time::sleep(std::time::Duration::from_secs(5)).await;
 
-        let access_token = app_ctx.get_access_token(session_id).await.unwrap();
-
-        assert_eq!(
-            "SECOND_ACCESS_TOKEN".to_string(),
-            access_token.secret().to_owned()
+        let (first, session, second) = tokio::join!(
+            app_ctx.get_access_token(session_id),
+            app_ctx.user_session_by_id(session_id),
+            app_ctx.get_access_token(session_id),
         );
+        assert_eq!(session.unwrap().id, session_id);
+        assert_eq!(first.unwrap().secret(), "SECOND_ACCESS_TOKEN");
+        assert_eq!(second.unwrap().secret(), "SECOND_ACCESS_TOKEN");
+
+        let row = app_ctx.pool.get().await.unwrap()
+            .query_one(
+                "SELECT refresh_token, refresh_token_encryption_nonce FROM oidc_session_tokens WHERE session_id = $1",
+                &[&session_id],
+            )
+            .await.unwrap();
+        let refresh = app_ctx
+            .oidc_manager()
+            .maybe_decrypt_refresh_token(crate::util::encryption::MaybeEncryptedBytes {
+                value: row.get(0),
+                nonce: row.get(1),
+            })
+            .unwrap();
+        assert_eq!(refresh.secret(), expected_refresh_token);
     }
 
     pub fn oidc_only_refresh() -> (Server, impl Fn() -> OidcManager) {
@@ -5307,7 +5345,7 @@ mod tests {
             first_access_token: "FIRST_ACCESS_TOKEN".to_string(),
             first_refresh_token: "FIRST_REFRESH_TOKEN".to_string(),
             second_access_token: "SECOND_ACCESS_TOKEN".to_string(),
-            second_refresh_token: "SECOND_REFRESH_TOKEN".to_string(),
+            second_refresh_token: Some("SECOND_REFRESH_TOKEN".to_string()),
             client_side_password: None,
         };
 
@@ -5320,7 +5358,7 @@ mod tests {
 
     #[ge_context::test(oidc_db = "oidc_only_refresh")]
     async fn it_handles_oidc_tokens_without_encryption(app_ctx: PostgresContext<NoTls>) {
-        it_handles_oidc_tokens(app_ctx).await;
+        it_handles_oidc_tokens(app_ctx, "SECOND_REFRESH_TOKEN").await;
     }
 
     pub fn oidc_only_refresh_with_encryption() -> (Server, impl Fn() -> OidcManager) {
@@ -5331,7 +5369,7 @@ mod tests {
             first_access_token: "FIRST_ACCESS_TOKEN".to_string(),
             first_refresh_token: "FIRST_REFRESH_TOKEN".to_string(),
             second_access_token: "SECOND_ACCESS_TOKEN".to_string(),
-            second_refresh_token: "SECOND_REFRESH_TOKEN".to_string(),
+            second_refresh_token: None,
             client_side_password: Some("password123".to_string()),
         };
 
@@ -5344,7 +5382,7 @@ mod tests {
 
     #[ge_context::test(oidc_db = "oidc_only_refresh_with_encryption")]
     async fn it_handles_oidc_tokens_with_encryption(app_ctx: PostgresContext<NoTls>) {
-        it_handles_oidc_tokens(app_ctx).await;
+        it_handles_oidc_tokens(app_ctx, "FIRST_REFRESH_TOKEN").await;
     }
 
     #[ge_context::test]

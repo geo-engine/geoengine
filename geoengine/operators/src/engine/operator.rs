@@ -224,6 +224,15 @@ pub trait InitializedVectorOperator: Send + Sync {
 pub struct CanonicOperatorName(Vec<u8>);
 
 impl CanonicOperatorName {
+    pub(crate) fn with_cache_revision(&self, revision: u64) -> Self {
+        let mut key = self.clone();
+        if revision != 0 {
+            use std::io::Write;
+            let _ = write!(key.0, "\n{revision}");
+        }
+        key
+    }
+
     pub fn new<T: Serialize>(value: &T) -> Result<Self> {
         Ok(CanonicOperatorName(serde_json::to_vec(&value)?))
     }

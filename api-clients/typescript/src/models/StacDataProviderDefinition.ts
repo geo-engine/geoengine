@@ -135,6 +135,14 @@ export interface StacDataProviderDefinition {
      * items lack, as for `NetCDF` assets; omitted values use 8.
      */
     maxConcurrentAssetProbes?: number | null;
+    /**
+     * Server-configured profile for per-session STAC and S3 access.
+     */
+    delegationProfile?: string | null;
+    /**
+     * External role for the collection, qualified by the delegation profile's issuer.
+     */
+    collectionRole?: string | null;
 }
 
 
@@ -192,6 +200,8 @@ export function StacDataProviderDefinitionFromJSONTyped(json: any, ignoreDiscrim
         'maxConcurrentCellSearches': json['maxConcurrentCellSearches'] === undefined ? undefined : json['maxConcurrentCellSearches'] === null ? null : json['maxConcurrentCellSearches'],
         'itemTime': json['itemTime'] === undefined ? undefined : json['itemTime'] === null ? null : StacItemTimeFromJSON(json['itemTime']),
         'maxConcurrentAssetProbes': json['maxConcurrentAssetProbes'] === undefined ? undefined : json['maxConcurrentAssetProbes'] === null ? null : json['maxConcurrentAssetProbes'],
+        'delegationProfile': json['delegationProfile'] === undefined ? undefined : json['delegationProfile'] === null ? null : json['delegationProfile'],
+        'collectionRole': json['collectionRole'] === undefined ? undefined : json['collectionRole'] === null ? null : json['collectionRole'],
     };
 }
 
@@ -224,6 +234,8 @@ export function StacDataProviderDefinitionToJSONTyped(value?: StacDataProviderDe
         'maxConcurrentCellSearches': value['maxConcurrentCellSearches'],
         'itemTime': StacItemTimeToJSON(value['itemTime']),
         'maxConcurrentAssetProbes': value['maxConcurrentAssetProbes'],
+        'delegationProfile': value['delegationProfile'],
+        'collectionRole': value['collectionRole'],
     };
 }
 

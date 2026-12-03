@@ -22,10 +22,12 @@ mod auth;
 mod cache;
 pub(crate) mod common;
 mod coordinator;
+pub(crate) mod delegation;
 mod grid;
 mod listing;
 mod loading_info;
 mod storage;
+mod ted;
 use cache::StacQueryCache;
 pub(crate) use coordinator::StacClient;
 pub use coordinator::StacRequestRegistry;
@@ -145,6 +147,12 @@ pub struct StacDataProviderDefinition {
     /// metadata; omitted values use 8.
     #[serde(default)]
     pub max_concurrent_asset_probes: Option<i32>,
+    /// Server-configured profile for per-session STAC and S3 access.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub delegation_profile: Option<String>,
+    /// External role for the collection, qualified by the delegation profile's issuer.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub collection_role: Option<String>,
 }
 
 /// Which time of a STAC item decides the layer time steps it belongs to.
@@ -389,7 +397,11 @@ impl<D: GeoEngineDb> DataProviderDefinition<D> for StacDataProviderDefinition {
             db.gdal_process_pool().clone(),
         )?;
 
-        provider.client = provider.client.with_authentication(authentication).await?;
+        provider.client = if provider.client.access.is_some() {
+            provider.client.with_lazy_authentication(authentication)
+        } else {
+            provider.client.with_authentication(authentication).await?
+        };
 
         Ok(Box::new(provider))
     }
@@ -443,6 +455,7 @@ impl<D: GeoEngineDb> DataProviderDefinition<D> for StacDataProviderDefinition {
                 // `update` with the new provider as both `self` and `new`.
                 validate_authentication(new.authentication.as_ref())?;
                 validate_s3_config(new.s3_config.as_ref())?;
+                delegation::DelegationProfile::from_provider(&new)?;
                 new.stac_grid.unwrap_or_default().validate()?;
                 positive_limit(new.max_concurrent_cell_searches, "cell searches")?;
                 positive_limit(new.max_concurrent_asset_probes, "asset probes")?;
@@ -481,6 +494,7 @@ pub struct StacDataProvider {
     grid: StacGrid,
     /// Reads the headers of assets that lack grid metadata
     asset_prober: asset_probe::AssetProber,
+    storage_namespace: uuid::Uuid,
 }
 
 impl StacDataProvider {
@@ -516,12 +530,24 @@ impl StacDataProvider {
         let max_concurrent_asset_probes =
             positive_limit(definition.max_concurrent_asset_probes, "asset probes")?;
 
-        let client = reqwest::Client::builder()
-            .timeout(std::time::Duration::from_secs(
-                definition.query_timeout_secs as u64,
-            ))
-            .build()?;
-        let client = StacClient::new(client, &definition.api_url, request_registry)?;
+        let profile = delegation::DelegationProfile::from_provider(&definition)?;
+        let mut builder = reqwest::Client::builder().timeout(std::time::Duration::from_secs(
+            definition.query_timeout_secs as u64,
+        ));
+        if profile.is_some() {
+            builder = builder.redirect(reqwest::redirect::Policy::none());
+        }
+        let mut client = StacClient::new(builder.build()?, &definition.api_url, request_registry)?;
+        let storage_namespace = uuid::Uuid::new_v4();
+        client.access = profile.map(|profile| delegation::ProviderAccess {
+            collection: delegation::ProviderAccess::collection_dependency(
+                &profile,
+                &definition,
+                storage_namespace,
+            ),
+            profile: Arc::new(profile),
+            mode: delegation::AccessMode::Service,
+        });
 
         Ok(Self {
             id: definition.id,
@@ -541,7 +567,48 @@ impl StacDataProvider {
             item_time: definition.item_time.unwrap_or_default(),
             grid,
             asset_prober: asset_probe::AssetProber::new(gdal_process_pool),
+            storage_namespace,
         })
+    }
+
+    fn file_access(
+        &self,
+    ) -> Option<Arc<dyn geoengine_operators::source::gdal_worker_process::GdalReadAccess>> {
+        self.client.access.clone().map(|access| {
+            Arc::new(delegation::FileAccess {
+                access,
+                namespace: uuid::Uuid::new_v5(
+                    &self.storage_namespace,
+                    &self.query_cache.generation().to_le_bytes(),
+                ),
+                static_s3: self.s3_config.clone(),
+                grants: self.client.request_registry.ted_grants.clone(),
+                client: self.client.http_client().clone(),
+            })
+                as Arc<dyn geoengine_operators::source::gdal_worker_process::GdalReadAccess>
+        })
+    }
+
+    pub(crate) fn delegation_profile(&self) -> Option<&delegation::DelegationProfile> {
+        self.client
+            .access
+            .as_ref()
+            .map(|access| access.profile.as_ref())
+    }
+
+    pub(crate) async fn bind_session(
+        &self,
+        session: Option<Arc<dyn delegation::SessionAccess>>,
+    ) -> crate::error::Result<Self> {
+        let mut provider = self.clone();
+        if let Some(access) = &mut provider.client.access {
+            if let Some(session) = session {
+                access.bind(session).await?;
+            } else {
+                access.mode = delegation::AccessMode::Unavailable(None);
+            }
+        }
+        Ok(provider)
     }
 
     /// Replace the provider's shared metadata cache with the specified capacity and lifetime.

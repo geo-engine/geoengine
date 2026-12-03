@@ -936,6 +936,13 @@ pub trait AsyncCache<C: CacheElement> {
         query: &C::Query,
     ) -> Result<Option<C::ResultStream>, CacheError>;
 
+    async fn query_cache_with_access(
+        &self,
+        key: &CanonicOperatorName,
+        query: &C::Query,
+        access: &dyn super::access::CacheAccess,
+    ) -> Result<Option<C::ResultStream>, CacheError>;
+
     async fn insert_query(
         &self,
         key: &CanonicOperatorName,
@@ -971,9 +978,40 @@ where
         key: &CanonicOperatorName,
         query: &C::Query,
     ) -> Result<Option<C::ResultStream>, CacheError> {
-        let mut backend = self.backend.write().await;
-        let res_data = backend.query_and_promote(key, query)?;
-        Ok(res_data.map(|res_data| C::result_stream(res_data, query.clone())))
+        <Self as AsyncCache<C>>::query_cache_with_access(
+            self,
+            key,
+            query,
+            &super::access::PermissiveCacheAccess,
+        )
+        .await
+    }
+
+    async fn query_cache_with_access(
+        &self,
+        key: &CanonicOperatorName,
+        query: &C::Query,
+        access: &dyn super::access::CacheAccess,
+    ) -> Result<Option<C::ResultStream>, CacheError> {
+        use super::access::CacheAccessDecision;
+        let data = self.backend.write().await.query_and_promote(key, query)?;
+        let Some(data) = data else {
+            return Ok(None);
+        };
+        let mut requires_read = data.is_empty()
+            && access.evaluate(&geoengine_datatypes::primitives::CacheProvenance::unknown())
+                != CacheAccessDecision::Allow;
+        for element in data
+            .iter()
+            .filter(|element| element.intersects_query(query))
+        {
+            match access.evaluate(element.cache_hint().provenance()) {
+                CacheAccessDecision::Allow => {}
+                CacheAccessDecision::Miss => requires_read = true,
+                CacheAccessDecision::Deny => return Err(CacheError::ResourceAccessDenied),
+            }
+        }
+        Ok((!requires_read).then(|| C::result_stream(data, query.clone())))
     }
 
     /// When inserting a new query, we first register the query and then insert the elements as they are produced

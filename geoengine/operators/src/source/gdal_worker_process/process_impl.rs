@@ -404,7 +404,9 @@ impl GdalDatasetHolder {
     /// Close the retained dataset before clearing GDAL's process-wide remote file caches.
     pub fn clear_caches(&mut self) {
         // Closing the dataset releases raster blocks and per-file VSI caches.
-        drop(self.clear());
+        drop(self.dataset.take());
+        self.params = None;
+        self.thread_local = None;
         // SAFETY: this worker processes commands sequentially, with no open dataset remaining.
         unsafe { gdal_sys::VSICurlClearCache() };
     }
@@ -443,6 +445,17 @@ impl GdalHandling {
         error: &IpcProcessError,
         decision: RetryDecision,
     ) {
+        if dataset_params
+            .gdal_config_options
+            .as_ref()
+            .is_some_and(|options| {
+                options
+                    .iter()
+                    .any(|(key, _)| key.eq_ignore_ascii_case("AWS_SESSION_TOKEN"))
+            })
+        {
+            return;
+        }
         let path = dataset_params.file_path.display();
         let max_attempts = limits.max_retries.saturating_add(1);
         match decision {

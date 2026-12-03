@@ -16,7 +16,7 @@ use geoengine_datatypes::primitives::{CacheHint, CacheTtlSeconds, Coordinate2D};
 use geoengine_datatypes::raster::{GeoTransform, RasterDataType};
 use geoengine_datatypes::spatial_reference::SpatialReference;
 use geoengine_datatypes::util::NonZeroFiniteF64;
-use geoengine_operators::source::gdal_read::file_id;
+use geoengine_operators::source::gdal_read::file_id_with_access;
 use geoengine_operators::source::gdal_worker_process::{
     GdalPoolDispatcher, GdalPoolReader, GdalProcessPool, GdalProcessPoolError, RasterInfo,
 };
@@ -111,21 +111,46 @@ impl AssetProber {
         s3_config: Option<&StacProviderS3Config>,
         cache_ttl: Option<CacheTtlSeconds>,
     ) -> Result<AssetProbe, AssetProbeError> {
+        self.probe_with_access(file_path, s3_config, cache_ttl, None)
+            .await
+    }
+
+    pub(crate) async fn probe_with_access(
+        &self,
+        file_path: PathBuf,
+        s3_config: Option<&StacProviderS3Config>,
+        cache_ttl: Option<CacheTtlSeconds>,
+        access: Option<Arc<dyn geoengine_operators::source::gdal_worker_process::GdalReadAccess>>,
+    ) -> Result<AssetProbe, AssetProbeError> {
         let params = header_params(file_path.clone(), s3_config);
-        let reader = self.reader();
+        if let Some(access) = &access {
+            access
+                .check_file(&params)
+                .context(error::Read { path: &file_path })?;
+        }
+        let cache_key = file_id_with_access(&params, access.as_deref());
+        let may_reuse = access.as_ref().is_none_or(|access| {
+            access.cache_decision(&access.file_provenance(&params))
+                == geoengine_operators::cache::access::CacheAccessDecision::Allow
+        });
+        let reader =
+            GdalPoolReader::from(GdalPoolDispatcher::new(self.pool.clone()).with_access(access));
         // the placeholder grid is the same for every probe of the file, so the parameters
         // identify the file and its options
-        let cache_key = file_id(&params);
 
-        let info = match reader.cached_header(&cache_key) {
+        let info = match cache_key
+            .as_ref()
+            .filter(|_| may_reuse)
+            .and_then(|key| reader.cached_header(key))
+        {
             Some(info) => info,
             None => {
                 let info = reader
                     .read_raster_info(params)
                     .await
                     .context(error::Read { path: &file_path })?;
-                if let Some(ttl) = cache_ttl {
-                    reader.cache_header(cache_key, info.clone(), CacheHint::seconds(ttl.seconds()));
+                if let (Some(key), Some(ttl)) = (cache_key, cache_ttl) {
+                    reader.cache_header(key, info.clone(), CacheHint::seconds(ttl.seconds()));
                 }
                 info
             }
@@ -134,22 +159,23 @@ impl AssetProber {
         asset_probe_from_raster_info(&info, file_path)
     }
 
-    /// Caches the probed header of the file that `tile_params` read also under the key of
-    /// `tile_params`, which the block reader looks it up by, so the first tile of the file does
-    /// not read its header again.
-    ///
-    /// Only if the header is cached for `cache_ttl` and describes what `tile_params` read: band
-    /// 1 of the file, opened with the same options as the probe.
-    pub fn cache_header_for_tile(
+    pub(crate) fn cache_header_for_tile_with_access(
         &self,
         tile_params: &GdalDatasetParameters,
         s3_config: Option<&StacProviderS3Config>,
         cache_ttl: Option<CacheTtlSeconds>,
+        access: Option<&dyn geoengine_operators::source::gdal_worker_process::GdalReadAccess>,
     ) {
         let Some(ttl) = cache_ttl else {
             return;
         };
         let probe_params = header_params(tile_params.file_path.clone(), s3_config);
+        if access.is_some_and(|access| {
+            access.cache_decision(&access.file_provenance(tile_params))
+                != geoengine_operators::cache::access::CacheAccessDecision::Allow
+        }) {
+            return;
+        }
         if tile_params.rasterband_channel != probe_params.rasterband_channel
             || tile_params.gdal_open_options != probe_params.gdal_open_options
             || tile_params.gdal_config_options != probe_params.gdal_config_options
@@ -157,12 +183,12 @@ impl AssetProber {
             return;
         }
         let reader = self.reader();
-        if let Some(info) = reader.cached_header(&file_id(&probe_params)) {
-            reader.cache_header(
-                file_id(tile_params),
-                info,
-                CacheHint::seconds(ttl.seconds()),
-            );
+        if let (Some(probe_key), Some(tile_key)) = (
+            file_id_with_access(&probe_params, access),
+            file_id_with_access(tile_params, access),
+        ) && let Some(info) = reader.cached_header(&probe_key)
+        {
+            reader.cache_header(tile_key, info, CacheHint::seconds(ttl.seconds()));
         }
     }
 

@@ -419,3 +419,13 @@ issuer = "https://webapp.senckenberg.de/auth/realms/wildlive-portal"
 client_id = "geoengine"
 client_secret = ""
 broker_provider = "wildlive-portal"
+
+# Named trusted destinations for STAC providers that opt into delegated access.
+# [stac_delegation.profiles.cloudferro]
+# issuer = "https://identity.example/realms/eodata"
+# stac_origin = "https://catalog.example"
+# ted_credentials_url = "https://ted.example/api/v1/credentials"
+# s3_endpoint = "https://s3.example"
+# s3_buckets = ["eodata"]
+# duration_seconds = 3600
+[stac_delegation]

@@ -24,6 +24,8 @@ Name | Type
 `maxConcurrentCellSearches` | number
 `itemTime` | [StacItemTime](StacItemTime.md)
 `maxConcurrentAssetProbes` | number
+`delegationProfile` | string
+`collectionRole` | string
 
 ## Example
 
@@ -50,6 +52,8 @@ const example = {
   "maxConcurrentCellSearches": null,
   "itemTime": null,
   "maxConcurrentAssetProbes": null,
+  "delegationProfile": null,
+  "collectionRole": null,
 } satisfies StacDataProviderDefinition
 
 console.log(example)

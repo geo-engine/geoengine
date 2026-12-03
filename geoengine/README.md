@@ -26,6 +26,28 @@ See `just backend build` for just building without running.
 Create `Settings.toml` or environment variables (database connection, bind address, API keys) as required by your environment.
 Cf. [Settings-default.toml](Settings-default.toml) for all available configuration options.
 
+### STAC delegated access
+
+Define a named profile in `Settings.toml` using the issuer of the backend's OIDC login client.
+
+```toml
+[stac_delegation.profiles.cloudferro]
+issuer = "https://identity.example/realms/eodata"
+stac_origin = "https://catalog.example"
+ted_credentials_url = "https://ted.example/api/v1/credentials"
+s3_endpoint = "https://storage.example"
+s3_buckets = ["eodata"]
+duration_seconds = 3600
+
+[stac_delegation.profiles.cloudferro.file_policies]
+"s3://eodata/restricted.tif" = { role = "imagery-reader" }
+"s3://eodata/public.tif" = {}
+```
+
+Set `delegationProfile` on a STAC provider whose catalog and S3 endpoint match the profile. Keep the provider's configured STAC account and S3 key pair for anonymous access. `collectionRole` and the file mapping use role names from the profile's issuer. An absent file policy is unknown. The profile's optional `roles` list scopes the TED grant.
+
+Geo Engine shares completed content with callers who pass its session and provider permission checks during the initial rollout. Sign in again before trying delegation with a session created before the migration. Confirm the login client's bearer audiences, TED entitlement, and behavior for inaccessible collections in staging before opting in a production provider. GDAL can follow S3 endpoint redirects, so the trusted endpoint should directly serve the configured buckets.
+
 ## Tests & Formatting
 
 - Format code: `just backend fmt`

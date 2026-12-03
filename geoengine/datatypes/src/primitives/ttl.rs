@@ -1,3 +1,4 @@
+use super::CacheProvenance;
 use super::DateTime;
 use chrono::Utc;
 use postgres_types::{FromSql, ToSql};
@@ -28,6 +29,7 @@ impl From<CacheTtlSeconds> for CacheHint {
         Self {
             created: DateTime::now(),
             expires: CacheExpiration::seconds(value.0),
+            provenance: CacheProvenance::default(),
         }
     }
 }
@@ -97,6 +99,8 @@ impl<'a> FromSql<'a> for CacheTtlSeconds {
 pub struct CacheHint {
     created: DateTime,
     expires: CacheExpiration,
+    #[serde(skip, default = "CacheProvenance::unknown")]
+    provenance: CacheProvenance,
 }
 
 impl CacheHint {
@@ -104,17 +108,23 @@ impl CacheHint {
         Self {
             created: DateTime::now(),
             expires,
+            provenance: CacheProvenance::default(),
         }
     }
 
     pub fn with_created_and_expires(created: DateTime, expires: CacheExpiration) -> Self {
-        Self { created, expires }
+        Self {
+            created,
+            expires,
+            provenance: CacheProvenance::default(),
+        }
     }
 
     pub fn no_cache() -> Self {
         Self {
             created: DateTime::now(),
             expires: DateTime::now().into(),
+            provenance: CacheProvenance::default(),
         }
     }
 
@@ -127,15 +137,29 @@ impl CacheHint {
             created: DateTime::now(),
             expires: (chrono::offset::Utc::now() + chrono::Duration::seconds(seconds.into()))
                 .into(),
+            provenance: CacheProvenance::default(),
         }
     }
 
     #[must_use]
     pub fn merged(&self, other: &CacheHint) -> CacheHint {
+        let mut provenance = self.provenance;
+        provenance.merge(&other.provenance);
         Self {
             created: DateTime::now(),
             expires: self.expires.merged(&other.expires),
+            provenance,
         }
+    }
+
+    pub fn provenance(&self) -> &CacheProvenance {
+        &self.provenance
+    }
+
+    #[must_use]
+    pub fn with_provenance(mut self, provenance: CacheProvenance) -> Self {
+        self.provenance = provenance;
+        self
     }
 
     pub fn merge_with(&mut self, other: &CacheHint) {
@@ -167,6 +191,7 @@ impl CacheHint {
         Self {
             created: DateTime::now(),
             expires: self.expires,
+            provenance: self.provenance,
         }
     }
 }
@@ -227,6 +252,7 @@ impl From<CacheExpiration> for CacheHint {
         Self {
             created: DateTime::now(),
             expires: expiration,
+            provenance: CacheProvenance::default(),
         }
     }
 }

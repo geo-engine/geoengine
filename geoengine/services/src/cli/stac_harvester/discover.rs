@@ -208,6 +208,8 @@ pub(super) async fn discover_mapping(params: StacDiscoverMapping) -> Result<(), 
     );
 
     let provider_def = StacDataProviderDefinition {
+        delegation_profile: None,
+        collection_role: None,
         name: format!("{} from STAC", params.stac_collection),
         id: params.id.unwrap_or_else(DataProviderId::new),
         description: format!(

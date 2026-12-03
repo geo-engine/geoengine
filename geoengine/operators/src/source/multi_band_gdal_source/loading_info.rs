@@ -1,14 +1,17 @@
 use super::GdalDatasetParameters;
 use crate::engine::RasterResultDescriptor;
 use crate::source::gdal_read::TilePlan;
+use crate::source::gdal_worker_process::GdalReadAccess;
 use geoengine_datatypes::{
     primitives::{
-        CacheHint, CacheTtlSeconds, SpatialPartition2D, SpatialPartitioned, TimeInterval,
+        BoundingBox2D, CacheHint, CacheProvenance, CacheTtlSeconds, SpatialPartition2D,
+        SpatialPartitioned, TimeInterval,
     },
     raster::TileInformation,
 };
 use postgres_types::{FromSql, ToSql};
 use serde::{Deserialize, Serialize};
+use std::sync::Arc;
 
 #[derive(Serialize, Deserialize, Debug, Clone, FromSql, ToSql, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -25,6 +28,19 @@ pub struct MultiBandGdalLoadingInfo {
     time_steps: Vec<TimeInterval>,
     /// Fallback TTL used when a tile does not provide its own TTL.
     cache_ttl: Option<CacheTtlSeconds>,
+    pub(crate) read_access: Option<Arc<dyn GdalReadAccess>>,
+    collection_provenance: CacheProvenance,
+    search_cells: Vec<SearchCellProvenance>,
+}
+
+/// Dependencies established by a metadata search over one cell and time step.
+#[derive(Debug, Clone)]
+pub struct SearchCellProvenance {
+    pub bounds: BoundingBox2D,
+    pub time: TimeInterval,
+    pub provenance: CacheProvenance,
+    /// Whether this result may be retained by an operator cache.
+    pub cacheable: bool,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -75,7 +91,29 @@ impl MultiBandGdalLoadingInfo {
             files,
             time_steps,
             cache_ttl,
+            read_access: None,
+            collection_provenance: CacheProvenance::default(),
+            search_cells: Vec::new(),
         }
+    }
+
+    /// Binds physical reads to the access capability chosen for this request.
+    #[must_use]
+    pub fn with_read_access(mut self, access: Option<Arc<dyn GdalReadAccess>>) -> Self {
+        self.read_access = access;
+        self
+    }
+
+    /// Records collection and header-probe dependencies for source output tiles.
+    #[must_use]
+    pub fn with_search_provenance(
+        mut self,
+        collection: CacheProvenance,
+        cells: Vec<SearchCellProvenance>,
+    ) -> Self {
+        self.collection_provenance = collection;
+        self.search_cells = cells;
+        self
     }
 
     /// Return a gap-free list of time steps for the current loading info and query time.
@@ -120,12 +158,30 @@ impl MultiBandGdalLoadingInfo {
     ) -> TilePlan {
         let mut files = self.tile_files(time, tile, band);
         files.reverse();
+        let mut cache_hint = self.cache_hint(default_ttl);
+        let mut provenance = self.collection_provenance;
+        if let Some(access) = &self.read_access {
+            for params in &files {
+                provenance.merge(&access.file_provenance(params));
+            }
+        }
+        let partition = tile.spatial_partition();
+        for cell in self
+            .search_cells
+            .iter()
+            .filter(|cell| cell.time.intersects(&time) && partition.intersects_bbox(&cell.bounds))
+        {
+            provenance.merge(&cell.provenance);
+            if !cell.cacheable {
+                cache_hint = CacheHint::no_cache();
+            }
+        }
         TilePlan {
             tile,
             time,
             band,
             files,
-            cache_hint: self.cache_hint(default_ttl),
+            cache_hint: cache_hint.with_provenance(provenance),
         }
     }
 }

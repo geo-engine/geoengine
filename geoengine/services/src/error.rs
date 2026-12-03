@@ -270,6 +270,10 @@ pub enum Error {
     StacNoSuchBand {
         band_name: String,
     },
+    #[snafu(display("STAC delegation is unavailable for this request"))]
+    StacDelegationUnavailable,
+    #[snafu(display("STAC provider does not match a valid server delegation profile"))]
+    InvalidStacDelegationProfile,
     StacInvalidGeoTransform,
     StacInvalidBbox,
     #[snafu(display("Irregular time dimensions are not supported by the STAC provider"))]

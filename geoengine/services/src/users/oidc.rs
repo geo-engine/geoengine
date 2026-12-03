@@ -86,6 +86,10 @@ pub struct OidcManager {
 }
 
 impl OidcManager {
+    pub(crate) fn issuer(&self) -> Option<&Url> {
+        self.oidc_request_db.as_ref().map(|db| &db.issuer)
+    }
+
     pub async fn get_client(&self) -> Result<OidcRequestClient> {
         if let Some(oidc_request_db) = &self.oidc_request_db {
             let client = oidc_request_db.get_client(None).await?;

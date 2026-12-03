@@ -1,3 +1,5 @@
+mod cache_provenance;
+pub use cache_provenance::{CacheDependency, CacheProvenance, CacheRequirement};
 mod bounding_box;
 mod circle;
 mod coordinate;

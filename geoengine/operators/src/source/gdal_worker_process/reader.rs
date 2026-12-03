@@ -60,7 +60,7 @@ impl From<GdalPoolDispatcher> for GdalPoolReader {
 
 impl GdalPoolReader {
     #[inline]
-    fn dispatcher(&self) -> &GdalPoolDispatcher {
+    pub(crate) fn dispatcher(&self) -> &GdalPoolDispatcher {
         &self.0
     }
 

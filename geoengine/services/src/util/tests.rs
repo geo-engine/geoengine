@@ -1889,7 +1889,7 @@ pub(crate) mod mock_oidc {
         pub first_access_token: String,
         pub first_refresh_token: String,
         pub second_access_token: String,
-        pub second_refresh_token: String,
+        pub second_refresh_token: Option<String>,
         pub client_side_password: Option<String>,
     }
 
@@ -1926,9 +1926,12 @@ pub(crate) mod mock_oidc {
             client_id.into(),
             config.token_duration,
             config.second_access_token,
-            config.second_refresh_token,
+            config.second_refresh_token.clone().unwrap_or_default(),
         );
-        let refresh_response = mock_token_response(mock_refresh_response);
+        let mut refresh_response = mock_token_response(mock_refresh_response);
+        if config.second_refresh_token.is_none() {
+            refresh_response.set_refresh_token(None);
+        }
         server.expect(
             Expectation::matching(all_of![
                 request::method_path("POST", "/token"),

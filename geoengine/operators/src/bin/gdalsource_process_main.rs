@@ -52,10 +52,15 @@ fn setup() -> (Token, WorkerConfig) {
     }
 }
 
-/// We install a GDAL error handler that logs all messages with our log macros.
+static PRIVATE_GDAL_READ: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Route GDAL's diagnostic messages through tracing.
 fn reroute_gdal_logging() {
     gdal::config::set_error_handler(|error_type, error_num, error_msg| {
         const LOG_TARGET: &str = "GDAL";
+        if PRIVATE_GDAL_READ.load(std::sync::atomic::Ordering::Relaxed) {
+            return;
+        }
         match error_type {
             gdal::errors::CplErrType::None => {
                 // should never log anything
@@ -262,8 +267,7 @@ fn handle_request(
         request,
     }: IpcChannelMessagePayload,
     dataset_cache: &mut GdalDatasetHolder,
-    sender: &IpcSender<WorkerResponse>,
-) -> Result<(), IpcProcessError> {
+) -> IpcProcessRasterResult {
     match request {
         GdalRequest::Read {
             read_advise,
@@ -275,13 +279,11 @@ fn handle_request(
             data_type,
             level_factor,
             dataset_cache,
-            sender,
         ),
-        GdalRequest::Header => send_result(
+        GdalRequest::Header => {
             GdalHandling::load_raster_info_with_dataset_retry(dataset_cache, &dataset_params)
-                .map(IpcChannelResult::RasterInfo),
-            sender,
-        ),
+                .map(IpcChannelResult::RasterInfo)
+        }
     }
 }
 
@@ -291,18 +293,11 @@ fn raster_type_dispatch(
     data_type: geoengine_datatypes::raster::RasterDataType,
     level_factor: Option<NonZeroUsize>,
     dataset_cache: &mut GdalDatasetHolder,
-    sender: &IpcSender<WorkerResponse>,
-) -> Result<(), IpcProcessError> {
+) -> IpcProcessRasterResult {
     use geoengine_datatypes::raster::RasterDataType as T;
     macro_rules! dispatch {
         ($t:ty) => {
-            read_and_send::<$t>(
-                dataset_params,
-                read_advise,
-                level_factor,
-                dataset_cache,
-                sender,
-            )
+            read_raster::<$t>(dataset_params, read_advise, level_factor, dataset_cache)
         };
     }
     match data_type {
@@ -326,12 +321,65 @@ fn run(token: Token, retry: WorkerRetryConfig) {
     };
 
     let mut dataset_cache = GdalDatasetHolder::new(retry);
+    let mut retained_grant = None;
 
     // Loop runs indefinitely, reusing the process and its GDAL dataset cache
     while let Ok(message) = receiver.recv() {
-        let payload = match message {
-            WorkerRequest::Read(message) => message.0,
+        let (payload, isolated_read) = match message {
+            WorkerRequest::Read(message) => {
+                if retained_grant.take().is_some() {
+                    dataset_cache.clear_caches();
+                }
+                (message.0, false)
+            }
+            WorkerRequest::ReadWithS3Credentials(message, credentials) => {
+                if retained_grant != Some(credentials.generation) {
+                    dataset_cache.clear_caches();
+                    retained_grant = None;
+                }
+                if credentials
+                    .expiration
+                    .is_some_and(|expiry| expiry <= chrono::Utc::now())
+                {
+                    if retained_grant.take().is_some() {
+                        dataset_cache.clear_caches();
+                    }
+                    if send_result(Err(IpcProcessError::GdalError {
+                        kind: geoengine_operators::source::gdal_worker_process::process_common::IpcProcessGdalErrorKind::ExpiredS3Token,
+                        details: "S3 credentials expired before opening the dataset".to_owned(),
+                    }), &sender).is_err() {
+                        break;
+                    }
+                    continue;
+                }
+                retained_grant = Some(credentials.generation);
+                let mut payload = message.0;
+                let params = &mut payload.dataset_params;
+                params
+                    .gdal_config_options
+                    .get_or_insert_with(Vec::new)
+                    .extend([
+                        ("AWS_ACCESS_KEY_ID".to_owned(), credentials.access_key),
+                        ("AWS_SECRET_ACCESS_KEY".to_owned(), credentials.secret_key),
+                        (
+                            "AWS_SESSION_TOKEN".to_owned(),
+                            credentials.session_token.unwrap_or_default(),
+                        ),
+                        ("CPL_CURL_VERBOSE".to_owned(), "NO".to_owned()),
+                        ("CPL_VSIL_CURL_USE_S3_REDIRECT".to_owned(), "NO".to_owned()),
+                        (
+                            "CPL_VSIL_CURL_AUTHORIZATION_HEADER_ALLOWED_IF_REDIRECT".to_owned(),
+                            "NO".to_owned(),
+                        ),
+                        ("AWS_NO_SIGN_REQUEST".to_owned(), "NO".to_owned()),
+                        ("AWS_HTTPS".to_owned(), "YES".to_owned()),
+                        ("GDAL_HTTP_MAX_RETRY".to_owned(), "0".to_owned()),
+                    ]);
+                params.retry = None;
+                (payload, true)
+            }
             WorkerRequest::ClearCaches => {
+                retained_grant = None;
                 dataset_cache.clear_caches();
                 if sender.send(WorkerResponse::CachesCleared).is_err() {
                     break;
@@ -349,30 +397,43 @@ fn run(token: Token, retry: WorkerRetryConfig) {
         .entered();
 
         // If helper returns an error, it means the underlying IPC channel is completely broken
-        if let Err(err) = handle_request(payload, &mut dataset_cache, &sender) {
+        PRIVATE_GDAL_READ.store(isolated_read, std::sync::atomic::Ordering::Relaxed);
+        let mut result = handle_request(payload, &mut dataset_cache);
+        if isolated_read && result.is_err() {
+            retained_grant = None;
+            dataset_cache.clear_caches();
+            result = result.map_err(|error| match error {
+                IpcProcessError::GdalError { kind, .. } => IpcProcessError::GdalError {
+                    kind,
+                    details: "S3 raster read failed".to_owned(),
+                },
+                _ => IpcProcessError::IpcOther {
+                    msg: "S3 raster read failed".to_owned(),
+                },
+            });
+        }
+        PRIVATE_GDAL_READ.store(false, std::sync::atomic::Ordering::Relaxed);
+        if let Err(err) = send_result(result, &sender) {
             tracing::error!("Fatal IPC channel error: {err:?}. Exiting worker thread.");
             break;
         }
     }
 }
 
-fn read_and_send<T: GdalType + Pixel + FromPrimitive>(
+fn read_raster<T: GdalType + Pixel + FromPrimitive>(
     dataset_params: &GdalDatasetParameters,
     read_advise: GdalReadAdvise,
     level_factor: Option<NonZeroUsize>,
     dataset_cache: &mut GdalDatasetHolder,
-    sender: &IpcSender<WorkerResponse>,
-) -> Result<(), IpcProcessError> {
-    let result = GdalHandling::load_tile_data_with_dataset_retry::<T>(
+) -> IpcProcessRasterResult {
+    GdalHandling::load_tile_data_with_dataset_retry::<T>(
         dataset_cache,
         dataset_params,
         read_advise,
         level_factor,
     )
     .and_then(|p| GdalIpcBytePayload::try_from(p).map_err(Into::into))
-    .map(IpcChannelResult::Raster);
-
-    send_result(result, sender)
+    .map(IpcChannelResult::Raster)
 }
 
 /// Sends a worker result back to the server.
