@@ -711,6 +711,17 @@ fn is_open_access_denied_message(msg: &str) -> bool {
         .any(|pattern| msg.contains(pattern))
 }
 
+/// GDAL sometimes strips the S3 XML code and surfaces only the Message.
+fn is_expired_s3_token_message(message: &str) -> bool {
+    [
+        "ExpiredToken",
+        "RequestExpired",
+        "The provided token has expired",
+    ]
+    .iter()
+    .any(|signature| message.contains(signature))
+}
+
 impl From<gdal::errors::GdalError> for IpcProcessError {
     /// Maps a raw GDAL library error into a strongly-typed structural variant
     /// before serialization across the IPC channel.
@@ -719,7 +730,7 @@ impl From<gdal::errors::GdalError> for IpcProcessError {
 
         // Parse the error structural context cleanly
         let kind = match &err {
-            _ if err_string.contains("ExpiredToken") || err_string.contains("RequestExpired") => {
+            _ if is_expired_s3_token_message(&err_string) => {
                 IpcProcessGdalErrorKind::ExpiredS3Token
             }
             _ if err_string.contains("userfaultfd") => {
@@ -852,6 +863,30 @@ mod tests {
             })
             .is_grid()
         );
+    }
+
+    #[test]
+    fn it_distinguishes_the_s3_expiry_message_from_access_denied() {
+        for (msg, expected) in [
+            (
+                "The provided token has expired.",
+                IpcProcessGdalErrorKind::ExpiredS3Token,
+            ),
+            (
+                "AccessDenied: Access Denied",
+                IpcProcessGdalErrorKind::AccessDenied,
+            ),
+            (
+                "HTTP response code: 403",
+                IpcProcessGdalErrorKind::AccessDenied,
+            ),
+        ] {
+            let error = IpcProcessError::from(gdal::errors::GdalError::NullPointer {
+                method_name: "GDALOpenEx",
+                msg: msg.to_owned(),
+            });
+            assert!(matches!(error, IpcProcessError::GdalError { kind, .. } if kind == expected));
+        }
     }
 
     #[test]

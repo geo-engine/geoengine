@@ -1570,6 +1570,35 @@ mod tests {
 
     #[test]
     #[serial_test::serial]
+    fn it_recognizes_s3_expiry_when_gdal_only_returns_the_message() {
+        hide_gdal_errors();
+        let server = Server::run();
+        server.expect(
+            Expectation::matching(request::path("/bucket/expired.tif"))
+                .times(1..)
+                .respond_with(responders::status_code(403).insert_header("Content-Type", "application/xml")
+                    .body("<Error><Code>ExpiredToken</Code><Message>The provided token has expired.</Message></Error>")),
+        );
+        expect_empty_s3_listings(&server);
+        let error = GdalHandling::load_raster_info_with_dataset_retry(
+            &mut GdalDatasetHolder::default(),
+            &s3_mock_params(&server, "expired.tif"),
+        )
+        .unwrap_err();
+        assert!(
+            matches!(
+                error,
+                IpcProcessError::GdalError {
+                    kind: IpcProcessGdalErrorKind::ExpiredS3Token,
+                    ..
+                }
+            ),
+            "{error:?}"
+        );
+    }
+
+    #[test]
+    #[serial_test::serial]
     fn it_does_not_retry_a_denied_s3_object() {
         hide_gdal_errors();
 
