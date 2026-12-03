@@ -17,7 +17,7 @@ import pprint
 import re  # noqa: F401
 import json
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 from typing import Any, ClassVar, Dict, List
 from geoengine_api_client.models.spatial_partition2_d import SpatialPartition2D
 from geoengine_api_client.models.time_interval import TimeInterval
@@ -32,7 +32,7 @@ class TimeStepFootprint(BaseModel):
     """ # noqa: E501
     time: TimeInterval
     status: TimeStepFootprintStatus
-    bounds: List[SpatialPartition2D]
+    bounds: List[SpatialPartition2D] = Field(description="The boxes in which the step may have data. Empty if the status is not `data`, or if only the time steps were asked for (`detail=timeSteps`).")
     __properties: ClassVar[List[str]] = ["time", "status", "bounds"]
 
     model_config = ConfigDict(

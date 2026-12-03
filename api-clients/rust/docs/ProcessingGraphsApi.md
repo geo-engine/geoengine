@@ -87,7 +87,7 @@ Name | Type | Description  | Required | Notes
 **time_interval** | **String** |  | [required] |
 **attributes** | **String** |  | [required] |
 **limit** | Option<**i32**> | The number of time steps to answer. At most, and by default, 100. |  |
-**detail** | Option<[**RasterFootprintsDetail**](RasterFootprintsDetail.md)> | How much the footprints tell. By default `areas`. |  |
+**detail** | Option<[**RasterFootprintsDetail**](RasterFootprintsDetail.md)> | How much the footprints tell. `timeSteps`: only which time steps have data, without `bounds`. `areas` (the default): also the boxes in which each step may have data. |  |
 
 ### Return type
 

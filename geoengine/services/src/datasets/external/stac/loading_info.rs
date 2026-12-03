@@ -766,11 +766,12 @@ impl StacMultiBandMetaData {
     ) -> BoxFuture<'static, Option<Vec<TimeInterval>>> {
         // An aggregation counts an item at its `datetime`, for items with a time range their start.
         // A step without one is stored as empty, so an item must lie within one time step.
-        // shortcut: holds for every aggregating source on CODE-DE (measured 2026-11-25); a source
-        // whose items cover several steps, like the 10-day composites of Sentinel-3 SYN V10 on
-        // daily steps, must not set `datetime_frequency_aggregation`, else its later steps read as
-        // empty. Upgrade by marking the steps of an item's whole range if such a source must
-        // aggregate.
+        // shortcut: a source whose items are longer than a step, like the 10-day composites of
+        // Sentinel-3 SYN V10 on daily steps, must not set `datetime_frequency_aggregation`;
+        // `item_time_and_z_index` rejects such an item. A shorter item that crosses the border of
+        // a step, like 4 of 87 orbit passes of Sentinel-3 SYN VGP in three days (measured
+        // 2026-12-03), is not rejected: its part in the later step reads as empty where no other
+        // item starts. Upgrade by marking the steps of an item's whole range if that matters.
         let request = self
             .datetime_frequency_aggregation
             .then(|| items_url.join("aggregate").ok())
@@ -1208,6 +1209,21 @@ impl StacMultiBandMetaData {
                     .ok_or_else(|| invalid("its end is too late".to_owned()))?,
             )
             .map_err(|e| invalid(e.to_string()))?;
+            // An aggregation counts an item only in the step of its start, so the later steps of
+            // such an item would read as empty.
+            let item_ms = end.timestamp_millis() - start.timestamp_millis();
+            let invalid_config =
+                |reason| geoengine_operators::error::Error::InvalidDataProviderConfig { reason };
+            if self.datetime_frequency_aggregation
+                && u64::try_from(item_ms).is_ok_and(|item_ms| item_ms > step.duration_ms())
+            {
+                return Err(invalid_config(format!(
+                    "STAC item {} covers more than one time step, so \
+                     `datetimeFrequencyAggregation` must not be set for its source",
+                    item.id
+                ))
+                .into());
+            }
             return Ok(range.intersects(&step).then_some((step, z_index)));
         }
 
@@ -3139,6 +3155,39 @@ mod tests {
         );
     }
 
+    #[test]
+    fn it_rejects_items_longer_than_a_step_if_the_source_aggregates() {
+        let server = Server::run();
+        let mut meta = netcdf_meta(
+            &server,
+            StacItemTime::Range,
+            crate::util::tests::gdal_process_pool_without_workers(),
+        );
+        meta.datetime_frequency_aggregation = true;
+
+        let mut item = s3_syn_v10_item("https://example.com/NDVI.nc", "https://example.com/saa.nc");
+        let ten_days: Item = serde_json::from_value(item.clone()).unwrap();
+        let error = meta
+            .item_time_and_z_index(&ten_days, Some(day(5)))
+            .unwrap_err();
+        assert!(
+            error.to_string().contains("datetimeFrequencyAggregation"),
+            "{error}"
+        );
+
+        // an orbit pass over midnight is shorter than a day, so it belongs to both days
+        item["properties"]["start_datetime"] = "2026-11-04T23:54:00Z".into();
+        item["properties"]["end_datetime"] = "2026-11-05T00:39:00Z".into();
+        let pass: Item = serde_json::from_value(item).unwrap();
+        for step in [day(4), day(5)] {
+            assert!(
+                meta.item_time_and_z_index(&pass, Some(step))
+                    .unwrap()
+                    .is_some()
+            );
+        }
+    }
+
     fn stac_items_response() -> serde_json::Value {
         let json_str =
             include_str!("../../../../../test_data/stac_responses/items/code-de-marburg.json");
@@ -4466,6 +4515,8 @@ mod grid_request_tests {
             },
         );
         provider.item_time = StacItemTime::Range;
+        // a source with items longer than a step must not aggregate
+        provider.datetime_frequency_aggregation = false;
         let meta = metadata(&provider, 0).await;
 
         let info = meta
@@ -4509,6 +4560,8 @@ mod grid_request_tests {
             },
         );
         provider.item_time = StacItemTime::Range;
+        // a source with items longer than a step must not aggregate
+        provider.datetime_frequency_aggregation = false;
         provider.query_cache = Arc::new(
             StacQueryCache::new(1024 * 1024, Duration::from_mins(1)).with_max_footprint_searches(1),
         );
