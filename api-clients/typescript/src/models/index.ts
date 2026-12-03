@@ -271,7 +271,6 @@ export * from './RasterColorizer';
 export * from './RasterDataType';
 export * from './RasterDatasetFromProcessingGraph';
 export * from './RasterFootprints';
-export * from './RasterFootprintsDetail';
 export * from './RasterOperator';
 export * from './RasterPropertiesEntryType';
 export * from './RasterPropertiesKey';

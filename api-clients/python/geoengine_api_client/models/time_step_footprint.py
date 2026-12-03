@@ -32,7 +32,7 @@ class TimeStepFootprint(BaseModel):
     """ # noqa: E501
     time: TimeInterval
     status: TimeStepFootprintStatus
-    bounds: List[SpatialPartition2D] = Field(description="The boxes in which the step may have data. Empty if the status is not `data`, or if only the time steps were asked for (`detail=timeSteps`).")
+    bounds: List[SpatialPartition2D] = Field(description="The boxes in which the step may have data. Empty if the status is not `data`, or if only the time steps were asked for (`includeAreas=false`).")
     __properties: ClassVar[List[str]] = ["time", "status", "bounds"]
 
     model_config = ConfigDict(
