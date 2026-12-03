@@ -666,6 +666,7 @@ jobs:
       - name: Start PostgreSQL
         run: service postgresql start
       - name: Start backend for screenshots
+        id: screenshot-backend
         run: just ui screenshot-backend --prebuilt
         background: true
       - name: Wait for backend
@@ -682,6 +683,8 @@ jobs:
             ui/test-results/
           retention-days: 7
           if-no-files-found: ignore
+      # the job waits for its background steps, so the backend must be stopped
+      - cancel: screenshot-backend
 
   # Lints repository-wide formats & versions and checks that the generated code (OpenAPI spec, API clients, www) is up
   # to date. Always runs, since every project can change the generated code.
