@@ -324,7 +324,7 @@ where
 {
     // get the time now because it is not known when the accu was created
     accu.accu_time = tile.time;
-    accu.accu_cache_hint = tile.cache_hint;
+    accu.accu_cache_hint.merge_with(&tile.cache_hint);
 
     // if the tile is empty, we can skip it
     if tile.is_empty() {
@@ -362,6 +362,7 @@ mod tests {
     #[tokio::test]
     #[allow(clippy::float_cmp)]
     async fn test_create_enlarged_tile() {
+        use geoengine_datatypes::primitives::{CacheDependency, CacheProvenance, CacheRequirement};
         let execution_context =
             MockExecutionContext::new_with_tiling_spec(TilingSpecification::test_default());
 
@@ -413,6 +414,27 @@ mod tests {
             execution_context.thread_pool.clone(),
             aggregator.neighborhood,
         );
+
+        let mut provenance = CacheProvenance::default();
+        provenance.add(CacheDependency {
+            resource: uuid::Uuid::from_u128(1),
+            requirement: CacheRequirement::Role(uuid::Uuid::from_u128(2)),
+        });
+        let empty = |hint| {
+            RasterTile2D::new_with_tile_info(
+                qrect.time_interval(),
+                tile_info,
+                0,
+                GridOrEmpty::new_empty_shape(tile_info.tile_size_in_pixels),
+                hint,
+            )
+        };
+        let accu = merge_tile_into_enlarged_tile(
+            accu,
+            empty(CacheHint::max_duration().with_provenance(provenance)),
+        );
+        let accu = merge_tile_into_enlarged_tile(accu, empty(CacheHint::max_duration()));
+        assert_eq!(accu.accu_cache_hint.provenance(), &provenance);
 
         assert_eq!(tile_info.tile_size_in_pixels.axis_size(), [512, 512]);
         assert_eq!(

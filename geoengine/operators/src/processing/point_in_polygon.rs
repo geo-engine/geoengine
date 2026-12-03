@@ -7,8 +7,8 @@ use std::sync::Arc;
 use futures::stream::BoxStream;
 use futures::{StreamExt, TryStreamExt};
 use geoengine_datatypes::dataset::NamedData;
+use geoengine_datatypes::primitives::SpatialResolution;
 use geoengine_datatypes::primitives::VectorQueryRectangle;
-use geoengine_datatypes::primitives::{CacheHint, SpatialResolution};
 use rayon::ThreadPool;
 use serde::{Deserialize, Serialize};
 use snafu::ensure;
@@ -328,33 +328,30 @@ impl VectorQueryProcessor for PointInPolygonFilterProcessor {
                             .polygons
                             .query(query.clone(), ctx)
                             .await?
-                            .try_fold(
-                                (initial_filter, CacheHint::max_duration()),
-                                |acc, polygons| {
-                                    let arc_points = arc_points.clone();
-                                    async move {
-                                        let (filter, mut cache_hint) = acc;
-                                        let polygons = polygons;
+                            .try_fold((initial_filter, arc_points.cache_hint), |acc, polygons| {
+                                let arc_points = arc_points.clone();
+                                async move {
+                                    let (filter, mut cache_hint) = acc;
+                                    let polygons = polygons;
 
-                                        cache_hint.merge_with(&polygons.cache_hint);
+                                    cache_hint.merge_with(&polygons.cache_hint);
 
-                                        if polygons.is_empty() {
-                                            return Ok((filter, cache_hint));
-                                        }
-
-                                        Ok((
-                                            Self::filter_points(
-                                                ctx,
-                                                arc_points.clone(),
-                                                polygons,
-                                                &filter,
-                                            )
-                                            .await?,
-                                            cache_hint,
-                                        ))
+                                    if polygons.is_empty() {
+                                        return Ok((filter, cache_hint));
                                     }
-                                },
-                            )
+
+                                    Ok((
+                                        Self::filter_points(
+                                            ctx,
+                                            arc_points.clone(),
+                                            polygons,
+                                            &filter,
+                                        )
+                                        .await?,
+                                        cache_hint,
+                                    ))
+                                }
+                            })
                             .await?;
 
                         let mut new_points =
@@ -507,11 +504,24 @@ mod tests {
 
     #[tokio::test]
     async fn all() -> Result<()> {
+        use crate::cache::access::{CacheAccess, CacheAccessDecision, RoleCacheAccess};
+        use crate::cache::shared_cache::{AsyncCache, SharedCache};
+        use geoengine_datatypes::primitives::{CacheDependency, CacheProvenance, CacheRequirement};
+
+        let roles = [uuid::Uuid::from_u128(1), uuid::Uuid::from_u128(2)];
+        let hint_for = |role| {
+            let mut provenance = CacheProvenance::default();
+            provenance.add(CacheDependency {
+                resource: role,
+                requirement: CacheRequirement::Role(role),
+            });
+            CacheHint::max_duration().with_provenance(provenance)
+        };
         let points = MultiPointCollection::from_data(
             MultiPoint::many(vec![(0.001, 0.1), (1.0, 1.1), (2.0, 3.1)]).unwrap(),
             vec![TimeInterval::new_unchecked(0, 1); 3],
             Default::default(),
-            CacheHint::no_cache(),
+            hint_for(roles[0]),
         )?;
 
         let point_source = MockFeatureCollectionSource::single(points.clone()).typed();
@@ -529,7 +539,7 @@ mod tests {
                 ]]])?],
                 vec![TimeInterval::new_unchecked(0, 1); 1],
                 Default::default(),
-                CacheHint::no_cache(),
+                hint_for(roles[1]),
             )?)
             .typed();
 
@@ -553,7 +563,10 @@ mod tests {
         );
         let ctx = exe_ctx.mock_query_context(ChunkByteSize::MAX);
 
-        let query = query_processor.query(query_rectangle, &ctx).await.unwrap();
+        let query = query_processor
+            .query(query_rectangle.clone(), &ctx)
+            .await
+            .unwrap();
 
         let result = query
             .map(Result::unwrap)
@@ -564,6 +577,34 @@ mod tests {
 
         assert!(result[0].chunks_equal_ignoring_cache_hint(&points));
 
+        let cache = SharedCache::test_default();
+        let key = crate::engine::CanonicOperatorName::new_unchecked(&"point in polygon");
+        let writer: &dyn AsyncCache<MultiPointCollection> = &cache;
+        let query_id = writer.insert_query(&key, &query_rectangle).await.unwrap();
+        writer
+            .insert_query_element(&key, &query_id, result[0].clone())
+            .await
+            .unwrap();
+        writer.finish_query(&key, &query_id).await.unwrap();
+        let partial = RoleCacheAccess { roles: &roles[1..] };
+        let complete = RoleCacheAccess { roles: &roles };
+        assert_eq!(
+            partial.evaluate(result[0].cache_hint.provenance()),
+            CacheAccessDecision::Deny
+        );
+        assert!(matches!(
+            writer
+                .query_cache_with_access(&key, &query_rectangle, &partial)
+                .await,
+            Err(crate::cache::error::CacheError::ResourceAccessDenied)
+        ));
+        assert!(
+            writer
+                .query_cache_with_access(&key, &query_rectangle, &complete)
+                .await
+                .unwrap()
+                .is_some()
+        );
         Ok(())
     }
 
