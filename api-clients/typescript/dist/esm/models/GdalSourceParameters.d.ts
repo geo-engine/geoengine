@@ -18,12 +18,6 @@ export interface GdalSourceParameters {
      * Dataset name or identifier to be loaded.
      */
     data: string;
-    /**
-     * *Optional*: overview level to use.
-     *
-     * If not provided, the data source will determine the resolution, i.e., uses its native resolution.
-     */
-    overviewLevel?: number | null;
 }
 /**
  * Check if a given object implements the GdalSourceParameters interface.

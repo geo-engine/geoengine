@@ -23,7 +23,7 @@ use crate::{
 };
 use geoengine_datatypes::util::NonZeroFiniteF64;
 use geoengine_datatypes::{
-    raster::{GridBoundingBox2D, GridIdx2D, GridShape2D, GridSize, TilingSpatialGridDefinition},
+    raster::{GridShape2D, GridSize, TilingSpatialGridDefinition},
     test_data,
 };
 use tokio_postgres::NoTls;
@@ -39,6 +39,64 @@ pub async fn session_and_4326_layer_id(
     let (data_connector_id, layer_id) = add_ndvi_to_layers(app_ctx).await;
 
     (session_id, data_connector_id.into(), layer_id.into())
+}
+
+/// Returns a session id, data connector id and layer id for a project layer that is a copy of the
+/// Modis NDVI layer in EPSG:4326 projection.
+#[allow(clippy::missing_panics_doc)]
+pub async fn session_and_4326_project_layer_id(
+    app_ctx: &PostgresContext<NoTls>,
+) -> (SessionId, DataProviderId, LayerId) {
+    use crate::processing_graphs::registry::ProcessingGraphRegistry;
+    use crate::projects::{LayerUpdate, ProjectDb, ProjectLayerUpdate, UpdateProject};
+    use crate::util::tests::create_project_helper;
+
+    let session = admin_login(app_ctx).await;
+    let ctx = app_ctx.session_context(session.clone());
+    let db = ctx.db();
+
+    let (data_connector_id, catalog_layer_id) = add_ndvi_to_layers(app_ctx).await;
+    let catalog_layer = db.load_layer(&catalog_layer_id).await.unwrap();
+
+    let processing_graph = db
+        .register_processing_graph(catalog_layer.processing_graph)
+        .await
+        .unwrap();
+
+    let project = create_project_helper(&ctx).await;
+    let project = db
+        .update_project(UpdateProject {
+            id: project,
+            name: None,
+            description: None,
+            layers: Some(vec![LayerUpdate::UpdateOrInsert(ProjectLayerUpdate {
+                id: None,
+                name: catalog_layer.name,
+                description: catalog_layer.description,
+                processing_graph,
+                symbology: catalog_layer.symbology,
+                properties: catalog_layer.properties,
+                metadata: catalog_layer.metadata,
+                visibility: Default::default(),
+                source: Some(crate::layers::layer::ProviderLayerId {
+                    provider_id: data_connector_id,
+                    layer_id: catalog_layer_id,
+                }),
+            })]),
+            plots: None,
+            bounds: None,
+            time_step: None,
+        })
+        .await
+        .unwrap();
+
+    let layer_id = project.layers[0].layer.id.clone();
+
+    (
+        ctx.session().id(),
+        layer_id.provider_id.into(),
+        layer_id.layer_id.into(),
+    )
 }
 
 /// Returns a session id, data connector id and layer id for the Modis NDVI dataset in reprojected EPSG:3857 projection.
@@ -72,6 +130,25 @@ pub async fn session_and_native_3857_layer_id(
     (session_id, data_connector_id.into(), layer_id.into())
 }
 
+/// Returns a session id, data connector id and layer id for the Modis NDVI of April 2014 in EPSG:32632 (UTM 32N)
+/// over Central Europe.
+pub async fn session_and_utm32n_layer_id(
+    app_ctx: &PostgresContext<NoTls>,
+) -> (SessionId, DataProviderId, LayerId) {
+    let session = admin_login(app_ctx).await;
+    let ctx = app_ctx.session_context(session.clone());
+
+    let session_id = ctx.session().id();
+    let (data_connector_id, layer_id) = add_file_definition_to_datasets_and_return_layer(
+        &ctx.db(),
+        test_data!("dataset_defs/ndvi_utm32n.json"),
+        Some(ndvi_255_symbology()),
+    )
+    .await;
+
+    (session_id, data_connector_id.into(), layer_id.into())
+}
+
 /// Returns a session id, data connector id and layer id for the Modis NDVI dataset in native EPSG:3857 projection.
 pub async fn session_and_4326_rgb_layer_id(
     app_ctx: &PostgresContext<NoTls>,
@@ -94,30 +171,6 @@ pub async fn session_and_4326_rgb_layer_id(
             .await;
 
     (session_id, data_connector_id.into(), layer_id.into())
-}
-
-/// Merges multiple `GridBoundingBox2D` into one.
-///
-/// # Panics
-/// Panics if the iterator is empty.
-pub fn merge_bounds(bounds: impl IntoIterator<Item = GridBoundingBox2D>) -> GridBoundingBox2D {
-    let mut bounds = bounds.into_iter();
-    let mut merged_bounds = bounds.next().unwrap();
-    for bound in bounds {
-        merged_bounds = GridBoundingBox2D::new_min_max(
-            merged_bounds.y_min().min(bound.y_min()),
-            merged_bounds.y_max().max(bound.y_max()),
-            merged_bounds.x_min().min(bound.x_min()),
-            merged_bounds.x_max().max(bound.x_max()),
-        )
-        .unwrap();
-    }
-    merged_bounds
-}
-
-/// Shorthand for creating a `GridBoundingBox2D` from min and max coordinates.
-pub fn grid_bbox(min: [isize; 2], max: [isize; 2]) -> GridBoundingBox2D {
-    GridBoundingBox2D::new(GridIdx2D::new(min), GridIdx2D::new(max)).unwrap()
 }
 
 /// Calculates the number of tiles in x and y direction for a given tiling spatial grid definition.
@@ -260,7 +313,6 @@ pub async fn session_and_ndvi_multi_band_layer_id(
             r#type: Default::default(),
             params: GdalSourceParameters {
                 data: dataset.name.into(),
-                overview_level: None,
             },
         }));
 

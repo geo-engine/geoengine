@@ -276,11 +276,9 @@ __all__ = [
     "PieChart",
     "PieChartCountType",
     "PieChartParameters",
-    "Plot",
     "PlotOperator",
     "PlotOutputFormat",
     "PlotResultDescriptor",
-    "PlotUpdate",
     "PointInPolygonFilter",
     "PointInPolygonFilterSource",
     "PointSymbology",
@@ -288,8 +286,8 @@ __all__ = [
     "PolygonRasterizationAggregation",
     "PolygonRasterizationParameters",
     "PolygonRasterizationTime",
+    "PolygonRasterizationTimeAllFeatures",
     "PolygonRasterizationTimeFeatureTimes",
-    "PolygonRasterizationTimeIgnore",
     "PolygonRasterizationTimeRegular",
     "PolygonRasterizationValue",
     "PolygonRasterizationValueAttribute",
@@ -299,7 +297,9 @@ __all__ = [
     "ProcessingGraph",
     "Project",
     "ProjectLayer",
+    "ProjectLayerUpdate",
     "ProjectListing",
+    "ProjectOrderBy",
     "ProjectResource",
     "ProjectUpdateToken",
     "ProjectVersion",
@@ -379,8 +379,10 @@ __all__ = [
     "SpatialResolution",
     "StacApiRetries",
     "StacAssetBand",
+    "StacCoarserAsset",
     "StacDataProviderDefinition",
     "StacGrid",
+    "StacItemTime",
     "StacProviderAuthentication",
     "StacProviderDataset",
     "StacProviderDatasetBand",
@@ -483,8 +485,9 @@ __all__ = [
     "Volume",
     "VolumeFileLayersResponse",
     "Warp",
-    "WarpMethod",
+    "WarpDownsamplingMethod",
     "WarpParameters",
+    "WarpUpsamplingMethod",
     "WcsRequest",
     "WcsService",
     "WcsVersion",
@@ -762,11 +765,9 @@ from geoengine_api_client.models.permission_request import PermissionRequest as 
 from geoengine_api_client.models.pie_chart import PieChart as PieChart
 from geoengine_api_client.models.pie_chart_count_type import PieChartCountType as PieChartCountType
 from geoengine_api_client.models.pie_chart_parameters import PieChartParameters as PieChartParameters
-from geoengine_api_client.models.plot import Plot as Plot
 from geoengine_api_client.models.plot_operator import PlotOperator as PlotOperator
 from geoengine_api_client.models.plot_output_format import PlotOutputFormat as PlotOutputFormat
 from geoengine_api_client.models.plot_result_descriptor import PlotResultDescriptor as PlotResultDescriptor
-from geoengine_api_client.models.plot_update import PlotUpdate as PlotUpdate
 from geoengine_api_client.models.point_in_polygon_filter import PointInPolygonFilter as PointInPolygonFilter
 from geoengine_api_client.models.point_in_polygon_filter_source import PointInPolygonFilterSource as PointInPolygonFilterSource
 from geoengine_api_client.models.point_symbology import PointSymbology as PointSymbology
@@ -774,8 +775,8 @@ from geoengine_api_client.models.polygon_rasterization import PolygonRasterizati
 from geoengine_api_client.models.polygon_rasterization_aggregation import PolygonRasterizationAggregation as PolygonRasterizationAggregation
 from geoengine_api_client.models.polygon_rasterization_parameters import PolygonRasterizationParameters as PolygonRasterizationParameters
 from geoengine_api_client.models.polygon_rasterization_time import PolygonRasterizationTime as PolygonRasterizationTime
+from geoengine_api_client.models.polygon_rasterization_time_all_features import PolygonRasterizationTimeAllFeatures as PolygonRasterizationTimeAllFeatures
 from geoengine_api_client.models.polygon_rasterization_time_feature_times import PolygonRasterizationTimeFeatureTimes as PolygonRasterizationTimeFeatureTimes
-from geoengine_api_client.models.polygon_rasterization_time_ignore import PolygonRasterizationTimeIgnore as PolygonRasterizationTimeIgnore
 from geoengine_api_client.models.polygon_rasterization_time_regular import PolygonRasterizationTimeRegular as PolygonRasterizationTimeRegular
 from geoengine_api_client.models.polygon_rasterization_value import PolygonRasterizationValue as PolygonRasterizationValue
 from geoengine_api_client.models.polygon_rasterization_value_attribute import PolygonRasterizationValueAttribute as PolygonRasterizationValueAttribute
@@ -785,7 +786,9 @@ from geoengine_api_client.models.polygon_symbology import PolygonSymbology as Po
 from geoengine_api_client.models.processing_graph import ProcessingGraph as ProcessingGraph
 from geoengine_api_client.models.project import Project as Project
 from geoengine_api_client.models.project_layer import ProjectLayer as ProjectLayer
+from geoengine_api_client.models.project_layer_update import ProjectLayerUpdate as ProjectLayerUpdate
 from geoengine_api_client.models.project_listing import ProjectListing as ProjectListing
+from geoengine_api_client.models.project_order_by import ProjectOrderBy as ProjectOrderBy
 from geoengine_api_client.models.project_resource import ProjectResource as ProjectResource
 from geoengine_api_client.models.project_update_token import ProjectUpdateToken as ProjectUpdateToken
 from geoengine_api_client.models.project_version import ProjectVersion as ProjectVersion
@@ -865,8 +868,10 @@ from geoengine_api_client.models.spatial_reference_specification import SpatialR
 from geoengine_api_client.models.spatial_resolution import SpatialResolution as SpatialResolution
 from geoengine_api_client.models.stac_api_retries import StacApiRetries as StacApiRetries
 from geoengine_api_client.models.stac_asset_band import StacAssetBand as StacAssetBand
+from geoengine_api_client.models.stac_coarser_asset import StacCoarserAsset as StacCoarserAsset
 from geoengine_api_client.models.stac_data_provider_definition import StacDataProviderDefinition as StacDataProviderDefinition
 from geoengine_api_client.models.stac_grid import StacGrid as StacGrid
+from geoengine_api_client.models.stac_item_time import StacItemTime as StacItemTime
 from geoengine_api_client.models.stac_provider_authentication import StacProviderAuthentication as StacProviderAuthentication
 from geoengine_api_client.models.stac_provider_dataset import StacProviderDataset as StacProviderDataset
 from geoengine_api_client.models.stac_provider_dataset_band import StacProviderDatasetBand as StacProviderDatasetBand
@@ -969,8 +974,9 @@ from geoengine_api_client.models.visual_point_clustering_parameters import Visua
 from geoengine_api_client.models.volume import Volume as Volume
 from geoengine_api_client.models.volume_file_layers_response import VolumeFileLayersResponse as VolumeFileLayersResponse
 from geoengine_api_client.models.warp import Warp as Warp
-from geoengine_api_client.models.warp_method import WarpMethod as WarpMethod
+from geoengine_api_client.models.warp_downsampling_method import WarpDownsamplingMethod as WarpDownsamplingMethod
 from geoengine_api_client.models.warp_parameters import WarpParameters as WarpParameters
+from geoengine_api_client.models.warp_upsampling_method import WarpUpsamplingMethod as WarpUpsamplingMethod
 from geoengine_api_client.models.wcs_request import WcsRequest as WcsRequest
 from geoengine_api_client.models.wcs_service import WcsService as WcsService
 from geoengine_api_client.models.wcs_version import WcsVersion as WcsVersion

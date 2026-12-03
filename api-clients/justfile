@@ -105,6 +105,11 @@ _build-rust-postprocess:
 build-rust-dist: common::_clear
     cargo fetch
 
+# Download the OpenAPI Generator jar (from Maven Central into the `npx` cache), retrying on failure, since the CLI tries only once.
+[group('install')]
+prefetch-generator attempts="5" backoff="15":
+    just common::retry {{ attempts }} {{ backoff }} {{ OPENAPI_GENERATOR_CLI }} version
+
 lint: lint-openapi-spec lint-generator-version
 
 [group('config')]
@@ -201,11 +206,14 @@ _update-config version:
 [group('test')]
 test: common::_clear test-python test-rust test-typescript
 
+# Test the Python API client with the `python` interpreter (e.g. `python3.12`).
+[arg("fresh", long="fresh", value="true", help="Whether to recreate the virtual environment, e.g., to test another Python version.")]
 [group('test')]
 [working-directory("python")]
-test-python: common::_clear
+test-python python="python3" fresh="false": common::_clear
     #!/usr/bin/env bash
-    python3 -m venv .venv && source .venv/bin/activate || source .venv/bin/activate
+    {{ if fresh == "true" { "rm -rf .venv" } else { "" } }}
+    {{ python }} -m venv .venv && source .venv/bin/activate || source .venv/bin/activate
 
     python -m pip install --upgrade pip
     if [ -f requirements.txt ]; then pip install -r requirements.txt; fi

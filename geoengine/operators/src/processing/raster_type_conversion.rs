@@ -126,6 +126,8 @@ pub struct RasterTypeConversionQueryProcessor<
     POut: Pixel,
 > {
     query_processor: Q,
+    /// the one of `query_processor` with the data type of `POut`
+    result_descriptor: RasterResultDescriptor,
     _p_out: std::marker::PhantomData<POut>,
 }
 
@@ -137,8 +139,13 @@ where
     POut: Pixel,
 {
     pub fn new(query_processor: Q) -> Self {
+        let result_descriptor = RasterResultDescriptor {
+            data_type: POut::TYPE,
+            ..query_processor.raster_result_descriptor().clone()
+        };
         Self {
             query_processor,
+            result_descriptor,
             _p_out: std::marker::PhantomData,
         }
     }
@@ -173,7 +180,7 @@ where
     }
 
     fn result_descriptor(&self) -> &Self::ResultDescription {
-        self.query_processor.raster_result_descriptor()
+        &self.result_descriptor
     }
 }
 
@@ -203,8 +210,8 @@ mod tests {
     use geoengine_datatypes::{
         primitives::{CacheHint, Coordinate2D, Measurement, TimeInterval},
         raster::{
-            BoundedGrid, GeoTransform, Grid2D, GridBoundingBox2D, GridOrEmpty2D, GridShape2D,
-            MaskedGrid2D, RasterDataType, TileInformation, TilingSpecification,
+            BoundedGrid, GeoTransform, Grid2D, GridBoundingBox2D, GridOrEmpty2D, MaskedGrid2D,
+            RasterDataType, TileInformation, TilingSpecification,
         },
         spatial_reference::SpatialReference,
         util::test::TestDefault,
@@ -224,21 +231,22 @@ mod tests {
     #[tokio::test]
     #[allow(clippy::float_cmp)]
     async fn test_type_conversion() {
-        let tile_size = GridShape2D::new_2d(2, 2);
+        let tile_size = TileSize::new_unchecked(2, 2);
         let result_descriptor = RasterResultDescriptor {
             data_type: RasterDataType::U8,
             spatial_reference: SpatialReference::epsg_4326().into(),
             time: TimeDescriptor::new_irregular(Some(TimeInterval::default())),
             spatial_grid: SpatialGridDescriptor::source_from_parts(
                 GeoTransform::new_unchecked(Coordinate2D::new(0., 0.), 1., -1.),
-                tile_size.bounding_box(),
+                tile_size.grid_shape().bounding_box(),
             ),
             bands: RasterBandDescriptors::new_single_band(),
         };
-        let tiling_specification =
-            TilingSpecification::new(TileSize::new_unchecked(tile_size.y(), tile_size.x()));
+        let tiling_specification = TilingSpecification::new(tile_size);
 
-        let raster: MaskedGrid2D<u8> = Grid2D::new(tile_size, vec![7_u8, 7, 7, 6]).unwrap().into();
+        let raster: MaskedGrid2D<u8> = Grid2D::new(tile_size.grid_shape(), vec![7_u8, 7, 7, 6])
+            .unwrap()
+            .into();
 
         let ctx = MockExecutionContext::new_with_tiling_spec(tiling_specification);
         let query_ctx = ctx.mock_query_context(ChunkByteSize::test_default());
@@ -248,7 +256,7 @@ mod tests {
             TileInformation {
                 global_geo_transform: TestDefault::test_default(),
                 tile_position: TileIdx::new_y_x(0, 0),
-                tile_size: TileSize::new_unchecked(tile_size.y(), tile_size.x()),
+                tile_size,
             },
             0,
             raster.into(),
@@ -295,6 +303,10 @@ mod tests {
         let TypedRasterQueryProcessor::F32(typed_processor) = query_processor else {
             panic!("expected TypedRasterQueryProcessor::F32");
         };
+        assert_eq!(
+            typed_processor.raster_result_descriptor().data_type,
+            RasterDataType::F32
+        );
 
         let stream = typed_processor
             .raster_query(query, &query_ctx)

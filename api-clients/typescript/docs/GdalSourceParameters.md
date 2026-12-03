@@ -8,7 +8,6 @@ Parameters for the [`GdalSource`] operator.
 Name | Type
 ------------ | -------------
 `data` | string
-`overviewLevel` | number
 
 ## Example
 
@@ -18,7 +17,6 @@ import type { GdalSourceParameters } from '@geoengine/api-client'
 // TODO: Update the object below with actual values
 const example = {
   "data": null,
-  "overviewLevel": null,
 } satisfies GdalSourceParameters
 
 console.log(example)
