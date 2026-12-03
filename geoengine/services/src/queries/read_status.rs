@@ -19,23 +19,50 @@ use std::time::{Duration, Instant};
 /// registry does not grow with the number of sessions.
 #[derive(Debug)]
 pub struct ReadStatusRegistry {
-    entries: DashMap<(SessionId, ProcessingGraphId), ThrottledReads>,
-    /// An entry without a new event for this long after the pauses its events announced is not
+    /// The rate limited reads of each processing graph of a session. A processing graph without
+    /// rate limited reads has no entry, so a map is never empty.
+    entries: DashMap<(SessionId, ProcessingGraphId), HashMap<ReadId, ThrottledRead>>,
+    /// A read without a new event for this long after the pauses its events announced is not
     /// reported anymore.
     expiry: Duration,
 }
 
+/// A rate limited read of a processing graph. Its state ends with it, so a read that ends does
+/// not keep the hint of the others visible.
 #[derive(Debug, Clone)]
-struct ThrottledReads {
-    /// The rate limited reads and how many callers of the processing graph wait for each: callers
-    /// of a deduplicated read share it, so it counts once. A processing graph without rate
-    /// limited reads has no entry, so this is never empty.
-    callers: HashMap<ReadId, NonZeroUsize>,
+struct ThrottledRead {
+    /// How many callers of the processing graph wait for the read: callers of a deduplicated read
+    /// share it, so it counts once.
+    callers: NonZeroUsize,
     since: Instant,
     last_event_at: Instant,
     last_event: ThrottleEvent,
-    /// Until when the entry is reported without a new event, see [`ReadStatusRegistry::visible_until`].
+    /// Until when the read is reported without a new event, see
+    /// [`ReadStatusRegistry::visible_until`].
     visible_until: Instant,
+}
+
+impl ThrottledRead {
+    fn new(throttle: ObservedThrottle, visible_until: Instant) -> Self {
+        Self {
+            callers: NonZeroUsize::MIN,
+            since: throttle.at,
+            last_event_at: throttle.at,
+            last_event: throttle.event,
+            visible_until,
+        }
+    }
+
+    /// Records `throttle`, which keeps the read visible until `visible_until` at least. An older
+    /// event that arrives late does not replace a newer one.
+    fn record(&mut self, throttle: ObservedThrottle, visible_until: Instant) {
+        if throttle.at >= self.last_event_at {
+            self.last_event_at = throttle.at;
+            self.last_event = throttle.event;
+        }
+        self.since = self.since.min(throttle.at);
+        self.visible_until = self.visible_until.max(visible_until);
+    }
 }
 
 /// A processing graph of a session that waits for reads its data source rate limits.
@@ -46,7 +73,7 @@ pub struct ProcessingGraphReadStatus {
     pub throttled_reads: NonZeroUsize,
     /// How long the first of these reads has been rate limited.
     pub throttled_for: Duration,
-    /// The latest rate limit.
+    /// The latest rate limit of these reads.
     pub last_event: ThrottleEvent,
 }
 
@@ -71,7 +98,7 @@ impl ReadStatusRegistry {
     }
 
     /// The processing graphs of `session` with reads that were rate limited within the expiry,
-    /// counted from when the last of the pauses that their rate limits announced ends.
+    /// counted per read from when the last of the pauses that its rate limits announced ends.
     pub fn session_status(&self, session: SessionId) -> Vec<ProcessingGraphReadStatus> {
         self.session_status_at(session, Instant::now())
     }
@@ -84,13 +111,28 @@ impl ReadStatusRegistry {
         self.entries
             .iter()
             .filter(|entry| entry.key().0 == session)
-            .filter(|entry| now <= entry.visible_until)
             .filter_map(|entry| {
+                let mut visible = entry.values().filter(|read| now <= read.visible_until);
+                let first = visible.next()?;
+                let (throttled_reads, since, latest) = visible.fold(
+                    (NonZeroUsize::MIN, first.since, first),
+                    |(count, since, latest), read| {
+                        (
+                            count.saturating_add(1),
+                            since.min(read.since),
+                            if read.last_event_at > latest.last_event_at {
+                                read
+                            } else {
+                                latest
+                            },
+                        )
+                    },
+                );
                 Some(ProcessingGraphReadStatus {
                     processing_graph: entry.key().1,
-                    throttled_reads: NonZeroUsize::new(entry.callers.len())?,
-                    throttled_for: now.saturating_duration_since(entry.since),
-                    last_event: entry.last_event,
+                    throttled_reads,
+                    throttled_for: now.saturating_duration_since(since),
+                    last_event: latest.last_event,
                 })
             })
             .collect()
@@ -116,58 +158,40 @@ impl ReadStatusRegistry {
         throttle: ObservedThrottle,
         first: bool,
     ) {
-        match self.entries.entry(key) {
-            Entry::Occupied(mut occupied) => {
-                let reads = occupied.get_mut();
-                match reads.callers.entry(read) {
-                    std::collections::hash_map::Entry::Occupied(mut callers) if first => {
-                        *callers.get_mut() = callers.get().saturating_add(1);
-                    }
-                    std::collections::hash_map::Entry::Occupied(_) => {}
-                    // a caller that is not `first` only finds no read if it raced with its own
-                    // end, so it counts as a new caller either way
-                    std::collections::hash_map::Entry::Vacant(vacant) => {
-                        vacant.insert(NonZeroUsize::MIN);
-                    }
+        let visible_until = self.visible_until(throttle);
+        match self.entries.entry(key).or_default().entry(read) {
+            std::collections::hash_map::Entry::Occupied(mut occupied) => {
+                let read = occupied.get_mut();
+                if first {
+                    read.callers = read.callers.saturating_add(1);
                 }
-                if throttle.at >= reads.last_event_at {
-                    reads.last_event_at = throttle.at;
-                    reads.last_event = throttle.event;
-                }
-                reads.since = reads.since.min(throttle.at);
-                reads.visible_until = reads.visible_until.max(self.visible_until(throttle));
+                read.record(throttle, visible_until);
             }
-            // a read that is not `first` only finds no entry if it raced with its own end,
-            // so it counts as a new read either way
-            Entry::Vacant(vacant) => {
-                vacant.insert(ThrottledReads {
-                    callers: HashMap::from([(read, NonZeroUsize::MIN)]),
-                    since: throttle.at,
-                    last_event_at: throttle.at,
-                    last_event: throttle.event,
-                    visible_until: self.visible_until(throttle),
-                });
+            // a caller that is not `first` only finds no read if it raced with its own end, so it
+            // counts as a new caller either way
+            std::collections::hash_map::Entry::Vacant(vacant) => {
+                vacant.insert(ThrottledRead::new(throttle, visible_until));
             }
         }
     }
 
-    /// A caller of `read` stopped waiting for it. The read ends with its last caller, the entry
-    /// with its last read.
+    /// A caller of `read` stopped waiting for it. The read and its state end with its last
+    /// caller, the entry with its last read.
     fn throttled_read_ended(&self, key: (SessionId, ProcessingGraphId), read: ReadId) {
         let Entry::Occupied(mut occupied) = self.entries.entry(key) else {
             return;
         };
-        let callers = &mut occupied.get_mut().callers;
-        let Some(count) = callers.get_mut(&read) else {
+        let reads = occupied.get_mut();
+        let Some(throttled) = reads.get_mut(&read) else {
             return;
         };
-        match NonZeroUsize::new(count.get() - 1) {
-            Some(remaining) => *count = remaining,
+        match NonZeroUsize::new(throttled.callers.get() - 1) {
+            Some(remaining) => throttled.callers = remaining,
             None => {
-                callers.remove(&read);
+                reads.remove(&read);
             }
         }
-        if callers.is_empty() {
+        if reads.is_empty() {
             occupied.remove();
         }
     }
@@ -334,13 +358,81 @@ mod tests {
             true,
         );
 
+        assert_eq!(
+            registry.session_status_at(session, start + Duration::from_secs(2))[0].last_event,
+            event(500)
+        );
+        // the shorter rate limit has expired, so only the paused read is reported
         let status = registry.session_status_at(session, start + Duration::from_secs(90));
         assert_eq!(status.len(), 1);
-        assert_eq!(status[0].last_event, event(500));
+        assert_eq!(status[0].throttled_reads, NonZeroUsize::MIN);
+        assert_eq!(status[0].last_event, event(60_000));
         assert_eq!(
             registry.session_status_at(session, start + Duration::from_secs(91)),
             []
         );
+    }
+
+    #[test]
+    fn it_hides_a_processing_graph_when_the_read_with_the_long_pause_ends() {
+        let registry = ReadStatusRegistry::new(Duration::from_secs(30));
+        let session = SessionId::new();
+        let graph = ProcessingGraphId::new();
+        let start = Instant::now();
+        let (paused, short) = (ReadId::next(), ReadId::next());
+
+        registry.read_throttled(
+            (session, graph),
+            paused,
+            observed(event(60_000), start),
+            true,
+        );
+        registry.read_throttled(
+            (session, graph),
+            short,
+            observed(event(500), start + Duration::from_secs(1)),
+            true,
+        );
+        registry.throttled_read_ended((session, graph), paused);
+
+        let status = registry.session_status_at(session, start + Duration::from_secs(2));
+        assert_eq!(
+            status,
+            vec![ProcessingGraphReadStatus {
+                processing_graph: graph,
+                throttled_reads: NonZeroUsize::MIN,
+                throttled_for: Duration::from_secs(1),
+                last_event: event(500),
+            }],
+            "only the remaining read counts"
+        );
+        assert_eq!(
+            registry.session_status_at(session, start + Duration::from_secs(32)),
+            [],
+            "the pause of the ended read does not keep the remaining one visible"
+        );
+    }
+
+    #[test]
+    fn it_counts_only_the_reads_that_are_still_visible() {
+        let registry = ReadStatusRegistry::new(Duration::from_secs(30));
+        let session = SessionId::new();
+        let graph = ProcessingGraphId::new();
+        let start = Instant::now();
+        let (expired, recent) = (ReadId::next(), ReadId::next());
+
+        registry.read_throttled((session, graph), expired, observed(event(0), start), true);
+        registry.read_throttled(
+            (session, graph),
+            recent,
+            observed(event(1000), start + Duration::from_secs(20)),
+            true,
+        );
+
+        let status = registry.session_status_at(session, start + Duration::from_secs(40));
+        assert_eq!(status[0].throttled_reads, NonZeroUsize::MIN);
+        assert_eq!(status[0].throttled_for, Duration::from_secs(20));
+        assert_eq!(status[0].last_event, event(1000));
     }
 
     #[test]
