@@ -28,7 +28,8 @@ use crate::cache::new_raster_cache::{
 };
 use crate::engine::QueryContext;
 use crate::source::gdal_worker_process::process_common::{
-    GdalReadAdvise, GdalReadWindow, IpcProcessError,
+    GdalDataGridVariant, GdalIpcPayload, GdalReadAdvise, GdalReadWindow, IpcChannelResult,
+    IpcProcessError,
 };
 use crate::source::gdal_worker_process::reader::{GdalPoolReader, flip_grid_y_if_needed};
 use crate::source::gdal_worker_process::{
@@ -185,6 +186,7 @@ impl BlockIo {
         // so a file that appears later is read at once.
         let Some(info) = self
             .reader
+            .with_completed_header(file.clone())
             .read_raster_info_or_no_data(params.clone())
             .await?
         else {
@@ -488,6 +490,50 @@ impl BlockIo {
         })?
     }
 
+    async fn completed_unit<T>(
+        cache: &NewRasterCacheEnum,
+        file: &Arc<str>,
+        level: LevelWindow,
+        bounds: GridBoundingBox2D,
+    ) -> Option<IpcChannelResult>
+    where
+        T: Pixel + SupportedRasterDataType,
+    {
+        let mut pieces = Vec::new();
+        for piece in level.pieces_in(bounds) {
+            let tile = cache
+                .get_block::<T>(block_key::<T>(file, &level, piece))
+                .await
+                .ok()??;
+            pieces.push(Arc::new(Block {
+                grid: tile
+                    .grid_array
+                    .set_grid_bounds(level.piece_bounds(piece))
+                    .ok()?,
+                properties: tile.properties,
+            }));
+        }
+        let properties = pieces.first()?.properties.clone();
+        let data_variant = match compose(bounds, &pieces) {
+            GridOrEmpty::Empty(_) => GdalDataGridVariant::Empty,
+            GridOrEmpty::Grid(masked) => GdalDataGridVariant::WithExplicitMask {
+                data: masked.inner_grid.data,
+                validity_mask: masked
+                    .validity_mask
+                    .data
+                    .into_iter()
+                    .map(u8::from)
+                    .collect(),
+            },
+        };
+        let payload = GdalIpcPayload {
+            dimensions: bounds,
+            properties,
+            data_variant,
+        };
+        Some(IpcChannelResult::Raster(payload.try_into().ok()?))
+    }
+
     /// Reads the unit of `piece` and caches all its pieces.
     async fn read_unit<T>(
         self,
@@ -507,8 +553,18 @@ impl BlockIo {
             bounds_of_target: unit_bounds,
             flip_y: false,
         };
-        let data = match self
-            .reader
+        let cache = self.cache.clone();
+        let lookup_file = file.clone();
+        let reader = GdalPoolReader::from(self.reader.dispatcher().clone().with_completed_read(
+            Arc::new(move || {
+                let cache = cache.clone();
+                let file = lookup_file.clone();
+                Box::pin(async move {
+                    Self::completed_unit::<T>(&cache, &file, level_window, unit_bounds).await
+                })
+            }),
+        ));
+        let data = match reader
             .read_level_data::<T>(params, level_window.factor, read_advise)
             .await?
         {

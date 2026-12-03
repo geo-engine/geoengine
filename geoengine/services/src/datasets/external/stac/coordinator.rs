@@ -433,6 +433,10 @@ impl StacRequestRegistry {
         Self::default()
     }
 
+    pub(crate) fn invalidate_profile_grants(&self) {
+        self.ted_grants.invalidate_profiles();
+    }
+
     pub(crate) fn invalidate_session_grants(&self, session: crate::contexts::SessionId) {
         self.ted_grants.invalidate_session(session);
     }

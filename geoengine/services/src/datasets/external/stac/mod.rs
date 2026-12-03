@@ -495,6 +495,7 @@ pub struct StacDataProvider {
     /// Reads the headers of assets that lack grid metadata
     asset_prober: asset_probe::AssetProber,
     storage_namespace: uuid::Uuid,
+    grant_revision: u64,
 }
 
 impl StacDataProvider {
@@ -549,6 +550,7 @@ impl StacDataProvider {
             mode: delegation::AccessMode::Service,
         });
 
+        let grant_revision = client.request_registry.ted_grants.revision();
         Ok(Self {
             id: definition.id,
             name: definition.name,
@@ -568,6 +570,7 @@ impl StacDataProvider {
             grid,
             asset_prober: asset_probe::AssetProber::new(gdal_process_pool),
             storage_namespace,
+            grant_revision,
         })
     }
 
@@ -583,6 +586,7 @@ impl StacDataProvider {
                 ),
                 static_s3: self.s3_config.clone(),
                 grants: self.client.request_registry.ted_grants.clone(),
+                grant_revision: self.grant_revision,
                 client: self.client.http_client().clone(),
             })
                 as Arc<dyn geoengine_operators::source::gdal_worker_process::GdalReadAccess>
@@ -601,6 +605,7 @@ impl StacDataProvider {
         session: Option<Arc<dyn delegation::SessionAccess>>,
     ) -> crate::error::Result<Self> {
         let mut provider = self.clone();
+        provider.grant_revision = self.client.request_registry.ted_grants.revision();
         if let Some(access) = &mut provider.client.access {
             if let Some(session) = session {
                 access.bind(session).await?;

@@ -310,6 +310,7 @@ pub(super) struct FileAccess {
     pub namespace: uuid::Uuid,
     pub static_s3: Option<super::StacProviderS3Config>,
     pub grants: super::ted::TedGrants,
+    pub grant_revision: u64,
     pub client: reqwest::Client,
 }
 
@@ -393,6 +394,7 @@ impl geoengine_operators::source::gdal_worker_process::GdalReadAccess for FileAc
                         &self.access.profile,
                         session.as_ref(),
                         expired_generation,
+                        self.grant_revision,
                     )
                     .await
                     .map(Some);

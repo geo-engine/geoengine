@@ -721,6 +721,11 @@ impl GdalProcessPool {
             }))
         };
         while !job.respond_to.is_closed() {
+            if let Some(lookup) = &dispatch.completed
+                && let Some(result) = dispatch.runtime.block_on(lookup())
+            {
+                return Ok(Ok(result));
+            }
             let credentials = dispatch.runtime.block_on(
                 dispatch
                     .access
@@ -1318,11 +1323,16 @@ fn calculate_grid_distance(a: &GridBoundingBox2D, b: &GridBoundingBox2D) -> u64 
 pub struct GdalPoolDispatcher {
     pool: Arc<GdalProcessPool>,
     access: Option<Arc<dyn super::GdalReadAccess>>,
+    completed: Option<CompletedRead>,
 }
+
+type CompletedRead =
+    Arc<dyn Fn() -> futures::future::BoxFuture<'static, Option<IpcChannelResult>> + Send + Sync>;
 
 #[derive(Clone)]
 struct ReadAccessDispatch {
     access: Arc<dyn super::GdalReadAccess>,
+    completed: Option<CompletedRead>,
     runtime: tokio::runtime::Handle,
 }
 
@@ -1402,13 +1412,22 @@ async fn await_read_or_abandon(
 
 impl GdalPoolDispatcher {
     pub fn new(pool: Arc<GdalProcessPool>) -> Self {
-        Self { pool, access: None }
+        Self {
+            pool,
+            access: None,
+            completed: None,
+        }
     }
 
     /// Bind physical reads to the credential resolver supplied by loading info.
     #[must_use]
     pub fn with_access(mut self, access: Option<Arc<dyn super::GdalReadAccess>>) -> Self {
         self.access = access;
+        self
+    }
+
+    pub(crate) fn with_completed_read(mut self, lookup: CompletedRead) -> Self {
+        self.completed = Some(lookup);
         self
     }
 
@@ -1543,6 +1562,7 @@ impl GdalPoolDispatcher {
                 let parent_span = tracing::Span::current();
                 let access = self.access.clone().map(|access| ReadAccessDispatch {
                     access,
+                    completed: self.completed.clone(),
                     runtime: tokio::runtime::Handle::current(),
                 });
 
@@ -2518,6 +2538,36 @@ mod tests {
             assert!(matches!(payload.data_variant,
                 super::super::process_common::GdalDataGridVariant::AllValid { data } if data == vec![42]));
         }
+        // The worker slot is available now, but this request must use a header
+        // completed since submission without resolving another S3 grant.
+        let (mut job, _) = make_request(0, 1, window([0, 0], [0, 0]));
+        job.request.0.request = GdalRequest::Header;
+        let access = Arc::new(Access(S3ReadCredentials {
+            endpoint: "invalid endpoint".to_owned(),
+            access_key: String::new(),
+            secret_key: String::new(),
+            session_token: None,
+            expiration: None,
+            generation: Uuid::new_v4(),
+        }));
+        let cached = RasterInfo {
+            data_type: geoengine_datatypes::raster::RasterDataType::U8,
+            spatial_reference:
+                geoengine_datatypes::spatial_reference::SpatialReferenceOption::Unreferenced,
+            geo_transform: None,
+            no_data_value: None,
+            levels: Vec::new(),
+        };
+        let bound = client
+            .with_access(Some(access))
+            .with_completed_read(Arc::new(move || {
+                let cached = cached.clone();
+                Box::pin(async move { Some(IpcChannelResult::RasterInfo(cached)) })
+            }));
+        assert_eq!(
+            bound.read_header(job.request).await.unwrap().data_type,
+            geoengine_datatypes::raster::RasterDataType::U8
+        );
     }
 
     fn make_request(

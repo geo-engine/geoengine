@@ -5,16 +5,26 @@ use geoengine_operators::source::gdal_worker_process::{GdalProcessPoolError, S3R
 use moka::future::Cache;
 use reqwest::{Client, StatusCode};
 use serde::Deserialize;
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::{Duration, Instant},
+};
 use tokio::sync::Mutex;
 use uuid::Uuid;
 
-type GrantKey = (SessionId, Arc<DelegationProfile>);
-type GrantSlot = Arc<Mutex<GrantSlotState>>;
+type GrantKey = (SessionId, Arc<DelegationProfile>, u64);
+type CompletedGrantKey = (GrantKey, Uuid);
+
+struct GrantSlot {
+    id: Uuid,
+    state: Mutex<GrantSlotState>,
+}
 
 #[derive(Default)]
 struct GrantSlotState {
-    grant: Option<Grant>,
     backoff: Option<(std::time::Instant, bool)>,
 }
 
@@ -32,24 +42,18 @@ impl IssuanceFailure {
     }
 }
 
-impl GrantSlotState {
-    fn usable_previous(&self) -> Result<S3ReadCredentials, GdalProcessPoolError> {
-        self.grant
-            .as_ref()
-            .filter(|grant| {
-                grant
-                    .credentials
-                    .expiration
-                    .is_some_and(|expires| expires > Utc::now() + TimeDelta::seconds(2))
-            })
-            .map(|grant| grant.credentials.clone())
-            .ok_or(GdalProcessPoolError::S3AccessUnavailable)
-    }
+fn usable_previous(grant: Option<&Grant>) -> Result<S3ReadCredentials, GdalProcessPoolError> {
+    grant
+        .filter(|grant| grant.expires_at > Utc::now() + TimeDelta::seconds(2))
+        .map(|grant| grant.credentials.clone())
+        .ok_or(GdalProcessPoolError::S3AccessUnavailable)
 }
 
 #[derive(Clone)]
 pub(super) struct TedGrants {
-    grants: Cache<GrantKey, GrantSlot>,
+    slots: Cache<GrantKey, Arc<GrantSlot>>,
+    grants: Cache<CompletedGrantKey, Arc<Grant>>,
+    revision: Arc<AtomicU64>,
 }
 
 impl std::fmt::Debug for TedGrants {
@@ -61,11 +65,18 @@ impl std::fmt::Debug for TedGrants {
 impl Default for TedGrants {
     fn default() -> Self {
         Self {
-            grants: Cache::builder()
+            slots: Cache::builder()
                 .max_capacity(2048)
                 .time_to_idle(Duration::from_mins(10))
                 .support_invalidation_closures()
                 .build(),
+            grants: Cache::builder()
+                .max_capacity(2048)
+                .time_to_idle(Duration::from_mins(10))
+                .expire_after(GrantExpiry)
+                .support_invalidation_closures()
+                .build(),
+            revision: Arc::default(),
         }
     }
 }
@@ -73,6 +84,30 @@ impl Default for TedGrants {
 struct Grant {
     credentials: S3ReadCredentials,
     refresh_at: DateTime<Utc>,
+    expires_at: DateTime<Utc>,
+}
+
+struct GrantExpiry;
+
+impl moka::Expiry<CompletedGrantKey, Arc<Grant>> for GrantExpiry {
+    fn expire_after_create(
+        &self,
+        _: &CompletedGrantKey,
+        grant: &Arc<Grant>,
+        _: Instant,
+    ) -> Option<Duration> {
+        Some((grant.expires_at - Utc::now()).to_std().unwrap_or_default())
+    }
+
+    fn expire_after_update(
+        &self,
+        key: &CompletedGrantKey,
+        grant: &Arc<Grant>,
+        updated: Instant,
+        _: Option<Duration>,
+    ) -> Option<Duration> {
+        self.expire_after_create(key, grant, updated)
+    }
 }
 
 #[derive(Deserialize)]
@@ -86,8 +121,25 @@ struct TedResponse {
 impl TedGrants {
     pub fn invalidate_session(&self, session: SessionId) {
         let _ = self
+            .slots
+            .invalidate_entries_if(move |(id, _, _), _| *id == session);
+        let _ = self
             .grants
-            .invalidate_entries_if(move |(id, _), _| *id == session);
+            .invalidate_entries_if(move |((id, _, _), _), _| *id == session);
+    }
+
+    pub fn revision(&self) -> u64 {
+        self.revision.load(Ordering::Acquire)
+    }
+
+    pub fn invalidate_profiles(&self) {
+        let old_revision = self.revision.fetch_add(1, Ordering::AcqRel);
+        let _ = self
+            .slots
+            .invalidate_entries_if(move |(_, _, revision), _| *revision <= old_revision);
+        let _ = self
+            .grants
+            .invalidate_entries_if(move |((_, _, revision), _), _| *revision <= old_revision);
     }
 
     pub async fn credentials(
@@ -96,65 +148,98 @@ impl TedGrants {
         profile: &Arc<DelegationProfile>,
         session: &dyn SessionAccess,
         expired_generation: Option<Uuid>,
+        revision: u64,
     ) -> Result<S3ReadCredentials, GdalProcessPoolError> {
-        let key = (session.session_id(), profile.clone());
+        let unavailable = GdalProcessPoolError::S3AccessUnavailable;
+        if revision != self.revision() {
+            return Err(unavailable);
+        }
+        let key = (session.session_id(), profile.clone(), revision);
         let slot = self
-            .grants
-            .get_with(key.clone(), async { Arc::default() })
+            .slots
+            .get_with(key.clone(), async {
+                Arc::new(GrantSlot {
+                    id: Uuid::new_v4(),
+                    state: Mutex::default(),
+                })
+            })
             .await;
-        let mut state = slot.lock().await;
+        let completed_key = (key.clone(), slot.id);
+        let mut state = slot.state.lock().await;
 
-        session
-            .validate()
-            .await
-            .map_err(|_| GdalProcessPoolError::S3AccessUnavailable)?;
-        if let Some(previous) = state.grant.as_ref() {
-            if Some(previous.credentials.generation) == expired_generation {
-                state.grant = None;
-            } else if previous.refresh_at > Utc::now() {
-                return Ok(previous.credentials.clone());
+        session.validate().await.map_err(|_| unavailable.clone())?;
+        if revision != self.revision()
+            || !self
+                .slots
+                .get(&key)
+                .await
+                .is_some_and(|active| Arc::ptr_eq(&active, &slot))
+        {
+            return Err(unavailable);
+        }
+        let mut previous = self.grants.get(&completed_key).await;
+        if let Some(grant) = &previous {
+            if Some(grant.credentials.generation) == expired_generation {
+                self.grants.invalidate(&completed_key).await;
+                previous = None;
+            } else if grant.refresh_at > Utc::now() {
+                return Ok(grant.credentials.clone());
             }
         }
 
         if let Some((until, transient)) = state.backoff
-            && std::time::Instant::now() < until
+            && Instant::now() < until
         {
             return if transient {
-                state.usable_previous()
+                usable_previous(previous.as_deref())
             } else {
-                Err(GdalProcessPoolError::S3AccessUnavailable)
+                Err(unavailable)
             };
         }
 
         let issued = match Self::issue(client, profile, session).await {
             Ok(issued) => issued,
             Err(error) => {
-                state.backoff = std::time::Instant::now()
+                state.backoff = Instant::now()
                     .checked_add(error.delay)
                     .map(|until| (until, error.transient));
-                if error.transient && session.validate().await.is_ok() {
-                    return state.usable_previous();
+                if error.transient
+                    && revision == self.revision()
+                    && session.validate().await.is_ok()
+                {
+                    return usable_previous(previous.as_deref());
                 }
-                state.grant = None;
-                return Err(GdalProcessPoolError::S3AccessUnavailable);
+                self.grants.invalidate(&completed_key).await;
+                return Err(unavailable);
             }
         };
-        // Logout, eviction or expiry may have removed the slot during issuance.
+        // A removed slot cannot publish into the current session or profile.
         if !self
-            .grants
+            .slots
             .get(&key)
             .await
             .is_some_and(|active| Arc::ptr_eq(&active, &slot))
             || session.validate().await.is_err()
-            || issued
-                .credentials
-                .expiration
-                .is_none_or(|expires| expires <= Utc::now())
+            || issued.expires_at <= Utc::now()
+            || revision != self.revision()
         {
-            return Err(GdalProcessPoolError::S3AccessUnavailable);
+            return Err(unavailable);
         }
         let credentials = issued.credentials.clone();
-        state.grant = Some(issued);
+        self.grants
+            .insert(completed_key.clone(), Arc::new(issued))
+            .await;
+        if revision != self.revision()
+            || session.validate().await.is_err()
+            || !self
+                .slots
+                .get(&key)
+                .await
+                .is_some_and(|active| Arc::ptr_eq(&active, &slot))
+        {
+            self.grants.invalidate(&completed_key).await;
+            return Err(unavailable);
+        }
         state.backoff = None;
         Ok(credentials)
     }
@@ -247,6 +332,7 @@ impl Grant {
             return Err(GdalProcessPoolError::S3AccessUnavailable);
         }
         Ok(Self {
+            expires_at: value.expiration,
             refresh_at: value.expiration - (lifetime / 10).min(TimeDelta::seconds(30)),
             credentials: S3ReadCredentials {
                 endpoint: endpoint.to_owned(),
@@ -312,7 +398,7 @@ mod tests {
     #[tokio::test]
     async fn it_issues_once_per_session_and_reissues_an_expired_generation() {
         let server = Server::run();
-        for (bearer, key, times) in [("session-a", "access-a", 2), ("session-b", "access-b", 1)] {
+        for (bearer, key, times) in [("session-a", "access-a", 3), ("session-b", "access-b", 1)] {
             server.expect(
                 Expectation::matching(all_of![
                     request::method_path("POST", "/api/v1/credentials"),
@@ -360,7 +446,8 @@ mod tests {
             renewed: None,
             refreshes: Default::default(),
         };
-        let requests = (0..100).map(|_| grants.credentials(&client, &profile, &a, None));
+        let requests =
+            (0..100).map(|_| grants.credentials(&client, &profile, &a, None, grants.revision()));
         let issued = futures::future::try_join_all(requests).await.unwrap();
         let generation = issued[0].generation;
         assert!(
@@ -369,23 +456,36 @@ mod tests {
                 .all(|grant| grant.generation == generation && grant.access_key == "access-a")
         );
         let b_grant = grants
-            .credentials(&client, &profile, &b, None)
+            .credentials(&client, &profile, &b, None, grants.revision())
             .await
             .unwrap();
         assert_eq!(b_grant.access_key, "access-b");
         let renewed = grants
-            .credentials(&client, &profile, &a, Some(generation))
+            .credentials(&client, &profile, &a, Some(generation), grants.revision())
             .await
             .unwrap();
         assert_ne!(renewed.generation, generation);
         assert_eq!(
             grants
-                .credentials(&client, &profile, &a, Some(generation))
+                .credentials(&client, &profile, &a, Some(generation), grants.revision())
                 .await
                 .unwrap()
                 .generation,
             renewed.generation
         );
+        let old_revision = grants.revision();
+        grants.invalidate_profiles();
+        assert!(
+            grants
+                .credentials(&client, &profile, &a, None, old_revision)
+                .await
+                .is_err()
+        );
+        let next = grants
+            .credentials(&client, &profile, &a, None, grants.revision())
+            .await
+            .unwrap();
+        assert_ne!(renewed.generation, next.generation);
     }
 
     #[tokio::test]

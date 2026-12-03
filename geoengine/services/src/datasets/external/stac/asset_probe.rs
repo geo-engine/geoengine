@@ -135,6 +135,11 @@ impl AssetProber {
         });
         let reader =
             GdalPoolReader::from(GdalPoolDispatcher::new(self.pool.clone()).with_access(access));
+        let reader = if let Some(key) = cache_key.as_ref().filter(|_| may_reuse) {
+            reader.with_completed_header(key.clone())
+        } else {
+            reader
+        };
         // the placeholder grid is the same for every probe of the file, so the parameters
         // identify the file and its options
 
