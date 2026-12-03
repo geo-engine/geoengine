@@ -63,6 +63,8 @@ where
     thread_pool: Arc<ThreadPool>,
     exe_ctx_tiling_spec: TilingSpecification,
     query_ctx_chunk_size: ChunkByteSize,
+    query_ctx_footprint_boxes_per_step_limit: usize,
+    query_ctx_footprint_tiles_limit: usize,
     task_manager: Arc<TypedTaskManagerBackend>,
     oidc_manager: OidcManager,
     quota: QuotaTrackingFactory,
@@ -108,6 +110,23 @@ where
     <Tls as MakeTlsConnect<Socket>>::TlsConnect: Send,
     <<Tls as MakeTlsConnect<Socket>>::TlsConnect as TlsConnect<Socket>>::Future: Send,
 {
+    /// The most boxes a footprint keeps for one time step, from `[query_context]`.
+    fn footprint_boxes_per_step_limit() -> Result<usize> {
+        Ok(get_config_element::<crate::config::QueryContext>()?.footprint_boxes_per_step_limit)
+    }
+
+    /// The most output tiles whose source an operator visits for a footprint query, from
+    /// `[query_context]`.
+    fn footprint_tiles_limit() -> Result<usize> {
+        Ok(get_config_element::<crate::config::QueryContext>()?.footprint_tiles_limit)
+    }
+
+    /// The registry of the STAC request coordinators, configured by `[stac_cache]`.
+    fn stac_request_registry() -> Result<StacRequestRegistry> {
+        let config = get_config_element::<crate::config::StacCache>()?;
+        Ok(StacRequestRegistry::new().with_config(config))
+    }
+
     pub async fn new_with_context_spec(
         ContextSpec {
             config,
@@ -136,7 +155,7 @@ where
             gdal_process_pool_config.header_cache_entries,
             gdal_process_pool_config.worker.into(),
         );
-        let stac_request_registry = StacRequestRegistry::new();
+        let stac_request_registry = Self::stac_request_registry()?;
         let db = PostgresDb::new(
             pool.clone(),
             UserSession::admin_session(),
@@ -163,6 +182,8 @@ where
             thread_pool: create_rayon_thread_pool(0),
             exe_ctx_tiling_spec,
             query_ctx_chunk_size,
+            query_ctx_footprint_boxes_per_step_limit: Self::footprint_boxes_per_step_limit()?,
+            query_ctx_footprint_tiles_limit: Self::footprint_tiles_limit()?,
             oidc_manager,
             quota,
             pool,
@@ -215,7 +236,7 @@ where
             gdal_process_pool_config.header_cache_entries,
             gdal_process_pool_config.worker.into(),
         );
-        let stac_request_registry = StacRequestRegistry::new();
+        let stac_request_registry = Self::stac_request_registry()?;
         let db = PostgresDb::new(
             pool.clone(),
             UserSession::admin_session(),
@@ -239,6 +260,8 @@ where
             thread_pool: create_rayon_thread_pool(0),
             exe_ctx_tiling_spec: TestDefault::test_default(),
             query_ctx_chunk_size: TestDefault::test_default(),
+            query_ctx_footprint_boxes_per_step_limit: Self::footprint_boxes_per_step_limit()?,
+            query_ctx_footprint_tiles_limit: Self::footprint_tiles_limit()?,
             oidc_manager: oidc_db,
             quota,
             pool,
@@ -306,7 +329,7 @@ where
             gdal_process_pool_config.header_cache_entries,
             gdal_process_pool_config.worker.into(),
         );
-        let stac_request_registry = StacRequestRegistry::new();
+        let stac_request_registry = Self::stac_request_registry()?;
         let db = PostgresDb::new(
             pool.clone(),
             UserSession::admin_session(),
@@ -330,6 +353,8 @@ where
             thread_pool: create_rayon_thread_pool(rayon_threads),
             exe_ctx_tiling_spec,
             query_ctx_chunk_size,
+            query_ctx_footprint_boxes_per_step_limit: Self::footprint_boxes_per_step_limit()?,
+            query_ctx_footprint_tiles_limit: Self::footprint_tiles_limit()?,
             oidc_manager: OidcManager::from(oidc_config),
             quota,
             pool,
@@ -612,7 +637,9 @@ where
             self.context
                 .read_status_registry
                 .listener(self.session.id, reported_processing_graph),
-        ))
+        )
+        .with_footprint_boxes_per_step_limit(self.context.query_ctx_footprint_boxes_per_step_limit)
+        .with_footprint_tiles_limit(self.context.query_ctx_footprint_tiles_limit))
     }
 
     fn read_status(&self) -> Vec<ProcessingGraphReadStatus> {
@@ -774,9 +801,9 @@ mod tests {
         permissions::{Permission, PermissionDb, Role, RoleDescription, RoleId},
         processing_graphs::{processing_graph::ProcessingGraph, registry::ProcessingGraphRegistry},
         projects::{
-            CreateProject, LayerUpdate, LoadVersion, OrderBy, Plot, PlotUpdate, PointSymbology,
-            ProjectDb, ProjectId, ProjectLayer, ProjectListOptions, ProjectListing, STRectangle,
-            UpdateProject,
+            CreateProject, LayerUpdate, LoadVersion, OrderBy, PlotUpdate, PointSymbology,
+            ProjectDb, ProjectId, ProjectLayerUpdate, ProjectListOptions, ProjectListing,
+            STRectangle, UpdateProject,
         },
         users::{
             OidcTokens, RoleDb, SessionTokenStore, UserClaims, UserCredentials, UserDb, UserId,
@@ -1084,6 +1111,25 @@ mod tests {
     }
 
     #[allow(clippy::too_many_lines)]
+    fn project_layer_update(
+        name: &str,
+        processing_graph: crate::processing_graphs::processing_graph::ProcessingGraphId,
+        symbology: Option<crate::projects::Symbology>,
+    ) -> ProjectLayerUpdate {
+        ProjectLayerUpdate {
+            id: None,
+            name: name.into(),
+            description: String::new(),
+            processing_graph,
+            symbology,
+            properties: vec![],
+            metadata: Default::default(),
+            visibility: Default::default(),
+            source: None,
+        }
+    }
+
+    #[allow(clippy::too_many_lines)]
     async fn update_projects(
         app_ctx: &PostgresContext<NoTls>,
         session: &UserSession,
@@ -1144,16 +1190,16 @@ mod tests {
             id: project.id,
             name: Some("Test9 Updated".into()),
             description: None,
-            layers: Some(vec![LayerUpdate::UpdateOrInsert(ProjectLayer {
-                processing_graph: layer_processing_graph_id,
-                name: "TestLayer".into(),
-                symbology: PointSymbology::default().into(),
-                visibility: Default::default(),
-            })]),
-            plots: Some(vec![PlotUpdate::UpdateOrInsert(Plot {
-                processing_graph: plot_processing_graph_id,
-                name: "Test Plot".into(),
-            })]),
+            layers: Some(vec![LayerUpdate::UpdateOrInsert(project_layer_update(
+                "TestLayer",
+                layer_processing_graph_id,
+                Some(PointSymbology::default().into()),
+            ))]),
+            plots: Some(vec![PlotUpdate::UpdateOrInsert(project_layer_update(
+                "Test Plot",
+                plot_processing_graph_id,
+                None,
+            ))]),
             bounds: None,
             time_step: None,
         };
@@ -1167,21 +1213,22 @@ mod tests {
             id: project.id,
             name: Some("Test9 Updated".into()),
             description: None,
-            layers: Some(vec![LayerUpdate::UpdateOrInsert(ProjectLayer {
-                processing_graph: layer_processing_graph_id,
-                name: "TestLayer".into(),
-                symbology: PointSymbology::default().into(),
-                visibility: Default::default(),
-            })]),
+            layers: Some(vec![LayerUpdate::UpdateOrInsert(project_layer_update(
+                "TestLayer",
+                layer_processing_graph_id,
+                Some(PointSymbology::default().into()),
+            ))]),
             plots: Some(vec![
-                PlotUpdate::UpdateOrInsert(Plot {
-                    processing_graph: plot_processing_graph_id,
-                    name: "Test Plot".into(),
-                }),
-                PlotUpdate::UpdateOrInsert(Plot {
-                    processing_graph: plot_processing_graph_id,
-                    name: "Test Plot".into(),
-                }),
+                PlotUpdate::UpdateOrInsert(project_layer_update(
+                    "Test Plot",
+                    plot_processing_graph_id,
+                    None,
+                )),
+                PlotUpdate::UpdateOrInsert(project_layer_update(
+                    "Test Plot",
+                    plot_processing_graph_id,
+                    None,
+                )),
             ]),
             bounds: None,
             time_step: None,

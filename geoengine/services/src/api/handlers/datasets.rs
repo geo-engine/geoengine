@@ -1724,7 +1724,7 @@ mod tests {
     use actix_web;
     use actix_web::http::header;
     use actix_web_httpauth::headers::authorization::Bearer;
-    use futures::TryStreamExt;
+    use futures::{StreamExt as _, TryStreamExt};
     use geoengine_datatypes::{
         collections::{GeometryCollection, MultiPointCollection, VectorDataType},
         operations::image::{RasterColorizer, RgbaColor},
@@ -1738,12 +1738,12 @@ mod tests {
     };
     use geoengine_operators::{
         engine::{
-            ExecutionContext, InitializedVectorOperator, MetaData, MetaDataProvider,
-            ProcessingGraphOperatorPath, QueryProcessor, RasterOperator as _, StaticMetaData,
-            VectorOperator, VectorResultDescriptor,
+            ExecutionContext, InitializedVectorOperator, ProcessingGraphOperatorPath,
+            QueryProcessor, RasterOperator as _, StaticMetaData, VectorOperator,
+            VectorResultDescriptor,
         },
         source::{
-            MultiBandGdalLoadingInfo, MultiBandGdalLoadingInfoQueryRectangle, OgrSource,
+            MultiBandGdalLoadingInfoQueryRectangle, MultiBandGdalMetaDataProvider, OgrSource,
             OgrSourceDataset, OgrSourceErrorSpec, OgrSourceParameters,
         },
         util::{
@@ -5554,14 +5554,8 @@ mod tests {
             panic!("expected raster dataset");
         };
 
-        let meta_data: Box<
-            dyn MetaData<
-                    MultiBandGdalLoadingInfo,
-                    geoengine_operators::engine::RasterResultDescriptor,
-                    MultiBandGdalLoadingInfoQueryRectangle,
-                >,
-        > = db
-            .meta_data(
+        let meta_data = db
+            .multi_band_gdal_meta_data(
                 &DataId::Internal(InternalDataId {
                     dataset_id: id_and_name.id.into(),
                     r#type:
@@ -5645,14 +5639,8 @@ mod tests {
             panic!("expected raster dataset");
         };
 
-        let meta_data: Box<
-            dyn MetaData<
-                    MultiBandGdalLoadingInfo,
-                    geoengine_operators::engine::RasterResultDescriptor,
-                    MultiBandGdalLoadingInfoQueryRectangle,
-                >,
-        > = db
-            .meta_data(
+        let meta_data = db
+            .multi_band_gdal_meta_data(
                 &DataId::Internal(InternalDataId {
                     dataset_id: id_and_name.id.into(),
                     r#type:
@@ -5699,6 +5687,157 @@ mod tests {
             )
             .into()
         );
+
+        Ok(())
+    }
+
+    #[ge_context::test]
+    async fn it_answers_a_long_time_range_in_parts(app_ctx: PostgresContext<NoTls>) -> Result<()> {
+        let (ctx, dataset_name) = add_multi_tile_dataset(&app_ctx, false, true).await?;
+        let db = ctx.db();
+        let dataset_id = db
+            .resolve_dataset_name_to_id(&dataset_name)
+            .await?
+            .expect("the dataset exists");
+        let meta_data = db
+            .multi_band_gdal_meta_data(
+                &DataId::Internal(InternalDataId {
+                    dataset_id: dataset_id.into(),
+                    r#type:
+                        crate::api::model::datatypes::InternalDataIdTypeTag::InternalDataIdTypeTag,
+                })
+                .into(),
+            )
+            .await?;
+        // 40 monthly steps, the tiles are in the last four months
+        let parts: Vec<_> = meta_data
+            .loading_info(MultiBandGdalLoadingInfoQueryRectangle::new(
+                SpatialPartition2D::new_unchecked((-180., 90.).into(), (180., -90.).into()),
+                TimeInterval::new(
+                    geoengine_datatypes::primitives::TimeInstance::from_str("2022-01-01T00:00:00Z")
+                        .unwrap(),
+                    geoengine_datatypes::primitives::TimeInstance::from_str("2025-05-01T00:00:00Z")
+                        .unwrap(),
+                )?,
+                BandSelection::first(),
+            ))
+            .await?
+            .try_collect()
+            .await?;
+        let [first, rest] = parts.as_slice() else {
+            panic!("expected two parts, got {}", parts.len());
+        };
+
+        assert_eq!(first.time_steps().len(), 32);
+        assert_eq!(first.file_bounds(first.time_steps()[0], &[0]).count(), 0);
+
+        assert_eq!(
+            rest.time_steps()[0].start(),
+            geoengine_datatypes::primitives::TimeInstance::from_str("2024-09-01T00:00:00Z")
+                .unwrap()
+        );
+        assert_eq!(rest.time_steps().len(), 8);
+        let last = *rest.time_steps().last().unwrap();
+        assert!(rest.file_bounds(last, &[0]).count() > 0);
+
+        // The monthly steps up to the end of time cannot all be built: the last one would end
+        // after it. So only steps built as they are read answer the time query and the first part.
+        let open_end = TimeInterval::new(
+            geoengine_datatypes::primitives::DateTime::new_utc(2000, 1, 1, 0, 0, 0),
+            geoengine_datatypes::primitives::TimeInstance::MAX,
+        )?;
+        let steps: Vec<_> = meta_data
+            .time_steps(open_end)
+            .await?
+            .take(3)
+            .try_collect()
+            .await?;
+        assert_eq!(steps.len(), 3);
+        assert_eq!(steps[0].start(), open_end.start());
+        let first = meta_data
+            .loading_info(MultiBandGdalLoadingInfoQueryRectangle::new(
+                SpatialPartition2D::new_unchecked((-180., 90.).into(), (180., -90.).into()),
+                open_end,
+                BandSelection::first(),
+            ))
+            .await?
+            .try_next()
+            .await?
+            .expect("a first part");
+        assert_eq!(first.time_steps().len(), 32);
+
+        Ok(())
+    }
+
+    #[ge_context::test]
+    async fn it_tells_the_footprints_of_a_dataset_like_its_files(
+        app_ctx: PostgresContext<NoTls>,
+    ) -> Result<()> {
+        let (ctx, dataset_name) = add_multi_tile_dataset(&app_ctx, false, true).await?;
+        let db = ctx.db();
+        let dataset_id = db
+            .resolve_dataset_name_to_id(&dataset_name)
+            .await?
+            .expect("the dataset exists");
+        let meta_data = db
+            .multi_band_gdal_meta_data(
+                &DataId::Internal(InternalDataId {
+                    dataset_id: dataset_id.into(),
+                    r#type:
+                        crate::api::model::datatypes::InternalDataIdTypeTag::InternalDataIdTypeTag,
+                })
+                .into(),
+            )
+            .await?;
+        // 40 monthly steps in two parts, the tiles are in the last four months
+        let query = geoengine_datatypes::primitives::QueryRectangle::new(
+            SpatialPartition2D::new_unchecked((-180., 90.).into(), (180., -90.).into()),
+            TimeInterval::new(
+                geoengine_datatypes::primitives::TimeInstance::from_str("2022-01-01T00:00:00Z")
+                    .unwrap(),
+                geoengine_datatypes::primitives::TimeInstance::from_str("2025-05-01T00:00:00Z")
+                    .unwrap(),
+            )?,
+            BandSelection::first(),
+        );
+        let sorted = |mut steps: Vec<geoengine_operators::source::StepFootprint>| {
+            use geoengine_datatypes::primitives::AxisAlignedRectangle;
+            for step in &mut steps {
+                step.areas.sort_by(|a, b| {
+                    let key = |area: &SpatialPartition2D| {
+                        let (ul, lr) = (area.upper_left(), area.lower_right());
+                        [ul.x, ul.y, lr.x, lr.y]
+                    };
+                    key(a).partial_cmp(&key(b)).expect("finite coordinates")
+                });
+            }
+            steps
+        };
+
+        let footprints: Vec<Vec<_>> = meta_data
+            .footprints(
+                query.clone(),
+                geoengine_operators::engine::FootprintDetail::Areas,
+            )
+            .await?
+            .try_collect()
+            .await?;
+        let of_files: Vec<Vec<_>> = meta_data
+            .loading_info(
+                MultiBandGdalLoadingInfoQueryRectangle::with_query_rectangle(
+                    query,
+                    geoengine_operators::source::LoadingInfoResolution::Native,
+                ),
+            )
+            .await?
+            .map_ok(|part| part.footprints(&[0]))
+            .try_collect()
+            .await?;
+
+        assert_eq!(footprints.iter().map(Vec::len).collect::<Vec<_>>(), [32, 8]);
+        let (footprints, of_files) = (sorted(footprints.concat()), sorted(of_files.concat()));
+        assert!(footprints.iter().any(|step| !step.areas.is_empty()));
+        assert_eq!(footprints, of_files);
 
         Ok(())
     }
