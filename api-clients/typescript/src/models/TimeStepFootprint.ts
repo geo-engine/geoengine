@@ -49,7 +49,8 @@ export interface TimeStepFootprint {
      */
     status: TimeStepFootprintStatus;
     /**
-     * 
+     * The boxes in which the step may have data. Empty if the status is not `data`, or if only
+     * the time steps were asked for (`detail=timeSteps`).
      */
     bounds: Array<SpatialPartition2D>;
 }

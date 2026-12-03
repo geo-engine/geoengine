@@ -1190,6 +1190,7 @@ where
                 source: Box::new(e),
             }
         })?;
+        // in a fixed order, as merging the boxes of a step with many files depends on it
         let rows = conn
             .query(
                 "
@@ -1201,7 +1202,9 @@ where
             dataset_id = $1 AND
             spatial_partition2d_intersects(bbox, $2) AND
             time_interval_intersects(time, $3) AND
-            band = ANY($4)",
+            band = ANY($4)
+        ORDER BY
+            (time).start, band, z_index, id",
                 &[
                     &self.dataset_id,
                     &query.spatial_bounds(),

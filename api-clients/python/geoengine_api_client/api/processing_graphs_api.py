@@ -600,7 +600,7 @@ class ProcessingGraphsApi:
         time_interval: StrictStr,
         attributes: StrictStr,
         limit: Annotated[Optional[Annotated[int, Field(strict=True, ge=0)]], Field(description="The number of time steps to answer. At most, and by default, 100.")] = None,
-        detail: Annotated[Optional[RasterFootprintsDetail], Field(description="How much the footprints tell. By default `areas`.")] = None,
+        detail: Annotated[Optional[RasterFootprintsDetail], Field(description="How much the footprints tell. `timeSteps`: only which time steps have data, without `bounds`. `areas` (the default): also the boxes in which each step may have data.")] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -627,7 +627,7 @@ class ProcessingGraphsApi:
         :type attributes: str
         :param limit: The number of time steps to answer. At most, and by default, 100.
         :type limit: int
-        :param detail: How much the footprints tell. By default `areas`.
+        :param detail: How much the footprints tell. `timeSteps`: only which time steps have data, without `bounds`. `areas` (the default): also the boxes in which each step may have data.
         :type detail: RasterFootprintsDetail
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
@@ -687,7 +687,7 @@ class ProcessingGraphsApi:
         time_interval: StrictStr,
         attributes: StrictStr,
         limit: Annotated[Optional[Annotated[int, Field(strict=True, ge=0)]], Field(description="The number of time steps to answer. At most, and by default, 100.")] = None,
-        detail: Annotated[Optional[RasterFootprintsDetail], Field(description="How much the footprints tell. By default `areas`.")] = None,
+        detail: Annotated[Optional[RasterFootprintsDetail], Field(description="How much the footprints tell. `timeSteps`: only which time steps have data, without `bounds`. `areas` (the default): also the boxes in which each step may have data.")] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -714,7 +714,7 @@ class ProcessingGraphsApi:
         :type attributes: str
         :param limit: The number of time steps to answer. At most, and by default, 100.
         :type limit: int
-        :param detail: How much the footprints tell. By default `areas`.
+        :param detail: How much the footprints tell. `timeSteps`: only which time steps have data, without `bounds`. `areas` (the default): also the boxes in which each step may have data.
         :type detail: RasterFootprintsDetail
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
@@ -774,7 +774,7 @@ class ProcessingGraphsApi:
         time_interval: StrictStr,
         attributes: StrictStr,
         limit: Annotated[Optional[Annotated[int, Field(strict=True, ge=0)]], Field(description="The number of time steps to answer. At most, and by default, 100.")] = None,
-        detail: Annotated[Optional[RasterFootprintsDetail], Field(description="How much the footprints tell. By default `areas`.")] = None,
+        detail: Annotated[Optional[RasterFootprintsDetail], Field(description="How much the footprints tell. `timeSteps`: only which time steps have data, without `bounds`. `areas` (the default): also the boxes in which each step may have data.")] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -801,7 +801,7 @@ class ProcessingGraphsApi:
         :type attributes: str
         :param limit: The number of time steps to answer. At most, and by default, 100.
         :type limit: int
-        :param detail: How much the footprints tell. By default `areas`.
+        :param detail: How much the footprints tell. `timeSteps`: only which time steps have data, without `bounds`. `areas` (the default): also the boxes in which each step may have data.
         :type detail: RasterFootprintsDetail
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request

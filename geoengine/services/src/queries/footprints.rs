@@ -96,7 +96,7 @@ pub async fn raster_footprints<C: SessionContext>(
         spatial_reference: spatial_reference.into(),
         steps: footprints
             .iter()
-            .map(|footprint| time_step_footprint(footprint, geo_transform))
+            .map(|footprint| time_step_footprint(footprint, geo_transform, detail))
             .collect(),
         next: next.map(Into::into),
     })
@@ -143,10 +143,18 @@ async fn query_footprints(
     .await
 }
 
-fn time_step_footprint(footprint: &Footprint, geo_transform: GeoTransform) -> TimeStepFootprint {
+/// The answer for one time step. Its boxes are only part of it if they were asked for.
+fn time_step_footprint(
+    footprint: &Footprint,
+    geo_transform: GeoTransform,
+    detail: FootprintDetail,
+) -> TimeStepFootprint {
     let (status, bounds) = match &footprint.bounds {
         FootprintBounds::Unknown => (TimeStepFootprintStatus::Unknown, Vec::new()),
         bounds if bounds.is_empty() => (TimeStepFootprintStatus::Empty, Vec::new()),
+        FootprintBounds::Boxes(_) if detail == FootprintDetail::TimeSteps => {
+            (TimeStepFootprintStatus::Data, Vec::new())
+        }
         FootprintBounds::Boxes(boxes) => (
             TimeStepFootprintStatus::Data,
             boxes
@@ -182,6 +190,7 @@ mod tests {
                     cache_ttl,
                 },
                 geo_transform,
+                FootprintDetail::Areas,
             )
             .status
         };
@@ -195,21 +204,24 @@ mod tests {
             TimeStepFootprintStatus::Empty
         ));
 
-        let footprint = time_step_footprint(
-            &Footprint {
-                time,
-                bounds: FootprintBounds::from_boxes(
-                    [GridBoundingBox2D::new_min_max(0, 1, 2, 3).unwrap()],
-                    DEFAULT_FOOTPRINT_BOXES_PER_STEP_LIMIT,
-                ),
-                cache_ttl,
-            },
-            geo_transform,
-        );
+        let with_data = Footprint {
+            time,
+            bounds: FootprintBounds::from_boxes(
+                [GridBoundingBox2D::new_min_max(0, 1, 2, 3).unwrap()],
+                DEFAULT_FOOTPRINT_BOXES_PER_STEP_LIMIT,
+            ),
+            cache_ttl,
+        };
+        let footprint = time_step_footprint(&with_data, geo_transform, FootprintDetail::Areas);
         assert!(matches!(footprint.status, TimeStepFootprintStatus::Data));
         assert_eq!(
             footprint.bounds,
             vec![SpatialPartition2D::new_unchecked((2., 0.).into(), (4., -2.).into()).into()]
         );
+
+        // asked for the time steps only, a step with data comes without its boxes
+        let footprint = time_step_footprint(&with_data, geo_transform, FootprintDetail::TimeSteps);
+        assert!(matches!(footprint.status, TimeStepFootprintStatus::Data));
+        assert_eq!(footprint.bounds, Vec::new());
     }
 }

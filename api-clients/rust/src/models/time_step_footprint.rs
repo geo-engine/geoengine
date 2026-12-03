@@ -17,6 +17,7 @@ pub struct TimeStepFootprint {
     pub time: Box<models::TimeInterval>,
     #[serde(rename = "status")]
     pub status: models::TimeStepFootprintStatus,
+    /// The boxes in which the step may have data. Empty if the status is not `data`, or if only the time steps were asked for (`detail=timeSteps`).
     #[serde(rename = "bounds")]
     pub bounds: Vec<models::SpatialPartition2D>,
 }

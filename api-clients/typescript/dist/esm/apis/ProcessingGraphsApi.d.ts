@@ -57,7 +57,8 @@ export interface GetProcessingGraphFootprintsHandlerRequest {
      */
     limit?: number;
     /**
-     * How much the footprints tell. By default `areas`.
+     * How much the footprints tell. `timeSteps`: only which time steps have data, without
+     * `bounds`. `areas` (the default): also the boxes in which each step may have data.
      */
     detail?: RasterFootprintsDetail;
 }
