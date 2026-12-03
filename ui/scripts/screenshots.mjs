@@ -12,7 +12,7 @@
 import {mkdir, readFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {parseArgs} from 'node:util';
-import {chromium} from 'playwright';
+import {chromium} from '@playwright/test';
 import {runFlow} from '../e2e/screenshot-flows.ts';
 
 const {values, positionals} = parseArgs({
