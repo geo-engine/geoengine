@@ -426,17 +426,8 @@ impl StacMultiBandMetaData {
                         provenance: result.provenance,
                         cacheable: !result.is_empty(),
                     });
-                    if let Some(access) = &self.file_access {
-                        for file in result.iter() {
-                            access.check_file(&file.file.params).map_err(|error| {
-                                Arc::new(
-                                    geoengine_operators::error::Error::QueryingProcessorFailed {
-                                        source: Box::new(error),
-                                    },
-                                )
-                            })?;
-                        }
-                    }
+                    // The cell includes other tiles and bands. Selected raster files
+                    // are checked by the reader, and probe dependencies by the cell policy.
                     Ok::<_, Arc<geoengine_operators::error::Error>>((result, provenance))
                 }
             })

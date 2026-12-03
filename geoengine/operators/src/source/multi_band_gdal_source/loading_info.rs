@@ -160,11 +160,6 @@ impl MultiBandGdalLoadingInfo {
         files.reverse();
         let mut cache_hint = self.cache_hint(default_ttl);
         let mut provenance = self.collection_provenance;
-        if let Some(access) = &self.read_access {
-            for params in &files {
-                provenance.merge(&access.file_provenance(params));
-            }
-        }
         let partition = tile.spatial_partition();
         for cell in self
             .search_cells
