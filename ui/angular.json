@@ -274,9 +274,12 @@
                             "outputPath": {
                                 "base": "dist/vat"
                             },
-                            "index": "projects/gis/src/flavors/vat/index.html",
                             "assets": [
-                                "projects/gis/src/flavors/vat/favicon.ico",
+                                {
+                                    "glob": "favicon.ico",
+                                    "input": "projects/gis/src/flavors/vat",
+                                    "output": "/"
+                                },
                                 {
                                     "glob": "**/*",
                                     "input": "projects/gis/src/flavors/vat/assets",

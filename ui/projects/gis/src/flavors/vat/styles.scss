@@ -1,6 +1,7 @@
 @use 'sass:map';
 @use '@angular/material' as mat;
 @use 'app-theme' as theme;
+@use '../../loader';
 
 :root {
     --geoengine-primary-color: #{mat.m2-get-color-from-palette(theme.$geoengine-primary)};
@@ -38,3 +39,10 @@ a {
 .homepage-button img {
     filter: brightness(600%);
 }
+
+@include loader.loader(
+    $logo: url('assets/vat_logo_white.svg'),
+    $logo-aspect-ratio: calc(3202.6741 / 512),
+    $logo-width: 24vw,
+    $background: #335aa3
+);
