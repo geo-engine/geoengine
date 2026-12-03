@@ -48,6 +48,36 @@ test ci="false" project="" include="" filter="": common::_clear
         {{ if include == "" { "" } else { "--include=" + include } }} \
         {{ if filter == "" { "" } else { '--filter="' + filter + '"' } }}
 
+# Run a clean backend with the test data of the screenshots (`e2e/backend`), in its own schema `screenshots`.
+[arg("prebuilt", long="prebuilt", value="true", help="Whether to start the debug binary that is already built, e.g. in CI, instead of building it with cargo.")]
+[group("screenshots")]
+screenshot-backend prebuilt="false": common::_clear
+    cd ../geoengine && \
+        GEOENGINE__POSTGRES__SCHEMA=screenshots \
+        GEOENGINE__POSTGRES__CLEAR_DATABASE_ON_START=true \
+        GEOENGINE__DATAPROVIDER__LAYER_DEFS_PATH=../ui/e2e/backend/layer_defs \
+        GEOENGINE__DATAPROVIDER__LAYER_COLLECTION_DEFS_PATH=../ui/e2e/backend/layer_collection_defs \
+        {{ if prebuilt == "true" { "./target/debug/geoengine-server" } else { "just run" } }}
+
+# Compare the apps with `docs/screenshots` without writing images. Needs `just ui screenshot-backend`.
+[group("screenshots")]
+test-screenshots app="": common::_clear
+    #!/usr/bin/env bash
+    set -euo pipefail
+    for app in {{ if app == "" { "gis vat eodyssey" } else { app } }}; do
+        SCREENSHOT_APP="$app" npx playwright test --update-snapshots=none
+    done
+
+# Update the screenshots in `docs/screenshots` that changed visibly, and add missing ones. Rewrite all of them with `--force`.
+[arg("force", long="force", value="true", help="Whether to rewrite all screenshots, even those without visible changes.")]
+[group("screenshots")]
+update-screenshots force="false" app="": common::_clear
+    #!/usr/bin/env bash
+    set -euo pipefail
+    for app in {{ if app == "" { "gis vat eodyssey" } else { app } }}; do
+        SCREENSHOT_APP="$app" npx playwright test --update-snapshots={{ if force == "true" { "all" } else { "changed" } }}
+    done
+
 [group("update")]
 update-step1-angular: common::_clear install && (lint "true" "--quiet" "gis")
     #!/usr/bin/env bash

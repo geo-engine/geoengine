@@ -4,9 +4,8 @@
 //
 //     node scripts/screenshots.mjs --base http://localhost:4200/ --out /tmp/shots --prefix m3 scripts/screenshots-gis.json
 //
-// The flows file maps a screenshot name to the steps that lead there.
-// Every flow starts on a fresh page at `--base`. A step is a Playwright locator that is clicked,
-// or `{"fill": "<locator>", "value": "<text>"}` to type into a field.
+// The flows file maps a screenshot name to the steps that lead there; its format is described in `e2e/screenshot-flows.ts`.
+// The flows of the screenshots in the docs (`e2e/screenshot-flows/<app>.json`) work here as well.
 // The screenshot is written to `<out>/<prefix>-<name>.png`.
 // Flows can be filtered with `--only name1,name2`.
 
@@ -14,6 +13,7 @@ import {mkdir, readFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {parseArgs} from 'node:util';
 import {chromium} from 'playwright';
+import {runFlow} from '../e2e/screenshot-flows.ts';
 
 const {values, positionals} = parseArgs({
     allowPositionals: true,
@@ -35,13 +35,12 @@ if (positionals.length !== 1) {
 
 const flows = JSON.parse(await readFile(positionals[0], 'utf8'));
 const only = values.only ? new Set(values.only.split(',')) : undefined;
-const waitMs = Number(values.wait);
 await mkdir(values.out, {recursive: true});
 
 const browser = await chromium.launch();
 let failures = 0;
 
-for (const [name, steps] of Object.entries(flows)) {
+for (const [name, flow] of Object.entries(flows)) {
     if (only && !only.has(name)) {
         continue;
     }
@@ -49,25 +48,14 @@ for (const [name, steps] of Object.entries(flows)) {
     const page = await browser.newPage({viewport: {width: Number(values.width), height: Number(values.height)}});
     page.on('pageerror', (error) => console.warn(`${name}: page error: ${error.message}`));
 
-    await page.goto(values.base, {waitUntil: 'networkidle'});
-    await page.waitForTimeout(waitMs);
-
-    for (const step of steps) {
-        try {
-            if (typeof step === 'string') {
-                await page.locator(step).first().click({timeout: 5000});
-            } else {
-                await page.locator(step.fill).first().fill(step.value, {timeout: 5000});
-            }
-            await page.waitForTimeout(waitMs);
-        } catch (error) {
-            failures++;
-            console.warn(`${name}: step ${JSON.stringify(step)} failed: ${error.message.split('\n')[0]}`);
-        }
+    const result = await runFlow(page, values.base, flow, Number(values.wait));
+    for (const failure of result.failures) {
+        failures++;
+        console.warn(`${name}: ${failure}`);
     }
 
     const path = join(values.out, `${values.prefix}-${name}.png`);
-    await page.screenshot({path});
+    await page.screenshot({path, mask: [...result.mask]});
     console.log(path);
     await page.close();
 }

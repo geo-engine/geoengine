@@ -2,12 +2,7 @@
     "start": [],
     "add-data": ["button:has-text(\"add a first layer\")"],
     "data-catalog": ["button:has-text(\"add a first layer\")", "text=Data Catalog", "text=A test collection"],
-    "layer-added": [
-        "button:has-text(\"add a first layer\")",
-        "text=Data Catalog",
-        "text=A test collection",
-        "text=Natural Earth II – RGB"
-    ],
+    "layer-added": ["button:has-text(\"add a first layer\")", "text=Data Catalog", "text=A test collection", "text=Natural Earth II – RGB"],
     "layer-menu": [
         "button:has-text(\"add a first layer\")",
         "text=Data Catalog",

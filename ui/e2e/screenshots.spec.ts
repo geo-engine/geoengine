@@ -1,0 +1,50 @@
+import {readFileSync, readdirSync} from 'node:fs';
+import {basename, join} from 'node:path';
+import {Locator, Page, expect, test} from '@playwright/test';
+import {Flows, runFlow} from './screenshot-flows';
+
+/** JPEG keeps the raster layers small; at this quality, text and UI still look right. */
+const JPEG_QUALITY = 85;
+
+/** How often to take a screenshot while waiting for the page to stop changing. */
+const MAX_STABLE_ATTEMPTS = 10;
+
+const flowsDir = join(__dirname, 'screenshot-flows');
+
+/**
+ * Takes JPEG screenshots until two in a row are equal, like `toHaveScreenshot` does for PNG.
+ * Chromium encodes equal pixels into equal bytes, so comparing the buffers is enough.
+ */
+async function stableScreenshot(page: Page, mask: ReadonlyArray<Locator>): Promise<Buffer> {
+    const take = (): Promise<Buffer> =>
+        page.screenshot({type: 'jpeg', quality: JPEG_QUALITY, animations: 'disabled', caret: 'hide', mask: [...mask]});
+
+    let previous = await take();
+    for (let attempt = 1; attempt < MAX_STABLE_ATTEMPTS; attempt++) {
+        await page.waitForTimeout(500);
+        const current = await take();
+        if (current.equals(previous)) {
+            return current;
+        }
+        previous = current;
+    }
+    throw new Error(`the page did not become stable within ${MAX_STABLE_ATTEMPTS} screenshots`);
+}
+
+// one file per app, e.g. `gis.json`; the project of `playwright.config.ts` selects its app by tag
+for (const file of readdirSync(flowsDir).filter((name) => name.endsWith('.json'))) {
+    const app = basename(file, '.json');
+    const flows = JSON.parse(readFileSync(join(flowsDir, file), 'utf8')) as Flows;
+
+    test.describe(app, {tag: `@${app}`}, () => {
+        for (const [name, flow] of Object.entries(flows)) {
+            test(name, async ({page, baseURL}) => {
+                // no fixed clock: OpenLayers fades in tiles over time, so they would stay invisible
+                const {failures, mask} = await runFlow(page, baseURL ?? '/', flow);
+                expect(failures, 'all steps of the flow succeed').toEqual([]);
+
+                expect(await stableScreenshot(page, mask)).toMatchSnapshot(`${name}.jpg`);
+            });
+        }
+    });
+}

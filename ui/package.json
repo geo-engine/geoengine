@@ -88,6 +88,7 @@
         "@angular/compiler-cli": "^22.2.3",
         "@angular/language-service": "^22.2.3",
         "@eslint/js": "^10.0.1",
+        "@playwright/test": "~1.61.0",
         "@types/arcgis-rest-api": "^10.4.8",
         "@types/d3": "~7.4.3",
         "@types/dagre": "^0.7.54",

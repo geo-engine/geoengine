@@ -70,6 +70,8 @@ rm -r .angular/cache
 - `projects/eodyssey` and `projects/manager` are the other maintained apps.
 - `projects/attic` holds legacy dashboards that are no longer built or tested.
 
+[Screenshots](docs/screenshots.md) show the loading screen and a few views of each app.
+
 ## Configuration
 
 Under `assets/config.json` can be an (optional) configuration file.
