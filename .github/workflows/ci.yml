@@ -640,7 +640,30 @@ jobs:
     needs:
       - changes
       - light-gate
-      # the screenshots need a backend, which uses the binaries of this job
+    if: ${{ needs.changes.outputs.ui == 'true' }}
+
+    runs-on: ubuntu-26.04
+    container: quay.io/geoengine/devcontainer:latest
+
+    permissions:
+      contents: read
+
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Dependencies
+        run: just ui install --with-deps
+      - run: just ui test --ci
+        env:
+          CI: true
+      # TODO: coverage for UI tests
+
+  # Compares the apps with the screenshots in `ui/docs/screenshots`, against a backend built by `geoengine / build`.
+  # A job of its own, so that the unit tests of `ui / test` don't wait for the backend or depend on it.
+  ui-screenshots:
+    name: "ui / screenshots"
+    needs:
+      - changes
+      - light-gate
       - geoengine-build
     if: ${{ needs.changes.outputs.ui == 'true' }}
 
@@ -657,8 +680,6 @@ jobs:
       - uses: actions/checkout@v7
       - name: Install Dependencies
         run: just ui install --with-deps
-      - run: just ui test --ci
-      # TODO: coverage for UI tests
       - name: Download binaries
         uses: ./.github/actions/download-geoengine-binaries
         with:
@@ -683,7 +704,7 @@ jobs:
             ui/test-results/
           retention-days: 7
           if-no-files-found: ignore
-      # the job waits for its background steps, so the backend must be stopped
+      # the job waits for its background steps, so the backend must be stopped; a cancel step also runs after a failure
       - cancel: screenshot-backend
 
   # Lints repository-wide formats & versions and checks that the generated code (OpenAPI spec, API clients, www) is up
@@ -793,6 +814,7 @@ jobs:
       - api-client-rust
       - ui-lint-build
       - ui-test
+      - ui-screenshots
       - repository-lint
     runs-on: ubuntu-26.04
     permissions: {}
