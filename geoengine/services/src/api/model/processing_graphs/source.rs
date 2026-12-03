@@ -17,7 +17,6 @@ use geoengine_operators::{
     },
 };
 use serde::{Deserialize, Serialize};
-use std::num::NonZeroU32;
 use utoipa::ToSchema;
 
 /// The [`GdalSource`] is a source operator that reads raster data using GDAL.
@@ -32,8 +31,7 @@ use utoipa::ToSchema;
     examples(json!({
         "type": "GdalSource",
         "params": {
-            "data": "ndvi",
-            "overviewLevel": null
+            "data": "ndvi"
         }
     }))
 )]
@@ -48,14 +46,6 @@ pub struct GdalSourceParameters {
     /// Dataset name or identifier to be loaded.
     #[schema(value_type = String, examples("ndvi"))]
     pub data: NamedData,
-
-    /// *Optional*: overview level to use, i.e., how many times coarser than the native resolution
-    /// the data is read. `1` is the native resolution.
-    ///
-    /// If not provided, the data source will determine the resolution, i.e., uses its native resolution.
-    #[schema(value_type = Option<u32>, minimum = 1, examples(2))]
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub overview_level: Option<NonZeroU32>,
 }
 
 impl TryFrom<GdalSource> for OperatorsGdalSource {
@@ -64,7 +54,7 @@ impl TryFrom<GdalSource> for OperatorsGdalSource {
         Ok(OperatorsGdalSource {
             params: OperatorsGdalSourceParameters {
                 data: value.params.data.into(),
-                overview_level: value.params.overview_level,
+                overview_level: None,
             },
         })
     }
@@ -76,8 +66,7 @@ impl TryFrom<GdalSource> for OperatorsGdalSource {
     examples(json!({
         "type": "MultiBandGdalSource",
         "params": {
-            "data": "sentinel-2-l2a_EPSG32632_U16_10",
-            "overviewLevel": null
+            "data": "sentinel-2-l2a_EPSG32632_U16_10"
         }
     }))
 )]
@@ -92,7 +81,7 @@ impl TryFrom<MultiBandGdalSource> for OperatorsMultiBandGdalSource {
         Ok(OperatorsMultiBandGdalSource {
             params: OperatorsMultiBandGdalSourceParameters {
                 data: value.params.data.into(),
-                overview_level: value.params.overview_level,
+                overview_level: None,
             },
         })
     }
@@ -220,25 +209,11 @@ mod tests {
     use geoengine_operators::engine::TypedOperator as OperatorsTypedOperator;
 
     #[test]
-    fn it_rejects_overview_level_zero() {
-        let params = |level: &str| {
-            serde_json::from_str::<GdalSourceParameters>(&format!(
-                r#"{{"data": "example_dataset", "overviewLevel": {level}}}"#
-            ))
-        };
-        assert_eq!(params("2").unwrap().overview_level, NonZeroU32::new(2));
-        assert_eq!(params("1").unwrap().overview_level, NonZeroU32::new(1));
-        assert_eq!(params("null").unwrap().overview_level, None);
-        assert!(params("0").is_err());
-    }
-
-    #[test]
     fn it_converts_into_gdal_source() {
         let api_operator = GdalSource {
             r#type: Default::default(),
             params: GdalSourceParameters {
                 data: NamedData::with_system_name("example_dataset"),
-                overview_level: None,
             },
         };
 
@@ -254,7 +229,6 @@ mod tests {
             r#type: Default::default(),
             params: GdalSourceParameters {
                 data: NamedData::with_system_name("example_dataset"),
-                overview_level: None,
             },
         }));
 
@@ -267,7 +241,6 @@ mod tests {
             r#type: Default::default(),
             params: GdalSourceParameters {
                 data: NamedData::with_system_name("example_dataset"),
-                overview_level: None,
             },
         };
 
@@ -284,7 +257,6 @@ mod tests {
                 r#type: Default::default(),
                 params: GdalSourceParameters {
                     data: NamedData::with_system_name("example_dataset"),
-                    overview_level: None,
                 },
             }));
 

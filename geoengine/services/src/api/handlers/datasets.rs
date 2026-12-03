@@ -3737,7 +3737,6 @@ mod tests {
                     r#type: Default::default(),
                     params: GdalSourceParameters {
                         data: dataset_name.into(),
-                        overview_level: None,
                     },
                 },
             ))
@@ -3969,7 +3968,6 @@ mod tests {
                     r#type: Default::default(),
                     params: GdalSourceParameters {
                         data: dataset_name.into(),
-                        overview_level: None,
                     },
                 },
             ))
@@ -4207,7 +4205,6 @@ mod tests {
             r#type: Default::default(),
             params: GdalSourceParameters {
                 data: dataset_name.into(),
-                overview_level: None,
             },
         };
 
@@ -4305,7 +4302,6 @@ mod tests {
             r#type: Default::default(),
             params: GdalSourceParameters {
                 data: dataset_name.into(),
-                overview_level: None,
             },
         };
 
@@ -4412,7 +4408,6 @@ mod tests {
             r#type: Default::default(),
             params: GdalSourceParameters {
                 data: dataset_name.into(),
-                overview_level: None,
             },
         };
 
@@ -4545,7 +4540,6 @@ mod tests {
             r#type: Default::default(),
             params: GdalSourceParameters {
                 data: dataset_name.into(),
-                overview_level: None,
             },
         };
 
@@ -4776,7 +4770,6 @@ mod tests {
             r#type: Default::default(),
             params: GdalSourceParameters {
                 data: dataset_name.into(),
-                overview_level: None,
             },
         };
 
@@ -5004,7 +4997,6 @@ mod tests {
             r#type: Default::default(),
             params: GdalSourceParameters {
                 data: dataset_name.into(),
-                overview_level: None,
             },
         };
 
@@ -5102,7 +5094,6 @@ mod tests {
             r#type: Default::default(),
             params: GdalSourceParameters {
                 data: dataset_name.into(),
-                overview_level: None,
             },
         };
 
@@ -5860,7 +5851,6 @@ mod tests {
             r#type: Default::default(),
             params: GdalSourceParameters {
                 data: dataset_name.into(),
-                overview_level: None,
             },
         };
 
@@ -5954,7 +5944,6 @@ mod tests {
             r#type: Default::default(),
             params: GdalSourceParameters {
                 data: dataset_name.into(),
-                overview_level: None,
             },
         };
 
