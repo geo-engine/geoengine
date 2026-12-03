@@ -21,4 +21,5 @@ The former `gfbio` dashboard is not here: it is now VAT, a flavor of the GIS (`p
 1. Move its folder back to `projects/dashboards/<app>`, where its `tsconfig.*.json` and `angular-project.json` expect it, and move its `proxy-*.json` back to `ui/`.
 2. Add the entry from its `angular-project.json` to the `projects` of `angular.json`.
 3. Add npm scripts (`build-prod:<app>`, `serve:<app>:local`) and the app to `UI_APPS` in `.github/workflows/ci.yml`.
-4. Fix what no longer compiles against the current `common` and `core`.
+4. Replace the stylesheets from `projects/common/assets/fonts` in its `angular-project.json` with `projects/common/styles/fonts.css`; the fonts now come from npm.
+5. Fix what no longer compiles against the current `common` and `core`.

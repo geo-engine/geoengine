@@ -109,11 +109,8 @@
                         "inlineStyleLanguage": "scss",
                         "styles": [
                             "projects/eodyssey/src/styles.scss",
-                            "projects/common/assets/fonts/poppins/poppins.css",
-                            "projects/common/assets/fonts/pacifico/pacifico.css",
-                            "projects/common/assets/fonts/material-design-icons/material-icons.css",
-                            "node_modules/ol/ol.css",
-                            "./node_modules/vis-timeline/dist/vis-timeline-graph2d.min.css"
+                            "projects/common/styles/fonts.css",
+                            "projects/core/styles/core.css"
                         ],
                         "extractLicenses": false,
                         "sourceMap": true,
@@ -235,14 +232,7 @@
                                 "output": "assets"
                             }
                         ],
-                        "styles": [
-                            "projects/gis/src/styles.scss",
-                            "projects/common/assets/fonts/poppins/poppins.css",
-                            "projects/common/assets/fonts/pacifico/pacifico.css",
-                            "projects/common/assets/fonts/material-design-icons/material-icons.css",
-                            "node_modules/ol/ol.css",
-                            "./node_modules/vis-timeline/dist/vis-timeline-graph2d.min.css"
-                        ],
+                        "styles": ["projects/gis/src/styles.scss", "projects/common/styles/fonts.css", "projects/core/styles/core.css"],
                         "extractLicenses": false,
                         "sourceMap": true,
                         "optimization": false,
@@ -293,11 +283,8 @@
                             ],
                             "styles": [
                                 "projects/gis/src/flavors/vat/styles.scss",
-                                "projects/common/assets/fonts/poppins/poppins.css",
-                                "projects/common/assets/fonts/pacifico/pacifico.css",
-                                "projects/common/assets/fonts/material-design-icons/material-icons.css",
-                                "node_modules/ol/ol.css",
-                                "./node_modules/vis-timeline/dist/vis-timeline-graph2d.min.css"
+                                "projects/common/styles/fonts.css",
+                                "projects/core/styles/core.css"
                             ],
                             "fileReplacements": [
                                 {
@@ -398,12 +385,7 @@
                                 "output": "assets"
                             }
                         ],
-                        "styles": [
-                            "projects/manager/src/styles.scss",
-                            "projects/common/assets/fonts/poppins/poppins.css",
-                            "projects/common/assets/fonts/pacifico/pacifico.css",
-                            "projects/common/assets/fonts/material-design-icons/material-icons.css"
-                        ],
+                        "styles": ["projects/manager/src/styles.scss", "projects/common/styles/fonts.css"],
                         "browser": "projects/manager/src/main.ts"
                     },
                     "configurations": {
