@@ -14,7 +14,7 @@ Do not fix it here, and do not add new code to it.
 | `esg-indicator-service` | ESG Indicator Service                  |
 | `nfdi-portal-demo`      | Portaldemonstrator - NFDI4BioDiversity |
 
-The former `gfbio` dashboard is not here: it is now VAT, a build variant of the GIS (`projects/gis/src/variants/vat`).
+The former `gfbio` dashboard is not here: it is now VAT, a flavor of the GIS (`projects/gis/src/flavors/vat`).
 
 ## Reviving an app
 

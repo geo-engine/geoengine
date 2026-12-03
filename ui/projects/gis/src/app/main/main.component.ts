@@ -43,7 +43,7 @@ import {
     CoreModule,
 } from '@geoengine/core';
 import {AppConfig} from '../app-config.service';
-import {APP_VARIANT} from '../variant';
+import {APP_FLAVOR} from '../flavor';
 
 @Component({
     selector: 'geoengine-main',
@@ -154,8 +154,8 @@ export class MainComponent implements OnInit, AfterViewInit {
         // emit window height once to resize components if necessary
         this.windowHeight();
 
-        if (APP_VARIANT.initialize) {
-            runInInjectionContext(this.injector, APP_VARIANT.initialize);
+        if (APP_FLAVOR.initialize) {
+            runInInjectionContext(this.injector, APP_FLAVOR.initialize);
         }
 
         // set the stored tab index
@@ -229,7 +229,7 @@ export class MainComponent implements OnInit, AfterViewInit {
                     },
                     tooltip: 'Workspace',
                 },
-                ...APP_VARIANT.navigationButtons,
+                ...APP_FLAVOR.navigationButtons,
             ]),
         );
     }

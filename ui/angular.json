@@ -274,12 +274,12 @@
                             "outputPath": {
                                 "base": "dist/vat"
                             },
-                            "index": "projects/gis/src/variants/vat/index.html",
+                            "index": "projects/gis/src/flavors/vat/index.html",
                             "assets": [
-                                "projects/gis/src/variants/vat/favicon.ico",
+                                "projects/gis/src/flavors/vat/favicon.ico",
                                 {
                                     "glob": "**/*",
-                                    "input": "projects/gis/src/variants/vat/assets",
+                                    "input": "projects/gis/src/flavors/vat/assets",
                                     "output": "assets"
                                 },
                                 {
@@ -289,7 +289,7 @@
                                 }
                             ],
                             "styles": [
-                                "projects/gis/src/variants/vat/styles.scss",
+                                "projects/gis/src/flavors/vat/styles.scss",
                                 "projects/common/assets/fonts/poppins/poppins.css",
                                 "projects/common/assets/fonts/pacifico/pacifico.css",
                                 "projects/common/assets/fonts/material-design-icons/material-icons.css",
@@ -298,8 +298,8 @@
                             ],
                             "fileReplacements": [
                                 {
-                                    "replace": "projects/gis/src/app/variant.ts",
-                                    "with": "projects/gis/src/variants/vat/vat-variant.ts"
+                                    "replace": "projects/gis/src/app/flavor.ts",
+                                    "with": "projects/gis/src/flavors/vat/vat-flavor.ts"
                                 }
                             ]
                         }

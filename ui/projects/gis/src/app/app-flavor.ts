@@ -1,12 +1,13 @@
 import {NavigationButton} from '@geoengine/core';
 
 /**
- * Extends the GIS for a build variant, e.g. VAT (`ng build gis --configuration vat`).
+ * Extends the GIS for a flavor, e.g. VAT (`ng build gis --configuration vat`).
  *
- * The build configuration of a variant replaces `variant.ts` with its own file (`fileReplacements` in `angular.json`).
- * So the code of a variant is only compiled into its own build and never into the plain GIS.
+ * A flavor is the GIS with its own branding and additions, like the product flavors of Android builds.
+ * The build configuration of a flavor replaces `flavor.ts` with its own file (`fileReplacements` in `angular.json`).
+ * So the code of a flavor is only compiled into its own build and never into the plain GIS.
  */
-export interface AppVariant {
+export interface AppFlavor {
     /**
      * Configuration defaults that override those of the GIS.
      * The `assets/config.json` of a deployment is still applied on top of them.

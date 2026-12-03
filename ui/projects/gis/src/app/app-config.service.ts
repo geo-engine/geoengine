@@ -1,7 +1,7 @@
 import {Injectable} from '@angular/core';
 import {mergeDeepOverrideLists} from '@geoengine/common';
 import {CoreConfig, CoreConfigStructure, DEFAULT_CORE_CONFIG} from '@geoengine/core';
-import {APP_VARIANT} from './variant';
+import {APP_FLAVOR} from './flavor';
 
 interface Components {
     readonly PLAYBACK: {
@@ -50,7 +50,7 @@ const GIS_CONFIG_DEFAULTS = mergeDeepOverrideLists(DEFAULT_CORE_CONFIG, {
     },
 }) as AppConfigStructure;
 
-const APP_CONFIG_DEFAULTS = mergeDeepOverrideLists(GIS_CONFIG_DEFAULTS, APP_VARIANT.configDefaults);
+const APP_CONFIG_DEFAULTS = mergeDeepOverrideLists(GIS_CONFIG_DEFAULTS, APP_FLAVOR.configDefaults);
 
 @Injectable()
 export class AppConfig extends CoreConfig {

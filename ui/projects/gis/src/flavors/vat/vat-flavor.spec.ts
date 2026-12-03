@@ -6,9 +6,9 @@ import {describe, expect, it, vi} from 'vitest';
 import {LayersService, UserService} from '@geoengine/common';
 import {GfBioCollectionDialogComponent} from './gfbio-collection/gfbio-collection-dialog.component';
 import {SplashDialogComponent} from './splash-dialog/splash-dialog.component';
-import {APP_VARIANT} from './vat-variant';
+import {APP_FLAVOR} from './vat-flavor';
 
-describe('VAT variant', () => {
+describe('VAT flavor', () => {
     function initialize(
         queryParams: Params,
         splashSetting: string | null,
@@ -25,9 +25,9 @@ describe('VAT variant', () => {
             ],
         });
 
-        const initializeVariant = APP_VARIANT.initialize;
-        expect(initializeVariant).toBeDefined();
-        TestBed.runInInjectionContext(() => initializeVariant?.());
+        const initializeFlavor = APP_FLAVOR.initialize;
+        expect(initializeFlavor).toBeDefined();
+        TestBed.runInInjectionContext(() => initializeFlavor?.());
 
         return {open, getLayerCollectionItems};
     }
@@ -57,7 +57,7 @@ describe('VAT variant', () => {
     });
 
     it('hides the tasks and adds a help button', () => {
-        expect(APP_VARIANT.configDefaults).toMatchObject({COMPONENTS: {TASKS: {AVAILABLE: false}}});
-        expect(APP_VARIANT.navigationButtons.map((button) => button.tooltip)).toEqual(['Help']);
+        expect(APP_FLAVOR.configDefaults).toMatchObject({COMPONENTS: {TASKS: {AVAILABLE: false}}});
+        expect(APP_FLAVOR.navigationButtons.map((button) => button.tooltip)).toEqual(['Help']);
     });
 });

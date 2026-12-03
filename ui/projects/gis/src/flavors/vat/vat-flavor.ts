@@ -7,7 +7,7 @@ import {LayersService, UserService} from '@geoengine/common';
 import {GfBioCollectionDialogComponent} from './gfbio-collection/gfbio-collection-dialog.component';
 import {HelpComponent} from './help/help.component';
 import {SplashDialogComponent} from './splash-dialog/splash-dialog.component';
-import {AppVariant} from '../../app/app-variant';
+import {AppFlavor} from '../../app/app-flavor';
 
 /** The data connector of the GFBio collections, whose collections can be opened with the query parameter `collectionId`. */
 const GFBIO_COLLECTIONS_DATA_PROVIDER_ID = 'f64e2d5b-3b80-476a-83f5-c330956b2909';
@@ -18,7 +18,7 @@ const GFBIO_COLLECTIONS_DATA_PROVIDER_ID = 'f64e2d5b-3b80-476a-83f5-c330956b2909
  *
  * Build it with `ng build gis --configuration production,vat`.
  */
-export const APP_VARIANT: AppVariant = {
+export const APP_FLAVOR: AppFlavor = {
     configDefaults: {
         COMPONENTS: {
             MAP_RESOLUTION_EXTENT_OVERLAY: {
