@@ -115,5 +115,9 @@ harness = false
 name = "block_reads"
 harness = false
 
+[[bench]]
+name = "single_flight"
+harness = false
+
 [lints]
 workspace = true

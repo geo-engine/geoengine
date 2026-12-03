@@ -74,7 +74,7 @@
 
 mod common;
 
-use common::{Env, range_server::RangeServer};
+use common::{Env, cache_stats_since, range_server::RangeServer};
 use criterion::{Criterion, criterion_group, criterion_main};
 use futures::StreamExt;
 use gdal::{DriverManager, raster::Buffer, raster::RasterCreationOptions, spatial_ref::SpatialRef};
@@ -408,14 +408,7 @@ impl Counts {
                 headers: self.pool.headers - earlier.pool.headers,
                 headers_joined: self.pool.headers_joined - earlier.pool.headers_joined,
             },
-            cache: CacheStats {
-                hits: self.cache.hits - earlier.cache.hits,
-                misses: self.cache.misses - earlier.cache.misses,
-                stored: self.cache.stored - earlier.cache.stored,
-                inserts_joined: self.cache.inserts_joined - earlier.cache.inserts_joined,
-                reads_joined: self.cache.reads_joined - earlier.cache.reads_joined,
-                tiles_joined: self.cache.tiles_joined - earlier.cache.tiles_joined,
-            },
+            cache: cache_stats_since(self.cache, earlier.cache),
         }
     }
 
