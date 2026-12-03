@@ -1,4 +1,6 @@
+import {DeepPartial} from '@geoengine/common';
 import {NavigationButton} from '@geoengine/core';
+import {AppConfigStructure} from './app-config-structure';
 
 /**
  * Extends the GIS for a flavor, e.g. VAT (`ng build gis --configuration vat`).
@@ -12,7 +14,7 @@ export interface AppFlavor {
      * Configuration defaults that override those of the GIS.
      * The `assets/config.json` of a deployment is still applied on top of them.
      */
-    readonly configDefaults: Record<string, unknown>;
+    readonly configDefaults: DeepPartial<AppConfigStructure>;
 
     /** Buttons that are appended to the navigation of the GIS. */
     readonly navigationButtons: ReadonlyArray<NavigationButton>;

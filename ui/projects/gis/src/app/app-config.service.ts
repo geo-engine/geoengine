@@ -1,28 +1,8 @@
 import {Injectable} from '@angular/core';
 import {mergeDeepOverrideLists} from '@geoengine/common';
-import {CoreConfig, CoreConfigStructure, DEFAULT_CORE_CONFIG} from '@geoengine/core';
+import {CoreConfig, DEFAULT_CORE_CONFIG} from '@geoengine/core';
+import {AppConfigStructure, Components, Routes} from './app-config-structure';
 import {APP_FLAVOR} from './flavor';
-
-interface Components {
-    readonly PLAYBACK: {
-        readonly AVAILABLE: boolean;
-    };
-    readonly MAP_RESOLUTION_EXTENT_OVERLAY: {
-        readonly AVAILABLE: boolean;
-    };
-    readonly TASKS: {
-        readonly AVAILABLE: boolean;
-    };
-}
-
-interface Routes {
-    readonly MANAGER: boolean;
-}
-
-interface AppConfigStructure extends CoreConfigStructure {
-    readonly COMPONENTS: Components;
-    readonly ROUTES: Routes;
-}
 
 const GIS_CONFIG_DEFAULTS = mergeDeepOverrideLists(DEFAULT_CORE_CONFIG, {
     COMPONENTS: {
