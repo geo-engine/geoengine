@@ -612,8 +612,9 @@ pub struct GdalProcessPool {
 #[serde_with::serde_as]
 #[derive(Debug, Clone, Copy, Deserialize)]
 pub struct GdalProcessPoolThrottling {
-    /// Without a new rate limit for this long, a processing graph is not reported as waiting for
-    /// rate limited reads anymore. Whole seconds in the settings.
+    /// Without a new rate limit for this long after the last of the pauses that its rate limits
+    /// announced ends, a processing graph is not reported as waiting for rate limited reads
+    /// anymore. Whole seconds in the settings.
     #[serde(rename = "status_expiry_seconds")]
     #[serde_as(as = "serde_with::DurationSeconds<u64>")]
     pub status_expiry: Duration,

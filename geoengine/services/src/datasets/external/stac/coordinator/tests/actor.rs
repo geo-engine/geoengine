@@ -693,7 +693,9 @@ async fn it_reports_a_headerless_429_until_the_retry_after_its_own_backoff_is_ad
 
     let (_, retry_response) = next_start(&mut starts).await;
     assert!(received.elapsed() >= Duration::from_secs(2));
-    reported_and_ended(&listener.wait_for(2).await);
+    // the hint announces the backoff, not the shorter cooldown
+    let (_, throttle) = reported_and_ended(&listener.wait_for(2).await);
+    assert_eq!(throttle.event.retry_in, Duration::from_secs(2));
     retry_response.send(response(1, None)).unwrap();
     assert_eq!(
         limited.await.unwrap().unwrap(),

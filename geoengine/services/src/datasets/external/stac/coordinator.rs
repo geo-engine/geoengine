@@ -386,7 +386,8 @@ enum AttemptPhase {
     /// Its attempt is admitted and runs.
     Running,
     /// Its last attempt received this 429, and the request waits for its retry until the next
-    /// attempt is admitted, also after the cooldown ended, e.g. in a longer backoff of its own.
+    /// attempt is admitted, also after the cooldown ended, e.g. in a longer backoff of its own,
+    /// see [`Self::back_off`].
     RateLimited(ObservedThrottle),
     /// Its last attempt failed otherwise, and it backs off outside the coordinator.
     BackingOff,
@@ -402,6 +403,31 @@ impl AttemptPhase {
         } else {
             false
         }
+    }
+
+    /// Starts a backoff of `delay` before the next attempt. A rate limited request that waits
+    /// longer than its 429 announced reports the pause again, as a new observation, so that its
+    /// `retry_in` is the actual pause. Returns whether the phase changed.
+    fn back_off(&mut self, delay: Duration) -> bool {
+        let Self::RateLimited(own) = self else {
+            return false;
+        };
+        let now = Instant::now();
+        let announced = own
+            .event
+            .retry_in
+            .saturating_sub(now.saturating_duration_since(own.at));
+        if delay <= announced {
+            return false;
+        }
+        *own = ObservedThrottle {
+            event: ThrottleEvent {
+                retry_in: delay,
+                ..own.event
+            },
+            at: now,
+        };
+        true
     }
 
     /// The rate limit that the request waits for, given the 429 that set the current cooldown
@@ -772,6 +798,9 @@ impl StacClient {
             &operation_name,
             policy,
             |error| error.status().map(|status| status.as_u16()),
+            |delay| {
+                phase.send_if_modified(|phase| phase.back_off(delay));
+            },
         );
 
         let read = ReadId::next();

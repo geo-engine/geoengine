@@ -20,7 +20,8 @@ use std::time::{Duration, Instant};
 #[derive(Debug)]
 pub struct ReadStatusRegistry {
     entries: DashMap<(SessionId, ProcessingGraphId), ThrottledReads>,
-    /// An entry without a new event for this long is not reported anymore.
+    /// An entry without a new event for this long after the pauses its events announced is not
+    /// reported anymore.
     expiry: Duration,
 }
 
@@ -33,6 +34,8 @@ struct ThrottledReads {
     since: Instant,
     last_event_at: Instant,
     last_event: ThrottleEvent,
+    /// Until when the entry is reported without a new event, see [`ReadStatusRegistry::visible_until`].
+    visible_until: Instant,
 }
 
 /// A processing graph of a session that waits for reads its data source rate limits.
@@ -67,7 +70,8 @@ impl ReadStatusRegistry {
         })
     }
 
-    /// The processing graphs of `session` with reads that were rate limited within the expiry.
+    /// The processing graphs of `session` with reads that were rate limited within the expiry,
+    /// counted from when the last of the pauses that their rate limits announced ends.
     pub fn session_status(&self, session: SessionId) -> Vec<ProcessingGraphReadStatus> {
         self.session_status_at(session, Instant::now())
     }
@@ -80,7 +84,7 @@ impl ReadStatusRegistry {
         self.entries
             .iter()
             .filter(|entry| entry.key().0 == session)
-            .filter(|entry| now.saturating_duration_since(entry.last_event_at) <= self.expiry)
+            .filter(|entry| now <= entry.visible_until)
             .filter_map(|entry| {
                 Some(ProcessingGraphReadStatus {
                     processing_graph: entry.key().1,
@@ -90,6 +94,17 @@ impl ReadStatusRegistry {
                 })
             })
             .collect()
+    }
+
+    /// Until when a read that `throttle` rate limits is reported without a new event: a read that
+    /// waits out a long pause is still rate limited, so the expiry starts when the pause ends.
+    fn visible_until(&self, throttle: ObservedThrottle) -> Instant {
+        let visible_for = throttle.event.retry_in.saturating_add(self.expiry);
+        throttle
+            .at
+            .checked_add(visible_for)
+            .or_else(|| throttle.at.checked_add(self.expiry))
+            .unwrap_or(throttle.at)
     }
 
     /// Records `throttle` at the time it arrived, not now: a query that joins a read that was
@@ -120,6 +135,7 @@ impl ReadStatusRegistry {
                     reads.last_event = throttle.event;
                 }
                 reads.since = reads.since.min(throttle.at);
+                reads.visible_until = reads.visible_until.max(self.visible_until(throttle));
             }
             // a read that is not `first` only finds no entry if it raced with its own end,
             // so it counts as a new read either way
@@ -129,6 +145,7 @@ impl ReadStatusRegistry {
                     since: throttle.at,
                     last_event_at: throttle.at,
                     last_event: throttle.event,
+                    visible_until: self.visible_until(throttle),
                 });
             }
         }
@@ -291,6 +308,37 @@ mod tests {
         );
         assert_eq!(
             registry.session_status_at(session, start + Duration::from_secs(31)),
+            []
+        );
+    }
+
+    #[test]
+    fn it_starts_the_expiry_after_the_pause_that_a_rate_limit_announced() {
+        let registry = ReadStatusRegistry::new(Duration::from_secs(30));
+        let session = SessionId::new();
+        let graph = ProcessingGraphId::new();
+        let start = Instant::now();
+        let (paused, short) = (ReadId::next(), ReadId::next());
+
+        registry.read_throttled(
+            (session, graph),
+            paused,
+            observed(event(60_000), start),
+            true,
+        );
+        // a later, shorter rate limit of another read does not hide the long pause
+        registry.read_throttled(
+            (session, graph),
+            short,
+            observed(event(500), start + Duration::from_secs(1)),
+            true,
+        );
+
+        let status = registry.session_status_at(session, start + Duration::from_secs(90));
+        assert_eq!(status.len(), 1);
+        assert_eq!(status[0].last_event, event(500));
+        assert_eq!(
+            registry.session_status_at(session, start + Duration::from_secs(91)),
             []
         );
     }
