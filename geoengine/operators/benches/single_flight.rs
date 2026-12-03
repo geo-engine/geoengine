@@ -1,9 +1,11 @@
 //! Single flight of the raster cache: concurrent misses of the same tile compute it once, and the
 //! other misses wait for that computation (`NewRasterCacheEnum::with_single_flight`).
 //!
-//! Every case runs twice, with single flight off (`<case>/sf_off`) and on (`<case>/sf_on`), on a
-//! fresh cache. Cold cases clear the cache before every iteration, outside the timing; the
-//! warm case primes it once and then queries the cached tiles.
+//! Every case runs with single flight off (`<case>/sf_off`) and on (`<case>/sf_on`, with the default
+//! `SingleFlightErrors::Share`), on a fresh cache. `failing_source` also runs with the retrying
+//! errors (`failing_source/sf_on_retry`, `SingleFlightErrors::Retry`). Cold cases clear the cache
+//! before every iteration, outside the timing; the warm case primes it once and then queries the
+//! cached tiles.
 //!
 //! The source is a mock raster of 4 × 4 tiles of 512 px. Computing a tile takes `TILE_COST` on one
 //! of `SOURCE_WORKERS` workers, which models a source with limited capacity, like the GDAL worker
@@ -20,8 +22,9 @@
 //!   what remains.
 //! - `warm_hits`: one query of all 16 tiles, all cached: the cost of the hit path.
 //! - `failing_source`: `CONCURRENT_QUERIES` queries of one tile that the source fails. Without
-//!   single flight, the failures run in parallel; with it, each waiter retries after the failure
-//!   of the previous one, so the time grows with the number of queries.
+//!   single flight, the failures run in parallel. With `Share`, the waiters get the error of the
+//!   one computation, so the source is queried once. With `Retry`, each waiter computes the tile
+//!   after the failure of the previous one, so the time grows with the number of queries.
 //! - `cancelled_leader`: `CONCURRENT_QUERIES` queries of one tile, the first one aborted halfway
 //!   through the source computation. The remaining queries get their tile: without single flight
 //!   they compute it themselves, with it one of them computes it again after the abort.
@@ -57,7 +60,7 @@ use geoengine_datatypes::{
 use geoengine_operators::{
     cache::{
         error::CacheError,
-        new_raster_cache::{NewRasterCacheEnum, RasterCacheOperator},
+        new_raster_cache::{NewRasterCacheEnum, RasterCacheOperator, SingleFlightErrors},
     },
     engine::{
         BoxRasterQueryProcessor, CanonicOperatorName, Footprint, FootprintDetail,
@@ -310,8 +313,8 @@ impl RasterQueryProcessor for CostedProcessor {
     }
 }
 
-/// One variant of a case: a cache with or without single flight, the cached raster it queries and
-/// the source behind it.
+/// One variant of a case: a cache with or without single flight and with its errors, the cached
+/// raster it queries and the source behind it.
 struct Variant {
     label: &'static str,
     cache: Arc<NewRasterCacheEnum>,
@@ -334,6 +337,8 @@ struct Case {
     cancel_leader: bool,
     /// whether the cache is primed and not cleared between iterations
     warm: bool,
+    /// whether the case also runs with `SingleFlightErrors::Retry`
+    retry_variant: bool,
 }
 
 impl Case {
@@ -346,6 +351,7 @@ impl Case {
             failing: None,
             cancel_leader: false,
             warm: false,
+            retry_variant: false,
         }
     }
 }
@@ -366,6 +372,7 @@ fn cases() -> Vec<Case> {
         },
         Case {
             failing: Some(FIRST_TILE),
+            retry_variant: true,
             ..Case::cold("failing_source", one_tile, CONCURRENT_QUERIES)
         },
         Case {
@@ -376,7 +383,13 @@ fn cases() -> Vec<Case> {
 }
 
 impl Variant {
-    fn new(env: &Env, label: &'static str, single_flight: bool, case: &Case) -> Self {
+    fn new(
+        env: &Env,
+        label: &'static str,
+        single_flight: bool,
+        errors: SingleFlightErrors,
+        case: &Case,
+    ) -> Self {
         let source = Arc::new(SourceState::new(case.cost, case.failing));
         let initialized = env
             .runtime
@@ -395,8 +408,11 @@ impl Variant {
             .get_u8()
             .unwrap();
 
-        let cache =
-            Arc::new(NewRasterCacheEnum::new_lru(CACHE_BYTES).with_single_flight(single_flight));
+        let cache = Arc::new(
+            NewRasterCacheEnum::new_lru(CACHE_BYTES)
+                .with_single_flight(single_flight)
+                .with_single_flight_errors(errors),
+        );
         let mut ctx = env.new_query_ctx();
         ctx.new_raster_cache = Some(cache.clone());
         Self {
@@ -550,8 +566,15 @@ fn single_flight(c: &mut Criterion) {
     let env = Env::new();
     let mut group = common::group(c, "single_flight");
     for case in cases() {
-        for (label, single_flight) in [("sf_off", false), ("sf_on", true)] {
-            let variant = Variant::new(&env, label, single_flight, &case);
+        let mut variants = vec![
+            ("sf_off", false, SingleFlightErrors::Share),
+            ("sf_on", true, SingleFlightErrors::Share),
+        ];
+        if case.retry_variant {
+            variants.push(("sf_on_retry", true, SingleFlightErrors::Retry));
+        }
+        for (label, single_flight, errors) in variants {
+            let variant = Variant::new(&env, label, single_flight, errors, &case);
             report(&env, &variant, &case);
             group.bench_function(format!("{}/{label}", case.name), |b| {
                 b.iter_custom(|iters| timed(&env, &variant, &case, iters));

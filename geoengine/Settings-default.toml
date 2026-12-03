@@ -420,6 +420,11 @@ min_block_ttl_seconds = 60
 # miss computes the tile and stores it, and the others wait for it and get the same tile. Without it,
 # every concurrent miss computes the tile, so shared inputs are computed once per miss.
 single_flight_tiles = true
+# With `single_flight_tiles`, what the misses that joined a failed computation of a tile get: "share"
+# the error of the computation, so the failing source is queried once for all of them, or "retry",
+# which looks the tile up again and computes it, so the failing source is queried once for each miss.
+# Failed computations are not stored in both cases.
+single_flight_errors = "share"
 
 [stac_cache]
 # maximum size of the STAC query cache in MB
