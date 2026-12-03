@@ -64,9 +64,15 @@ screenshot-backend prebuilt="false": common::_clear
 test-screenshots app="": common::_clear
     #!/usr/bin/env bash
     set -euo pipefail
+    # check every app, even if one fails, and fail at the end
+    failed=""
     for app in {{ if app == "" { "gis vat eodyssey" } else { app } }}; do
-        SCREENSHOT_APP="$app" npx playwright test --update-snapshots=none
+        SCREENSHOT_APP="$app" npx playwright test --update-snapshots=none || failed="$failed $app"
     done
+    if [ -n "$failed" ]; then
+        echo "Screenshots failed for:$failed (reports in playwright-report/<app>)"
+        exit 1
+    fi
 
 # Update the screenshots in `docs/screenshots` that changed visibly, and add missing ones. Rewrite all of them with `--force`.
 [arg("force", long="force", value="true", help="Whether to rewrite all screenshots, even those without visible changes.")]
@@ -74,9 +80,15 @@ test-screenshots app="": common::_clear
 update-screenshots force="false" app="": common::_clear
     #!/usr/bin/env bash
     set -euo pipefail
+    # check every app, even if one fails, and fail at the end
+    failed=""
     for app in {{ if app == "" { "gis vat eodyssey" } else { app } }}; do
-        SCREENSHOT_APP="$app" npx playwright test --update-snapshots={{ if force == "true" { "all" } else { "changed" } }}
+        SCREENSHOT_APP="$app" npx playwright test --update-snapshots={{ if force == "true" { "all" } else { "changed" } }} || failed="$failed $app"
     done
+    if [ -n "$failed" ]; then
+        echo "Screenshots failed for:$failed (reports in playwright-report/<app>)"
+        exit 1
+    fi
 
 [group("update")]
 update-step1-angular: common::_clear install && (lint "true" "--quiet" "gis")

@@ -41,7 +41,9 @@ export default defineConfig({
     fullyParallel: false,
     workers: 1,
     forbidOnly: !!process.env['CI'],
-    reporter: [['list'], ['html', {open: 'never'}]],
+    // one folder per app, since every app runs on its own
+    reporter: [['list'], ['html', {open: 'never', outputFolder: `playwright-report/${appName}`}]],
+    outputDir: `test-results/${appName}`,
     timeout: 120_000,
     expect: {
         toMatchSnapshot: {
