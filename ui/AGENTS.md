@@ -17,6 +17,7 @@ Inside this directory, drop the module prefix from the `just` recipes below (`ju
   Building `core` or `common` writes to `dist/`; delete that output afterwards (see below).
 - Lint: `just ui lint [--project=gis] [--fix]` (prettier + eslint)
 - Test: `just ui test [--project=gis] [--include=<path>] [--ci] [filter]` (vitest). By default tests run in jsdom. `--ci` runs them in headless Chromium via Playwright, as CI does. Use it when a test passes locally but fails in CI.
+- Screenshots: `node scripts/screenshots.mjs --base <url> --out <dir> --prefix <name> scripts/screenshots-gis.json` clicks through the flows in the JSON file against a served app and saves one screenshot per flow, e.g. to compare a styling change with `main`.
 
 ## Structure
 
