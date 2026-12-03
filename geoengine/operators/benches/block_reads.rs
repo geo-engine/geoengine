@@ -414,6 +414,7 @@ impl Counts {
                 stored: self.cache.stored - earlier.cache.stored,
                 inserts_joined: self.cache.inserts_joined - earlier.cache.inserts_joined,
                 reads_joined: self.cache.reads_joined - earlier.cache.reads_joined,
+                tiles_joined: self.cache.tiles_joined - earlier.cache.tiles_joined,
             },
         }
     }
