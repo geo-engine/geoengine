@@ -430,7 +430,6 @@ All URIs are relative to *https://geoengine.io/api*
 - [RasterDataType](docs/RasterDataType.md)
 - [RasterDatasetFromProcessingGraph](docs/RasterDatasetFromProcessingGraph.md)
 - [RasterFootprints](docs/RasterFootprints.md)
-- [RasterFootprintsDetail](docs/RasterFootprintsDetail.md)
 - [RasterOperator](docs/RasterOperator.md)
 - [RasterPropertiesEntryType](docs/RasterPropertiesEntryType.md)
 - [RasterPropertiesKey](docs/RasterPropertiesKey.md)

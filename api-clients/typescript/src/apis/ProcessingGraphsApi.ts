@@ -43,11 +43,6 @@ import {
     RasterFootprintsToJSON,
 } from '../models/RasterFootprints';
 import {
-    type RasterFootprintsDetail,
-    RasterFootprintsDetailFromJSON,
-    RasterFootprintsDetailToJSON,
-} from '../models/RasterFootprintsDetail';
-import {
     type RasterStreamWebsocketResultType,
     RasterStreamWebsocketResultTypeFromJSON,
     RasterStreamWebsocketResultTypeToJSON,
@@ -108,10 +103,11 @@ export interface GetProcessingGraphFootprintsHandlerRequest {
      */
     limit?: number;
     /**
-     * How much the footprints tell. `timeSteps`: only which time steps have data, without
-     * `bounds`. `areas` (the default): also the boxes in which each step may have data.
+     * Whether the answer has the boxes in which each time step may have data (the default).
+     * `false`: only which time steps have data, without `bounds`. This is much cheaper for
+     * catalogs that can count items, and it does not reject large areas that they can count.
      */
-    detail?: RasterFootprintsDetail;
+    includeAreas?: boolean;
 }
 
 export interface GetProcessingGraphMetadataHandlerRequest {
@@ -336,8 +332,8 @@ export class ProcessingGraphsApi extends runtime.BaseAPI {
             queryParameters['limit'] = requestParameters['limit'];
         }
 
-        if (requestParameters['detail'] != null) {
-            queryParameters['detail'] = requestParameters['detail'];
+        if (requestParameters['includeAreas'] != null) {
+            queryParameters['includeAreas'] = requestParameters['includeAreas'];
         }
 
         const headerParameters: runtime.HTTPHeaders = {};

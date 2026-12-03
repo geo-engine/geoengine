@@ -14,7 +14,6 @@ import { type ProcessingGraph } from '../models/ProcessingGraph';
 import { type ProvenanceEntry } from '../models/ProvenanceEntry';
 import { type RasterDatasetFromProcessingGraph } from '../models/RasterDatasetFromProcessingGraph';
 import { type RasterFootprints } from '../models/RasterFootprints';
-import { type RasterFootprintsDetail } from '../models/RasterFootprintsDetail';
 import { type RasterStreamWebsocketResultType } from '../models/RasterStreamWebsocketResultType';
 import { type SpatialPartition2D } from '../models/SpatialPartition2D';
 import { type TaskResponse } from '../models/TaskResponse';
@@ -57,10 +56,11 @@ export interface GetProcessingGraphFootprintsHandlerRequest {
      */
     limit?: number;
     /**
-     * How much the footprints tell. `timeSteps`: only which time steps have data, without
-     * `bounds`. `areas` (the default): also the boxes in which each step may have data.
+     * Whether the answer has the boxes in which each time step may have data (the default).
+     * `false`: only which time steps have data, without `bounds`. This is much cheaper for
+     * catalogs that can count items, and it does not reject large areas that they can count.
      */
-    detail?: RasterFootprintsDetail;
+    includeAreas?: boolean;
 }
 export interface GetProcessingGraphMetadataHandlerRequest {
     /**

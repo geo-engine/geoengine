@@ -3876,12 +3876,12 @@
             }
           },
           {
-            "name": "detail",
+            "name": "includeAreas",
             "in": "query",
-            "description": "How much the footprints tell. `timeSteps`: only which time steps have data, without\n`bounds`. `areas` (the default): also the boxes in which each step may have data.",
+            "description": "Whether the answer has the boxes in which each time step may have data (the default).\n`false`: only which time steps have data, without `bounds`. This is much cheaper for\ncatalogs that can count items, and it does not reject large areas that they can count.",
             "required": false,
             "schema": {
-              "$ref": "#/components/schemas/RasterFootprintsDetail"
+              "type": "boolean"
             }
           }
         ],
@@ -13365,14 +13365,6 @@
           }
         }
       },
-      "RasterFootprintsDetail": {
-        "type": "string",
-        "description": "How much the footprints of the time steps tell.",
-        "enum": [
-          "timeSteps",
-          "areas"
-        ]
-      },
       "RasterOperator": {
         "oneOf": [
           {
@@ -16808,7 +16800,7 @@
             "items": {
               "$ref": "#/components/schemas/SpatialPartition2D"
             },
-            "description": "The boxes in which the step may have data. Empty if the status is not `data`, or if only\nthe time steps were asked for (`detail=timeSteps`)."
+            "description": "The boxes in which the step may have data. Empty if the status is not `data`, or if only\nthe time steps were asked for (`includeAreas=false`)."
           }
         }
       },
