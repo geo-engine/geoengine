@@ -24,12 +24,13 @@ use gdal::raster::GdalType;
 use geoengine_datatypes::{
     dataset::NamedData,
     primitives::{
-        BandSelection, CacheHint, CacheTtlSeconds, RasterQueryRectangle, SpatialResolution,
-        TimeInterval, TryIrregularTimeFillIterExt, TryRegularTimeFillIterExt,
+        AxisAlignedRectangle, BandSelection, CacheHint, CacheTtlSeconds, RasterQueryRectangle,
+        SpatialPartition2D, SpatialResolution, TimeInterval, TryIrregularTimeFillIterExt,
+        TryRegularTimeFillIterExt,
     },
     raster::{
-        GridBoundingBox2D, Pixel, RasterDataType, RasterTile2D, SpatialGridDefinition,
-        TilingSpecification, TilingStrategy,
+        GridBoundingBox2D, GridIntersection, Pixel, RasterDataType, RasterTile2D,
+        SpatialGridDefinition, TilingSpecification, TilingStrategy,
     },
 };
 use itertools::Itertools;
@@ -344,12 +345,58 @@ where
         _detail: crate::engine::FootprintDetail,
         ctx: &'a dyn crate::engine::QueryContext,
     ) -> Result<futures::stream::BoxStream<'a, Result<crate::engine::Footprint>>> {
-        // shortcut: data anywhere, it could tell the bounds of the files of each step, as the multi
-        // band GDAL source does
-        Ok(crate::engine::unknown_footprints(
-            self.time_query(query.time_interval(), ctx).await?,
+        // the time steps of `time_query`, each with the areas of the files of the slices in it;
+        // the answer is exact either way
+        let time_steps = self.time_query(query.time_interval(), ctx).await?;
+        let q_bounds = self
+            .raster_result_descriptor()
+            .tiling_grid_definition(ctx.tiling_specification())
+            .tiling_grid_bounds();
+        let loading_info = self
+            .meta_data
+            .loading_info(RasterQueryRectangle::new(
+                q_bounds,
+                query.time_interval(),
+                BandSelection::first(),
+            ))
+            .await?;
+
+        let geo_transform = self
+            .produced_result_descriptor
+            .tiling_grid_definition(self.tiling_specification)
+            .tiling_geo_transform();
+        let query_bounds = query.spatial_bounds();
+        let max_boxes = ctx.footprint_boxes_per_step_limit();
+        let default_cache_ttl = self.default_cache_ttl;
+        let files = stream::iter(loading_info.info).map_ok(move |slice| crate::engine::Footprint {
+            time: slice.time,
+            cache_ttl: slice.cache_ttl.unwrap_or(default_cache_ttl),
+            bounds: crate::engine::FootprintBounds::from_boxes(
+                slice.params.and_then(|params| {
+                    geo_transform
+                        .spatial_to_grid_bounds(&file_area(&params))
+                        .intersection(&query_bounds)
+                }),
+                max_boxes,
+            ),
+        });
+        Ok(crate::engine::window_footprints(
+            time_steps,
+            files.boxed(),
+            crate::engine::WindowRule::Union,
+            max_boxes,
         ))
     }
+}
+
+/// The area a file covers, also for a file whose rows go from south to north.
+fn file_area(params: &crate::source::GdalDatasetParameters) -> SpatialPartition2D {
+    let area = params.spatial_grid_definition().spatial_partition();
+    let (a, b) = (area.upper_left(), area.lower_right());
+    SpatialPartition2D::new_unchecked(
+        (a.x.min(b.x), a.y.max(b.y)).into(),
+        (a.x.max(b.x), a.y.min(b.y)).into(),
+    )
 }
 
 pub type GdalSource = SourceOperator<GdalSourceParameters>;
@@ -934,6 +981,71 @@ mod tests {
             params.file_not_found_handling,
             replaced.file_not_found_handling
         );
+    }
+
+    /// A step with a file has its area, cut to the query; a step without a file, here the month
+    /// before the data starts, has none.
+    #[tokio::test]
+    async fn it_has_the_footprints_of_the_files_of_its_steps() {
+        use crate::engine::FootprintDetail;
+        use crate::engine::footprint_test_util::{assert_data_within_footprints, boxes};
+        use std::str::FromStr;
+
+        let mut exe_ctx = MockExecutionContext::test_default();
+        let query_ctx = exe_ctx.mock_query_context_test_default();
+        let id = add_ndvi_dataset(&mut exe_ctx);
+        let processor = GdalSource {
+            params: GdalSourceParameters::new(id),
+        }
+        .typed()
+        .initialize(ProcessingGraphOperatorPath::initialize_root(), &exe_ctx)
+        .await
+        .unwrap()
+        .query_processor()
+        .unwrap()
+        .get_u8()
+        .unwrap();
+        // whole tiles, as the tiles of the answer are whole
+        let query = RasterQueryRectangle::new(
+            GridBoundingBox2D::new([-512, -512], [511, 511]).unwrap(),
+            TimeInterval::new_unchecked(
+                TimeInstance::from_str("2013-12-01T00:00:00.000Z").unwrap(),
+                TimeInstance::from_str("2014-02-01T00:00:00.000Z").unwrap(),
+            ),
+            BandSelection::first(),
+        );
+
+        let footprints: Vec<_> = processor
+            .footprint_query(query.clone(), FootprintDetail::Areas, &query_ctx)
+            .await
+            .unwrap()
+            .try_collect()
+            .await
+            .unwrap();
+        let times: Vec<_> = processor
+            .time_query(query.time_interval(), &query_ctx)
+            .await
+            .unwrap()
+            .try_collect()
+            .await
+            .unwrap();
+        let tiles: Vec<_> = processor
+            .raster_query(query.clone(), &query_ctx)
+            .await
+            .unwrap()
+            .try_collect()
+            .await
+            .unwrap();
+
+        assert_eq!(
+            footprints.iter().map(|step| step.time).collect::<Vec<_>>(),
+            times
+        );
+        assert_eq!(footprints.len(), 2);
+        assert!(footprints[0].bounds.is_empty());
+        // the file covers the whole world, so all of the query
+        assert_eq!(boxes(&footprints[1].bounds), [query.spatial_bounds()]);
+        assert_data_within_footprints(&tiles, &footprints);
     }
 
     #[tokio::test]

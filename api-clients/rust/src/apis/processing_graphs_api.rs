@@ -141,14 +141,14 @@ pub async fn get_processing_graph_all_metadata_zip_handler(configuration: &confi
     }
 }
 
-pub async fn get_processing_graph_footprints_handler(configuration: &configuration::Configuration, id: &str, spatial_bounds: &str, time_interval: &str, attributes: &str, limit: Option<i32>, detail: Option<models::RasterFootprintsDetail>) -> Result<models::RasterFootprints, Error<GetProcessingGraphFootprintsHandlerError>> {
+pub async fn get_processing_graph_footprints_handler(configuration: &configuration::Configuration, id: &str, spatial_bounds: &str, time_interval: &str, attributes: &str, limit: Option<i32>, include_areas: Option<bool>) -> Result<models::RasterFootprints, Error<GetProcessingGraphFootprintsHandlerError>> {
     // add a prefix to parameters to efficiently prevent name collisions
     let p_path_id = id;
     let p_query_spatial_bounds = spatial_bounds;
     let p_query_time_interval = time_interval;
     let p_query_attributes = attributes;
     let p_query_limit = limit;
-    let p_query_detail = detail;
+    let p_query_include_areas = include_areas;
 
     let uri_str = format!("{}/processingGraphs/{id}/footprints", configuration.base_path, id=crate::apis::urlencode(p_path_id));
     let mut req_builder = configuration.client.request(reqwest::Method::GET, &uri_str);
@@ -159,8 +159,8 @@ pub async fn get_processing_graph_footprints_handler(configuration: &configurati
     if let Some(ref param_value) = p_query_limit {
         req_builder = req_builder.query(&[("limit", &param_value.to_string())]);
     }
-    if let Some(ref param_value) = p_query_detail {
-        req_builder = req_builder.query(&[("detail", &param_value.to_string())]);
+    if let Some(ref param_value) = p_query_include_areas {
+        req_builder = req_builder.query(&[("includeAreas", &param_value.to_string())]);
     }
     if let Some(ref user_agent) = configuration.user_agent {
         req_builder = req_builder.header(reqwest::header::USER_AGENT, user_agent.clone());

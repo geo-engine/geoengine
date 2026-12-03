@@ -74,7 +74,7 @@ Name | Type | Description  | Required | Notes
 
 ## get_processing_graph_footprints_handler
 
-> models::RasterFootprints get_processing_graph_footprints_handler(id, spatial_bounds, time_interval, attributes, limit, detail)
+> models::RasterFootprints get_processing_graph_footprints_handler(id, spatial_bounds, time_interval, attributes, limit, include_areas)
 Gets when and where the data of a raster processing graph may exist.
 
 ### Parameters
@@ -87,7 +87,7 @@ Name | Type | Description  | Required | Notes
 **time_interval** | **String** |  | [required] |
 **attributes** | **String** |  | [required] |
 **limit** | Option<**i32**> | The number of time steps to answer. At most, and by default, 100. |  |
-**detail** | Option<[**RasterFootprintsDetail**](RasterFootprintsDetail.md)> | How much the footprints tell. `timeSteps`: only which time steps have data, without `bounds`. `areas` (the default): also the boxes in which each step may have data. |  |
+**include_areas** | Option<**bool**> | Whether the answer has the boxes in which each time step may have data (the default). `false`: only which time steps have data, without `bounds`. This is much cheaper for catalogs that can count items, and it does not reject large areas that they can count. |  |
 
 ### Return type
 

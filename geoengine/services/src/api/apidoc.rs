@@ -5,9 +5,7 @@ use crate::{
             datasets::VolumeFileLayersResponse,
             permissions::{PermissionListing, PermissionRequest, Resource},
             plots::WrappedPlotOutput,
-            processing_graphs::{
-                ProvenanceEntry, RasterFootprintsDetail, RasterStreamWebsocketResultType,
-            },
+            processing_graphs::{ProvenanceEntry, RasterStreamWebsocketResultType},
             spatial_references::{AxisOrder, SpatialReferenceSpecification},
             tasks::TaskResponse,
             upload::{UploadFileLayersResponse, UploadFilesResponse},
@@ -417,7 +415,6 @@ use utoipa::{
             ProjectLayer,
             LayerVisibility,
             RasterStreamWebsocketResultType,
-            RasterFootprintsDetail,
             CacheTtlSeconds,
 
             SpatialGridDefinition,

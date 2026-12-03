@@ -158,7 +158,7 @@ example().catch(console.error);
 
 ## getProcessingGraphFootprintsHandler
 
-> RasterFootprints getProcessingGraphFootprintsHandler(id, spatialBounds, timeInterval, attributes, limit, detail)
+> RasterFootprints getProcessingGraphFootprintsHandler(id, spatialBounds, timeInterval, attributes, limit, includeAreas)
 
 Gets when and where the data of a raster processing graph may exist.
 
@@ -190,8 +190,8 @@ async function example() {
     attributes: attributes_example,
     // number | The number of time steps to answer. At most, and by default, 100. (optional)
     limit: 56,
-    // RasterFootprintsDetail | How much the footprints tell. `timeSteps`: only which time steps have data, without `bounds`. `areas` (the default): also the boxes in which each step may have data. (optional)
-    detail: ...,
+    // boolean | Whether the answer has the boxes in which each time step may have data (the default). `false`: only which time steps have data, without `bounds`. This is much cheaper for catalogs that can count items, and it does not reject large areas that they can count. (optional)
+    includeAreas: true,
   } satisfies GetProcessingGraphFootprintsHandlerRequest;
 
   try {
@@ -216,7 +216,7 @@ example().catch(console.error);
 | **timeInterval** | `string` |  | [Defaults to `undefined`] |
 | **attributes** | `string` |  | [Defaults to `undefined`] |
 | **limit** | `number` | The number of time steps to answer. At most, and by default, 100. | [Optional] [Defaults to `undefined`] |
-| **detail** | `RasterFootprintsDetail` | How much the footprints tell. &#x60;timeSteps&#x60;: only which time steps have data, without &#x60;bounds&#x60;. &#x60;areas&#x60; (the default): also the boxes in which each step may have data. | [Optional] [Defaults to `undefined`] [Enum: timeSteps, areas] |
+| **includeAreas** | `boolean` | Whether the answer has the boxes in which each time step may have data (the default). &#x60;false&#x60;: only which time steps have data, without &#x60;bounds&#x60;. This is much cheaper for catalogs that can count items, and it does not reject large areas that they can count. | [Optional] [Defaults to `undefined`] |
 
 ### Return type
 

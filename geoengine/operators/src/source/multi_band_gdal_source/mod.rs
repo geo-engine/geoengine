@@ -357,12 +357,17 @@ where
 
         let parts = Self::read_ahead(
             self.meta_data
-                .footprints(spatial_query_rectangle(&query, tiling_grid), detail)
+                .footprints(
+                    spatial_query_rectangle(&query, tiling_grid),
+                    detail,
+                    ctx.footprint_purpose(),
+                )
                 .await?,
             ctx,
         )
         .await?;
 
+        let default_cache_ttl = self.default_cache_ttl;
         Ok(parts
             .and_then(move |steps| {
                 // merging the boxes of many files is CPU work, which does not run on the async
@@ -370,17 +375,27 @@ where
                 let task = crate::util::spawn_blocking(move || {
                     steps
                         .into_iter()
-                        .map(|StepFootprint { time, areas }| {
-                            let bounds = FootprintBounds::from_boxes(
-                                areas.iter().filter_map(|area| {
-                                    geo_transform
-                                        .spatial_to_grid_bounds(area)
-                                        .intersection(&query_bounds)
-                                }),
-                                max_boxes,
-                            );
-                            Ok(Footprint { time, bounds })
-                        })
+                        .map(
+                            |StepFootprint {
+                                 time,
+                                 areas,
+                                 cache_ttl,
+                             }| {
+                                let bounds = FootprintBounds::from_boxes(
+                                    areas.iter().filter_map(|area| {
+                                        geo_transform
+                                            .spatial_to_grid_bounds(area)
+                                            .intersection(&query_bounds)
+                                    }),
+                                    max_boxes,
+                                );
+                                Ok(Footprint {
+                                    time,
+                                    bounds,
+                                    cache_ttl: cache_ttl.unwrap_or(default_cache_ttl),
+                                })
+                            },
+                        )
                         .collect::<Vec<Result<Footprint>>>()
                 });
                 async move { Ok(task.await?) }
@@ -1166,6 +1181,7 @@ mod tests {
             &self,
             query: QueryRectangle<SpatialPartition2D, BandSelection>,
             detail: FootprintDetail,
+            _purpose: crate::engine::FootprintPurpose,
         ) -> Result<MultiBandGdalFootprints> {
             let knows_availability =
                 detail == FootprintDetail::TimeSteps && self.knows_availability;
@@ -1184,7 +1200,11 @@ mod tests {
                             } else {
                                 vec![]
                             };
-                            StepFootprint { time: step, areas }
+                            StepFootprint {
+                                time: step,
+                                areas,
+                                cache_ttl: None,
+                            }
                         })
                         .collect()
                 })
@@ -1388,6 +1408,8 @@ mod tests {
         let partition = files[0].spatial_partition;
         let dataset_name =
             add_multi_tile_dataset(&mut execution_context, files, vec![january, february]);
+        // the footprints hold as long as the tiles of the source
+        let cache_ttl = execution_context.default_cache_ttl();
 
         let processor = MultiBandGdalSource {
             params: GdalSourceParameters::new(dataset_name),
@@ -1437,10 +1459,12 @@ mod tests {
                         [geo_transform.spatial_to_grid_bounds(&partition)],
                         crate::engine::DEFAULT_FOOTPRINT_BOXES_PER_STEP_LIMIT,
                     ),
+                    cache_ttl,
                 },
                 Footprint {
                     time: february,
                     bounds: FootprintBounds::empty(),
+                    cache_ttl,
                 },
             ]
         );

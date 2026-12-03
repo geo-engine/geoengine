@@ -5827,6 +5827,7 @@ mod tests {
             .footprints(
                 query.clone(),
                 geoengine_operators::engine::FootprintDetail::Areas,
+                geoengine_operators::engine::FootprintPurpose::Query,
             )
             .await?
             .try_collect()
