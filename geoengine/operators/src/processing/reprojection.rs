@@ -125,7 +125,12 @@ impl InitializedVectorReprojection {
     }
 }
 
-pub(crate) fn compute_output_spatial_grid(
+/// The grid of `in_spatial_grid_descriptor` reprojected with `params`, clipped to the area of use of
+/// the target spatial reference.
+///
+/// # Errors
+/// If the spatial references have no projection or area of use, or the grid lies outside of it.
+pub fn compute_output_spatial_grid(
     in_spatial_grid_descriptor: SpatialGridDescriptor,
     in_spatial_bounds: SpatialPartition2D,
     in_srs: SpatialReference,
@@ -150,7 +155,16 @@ pub(crate) fn compute_output_spatial_grid(
         }
     };
     let out_spatial_grid = out_spatial_grid.ok_or(error::Error::ReprojectionFailed)?;
-    Ok(out_spatial_grid)
+
+    // The grid is snapped outward to whole input pixels, which near the edge of the area of use
+    // (e.g. at the poles in EPSG:3857) can reach far beyond it, and the farther the coarser the
+    // input, e.g. an overview level. Clipped, all input resolutions give the same bounds.
+    let target_area: SpatialPartition2D =
+        params.target_spatial_reference.area_of_use_projected()?;
+    out_spatial_grid.try_map(|grid| {
+        grid.intersection(&grid.spatial_bounds_to_compatible_spatial_grid(target_area))
+            .ok_or(error::Error::ReprojectionFailed)
+    })
 }
 
 #[async_trait]

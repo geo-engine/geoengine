@@ -86,6 +86,7 @@ pub use remove_tile_overlap::{
 };
 pub use reprojection::{
     DeriveOutRasterSpecsSource, InitializedVectorReprojection, Reprojection, ReprojectionParams,
+    compute_output_spatial_grid,
 };
 pub use retile::{ReTile, ReTileParams, ReTileProcessor};
 pub use temporal_raster_aggregation::{
