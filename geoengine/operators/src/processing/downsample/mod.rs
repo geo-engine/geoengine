@@ -17,8 +17,7 @@ use geoengine_datatypes::primitives::{BandSelection, CacheHint, Coordinate2D};
 use geoengine_datatypes::primitives::{RasterQueryRectangle, SpatialResolution, TimeInterval};
 use geoengine_datatypes::raster::{
     ChangeGridBounds, GeoTransform, GridBoundingBox2D, GridContains, GridIdx2D, GridIndexAccess,
-    GridOrEmpty, Pixel, RasterTile2D, TileInformation, TilingSpecification,
-    UpdateIndexedElementsParallel,
+    GridOrEmpty, Pixel, RasterTile2D, TileInformation, UpdateIndexedElementsParallel,
 };
 use rayon::ThreadPool;
 use serde::{Deserialize, Serialize};
@@ -180,7 +179,6 @@ where
 {
     source: Q,
     out_result_descriptor: RasterResultDescriptor,
-    tiling_specification: TilingSpecification,
 }
 
 impl<Q, P> DownsampleProcessor<Q, P>
@@ -188,15 +186,10 @@ where
     Q: RasterQueryProcessor<RasterType = P>,
     P: Copy,
 {
-    pub fn new(
-        source: Q,
-        out_result_descriptor: RasterResultDescriptor,
-        tiling_specification: TilingSpecification,
-    ) -> Self {
+    pub fn new(source: Q, out_result_descriptor: RasterResultDescriptor) -> Self {
         Self {
             source,
             out_result_descriptor,
-            tiling_specification,
         }
     }
 }
@@ -244,19 +237,15 @@ where
             return self.source.query(query, ctx).await;
         }
 
-        let tiling_grid_definition =
-            out_spatial_grid.tiling_grid_definition(ctx.tiling_specification());
+        let tiling_grid_definition = out_spatial_grid.tiling_grid_definition();
         // This is the tiling strategy we want to fill
         let tiling_strategy: geoengine_datatypes::raster::TilingStrategy =
-            tiling_grid_definition.generate_data_tiling_strategy();
+            tiling_grid_definition.tiling_strategy();
 
         let sub_query = DownsampleSubQuery::<_, P> {
-            input_geo_transform: in_spatial_grid
-                .tiling_grid_definition(ctx.tiling_specification())
-                .tiling_geo_transform(),
-            output_geo_transform: tiling_grid_definition.tiling_geo_transform(),
+            input_geo_transform: in_spatial_grid.tiling_grid_definition().geo_transform,
+            output_geo_transform: tiling_grid_definition.geo_transform,
             fold_fn: fold_future,
-            tiling_specification: self.tiling_specification,
             _phantom_pixel_type: PhantomData,
         };
 
@@ -282,7 +271,6 @@ pub struct DownsampleSubQuery<F, T> {
     input_geo_transform: GeoTransform,
     output_geo_transform: GeoTransform,
     fold_fn: F,
-    tiling_specification: TilingSpecification,
     _phantom_pixel_type: PhantomData<T>,
 }
 
@@ -311,7 +299,6 @@ where
             tile_info,
             &query_rect,
             pool.clone(),
-            self.tiling_specification,
         )
         .boxed()
     }
@@ -414,7 +401,6 @@ pub fn create_accu<T: Pixel>(
     tile_info: TileInformation,
     _query_rect: &RasterQueryRectangle,
     pool: Arc<ThreadPool>,
-    _tiling_specification: TilingSpecification,
 ) -> impl Future<Output = Result<DownsampleAccu<T>>> + use<T> {
     crate::util::spawn_blocking(move || {
         DownsampleAccu::new(
@@ -495,7 +481,9 @@ mod tests {
     use crate::mock::{MockRasterSource, MockRasterSourceParams};
     use futures::StreamExt;
     use geoengine_datatypes::primitives::TimeStep;
-    use geoengine_datatypes::raster::{Grid, GridShape2D, RasterDataType, TileIdx, TileSize};
+    use geoengine_datatypes::raster::TileSize;
+    use geoengine_datatypes::raster::TilingSpecification;
+    use geoengine_datatypes::raster::{Grid, RasterDataType, TileIdx};
     use geoengine_datatypes::spatial_reference::SpatialReference;
     use geoengine_datatypes::util::test::TestDefault;
 
@@ -529,12 +517,10 @@ mod tests {
 
         let in_geo_transform = GeoTransform::new_unchecked(Coordinate2D::new(0.0, 0.0), 1.0, -1.0);
         let out_geo_transform = GeoTransform::new_unchecked(Coordinate2D::new(0.0, 0.0), 2.0, -2.0);
-        let tile_size = GridShape2D {
-            shape_array: [4, 4],
-        };
+        let tile_size = TileSize::new_unchecked(4, 4);
 
         let exe_ctx = MockExecutionContext::new_with_tiling_spec_and_thread_count(
-            TilingSpecification::new(TileSize::new_unchecked(tile_size.y(), tile_size.x())),
+            TilingSpecification::new(tile_size),
             8,
         );
 
@@ -545,7 +531,7 @@ mod tests {
                 band: 0,
                 global_geo_transform: in_geo_transform,
                 grid_array: Grid::new(
-                    tile_size,
+                    tile_size.grid_shape(),
                     vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16],
                 )
                 .unwrap()
@@ -559,7 +545,7 @@ mod tests {
                 band: 0,
                 global_geo_transform: in_geo_transform,
                 grid_array: Grid::new(
-                    tile_size,
+                    tile_size.grid_shape(),
                     vec![
                         21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36,
                     ],
@@ -575,7 +561,7 @@ mod tests {
                 band: 0,
                 global_geo_transform: in_geo_transform,
                 grid_array: Grid::new(
-                    tile_size,
+                    tile_size.grid_shape(),
                     vec![
                         41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56,
                     ],
@@ -591,7 +577,7 @@ mod tests {
                 band: 0,
                 global_geo_transform: in_geo_transform,
                 grid_array: Grid::new(
-                    tile_size,
+                    tile_size.grid_shape(),
                     vec![
                         61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76,
                     ],
@@ -619,6 +605,7 @@ mod tests {
             spatial_grid: SpatialGridDescriptor::source_from_parts(
                 in_geo_transform,
                 GridBoundingBox2D::new_min_max(0, 7, 0, 7).unwrap(),
+                TileSize::new_unchecked(256, 256),
             ),
             bands: RasterBandDescriptors::new_single_band(),
         };
@@ -712,12 +699,10 @@ mod tests {
 
         let in_geo_transform = GeoTransform::new_unchecked(Coordinate2D::new(0.0, 0.0), 1.0, -1.0);
         let out_geo_transform = GeoTransform::new_unchecked(Coordinate2D::new(0.0, 0.0), 3.0, -3.0);
-        let tile_size = GridShape2D {
-            shape_array: [3, 3],
-        };
+        let tile_size = TileSize::new_unchecked(3, 3);
 
         let exe_ctx = MockExecutionContext::new_with_tiling_spec_and_thread_count(
-            TilingSpecification::new(TileSize::new_unchecked(tile_size.y(), tile_size.x())),
+            TilingSpecification::new(tile_size),
             8,
         );
 
@@ -727,7 +712,7 @@ mod tests {
                 tile_position: TileIdx::new_y_x(0, 0),
                 band: 0,
                 global_geo_transform: in_geo_transform,
-                grid_array: Grid::new(tile_size, vec![0, 1, 2, 3, 4, 5, 6, 7, 8])
+                grid_array: Grid::new(tile_size.grid_shape(), vec![0, 1, 2, 3, 4, 5, 6, 7, 8])
                     .unwrap()
                     .into(),
                 properties: Default::default(),
@@ -738,9 +723,12 @@ mod tests {
                 tile_position: TileIdx::new_y_x(0, 1),
                 band: 0,
                 global_geo_transform: in_geo_transform,
-                grid_array: Grid::new(tile_size, vec![10, 11, 12, 13, 14, 15, 16, 17, 18])
-                    .unwrap()
-                    .into(),
+                grid_array: Grid::new(
+                    tile_size.grid_shape(),
+                    vec![10, 11, 12, 13, 14, 15, 16, 17, 18],
+                )
+                .unwrap()
+                .into(),
                 properties: Default::default(),
                 cache_hint: CacheHint::no_cache(),
             },
@@ -749,9 +737,12 @@ mod tests {
                 tile_position: TileIdx::new_y_x(0, 2),
                 band: 0,
                 global_geo_transform: in_geo_transform,
-                grid_array: Grid::new(tile_size, vec![20, 21, 22, 23, 24, 25, 26, 27, 28])
-                    .unwrap()
-                    .into(),
+                grid_array: Grid::new(
+                    tile_size.grid_shape(),
+                    vec![20, 21, 22, 23, 24, 25, 26, 27, 28],
+                )
+                .unwrap()
+                .into(),
                 properties: Default::default(),
                 cache_hint: CacheHint::no_cache(),
             },
@@ -760,9 +751,12 @@ mod tests {
                 tile_position: TileIdx::new_y_x(1, 0),
                 band: 0,
                 global_geo_transform: in_geo_transform,
-                grid_array: Grid::new(tile_size, vec![30, 31, 32, 33, 34, 35, 36, 37, 38])
-                    .unwrap()
-                    .into(),
+                grid_array: Grid::new(
+                    tile_size.grid_shape(),
+                    vec![30, 31, 32, 33, 34, 35, 36, 37, 38],
+                )
+                .unwrap()
+                .into(),
                 properties: Default::default(),
                 cache_hint: CacheHint::no_cache(),
             },
@@ -771,9 +765,12 @@ mod tests {
                 tile_position: TileIdx::new_y_x(1, 1),
                 band: 0,
                 global_geo_transform: in_geo_transform,
-                grid_array: Grid::new(tile_size, vec![40, 41, 42, 43, 44, 45, 46, 47, 48])
-                    .unwrap()
-                    .into(),
+                grid_array: Grid::new(
+                    tile_size.grid_shape(),
+                    vec![40, 41, 42, 43, 44, 45, 46, 47, 48],
+                )
+                .unwrap()
+                .into(),
                 properties: Default::default(),
                 cache_hint: CacheHint::no_cache(),
             },
@@ -782,9 +779,12 @@ mod tests {
                 tile_position: TileIdx::new_y_x(1, 2),
                 band: 0,
                 global_geo_transform: in_geo_transform,
-                grid_array: Grid::new(tile_size, vec![50, 51, 52, 53, 54, 55, 56, 57, 58])
-                    .unwrap()
-                    .into(),
+                grid_array: Grid::new(
+                    tile_size.grid_shape(),
+                    vec![50, 51, 52, 53, 54, 55, 56, 57, 58],
+                )
+                .unwrap()
+                .into(),
                 properties: Default::default(),
                 cache_hint: CacheHint::no_cache(),
             },
@@ -793,9 +793,12 @@ mod tests {
                 tile_position: TileIdx::new_y_x(2, 0),
                 band: 0,
                 global_geo_transform: in_geo_transform,
-                grid_array: Grid::new(tile_size, vec![60, 61, 62, 63, 64, 65, 66, 67, 68])
-                    .unwrap()
-                    .into(),
+                grid_array: Grid::new(
+                    tile_size.grid_shape(),
+                    vec![60, 61, 62, 63, 64, 65, 66, 67, 68],
+                )
+                .unwrap()
+                .into(),
                 properties: Default::default(),
                 cache_hint: CacheHint::no_cache(),
             },
@@ -804,9 +807,12 @@ mod tests {
                 tile_position: TileIdx::new_y_x(2, 1),
                 band: 0,
                 global_geo_transform: in_geo_transform,
-                grid_array: Grid::new(tile_size, vec![70, 71, 72, 73, 74, 75, 76, 77, 78])
-                    .unwrap()
-                    .into(),
+                grid_array: Grid::new(
+                    tile_size.grid_shape(),
+                    vec![70, 71, 72, 73, 74, 75, 76, 77, 78],
+                )
+                .unwrap()
+                .into(),
                 properties: Default::default(),
                 cache_hint: CacheHint::no_cache(),
             },
@@ -815,9 +821,12 @@ mod tests {
                 tile_position: TileIdx::new_y_x(2, 2),
                 band: 0,
                 global_geo_transform: in_geo_transform,
-                grid_array: Grid::new(tile_size, vec![80, 81, 82, 83, 84, 85, 86, 87, 88])
-                    .unwrap()
-                    .into(),
+                grid_array: Grid::new(
+                    tile_size.grid_shape(),
+                    vec![80, 81, 82, 83, 84, 85, 86, 87, 88],
+                )
+                .unwrap()
+                .into(),
                 properties: Default::default(),
                 cache_hint: CacheHint::no_cache(),
             },
@@ -839,6 +848,7 @@ mod tests {
             spatial_grid: SpatialGridDescriptor::source_from_parts(
                 in_geo_transform,
                 GridBoundingBox2D::new_min_max(0, 8, 0, 8).unwrap(),
+                TileSize::new_unchecked(256, 256),
             ),
             bands: RasterBandDescriptors::new_single_band(),
         };

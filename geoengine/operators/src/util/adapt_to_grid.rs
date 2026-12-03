@@ -218,6 +218,7 @@ mod tests {
                     spatial_grid: SpatialGridDescriptor::source_from_parts(
                         GeoTransform::new(Coordinate2D::new(0., 0.), 1., -1.).unwrap(),
                         GridBoundingBox2D::new_min_max(0, 7, 0, 7).unwrap(),
+                        geoengine_datatypes::raster::TileSize::default_512(),
                     ),
                     bands: RasterBandDescriptors::new_single_band(),
                 },
@@ -359,6 +360,7 @@ mod tests {
                     spatial_grid: SpatialGridDescriptor::source_from_parts(
                         GeoTransform::new(Coordinate2D::new(0., 0.), 1., -1.).unwrap(),
                         GridBoundingBox2D::new_min_max(0, 7, 0, 7).unwrap(),
+                        geoengine_datatypes::raster::TileSize::default_512(),
                     ),
                     bands: RasterBandDescriptors::new_single_band(),
                 },
@@ -494,12 +496,10 @@ mod tests {
         use futures::StreamExt;
         use geoengine_datatypes::primitives::{BandSelection, RasterQueryRectangle};
 
-        let tiling = wrapped
-            .result_descriptor
-            .tiling_grid_definition(exe_ctx.tiling_specification());
+        let tiling = wrapped.result_descriptor.tiling_grid_definition();
         let first_tile = tiling
-            .generate_data_tiling_strategy()
-            .tile_information_iterator_from_pixel_bounds(tiling.tiling_grid_bounds())
+            .tiling_strategy()
+            .tile_information_iterator_from_pixel_bounds(tiling.pixel_bounds)
             .next()
             .unwrap();
         let processor = wrapped

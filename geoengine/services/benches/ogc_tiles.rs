@@ -193,13 +193,16 @@ async fn render(env: &Env, source: &TypedRasterOperator, tile: Tile, describe: b
             }
             .instrument(tracing::debug_span!("initialize"))
             .await;
-            let grid_bounds = wrapped
-                .result_descriptor
-                .spatial_grid_descriptor()
-                .tiling_grid_definition(exec_ctx.tiling_specification())
-                .tiling_spatial_grid_definition()
-                .spatial_bounds_to_compatible_spatial_grid(bounds)
-                .grid_bounds();
+            let grid_bounds = geoengine_datatypes::raster::TilingGrid::from_spatial_grid(
+                wrapped
+                    .result_descriptor
+                    .spatial_grid_descriptor()
+                    .spatial_grid,
+                exec_ctx.tiling_specification().tile_size,
+            )
+            .to_spatial_grid()
+            .spatial_bounds_to_compatible_spatial_grid(bounds)
+            .grid_bounds();
             (
                 wrapped.initialized_operator,
                 grid_bounds,

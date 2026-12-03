@@ -125,7 +125,12 @@ impl InitializedVectorReprojection {
     }
 }
 
-pub(crate) fn compute_output_spatial_grid(
+/// The grid of `in_spatial_grid_descriptor` reprojected with `params`, clipped to the area of use of
+/// the target spatial reference.
+///
+/// # Errors
+/// If the spatial references have no projection or area of use, or the grid lies outside of it.
+pub fn compute_output_spatial_grid(
     in_spatial_grid_descriptor: SpatialGridDescriptor,
     in_spatial_bounds: SpatialPartition2D,
     in_srs: SpatialReference,
@@ -150,7 +155,16 @@ pub(crate) fn compute_output_spatial_grid(
         }
     };
     let out_spatial_grid = out_spatial_grid.ok_or(error::Error::ReprojectionFailed)?;
-    Ok(out_spatial_grid)
+
+    // The grid is snapped outward to whole input pixels, which near the edge of the area of use
+    // (e.g. at the poles in EPSG:3857) can reach far beyond it, and the farther the coarser the
+    // input, e.g. an overview level. Clipped, all input resolutions give the same bounds.
+    let target_area: SpatialPartition2D =
+        params.target_spatial_reference.area_of_use_projected()?;
+    out_spatial_grid.try_map(|grid| {
+        grid.intersection(&grid.spatial_bounds_to_compatible_spatial_grid(target_area))
+            .ok_or(error::Error::ReprojectionFailed)
+    })
 }
 
 #[async_trait]
@@ -494,8 +508,8 @@ where
         let tiling_strat = self
             .result_descriptor
             .spatial_grid_descriptor()
-            .tiling_grid_definition(ctx.tiling_specification())
-            .generate_data_tiling_strategy();
+            .tiling_grid_definition()
+            .tiling_strategy();
 
         let time_stream = self.time_query(query.time_interval(), ctx).await?;
 
@@ -922,6 +936,7 @@ mod tests {
             spatial_grid: SpatialGridDescriptor::source_from_parts(
                 geo_transform,
                 GridBoundingBox2D::new([-2, 0], [1, 3]).unwrap(),
+                TileSize::new_unchecked(256, 256),
             ),
             bands: RasterBandDescriptors::new_single_band(),
         };
@@ -1041,9 +1056,9 @@ mod tests {
 
         let tlz = result_descritptor
             .spatial_grid_descriptor()
-            .tiling_grid_definition(query_ctx.tiling_specification())
-            .generate_data_tiling_strategy();
-        let query_tl_pixel = tlz.tile_idx_to_global_pixel_idx(TileIdx::new_y_x(-1, 0));
+            .tiling_grid_definition()
+            .tiling_strategy();
+        let query_tl_pixel = tlz.tile_idx_to_global_pixel_idx(TileIdx::new_y_x(0, 0));
         let query_bounds =
             GridBoundingBox2D::new(query_tl_pixel, query_tl_pixel + [511, 511]).unwrap();
 
@@ -1058,23 +1073,6 @@ mod tests {
 
         // get the worldfile
         // println!("{}", res[0].tile_geo_transform().worldfile_string());
-
-        // Write the tile to a file
-
-        /*
-        let mut buffer = std::fs::File::create("MOD13A2_M_NDVI_2014-04-01_tile-20_v6.rst")?;
-
-        std::io::Write::write(
-            &mut buffer,
-            res[0]
-                .clone()
-                .into_materialized_tile()
-                .grid_array
-                .inner_grid
-                .data
-                .as_slice(),
-        )?;
-        */
 
         // This check is against a tile produced by the operator itself. It was visually validated. TODO: rebuild when open issues are solved.
         // A perfect validation would be against a GDAL output generated like this:
@@ -1147,7 +1145,11 @@ mod tests {
                 )),
                 TimeStep::months(1).unwrap(),
             ),
-            spatial_grid: SpatialGridDescriptor::source_from_parts(data_geo_transform, data_bounds),
+            spatial_grid: SpatialGridDescriptor::source_from_parts(
+                data_geo_transform,
+                data_bounds,
+                TileSize::new_unchecked(256, 256),
+            ),
             bands: RasterBandDescriptors::new_single_band(),
         };
 
@@ -1190,6 +1192,7 @@ mod tests {
                 gdal_config_options: None,
                 allow_alphaband_as_mask: true,
                 retry: None,
+                tile_size: None,
             },
             result_descriptor: result_descriptor.clone(),
             cache_ttl: None,
@@ -1234,8 +1237,8 @@ mod tests {
             .raster_query(
                 RasterQueryRectangle::new(
                     qr.spatial_grid_descriptor()
-                        .tiling_grid_definition(query_ctx.tiling_specification())
-                        .tiling_grid_bounds(),
+                        .tiling_grid_definition()
+                        .pixel_bounds,
                     time_interval,
                     BandSelection::first(),
                 ),
@@ -1249,8 +1252,9 @@ mod tests {
             .collect::<Vec<RasterTile2D<u8>>>()
             .await;
 
-        // the test should generate 18x10 tiles. However, since the real procucrd pixel size is < 0.1 we will get 20 tiles on the x-axis
-        assert_eq!(tiles.len(), /*18*/ 20 * 10);
+        // the test should generate 18x10 tiles. However, since the real product pixel size is < 0.1 we get 20 tiles on the x-axis
+        // with tiling aligned to the output grid origin we get 19x9 tiles
+        assert_eq!(tiles.len(), /*18*/ 19 * 9);
 
         // none of the tiles should be empty
         assert!(tiles.iter().all(|t| !t.is_empty()));
@@ -1271,6 +1275,7 @@ mod tests {
                     -9_329_005.18,
                 ),
                 GridBoundingBox2D::new_min_max(0, 100, 0, 100).unwrap(),
+                TileSize::new_unchecked(256, 256),
             ),
             bands: RasterBandDescriptors::new_single_band(),
         };
@@ -1296,6 +1301,7 @@ mod tests {
                 gdal_config_options: None,
                 allow_alphaband_as_mask: true,
                 retry: None,
+                tile_size: None,
             },
             result_descriptor: result_descriptor.clone(),
             cache_ttl: None,
@@ -1660,6 +1666,7 @@ mod tests {
                                 -1_000.,
                             ),
                             GridBoundingBox2D::new_min_max(0, 199, 0, 199).unwrap(),
+                            TileSize::default_512(),
                         ),
                         bands: RasterBandDescriptors::new_single_band(),
                     },
