@@ -45,8 +45,7 @@ use geoengine_operators::{
     mock::MockDatasetDataSourceLoadingInfo,
     processing::ExpressionEnvironment,
     source::{
-        GdalLoadingInfo, MultiBandGdalLoadingInfo, MultiBandGdalLoadingInfoQueryRectangle,
-        OgrSourceDataset,
+        GdalLoadingInfo, MultiBandGdalMetaData, MultiBandGdalMetaDataProvider, OgrSourceDataset,
         gdal_worker_process::{GdalProcessPool, GdalProcessPoolAccess},
     },
 };
@@ -147,6 +146,8 @@ pub trait GeoEngineDb:
 
 pub struct QueryContextImpl {
     chunk_byte_size: ChunkByteSize,
+    footprint_boxes_per_step_limit: usize,
+    footprint_tiles_limit: usize,
     tiling_specification: TilingSpecification,
     thread_pool: Arc<ThreadPool>,
     default_cache_ttl: CacheTtlSeconds,
@@ -174,6 +175,9 @@ impl QueryContextImpl {
         let (abort_registration, abort_trigger) = QueryAbortRegistration::new();
         QueryContextImpl {
             chunk_byte_size,
+            footprint_boxes_per_step_limit:
+                geoengine_operators::engine::DEFAULT_FOOTPRINT_BOXES_PER_STEP_LIMIT,
+            footprint_tiles_limit: geoengine_operators::engine::DEFAULT_FOOTPRINT_TILES_LIMIT,
             tiling_specification,
             thread_pool,
             default_cache_ttl,
@@ -206,6 +210,9 @@ impl QueryContextImpl {
         let (abort_registration, abort_trigger) = QueryAbortRegistration::new();
         QueryContextImpl {
             chunk_byte_size,
+            footprint_boxes_per_step_limit:
+                geoengine_operators::engine::DEFAULT_FOOTPRINT_BOXES_PER_STEP_LIMIT,
+            footprint_tiles_limit: geoengine_operators::engine::DEFAULT_FOOTPRINT_TILES_LIMIT,
             tiling_specification,
             thread_pool,
             default_cache_ttl,
@@ -220,12 +227,37 @@ impl QueryContextImpl {
             processing_runtime,
         }
     }
+
+    /// Sets the most boxes a footprint of one time step keeps.
+    #[must_use]
+    pub fn with_footprint_boxes_per_step_limit(
+        mut self,
+        footprint_boxes_per_step_limit: usize,
+    ) -> Self {
+        self.footprint_boxes_per_step_limit = footprint_boxes_per_step_limit;
+        self
+    }
+
+    /// Sets the most output tiles whose source an operator visits for a footprint query.
+    #[must_use]
+    pub fn with_footprint_tiles_limit(mut self, footprint_tiles_limit: usize) -> Self {
+        self.footprint_tiles_limit = footprint_tiles_limit;
+        self
+    }
 }
 
 #[async_trait::async_trait]
 impl QueryContext for QueryContextImpl {
     fn chunk_byte_size(&self) -> ChunkByteSize {
         self.chunk_byte_size
+    }
+
+    fn footprint_boxes_per_step_limit(&self) -> usize {
+        self.footprint_boxes_per_step_limit
+    }
+
+    fn footprint_tiles_limit(&self) -> usize {
+        self.footprint_tiles_limit
     }
 
     fn thread_pool(&self) -> &Arc<ThreadPool> {
@@ -339,11 +371,8 @@ where
             VectorQueryRectangle,
         > + MetaDataProvider<OgrSourceDataset, VectorResultDescriptor, VectorQueryRectangle>
         + MetaDataProvider<GdalLoadingInfo, RasterResultDescriptor, RasterQueryRectangle>
-        + MetaDataProvider<
-            MultiBandGdalLoadingInfo,
-            RasterResultDescriptor,
-            MultiBandGdalLoadingInfoQueryRectangle,
-        > + LayerProviderDb
+        + MultiBandGdalMetaDataProvider
+        + LayerProviderDb
         + MlModelDb,
 {
     fn thread_pool(&self) -> &Arc<ThreadPool> {
@@ -628,41 +657,22 @@ where
 }
 
 #[async_trait]
-impl<D>
-    MetaDataProvider<
-        MultiBandGdalLoadingInfo,
-        RasterResultDescriptor,
-        MultiBandGdalLoadingInfoQueryRectangle,
-    > for ExecutionContextImpl<D>
+impl<D> MultiBandGdalMetaDataProvider for ExecutionContextImpl<D>
 where
-    D: DatasetDb
-        + MetaDataProvider<
-            MultiBandGdalLoadingInfo,
-            RasterResultDescriptor,
-            MultiBandGdalLoadingInfoQueryRectangle,
-        > + LayerProviderDb,
+    D: DatasetDb + MultiBandGdalMetaDataProvider + LayerProviderDb,
 {
-    async fn meta_data(
+    async fn multi_band_gdal_meta_data(
         &self,
         data_id: &DataId,
-    ) -> Result<
-        Box<
-            dyn MetaData<
-                    MultiBandGdalLoadingInfo,
-                    RasterResultDescriptor,
-                    MultiBandGdalLoadingInfoQueryRectangle,
-                >,
-        >,
-        geoengine_operators::error::Error,
-    > {
+    ) -> Result<Box<dyn MultiBandGdalMetaData>, geoengine_operators::error::Error> {
         match data_id {
-            DataId::Internal { dataset_id: _ } => {
-                self.db.meta_data(&data_id.clone()).await.map_err(|e| {
-                    geoengine_operators::error::Error::LoadingInfo {
-                        source: Box::new(e),
-                    }
-                })
-            }
+            DataId::Internal { dataset_id: _ } => self
+                .db
+                .multi_band_gdal_meta_data(data_id)
+                .await
+                .map_err(|e| geoengine_operators::error::Error::LoadingInfo {
+                    source: Box::new(e),
+                }),
             DataId::External(external) => {
                 self.db
                     .load_layer_provider(external.provider_id)
@@ -670,7 +680,7 @@ where
                     .map_err(|e| geoengine_operators::error::Error::DatasetMetaData {
                         source: Box::new(e),
                     })?
-                    .meta_data(data_id)
+                    .multi_band_gdal_meta_data(data_id)
                     .await
             }
         }

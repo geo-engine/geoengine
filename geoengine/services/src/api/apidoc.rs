@@ -194,6 +194,7 @@ use utoipa::{
         handlers::wms::wms_handler,
         handlers::processing_graphs::dataset_from_processing_graph_handler,
         handlers::processing_graphs::get_processing_graph_all_metadata_zip_handler,
+        handlers::processing_graphs::get_processing_graph_footprints_handler,
         handlers::processing_graphs::get_processing_graph_metadata_handler,
         handlers::processing_graphs::get_processing_graph_provenance_handler,
         handlers::processing_graphs::load_processing_graph_handler,
