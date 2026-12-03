@@ -9,7 +9,7 @@ import OlSourceVector from 'ol/source/Vector';
 import {Style} from 'ol/style';
 import {firstValueFrom} from 'rxjs';
 import {debounceTime} from 'rxjs/operators';
-import {RasterFootprintsDetail, TimeInterval, TimeStepFootprint, TimeStepFootprintStatus} from '@geoengine/api-client';
+import {TimeInterval, TimeStepFootprint, TimeStepFootprintStatus} from '@geoengine/api-client';
 import {
     LayersService,
     ProcessingGraphsService,
@@ -236,7 +236,7 @@ export class FootprintsService {
                             attributes: '0',
                             limit: MAX_REQUEST_TIME_STEPS,
                             // the calendar only needs to know which days have data
-                            detail: RasterFootprintsDetail.TimeSteps,
+                            includeAreas: false,
                         },
                         abortSignal,
                     ),
@@ -287,7 +287,7 @@ export class FootprintsService {
                         timeInterval: time.asRequestString(),
                         attributes: '0',
                         limit: 1,
-                        detail: RasterFootprintsDetail.Areas,
+                        includeAreas: true,
                     },
                     abortSignal,
                 ),
