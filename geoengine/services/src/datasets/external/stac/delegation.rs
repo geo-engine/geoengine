@@ -412,6 +412,7 @@ impl geoengine_operators::source::gdal_worker_process::GdalReadAccess for FileAc
             .and_then(|config| Some((config.access_key.clone()?, config.secret_key.clone()?)))
             .ok_or(GdalProcessPoolError::S3AccessUnavailable)?;
         Ok(Some(S3ReadCredentials {
+            endpoint: self.access.profile.s3_endpoint.to_string(),
             access_key: keys.0,
             secret_key: keys.1,
             session_token: None,

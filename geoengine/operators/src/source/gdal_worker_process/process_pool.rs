@@ -101,6 +101,12 @@ enum WorkerCommand {
     ClearCaches(oneshot::Sender<Result<(), GdalProcessPoolError>>),
 }
 
+type TunneledWorker = (
+    ChildProcessGuard,
+    IpcSender<WorkerRequest>,
+    IpcReceiver<WorkerResponse>,
+);
+
 struct WorkerJob {
     request: IpcChannelMessage,
     respond_to: oneshot::Sender<ReadResult>,
@@ -582,7 +588,7 @@ impl GdalProcessPool {
         let handle = std::thread::Builder::new()
             .name(format!("gdal-worker-companion-{worker_id}"))
             .spawn(move || {
-                Self::worker_companion_loop(worker_id, &tx, &rx, &mut job_rx, &broker_tx);
+                Self::worker_companion_loop(worker_id, &tx, &rx, &mut job_rx, &broker_tx, &config);
             })
             .map_err(|_| GdalProcessPoolError::WorkerPanic)?;
 
@@ -595,11 +601,15 @@ impl GdalProcessPool {
         receiver: &IpcReceiver<WorkerResponse>,
         job_rx: &mut mpsc::UnboundedReceiver<WorkerCommand>,
         broker_tx: &mpsc::Sender<BrokerCommand>,
+        config: &WorkerConfig,
     ) {
+        let mut tunneled_worker = None;
         while let Some(command) = job_rx.blocking_recv() {
             let job = match command {
                 WorkerCommand::Read(job) => job,
                 WorkerCommand::ClearCaches(reply) => {
+                    // The protected worker can be recreated on the next scoped S3 miss.
+                    drop(tunneled_worker.take());
                     let result = sender
                         .send(WorkerRequest::ClearCaches)
                         .map_err(GdalProcessPoolError::from)
@@ -641,13 +651,8 @@ impl GdalProcessPool {
 
             let companion_span = Some(tracing::Span::current());
 
-            let res = Self::execute_worker_read(
-                sender,
-                receiver,
-                job.request,
-                job.access,
-                &job.respond_to,
-            );
+            let res =
+                Self::execute_worker_read(sender, receiver, &job, config, &mut tunneled_worker);
 
             let is_dead = res.is_err();
             let read_failed = matches!(res, Ok(Err(_)));
@@ -673,27 +678,41 @@ impl GdalProcessPool {
         }
     }
 
+    fn worker_read(
+        sender: &IpcSender<WorkerRequest>,
+        receiver: &IpcReceiver<WorkerResponse>,
+        command: WorkerRequest,
+    ) -> Result<IpcProcessRasterResult, GdalProcessPoolError> {
+        sender
+            .send(command)
+            .map_err(GdalProcessPoolError::from)
+            .and_then(|()| receiver.recv().map_err(GdalProcessPoolError::from))
+            .and_then(|response| match response {
+                WorkerResponse::ReadResult(result) => Ok(result),
+                WorkerResponse::CachesCleared => Err(IpcProcessError::IpcOther {
+                    msg: "Unexpected worker response: expected CachesCleared, received ReadResult"
+                        .to_owned(),
+                }
+                .into()),
+            })
+    }
+
     fn execute_worker_read(
         sender: &IpcSender<WorkerRequest>,
         receiver: &IpcReceiver<WorkerResponse>,
-        request: IpcChannelMessage,
-        access: Option<ReadAccessDispatch>,
-        response: &oneshot::Sender<ReadResult>,
+        job: &WorkerJob,
+        config: &WorkerConfig,
+        tunneled_worker: &mut Option<TunneledWorker>,
     ) -> Result<IpcProcessRasterResult, GdalProcessPoolError> {
-        let read = |command| {
-            sender.send(command)
-                .map_err(GdalProcessPoolError::from)
-                .and_then(|()| receiver.recv().map_err(GdalProcessPoolError::from))
-                .and_then(|response| match response {
-                    WorkerResponse::ReadResult(result) => Ok(result),
-                    WorkerResponse::CachesCleared => Err(IpcProcessError::IpcOther {
-                        msg: "Unexpected worker response: expected ReadResult, received CachesCleared"
-                            .to_owned(),
-                    }.into()),
-                })
+        let static_read = || {
+            Self::worker_read(
+                sender,
+                receiver,
+                WorkerRequest::Read(Box::new(job.request.clone())),
+            )
         };
-        let Some(dispatch) = access else {
-            return read(WorkerRequest::Read(Box::new(request)));
+        let Some(dispatch) = &job.access else {
+            return static_read();
         };
         let mut rejected = None;
         let abandoned = || {
@@ -701,29 +720,52 @@ impl GdalProcessPool {
                 msg: "GDAL read was abandoned".to_owned(),
             }))
         };
-        while !response.is_closed() {
+        while !job.respond_to.is_closed() {
             let credentials = dispatch.runtime.block_on(
                 dispatch
                     .access
-                    .credentials(&request.0.dataset_params, rejected),
+                    .credentials(&job.request.0.dataset_params, rejected),
             );
-            if response.is_closed() {
+            if job.respond_to.is_closed() {
                 return abandoned();
             }
             let grant = match credentials {
                 Ok(Some(grant)) => grant,
-                Ok(None) => return read(WorkerRequest::Read(Box::new(request))),
+                Ok(None) => return static_read(),
                 Err(_) => {
                     return Ok(Err(IpcProcessError::IpcOther {
                         msg: "STAC S3 access is unavailable for this request".to_owned(),
                     }));
                 }
             };
+            let Ok(tunnel) = dispatch
+                .runtime
+                .block_on(super::s3_tunnel::S3Tunnel::start(&grant.endpoint))
+            else {
+                return Ok(Err(IpcProcessError::IpcOther {
+                    msg: "Could not confine the S3 read to its configured endpoint".to_owned(),
+                }));
+            };
+            let (_, sender, receiver) = if let Some(worker) = tunneled_worker {
+                worker
+            } else {
+                let worker = super::process_impl::spawn_tunneled_worker(config)?;
+                tunneled_worker.insert(worker)
+            };
+            if job.respond_to.is_closed() {
+                return abandoned();
+            }
             let generation = grant.generation;
-            let result = read(WorkerRequest::ReadWithS3Credentials(
-                Box::new(request.clone()),
-                grant,
-            ));
+            let result = Self::worker_read(
+                sender,
+                receiver,
+                WorkerRequest::ReadWithS3Credentials(
+                    Box::new(job.request.clone()),
+                    grant,
+                    tunnel.address,
+                ),
+            );
+            drop(tunnel);
             if rejected.is_none()
                 && matches!(
                     &result,
@@ -1970,7 +2012,12 @@ mod tests {
             let (finished, completion) = oneshot::channel();
             let companion = std::thread::spawn(move || {
                 GdalProcessPool::worker_companion_loop(
-                    0, &sender, &receiver, &mut jobs, &broker_tx,
+                    0,
+                    &sender,
+                    &receiver,
+                    &mut jobs,
+                    &broker_tx,
+                    &WorkerConfig::default(),
                 );
                 let _ = finished.send(());
             });
@@ -2448,6 +2495,7 @@ mod tests {
                 client
                     .clone()
                     .with_access(Some(Arc::new(Access(S3ReadCredentials {
+                        endpoint: server.url_str("/"),
                         access_key: access_key.into(),
                         secret_key: "test-secret-key".into(),
                         session_token: Some(token.into()),

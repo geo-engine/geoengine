@@ -46,7 +46,7 @@ duration_seconds = 3600
 
 Set `delegationProfile` on a STAC provider whose catalog and S3 endpoint match the profile. Keep the provider's configured STAC account and S3 key pair for anonymous access. `collectionRole` and the file mapping use role names from the profile's issuer. An absent file policy is unknown. The profile's optional `roles` list scopes the TED grant.
 
-Geo Engine shares completed content with callers who pass its session and provider permission checks during the initial rollout. Sign in again before trying delegation with a session created before the migration. Confirm the login client's bearer audiences, TED entitlement, and behavior for inaccessible collections in staging before opting in a production provider. GDAL can follow S3 endpoint redirects, so the trusted endpoint should directly serve the configured buckets.
+Geo Engine shares completed content with callers who pass its session and provider permission checks during the initial rollout. Sign in again before trying delegation with a session created before the migration. Confirm the login client's bearer audiences, TED entitlement, and behavior for inaccessible collections in staging before opting in a production provider. Scoped GDAL workers connect through a loopback proxy that allows only the configured S3 endpoint.
 
 ## Tests & Formatting
 

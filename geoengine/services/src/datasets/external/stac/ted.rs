@@ -188,7 +188,8 @@ impl TedGrants {
                         .json()
                         .await
                         .map_err(|_| IssuanceFailure::terminal())?;
-                    return Grant::try_from(result).map_err(|_| IssuanceFailure::terminal());
+                    return Grant::from_response(result, profile.s3_endpoint.as_str())
+                        .map_err(|_| IssuanceFailure::terminal());
                 }
                 Ok(response) if response.status() == StatusCode::UNAUTHORIZED && !refreshed => {
                     refreshed = true;
@@ -231,10 +232,8 @@ fn retry_after(headers: &reqwest::header::HeaderMap) -> Option<Duration> {
     )
 }
 
-impl TryFrom<TedResponse> for Grant {
-    type Error = GdalProcessPoolError;
-
-    fn try_from(value: TedResponse) -> Result<Self, Self::Error> {
+impl Grant {
+    fn from_response(value: TedResponse, endpoint: &str) -> Result<Self, GdalProcessPoolError> {
         let lifetime = value.expiration - Utc::now();
         if lifetime <= TimeDelta::zero()
             || [
@@ -250,6 +249,7 @@ impl TryFrom<TedResponse> for Grant {
         Ok(Self {
             refresh_at: value.expiration - (lifetime / 10).min(TimeDelta::seconds(30)),
             credentials: S3ReadCredentials {
+                endpoint: endpoint.to_owned(),
                 access_key: value.access_key_id,
                 secret_key: value.secret_access_key,
                 session_token: Some(value.session_token),
@@ -472,7 +472,19 @@ mod tests {
             session_token: session_token.to_owned(),
             expiration,
         };
-        assert!(Grant::try_from(response(Utc::now() - TimeDelta::seconds(1), "token")).is_err());
-        assert!(Grant::try_from(response(Utc::now() + TimeDelta::seconds(30), "")).is_err());
+        assert!(
+            Grant::from_response(
+                response(Utc::now() - TimeDelta::seconds(1), "token"),
+                "https://s3.example"
+            )
+            .is_err()
+        );
+        assert!(
+            Grant::from_response(
+                response(Utc::now() + TimeDelta::seconds(30), ""),
+                "https://s3.example"
+            )
+            .is_err()
+        );
     }
 }

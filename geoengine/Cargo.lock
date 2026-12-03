@@ -2834,6 +2834,7 @@ dependencies = [
  "tracing-opentelemetry",
  "tracing-subscriber",
  "typed_floats",
+ "url",
  "uuid 1.29.0",
 ]
 

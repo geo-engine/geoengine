@@ -35,6 +35,7 @@ pub trait GdalReadAccess: Send + Sync + fmt::Debug {
 /// Short-lived IPC credentials for one S3 read.
 #[derive(Clone, Serialize, Deserialize)]
 pub struct S3ReadCredentials {
+    pub endpoint: String,
     pub access_key: String,
     pub secret_key: String,
     pub session_token: Option<String>,
