@@ -36,6 +36,54 @@ use super::{ApproxProjection, FoldTileAccu, FoldTileAccuMut, SubQueryTileAggrega
 pub struct TileReprojectionSubqueryGridInfo {
     pub in_spatial_grid: SpatialGridDefinition,
     pub out_spatial_grid: SpatialGridDefinition,
+    pub poles: PoleBounds,
+}
+
+/// The poles in the output spatial reference and the bounds they cover in the input one, which the
+/// projected outline of an output tile around a pole misses (see [`reproject_tile_bounds`]).
+///
+/// Computed once per operator: creating the projectors from EPSG:4326 can take milliseconds, and
+/// per sub-query they would also push the projector of the tiles out of the thread's cache.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct PoleBounds([Option<(Coordinate2D, SpatialPartition2D)>; 2]);
+
+impl PoleBounds {
+    /// # Errors
+    /// If there is no projection from EPSG:4326 into `out_srs` or `in_srs`.
+    pub fn new(out_srs: SpatialReference, in_srs: SpatialReference) -> Result<Self> {
+        let wgs84 = SpatialReference::epsg_4326();
+        let finite = |c: &Coordinate2D| c.x.is_finite() && c.y.is_finite();
+        let to_out = DefaultCoordinateProjector::from_known_srs(wgs84, out_srs)?;
+        let poles = [90., -90.].map(|latitude| {
+            to_out
+                .project_coordinate(Coordinate2D::new(0., latitude))
+                .ok()
+                .filter(finite)
+                .map(|pole| (latitude, pole))
+        });
+        // most outputs, e.g. EPSG:3857, have no pole, so they need no projector into `in_srs`
+        if poles.iter().all(Option::is_none) {
+            return Ok(Self::default());
+        }
+
+        let to_in = DefaultCoordinateProjector::from_known_srs(wgs84, in_srs)?;
+        Ok(Self(poles.map(|pole| {
+            let (latitude, pole) = pole?;
+            // in a geographic `in_srs`, the pole is the line of latitude ±90° at every longitude;
+            // a pole outside of the area of use of `in_srs` has no pixels
+            let in_bounds = [-180., 0., 180.]
+                .into_iter()
+                .filter_map(|longitude| {
+                    to_in
+                        .project_coordinate(Coordinate2D::new(longitude, latitude))
+                        .ok()
+                        .filter(finite)
+                })
+                .map(|c| SpatialPartition2D::new_unchecked(c, c))
+                .reduce(|a, b| a.extended(&b))?;
+            Some((pole, in_bounds))
+        })))
+    }
 }
 
 #[derive(Debug)]
@@ -124,33 +172,54 @@ where
                 .grid_to_spatial_bounds(&pb)
         });
 
-        if let Some(bounds) = valid_spatial_bounds {
-            let projected_bounds =
-                with_projector(self.out_srs, self.in_srs, |proj| bounds.reproject(proj))?;
-
-            match projected_bounds {
-                Ok(pb) => Ok(Some(RasterQueryRectangle::new(
-                    self.state
-                        .in_spatial_grid
-                        .geo_transform()
-                        .spatial_to_grid_bounds(&pb),
-                    time,
-                    band_idx.into(),
-                ))),
-                // In some strange cases the reprojection can return an empty box.
-                // We ignore it since it contains no pixels.
-                Err(geoengine_datatypes::error::Error::OutputBboxEmpty { bbox: _ }) => Ok(None),
-                Err(e) => Err(e.into()),
-            }
-        } else {
+        let Some(bounds) = valid_spatial_bounds else {
             // output query rectangle is not valid in source projection => produce empty tile
-            Ok(None)
-        }
+            return Ok(None);
+        };
+        Ok(
+            reproject_tile_bounds(bounds, self.out_srs, self.in_srs, &self.state.poles)?.map(
+                |pb| {
+                    RasterQueryRectangle::new(
+                        self.state
+                            .in_spatial_grid
+                            .geo_transform()
+                            .spatial_to_grid_bounds(&pb),
+                        time,
+                        band_idx.into(),
+                    )
+                },
+            ),
+        )
     }
 
     fn fold_method(&self) -> Self::FoldMethod {
         self.fold_fn.clone()
     }
+}
+
+/// The bounds in `in_srs` of the output `bounds` in `out_srs`, or `None` if they contain no pixels.
+///
+/// The bounds of the projected outline miss a pole inside `bounds`, so `poles` (of the same spatial
+/// references) adds it.
+pub fn reproject_tile_bounds(
+    bounds: SpatialPartition2D,
+    out_srs: SpatialReference,
+    in_srs: SpatialReference,
+    poles: &PoleBounds,
+) -> Result<Option<SpatialPartition2D>> {
+    let mut projected = match with_projector(out_srs, in_srs, |proj| bounds.reproject(proj))? {
+        Ok(projected) => projected,
+        // In some strange cases the reprojection can return an empty box.
+        // We ignore it since it contains no pixels.
+        Err(geoengine_datatypes::error::Error::OutputBboxEmpty { bbox: _ }) => return Ok(None),
+        Err(e) => return Err(e.into()),
+    };
+    for (pole, in_bounds) in poles.0.iter().flatten() {
+        if bounds.contains_coordinate(pole) {
+            projected.extend(in_bounds);
+        }
+    }
+    Ok(Some(projected))
 }
 
 /// Runs `f` with this thread's projector from `from` to `to`, which is only created when the
@@ -663,6 +732,7 @@ mod tests {
             state: TileReprojectionSubqueryGridInfo {
                 in_spatial_grid: tiling_grid.tiling_spatial_grid_definition(),
                 out_spatial_grid: tiling_grid.tiling_spatial_grid_definition(),
+                poles: PoleBounds::default(),
             },
             _phantom_data: PhantomData,
         };
@@ -762,6 +832,7 @@ mod tests {
             state: TileReprojectionSubqueryGridInfo {
                 in_spatial_grid,
                 out_spatial_grid,
+                poles: PoleBounds::default(),
             },
             _phantom_data: PhantomData,
         };
@@ -874,6 +945,7 @@ mod tests {
             state: TileReprojectionSubqueryGridInfo {
                 in_spatial_grid: tiling_grid.tiling_spatial_grid_definition(),
                 out_spatial_grid: tiling_grid.tiling_spatial_grid_definition(),
+                poles: PoleBounds::default(),
             },
             _phantom_data: PhantomData,
         };
@@ -991,6 +1063,7 @@ mod tests {
             state: TileReprojectionSubqueryGridInfo {
                 in_spatial_grid: tiling_grid.tiling_spatial_grid_definition(),
                 out_spatial_grid,
+                poles: PoleBounds::default(),
             },
             _phantom_data: PhantomData,
         };

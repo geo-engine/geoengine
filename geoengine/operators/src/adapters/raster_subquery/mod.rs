@@ -8,5 +8,6 @@ pub use raster_subquery_adapter::{
 
 pub use approx_projection::ApproxProjection;
 pub use raster_subquery_reprojection::{
-    TileReprojectionSubQuery, TileReprojectionSubqueryGridInfo, fold_by_coordinate_lookup_future,
+    PoleBounds, TileReprojectionSubQuery, TileReprojectionSubqueryGridInfo,
+    fold_by_coordinate_lookup_future, reproject_tile_bounds,
 };
