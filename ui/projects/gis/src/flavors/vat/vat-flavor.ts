@@ -3,7 +3,7 @@ import {takeUntilDestroyed} from '@angular/core/rxjs-interop';
 import {MatDialog} from '@angular/material/dialog';
 import {ActivatedRoute, ParamMap} from '@angular/router';
 import {mergeMap} from 'rxjs/operators';
-import {LayersService, UserService} from '@geoengine/common';
+import {LayersService, NotificationService, UserService} from '@geoengine/common';
 import {GfBioCollectionDialogComponent} from './gfbio-collection/gfbio-collection-dialog.component';
 import {HelpComponent} from './help/help.component';
 import {SplashDialogComponent} from './splash-dialog/splash-dialog.component';
@@ -75,15 +75,21 @@ function openCollectionOrSplashDialog(config: VatConfig): void {
     const dialog = inject(MatDialog);
     const layersService = inject(LayersService);
     const userService = inject(UserService);
+    const notificationService = inject(NotificationService);
 
     const openDialog = async (params: ParamMap): Promise<void> => {
         const collectionId = params.get('collectionId');
         if (collectionId) {
-            const result = await layersService.getLayerCollectionItems(
-                config.GFBIO_COLLECTIONS.DATA_CONNECTOR_ID,
-                `collections/${collectionId}`,
-            );
-            dialog.open(GfBioCollectionDialogComponent, {data: {result}});
+            try {
+                const result = await layersService.getLayerCollectionItems(
+                    config.GFBIO_COLLECTIONS.DATA_CONNECTOR_ID,
+                    `collections/${collectionId}`,
+                );
+                dialog.open(GfBioCollectionDialogComponent, {data: {result}});
+            } catch (error) {
+                // e.g. an unknown collection; a rejection would also end the subscription to the query parameters
+                notificationService.error(`Could not open the GFBio collection ${collectionId}: ${(error as Error).message}`);
+            }
             return;
         }
 

@@ -3,7 +3,7 @@ import {MatDialog} from '@angular/material/dialog';
 import {ActivatedRoute, convertToParamMap, Params} from '@angular/router';
 import {of} from 'rxjs';
 import {describe, expect, it, vi} from 'vitest';
-import {LayersService, UserService} from '@geoengine/common';
+import {LayersService, NotificationService, UserService} from '@geoengine/common';
 import {GfBioCollectionDialogComponent} from './gfbio-collection/gfbio-collection-dialog.component';
 import {SplashDialogComponent} from './splash-dialog/splash-dialog.component';
 import {APP_FLAVOR, VatConfig} from './vat-flavor';
@@ -13,9 +13,10 @@ describe('VAT flavor', () => {
         queryParams: Params,
         splashSetting: string | null,
         config: VatConfig = APP_FLAVOR.flavorConfigDefaults,
-    ): {open: ReturnType<typeof vi.fn>; getLayerCollectionItems: ReturnType<typeof vi.fn>} {
+        getLayerCollectionItems: ReturnType<typeof vi.fn> = vi.fn().mockResolvedValue({items: []}),
+    ): {open: ReturnType<typeof vi.fn>; getLayerCollectionItems: ReturnType<typeof vi.fn>; error: ReturnType<typeof vi.fn>} {
         const open = vi.fn();
-        const getLayerCollectionItems = vi.fn().mockResolvedValue({items: []});
+        const error = vi.fn();
 
         TestBed.configureTestingModule({
             providers: [
@@ -23,6 +24,7 @@ describe('VAT flavor', () => {
                 {provide: MatDialog, useValue: {open}},
                 {provide: LayersService, useValue: {getLayerCollectionItems}},
                 {provide: UserService, useValue: {getSettingFromLocalStorage: vi.fn().mockReturnValue(splashSetting)}},
+                {provide: NotificationService, useValue: {error}},
             ],
         });
 
@@ -30,7 +32,7 @@ describe('VAT flavor', () => {
         expect(initializeFlavor).toBeDefined();
         TestBed.runInInjectionContext(() => initializeFlavor?.(config));
 
-        return {open, getLayerCollectionItems};
+        return {open, getLayerCollectionItems, error};
     }
 
     it('opens the GFBio collection of the query parameter', async () => {
@@ -48,6 +50,15 @@ describe('VAT flavor', () => {
 
         await vi.waitFor(() => expect(open).toHaveBeenCalledOnce());
         expect(getLayerCollectionItems).toHaveBeenCalledWith('other-id', 'collections/abc');
+    });
+
+    it('shows an error if the GFBio collection cannot be loaded', async () => {
+        const failingRequest = vi.fn().mockRejectedValue(new Error('not found'));
+        const {open, error} = initialize({collectionId: 'abc'}, null, APP_FLAVOR.flavorConfigDefaults, failingRequest);
+
+        await vi.waitFor(() => expect(error).toHaveBeenCalledOnce());
+        expect(error).toHaveBeenCalledWith('Could not open the GFBio collection abc: not found');
+        expect(open).not.toHaveBeenCalled();
     });
 
     it('shows the splash dialog without a collection', async () => {
