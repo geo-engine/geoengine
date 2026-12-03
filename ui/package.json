@@ -13,7 +13,7 @@
         "build-prod:eodyssey": "ng build --configuration production eodyssey",
         "build-prod:gis": "ng build --configuration production gis",
         "build-prod:manager": "ng build --configuration production manager",
-        "build-prod:vat": "ng build gis --configuration production,vat",
+        "build-prod:vat": "ng build gis --configuration production,vat && node scripts/set-page-title.mjs dist/vat/browser/index.html \"VAT: Visualization, Analysis and Transformation System\"",
         "build-apps": "npm run build-prod:gis && npm run build-prod:eodyssey && npm run build-prod:vat",
         "serve:eodyssey:local": "npm run ng-serve-local eodyssey",
         "serve:eodyssey:staging": "ng serve --configuration development eodyssey --proxy-config proxy-eodyssey-staging.json",

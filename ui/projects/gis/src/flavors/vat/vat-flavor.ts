@@ -36,6 +36,7 @@ export const APP_FLAVOR: AppFlavor<VatConfig> = {
         BRANDING: {
             LOGO_URL: 'assets/vat_logo.svg',
             LOGO_ALT_URL: 'assets/vat_logo_white.svg',
+            // also set in the built `index.html` by the npm script `build-prod:vat`
             PAGE_TITLE: 'VAT: Visualization, Analysis and Transformation System',
             HOMEPAGE: {
                 URL: 'https://www.gfbio.org',
