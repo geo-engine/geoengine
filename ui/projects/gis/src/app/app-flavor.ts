@@ -16,8 +16,8 @@ export interface AppFlavor {
      */
     readonly configDefaults: DeepPartial<AppConfigStructure>;
 
-    /** Buttons that are appended to the navigation of the GIS. */
-    readonly navigationButtons: ReadonlyArray<NavigationButton>;
+    /** Buttons that are appended to those of the GIS in its navigation, e.g. the help panel of VAT. */
+    readonly additionalNavigationButtons: ReadonlyArray<NavigationButton>;
 
     /** Runs once the map view is initialized, in its injection context, e.g. to open dialogs depending on query parameters. */
     readonly initialize?: () => void;

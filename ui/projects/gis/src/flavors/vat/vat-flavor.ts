@@ -43,7 +43,7 @@ export const APP_FLAVOR: AppFlavor = {
             MANAGER: false,
         },
     },
-    navigationButtons: [
+    additionalNavigationButtons: [
         {
             sidenavConfig: {component: HelpComponent},
             icon: {

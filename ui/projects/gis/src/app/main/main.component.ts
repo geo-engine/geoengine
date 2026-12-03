@@ -229,7 +229,7 @@ export class MainComponent implements OnInit, AfterViewInit {
                     },
                     tooltip: 'Workspace',
                 },
-                ...APP_FLAVOR.navigationButtons,
+                ...APP_FLAVOR.additionalNavigationButtons,
             ]),
         );
     }

@@ -58,6 +58,6 @@ describe('VAT flavor', () => {
 
     it('hides the tasks and adds a help button', () => {
         expect(APP_FLAVOR.configDefaults).toMatchObject({COMPONENTS: {TASKS: {AVAILABLE: false}}});
-        expect(APP_FLAVOR.navigationButtons.map((button) => button.tooltip)).toEqual(['Help']);
+        expect(APP_FLAVOR.additionalNavigationButtons.map((button) => button.tooltip)).toEqual(['Help']);
     });
 });
