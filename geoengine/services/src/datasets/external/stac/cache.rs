@@ -14,8 +14,9 @@ use geoengine_operators::{
 use moka::future::Cache;
 use std::{
     future::Future,
+    num::NonZeroUsize,
     panic::AssertUnwindSafe,
-    sync::{Arc, Mutex, Weak},
+    sync::{Arc, Mutex},
     time::Duration,
 };
 use tokio::sync::watch;
@@ -68,7 +69,7 @@ pub(crate) struct StacQueryCache {
     /// The rate limited reads of each running search, which all of its callers forward to their
     /// own listener, like the callers of a deduplicated read in the GDAL pool, see
     /// [`InFlightHandle`].
-    in_flight: DashMap<Key, Weak<watch::Sender<ActiveThrottles>>>,
+    in_flight: DashMap<Key, InFlightSearch>,
     datasets: Mutex<Vec<StacProviderDataset>>,
     max_bytes: usize,
     ttl: Duration,
@@ -84,35 +85,40 @@ impl std::fmt::Debug for StacQueryCache {
     }
 }
 
+/// The entry of a key in `StacQueryCache::in_flight`: the channel of the searches of the key and
+/// the number of callers that hold it, see [`InFlightHandle`].
+///
+/// Both are only changed under the lock of the entry, so the last holder always removes it.
+struct InFlightSearch {
+    throttles: watch::Sender<ActiveThrottles>,
+    holders: NonZeroUsize,
+}
+
 /// A caller's hold on the channel of the searches of a key in `StacQueryCache::in_flight`.
 ///
 /// The channel lives as long as a caller holds it, not as long as a search runs: a caller that
 /// took the channel just before a search ended may start the next search in Moka, and callers
-/// that join it later must watch the same channel. A new channel only replaces one that nobody
-/// holds anymore. The map only keeps a [`Weak`] reference, so the holders are the strong ones.
+/// that join it later must watch the same channel. The entry goes when its last holder drops.
 struct InFlightHandle {
     cache: Arc<StacQueryCache>,
     key: Key,
-    throttles: Arc<watch::Sender<ActiveThrottles>>,
+    throttles: watch::Sender<ActiveThrottles>,
 }
 
 impl InFlightHandle {
     fn join(cache: &Arc<StacQueryCache>, key: Key) -> Self {
-        // upgrading under the lock of the entry, so that the last holder cannot remove it while
-        // another caller joins
         let throttles = match cache.in_flight.entry(key) {
             dashmap::Entry::Occupied(mut occupied) => {
-                if let Some(throttles) = occupied.get().upgrade() {
-                    throttles
-                } else {
-                    let throttles = Arc::new(watch::channel(ActiveThrottles::new()).0);
-                    occupied.insert(Arc::downgrade(&throttles));
-                    throttles
-                }
+                let search = occupied.get_mut();
+                search.holders = search.holders.saturating_add(1);
+                search.throttles.clone()
             }
             dashmap::Entry::Vacant(vacant) => {
-                let throttles = Arc::new(watch::channel(ActiveThrottles::new()).0);
-                vacant.insert(Arc::downgrade(&throttles));
+                let (throttles, _) = watch::channel(ActiveThrottles::new());
+                vacant.insert(InFlightSearch {
+                    throttles: throttles.clone(),
+                    holders: NonZeroUsize::MIN,
+                });
                 throttles
             }
         };
@@ -126,12 +132,15 @@ impl InFlightHandle {
 
 impl Drop for InFlightHandle {
     fn drop(&mut self) {
-        // strong references are only cloned in `join`, under the same lock, so the last holder
-        // sees a count of one
-        self.cache.in_flight.remove_if(&self.key, |_, throttles| {
-            std::ptr::eq(throttles.as_ptr(), Arc::as_ptr(&self.throttles))
-                && Arc::strong_count(&self.throttles) == 1
-        });
+        let dashmap::Entry::Occupied(mut occupied) = self.cache.in_flight.entry(self.key) else {
+            return;
+        };
+        match NonZeroUsize::new(occupied.get().holders.get() - 1) {
+            Some(holders) => occupied.get_mut().holders = holders,
+            None => {
+                occupied.remove();
+            }
+        }
     }
 }
 
@@ -231,10 +240,8 @@ impl StacQueryCache {
         // rate limits reach all of them
         let in_flight = InFlightHandle::join(self, key);
         let active_throttles = in_flight.throttles.subscribe();
-        // a clone of the sender, not of the `Arc`, which only counts the callers
-        let search_listener: Arc<dyn ReadStatusListener> = Arc::new(WatchReadStatusListener(
-            watch::Sender::clone(&in_flight.throttles),
-        ));
+        let search_listener: Arc<dyn ReadStatusListener> =
+            Arc::new(WatchReadStatusListener(in_flight.throttles.clone()));
         let fetch = move || fetch(search_listener);
 
         // Detaching the task is essential: dropping the request that first
@@ -757,6 +764,31 @@ mod tests {
 
         drop(joined);
         assert!(cache.in_flight.is_empty());
+    }
+
+    #[test]
+    fn it_removes_the_entry_of_a_key_when_its_holders_drop_concurrently() {
+        let cache = Arc::new(StacQueryCache::new(0, Duration::from_mins(1)));
+        let key = Key {
+            dataset_id: 0,
+            cell: GridIdx2D::new_y_x(0, 0),
+            time_start: 0,
+            time_end: 10,
+        };
+        for _ in 0..1000 {
+            let handles: Vec<_> = (0..8).map(|_| InFlightHandle::join(&cache, key)).collect();
+            let barrier = std::sync::Barrier::new(handles.len());
+            std::thread::scope(|scope| {
+                for handle in handles {
+                    let barrier = &barrier;
+                    scope.spawn(move || {
+                        barrier.wait();
+                        drop(handle);
+                    });
+                }
+            });
+            assert!(cache.in_flight.is_empty());
+        }
     }
 
     async fn shared_uncached_success_contract(max_bytes: usize, ttl: Duration) {

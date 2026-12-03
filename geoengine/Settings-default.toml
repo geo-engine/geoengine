@@ -386,8 +386,8 @@ rate_limit_wait_in_worker_seconds = 2
 # or 503 like S3's `SlowDown`). Rate limited reads are retried and never aborted, see
 # `GDAL_HTTP_MAX_RETRY` and `[gdal_process_pool.worker.retry]`; the UI polls
 # `GET /session/readStatus` and shows a hint while a layer waits for them.
-# After this many seconds without a new rate limit, a layer is not reported anymore, even if its
-# reads still run.
+# After this many seconds without a new rate limit, counted from when the last of the pauses that
+# its rate limits announced ends, a layer is not reported anymore, even if its reads still run.
 status_expiry_seconds = 30
 
 [data]

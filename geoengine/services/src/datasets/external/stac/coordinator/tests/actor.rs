@@ -22,6 +22,7 @@ fn test_job(
             authentication: None,
             reply,
             permit: coordinator.capacity.clone().try_acquire_owned().unwrap(),
+            admission: Admission::pending().0,
         },
         receiver,
     )
@@ -603,8 +604,8 @@ async fn it_reports_a_429_to_its_request_and_to_requests_that_wait_for_its_coold
     // admission resumes after the cooldown, which ends the rate limit before the attempts start
     let mut restarted = [next_start(&mut starts).await, next_start(&mut starts).await];
     restarted.sort_by(|a, b| a.0.cmp(&b.0));
-    let limited_heard = limited_listener.heard();
-    let waiting_heard = waiting_listener.heard();
+    let limited_heard = limited_listener.wait_for(2).await;
+    let waiting_heard = waiting_listener.wait_for(2).await;
     let [(_, limited_response), (_, waiting_response)] = restarted;
     limited_response.send(response(1, None)).unwrap();
     waiting_response.send(response(2, None)).unwrap();
@@ -628,6 +629,79 @@ async fn it_reports_a_429_to_its_request_and_to_requests_that_wait_for_its_coold
     // nothing more after the requests are done
     assert_eq!(limited_listener.heard(), limited_heard);
     assert_eq!(waiting_listener.heard(), waiting_heard);
+}
+
+#[tokio::test]
+async fn it_does_not_report_a_cooldown_to_a_request_whose_attempt_already_runs() {
+    let (_registry, coordinator, mut starts) = controlled_coordinator("report-running");
+    let running_listener = Arc::new(RecordingListener::default());
+    let running = execute_job_reporting(
+        coordinator.clone(),
+        1,
+        RetryPolicy::new().max_retries(1),
+        running_listener.clone(),
+    );
+    let (_, running_response) = next_start(&mut starts).await;
+
+    // another request receives a 429 while the attempt of the first one runs
+    let limited_listener = Arc::new(RecordingListener::default());
+    let limited = execute_job_reporting(
+        coordinator,
+        2,
+        RetryPolicy::new().max_retries(2),
+        limited_listener.clone(),
+    );
+    let (_, limited_response) = next_start(&mut starts).await;
+    limited_response.send(too_many_requests(10)).unwrap();
+    limited_listener.wait_for(1).await;
+
+    running_response.send(response(1, None)).unwrap();
+    assert_eq!(
+        running.await.unwrap().unwrap(),
+        serde_json::json!({"id": 1})
+    );
+    assert_eq!(running_listener.heard(), Vec::new());
+    limited.abort();
+}
+
+#[tokio::test]
+async fn it_reports_a_headerless_429_until_the_retry_after_its_own_backoff_is_admitted() {
+    let (_registry, coordinator, mut starts) = controlled_coordinator("report-backoff");
+    let listener = Arc::new(RecordingListener::default());
+    let limited = execute_job_reporting(
+        coordinator,
+        1,
+        RetryPolicy::new().max_retries(2).initial_delay_ms(2_000),
+        listener.clone(),
+    );
+    let (_, first_response) = next_start(&mut starts).await;
+    let received = Instant::now();
+    first_response
+        .send(
+            httptest::http::Response::builder()
+                .status(429)
+                .body("")
+                .unwrap()
+                .into(),
+        )
+        .unwrap();
+    listener.wait_for(1).await;
+
+    // the shared cooldown of a second ends, but the request still backs off for two seconds
+    tokio::time::sleep(Duration::from_millis(1_500)).await;
+    assert_eq!(listener.heard().len(), 1, "heard {:?}", listener.heard());
+
+    let (_, retry_response) = next_start(&mut starts).await;
+    assert!(received.elapsed() >= Duration::from_secs(2));
+    // the hint announces the backoff, not the shorter cooldown
+    let (_, throttle) = reported_and_ended(&listener.wait_for(2).await);
+    assert_eq!(throttle.event.retry_in, Duration::from_secs(2));
+    retry_response.send(response(1, None)).unwrap();
+    assert_eq!(
+        limited.await.unwrap().unwrap(),
+        serde_json::json!({"id": 1})
+    );
+    assert_eq!(listener.heard().len(), 2);
 }
 
 #[tokio::test]
