@@ -37,15 +37,13 @@ class TestMultiBandGdalSource(unittest.TestCase):
             return MultiBandGdalSource(
                 type = 'MultiBandGdalSource',
                 params = geoengine_api_client.models.gdal_source_parameters.GdalSourceParameters(
-                    data = '', 
-                    overview_level = 1, )
+                    data = '', )
             )
         else:
             return MultiBandGdalSource(
                 type = 'MultiBandGdalSource',
                 params = geoengine_api_client.models.gdal_source_parameters.GdalSourceParameters(
-                    data = '', 
-                    overview_level = 1, ),
+                    data = '', ),
         )
         """
 

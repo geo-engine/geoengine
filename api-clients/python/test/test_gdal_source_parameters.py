@@ -35,8 +35,7 @@ class TestGdalSourceParameters(unittest.TestCase):
         model = GdalSourceParameters()
         if include_optional:
             return GdalSourceParameters(
-                data = '',
-                overview_level = 1
+                data = ''
             )
         else:
             return GdalSourceParameters(
