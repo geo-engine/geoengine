@@ -96,9 +96,11 @@ export interface StacDataProviderDefinition {
      * their map tiles need no search. Map tiles and the boxes of a date on the map still search.
      * Omitted values do not use it.
      *
-     * Do not set it for a source whose items cover several time steps, like composites of ten
-     * days on daily steps: the aggregation counts an item only in the step of its start, so the
-     * later steps would read as empty.
+     * The aggregation counts an item only in the time step of its start. Do not set it for a
+     * source whose items are longer than a time step, like composites of ten days on daily steps:
+     * their later steps would read as empty, so such an item is answered with an error. A shorter
+     * item that crosses the border of a step, like an orbit pass over midnight, is not rejected:
+     * its part in the later step can read as empty.
      */
     datetimeFrequencyAggregation?: boolean | null;
     /**

@@ -190,7 +190,7 @@ async function example() {
     attributes: attributes_example,
     // number | The number of time steps to answer. At most, and by default, 100. (optional)
     limit: 56,
-    // RasterFootprintsDetail | How much the footprints tell. By default `areas`. (optional)
+    // RasterFootprintsDetail | How much the footprints tell. `timeSteps`: only which time steps have data, without `bounds`. `areas` (the default): also the boxes in which each step may have data. (optional)
     detail: ...,
   } satisfies GetProcessingGraphFootprintsHandlerRequest;
 
@@ -216,7 +216,7 @@ example().catch(console.error);
 | **timeInterval** | `string` |  | [Defaults to `undefined`] |
 | **attributes** | `string` |  | [Defaults to `undefined`] |
 | **limit** | `number` | The number of time steps to answer. At most, and by default, 100. | [Optional] [Defaults to `undefined`] |
-| **detail** | `RasterFootprintsDetail` | How much the footprints tell. By default &#x60;areas&#x60;. | [Optional] [Defaults to `undefined`] [Enum: timeSteps, areas] |
+| **detail** | `RasterFootprintsDetail` | How much the footprints tell. &#x60;timeSteps&#x60;: only which time steps have data, without &#x60;bounds&#x60;. &#x60;areas&#x60; (the default): also the boxes in which each step may have data. | [Optional] [Defaults to `undefined`] [Enum: timeSteps, areas] |
 
 ### Return type
 
