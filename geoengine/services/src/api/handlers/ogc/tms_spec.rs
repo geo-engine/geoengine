@@ -13,10 +13,13 @@ use geoengine_datatypes::{
         GridBoundingBox2D, GridIdx2D, GridShape2D, GridShapeAccess, GridSize, TilingGrid,
         TilingSpecification,
     },
-    spatial_reference::{CoordinateProjection, DefaultCoordinateProjector, SpatialReference},
+    spatial_reference::SpatialReference,
     util::PositiveFiniteF64,
 };
 use geoengine_operators::engine::{RasterResultDescriptor, ResultDescriptor};
+use geoengine_operators::processing::{
+    DeriveOutRasterSpecsSource, ReprojectionParams, compute_output_spatial_grid,
+};
 use ogcapi_types::tiles::{CornerOfOrigin, TileMatrix, TileMatrixSet, TileMatrixSetId, TilesCrs};
 use snafu::OptionExt;
 use std::{
@@ -177,15 +180,17 @@ impl TypedTileMatrixSetProvider {
         let custom = matches!(tile_matrix_set_id, TileMatrixSetId::Custom(_));
         match Self::required_srs(tile_matrix_set_id) {
             Some(web_mercator) if custom && spatial_reference != web_mercator => {
-                let projector =
-                    DefaultCoordinateProjector::from_known_srs(spatial_reference, web_mercator)
-                        .map_err(crate::error::Error::from)?;
-                let spatial_grid = result_descriptor
-                    .spatial_grid_descriptor()
-                    .reproject_clipped(&projector)
-                    .map_err(crate::error::Error::from)?
-                    .ok_or(geoengine_operators::error::Error::ReprojectionFailed)
-                    .map_err(crate::error::Error::from)?;
+                // the grid of a `Reprojection` with `DataBounds`, as the tile path reprojected the layer before
+                let spatial_grid = compute_output_spatial_grid(
+                    *result_descriptor.spatial_grid_descriptor(),
+                    result_descriptor.spatial_bounds(),
+                    spatial_reference,
+                    ReprojectionParams {
+                        target_spatial_reference: web_mercator,
+                        derive_out_spec: DeriveOutRasterSpecsSource::DataBounds,
+                    },
+                )
+                .map_err(crate::error::Error::from)?;
                 Ok(RasterResultDescriptor {
                     spatial_reference: web_mercator.into(),
                     spatial_grid,
