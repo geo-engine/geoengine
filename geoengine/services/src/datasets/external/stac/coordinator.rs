@@ -22,9 +22,11 @@
 //! waits for the cooldown and all quota constraints.
 //!
 //! A 429 is reported to the [`ReadStatusListener`] of the request that received it,
-//! see [`StacClient::execute_json`]. While its cooldown lasts, every
-//! request that waits in the coordinator is told about it, since all of them wait
-//! for the rate limit. Pacing by learned quota windows is not reported.
+//! see [`StacClient::execute_json`], until its next attempt is admitted, also while it
+//! backs off for longer than the cooldown. While the cooldown lasts, every request that
+//! waits in the coordinator for admission is told about it, since all of them wait for
+//! the rate limit. Requests whose attempts already run, or that back off from other
+//! failures, are not. Pacing by learned quota windows is not reported.
 use super::{StacProviderAuthentication, auth::StacAuthentication};
 use crate::util::retry::{RetryAction, RetryPolicy, retry_http_with_action};
 use chrono::{DateTime, Utc};
@@ -342,12 +344,77 @@ struct AttemptJob {
     authentication: Option<StacAuthentication>,
     reply: oneshot::Sender<Result<AttemptReply, StacClientError>>,
     permit: OwnedSemaphorePermit,
+    admission: Admission,
+}
+
+/// Whether the actor has admitted an attempt yet, which its request waits to hear.
+#[derive(Debug)]
+enum Admission {
+    /// Not yet. The actor tells the request through this sender when it admits the attempt.
+    Pending(oneshot::Sender<()>),
+    Admitted,
+}
+
+impl Admission {
+    /// A pending admission and the receiver on which its request hears of it.
+    fn pending() -> (Self, oneshot::Receiver<()>) {
+        let (request, admitted) = oneshot::channel();
+        (Self::Pending(request), admitted)
+    }
+
+    fn admit(&mut self) {
+        if let Self::Pending(request) = std::mem::replace(self, Self::Admitted) {
+            let _ = request.send(());
+        }
+    }
 }
 
 #[derive(Debug)]
 struct AttemptReply {
     response: reqwest::Result<reqwest::Response>,
     server_controls_retry: bool,
+    /// The 429 of this attempt, as the actor published it in the cooldown.
+    throttle: Option<ObservedThrottle>,
+}
+
+/// What a request of [`StacClient::execute_json`] does, which tells whether it waits for a
+/// rate limit.
+#[derive(Clone, Copy, Debug)]
+enum AttemptPhase {
+    /// Its next attempt waits in the coordinator for admission.
+    Waiting,
+    /// Its attempt is admitted and runs.
+    Running,
+    /// Its last attempt received this 429, and the request waits for its retry until the next
+    /// attempt is admitted, also after the cooldown ended, e.g. in a longer backoff of its own.
+    RateLimited(ObservedThrottle),
+    /// Its last attempt failed otherwise, and it backs off outside the coordinator.
+    BackingOff,
+}
+
+impl AttemptPhase {
+    /// Moves on to the next attempt, which waits in the coordinator. Returns whether the phase
+    /// changed. A rate limited request still waits for its rate limit.
+    fn next_attempt(&mut self) -> bool {
+        if matches!(self, Self::Running | Self::BackingOff) {
+            *self = Self::Waiting;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// The rate limit that the request waits for, given the 429 that set the current cooldown
+    /// of the coordinator.
+    fn rate_limit(self, cooldown: Option<ObservedThrottle>) -> Option<ObservedThrottle> {
+        match self {
+            Self::Waiting => cooldown,
+            Self::RateLimited(own) => {
+                Some(cooldown.filter(|newer| newer.at > own.at).unwrap_or(own))
+            }
+            Self::Running | Self::BackingOff => None,
+        }
+    }
 }
 
 /// Shared request channel and cancellation notification plus their registry identity.
@@ -663,9 +730,10 @@ impl StacClient {
     /// share the policy's attempt budget. Retries rejoin FIFO admission after
     /// backoff, unless server quota information controls the retry delay.
     ///
-    /// Tells `listener` while the request is rate limited: from a 429 of one of its attempts,
-    /// or while it waits in the coordinator during the cooldown of another request's 429, until
-    /// the cooldown ends or the request is done.
+    /// Tells `listener` while the request waits for a rate limit: from a 429 of one of its
+    /// attempts until its next attempt is admitted, and while it waits in the coordinator for
+    /// admission during the cooldown of another request's 429. Not while one of its attempts
+    /// runs or while it backs off from another failure.
     pub(crate) async fn execute_json<T: DeserializeOwned>(
         &self,
         request: reqwest::RequestBuilder,
@@ -677,12 +745,22 @@ impl StacClient {
             .request_registry
             .shared(&self.origin, self.coordinator_authentication.as_ref())?;
         let operation_name = format!("Fetch STAC items from {}", request.url());
+        let (phase, mut phases) = watch::channel(AttemptPhase::Waiting);
         let attempts = retry_http_with_action(
             || async {
-                let reply = match self.execute_attempt(&channels, &request).await {
+                phase.send_if_modified(AttemptPhase::next_attempt);
+                let admitted = || {
+                    phase.send_replace(AttemptPhase::Running);
+                };
+                let reply = match self.execute_attempt(&channels, &request, admitted).await {
                     Ok(reply) => reply,
                     Err(error) => return (Err(error), RetryAction::Abort),
                 };
+                phase.send_replace(
+                    reply
+                        .throttle
+                        .map_or(AttemptPhase::BackingOff, AttemptPhase::RateLimited),
+                );
                 let action = if reply.server_controls_retry {
                     RetryAction::Scheduled
                 } else {
@@ -696,27 +774,28 @@ impl StacClient {
             |error| error.status().map(|status| status.as_u16()),
         );
 
-        // The actor publishes every 429 in the cooldown before it replies, so watching the
-        // cooldown covers the attempts of this request as well as other requests' 429s.
         let read = ReadId::next();
         let mut reported = ReportedThrottles::new(listener);
         let mut cooldown = channels.cooldown.subscribe();
-        report_cooldown(&mut cooldown, read, &mut reported);
+        report_rate_limit(&mut phases, &mut cooldown, read, &mut reported);
 
         let mut attempts = std::pin::pin!(attempts);
         loop {
             tokio::select! {
                 result = &mut attempts => return result,
-                Ok(()) = cooldown.changed() => report_cooldown(&mut cooldown, read, &mut reported),
+                Ok(()) = cooldown.changed() => report_rate_limit(&mut phases, &mut cooldown, read, &mut reported),
+                Ok(()) = phases.changed() => report_rate_limit(&mut phases, &mut cooldown, read, &mut reported),
             }
         }
     }
 
     /// Submit one owned attempt and wait for quota feedback before decoding.
+    /// Calls `on_admitted` when the actor admits the attempt.
     async fn execute_attempt(
         &self,
         channels: &ActorChannels,
         request: &reqwest::Request,
+        on_admitted: impl FnOnce(),
     ) -> Result<AttemptReply, StacClientError> {
         let request_copy = request
             .try_clone()
@@ -728,6 +807,7 @@ impl StacClient {
             .await
             .map_err(|_| StacClientError::CoordinatorStopped)?;
         let (reply, receiver) = oneshot::channel();
+        let (admission, admitted) = Admission::pending();
         let mut pending = PendingAttempt {
             reply: receiver,
             cancellation: Some(channels.cancellations.clone()),
@@ -742,12 +822,17 @@ impl StacClient {
                 .cloned(),
             reply,
             permit,
+            admission,
         };
         channels
             .jobs
             .send(job)
             .await
             .map_err(|_| StacClientError::CoordinatorStopped)?;
+        // an attempt that is never admitted gets no reply either, which reports the failure
+        if admitted.await.is_ok() {
+            on_admitted();
+        }
         let reply = (&mut pending.reply)
             .await
             .map_err(|_| StacClientError::CoordinatorStopped)?;
@@ -756,14 +841,16 @@ impl StacClient {
     }
 }
 
-/// Reports the latest `cooldown` of the coordinator as the rate limit of `read`, or ends it
-/// once admission resumes.
-fn report_cooldown(
+/// Reports the rate limit that `read` waits for in its latest phase, given the latest `cooldown`
+/// of the coordinator, or ends it if it waits for none, see [`AttemptPhase::rate_limit`].
+fn report_rate_limit(
+    phases: &mut watch::Receiver<AttemptPhase>,
     cooldown: &mut watch::Receiver<Option<ObservedThrottle>>,
     read: ReadId,
     reported: &mut ReportedThrottles<'_>,
 ) {
-    match *cooldown.borrow_and_update() {
+    let cooldown = *cooldown.borrow_and_update();
+    match phases.borrow_and_update().rate_limit(cooldown) {
         Some(throttle) => reported.report(read, throttle),
         None => reported.end(read),
     }
@@ -776,6 +863,7 @@ async fn run_attempt(job: AttemptJob, completed_before: usize) -> AttemptComplet
         authentication,
         mut reply,
         permit,
+        admission: _,
     } = job;
     let send = async {
         let mut request = reqwest::RequestBuilder::from_parts(client, request);
@@ -830,13 +918,14 @@ async fn run_actor<F>(
         }
 
         let mut deadline = None;
-        if let Some(job) = queued.pop_front() {
+        if let Some(mut job) = queued.pop_front() {
             if job.reply.is_closed() {
                 continue;
             } else if let Some(until) = state.reserve(Instant::now()) {
                 deadline = Some(until);
                 queued.push_front(job);
             } else {
+                job.admission.admit();
                 running.push(dispatch(job, state.completed_requests));
                 continue;
             }
@@ -893,6 +982,7 @@ fn complete_attempt(
     let Some(response) = response else {
         return;
     };
+    let mut throttle = None;
     let server_controls_retry = if let Ok(response) = &response {
         let now = Instant::now();
         let feedback =
@@ -907,14 +997,17 @@ fn complete_attempt(
         state.observe(feedback, now, completed_before);
         let too_many_requests = response.status() == reqwest::StatusCode::TOO_MANY_REQUESTS;
         if too_many_requests && let Some(until) = state.cooldown_until {
-            // before the reply, so that the request that received the 429 hears of it, too
-            cooldown.send_replace(Some(ObservedThrottle {
+            let observed = ObservedThrottle {
                 event: ThrottleEvent {
                     http_status: 429,
                     retry_in: until.saturating_duration_since(now),
                 },
                 at: now,
-            }));
+            };
+            // for the requests that wait for admission, the request that received it gets it
+            // with its reply
+            cooldown.send_replace(Some(observed));
+            throttle = Some(observed);
         }
         too_many_requests && (has_retry_timing || !state.windows.is_empty())
     } else {
@@ -923,6 +1016,7 @@ fn complete_attempt(
     let _ = reply.send(Ok(AttemptReply {
         response,
         server_controls_retry,
+        throttle,
     }));
 }
 
