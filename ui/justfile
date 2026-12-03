@@ -32,7 +32,7 @@ lint fix="false" only-errors="" project="": common::_clear (format fix)
 build project="gis": common::_clear
     npm run build-prod:{{ project }}
 
-[arg("type", long="type", help="Run type, e.g., `local` or `nightly`.")]
+[arg("type", long="type", help="Run type, e.g., `local`, `nightly`, `staging` or `production`.")]
 run project="gis" type="local": common::_clear
     rm -rf dist/common \
            dist/core

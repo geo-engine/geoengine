@@ -8,10 +8,11 @@ Inside this directory, drop the module prefix from the `just` recipes below (`ju
 
 - Install: `just ui install`.
   It also npm-links `../api-clients/typescript` as `@geoengine/api-client`, so rerun it after regenerating the API clients.
-- Run: `just ui run [project] [--type=local|nightly]`.
+- Run: `just ui run [project] [--type=local|nightly|staging|production]`.
   The default project is `gis`.
     - `local` proxies `/api` to a backend on `localhost:3030` (start it with `just backend run`).
-    - `nightly` proxies to the hosted nightly backend, so no local backend is needed.
+    - `nightly` proxies to the hosted nightly backend, so no local backend is needed (`gis`, `manager`).
+    - `staging` and `production` proxy to the hosted backends of `eodyssey` and `vat`, which have no nightly.
 - Build: `just ui build <project>` (e.g. `gis`, `eodyssey`, `core`, `common`).
   Building `core` or `common` writes to `dist/`; delete that output afterwards (see below).
 - Lint: `just ui lint [--project=gis] [--fix]` (prettier + eslint)
