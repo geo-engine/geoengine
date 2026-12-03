@@ -1,5 +1,7 @@
 use crate::cache::new_raster_cache::SupportedRasterDataType;
-use crate::optimization::{OptimizableOperator, OptimizationError, SourcesMustNotUseOverviews};
+use crate::optimization::{
+    OptimizableOperator, OptimizationError, SourceOverviewLevelMustBePowerOfTwo,
+};
 use crate::source::gdal_read::{
     BlockIo, TilePlan, ensure_overview_level_exists, overview_source, tile_stream,
 };
@@ -42,6 +44,7 @@ use num::FromPrimitive;
 use serde::{Deserialize, Serialize};
 use snafu::ensure;
 use std::marker::PhantomData;
+use std::num::NonZeroU32;
 use tracing::warn;
 
 mod db_types;
@@ -54,7 +57,7 @@ pub mod loading_info;
 pub struct GdalSourceParameters {
     pub data: NamedData,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub overview_level: Option<u32>, // TODO: should also allow a resolution? Add resample method?
+    pub overview_level: Option<NonZeroU32>, // TODO: should also allow a resolution? Add resample method?
 }
 
 impl GdalSourceParameters {
@@ -67,7 +70,7 @@ impl GdalSourceParameters {
     }
 
     #[must_use]
-    pub fn new_with_overview_level(data: NamedData, overview_level: u32) -> Self {
+    pub fn new_with_overview_level(data: NamedData, overview_level: NonZeroU32) -> Self {
         Self {
             data,
             overview_level: Some(overview_level),
@@ -75,7 +78,7 @@ impl GdalSourceParameters {
     }
 
     #[must_use]
-    pub fn with_overview_level(mut self, overview_level: Option<u32>) -> Self {
+    pub fn with_overview_level(mut self, overview_level: Option<NonZeroU32>) -> Self {
         self.overview_level = overview_level;
         self
     }
@@ -104,11 +107,8 @@ where
     pub produced_result_descriptor: RasterResultDescriptor,
     pub tiling_grid: TilingGrid,
     pub meta_data: GdalMetaData,
-    pub overview_level: u32,
+    pub overview_level: NonZeroU32,
     pub original_resolution_spatial_grid: Option<SpatialGridDefinition>,
-    /// The dataset declares its overview levels (`max_overview_level`), so every file has
-    /// `overview_level`: it is read from that level as is, never resampled.
-    pub files_have_level: bool,
     pub default_cache_ttl: CacheTtlSeconds,
     pub _phantom_data: PhantomData<T>,
 }
@@ -121,7 +121,7 @@ where
         produced_result_descriptor: RasterResultDescriptor,
         tiling_grid: TilingGrid,
         meta_data: GdalMetaData,
-        overview_level: u32,
+        overview_level: NonZeroU32,
         original_resolution_spatial_grid: Option<SpatialGridDefinition>,
     ) -> Self {
         Self {
@@ -130,7 +130,6 @@ where
             meta_data,
             overview_level,
             original_resolution_spatial_grid,
-            files_have_level: false,
             default_cache_ttl: CacheTtlSeconds::new(0),
             _phantom_data: PhantomData,
         }
@@ -141,7 +140,13 @@ where
         tiling_grid: TilingGrid,
         meta_data: GdalMetaData,
     ) -> Self {
-        Self::new(produced_result_descriptor, tiling_grid, meta_data, 0, None)
+        Self::new(
+            produced_result_descriptor,
+            tiling_grid,
+            meta_data,
+            NonZeroU32::MIN,
+            None,
+        )
     }
 }
 
@@ -179,17 +184,20 @@ where
 
         let tiling_strategy = self.tiling_grid.tiling_strategy();
 
-        let reader_mode = match self.original_resolution_spatial_grid {
-            None => GdalReaderMode::OriginalResolution(ReaderState {
-                dataset_spatial_grid: grid_produced_by_source,
-            }),
-            Some(original_resolution_spatial_grid) => {
+        // only levels from 2 up have an overview grid, see `overview_level_spatial_grid`
+        let reader_mode = match (
+            self.original_resolution_spatial_grid,
+            std::num::NonZeroUsize::new(self.overview_level.get() as usize),
+        ) {
+            (Some(original_resolution_spatial_grid), Some(overview_level)) => {
                 GdalReaderMode::OverviewLevel(OverviewReaderState {
                     original_dataset_grid: original_resolution_spatial_grid,
-                    overview_level: self.overview_level,
-                    files_have_level: self.files_have_level,
+                    overview_level,
                 })
             }
+            _ => GdalReaderMode::OriginalResolution(ReaderState {
+                dataset_spatial_grid: grid_produced_by_source,
+            }),
         };
 
         let loading_info = self.meta_data.loading_info(query.clone()).await?;
@@ -414,7 +422,7 @@ impl RasterOperator for GdalSource {
                 meta_data,
                 meta_data_result_descriptor,
                 tile_size,
-                self.params.overview_level.unwrap_or(0),
+                self.params.overview_level.unwrap_or(NonZeroU32::MIN),
                 context.default_cache_ttl(),
             )
         };
@@ -434,10 +442,10 @@ pub struct InitializedGdalSourceOperator {
     pub tiling_grid: TilingGrid,
     pub data_name: NamedData,
     // the overview level to use. 0/1 means the highest resolution
-    pub overview_level: u32,
+    pub overview_level: NonZeroU32,
     pub original_resolution_spatial_grid: Option<SpatialGridDefinition>,
     /// the overview levels the dataset declares, see [`SpatialGridDescriptor::max_overview_level`]
-    pub max_overview_level: Option<u32>,
+    pub max_overview_level: Option<NonZeroU32>,
     pub default_cache_ttl: CacheTtlSeconds,
 }
 
@@ -466,18 +474,18 @@ impl InitializedGdalSourceOperator {
             produced_result_descriptor: result_descriptor,
             meta_data,
             tiling_grid,
-            overview_level: 0,
+            overview_level: NonZeroU32::MIN,
             original_resolution_spatial_grid: None,
             default_cache_ttl,
         }
     }
 
     /// Initializes the operator with a result descriptor that incorporates the overview level. The original resolution spatial grid is stored in the operator for later use in the query processor when reading the data.
-    /// If the overview level is 0, this method behaves the same as `initialize_original_resolution`.
+    /// If the overview level is 0 or 1, this method behaves the same as `initialize_original_resolution`.
     ///
     /// # Panics
-    /// Panics if the result descriptor does not contain a source spatial grid definition or if the overview level is greater than 0 but the overview level spatial grid could not be created.
-    /// The latter can only happen if the overview level is greater than 0 but the source spatial grid is smaller than the overview level, which should not happen in practice.
+    /// Panics if the result descriptor does not contain a source spatial grid definition or if the overview level is greater than 1 but the overview level spatial grid could not be created.
+    /// The latter can only happen if the overview level is greater than 1 but the source spatial grid is smaller than the overview level, which should not happen in practice.
     #[allow(clippy::too_many_arguments)]
     pub fn initialize_with_overview_level(
         name: CanonicOperatorName,
@@ -486,7 +494,7 @@ impl InitializedGdalSourceOperator {
         meta_data: GdalMetaData,
         result_descriptor: RasterResultDescriptor,
         tile_size: TileSize,
-        overview_level: u32,
+        overview_level: NonZeroU32,
         default_cache_ttl: CacheTtlSeconds,
     ) -> Self {
         let max_overview_level = result_descriptor.spatial_grid.max_overview_level();
@@ -540,7 +548,6 @@ impl InitializedGdalSourceOperator {
             meta_data: self.meta_data.clone(),
             overview_level: self.overview_level,
             original_resolution_spatial_grid: self.original_resolution_spatial_grid,
-            files_have_level: self.max_overview_level.is_some(),
             default_cache_ttl: self.default_cache_ttl,
             _phantom_data: PhantomData,
         }
@@ -589,8 +596,8 @@ impl InitializedRasterOperator for InitializedGdalSourceOperator {
     }
 
     fn reads_cached_blocks(&self) -> bool {
-        // see `GdalReaderMode::level_factor`: else GDAL picks an overview, which has no blocks
-        self.original_resolution_spatial_grid.is_none() || self.max_overview_level.is_some()
+        // every level of a file, and every level it lacks, is read from its blocks
+        true
     }
 
     fn path(&self) -> ProcessingGraphOperatorPath {
@@ -605,23 +612,26 @@ impl InitializedRasterOperator for InitializedGdalSourceOperator {
         &self,
         target_resolution: SpatialResolution,
     ) -> Result<TypedRasterOperator, OptimizationError> {
-        self.ensure_resolution_is_compatible_for_optimization(target_resolution)?;
-
-        // TODO: handle cases where the original processing graph explicitly loads overviews in the source
         ensure!(
-            self.overview_level == 0,
-            SourcesMustNotUseOverviews {
+            self.overview_level.is_power_of_two(),
+            SourceOverviewLevelMustBePowerOfTwo {
                 data: self.data_name.to_string(),
-                oveview_level: self.overview_level
+                overview_level: self.overview_level.get(),
             }
         );
 
-        // as overview level is always 0 for now, the result descriptor contains the native resolution
-        // TODO: when allowing to optimize upon overview levels, compute the native resolution first
-        let native_resolution = self
-            .produced_result_descriptor
-            .spatial_grid
-            .spatial_resolution();
+        self.ensure_resolution_is_compatible_for_optimization(target_resolution)?;
+
+        // a source that loads an overview level already is optimized relative to the full resolution,
+        // so it continues from its level instead of starting over
+        let native_resolution = self.original_resolution_spatial_grid.map_or_else(
+            || {
+                self.produced_result_descriptor
+                    .spatial_grid
+                    .spatial_resolution()
+            },
+            |grid| grid.geo_transform().spatial_resolution(),
+        );
 
         Ok(overview_source(
             native_resolution,
@@ -1294,5 +1304,108 @@ mod tests {
         );
 
         assert!(tile.unwrap().tiles_equal_ignoring_cache_hint(&expected));
+    }
+
+    async fn initialize_ndvi_at_overview_level(
+        exe_ctx: &MockExecutionContext,
+        data: NamedData,
+        overview_level: u32,
+    ) -> Box<dyn InitializedRasterOperator> {
+        GdalSource {
+            params: GdalSourceParameters::new_with_overview_level(
+                data,
+                NonZeroU32::new(overview_level).unwrap(),
+            ),
+        }
+        .typed()
+        .initialize(ProcessingGraphOperatorPath::initialize_root(), exe_ctx)
+        .await
+        .unwrap()
+    }
+
+    #[tokio::test]
+    async fn it_optimizes_from_an_overview_level() {
+        let mut exe_ctx = MockExecutionContext::test_default();
+        let ndvi = add_ndvi_dataset(&mut exe_ctx);
+        let initialized = initialize_ndvi_at_overview_level(&exe_ctx, ndvi, 2).await;
+
+        // the full resolution is 0.1, so 0.4 is level 4
+        let optimized = initialized
+            .optimize(SpatialResolution::new_unchecked(0.4, 0.4))
+            .unwrap();
+
+        let TypedRasterOperator::GdalSource(optimized) = optimized else {
+            panic!("the optimized operator should be a GDAL source, was {optimized:?}");
+        };
+        assert_eq!(optimized.params.overview_level, NonZeroU32::new(4));
+    }
+
+    #[tokio::test]
+    async fn it_downsamples_from_an_overview_level_beyond_the_declared_levels() {
+        let mut exe_ctx = MockExecutionContext::test_default();
+        let mut meta_data = crate::util::gdal::create_ndvi_meta_data();
+        meta_data.result_descriptor.spatial_grid = meta_data
+            .result_descriptor
+            .spatial_grid
+            .with_max_overview_level(NonZeroU32::new(4));
+        let ndvi = NamedData::with_system_name("ndvi");
+        let id: geoengine_datatypes::dataset::DataId =
+            geoengine_datatypes::dataset::DatasetId::from_u128(1).into();
+        exe_ctx.add_meta_data(id, ndvi.clone(), Box::new(meta_data));
+        let initialized = initialize_ndvi_at_overview_level(&exe_ctx, ndvi, 2).await;
+
+        // level 16 is not declared, so level 4 is read and downsampled
+        let optimized = initialized
+            .optimize(SpatialResolution::new_unchecked(1.6, 1.6))
+            .unwrap();
+
+        let TypedRasterOperator::Downsampling(downsampling) = optimized else {
+            panic!("the optimized operator should be a downsampling, was {optimized:?}");
+        };
+        let TypedRasterOperator::GdalSource(source) = downsampling.sources.raster else {
+            panic!("the downsampling should read a GDAL source");
+        };
+        assert_eq!(source.params.overview_level, NonZeroU32::new(4));
+    }
+
+    #[tokio::test]
+    async fn it_does_not_optimize_from_an_overview_level_to_a_resolution_that_is_no_multiple_of_it()
+    {
+        let mut exe_ctx = MockExecutionContext::test_default();
+        let ndvi = add_ndvi_dataset(&mut exe_ctx);
+        let initialized = initialize_ndvi_at_overview_level(&exe_ctx, ndvi, 2).await;
+
+        // 0.3 is a multiple of the full resolution 0.1, but not of level 2
+        let result = initialized.optimize(SpatialResolution::new_unchecked(0.3, 0.3));
+
+        assert!(
+            matches!(
+                result,
+                Err(OptimizationError::TargetResolutionMustBeDivisibleBySourceResolution { .. })
+            ),
+            "{result:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn it_does_not_optimize_from_an_overview_level_that_is_no_power_of_two() {
+        let mut exe_ctx = MockExecutionContext::test_default();
+        let ndvi = add_ndvi_dataset(&mut exe_ctx);
+        // the dataset declares no levels, so level 3 is accepted
+        let initialized = initialize_ndvi_at_overview_level(&exe_ctx, ndvi, 3).await;
+
+        // no coarser power-of-two level is a multiple of level 3
+        let result = initialized.optimize(SpatialResolution::new_unchecked(0.6, 0.6));
+
+        assert!(
+            matches!(
+                result,
+                Err(OptimizationError::SourceOverviewLevelMustBePowerOfTwo {
+                    overview_level: 3,
+                    ..
+                })
+            ),
+            "{result:?}"
+        );
     }
 }

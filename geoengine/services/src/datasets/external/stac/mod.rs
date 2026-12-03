@@ -8,10 +8,16 @@ use geoengine_datatypes::primitives::{CacheTtlSeconds, SpatialResolution, TimeDi
 use geoengine_datatypes::raster::RasterDataType;
 use geoengine_datatypes::spatial_reference::SpatialReference;
 use geoengine_operators::engine::{RasterBandDescriptor, SpatialGridDescriptor};
+use geoengine_operators::source::gdal_worker_process::GdalProcessPool;
 use postgres_types::{FromSql, ToSql};
 use serde::{Deserialize, Serialize};
-use std::{fmt, sync::Arc};
+use std::{
+    fmt,
+    num::{NonZeroU32, NonZeroUsize},
+    sync::Arc,
+};
 
+pub(crate) mod asset_probe;
 mod auth;
 mod cache;
 pub(crate) mod common;
@@ -24,22 +30,24 @@ use cache::StacQueryCache;
 pub(crate) use coordinator::StacClient;
 pub use coordinator::StacRequestRegistry;
 pub use grid::{ProjectedStacGrid, StacGrid, StacGridCell, StacGridCells};
-pub use loading_info::StacMultiBandMetaData;
+pub use loading_info::{StacMultiBandMetaData, StacTileFile};
 
 const DEFAULT_QUERY_TIMEOUT_SECS: i64 = 60;
 const DEFAULT_PAGE_LIMIT: i64 = 100;
-const DEFAULT_MAX_CONCURRENT_CELL_SEARCHES: usize = 8;
+/// The default of the limits of parallel cell searches and asset header probes
+const DEFAULT_MAX_CONCURRENCY: NonZeroUsize = NonZeroUsize::new(8).expect("not zero");
 
-/// The positive number of parallel cell searches, since a limit of zero would never make progress
-fn validate_max_concurrent_cell_searches(limit: Option<i32>) -> crate::error::Result<usize> {
+/// The positive number of parallel `what`, e.g. cell searches, since a limit of zero would never
+/// make progress
+fn positive_limit(limit: Option<i32>, what: &str) -> crate::error::Result<NonZeroUsize> {
     let Some(limit) = limit else {
-        return Ok(DEFAULT_MAX_CONCURRENT_CELL_SEARCHES);
+        return Ok(DEFAULT_MAX_CONCURRENCY);
     };
     usize::try_from(limit)
         .ok()
-        .filter(|limit| *limit > 0)
+        .and_then(NonZeroUsize::new)
         .ok_or_else(|| crate::error::Error::InvalidConfig {
-            reason: "STAC max concurrent cell searches must be positive".to_owned(),
+            reason: format!("STAC max concurrent {what} must be positive"),
         })
 }
 
@@ -64,6 +72,28 @@ fn validate_s3_config(s3_config: Option<&StacProviderS3Config>) -> crate::error:
             reason: "STAC S3 credentials must not use the secret replacement placeholder"
                 .to_owned(),
         });
+    }
+    Ok(())
+}
+
+/// Coarser assets need a factor of at least 2, and each band lists them finest first, so that
+/// every factor names one file.
+fn validate_coarser_assets(datasets: &[StacProviderDataset]) -> crate::error::Result<()> {
+    for dataset in datasets {
+        for band in &dataset.bands {
+            let mut previous = 1;
+            for coarser in &band.coarser_assets {
+                if coarser.factor.get() <= previous {
+                    return Err(crate::error::Error::InvalidConfig {
+                        reason: format!(
+                            "STAC coarser assets of band `{}` in dataset `{}` need factors of at least 2, finest first",
+                            band.band_descriptor.name, dataset.name
+                        ),
+                    });
+                }
+                previous = coarser.factor.get();
+            }
+        }
     }
     Ok(())
 }
@@ -107,6 +137,27 @@ pub struct StacDataProviderDefinition {
     /// STAC searches one loading info request runs in parallel; omitted values use 8.
     #[serde(default)]
     pub max_concurrent_cell_searches: Option<i32>,
+    /// Which item time decides the layer time steps an item belongs to; omitted values use
+    /// [`StacItemTime::Datetime`].
+    #[serde(default)]
+    pub item_time: Option<StacItemTime>,
+    /// Asset file headers one STAC search reads in parallel to complete missing grid
+    /// metadata; omitted values use 8.
+    #[serde(default)]
+    pub max_concurrent_asset_probes: Option<i32>,
+}
+
+/// Which time of a STAC item decides the layer time steps it belongs to.
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq, ToSql, FromSql)]
+#[postgres(name = "StacItemTime")]
+#[serde(rename_all = "camelCase")]
+pub enum StacItemTime {
+    /// The item `datetime`, snapped to the time step that contains it.
+    #[default]
+    Datetime,
+    /// The item's `start_datetime`/`end_datetime` range: the item belongs to every time step it
+    /// overlaps, as composites over several days do. Items without a range use their `datetime`.
+    Range,
 }
 
 fn default_query_timeout() -> i64 {
@@ -202,8 +253,56 @@ pub struct StacAssetBand {
     pub band_name: Option<String>,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, ToSql, FromSql)]
-#[postgres(name = "StacProviderDatasetBand")]
+/// A coarser asset that holds the same band as a dataset band, e.g. the 60 m
+/// file of a band whose dataset has a resolution of 10 m.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct StacCoarserAsset {
+    /// How many times coarser than the dataset's resolution the asset's pixels
+    /// are, in both axes, e.g. 6 for 60 m files of a 10 m dataset. At least 2.
+    pub factor: NonZeroU32,
+    /// The band inside the coarser asset, addressed like
+    /// [`StacProviderDatasetBand::asset_band`].
+    pub asset_band: StacAssetBand,
+}
+
+/// The database representation of [`StacCoarserAsset`]. Postgres has no
+/// unsigned integers, so the factor is a `bigint` that holds every `u32`.
+#[derive(Debug, ToSql, FromSql)]
+#[postgres(name = "StacCoarserAsset")]
+struct StacCoarserAssetDbType {
+    factor: i64,
+    asset_band: StacAssetBand,
+}
+
+impl From<&StacCoarserAsset> for StacCoarserAssetDbType {
+    fn from(value: &StacCoarserAsset) -> Self {
+        Self {
+            factor: i64::from(value.factor.get()),
+            asset_band: value.asset_band.clone(),
+        }
+    }
+}
+
+impl TryFrom<StacCoarserAssetDbType> for StacCoarserAsset {
+    type Error = crate::error::Error;
+
+    fn try_from(value: StacCoarserAssetDbType) -> Result<Self, Self::Error> {
+        let factor = u32::try_from(value.factor)
+            .ok()
+            .and_then(NonZeroU32::new)
+            .ok_or_else(|| crate::error::Error::InvalidConfig {
+                reason: format!("invalid STAC coarser asset factor {}", value.factor),
+            })?;
+        Ok(Self {
+            factor,
+            asset_band: value.asset_band,
+        })
+    }
+}
+
+geoengine_datatypes::delegate_from_to_sql!(StacCoarserAsset, StacCoarserAssetDbType);
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct StacProviderDatasetBand {
     /// The band inside the STAC asset that this dataset band reads from.
     ///
@@ -218,7 +317,46 @@ pub struct StacProviderDatasetBand {
     /// naming fallback (`asset_band.band_name`, then
     /// `asset_band.asset_title`) and a unitless measurement.
     pub band_descriptor: RasterBandDescriptor,
+    /// Coarser assets with the same band, finest first.
+    ///
+    /// When the source reads an overview level, it reads the coarsest of these
+    /// assets whose factor is not larger than the overview level instead of
+    /// the asset at the dataset's resolution, so it transfers less data.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub coarser_assets: Vec<StacCoarserAsset>,
 }
+
+/// The database representation of [`StacProviderDatasetBand`]. Bands stored
+/// before coarser assets existed have `NULL` there.
+#[derive(Debug, ToSql, FromSql)]
+#[postgres(name = "StacProviderDatasetBand")]
+struct StacProviderDatasetBandDbType {
+    asset_band: StacAssetBand,
+    band_descriptor: RasterBandDescriptor,
+    coarser_assets: Option<Vec<StacCoarserAsset>>,
+}
+
+impl From<&StacProviderDatasetBand> for StacProviderDatasetBandDbType {
+    fn from(value: &StacProviderDatasetBand) -> Self {
+        Self {
+            asset_band: value.asset_band.clone(),
+            band_descriptor: value.band_descriptor.clone(),
+            coarser_assets: Some(value.coarser_assets.clone()),
+        }
+    }
+}
+
+impl From<StacProviderDatasetBandDbType> for StacProviderDatasetBand {
+    fn from(value: StacProviderDatasetBandDbType) -> Self {
+        Self {
+            asset_band: value.asset_band,
+            band_descriptor: value.band_descriptor,
+            coarser_assets: value.coarser_assets.unwrap_or_default(),
+        }
+    }
+}
+
+geoengine_datatypes::delegate_from_to_sql!(StacProviderDatasetBand, StacProviderDatasetBandDbType);
 
 impl StacProviderDatasetBand {
     /// Create a dataset band whose resulting result-descriptor band is
@@ -234,6 +372,7 @@ impl StacProviderDatasetBand {
         Self {
             asset_band,
             band_descriptor,
+            coarser_assets: Vec::new(),
         }
     }
 }
@@ -247,6 +386,7 @@ impl<D: GeoEngineDb> DataProviderDefinition<D> for StacDataProviderDefinition {
         let mut provider = StacDataProvider::from_definition_with_request_registry(
             definition,
             db.stac_request_registry().clone(),
+            db.gdal_process_pool().clone(),
         )?;
 
         provider.client = provider.client.with_authentication(authentication).await?;
@@ -304,8 +444,10 @@ impl<D: GeoEngineDb> DataProviderDefinition<D> for StacDataProviderDefinition {
                 validate_authentication(new.authentication.as_ref())?;
                 validate_s3_config(new.s3_config.as_ref())?;
                 new.stac_grid.unwrap_or_default().validate()?;
-                validate_max_concurrent_cell_searches(new.max_concurrent_cell_searches)?;
+                positive_limit(new.max_concurrent_cell_searches, "cell searches")?;
+                positive_limit(new.max_concurrent_asset_probes, "asset probes")?;
                 validate_time_dimension(new.time_dimension)?;
+                validate_coarser_assets(&new.datasets)?;
 
                 TypedDataProviderDefinition::StacDataProviderDefinition(new)
             }
@@ -332,8 +474,13 @@ pub struct StacDataProvider {
     /// projected-grid index, and regular layer time step.
     query_cache: Arc<StacQueryCache>,
     /// STAC searches one loading info request runs in parallel
-    max_concurrent_cell_searches: usize,
+    max_concurrent_cell_searches: NonZeroUsize,
+    /// Asset file headers one STAC search reads in parallel
+    max_concurrent_asset_probes: NonZeroUsize,
+    item_time: StacItemTime,
     grid: StacGrid,
+    /// Reads the headers of assets that lack grid metadata
+    asset_prober: asset_probe::AssetProber,
 }
 
 impl StacDataProvider {
@@ -343,20 +490,31 @@ impl StacDataProvider {
     /// [`Self::from_definition_with_request_registry`] to share quotas across providers.
     ///
     /// Authentication is installed asynchronously by [`StacDataProviderDefinition::initialize`].
-    pub fn from_definition(definition: StacDataProviderDefinition) -> crate::error::Result<Self> {
-        Self::from_definition_with_request_registry(definition, StacRequestRegistry::new())
+    pub fn from_definition(
+        definition: StacDataProviderDefinition,
+        gdal_process_pool: Arc<GdalProcessPool>,
+    ) -> crate::error::Result<Self> {
+        Self::from_definition_with_request_registry(
+            definition,
+            StacRequestRegistry::new(),
+            gdal_process_pool,
+        )
     }
 
     /// Builds a provider with the registry shared by its application or standalone operation.
     pub fn from_definition_with_request_registry(
         definition: StacDataProviderDefinition,
         request_registry: StacRequestRegistry,
+        gdal_process_pool: Arc<GdalProcessPool>,
     ) -> crate::error::Result<Self> {
         validate_s3_config(definition.s3_config.as_ref())?;
         validate_time_dimension(definition.time_dimension)?;
+        validate_coarser_assets(&definition.datasets)?;
         let grid = definition.stac_grid.unwrap_or_default().validate()?;
         let max_concurrent_cell_searches =
-            validate_max_concurrent_cell_searches(definition.max_concurrent_cell_searches)?;
+            positive_limit(definition.max_concurrent_cell_searches, "cell searches")?;
+        let max_concurrent_asset_probes =
+            positive_limit(definition.max_concurrent_asset_probes, "asset probes")?;
 
         let client = reqwest::Client::builder()
             .timeout(std::time::Duration::from_secs(
@@ -379,7 +537,10 @@ impl StacDataProvider {
             cache_ttl_secs: definition.cache_ttl_secs,
             query_cache: Arc::new(StacQueryCache::default()),
             max_concurrent_cell_searches,
+            max_concurrent_asset_probes,
+            item_time: definition.item_time.unwrap_or_default(),
             grid,
+            asset_prober: asset_probe::AssetProber::new(gdal_process_pool),
         })
     }
 
@@ -432,6 +593,7 @@ mod tests {
             crate::users::UserSession::admin_session(),
             Arc::new(crate::layers::provider_registry::DataConnectorRegistry::default()),
             request_registry.clone(),
+            crate::util::tests::gdal_process_pool_without_workers(),
         );
         let mut definition: StacDataProviderDefinition =
             serde_json::from_str::<crate::api::model::services::StacDataProviderDefinition>(
@@ -790,6 +952,86 @@ mod tests {
     }
 
     #[crate::ge_context::test]
+    async fn it_round_trips_coarser_assets_through_database_and_api(
+        app_ctx: crate::contexts::PostgresContext<tokio_postgres::NoTls>,
+    ) {
+        use crate::contexts::{ApplicationContext, SessionContext};
+        use crate::layers::storage::LayerProviderDb;
+        use crate::users::UserSession;
+        let db = app_ctx.session_context(UserSession::admin_session()).db();
+        let mut api: crate::api::model::services::StacDataProviderDefinition =
+            serde_json::from_str(include_str!(
+                "../../../../../test_data/provider_defs_api/stac_sentinel2.json"
+            ))
+            .unwrap();
+        api.s3_config = None;
+        api.authentication = None;
+        let mut definition = StacDataProviderDefinition::from(api);
+        let band = &mut definition.datasets[0].bands[0];
+        band.coarser_assets = vec![StacCoarserAsset {
+            factor: NonZeroU32::new(6).unwrap(),
+            asset_band: StacAssetBand {
+                asset_title: band.asset_band.asset_title.replace("10m", "60m"),
+                band_name: band.asset_band.band_name.clone(),
+            },
+        }];
+
+        let id = db
+            .add_layer_provider(definition.clone().into())
+            .await
+            .unwrap();
+        assert_eq!(
+            db.get_layer_provider_definition(id).await.unwrap(),
+            definition.clone().into()
+        );
+
+        let api = crate::api::model::services::StacDataProviderDefinition::from(definition.clone());
+        let json = serde_json::to_value(&api).unwrap();
+        assert_eq!(
+            json["datasets"][0]["bands"][0]["coarserAssets"][0]["factor"],
+            serde_json::json!(6)
+        );
+        // bands without coarser assets leave the field out
+        assert!(
+            json["datasets"][0]["bands"][1]
+                .get("coarserAssets")
+                .is_none()
+        );
+        let mut zero = json.clone();
+        zero["datasets"][0]["bands"][0]["coarserAssets"][0]["factor"] = serde_json::json!(0);
+        assert!(
+            serde_json::from_value::<crate::api::model::services::StacDataProviderDefinition>(zero)
+                .is_err(),
+            "a factor of 0 is no valid factor"
+        );
+        let api: crate::api::model::services::StacDataProviderDefinition =
+            serde_json::from_value(json).unwrap();
+        assert_eq!(StacDataProviderDefinition::from(api), definition);
+
+        // a factor of 1 is the native asset, and factors are finest first
+        for factors in [vec![1], vec![6, 2], vec![2, 2]] {
+            let mut invalid = definition.clone();
+            let band = &mut invalid.datasets[0].bands[0];
+            band.coarser_assets = factors
+                .into_iter()
+                .map(|factor| StacCoarserAsset {
+                    factor: NonZeroU32::new(factor).unwrap(),
+                    asset_band: band.coarser_assets[0].asset_band.clone(),
+                })
+                .collect();
+            assert!(
+                db.update_layer_provider_definition(id, invalid.into())
+                    .await
+                    .is_err()
+            );
+        }
+        assert_eq!(
+            db.get_layer_provider_definition(id).await.unwrap(),
+            definition.into()
+        );
+    }
+
+    #[crate::ge_context::test]
     async fn grid_configuration_round_trips_through_database_and_api_and_rejects_invalid_updates(
         app_ctx: crate::contexts::PostgresContext<tokio_postgres::NoTls>,
     ) {
@@ -808,6 +1050,8 @@ mod tests {
             serde_json::from_value(serde_json::json!({"targetNumberOfCells":259_200})).unwrap(),
         );
         api.max_concurrent_cell_searches = Some(4);
+        api.item_time = Some(crate::api::model::services::StacItemTime::Range);
+        api.max_concurrent_asset_probes = std::num::NonZeroU16::new(2);
         let mut definition = StacDataProviderDefinition::from(api);
         let id = db
             .add_layer_provider(definition.clone().into())
@@ -854,11 +1098,17 @@ mod tests {
     }
 
     #[test]
-    fn it_validates_max_concurrent_cell_searches() {
-        assert_eq!(validate_max_concurrent_cell_searches(None).unwrap(), 8);
-        assert_eq!(validate_max_concurrent_cell_searches(Some(4)).unwrap(), 4);
-        assert!(validate_max_concurrent_cell_searches(Some(0)).is_err());
-        assert!(validate_max_concurrent_cell_searches(Some(-1)).is_err());
+    fn it_validates_positive_limits() {
+        assert_eq!(positive_limit(None, "cell searches").unwrap().get(), 8);
+        assert_eq!(positive_limit(Some(4), "cell searches").unwrap().get(), 4);
+        assert!(positive_limit(Some(-1), "cell searches").is_err());
+
+        let Err(crate::error::Error::InvalidConfig { reason }) =
+            positive_limit(Some(0), "asset probes")
+        else {
+            panic!("a limit of zero must be invalid");
+        };
+        assert_eq!(reason, "STAC max concurrent asset probes must be positive");
     }
 
     #[tokio::test]

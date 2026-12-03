@@ -1,6 +1,7 @@
 use super::common;
 use super::{
-    StacClient, StacDataProvider, StacProviderDataset, StacProviderS3Config,
+    StacClient, StacDataProvider, StacItemTime, StacProviderDataset, StacProviderS3Config,
+    asset_probe,
     cache::StacQueryCache,
     grid::{ProjectedStacGrid, StacGrid, StacGridCells},
 };
@@ -15,9 +16,10 @@ use geoengine_datatypes::dataset::DataId;
 use geoengine_datatypes::operations::reproject::ReprojectClipped;
 use geoengine_datatypes::primitives::{
     AxisAlignedRectangle, BoundingBox2D, CacheTtlSeconds, RasterQueryRectangle, SpatialPartition2D,
-    TimeDimension, TimeInstance, TimeInterval, TimeStepIter, VectorQueryRectangle,
+    SpatialResolution, TimeDimension, TimeInstance, TimeInterval, TimeStepIter,
+    VectorQueryRectangle,
 };
-use geoengine_datatypes::raster::{GridBoundingBox2D, GridIdx2D};
+use geoengine_datatypes::raster::{GeoTransform, GridBoundingBox2D, GridIdx2D};
 use geoengine_datatypes::spatial_reference::{
     CoordinateProjection, DefaultCoordinateProjector, SpatialReference, SpatialReferenceAuthority,
 };
@@ -29,11 +31,13 @@ use geoengine_operators::engine::{
 use geoengine_operators::mock::MockDatasetDataSourceLoadingInfo;
 use geoengine_operators::source::{
     FileNotFoundHandling, GdalDatasetGeoTransform, GdalDatasetParameters, GdalLoadingInfo,
-    GdalRetryOptions, MultiBandGdalLoadingInfo, MultiBandGdalLoadingInfoQueryRectangle,
-    OgrSourceDataset, TileFile,
+    GdalRetryOptions, LoadingInfoResolution, MultiBandGdalLoadingInfo,
+    MultiBandGdalLoadingInfoQueryRectangle, OgrSourceDataset, TileFile,
 };
 use itertools::Itertools;
 use stac::Item;
+use std::collections::HashMap;
+use std::num::{NonZeroU32, NonZeroUsize};
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::sync::Arc;
@@ -55,8 +59,12 @@ pub struct StacMultiBandMetaData {
     /// Shared query-result cache from the provider.
     query_cache: Arc<StacQueryCache>,
     /// Upper bound of STAC cell searches one loading info request runs in parallel.
-    max_concurrent_cell_searches: usize,
+    max_concurrent_cell_searches: NonZeroUsize,
+    /// Upper bound of asset file headers one STAC search reads in parallel.
+    max_concurrent_asset_probes: NonZeroUsize,
+    item_time: StacItemTime,
     grid: StacGrid,
+    asset_prober: asset_probe::AssetProber,
 }
 
 #[derive(Debug, Clone)]
@@ -234,7 +242,7 @@ impl
                     move || async move { metadata.search_bbox(url, bbox, step).await },
                 )
             })
-            .buffer_unordered(self.max_concurrent_cell_searches)
+            .buffer_unordered(self.max_concurrent_cell_searches.get())
             .map_err(
                 |error| geoengine_operators::error::Error::QueryingProcessorFailed {
                     source: Box::new(error),
@@ -247,15 +255,29 @@ impl
             .await?;
 
         tile_files.retain(|file| {
-            time_interval.intersects(&file.time)
-                && file.spatial_partition.intersects(&spatial_bounds)
+            time_interval.intersects(&file.file.time)
+                && file.file.spatial_partition.intersects(&spatial_bounds)
         });
         tile_files.sort_by(|left, right| {
-            StacTileIdentity::from(left).cmp(&StacTileIdentity::from(right))
+            StacTileIdentity::from(&left.file).cmp(&StacTileIdentity::from(&right.file))
         });
-        tile_files.dedup_by(|left, right| {
-            StacTileIdentity::from(&*left) == StacTileIdentity::from(&*right)
-        });
+        // Selection comes first: it keeps one resolution per item, so a file that another item
+        // shares must still be there for each of them.
+        let mut tile_files = if self
+            .dataset
+            .bands
+            .iter()
+            .any(|band| !band.coarser_assets.is_empty())
+        {
+            let level = match query.resolution {
+                LoadingInfoResolution::Native => NonZeroU32::MIN,
+                LoadingInfoResolution::OverviewLevel(level) => level,
+            };
+            select_file_resolution(tile_files, level)
+        } else {
+            tile_files.into_iter().map(|file| file.file).collect()
+        };
+        dedup_tile_files(&mut tile_files);
 
         Ok(MultiBandGdalLoadingInfo::new(
             time_steps,
@@ -364,12 +386,15 @@ impl StacMultiBandMetaData {
             cache_ttl_secs: provider.cache_ttl_secs,
             query_cache: provider.query_cache.clone(),
             max_concurrent_cell_searches: provider.max_concurrent_cell_searches,
+            max_concurrent_asset_probes: provider.max_concurrent_asset_probes,
+            item_time: provider.item_time,
             grid: provider.grid,
+            asset_prober: provider.asset_prober.clone(),
         }
     }
 
     /// Estimate the metadata cache weight of a complete query result, in bytes.
-    pub fn cache_weight(files: &[TileFile]) -> usize {
+    pub fn cache_weight(files: &[StacTileFile]) -> usize {
         super::cache::result_bytes(files)
     }
 
@@ -413,8 +438,9 @@ impl StacMultiBandMetaData {
         items_url: Url,
         bbox: geoengine_datatypes::primitives::BoundingBox2D,
         time_interval: TimeInterval,
-    ) -> geoengine_operators::util::Result<Vec<TileFile>> {
+    ) -> geoengine_operators::util::Result<Vec<StacTileFile>> {
         let mut files = Vec::new();
+        let mut unprobed_assets = Vec::new();
         let mut state = StacQueryState::FirstPage {
             query_url: items_url,
             query_params: self.create_stac_query_params(bbox, time_interval)?,
@@ -423,7 +449,13 @@ impl StacMultiBandMetaData {
         while !matches!(state, StacQueryState::Finished) {
             let (collection, next_state) = query_stac_item_collection(&self.client, &state).await?;
             for item in collection.items {
-                self.process_stac_item(&item, &mut files).map_err(|error| {
+                self.collect_stac_item(
+                    &item,
+                    Some(time_interval),
+                    &mut files,
+                    &mut unprobed_assets,
+                )
+                .map_err(|error| {
                     geoengine_operators::error::Error::LoadingInfo {
                         source: Box::new(error),
                     }
@@ -431,6 +463,17 @@ impl StacMultiBandMetaData {
             }
             state = next_state;
         }
+
+        let probed_assets = unprobed_assets.len();
+        self.add_probed_assets(unprobed_assets, &mut files).await?;
+        debug!(
+            dataset = %self.dataset.name,
+            %bbox,
+            ?time_interval,
+            probed_assets,
+            tile_files = files.len(),
+            "STAC search finished"
+        );
 
         Ok(files)
     }
@@ -477,21 +520,52 @@ impl StacMultiBandMetaData {
     }
 
     /// Append matching assets from a STAC item to the dataset's tile file list.
-    pub fn process_stac_item(&self, item: &Item, files: &mut Vec<TileFile>) -> Result<()> {
-        let Some((time, z_index)) = self.item_time_and_z_index(item)? else {
+    ///
+    /// Assets whose grid metadata must be read from their file header, such as `NetCDF` assets
+    /// without `proj:transform`, are skipped; [`Self::search_bbox`] probes them.
+    pub fn process_stac_item(&self, item: &Item, files: &mut Vec<StacTileFile>) -> Result<()> {
+        self.collect_stac_item(item, None, files, &mut Vec::new())
+    }
+
+    /// Append the tiles of an item for the layer time step `step`, which the item time range
+    /// is compared with for [`StacItemTime::Range`]. Assets that need a header probe are
+    /// collected in `unprobed_assets`.
+    fn collect_stac_item(
+        &self,
+        item: &Item,
+        step: Option<TimeInterval>,
+        files: &mut Vec<StacTileFile>,
+        unprobed_assets: &mut Vec<UnprobedAsset>,
+    ) -> Result<()> {
+        let Some((time, z_index)) = self.item_time_and_z_index(item, step)? else {
             return Ok(());
         };
 
-        let item_epsg = common::epsg_code_from_item(item, common::StacExtensionMajorVersion::V2);
-
+        let item_context = StacItemContext {
+            item,
+            id: item.id.as_str().into(),
+            epsg: common::epsg_code_from_item(item, common::StacExtensionMajorVersion::V2),
+            time,
+            z_index,
+        };
+        let mut item_files = Vec::new();
         for asset in item.assets.values() {
-            self.process_stac_asset(asset, item_epsg, time, z_index, files)?;
+            self.process_stac_asset(&item_context, asset, &mut item_files, unprobed_assets)?;
         }
+        files.extend(item_files.into_iter().map(|(factor, file)| StacTileFile {
+            item_id: item_context.id.clone(),
+            factor,
+            file,
+        }));
 
         Ok(())
     }
 
-    fn item_time_and_z_index(&self, item: &Item) -> Result<Option<(TimeInterval, i64)>> {
+    fn item_time_and_z_index(
+        &self,
+        item: &Item,
+        step: Option<TimeInterval>,
+    ) -> Result<Option<(TimeInterval, i64)>> {
         if item.version != stac::Version::v1_1_0 {
             tracing::warn!(
                 "Skipping STAC item with unsupported version: {:?}",
@@ -500,7 +574,21 @@ impl StacMultiBandMetaData {
             return Ok(None);
         }
 
-        let Some(item_datetime) = item.properties.datetime else {
+        let item_range = match (
+            self.item_time,
+            step,
+            item.properties.start_datetime,
+            item.properties.end_datetime,
+        ) {
+            (StacItemTime::Range, Some(step), Some(start), Some(end)) => Some((step, start, end)),
+            _ => None,
+        };
+
+        let Some(item_datetime) = item
+            .properties
+            .datetime
+            .or(item_range.map(|(_, start, _)| start))
+        else {
             tracing::warn!("Skipping STAC item without datetime: {}", item.id);
             return Ok(None);
         };
@@ -514,6 +602,20 @@ impl StacMultiBandMetaData {
                 || item_datetime.timestamp_millis(),
                 |updated| updated.timestamp_millis(),
             );
+
+        if let Some((step, start, end)) = item_range {
+            // `end_datetime` is inclusive, the item belongs to every step its range overlaps
+            let range = TimeInterval::new(
+                TimeInstance::from_millis_unchecked(start.timestamp_millis()),
+                TimeInstance::from_millis_unchecked(end.timestamp_millis().saturating_add(1)),
+            )
+            .map_err(|e| {
+                geoengine_operators::error::Error::InvalidDataProviderConfig {
+                    reason: format!("STAC item {} has an invalid time range: {e}", item.id),
+                }
+            })?;
+            return Ok(range.intersects(&step).then_some((step, z_index)));
+        }
 
         let item_time =
             TimeInstance::from_millis(item_datetime.timestamp_millis()).map_err(|e| {
@@ -534,34 +636,83 @@ impl StacMultiBandMetaData {
         Ok(Some((time, z_index)))
     }
 
+    /// How many times coarser than the dataset an asset of this resolution is, if the dataset
+    /// reads such assets: 1 for its own resolution, or the factor of a coarser asset.
+    fn asset_factor(&self, resolution: SpatialResolution) -> Option<NonZeroU32> {
+        let factor =
+            resolution.integer_multiple_of(self.dataset.spatial_grid.spatial_resolution())?;
+        (factor.get() == 1
+            || self.dataset.bands.iter().any(|band| {
+                band.coarser_assets
+                    .iter()
+                    .any(|coarser| coarser.factor == factor)
+            }))
+        .then_some(factor)
+    }
+
+    /// The asset band a dataset band reads at this factor: the native asset, or a coarser
+    /// asset of the same band.
+    fn asset_band(
+        dataset_band: &super::StacProviderDatasetBand,
+        factor: NonZeroU32,
+    ) -> Option<&super::StacAssetBand> {
+        if factor.get() == 1 {
+            return Some(&dataset_band.asset_band);
+        }
+        dataset_band
+            .coarser_assets
+            .iter()
+            .find(|coarser| coarser.factor == factor)
+            .map(|coarser| &coarser.asset_band)
+    }
+
     fn process_stac_asset(
         &self,
+        item: &StacItemContext<'_>,
         asset: &stac::Asset,
-        item_epsg: Option<u32>,
-        time: TimeInterval,
-        z_index: i64,
-        files: &mut Vec<TileFile>,
+        files: &mut Vec<(NonZeroU32, TileFile)>,
+        unprobed_assets: &mut Vec<UnprobedAsset>,
     ) -> Result<()> {
-        if common::data_type_from_asset_v1_1_0_fallback(asset) != Some(self.dataset.data_type) {
+        let metadata = common::AssetGridMetadata::from_asset_or_item(asset, item.item, item.epsg);
+        let common::AssetGridMetadata {
+            data_type,
+            epsg: asset_epsg,
+            geo_transform,
+            shape,
+        } = metadata;
+
+        if metadata.needs_header_probe(asset) {
+            // complete the missing metadata from the file header, unless the known metadata
+            // already excludes the asset from this dataset
+            if data_type.is_none_or(|data_type| data_type == self.dataset.data_type)
+                && asset_epsg.is_none_or(|epsg| self.is_dataset_projection(epsg))
+                && self.is_dataset_asset(asset)
+            {
+                unprobed_assets.push(UnprobedAsset {
+                    file_path: asset_file_path(&asset.href)?,
+                    item_id: item.id.clone(),
+                    asset: asset.clone(),
+                    asset_epsg,
+                    time: item.time,
+                    z_index: item.z_index,
+                });
+            }
             return Ok(());
         }
 
-        let Some(asset_epsg) = common::epsg_code_from_fields(
-            common::StacExtensionMajorVersion::V2,
-            &asset.additional_fields,
-        )
-        .or(item_epsg) else {
+        if data_type != Some(self.dataset.data_type) {
+            return Ok(());
+        }
+
+        let Some(asset_epsg) = asset_epsg else {
             return Ok(());
         };
 
-        if SpatialReference::new(SpatialReferenceAuthority::Epsg, asset_epsg)
-            != self.dataset.projection
-        {
+        if !self.is_dataset_projection(asset_epsg) {
             return Ok(());
         }
 
-        let Some(geo_transform) = common::geo_transform_from_fields(&asset.additional_fields)
-        else {
+        let Some(geo_transform) = geo_transform else {
             tracing::warn!(
                 "Skipping asset with href {} due to missing geo transform",
                 asset.href
@@ -569,21 +720,179 @@ impl StacMultiBandMetaData {
             return Ok(());
         };
 
-        let Some((height, width)) = common::proj_shape_from_fields(&asset.additional_fields) else {
+        let Some((height, width)) = shape else {
             tracing::warn!(
                 "Skipping asset with href {} due to missing projection shape",
                 asset.href
             );
             return Ok(());
         };
+        let (Some(height), Some(width)) = (NonZeroUsize::new(height), NonZeroUsize::new(width))
+        else {
+            return Err(
+                geoengine_operators::error::Error::InvalidDataProviderConfig {
+                    reason: format!(
+                        "STAC asset {} has an empty projection shape ({height}, {width})",
+                        asset.href
+                    ),
+                }
+                .into(),
+            );
+        };
 
-        if (geo_transform.x_pixel_size().get().abs() - self.dataset.resolution.x().get()).abs()
-            > 1e-9
-            || (geo_transform.y_pixel_size().get().abs() - self.dataset.resolution.y().get()).abs()
-                > 1e-9
-        {
+        self.push_asset_tiles(
+            asset,
+            AssetGrid {
+                geo_transform,
+                width,
+                height,
+                no_data_value: None,
+            },
+            item.time,
+            item.z_index,
+            files,
+        )
+    }
+
+    fn is_dataset_projection(&self, epsg: u32) -> bool {
+        SpatialReference::new(SpatialReferenceAuthority::Epsg, epsg) == self.dataset.projection
+    }
+
+    /// Whether a band of the dataset reads the asset, natively or as a coarser asset, so assets
+    /// that no band uses are not probed.
+    fn is_dataset_asset(&self, asset: &stac::Asset) -> bool {
+        asset.title.as_deref().is_some_and(|title| {
+            self.dataset.bands.iter().any(|band| {
+                band.asset_band.asset_title == title
+                    || band
+                        .coarser_assets
+                        .iter()
+                        .any(|coarser| coarser.asset_band.asset_title == title)
+            })
+        })
+    }
+
+    /// Read the headers of the assets that lack grid metadata and append their tiles.
+    ///
+    /// Each file is read once, however many items, steps or bands refer to it. A file that
+    /// cannot be read fails the search, so an incomplete result never enters the query cache.
+    async fn add_probed_assets(
+        &self,
+        unprobed_assets: Vec<UnprobedAsset>,
+        files: &mut Vec<StacTileFile>,
+    ) -> geoengine_operators::util::Result<()> {
+        if unprobed_assets.is_empty() {
             return Ok(());
         }
+
+        let file_paths = unprobed_assets
+            .iter()
+            .map(|asset| asset.file_path.clone())
+            .collect::<std::collections::BTreeSet<_>>();
+
+        // stops at the first failed probe, without waiting for the others and their retries
+        let probes = futures::stream::iter(file_paths)
+            .map(|file_path| async move {
+                self.asset_prober
+                    .probe(
+                        file_path.clone(),
+                        self.s3_config.as_ref(),
+                        self.cache_ttl_secs,
+                    )
+                    .await
+                    .map(|probe| (file_path, probe))
+            })
+            .buffer_unordered(self.max_concurrent_asset_probes.get())
+            .try_collect::<std::collections::HashMap<_, _>>()
+            .await
+            .map_err(|error| geoengine_operators::error::Error::LoadingInfo {
+                source: Box::new(error),
+            })?;
+
+        for unprobed in unprobed_assets {
+            let Some(probe) = probes.get(&unprobed.file_path) else {
+                continue;
+            };
+
+            if probe.data_type != self.dataset.data_type {
+                continue;
+            }
+
+            let spatial_reference = unprobed
+                .asset_epsg
+                .map(|epsg| SpatialReference::new(SpatialReferenceAuthority::Epsg, epsg))
+                .or(probe.spatial_reference);
+            let Some(spatial_reference) = spatial_reference else {
+                tracing::warn!(
+                    "Skipping asset with href {} because its file declares no CRS",
+                    unprobed.asset.href
+                );
+                continue;
+            };
+            if spatial_reference != self.dataset.projection {
+                continue;
+            }
+
+            let mut asset_files = Vec::new();
+            self.push_asset_tiles(
+                &unprobed.asset,
+                AssetGrid {
+                    geo_transform: probe.geo_transform,
+                    width: probe.width,
+                    height: probe.height,
+                    no_data_value: probe.no_data_value,
+                },
+                unprobed.time,
+                unprobed.z_index,
+                &mut asset_files,
+            )
+            .map_err(|error| geoengine_operators::error::Error::LoadingInfo {
+                source: Box::new(error),
+            })?;
+            for (_, file) in &asset_files {
+                self.asset_prober.cache_header_for_tile(
+                    &file.params,
+                    self.s3_config.as_ref(),
+                    self.cache_ttl_secs,
+                );
+            }
+            files.extend(asset_files.into_iter().map(|(factor, file)| StacTileFile {
+                item_id: unprobed.item_id.clone(),
+                factor,
+                file,
+            }));
+        }
+
+        Ok(())
+    }
+
+    /// Append one tile per dataset band that reads `asset`, located by `grid`, with the factor
+    /// of its resolution.
+    fn push_asset_tiles(
+        &self,
+        asset: &stac::Asset,
+        grid: AssetGrid,
+        time: TimeInterval,
+        z_index: i64,
+        files: &mut Vec<(NonZeroU32, TileFile)>,
+    ) -> Result<()> {
+        let AssetGrid {
+            geo_transform,
+            width,
+            height,
+            no_data_value,
+        } = grid;
+
+        let Some(factor) = self.asset_factor(geo_transform.spatial_resolution()) else {
+            return Ok(());
+        };
+        // the grid, not `resolution`: tiles have its pixel size, and harvested datasets store
+        // a square `resolution` next to a grid whose pixels are not exactly square
+        let geo_transform = snap_pixel_size(
+            geo_transform,
+            self.dataset.spatial_grid.spatial_resolution().times(factor),
+            &asset.href,
+        )?;
 
         let Some(asset_title) = asset.title.as_deref() else {
             tracing::warn!(
@@ -593,22 +902,10 @@ impl StacMultiBandMetaData {
             return Ok(());
         };
 
-        let grid_bounds = stac_grid_bounds(height, width)?;
+        let grid_bounds = stac_asset_grid_bounds(height.get(), width.get())?;
         let spatial_partition = geo_transform.grid_to_spatial_bounds(&grid_bounds);
 
-        let file_path = if asset.href.starts_with("http://")
-            || asset.href.starts_with("https://")
-            || asset.href.starts_with("s3://")
-        {
-            PathBuf::from(&asset.href)
-        } else {
-            return Err(
-                geoengine_operators::error::Error::InvalidDataProviderConfig {
-                    reason: format!("unsupported STAC asset href scheme in {:?}", asset.href),
-                }
-                .into(),
-            );
-        };
+        let file_path = asset_file_path(&asset.href)?;
 
         let gdal_config_options =
             common::gdal_config_options_for_file_path(&file_path, self.s3_config.as_ref(), None);
@@ -617,46 +914,86 @@ impl StacMultiBandMetaData {
             .then(|| vec!["USE_TILE_AS_BLOCK=YES".to_string()]);
 
         for (dataset_band_idx, dataset_band) in self.dataset.bands.iter().enumerate() {
-            if dataset_band.asset_band.asset_title != asset_title {
-                continue;
-            }
-
-            let Some(rasterband_channel) = common::rasterband_channel_for_dataset_band(
-                asset,
-                dataset_band.asset_band.band_name.as_deref(),
-            ) else {
+            let asset_band = Self::asset_band(dataset_band, factor);
+            let Some(asset_band) = asset_band.filter(|band| band.asset_title == asset_title) else {
                 continue;
             };
 
-            files.push(TileFile {
-                time,
-                spatial_partition,
-                band: dataset_band_idx as u32,
-                z_index,
-                params: GdalDatasetParameters {
-                    file_path: file_path.clone(),
-                    rasterband_channel,
-                    geo_transform: GdalDatasetGeoTransform {
-                        origin_coordinate: geo_transform.origin_coordinate(),
-                        x_pixel_size: geo_transform.x_pixel_size().into(),
-                        y_pixel_size: geo_transform.y_pixel_size().into(),
+            let Some(rasterband_channel) =
+                common::rasterband_channel_for_dataset_band(asset, asset_band.band_name.as_deref())
+            else {
+                continue;
+            };
+
+            files.push((
+                factor,
+                TileFile {
+                    time,
+                    spatial_partition,
+                    band: dataset_band_idx as u32,
+                    z_index,
+                    params: GdalDatasetParameters {
+                        file_path: file_path.clone(),
+                        rasterband_channel,
+                        geo_transform: GdalDatasetGeoTransform {
+                            origin_coordinate: geo_transform.origin_coordinate(),
+                            x_pixel_size: geo_transform.x_pixel_size().into(),
+                            y_pixel_size: geo_transform.y_pixel_size().into(),
+                        },
+                        width: width.get(),
+                        height: height.get(),
+                        file_not_found_handling: FileNotFoundHandling::Error,
+                        no_data_value: common::no_data_value_for_rasterband(
+                            asset,
+                            rasterband_channel,
+                        )
+                        .or(no_data_value),
+                        properties_mapping: None,
+                        gdal_open_options: gdal_open_options.clone(),
+                        gdal_config_options: gdal_config_options.clone(),
+                        allow_alphaband_as_mask: false,
+                        tile_size: None,
+                        retry: Some(GdalRetryOptions { max_retries: 99 }), // TODO: make configurable?
                     },
-                    width,
-                    height,
-                    file_not_found_handling: FileNotFoundHandling::Error,
-                    no_data_value: common::no_data_value_for_rasterband(asset, rasterband_channel),
-                    properties_mapping: None,
-                    gdal_open_options: gdal_open_options.clone(),
-                    gdal_config_options: gdal_config_options.clone(),
-                    allow_alphaband_as_mask: false,
-                    retry: Some(GdalRetryOptions { max_retries: 99 }), // TODO: make configurable?
-                    tile_size: None,
                 },
-            });
+            ));
         }
 
         Ok(())
     }
+}
+
+/// The grid of an asset file and its no-data value, from STAC metadata or the file header.
+#[derive(Clone, Copy)]
+struct AssetGrid {
+    geo_transform: GeoTransform,
+    width: NonZeroUsize,
+    height: NonZeroUsize,
+    /// The file's no-data value, used when the STAC metadata declares none.
+    no_data_value: Option<f64>,
+}
+
+/// The values of a STAC item that all of its assets share.
+struct StacItemContext<'a> {
+    item: &'a Item,
+    id: Arc<str>,
+    /// The CRS the item declares, which its assets inherit unless they declare their own.
+    epsg: Option<u32>,
+    /// The time of the item's tiles.
+    time: TimeInterval,
+    z_index: i64,
+}
+
+/// An asset of a search result whose grid metadata must be read from its file header.
+struct UnprobedAsset {
+    file_path: PathBuf,
+    /// The item the asset belongs to.
+    item_id: Arc<str>,
+    asset: stac::Asset,
+    /// The CRS the STAC metadata declares, which takes precedence over the file's.
+    asset_epsg: Option<u32>,
+    time: TimeInterval,
+    z_index: i64,
 }
 
 /// Ordered borrowed key containing every field used to identify a returned tile.
@@ -709,6 +1046,121 @@ impl<'a> From<&'a TileFile> for StacTileIdentity<'a> {
             ],
         }
     }
+}
+
+/// A file that a STAC search found, with what loading info needs to choose between the
+/// resolutions of a band.
+#[derive(Clone, Debug)]
+pub struct StacTileFile {
+    /// The STAC item the file belongs to. Its assets of one band in several resolutions are
+    /// alternatives, so loading info reads only one of them.
+    pub item_id: Arc<str>,
+    /// How many times coarser than the dataset the file is: 1 for the dataset's resolution.
+    pub factor: NonZeroU32,
+    pub file: TileFile,
+}
+
+/// The files of one band of one STAC item, in several resolutions.
+///
+/// The time and z-index of a file are those of its item, so they need not be part of the key.
+#[derive(Debug, PartialEq, Eq, Hash)]
+struct StacFileGroup<'a> {
+    /// The id of the item, unique within the dataset's collection.
+    item_id: &'a str,
+    /// The index of the dataset band the files hold.
+    band: u32,
+}
+
+impl<'a> From<&'a StacTileFile> for StacFileGroup<'a> {
+    fn from(file: &'a StacTileFile) -> Self {
+        Self {
+            item_id: &file.item_id,
+            band: file.file.band,
+        }
+    }
+}
+
+/// Keeps, of each item's band, the coarsest file whose factor is not larger than `level`. The
+/// files of a band are never coarser than requested: a band whose files are all coarser has no
+/// file. The order of the files is kept.
+fn select_file_resolution(files: Vec<StacTileFile>, level: NonZeroU32) -> Vec<TileFile> {
+    let mut chosen: HashMap<StacFileGroup, NonZeroU32> = HashMap::new();
+    for file in files.iter().filter(|file| file.factor <= level) {
+        chosen
+            .entry(StacFileGroup::from(file))
+            .and_modify(|best| *best = (*best).max(file.factor))
+            .or_insert(file.factor);
+    }
+    let keep: Vec<bool> = files
+        .iter()
+        .map(|file| chosen.get(&StacFileGroup::from(file)) == Some(&file.factor))
+        .collect();
+    drop(chosen);
+
+    files
+        .into_iter()
+        .zip(keep)
+        .filter_map(|(file, keep)| keep.then_some(file.file))
+        .collect()
+}
+
+/// Removes consecutive files that read the same data, e.g. those that several searches found.
+fn dedup_tile_files(files: &mut Vec<TileFile>) {
+    files.dedup_by(|left, right| StacTileIdentity::from(&*left) == StacTileIdentity::from(&*right));
+}
+
+/// The path GDAL opens an asset by. Only remote assets are supported.
+fn asset_file_path(href: &str) -> geoengine_operators::util::Result<PathBuf> {
+    if href.starts_with("http://") || href.starts_with("https://") || href.starts_with("s3://") {
+        Ok(PathBuf::from(href))
+    } else {
+        Err(
+            geoengine_operators::error::Error::InvalidDataProviderConfig {
+                reason: format!("unsupported STAC asset href scheme in {href:?}"),
+            },
+        )
+    }
+}
+
+/// Snaps the pixel size of an asset to `resolution`, a multiple of the dataset grid's pixel size,
+/// keeping its origin and signs. The metadata may differ from it by rounding errors, which
+/// grids compare more strictly than metadata.
+fn snap_pixel_size(
+    geo_transform: GeoTransform,
+    resolution: SpatialResolution,
+    href: &str,
+) -> geoengine_operators::util::Result<GeoTransform> {
+    GeoTransform::new(
+        geo_transform.origin_coordinate(),
+        resolution
+            .x()
+            .get()
+            .copysign(geo_transform.x_pixel_size().get()),
+        resolution
+            .y()
+            .get()
+            .copysign(geo_transform.y_pixel_size().get()),
+    )
+    .map_err(
+        |e| geoengine_operators::error::Error::InvalidDataProviderConfig {
+            reason: format!("could not snap the geo transform of STAC asset {href}: {e}"),
+        },
+    )
+}
+
+fn stac_asset_grid_bounds(
+    height: usize,
+    width: usize,
+) -> geoengine_operators::util::Result<GridBoundingBox2D> {
+    GridBoundingBox2D::new(
+        GridIdx2D::new([0, 0]),
+        GridIdx2D::new([(height as isize) - 1, (width as isize) - 1]),
+    )
+    .map_err(
+        |e| geoengine_operators::error::Error::InvalidDataProviderConfig {
+            reason: format!("could not create grid bounds from STAC asset projection shape: {e}"),
+        },
+    )
 }
 
 fn stac_query_bbox(
@@ -854,19 +1306,6 @@ fn stac_query_time_interval(
     }
 }
 
-fn stac_grid_bounds(height: usize, width: usize) -> Result<GridBoundingBox2D> {
-    let grid_bounds = GridBoundingBox2D::new(
-        GridIdx2D::new([0, 0]),
-        GridIdx2D::new([(height as isize) - 1, (width as isize) - 1]),
-    )
-    .map_err(
-        |e| geoengine_operators::error::Error::InvalidDataProviderConfig {
-            reason: format!("could not create grid bounds from STAC proj:shape: {e}"),
-        },
-    )?;
-    Ok(grid_bounds)
-}
-
 #[async_trait]
 impl
     MetaDataProvider<
@@ -899,6 +1338,7 @@ mod tests {
     use crate::contexts::{ApplicationContext, PostgresContext, SessionContext};
     use crate::layers::storage::LayerProviderDb;
     use crate::util::tests::admin_login;
+    use float_cmp::assert_approx_eq;
     use geoengine_datatypes::dataset::{DataProviderId, ExternalDataId};
     use geoengine_datatypes::primitives::{
         BandSelection, DateTime, RegularTimeDimension, SpatialPartition2D, SpatialResolution,
@@ -963,6 +1403,7 @@ mod tests {
                             band_name: Some("B08".to_owned()),
                         },
                         band_descriptor: RasterBandDescriptor::new_unitless("B08".to_owned()),
+                        coarser_assets: Vec::new(),
                     },
                     crate::datasets::external::stac::StacProviderDatasetBand {
                         asset_band: crate::datasets::external::stac::StacAssetBand {
@@ -970,6 +1411,7 @@ mod tests {
                             band_name: Some("B04".to_owned()),
                         },
                         band_descriptor: RasterBandDescriptor::new_unitless("B04".to_owned()),
+                        coarser_assets: Vec::new(),
                     },
                 ],
             }],
@@ -978,6 +1420,8 @@ mod tests {
             cache_ttl_secs: None,
             stac_grid: None,
             max_concurrent_cell_searches: None,
+            item_time: None,
+            max_concurrent_asset_probes: None,
         }
     }
 
@@ -1157,6 +1601,70 @@ mod tests {
     }
 
     #[test]
+    fn it_selects_the_resolution_per_item_and_band() {
+        let file = |item_id: &str, band: u32, factor: u32, path: &str| {
+            let mut file = identity_tile();
+            file.band = band;
+            file.params.file_path = PathBuf::from(path);
+            StacTileFile {
+                item_id: item_id.into(),
+                factor: NonZeroU32::new(factor).unwrap(),
+                file,
+            }
+        };
+        // `a` and `b` share time, z-index and origin; only `a` has a coarser file
+        let files = vec![
+            file("a", 0, 1, "a_10m"),
+            file("a", 0, 6, "a_60m"),
+            file("a", 1, 1, "a_band_1"),
+            file("b", 0, 1, "b_10m"),
+            // never read coarser than requested, even if there is no finer file
+            file("c", 0, 6, "c_60m"),
+        ];
+        let paths = |level: u32| {
+            select_file_resolution(files.clone(), NonZeroU32::new(level).unwrap())
+                .into_iter()
+                .map(|file| file.params.file_path.to_string_lossy().into_owned())
+                .collect::<Vec<_>>()
+        };
+
+        assert_eq!(paths(1), ["a_10m", "a_band_1", "b_10m"]);
+        assert_eq!(paths(4), ["a_10m", "a_band_1", "b_10m"]);
+        assert_eq!(paths(8), ["a_60m", "a_band_1", "b_10m", "c_60m"]);
+    }
+
+    #[test]
+    fn it_deduplicates_shared_files_after_selecting_the_resolution() {
+        let file = |item_id: &str, factor: u32, path: &str| {
+            let mut file = identity_tile();
+            file.params.file_path = PathBuf::from(path);
+            file.params.width = 10 / factor as usize;
+            StacTileFile {
+                item_id: item_id.into(),
+                factor: NonZeroU32::new(factor).unwrap(),
+                file,
+            }
+        };
+        // `a` and `b` share their native file, but only `a` has a coarser one
+        let files = vec![
+            file("a", 1, "shared_10m"),
+            file("b", 1, "shared_10m"),
+            file("a", 2, "a_20m"),
+        ];
+        let paths = |level: u32| {
+            let mut files = select_file_resolution(files.clone(), NonZeroU32::new(level).unwrap());
+            dedup_tile_files(&mut files);
+            files
+                .into_iter()
+                .map(|file| file.params.file_path.to_string_lossy().into_owned())
+                .collect::<Vec<_>>()
+        };
+
+        assert_eq!(paths(1), ["shared_10m"]);
+        assert_eq!(paths(2), ["shared_10m", "a_20m"]);
+    }
+
+    #[test]
     fn tile_identity_orders_time_then_band_then_z_index() {
         let mut later_time = identity_tile();
         later_time.time = TimeInterval::new_unchecked(10_i64, 20_i64);
@@ -1241,6 +1749,7 @@ mod tests {
                             band_name: Some((*name).to_owned()),
                         },
                         band_descriptor: RasterBandDescriptor::new_unitless((*name).to_owned()),
+                        coarser_assets: Vec::new(),
                     },
                 )
                 .collect();
@@ -1287,9 +1796,14 @@ mod tests {
                 )
                 .unwrap(),
                 query_cache: Arc::new(StacQueryCache::new(1024 * 1024, Duration::from_mins(1))),
-                max_concurrent_cell_searches: 8,
+                max_concurrent_cell_searches: NonZeroUsize::new(8).unwrap(),
+                max_concurrent_asset_probes: NonZeroUsize::new(8).unwrap(),
+                item_time: StacItemTime::Datetime,
                 cache_ttl_secs: None,
                 grid: StacGrid::default(),
+                asset_prober: asset_probe::AssetProber::new(
+                    crate::util::tests::gdal_process_pool_without_workers(),
+                ),
             };
             let bounds = SpatialPartition2D::new(
                 (500_000., 5_800_000.).into(),
@@ -1328,6 +1842,139 @@ mod tests {
     }
 
     #[tokio::test]
+    #[allow(clippy::too_many_lines)]
+    async fn it_reads_the_coarsest_asset_not_coarser_than_the_query() {
+        let server = Server::run();
+        let definition = make_stac_provider_def(DataProviderId::new(), server.url_str("/"));
+        let mut dataset = definition.datasets[0].clone();
+        let coarser_asset =
+            |factor: u32, title: &str| crate::datasets::external::stac::StacCoarserAsset {
+                factor: NonZeroU32::new(factor).unwrap(),
+                asset_band: crate::datasets::external::stac::StacAssetBand {
+                    asset_title: title.to_owned(),
+                    band_name: Some("B04".to_owned()),
+                },
+            };
+        dataset.bands = vec![crate::datasets::external::stac::StacProviderDatasetBand {
+            asset_band: crate::datasets::external::stac::StacAssetBand {
+                asset_title: "Red (band 4) - 10m".to_owned(),
+                band_name: Some("B04".to_owned()),
+            },
+            band_descriptor: RasterBandDescriptor::new_unitless("B04".to_owned()),
+            coarser_assets: vec![
+                coarser_asset(2, "Red (band 4) - 20m"),
+                coarser_asset(6, "Red (band 4) - 60m"),
+            ],
+        }];
+        let asset = |resolution: u32, size: u32, title: &str| {
+            serde_json::json!({
+                "href": format!("s3://example/B04_{resolution}m.jp2"),
+                "title": title,
+                "data_type": "uint16",
+                "bands": [{"name": "B04"}],
+                "proj:code": "EPSG:32632",
+                "proj:shape": [size, size],
+                "proj:transform": [resolution, 0, 500_000, 0, -f64::from(resolution), 5_800_000],
+            })
+        };
+        server.expect(
+            Expectation::matching(request::method_path(
+                "GET",
+                "/collections/sentinel-2-l2a/items",
+            ))
+            .times(1)
+            .respond_with(responders::json_encoded(serde_json::json!({
+                "type": "FeatureCollection",
+                "features": [{
+                    "type": "Feature",
+                    "stac_version": "1.1.0",
+                    "id": "coarser-assets",
+                    "geometry": null,
+                    "properties": {"datetime": "2026-04-01T00:00:00Z"},
+                    "links": [],
+                    "assets": {
+                        "B04_10m": asset(10, 12, "Red (band 4) - 10m"),
+                        "B04_20m": asset(20, 6, "Red (band 4) - 20m"),
+                        "B04_60m": asset(60, 2, "Red (band 4) - 60m"),
+                        "B08_60m": asset(60, 2, "NIR 1 (band 8) - 60m"),
+                    },
+                }],
+                "links": [],
+            }))),
+        );
+        let meta = StacMultiBandMetaData {
+            api_url: definition.api_url,
+            collection_name: definition.collection_name,
+            s3_config: None,
+            time_dimension: definition.time_dimension,
+            dataset,
+            page_limit: definition.page_limit,
+            client: StacClient::new(
+                reqwest::Client::new(),
+                &server.url_str("/"),
+                crate::datasets::external::stac::StacRequestRegistry::new(),
+            )
+            .unwrap(),
+            query_cache: Arc::new(StacQueryCache::new(1024 * 1024, Duration::from_mins(1))),
+            max_concurrent_cell_searches: NonZeroUsize::new(8).unwrap(),
+            max_concurrent_asset_probes: NonZeroUsize::new(8).unwrap(),
+            item_time: StacItemTime::Datetime,
+            cache_ttl_secs: None,
+            grid: StacGrid::default(),
+            asset_prober: asset_probe::AssetProber::new(
+                crate::util::tests::gdal_process_pool_without_workers(),
+            ),
+        };
+        let bounds =
+            SpatialPartition2D::new((500_000., 5_800_000.).into(), (500_120., 5_799_880.).into())
+                .unwrap();
+        let time = TimeInterval::new(
+            DateTime::new_utc(2026, 4, 1, 0, 0, 0),
+            DateTime::new_utc(2026, 4, 2, 0, 0, 0),
+        )
+        .unwrap();
+
+        // `None` is the native resolution, otherwise the overview level
+        for (level, expected) in [
+            (None, 10.),
+            (Some(2), 20.),
+            (Some(4), 20.),
+            (Some(8), 60.),
+            (Some(64), 60.),
+        ] {
+            let mut query = MultiBandGdalLoadingInfoQueryRectangle::new(
+                bounds,
+                time,
+                BandSelection::first(),
+                true,
+            );
+            if let Some(level) = level {
+                query = query.with_resolution(LoadingInfoResolution::OverviewLevel(
+                    NonZeroU32::new(level).unwrap(),
+                ));
+            }
+            let info = meta.loading_info(query).await.unwrap();
+            let tile = TileInformation::new(
+                TileIdx::new_y_x(0, 0),
+                TileSize::new_unchecked(2, 2),
+                GeoTransform::new_unchecked(bounds.upper_left(), 60., -60.),
+            );
+            let files = info.tile_files(time, tile, 0);
+            assert_eq!(files.len(), 1, "level {level:?}");
+            assert_eq!(
+                files[0].geo_transform.x_pixel_size.get(),
+                expected,
+                "level {level:?}"
+            );
+            assert_eq!(
+                files[0].file_path,
+                std::path::PathBuf::from(format!("s3://example/B04_{expected}m.jp2")),
+                "level {level:?}"
+            );
+        }
+    }
+
+    #[tokio::test]
     async fn outside_projection_domain_returns_empty_tiles_without_stac_requests() {
         // No requests are expected: querying outside the domain must not contact STAC.
         let server = Server::run();
@@ -1346,8 +1993,13 @@ mod tests {
             )
             .unwrap(),
             query_cache: Arc::new(StacQueryCache::new(1024 * 1024, Duration::from_mins(1))),
-            max_concurrent_cell_searches: 8,
+            max_concurrent_cell_searches: NonZeroUsize::new(8).unwrap(),
+            max_concurrent_asset_probes: NonZeroUsize::new(8).unwrap(),
+            item_time: StacItemTime::Datetime,
             grid: StacGrid::default(),
+            asset_prober: asset_probe::AssetProber::new(
+                crate::util::tests::gdal_process_pool_without_workers(),
+            ),
             cache_ttl_secs: definition.cache_ttl_secs,
         };
         let bounds = SpatialPartition2D::new(
@@ -1397,6 +2049,459 @@ mod tests {
                 assert_eq!(info.tile_files(*step, tile, 0), [] as [_; 0]);
             }
         }
+    }
+
+    #[tokio::test]
+    async fn it_loads_assets_with_item_level_projection_fields() {
+        // CLMS WSI items on CODE-DE declare `proj:code`, `proj:shape` and a 9-element
+        // `proj:transform` only in `properties`, not on the assets.
+        let server = Server::run();
+        let definition = make_stac_provider_def(DataProviderId::new(), server.url_str("/"));
+        let mut dataset = definition.datasets[0].clone();
+        dataset.resolution = SpatialResolution::new_unchecked(100.0, 100.0);
+        dataset.projection = SpatialReference::new(SpatialReferenceAuthority::Epsg, 3035);
+        dataset.spatial_grid = SpatialGridDescriptor::source_from_parts(
+            GeoTransform::new_unchecked((4_200_000.0, 3_100_000.0).into(), 100.0, -100.0),
+            GridBoundingBox2D::new(GridIdx2D::new([0, 0]), GridIdx2D::new([999, 999])).unwrap(),
+            TileSize::default_512(),
+        );
+        dataset.bands = vec![crate::datasets::external::stac::StacProviderDatasetBand {
+            asset_band: crate::datasets::external::stac::StacAssetBand {
+                asset_title: "WCD".to_owned(),
+                band_name: Some("WCD".to_owned()),
+            },
+            band_descriptor: RasterBandDescriptor::new_unitless("WCD".to_owned()),
+            coarser_assets: Vec::new(),
+        }];
+        let meta = StacMultiBandMetaData {
+            api_url: definition.api_url,
+            collection_name: definition.collection_name,
+            s3_config: None,
+            time_dimension: definition.time_dimension,
+            dataset,
+            page_limit: definition.page_limit,
+            client: StacClient::new(
+                reqwest::Client::new(),
+                &server.url_str("/"),
+                crate::datasets::external::stac::StacRequestRegistry::new(),
+            )
+            .unwrap(),
+            query_cache: Arc::new(StacQueryCache::new(1024 * 1024, Duration::from_mins(1))),
+            max_concurrent_cell_searches: NonZeroUsize::new(8).unwrap(),
+            max_concurrent_asset_probes: NonZeroUsize::new(8).unwrap(),
+            item_time: StacItemTime::Datetime,
+            grid: StacGrid::default(),
+            asset_prober: asset_probe::AssetProber::new(
+                crate::util::tests::gdal_process_pool_without_workers(),
+            ),
+            cache_ttl_secs: definition.cache_ttl_secs,
+        };
+
+        let item: Item = serde_json::from_value(serde_json::json!({
+            "type": "Feature",
+            "stac_version": "1.1.0",
+            "id": "CLMS_WSI_WCD_100m_E42N30_20250901P1Y_COMB_V100",
+            "geometry": null,
+            "properties": {
+                "datetime": "2025-09-01T00:00:00Z",
+                "proj:code": "EPSG:3035",
+                "proj:shape": [1000, 1000],
+                "proj:transform": [100, 0, 4_200_000, 0, -100, 3_100_000, 0, 0, 1]
+            },
+            "links": [],
+            "assets": {
+                "WCD": {
+                    "href": "https://example.com/WCD.tif",
+                    "title": "WCD",
+                    "type": "image/tiff; application=geotiff; profile=cloud-optimized",
+                    "data_type": "uint16"
+                },
+                // an explicit `null` CRS marks the asset as unlocated, so it must not inherit
+                // the item's projection fields even though title and data type match
+                "WCD_thumbnail": {
+                    "href": "https://example.com/WCD_thumbnail.tif",
+                    "title": "WCD",
+                    "type": "image/tiff; application=geotiff",
+                    "data_type": "uint16",
+                    "proj:code": null
+                }
+            }
+        }))
+        .unwrap();
+
+        let mut files = Vec::new();
+        meta.process_stac_item(&item, &mut files).unwrap();
+
+        assert_eq!(files.len(), 1, "only the located asset yields a file");
+        let file = &files[0].file;
+        assert_eq!(
+            file.params.file_path,
+            PathBuf::from("https://example.com/WCD.tif")
+        );
+        assert_eq!(file.params.width, 1000);
+        assert_eq!(file.params.height, 1000);
+        assert_eq!(
+            file.params.geo_transform.origin_coordinate,
+            (4_200_000.0, 3_100_000.0).into()
+        );
+        assert_eq!(file.params.geo_transform.x_pixel_size.get(), 100.0);
+        assert_eq!(file.params.geo_transform.y_pixel_size.get(), -100.0);
+        assert_eq!(
+            file.spatial_partition,
+            SpatialPartition2D::new(
+                (4_200_000.0, 3_100_000.0).into(),
+                (4_300_000.0, 3_000_000.0).into()
+            )
+            .unwrap()
+        );
+    }
+
+    #[test]
+    fn it_snaps_coarser_assets_and_skips_unconfigured_ones() {
+        let server = Server::run();
+        let definition = make_stac_provider_def(DataProviderId::new(), server.url_str("/"));
+        let mut dataset = definition.datasets[0].clone();
+        // as harvested: a square `resolution` next to a grid whose y pixel size differs from it
+        // by rounding, which tiles have and files must have too
+        let grid_y_pixel_size = -9.999_999_999_98;
+        dataset.spatial_grid = SpatialGridDescriptor::source_from_parts(
+            GeoTransform::new_unchecked((399_960.0, 5_700_000.0).into(), 10.0, grid_y_pixel_size),
+            GridBoundingBox2D::new(GridIdx2D::new([0, 0]), GridIdx2D::new([10979, 10979])).unwrap(),
+            TileSize::default_512(),
+        );
+        dataset.bands = vec![crate::datasets::external::stac::StacProviderDatasetBand {
+            asset_band: crate::datasets::external::stac::StacAssetBand {
+                asset_title: "Red (band 4) - 10m".to_owned(),
+                band_name: Some("B04".to_owned()),
+            },
+            band_descriptor: RasterBandDescriptor::new_unitless("B04".to_owned()),
+            coarser_assets: vec![crate::datasets::external::stac::StacCoarserAsset {
+                factor: NonZeroU32::new(6).unwrap(),
+                asset_band: crate::datasets::external::stac::StacAssetBand {
+                    asset_title: "Red (band 4) - 60m".to_owned(),
+                    band_name: Some("B04".to_owned()),
+                },
+            }],
+        }];
+        let meta = StacMultiBandMetaData {
+            api_url: definition.api_url,
+            collection_name: definition.collection_name,
+            s3_config: None,
+            time_dimension: definition.time_dimension,
+            dataset,
+            page_limit: definition.page_limit,
+            client: StacClient::new(
+                reqwest::Client::new(),
+                &server.url_str("/"),
+                crate::datasets::external::stac::StacRequestRegistry::new(),
+            )
+            .unwrap(),
+            query_cache: Arc::new(StacQueryCache::new(1024 * 1024, Duration::from_mins(1))),
+            max_concurrent_cell_searches: NonZeroUsize::new(8).unwrap(),
+            max_concurrent_asset_probes: NonZeroUsize::new(8).unwrap(),
+            item_time: StacItemTime::Datetime,
+            grid: StacGrid::default(),
+            asset_prober: asset_probe::AssetProber::new(
+                crate::util::tests::gdal_process_pool_without_workers(),
+            ),
+            cache_ttl_secs: definition.cache_ttl_secs,
+        };
+        let asset = |href: &str, title: &str, pixel_size: Option<f64>| {
+            let mut asset = serde_json::json!({
+                "href": href,
+                "title": title,
+                "data_type": "uint16",
+                "bands": [{"name": "B04"}],
+            });
+            if let Some(pixel_size) = pixel_size {
+                asset["proj:shape"] = serde_json::json!([2, 2]);
+                asset["proj:transform"] =
+                    serde_json::json!([pixel_size, 0, 500_000, 0, -pixel_size, 5_800_000]);
+            }
+            asset
+        };
+        let item: Item = serde_json::from_value(serde_json::json!({
+            "type": "Feature",
+            "stac_version": "1.1.0",
+            "id": "snapped",
+            "geometry": null,
+            "properties": {
+                "datetime": "2026-04-01T00:00:00Z",
+                "proj:code": "EPSG:32632",
+                "proj:shape": [12, 12],
+                "proj:transform": [10, 0, 500_000, 0, -10, 5_800_000]
+            },
+            "links": [],
+            "assets": {
+                // rounding errors of the metadata
+                "B04_60m": asset("s3://example/B04_60m.jp2", "Red (band 4) - 60m", Some(60.000_000_000_6)),
+                // the dataset has no coarser asset with factor 2
+                "B04_20m": asset("s3://example/B04_20m.jp2", "Red (band 4) - 20m", Some(20.)),
+                // without own projection fields, it inherits the item's 10 m grid and is no
+                // native asset either, because its title differs
+                "B04_60m_item": asset("s3://example/B04_60m_item.jp2", "Red (band 4) - 60m", None),
+            }
+        }))
+        .unwrap();
+
+        let mut files = Vec::new();
+        meta.process_stac_item(&item, &mut files).unwrap();
+
+        assert_eq!(files.len(), 1, "{files:?}");
+        let file = &files[0].file;
+        assert_eq!(
+            file.params.file_path,
+            PathBuf::from("s3://example/B04_60m.jp2")
+        );
+        assert_eq!(file.params.geo_transform.x_pixel_size.get(), 60.);
+        assert_eq!(
+            file.params.geo_transform.y_pixel_size.get(),
+            grid_y_pixel_size * 6.
+        );
+        assert_eq!(
+            file.spatial_partition,
+            SpatialPartition2D::new(
+                (500_000., 5_800_000.).into(),
+                (500_120., 5_800_000. + 2. * grid_y_pixel_size * 6.).into()
+            )
+            .unwrap()
+        );
+    }
+
+    /// A U8 EPSG:4326 dataset with an `NDVI` band on the 1/112 degree Sentinel-3 SYN grid, with
+    /// the origin of the EUROPE region file that discovery samples.
+    fn netcdf_meta(
+        server: &Server,
+        item_time: StacItemTime,
+        gdal_process_pool: Arc<geoengine_operators::source::gdal_worker_process::GdalProcessPool>,
+    ) -> StacMultiBandMetaData {
+        let definition = make_stac_provider_def(DataProviderId::new(), server.url_str("/"));
+        let mut dataset = definition.datasets[0].clone();
+        dataset.data_type = geoengine_datatypes::raster::RasterDataType::U8;
+        dataset.resolution =
+            SpatialResolution::new_unchecked(0.008_928_571_428_571, 0.008_928_571_428_571);
+        dataset.projection = SpatialReference::epsg_4326();
+        dataset.spatial_grid = SpatialGridDescriptor::source_from_parts(
+            GeoTransform::new_unchecked(
+                (-10.995_535_714_293_83, 75.004_464_285_714_29).into(),
+                0.008_928_571_428_571,
+                -0.008_928_571_428_571,
+            ),
+            GridBoundingBox2D::new(
+                GridIdx2D::new([-1680, -18929]),
+                GridIdx2D::new([18480, 21391]),
+            )
+            .unwrap(),
+            TileSize::default_512(),
+        );
+        dataset.bands = vec![crate::datasets::external::stac::StacProviderDatasetBand {
+            asset_band: crate::datasets::external::stac::StacAssetBand {
+                asset_title: "Normalised difference vegetation index".to_owned(),
+                band_name: None,
+            },
+            band_descriptor: RasterBandDescriptor::new_unitless("NDVI".to_owned()),
+            coarser_assets: vec![],
+        }];
+        StacMultiBandMetaData {
+            api_url: definition.api_url,
+            collection_name: definition.collection_name,
+            s3_config: None,
+            time_dimension: definition.time_dimension,
+            dataset,
+            page_limit: definition.page_limit,
+            client: StacClient::new(
+                reqwest::Client::new(),
+                &server.url_str("/"),
+                crate::datasets::external::stac::StacRequestRegistry::new(),
+            )
+            .unwrap(),
+            query_cache: Arc::new(StacQueryCache::new(1024 * 1024, Duration::from_mins(1))),
+            max_concurrent_cell_searches: NonZeroUsize::new(8).unwrap(),
+            max_concurrent_asset_probes: NonZeroUsize::new(8).unwrap(),
+            item_time,
+            grid: StacGrid::default(),
+            cache_ttl_secs: definition.cache_ttl_secs,
+            asset_prober: asset_probe::AssetProber::new(gdal_process_pool),
+        }
+    }
+
+    /// A Sentinel-3 SYN V10 item: a 10-day composite whose `NetCDF` assets have no projection or
+    /// raster metadata.
+    fn s3_syn_v10_item(ndvi_href: &str, saa_href: &str) -> serde_json::Value {
+        serde_json::json!({
+            "type": "Feature",
+            "stac_version": "1.1.0",
+            "id": "S3B_SY_2_V10____20261101T000000_20261110T235959_EUROPE",
+            "geometry": null,
+            "properties": {
+                "datetime": "2026-11-01T00:00:00Z",
+                "start_datetime": "2026-11-01T00:00:00Z",
+                "end_datetime": "2026-11-10T23:59:59Z",
+                "proj:code": null
+            },
+            "links": [],
+            "assets": {
+                "NDVI": {
+                    "href": ndvi_href,
+                    "title": "Normalised difference vegetation index",
+                    "type": "application/netcdf"
+                },
+                // no dataset band reads the sun azimuth angle, so it must not be probed
+                "saa": {
+                    "href": saa_href,
+                    "title": "Sun azimuth angle",
+                    "type": "application/netcdf"
+                }
+            }
+        })
+    }
+
+    fn day(day: u8) -> TimeInterval {
+        TimeInterval::new(
+            DateTime::new_utc(2026, 11, day, 0, 0, 0),
+            DateTime::new_utc(2026, 11, day + 1, 0, 0, 0),
+        )
+        .unwrap()
+    }
+
+    #[tokio::test]
+    async fn it_reads_the_grid_of_netcdf_assets_from_their_header() {
+        let server = Server::run();
+        let netcdf =
+            std::fs::read(crate::test_data!("raster/netcdf_stac/s3_syn_v10_ndvi.nc")).unwrap();
+        let ndvi_href = server.url_str("/data/NDVI.nc");
+        let saa_href = server.url_str("/data/saa.nc");
+        server.expect(
+            Expectation::matching(request::method_path(
+                "GET",
+                "/collections/sentinel-2-l2a/items",
+            ))
+            .respond_with(responders::json_encoded(serde_json::json!({
+                "type": "FeatureCollection",
+                "features": [s3_syn_v10_item(&ndvi_href, &saa_href)],
+                "links": []
+            }))),
+        );
+        server.expect(
+            Expectation::matching(request::path("/data/NDVI.nc"))
+                .times(1..)
+                .respond_with(
+                    responders::status_code(200)
+                        .append_header("Accept-Ranges", "none")
+                        .body(netcdf),
+                ),
+        );
+        // no expectation for `/data/saa.nc`: the server fails the test on any request to it
+
+        let gdal_process_pool = crate::util::tests::gdal_process_pool_with_workers(1);
+        let mut meta = netcdf_meta(&server, StacItemTime::Datetime, gdal_process_pool.clone());
+        // the probed header stays cached only with a cache TTL
+        meta.cache_ttl_secs = Some(CacheTtlSeconds::new(60));
+        let items_url = Url::parse(&server.url_str("/collections/sentinel-2-l2a/items")).unwrap();
+        let bbox = BoundingBox2D::new((-11.0, 74.9).into(), (-10.8, 75.0).into()).unwrap();
+        let files = match meta.search_bbox(items_url, bbox, day(1)).await {
+            Ok(files) => files,
+            Err(geoengine_operators::error::Error::LoadingInfo { source })
+                if source
+                    .downcast_ref::<asset_probe::AssetProbeError>()
+                    .is_some_and(asset_probe::AssetProbeError::is_userfaultfd_unavailable) =>
+            {
+                // e.g. in a container with the default seccomp profile, but CI runs with
+                // `seccomp=unconfined`, so this test of the probed assets must not pass there
+                assert!(
+                    std::env::var_os("CI").is_none(),
+                    "userfaultfd must be available in CI: {source}"
+                );
+                tracing::warn!("skipping the header assertions: {source}");
+                return;
+            }
+            Err(error) => panic!("the search should succeed: {error}"),
+        };
+
+        assert_eq!(files.len(), 1, "only the NDVI asset yields a file");
+        assert_eq!(files[0].factor.get(), 1);
+        let file = &files[0].file;
+        assert_eq!(file.params.file_path, PathBuf::from(&ndvi_href));
+        assert_eq!((file.params.width, file.params.height), (16, 8));
+        assert_eq!(file.params.no_data_value, Some(255.));
+        let origin = file.params.geo_transform.origin_coordinate;
+        assert_approx_eq!(f64, origin.x, -10.995_535_714_285_715, epsilon = 1e-12);
+        assert_approx_eq!(f64, origin.y, 75.004_464_285_714_29, epsilon = 1e-12);
+        assert_approx_eq!(
+            f64,
+            file.params.geo_transform.x_pixel_size.get(),
+            0.008_928_571_428_571,
+            epsilon = 1e-15
+        );
+        assert!(
+            file.params
+                .gdal_config_options
+                .as_ref()
+                .unwrap()
+                .contains(&(
+                    "CPL_VSIL_CURL_ALLOWED_EXTENSIONS".to_owned(),
+                    ".tif,.tiff,.jp2,.nc".to_owned()
+                ))
+        );
+
+        // the block reader finds the probed header under the parameters of the tile
+        let header = geoengine_operators::source::gdal_worker_process::GdalPoolDispatcher::new(
+            gdal_process_pool,
+        )
+        .cached_header(&geoengine_operators::source::gdal_read::file_id(
+            &file.params,
+        ))
+        .expect("the probed header is cached for the tile");
+        assert_eq!((header.levels[0].size_x, header.levels[0].size_y), (16, 8));
+    }
+
+    #[test]
+    fn it_assigns_range_items_to_every_step_they_overlap() {
+        let server = Server::run();
+        let item: Item = serde_json::from_value(s3_syn_v10_item(
+            "https://example.com/NDVI.nc",
+            "https://example.com/saa.nc",
+        ))
+        .unwrap();
+
+        let range_meta = netcdf_meta(
+            &server,
+            StacItemTime::Range,
+            crate::util::tests::gdal_process_pool_without_workers(),
+        );
+        assert_eq!(
+            range_meta
+                .item_time_and_z_index(&item, Some(day(5)))
+                .unwrap(),
+            Some((day(5), 1_793_491_200_000)),
+            "the composite of November 1 to 10 covers November 5"
+        );
+        assert_eq!(
+            range_meta
+                .item_time_and_z_index(&item, Some(day(10)))
+                .unwrap(),
+            Some((day(10), 1_793_491_200_000)),
+            "the end of the range is inclusive"
+        );
+        assert_eq!(
+            range_meta
+                .item_time_and_z_index(&item, Some(day(11)))
+                .unwrap(),
+            None
+        );
+
+        let datetime_meta = netcdf_meta(
+            &server,
+            StacItemTime::Datetime,
+            crate::util::tests::gdal_process_pool_without_workers(),
+        );
+        assert_eq!(
+            datetime_meta
+                .item_time_and_z_index(&item, Some(day(5)))
+                .unwrap(),
+            Some((day(1), 1_793_491_200_000)),
+            "the item datetime snaps to its own step, which the caller filters out"
+        );
     }
 
     fn stac_items_response() -> serde_json::Value {
@@ -1567,7 +2672,7 @@ mod tests {
 
     #[test]
     fn stac_grid_bounds_puts_height_on_y_and_width_on_x() {
-        let bounds = stac_grid_bounds(4, 8).unwrap();
+        let bounds = stac_asset_grid_bounds(4, 8).unwrap();
         assert_eq!(bounds.y_min(), 0);
         assert_eq!(bounds.y_max(), 3);
         assert_eq!(bounds.x_min(), 0);
@@ -1761,6 +2866,7 @@ mod tests {
                                 band_name: Some("B02".to_owned()),
                             },
                             band_descriptor: RasterBandDescriptor::new_unitless("B02".to_owned()),
+                            coarser_assets: Vec::new(),
                         },
                         crate::datasets::external::stac::StacProviderDatasetBand {
                             asset_band: crate::datasets::external::stac::StacAssetBand {
@@ -1768,6 +2874,7 @@ mod tests {
                                 band_name: Some("B03".to_owned()),
                             },
                             band_descriptor: RasterBandDescriptor::new_unitless("B03".to_owned()),
+                            coarser_assets: Vec::new(),
                         },
                         crate::datasets::external::stac::StacProviderDatasetBand {
                             asset_band: crate::datasets::external::stac::StacAssetBand {
@@ -1775,6 +2882,7 @@ mod tests {
                                 band_name: Some("WVP".to_owned()),
                             },
                             band_descriptor: RasterBandDescriptor::new_unitless("WVP".to_owned()),
+                            coarser_assets: Vec::new(),
                         },
                         crate::datasets::external::stac::StacProviderDatasetBand {
                             asset_band: crate::datasets::external::stac::StacAssetBand {
@@ -1782,6 +2890,7 @@ mod tests {
                                 band_name: Some("B08".to_owned()),
                             },
                             band_descriptor: RasterBandDescriptor::new_unitless("B08".to_owned()),
+                            coarser_assets: Vec::new(),
                         },
                         crate::datasets::external::stac::StacProviderDatasetBand {
                             asset_band: crate::datasets::external::stac::StacAssetBand {
@@ -1789,6 +2898,7 @@ mod tests {
                                 band_name: Some("B04".to_owned()),
                             },
                             band_descriptor: RasterBandDescriptor::new_unitless("B04".to_owned()),
+                            coarser_assets: Vec::new(),
                         },
                     ],
                 },
@@ -1814,6 +2924,7 @@ mod tests {
                                 band_name: Some("AOT".to_owned()),
                             },
                             band_descriptor: RasterBandDescriptor::new_unitless("AOT".to_owned()),
+                            coarser_assets: Vec::new(),
                         },
                         crate::datasets::external::stac::StacProviderDatasetBand {
                             asset_band: crate::datasets::external::stac::StacAssetBand {
@@ -1821,6 +2932,7 @@ mod tests {
                                 band_name: Some("SCL".to_owned()),
                             },
                             band_descriptor: RasterBandDescriptor::new_unitless("SCL".to_owned()),
+                            coarser_assets: Vec::new(),
                         },
                     ],
                 },
@@ -1830,6 +2942,8 @@ mod tests {
             cache_ttl_secs: None,
             stac_grid: None,
             max_concurrent_cell_searches: None,
+            item_time: None,
+            max_concurrent_asset_probes: None,
         };
 
         admin_ctx
@@ -2078,8 +3192,11 @@ mod grid_request_tests {
                 cache_ttl_secs: None,
                 stac_grid: Some(grid),
                 max_concurrent_cell_searches: None,
+                item_time: None,
+                max_concurrent_asset_probes: None,
             },
             request_registry,
+            crate::util::tests::gdal_process_pool_without_workers(),
         )
         .unwrap();
         provider.query_cache = Arc::new(StacQueryCache::new(cache_bytes, Duration::from_mins(1)));

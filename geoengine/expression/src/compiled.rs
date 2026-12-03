@@ -154,6 +154,8 @@ fn compile_file(
 
     let mut command = Command::new("rustc");
     command
+        // the workspace's toolchain file selects the `rustc` that built the dependencies
+        .current_dir(dependencies.workspace_path())
         .args(["--edition", "2024"])
         .args(["--crate-type", "cdylib"])
         .args(["-C", "opt-level=3"])
@@ -193,7 +195,11 @@ mod tests {
     #[test]
     #[allow(clippy::float_cmp)]
     fn it_compiles_hello_world() {
-        let dependencies = ExpressionDependencies::new(&std::env::temp_dir()).unwrap();
+        let dependencies = ExpressionDependencies::new(
+            ExpressionDependencies::test_workspaces_dir(),
+            ExpressionDependencies::default_dependencies_dir(),
+        )
+        .unwrap();
 
         let source_code = quote! {
             extern crate geo;
@@ -234,7 +240,11 @@ mod tests {
     fn it_compiles_an_expression() {
         use geo::{point, polygon};
 
-        let dependencies = ExpressionDependencies::new(&std::env::temp_dir()).unwrap();
+        let dependencies = ExpressionDependencies::new(
+            ExpressionDependencies::test_workspaces_dir(),
+            ExpressionDependencies::default_dependencies_dir(),
+        )
+        .unwrap();
 
         let ast = ExpressionParser::new(
             &[
@@ -274,6 +284,47 @@ mod tests {
                 0.
             ),
             Some(MultiPoint::from(point!(x: 2.5, y: 3.0)))
+        );
+    }
+
+    #[test]
+    fn it_compiles_rust_keywords_aliases_and_shadowed_parameters() {
+        let dependencies = ExpressionDependencies::new(
+            ExpressionDependencies::test_workspaces_dir(),
+            ExpressionDependencies::default_dependencies_dir(),
+        )
+        .unwrap();
+
+        let ast = ExpressionParser::new(
+            &[
+                Parameter::Number("type".into()),
+                Parameter::Number("None".into()),
+            ],
+            DataType::Number,
+        )
+        .unwrap()
+        .with_aliases([("A".into(), "type".into()), ("B".into(), "None".into())])
+        .unwrap()
+        .with_parameter_shadowing(true)
+        .parse(
+            "expression",
+            // `A` still refers to the parameter `type` after it is shadowed
+            "let type = A * 2; type + None + A",
+        )
+        .unwrap();
+
+        assert_eq!(ast.used_aliases().collect::<Vec<_>>(), vec!["A"]);
+
+        let linked_expression =
+            LinkedExpression::new(ast.name(), &ast.code(), &dependencies).unwrap();
+
+        assert_eq!(
+            unsafe {
+                linked_expression
+                    .function_nary::<fn(Option<f64>, Option<f64>) -> Option<f64>>()
+                    .unwrap()
+            }(Some(3.), Some(4.)),
+            Some(13.)
         );
     }
 }

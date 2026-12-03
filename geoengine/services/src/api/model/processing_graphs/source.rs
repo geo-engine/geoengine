@@ -31,8 +31,7 @@ use utoipa::ToSchema;
     examples(json!({
         "type": "GdalSource",
         "params": {
-            "data": "ndvi",
-            "overviewLevel": null
+            "data": "ndvi"
         }
     }))
 )]
@@ -47,13 +46,6 @@ pub struct GdalSourceParameters {
     /// Dataset name or identifier to be loaded.
     #[schema(value_type = String, examples("ndvi"))]
     pub data: NamedData,
-
-    /// *Optional*: overview level to use.
-    ///
-    /// If not provided, the data source will determine the resolution, i.e., uses its native resolution.
-    #[schema(examples(3))]
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub overview_level: Option<u32>,
 }
 
 impl TryFrom<GdalSource> for OperatorsGdalSource {
@@ -62,7 +54,7 @@ impl TryFrom<GdalSource> for OperatorsGdalSource {
         Ok(OperatorsGdalSource {
             params: OperatorsGdalSourceParameters {
                 data: value.params.data.into(),
-                overview_level: value.params.overview_level,
+                overview_level: None,
             },
         })
     }
@@ -74,8 +66,7 @@ impl TryFrom<GdalSource> for OperatorsGdalSource {
     examples(json!({
         "type": "MultiBandGdalSource",
         "params": {
-            "data": "sentinel-2-l2a_EPSG32632_U16_10",
-            "overviewLevel": null
+            "data": "sentinel-2-l2a_EPSG32632_U16_10"
         }
     }))
 )]
@@ -90,7 +81,7 @@ impl TryFrom<MultiBandGdalSource> for OperatorsMultiBandGdalSource {
         Ok(OperatorsMultiBandGdalSource {
             params: OperatorsMultiBandGdalSourceParameters {
                 data: value.params.data.into(),
-                overview_level: value.params.overview_level,
+                overview_level: None,
             },
         })
     }
@@ -223,7 +214,6 @@ mod tests {
             r#type: Default::default(),
             params: GdalSourceParameters {
                 data: NamedData::with_system_name("example_dataset"),
-                overview_level: None,
             },
         };
 
@@ -239,7 +229,6 @@ mod tests {
             r#type: Default::default(),
             params: GdalSourceParameters {
                 data: NamedData::with_system_name("example_dataset"),
-                overview_level: None,
             },
         }));
 
@@ -252,7 +241,6 @@ mod tests {
             r#type: Default::default(),
             params: GdalSourceParameters {
                 data: NamedData::with_system_name("example_dataset"),
-                overview_level: None,
             },
         };
 
@@ -269,7 +257,6 @@ mod tests {
                 r#type: Default::default(),
                 params: GdalSourceParameters {
                     data: NamedData::with_system_name("example_dataset"),
-                    overview_level: None,
                 },
             }));
 

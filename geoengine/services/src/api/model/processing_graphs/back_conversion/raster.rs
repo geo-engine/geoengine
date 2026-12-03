@@ -11,7 +11,7 @@ use crate::api::model::processing_graphs::{
     Rasterization, RasterizationParameters, ReTile, ReTileParameters, Reflectance,
     ReflectanceParameters, RenameBands, Temperature, TemperatureParameters,
     TemporalRasterAggregation, TemporalRasterAggregationParameters, TimeShift, TimeShiftParameters,
-    Warp, WarpMethod, WarpParameters,
+    Warp, WarpDownsamplingMethod, WarpParameters, WarpUpsamplingMethod,
     processing::{
         Aggregation, AggregationCount, AggregationFirst, AggregationLast, AggregationMax,
         AggregationMean, AggregationMin, AggregationPercentileEstimate, AggregationSum,
@@ -50,7 +50,8 @@ use geoengine_operators::{
         SlopeOffsetSelection as OperatorsSlopeOffsetSelection, Temperature as OperatorsTemperature,
         TemporalRasterAggregation as OperatorsTemporalRasterAggregation,
         TimeShift as OperatorsTimeShift, TimeShiftParams as OperatorsTimeShiftParams,
-        Warp as OperatorsWarp, WarpMethod as OperatorsWarpMethod,
+        Warp as OperatorsWarp, WarpDownsampling as OperatorsWarpDownsampling,
+        WarpUpsampling as OperatorsWarpUpsampling,
     },
     source::{
         GdalSource as OperatorsGdalSource, MultiBandGdalSource as OperatorsMultiBandGdalSource,
@@ -64,15 +65,29 @@ pub fn raster_operator_from_runtime(
     RasterOperator::try_from(operator)
 }
 
+/// The API cannot express an overview level, so a stored processing graph that reads one is not
+/// shown as if it read the full resolution. Level 1 is the full resolution.
+fn ensure_no_overview_level(
+    data: &geoengine_datatypes::dataset::NamedData,
+    overview_level: Option<std::num::NonZeroU32>,
+) -> anyhow::Result<()> {
+    if let Some(overview_level) = overview_level.filter(|level| level.get() > 1) {
+        anyhow::bail!(
+            "the processing graph reads overview level {overview_level} of `{data}`, which the API cannot express"
+        );
+    }
+    Ok(())
+}
+
 impl TryFrom<&OperatorsGdalSource> for GdalSource {
     type Error = anyhow::Error;
 
     fn try_from(value: &OperatorsGdalSource) -> Result<Self, Self::Error> {
+        ensure_no_overview_level(&value.params.data, value.params.overview_level)?;
         Ok(Self {
             r#type: Default::default(),
             params: GdalSourceParameters {
                 data: value.params.data.clone().into(),
-                overview_level: value.params.overview_level,
             },
         })
     }
@@ -82,11 +97,11 @@ impl TryFrom<&OperatorsMultiBandGdalSource> for MultiBandGdalSource {
     type Error = anyhow::Error;
 
     fn try_from(value: &OperatorsMultiBandGdalSource) -> Result<Self, Self::Error> {
+        ensure_no_overview_level(&value.params.data, value.params.overview_level)?;
         Ok(Self {
             r#type: Default::default(),
             params: GdalSourceParameters {
                 data: value.params.data.clone().into(),
-                overview_level: value.params.overview_level,
             },
         })
     }
@@ -273,9 +288,20 @@ impl TryFrom<&OperatorsWarp> for Warp {
                 target_spatial_reference: value.params.target_spatial_reference.map(Into::into),
                 output_resolution: value.params.output_resolution.map(Into::into),
                 output_origin_reference: value.params.output_origin_reference.map(Into::into),
-                method: match value.params.method {
-                    OperatorsWarpMethod::NearestNeighbor => WarpMethod::NearestNeighbor,
+                downsampling: match value.params.downsampling {
+                    OperatorsWarpDownsampling::Nearest => WarpDownsamplingMethod::Nearest,
+                    OperatorsWarpDownsampling::Average => WarpDownsamplingMethod::Average,
+                    OperatorsWarpDownsampling::Mode => WarpDownsamplingMethod::Mode,
+                    OperatorsWarpDownsampling::Min => WarpDownsamplingMethod::Min,
+                    OperatorsWarpDownsampling::Max => WarpDownsamplingMethod::Max,
                 },
+                upsampling: match value.params.upsampling {
+                    OperatorsWarpUpsampling::Nearest => WarpUpsamplingMethod::Nearest,
+                    OperatorsWarpUpsampling::Bilinear => WarpUpsamplingMethod::Bilinear,
+                },
+                output_data_type: value.params.output_data_type.map(Into::into),
+                derive_out_spec: value.params.derive_out_spec.into(),
+                approximation_error_threshold: value.params.approximation_error_threshold,
             },
             sources: crate::api::model::processing_graphs::source_parameters::SingleRasterSource {
                 raster: raster_operator_from_runtime(&value.sources.raster)?,
@@ -895,13 +921,25 @@ mod tests {
                             ),
                         ),
                         output_origin_reference: Some(Coordinate2D::new(0.0, 0.0)),
-                        method: geoengine_operators::processing::WarpMethod::NearestNeighbor,
+                        downsampling: geoengine_operators::processing::WarpDownsampling::Average,
+                        upsampling: geoengine_operators::processing::WarpUpsampling::Bilinear,
+                        output_data_type: Some(geoengine_datatypes::raster::RasterDataType::F32),
+                        derive_out_spec:
+                            geoengine_operators::processing::DeriveOutRasterSpecsSource::DataBounds,
+                        approximation_error_threshold: Some(
+                            geoengine_datatypes::util::NonNegativeFiniteF64::new_unchecked(0.),
+                        ),
                     },
                     sources: SingleRasterSource {
                         raster: raster_source(),
                     },
                 }),
-                |graph| matches!(graph, RasterOperator::Warp(_)),
+                |graph| {
+                    matches!(graph, RasterOperator::Warp(warp)
+                        if warp.params.derive_out_spec
+                            == crate::api::model::processing_graphs::DeriveOutRasterSpecsSource::DataBounds
+                            && warp.params.approximation_error_threshold.map(|t| t.get()) == Some(0.))
+                },
             ),
             (
                 TypedRasterOperator::from(OperatorsBandFilter {
@@ -1124,7 +1162,7 @@ mod tests {
             ),
             (
                 OperatorsBurnValue::Count,
-                OperatorsRasterizationTime::Ignore,
+                OperatorsRasterizationTime::AllFeatures,
             ),
             (
                 polygon_rasterization().params.value,
@@ -1146,5 +1184,21 @@ mod tests {
 
             assert_eq!(round_tripped.params, operator.params);
         }
+    }
+
+    #[test]
+    fn it_does_not_convert_a_gdal_source_that_reads_an_overview_level() {
+        let source = |overview_level| geoengine_operators::source::GdalSource {
+            params: geoengine_operators::source::GdalSourceParameters {
+                data: geoengine_datatypes::dataset::NamedData::with_system_name("ndvi"),
+                overview_level: std::num::NonZeroU32::new(overview_level),
+            },
+        };
+
+        let error = GdalSource::try_from(&source(4)).expect_err("level 4 cannot be expressed");
+        assert!(error.to_string().contains("overview level 4"), "{error}");
+
+        // level 1 is the full resolution
+        GdalSource::try_from(&source(1)).expect("level 1 should convert");
     }
 }

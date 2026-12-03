@@ -22,12 +22,6 @@ export interface GdalSourceParameters {
      * Dataset name or identifier to be loaded.
      */
     data: string;
-    /**
-     * *Optional*: overview level to use.
-     * 
-     * If not provided, the data source will determine the resolution, i.e., uses its native resolution.
-     */
-    overviewLevel?: number | null;
 }
 
 /**
@@ -49,7 +43,6 @@ export function GdalSourceParametersFromJSONTyped(json: any, ignoreDiscriminator
     return {
         
         'data': json['data'],
-        'overviewLevel': json['overviewLevel'] === undefined ? undefined : json['overviewLevel'] === null ? null : json['overviewLevel'],
     };
 }
 
@@ -65,7 +58,6 @@ export function GdalSourceParametersToJSONTyped(value?: GdalSourceParameters | n
     return {
         
         'data': value['data'],
-        'overviewLevel': value['overviewLevel'],
     };
 }
 

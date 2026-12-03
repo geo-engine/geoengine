@@ -835,7 +835,7 @@ mod tests {
                         GridBoundingBox2D::new_min_max(0, 4, 0, 4).unwrap(),
                         TileSize::default_512(),
                     )
-                    .with_max_overview_level(Some(1)),
+                    .with_max_overview_level(Some(std::num::NonZeroU32::MIN)),
                     bands: RasterBandDescriptors::new_single_band(),
                 },
                 params: vec![
@@ -1014,7 +1014,7 @@ mod tests {
                         GridBoundingBox2D::new_min_max(0, 4, 0, 4).unwrap(),
                         TileSize::default_512(),
                     )
-                    .with_max_overview_level(Some(1)),
+                    .with_max_overview_level(Some(std::num::NonZeroU32::MIN)),
                     bands: RasterBandDescriptors::new_single_band(),
                 },
                 params: vec![

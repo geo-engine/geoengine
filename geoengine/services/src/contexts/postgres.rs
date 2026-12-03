@@ -1,4 +1,5 @@
 use crate::{
+    api::handlers::spatial_references::SpatialReferenceCache,
     api::model::services::Volume,
     config::{Cache, Oidc, Quota, get_config_element},
     contexts::{
@@ -75,8 +76,13 @@ where
     ort_environment: OrtEnvironment,
     expression_environment: ExpressionEnvironment,
     gdal_read_ahead: GdalReadAhead,
+    /// see [`geoengine_operators::engine::ExecutionContext::warp_mode_max_memory_per_tile`]
+    warp_mode_max_memory_per_tile: usize,
+    /// see [`geoengine_operators::engine::ExecutionContext::reprojection_approximation_error`]
+    reprojection_approximation_error: geoengine_datatypes::util::NonNegativeFiniteF64,
     /// runs query tasks, so they leave the single-threaded HTTP workers
     processing_runtime: tokio::runtime::Handle,
+    spatial_reference_cache: SpatialReferenceCache,
 }
 
 /// Specification of a [`PostgresContext`] created by [`PostgresContext::new_with_context_spec`].
@@ -119,20 +125,6 @@ where
         Self::create_pro_database(pool.get().await?).await?;
 
         let provider_registry = Arc::new(DataConnectorRegistry::default());
-        let stac_request_registry = StacRequestRegistry::new();
-        let db = PostgresDb::new(
-            pool.clone(),
-            UserSession::admin_session(),
-            provider_registry.clone(),
-            stac_request_registry.clone(),
-        );
-        let quota = initialize_quota_tracking(
-            quota_config.mode,
-            db,
-            quota_config.increment_quota_buffer_size,
-            quota_config.increment_quota_buffer_timeout_seconds,
-        );
-
         gdal_process_pool_config.validate()?;
         let gdal_process_pool: Arc<GdalProcessPool> = GdalProcessPool::new(
             gdal_process_pool_config.number_of_processes as usize,
@@ -140,6 +132,20 @@ where
             gdal_process_pool_config.max_dataset_processes as usize,
             gdal_process_pool_config.header_cache_entries,
             gdal_process_pool_config.worker.into(),
+        );
+        let stac_request_registry = StacRequestRegistry::new();
+        let db = PostgresDb::new(
+            pool.clone(),
+            UserSession::admin_session(),
+            provider_registry.clone(),
+            stac_request_registry.clone(),
+            gdal_process_pool.clone(),
+        );
+        let quota = initialize_quota_tracking(
+            quota_config.mode,
+            db,
+            quota_config.increment_quota_buffer_size,
+            quota_config.increment_quota_buffer_timeout_seconds,
         );
 
         // tests run the new raster cache and block reads when the settings enable them
@@ -167,7 +173,12 @@ where
             ort_environment,
             expression_environment,
             gdal_read_ahead: get_config_element::<crate::config::QueryContext>()?.gdal_read_ahead(),
+            warp_mode_max_memory_per_tile: get_config_element::<crate::config::QueryContext>()?
+                .warp_mode_max_memory_per_tile(),
+            reprojection_approximation_error: get_config_element::<crate::config::QueryContext>()?
+                .reprojection_approximation_error_px,
             processing_runtime: tokio::runtime::Handle::current(),
+            spatial_reference_cache: SpatialReferenceCache::default(),
         })
     }
 
@@ -190,20 +201,6 @@ where
         Self::create_pro_database(pool.get().await?).await?;
 
         let provider_registry = Arc::new(DataConnectorRegistry::default());
-        let stac_request_registry = StacRequestRegistry::new();
-        let db = PostgresDb::new(
-            pool.clone(),
-            UserSession::admin_session(),
-            provider_registry.clone(),
-            stac_request_registry.clone(),
-        );
-        let quota = initialize_quota_tracking(
-            quota_config.mode,
-            db,
-            quota_config.increment_quota_buffer_size,
-            quota_config.increment_quota_buffer_timeout_seconds,
-        );
-
         gdal_process_pool_config.validate()?;
         let gdal_process_pool: Arc<GdalProcessPool> = GdalProcessPool::new(
             gdal_process_pool_config.number_of_processes as usize,
@@ -211,6 +208,20 @@ where
             gdal_process_pool_config.max_dataset_processes as usize,
             gdal_process_pool_config.header_cache_entries,
             gdal_process_pool_config.worker.into(),
+        );
+        let stac_request_registry = StacRequestRegistry::new();
+        let db = PostgresDb::new(
+            pool.clone(),
+            UserSession::admin_session(),
+            provider_registry.clone(),
+            stac_request_registry.clone(),
+            gdal_process_pool.clone(),
+        );
+        let quota = initialize_quota_tracking(
+            quota_config.mode,
+            db,
+            quota_config.increment_quota_buffer_size,
+            quota_config.increment_quota_buffer_timeout_seconds,
         );
 
         let new_raster_cache = cache_config.new_raster_cache();
@@ -241,7 +252,12 @@ where
             ort_environment,
             expression_environment,
             gdal_read_ahead: get_config_element::<crate::config::QueryContext>()?.gdal_read_ahead(),
+            warp_mode_max_memory_per_tile: get_config_element::<crate::config::QueryContext>()?
+                .warp_mode_max_memory_per_tile(),
+            reprojection_approximation_error: get_config_element::<crate::config::QueryContext>()?
+                .reprojection_approximation_error_px,
             processing_runtime: tokio::runtime::Handle::current(),
+            spatial_reference_cache: SpatialReferenceCache::default(),
         })
     }
 
@@ -273,20 +289,6 @@ where
         let created_schema = Self::create_pro_database(pool.get().await?).await?;
 
         let provider_registry = Arc::new(DataConnectorRegistry::default());
-        let stac_request_registry = StacRequestRegistry::new();
-        let db = PostgresDb::new(
-            pool.clone(),
-            UserSession::admin_session(),
-            provider_registry.clone(),
-            stac_request_registry.clone(),
-        );
-        let quota = initialize_quota_tracking(
-            quota_config.mode,
-            db,
-            quota_config.increment_quota_buffer_size,
-            quota_config.increment_quota_buffer_timeout_seconds,
-        );
-
         gdal_process_pool_config.validate()?;
         let gdal_process_pool: Arc<GdalProcessPool> = GdalProcessPool::new(
             gdal_process_pool_config.number_of_processes as usize,
@@ -294,6 +296,20 @@ where
             gdal_process_pool_config.max_dataset_processes as usize,
             gdal_process_pool_config.header_cache_entries,
             gdal_process_pool_config.worker.into(),
+        );
+        let stac_request_registry = StacRequestRegistry::new();
+        let db = PostgresDb::new(
+            pool.clone(),
+            UserSession::admin_session(),
+            provider_registry.clone(),
+            stac_request_registry.clone(),
+            gdal_process_pool.clone(),
+        );
+        let quota = initialize_quota_tracking(
+            quota_config.mode,
+            db,
+            quota_config.increment_quota_buffer_size,
+            quota_config.increment_quota_buffer_timeout_seconds,
         );
 
         let new_raster_cache = cache_config.new_raster_cache();
@@ -324,8 +340,13 @@ where
             ort_environment,
             expression_environment,
             gdal_read_ahead: get_config_element::<crate::config::QueryContext>()?.gdal_read_ahead(),
+            warp_mode_max_memory_per_tile: get_config_element::<crate::config::QueryContext>()?
+                .warp_mode_max_memory_per_tile(),
+            reprojection_approximation_error: get_config_element::<crate::config::QueryContext>()?
+                .reprojection_approximation_error_px,
             // the server builds its context on the main runtime, which then runs all queries
             processing_runtime: tokio::runtime::Handle::current(),
+            spatial_reference_cache: SpatialReferenceCache::default(),
         };
 
         info!(
@@ -480,6 +501,10 @@ where
         &self.oidc_manager
     }
 
+    fn spatial_reference_cache(&self) -> &SpatialReferenceCache {
+        &self.spatial_reference_cache
+    }
+
     async fn clear_caches(&self, session: Self::Session) -> Result<()> {
         if !session.is_admin() {
             return Err(Error::Unauthorized {
@@ -534,6 +559,7 @@ where
             self.session.clone(),
             self.context.provider_registry.clone(),
             self.context.stac_request_registry.clone(),
+            self.context.gdal_process_pool.clone(),
         )
     }
 
@@ -577,6 +603,8 @@ where
             self.context.default_cache_ttl,
             self.context.ort_environment.clone(),
             self.context.expression_environment.clone(),
+            self.context.warp_mode_max_memory_per_tile,
+            self.context.reprojection_approximation_error,
         ))
     }
 
@@ -618,6 +646,7 @@ where
     pub(crate) session: UserSession,
     pub(crate) provider_registry: Arc<DataConnectorRegistry>,
     pub(crate) stac_request_registry: StacRequestRegistry,
+    pub(crate) gdal_process_pool: Arc<GdalProcessPool>,
 }
 
 impl<Tls> PostgresDb<Tls>
@@ -632,12 +661,14 @@ where
         session: UserSession,
         provider_registry: Arc<DataConnectorRegistry>,
         stac_request_registry: StacRequestRegistry,
+        gdal_process_pool: Arc<GdalProcessPool>,
     ) -> Self {
         Self {
             conn_pool,
             session,
             provider_registry,
             stac_request_registry,
+            gdal_process_pool,
         }
     }
 
@@ -715,9 +746,9 @@ mod tests {
         permissions::{Permission, PermissionDb, Role, RoleDescription, RoleId},
         processing_graphs::{processing_graph::ProcessingGraph, registry::ProcessingGraphRegistry},
         projects::{
-            CreateProject, LayerUpdate, LoadVersion, OrderBy, Plot, PlotUpdate, PointSymbology,
-            ProjectDb, ProjectId, ProjectLayer, ProjectListOptions, ProjectListing, STRectangle,
-            UpdateProject,
+            CreateProject, LayerUpdate, LoadVersion, OrderBy, PlotUpdate, PointSymbology,
+            ProjectDb, ProjectId, ProjectLayerUpdate, ProjectListOptions, ProjectListing,
+            STRectangle, UpdateProject,
         },
         users::{
             OidcTokens, RoleDb, SessionTokenStore, UserClaims, UserCredentials, UserDb, UserId,
@@ -1025,6 +1056,25 @@ mod tests {
     }
 
     #[allow(clippy::too_many_lines)]
+    fn project_layer_update(
+        name: &str,
+        processing_graph: crate::processing_graphs::processing_graph::ProcessingGraphId,
+        symbology: Option<crate::projects::Symbology>,
+    ) -> ProjectLayerUpdate {
+        ProjectLayerUpdate {
+            id: None,
+            name: name.into(),
+            description: String::new(),
+            processing_graph,
+            symbology,
+            properties: vec![],
+            metadata: Default::default(),
+            visibility: Default::default(),
+            source: None,
+        }
+    }
+
+    #[allow(clippy::too_many_lines)]
     async fn update_projects(
         app_ctx: &PostgresContext<NoTls>,
         session: &UserSession,
@@ -1085,16 +1135,16 @@ mod tests {
             id: project.id,
             name: Some("Test9 Updated".into()),
             description: None,
-            layers: Some(vec![LayerUpdate::UpdateOrInsert(ProjectLayer {
-                processing_graph: layer_processing_graph_id,
-                name: "TestLayer".into(),
-                symbology: PointSymbology::default().into(),
-                visibility: Default::default(),
-            })]),
-            plots: Some(vec![PlotUpdate::UpdateOrInsert(Plot {
-                processing_graph: plot_processing_graph_id,
-                name: "Test Plot".into(),
-            })]),
+            layers: Some(vec![LayerUpdate::UpdateOrInsert(project_layer_update(
+                "TestLayer",
+                layer_processing_graph_id,
+                Some(PointSymbology::default().into()),
+            ))]),
+            plots: Some(vec![PlotUpdate::UpdateOrInsert(project_layer_update(
+                "Test Plot",
+                plot_processing_graph_id,
+                None,
+            ))]),
             bounds: None,
             time_step: None,
         };
@@ -1108,21 +1158,22 @@ mod tests {
             id: project.id,
             name: Some("Test9 Updated".into()),
             description: None,
-            layers: Some(vec![LayerUpdate::UpdateOrInsert(ProjectLayer {
-                processing_graph: layer_processing_graph_id,
-                name: "TestLayer".into(),
-                symbology: PointSymbology::default().into(),
-                visibility: Default::default(),
-            })]),
+            layers: Some(vec![LayerUpdate::UpdateOrInsert(project_layer_update(
+                "TestLayer",
+                layer_processing_graph_id,
+                Some(PointSymbology::default().into()),
+            ))]),
             plots: Some(vec![
-                PlotUpdate::UpdateOrInsert(Plot {
-                    processing_graph: plot_processing_graph_id,
-                    name: "Test Plot".into(),
-                }),
-                PlotUpdate::UpdateOrInsert(Plot {
-                    processing_graph: plot_processing_graph_id,
-                    name: "Test Plot".into(),
-                }),
+                PlotUpdate::UpdateOrInsert(project_layer_update(
+                    "Test Plot",
+                    plot_processing_graph_id,
+                    None,
+                )),
+                PlotUpdate::UpdateOrInsert(project_layer_update(
+                    "Test Plot",
+                    plot_processing_graph_id,
+                    None,
+                )),
             ]),
             bounds: None,
             time_step: None,

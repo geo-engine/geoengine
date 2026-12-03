@@ -34,7 +34,6 @@ function GdalSourceParametersFromJSONTyped(json, ignoreDiscriminator) {
     }
     return {
         'data': json['data'],
-        'overviewLevel': json['overviewLevel'] === undefined ? undefined : json['overviewLevel'] === null ? null : json['overviewLevel'],
     };
 }
 function GdalSourceParametersToJSON(json) {
@@ -46,6 +45,5 @@ function GdalSourceParametersToJSONTyped(value, ignoreDiscriminator = false) {
     }
     return {
         'data': value['data'],
-        'overviewLevel': value['overviewLevel'],
     };
 }
