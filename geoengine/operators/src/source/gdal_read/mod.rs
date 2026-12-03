@@ -118,7 +118,7 @@ pub async fn assemble_tile<T: Pixel + GdalType + FromPrimitive + SupportedRaster
     gdal_worker: &GdalPoolDispatcher,
     blocks: Option<&BlockIo>,
 ) -> Result<RasterTile2D<T>, GdalProcessPoolError> {
-    let tile_bounds = plan.tile.global_pixel_bounds();
+    let tile_bounds = plan.tile.core_pixel_bounds();
     let mut raster: GridOrEmpty<GridBoundingBox2D, T> =
         GridOrEmpty::from(EmptyGrid::new(tile_bounds));
     // the uncertain pixels of the files, of the highest file where several have one
@@ -248,7 +248,7 @@ impl FileRead {
         reader_mode: &GdalReaderMode,
         blocks: bool,
     ) -> Vec<Self> {
-        let tile_bounds = tile.global_pixel_bounds();
+        let tile_bounds = tile.core_pixel_bounds();
         let tile_spatial_grid = tile.spatial_grid_definition();
         // the tile and a margin of one pixel, for the files whose pixels next to no data are invalid
         let margin_grid = SpatialGridDefinition::new(
@@ -1233,6 +1233,7 @@ mod tests {
         let tile_information = TileInformation {
             tile_size: TileSize::new_unchecked(8, 8),
             tile_position: TileIdx::new_y_x(0, 0),
+            overlap: geoengine_datatypes::raster::TileOverlap::zero(),
             global_geo_transform: GeoTransform::new_unchecked((-180., 90.).into(), 0.1, -0.1),
         };
 

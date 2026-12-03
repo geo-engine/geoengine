@@ -10,6 +10,7 @@
  * https://openapi-generator.tech
  * Do not edit the class manually.
  */
+import { instanceOfAddTileOverlap, AddTileOverlapFromJSONTyped, AddTileOverlapToJSON, } from './AddTileOverlap';
 import { instanceOfBandFilter, BandFilterFromJSONTyped, BandFilterToJSON, } from './BandFilter';
 import { instanceOfBandNeighborhoodAggregate, BandNeighborhoodAggregateFromJSONTyped, BandNeighborhoodAggregateToJSON, } from './BandNeighborhoodAggregate';
 import { instanceOfBandwiseExpression, BandwiseExpressionFromJSONTyped, BandwiseExpressionToJSON, } from './BandwiseExpression';
@@ -28,6 +29,7 @@ import { instanceOfRasterTypeConversion, RasterTypeConversionFromJSONTyped, Rast
 import { instanceOfRasterization, RasterizationFromJSONTyped, RasterizationToJSON, } from './Rasterization';
 import { instanceOfReTile, ReTileFromJSONTyped, ReTileToJSON, } from './ReTile';
 import { instanceOfReflectance, ReflectanceFromJSONTyped, ReflectanceToJSON, } from './Reflectance';
+import { instanceOfRemoveTileOverlap, RemoveTileOverlapFromJSONTyped, RemoveTileOverlapToJSON, } from './RemoveTileOverlap';
 import { instanceOfReprojection, ReprojectionFromJSONTyped, ReprojectionToJSON, } from './Reprojection';
 import { instanceOfTemperature, TemperatureFromJSONTyped, TemperatureToJSON, } from './Temperature';
 import { instanceOfTemporalRasterAggregation, TemporalRasterAggregationFromJSONTyped, TemporalRasterAggregationToJSON, } from './TemporalRasterAggregation';
@@ -41,6 +43,8 @@ export function RasterOperatorFromJSONTyped(json, ignoreDiscriminator) {
         return json;
     }
     switch (json['type']) {
+        case 'AddTileOverlap':
+            return Object.assign({}, AddTileOverlapFromJSONTyped(json, true), { type: 'AddTileOverlap' });
         case 'BandFilter':
             return Object.assign({}, BandFilterFromJSONTyped(json, true), { type: 'BandFilter' });
         case 'BandNeighborhoodAggregate':
@@ -77,6 +81,8 @@ export function RasterOperatorFromJSONTyped(json, ignoreDiscriminator) {
             return Object.assign({}, ReTileFromJSONTyped(json, true), { type: 'ReTile' });
         case 'Reflectance':
             return Object.assign({}, ReflectanceFromJSONTyped(json, true), { type: 'Reflectance' });
+        case 'RemoveTileOverlap':
+            return Object.assign({}, RemoveTileOverlapFromJSONTyped(json, true), { type: 'RemoveTileOverlap' });
         case 'Reprojection':
             return Object.assign({}, ReprojectionFromJSONTyped(json, true), { type: 'Reprojection' });
         case 'Temperature':
@@ -99,6 +105,8 @@ export function RasterOperatorToJSONTyped(value, ignoreDiscriminator = false) {
         return value;
     }
     switch (value['type']) {
+        case 'AddTileOverlap':
+            return Object.assign({}, AddTileOverlapToJSON(value), { 'type': 'AddTileOverlap' });
         case 'BandFilter':
             return Object.assign({}, BandFilterToJSON(value), { 'type': 'BandFilter' });
         case 'BandNeighborhoodAggregate':
@@ -135,6 +143,8 @@ export function RasterOperatorToJSONTyped(value, ignoreDiscriminator = false) {
             return Object.assign({}, ReTileToJSON(value), { 'type': 'ReTile' });
         case 'Reflectance':
             return Object.assign({}, ReflectanceToJSON(value), { 'type': 'Reflectance' });
+        case 'RemoveTileOverlap':
+            return Object.assign({}, RemoveTileOverlapToJSON(value), { 'type': 'RemoveTileOverlap' });
         case 'Reprojection':
             return Object.assign({}, ReprojectionToJSON(value), { 'type': 'Reprojection' });
         case 'Temperature':
@@ -153,7 +163,8 @@ export function RasterOperatorToJSONTyped(value, ignoreDiscriminator = false) {
 * Check if a given object implements the RasterOperator interface.
 */
 export function instanceOfRasterOperator(value) {
-    return instanceOfBandFilter(value)
+    return instanceOfAddTileOverlap(value)
+        || instanceOfBandFilter(value)
         || instanceOfBandNeighborhoodAggregate(value)
         || instanceOfBandwiseExpression(value)
         || instanceOfDownsampling(value)
@@ -171,6 +182,7 @@ export function instanceOfRasterOperator(value) {
         || instanceOfRasterization(value)
         || instanceOfReTile(value)
         || instanceOfReflectance(value)
+        || instanceOfRemoveTileOverlap(value)
         || instanceOfReprojection(value)
         || instanceOfTemperature(value)
         || instanceOfTemporalRasterAggregation(value)

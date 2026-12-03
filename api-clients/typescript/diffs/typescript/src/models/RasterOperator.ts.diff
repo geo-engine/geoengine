@@ -1,6 +1,6 @@
 --- typescript/src/models/RasterOperator.ts
 +++ typescript/src/models/RasterOperator.ts
-@@ -302,3 +302,6 @@
+@@ -324,3 +324,6 @@
      }
  }
  
@@ -9,7 +9,8 @@
 * Check if a given object implements the RasterOperator interface.
 */
 export function instanceOfRasterOperator(value: object): value is RasterOperator {
-+    return instanceOfBandFilter(value)
++    return instanceOfAddTileOverlap(value)
+        || instanceOfBandFilter(value)
         || instanceOfBandNeighborhoodAggregate(value)
         || instanceOfBandwiseExpression(value)
         || instanceOfDownsampling(value)
@@ -27,6 +28,7 @@ export function instanceOfRasterOperator(value: object): value is RasterOperator
         || instanceOfRasterization(value)
         || instanceOfReTile(value)
         || instanceOfReflectance(value)
+        || instanceOfRemoveTileOverlap(value)
         || instanceOfReprojection(value)
         || instanceOfTemperature(value)
         || instanceOfTemporalRasterAggregation(value)

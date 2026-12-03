@@ -4,8 +4,8 @@ use crate::engine::{
 };
 use crate::error;
 use crate::processing::{
-    InitializedWarp, Warp, WarpDownsampling, WarpParams, WarpUpsampling, source_at_overview_level,
-    warped_spatial_grid,
+    InitializedWarp, RemoveTileOverlap, RemoveTileOverlapParams, Warp, WarpDownsampling,
+    WarpParams, WarpUpsampling, source_at_overview_level, warped_spatial_grid,
 };
 use crate::util::Result;
 use geoengine_datatypes::operations::image::{Colorizer, RasterColorizer};
@@ -69,6 +69,26 @@ pub struct TargetGrid {
     pub origin: Option<Coordinate2D>,
 }
 
+/// Wraps `operator` in a `RemoveTileOverlap` if its tiles carry an overlap halo.
+///
+/// Sinks must never receive overlapping tiles: halo pixels would be written
+/// or rendered in addition to the cores.
+pub fn strip_tile_overlap(
+    operator: TypedRasterOperator,
+    result_descriptor: &RasterResultDescriptor,
+) -> Option<TypedRasterOperator> {
+    result_descriptor
+        .spatial_grid_descriptor()
+        .has_tile_overlap()
+        .then(|| {
+            RemoveTileOverlap {
+                params: RemoveTileOverlapParams { amount: None },
+                sources: crate::engine::SingleRasterSource { raster: operator },
+            }
+            .typed()
+        })
+}
+
 pub struct AdaptToGrid {
     pub operator: TypedRasterOperator,
     pub initialized_operator: Box<dyn InitializedRasterOperator>,
@@ -100,7 +120,40 @@ impl AdaptToGrid {
     /// with `methods`.
     /// If the output is coarser than the operator, the operator is optimized to an overview level
     /// first, so that it computes no more pixels than the output needs.
+    /// Overlapping tiles are stripped to their cores first.
     pub async fn adapt_to_grid(
+        self,
+        target: TargetGrid,
+        methods: WarpMethods,
+        exe_ctx: &dyn ExecutionContext,
+    ) -> Result<Self> {
+        self.wrap_with_overlap_removal(exe_ctx)
+            .await?
+            .warp_to_grid(target, methods, exe_ctx)
+            .await
+    }
+
+    /// Strips the tile overlap halo before any output processing.
+    /// Projection and resampling also expect non-overlapping inputs.
+    pub async fn wrap_with_overlap_removal(self, exe_ctx: &dyn ExecutionContext) -> Result<Self> {
+        let Some(remove_overlap) =
+            strip_tile_overlap(self.operator.clone(), &self.result_descriptor)
+        else {
+            return Ok(self);
+        };
+
+        let initialized = remove_overlap
+            .clone()
+            .initialize(ProcessingGraphOperatorPath::initialize_root(), exe_ctx)
+            .await?;
+
+        Ok(Self::new_create_result_descriptor(
+            remove_overlap,
+            initialized,
+        ))
+    }
+
+    async fn warp_to_grid(
         self,
         target: TargetGrid,
         methods: WarpMethods,
@@ -203,7 +256,9 @@ mod tests {
     use crate::source::{GdalSource, GdalSourceParameters};
     use crate::util::gdal::add_ndvi_dataset;
     use geoengine_datatypes::primitives::TimeInterval;
-    use geoengine_datatypes::raster::{GeoTransform, GridBoundingBox2D, RasterDataType};
+    use geoengine_datatypes::raster::{
+        GeoTransform, GridBoundingBox2D, RasterDataType, TileOverlap,
+    };
     use geoengine_datatypes::util::test::TestDefault;
 
     async fn adapt_to_resolution(target_resolution: SpatialResolution) -> TypedRasterOperator {
@@ -263,6 +318,44 @@ mod tests {
         assert!(matches!(
             warp.sources.raster,
             TypedRasterOperator::MockRasterSourceu8(_)
+        ));
+    }
+
+    #[test]
+    fn it_strips_only_overlapping_tiles() {
+        let operator = Expression {
+            params: ExpressionParams {
+                expression: "A".to_string(),
+                output_type: RasterDataType::U8,
+                output_band: None,
+                map_no_data: false,
+            },
+            sources: crate::engine::SingleRasterSource {
+                raster: crate::source::GdalSource {
+                    params: crate::source::GdalSourceParameters::new(
+                        geoengine_datatypes::dataset::NamedData::with_system_name("test"),
+                    ),
+                }
+                .typed(),
+            },
+        }
+        .typed();
+        let mut descriptor = RasterResultDescriptor::with_datatype_and_num_bands(
+            RasterDataType::U8,
+            1,
+            geoengine_datatypes::raster::GridBoundingBox2D::new([0, 0], [1, 1]).unwrap(),
+            geoengine_datatypes::util::test::TestDefault::test_default(),
+            crate::engine::TimeDescriptor::new_irregular(None),
+        );
+
+        assert!(strip_tile_overlap(operator.clone(), &descriptor).is_none());
+
+        descriptor.spatial_grid = descriptor
+            .spatial_grid
+            .with_tile_overlap(TileOverlap::new(1, 1));
+        assert!(matches!(
+            strip_tile_overlap(operator, &descriptor),
+            Some(TypedRasterOperator::RemoveTileOverlap(_))
         ));
     }
 
@@ -512,7 +605,7 @@ mod tests {
         let tiles: Vec<_> = processor
             .query(
                 RasterQueryRectangle::new(
-                    first_tile.global_pixel_bounds(),
+                    first_tile.core_pixel_bounds(),
                     TimeInterval::new_unchecked(1_388_534_400_000, 1_388_534_400_001),
                     BandSelection::first(),
                 ),

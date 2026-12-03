@@ -354,6 +354,7 @@ impl<O: InitializedRasterOperator> InitializedWarp<O> {
             always_reproject,
         } = origin;
         let in_descriptor = source.result_descriptor();
+        in_descriptor.ensure_no_tile_overlap(operator_name)?;
         let source_srs = source_srs(in_descriptor)?;
         let target_srs = params.target_spatial_reference.unwrap_or(source_srs);
 
@@ -1554,7 +1555,7 @@ mod tests {
         tiles
             .iter()
             .flat_map(|tile| {
-                let bounds = tile.tile_information().global_pixel_bounds();
+                let bounds = tile.tile_information().core_pixel_bounds();
                 let [min_y, min_x] = bounds.min_index().0;
                 let [max_y, max_x] = bounds.max_index().0;
                 (min_y..=max_y).flat_map(move |y| {
