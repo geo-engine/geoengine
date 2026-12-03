@@ -124,33 +124,67 @@ where
                 .grid_to_spatial_bounds(&pb)
         });
 
-        if let Some(bounds) = valid_spatial_bounds {
-            let projected_bounds =
-                with_projector(self.out_srs, self.in_srs, |proj| bounds.reproject(proj))?;
-
-            match projected_bounds {
-                Ok(pb) => Ok(Some(RasterQueryRectangle::new(
+        let Some(bounds) = valid_spatial_bounds else {
+            // output query rectangle is not valid in source projection => produce empty tile
+            return Ok(None);
+        };
+        Ok(
+            reproject_tile_bounds(bounds, self.out_srs, self.in_srs)?.map(|pb| {
+                RasterQueryRectangle::new(
                     self.state
                         .in_spatial_grid
                         .geo_transform()
                         .spatial_to_grid_bounds(&pb),
                     time,
                     band_idx.into(),
-                ))),
-                // In some strange cases the reprojection can return an empty box.
-                // We ignore it since it contains no pixels.
-                Err(geoengine_datatypes::error::Error::OutputBboxEmpty { bbox: _ }) => Ok(None),
-                Err(e) => Err(e.into()),
-            }
-        } else {
-            // output query rectangle is not valid in source projection => produce empty tile
-            Ok(None)
-        }
+                )
+            }),
+        )
     }
 
     fn fold_method(&self) -> Self::FoldMethod {
         self.fold_fn.clone()
     }
+}
+
+/// The bounds in `in_srs` of the output `bounds` in `out_srs`, or `None` if they contain no pixels.
+///
+/// The bounds of the projected outline miss a pole inside `bounds`: in a geographic `in_srs`, the
+/// pole is the line of latitude ±90° at every longitude, which the outline only circles.
+pub fn reproject_tile_bounds(
+    bounds: SpatialPartition2D,
+    out_srs: SpatialReference,
+    in_srs: SpatialReference,
+) -> Result<Option<SpatialPartition2D>> {
+    let mut projected = match with_projector(out_srs, in_srs, |proj| bounds.reproject(proj))? {
+        Ok(projected) => projected,
+        // In some strange cases the reprojection can return an empty box.
+        // We ignore it since it contains no pixels.
+        Err(geoengine_datatypes::error::Error::OutputBboxEmpty { bbox: _ }) => return Ok(None),
+        Err(e) => return Err(e.into()),
+    };
+
+    let wgs84 = SpatialReference::epsg_4326();
+    for latitude in [90., -90.] {
+        let pole = with_projector(wgs84, out_srs, |proj| {
+            proj.project_coordinate(Coordinate2D::new(0., latitude))
+        })?;
+        if !pole.is_ok_and(|pole| bounds.contains_coordinate(&pole)) {
+            continue;
+        }
+        with_projector(wgs84, in_srs, |proj| {
+            for longitude in [-180., 0., 180.] {
+                // a pole outside of the area of use of `in_srs` has no pixels
+                if let Ok(c) = proj.project_coordinate(Coordinate2D::new(longitude, latitude))
+                    && c.x.is_finite()
+                    && c.y.is_finite()
+                {
+                    projected.extend(&SpatialPartition2D::new_unchecked(c, c));
+                }
+            }
+        })?;
+    }
+    Ok(Some(projected))
 }
 
 /// Runs `f` with this thread's projector from `from` to `to`, which is only created when the

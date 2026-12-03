@@ -748,7 +748,7 @@ mod tests {
         GeoTransform, GridBoundingBox2D, GridBounds, GridIndexAccess, GridShape2D, Pixel,
         RasterTile2D,
     };
-    use geoengine_datatypes::raster::{GridContains, GridIdx2D};
+    use geoengine_datatypes::raster::{GridContains, GridIdx2D, GridIntersection};
     use geoengine_datatypes::test_data;
     use geoengine_datatypes::util::Identifier;
     use geoengine_datatypes::util::test::{
@@ -1382,6 +1382,85 @@ mod tests {
                 .collect::<Vec<_>>(),
             "an error of 50 input pixels must change the result"
         );
+    }
+
+    /// The outline of a tile around the pole stays below the pole and misses longitudes in
+    /// EPSG:4326, so the input of the tile must be computed with the pole. In UPS North, the pole
+    /// lies inside a tile, not at the corner of four.
+    #[tokio::test]
+    async fn it_queries_the_input_of_the_tiles_at_the_pole() {
+        let mut exe_ctx = MockExecutionContext::test_default();
+        exe_ctx.tiling_specification = TilingSpecification::new(GridShape2D::new_2d(64, 64));
+        let ndvi = GdalSource {
+            params: GdalSourceParameters::new(add_ndvi_dataset(&mut exe_ctx)),
+        }
+        .typed();
+
+        for (downsampling, upsampling, resolution) in [
+            (WarpDownsampling::Nearest, WarpUpsampling::Nearest, 5_000.),
+            (WarpDownsampling::Nearest, WarpUpsampling::Bilinear, 5_000.),
+            (WarpDownsampling::Average, WarpUpsampling::Nearest, 50_000.),
+        ] {
+            let operator = warp(
+                ndvi.clone(),
+                WarpParams {
+                    target_spatial_reference: Some(SpatialReference::new(
+                        geoengine_datatypes::spatial_reference::SpatialReferenceAuthority::Epsg,
+                        5041,
+                    )),
+                    output_resolution: Some(SpatialResolution::new_unchecked(
+                        resolution, resolution,
+                    )),
+                    downsampling,
+                    upsampling,
+                    ..WarpParams::default()
+                },
+            );
+            let tiling_geo_transform = operator
+                .clone()
+                .initialize(ProcessingGraphOperatorPath::initialize_root(), &exe_ctx)
+                .await
+                .unwrap()
+                .result_descriptor()
+                .spatial_grid
+                .tiling_grid_definition(exe_ctx.tiling_specification)
+                .tiling_geo_transform();
+            let pole =
+                tiling_geo_transform.coordinate_to_grid_idx_2d((2_000_000., 2_000_000.).into());
+            // the pixels around the pole, in up to four tiles
+            let around_pole = GridBoundingBox2D::new_unchecked(
+                [pole.0[0] - 5, pole.0[1] - 5],
+                [pole.0[0] + 4, pole.0[1] + 4],
+            );
+
+            // April 2014 only
+            let time = TimeInterval::new_unchecked(1_396_310_400_000, 1_396_310_400_001);
+            let (_, tiles) = query(operator, &exe_ctx, time, Some(around_pole)).await;
+
+            // the input is valid (255) in all rows near 90° north
+            let valid = tiles
+                .iter()
+                .flat_map(|tile| {
+                    let bounds = tile.tile_information().global_pixel_bounds();
+                    around_pole
+                        .intersection(&bounds)
+                        .into_iter()
+                        .flat_map(move |b| {
+                            (b.y_min()..=b.y_max())
+                                .flat_map(move |y| (b.x_min()..=b.x_max()).map(move |x| [y, x]))
+                        })
+                        .filter_map(move |idx| {
+                            let [min_y, min_x] = bounds.min_index().0;
+                            tile.get_at_grid_index(GridIdx2D::from([
+                                idx[0] - min_y,
+                                idx[1] - min_x,
+                            ]))
+                            .unwrap()
+                        })
+                })
+                .count();
+            assert_eq!(valid, 100, "{downsampling:?} {upsampling:?}");
+        }
     }
 
     #[tokio::test]

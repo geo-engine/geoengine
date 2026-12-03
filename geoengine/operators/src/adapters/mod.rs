@@ -15,6 +15,7 @@ pub use raster_stacker::{
 pub use raster_subquery::{
     ApproxProjection, FoldTileAccu, FoldTileAccuMut, RasterSubQueryAdapter, SubQueryTileAggregator,
     TileReprojectionSubQuery, TileReprojectionSubqueryGridInfo, fold_by_coordinate_lookup_future,
+    reproject_tile_bounds,
 };
 pub use simple_raster_stacker::{
     SimpleRasterStackerAdapter, SimpleRasterStackerError, SimpleRasterStackerSource,

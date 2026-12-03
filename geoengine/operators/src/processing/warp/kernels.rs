@@ -19,7 +19,7 @@
 //! upper left and lower right corner in the input, as in GDAL, and `bilinear` interpolates around
 //! its projected center. Output pixels whose corners or center cannot be projected have no data.
 
-use crate::adapters::{ApproxProjection, TileReprojectionSubqueryGridInfo};
+use crate::adapters::{ApproxProjection, TileReprojectionSubqueryGridInfo, reproject_tile_bounds};
 use crate::adapters::{
     FoldTileAccu, FoldTileAccuMut, RasterSubQueryAdapter, SubQueryTileAggregator,
 };
@@ -29,7 +29,6 @@ use async_trait::async_trait;
 use futures::future::BoxFuture;
 use futures::stream::BoxStream;
 use futures::{FutureExt, StreamExt, TryFutureExt, TryStreamExt};
-use geoengine_datatypes::operations::reproject::Reproject;
 use geoengine_datatypes::primitives::{
     AxisAlignedRectangle, BandSelection, BoundingBox2D, CacheHint, Coordinate2D,
     RasterQueryRectangle, SpatialPartition2D, TimeInterval,
@@ -420,9 +419,8 @@ impl KernelProjection {
             .out_spatial_grid
             .geo_transform()
             .grid_to_spatial_bounds(&out_bounds);
-        let projector = DefaultCoordinateProjector::from_known_srs(self.out_srs, self.in_srs)?;
-        match out_partition.reproject(&projector) {
-            Ok(in_partition) => {
+        Ok(
+            reproject_tile_bounds(out_partition, self.out_srs, self.in_srs)?.map(|in_partition| {
                 let bounds = self
                     .grids
                     .in_spatial_grid
@@ -430,15 +428,9 @@ impl KernelProjection {
                     .spatial_to_grid_bounds(&in_partition);
                 let [min_y, min_x] = bounds.min_index().0;
                 let [max_y, max_x] = bounds.max_index().0;
-                Ok(Some(GridBoundingBox2D::new_unchecked(
-                    [min_y - 1, min_x - 1],
-                    [max_y + 1, max_x + 1],
-                )))
-            }
-            // the projection can return an empty box, which contains no pixels
-            Err(geoengine_datatypes::error::Error::OutputBboxEmpty { .. }) => Ok(None),
-            Err(error) => Err(error.into()),
-        }
+                GridBoundingBox2D::new_unchecked([min_y - 1, min_x - 1], [max_y + 1, max_x + 1])
+            }),
+        )
     }
 }
 
