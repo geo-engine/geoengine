@@ -28,7 +28,11 @@
 //! the rate limit. Requests whose attempts already run, or that back off from other
 //! failures, are not. Pacing by learned quota windows is not reported.
 use super::{StacProviderAuthentication, auth::StacAuthentication};
+
+mod aggregation;
+mod collection;
 use crate::util::retry::{RetryAction, RetryPolicy, retry_http_with_action};
+pub(crate) use aggregation::step_has_items;
 use chrono::{DateTime, Utc};
 use dashmap::{DashMap, mapref::entry::Entry};
 use futures_util::{FutureExt, StreamExt, stream::FuturesUnordered};
@@ -513,12 +517,30 @@ impl Default for CoordinatorMap {
 #[derive(Clone, Debug, Default)]
 pub struct StacRequestRegistry {
     coordinators: Arc<CoordinatorMap>,
+    /// The settings of `[stac_cache]`, which the contexts read. Without them (tests, harvester)
+    /// providers get a standalone cache.
+    config: Option<crate::config::StacCache>,
 }
 
 impl StacRequestRegistry {
     /// Create an empty request registry.
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Configures the registry and the caches of the providers that use it.
+    #[must_use]
+    pub fn with_config(mut self, config: crate::config::StacCache) -> Self {
+        self.config = Some(config);
+        self
+    }
+
+    /// The query cache of a new provider.
+    pub(super) fn new_query_cache(&self) -> super::cache::StacQueryCache {
+        self.config.as_ref().map_or_else(
+            super::cache::StacQueryCache::standalone,
+            super::cache::StacQueryCache::from_config,
+        )
     }
 
     /// Find or create the coordinator for this origin and authentication.
