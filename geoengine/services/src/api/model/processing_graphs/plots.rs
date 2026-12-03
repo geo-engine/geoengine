@@ -1031,7 +1031,6 @@ mod tests {
                         r#type: Default::default(),
                         params: GdalSourceParameters {
                             data: NamedData::with_system_name("ndvi"),
-                            overview_level: None,
                         },
                     },
                 )),
@@ -1170,7 +1169,6 @@ mod tests {
                     r#type: Default::default(),
                     params: GdalSourceParameters {
                         data: NamedData::with_system_name("temperature"),
-                        overview_level: None,
                     },
                 }),
             },

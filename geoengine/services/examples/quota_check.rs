@@ -62,7 +62,6 @@ async fn bench() {
                             r#type: Default::default(),
                             params: GdalSourceParameters {
                                 data: dataset.into(),
-                                overview_level: None,
                             },
                         }),
                     }),
