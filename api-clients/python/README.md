@@ -140,10 +140,13 @@ Class | Method | HTTP request | Description
 *MLApi* | [**get_ml_model**](docs/MLApi.md#get_ml_model) | **GET** /ml/models/{model_name} | Get ml model by name.
 *MLApi* | [**list_ml_models**](docs/MLApi.md#list_ml_models) | **GET** /ml/models | List ml models.
 *OGCAPIApi* | [**collection**](docs/OGCAPIApi.md#collection) | **GET** /ogc/{dataConnectorId}/{layerId}/collections/{layerId} | OGC API Collection Metadata
+*OGCAPIApi* | [**collection_coverage_tileset**](docs/OGCAPIApi.md#collection_coverage_tileset) | **GET** /ogc/{dataConnectorId}/{layerId}/collections/{layerId}/coverage/tiles/{tileMatrixSetId} | OGC API Collection Coverage Tileset Metadata
+*OGCAPIApi* | [**collection_coverage_tilesets**](docs/OGCAPIApi.md#collection_coverage_tilesets) | **GET** /ogc/{dataConnectorId}/{layerId}/collections/{layerId}/coverage/tiles | OGC API Collection Coverage Tilesets List
 *OGCAPIApi* | [**collection_tileset**](docs/OGCAPIApi.md#collection_tileset) | **GET** /ogc/{dataConnectorId}/{layerId}/collections/{layerId}/map/tiles/{tileMatrixSetId} | OGC API Collection Tileset Metadata
 *OGCAPIApi* | [**collection_tilesets**](docs/OGCAPIApi.md#collection_tilesets) | **GET** /ogc/{dataConnectorId}/{layerId}/collections/{layerId}/map/tiles | OGC API Collection Tilesets List
 *OGCAPIApi* | [**collections**](docs/OGCAPIApi.md#collections) | **GET** /ogc/{dataConnectorId}/{layerId}/collections | OGC API Collections List
 *OGCAPIApi* | [**conformance**](docs/OGCAPIApi.md#conformance) | **GET** /ogc/{dataConnectorId}/{layerId}/conformance | OGC API Conformance Classes
+*OGCAPIApi* | [**coverage_tile**](docs/OGCAPIApi.md#coverage_tile) | **GET** /ogc/{dataConnectorId}/{layerId}/collections/{layerId}/coverage/tiles/{tileMatrixSetId}/{tileMatrix}/{tileRow}/{tileCol} | OGC API Coverage Tile
 *OGCAPIApi* | [**landing_page**](docs/OGCAPIApi.md#landing_page) | **GET** /ogc/{dataConnectorId}/{layerId}/ | OGC API Landing Page
 *OGCAPIApi* | [**tile**](docs/OGCAPIApi.md#tile) | **GET** /ogc/{dataConnectorId}/{layerId}/collections/{layerId}/map/tiles/{tileMatrixSetId}/{tileMatrix}/{tileRow}/{tileCol} | OGC API Tile
 *OGCAPIApi* | [**tile_matrix_set**](docs/OGCAPIApi.md#tile_matrix_set) | **GET** /ogc/{dataConnectorId}/{layerId}/tileMatrixSets/{tileMatrixSetId} | OGC API Tile Matrix Set Definition
@@ -154,6 +157,7 @@ Class | Method | HTTP request | Description
 *PermissionsApi* | [**add_permission_handler**](docs/PermissionsApi.md#add_permission_handler) | **PUT** /permissions | Adds a new permission.
 *PermissionsApi* | [**get_resource_permissions_handler**](docs/PermissionsApi.md#get_resource_permissions_handler) | **GET** /permissions/resources/{resource_type}/{resource_id} | Lists permission for a given resource.
 *PermissionsApi* | [**remove_permission_handler**](docs/PermissionsApi.md#remove_permission_handler) | **DELETE** /permissions | Removes an existing permission.
+*PlotsApi* | [**get_layer_plot_handler**](docs/PlotsApi.md#get_layer_plot_handler) | **GET** /plot/{provider}/{layer} | Generates the plot of a layer, e.g. of a plot in a project.
 *PlotsApi* | [**get_plot_handler**](docs/PlotsApi.md#get_plot_handler) | **GET** /plot/{id} | Generates a plot.
 *ProcessingGraphsApi* | [**dataset_from_processing_graph_handler**](docs/ProcessingGraphsApi.md#dataset_from_processing_graph_handler) | **POST** /datasetFromProcessingGraph/{id} | Create a task for creating a new dataset from the result of the processing graph given by its &#x60;id&#x60; and the dataset parameters in the request body. Returns the id of the created task
 *ProcessingGraphsApi* | [**get_processing_graph_all_metadata_zip_handler**](docs/ProcessingGraphsApi.md#get_processing_graph_all_metadata_zip_handler) | **GET** /processingGraphs/{id}/allMetadata/zip | Gets a ZIP archive of the processing graph, its provenance and the output metadata.
@@ -440,11 +444,9 @@ Class | Method | HTTP request | Description
  - [PieChart](docs/PieChart.md)
  - [PieChartCountType](docs/PieChartCountType.md)
  - [PieChartParameters](docs/PieChartParameters.md)
- - [Plot](docs/Plot.md)
  - [PlotOperator](docs/PlotOperator.md)
  - [PlotOutputFormat](docs/PlotOutputFormat.md)
  - [PlotResultDescriptor](docs/PlotResultDescriptor.md)
- - [PlotUpdate](docs/PlotUpdate.md)
  - [PointInPolygonFilter](docs/PointInPolygonFilter.md)
  - [PointInPolygonFilterSource](docs/PointInPolygonFilterSource.md)
  - [PointSymbology](docs/PointSymbology.md)
@@ -452,8 +454,8 @@ Class | Method | HTTP request | Description
  - [PolygonRasterizationAggregation](docs/PolygonRasterizationAggregation.md)
  - [PolygonRasterizationParameters](docs/PolygonRasterizationParameters.md)
  - [PolygonRasterizationTime](docs/PolygonRasterizationTime.md)
+ - [PolygonRasterizationTimeAllFeatures](docs/PolygonRasterizationTimeAllFeatures.md)
  - [PolygonRasterizationTimeFeatureTimes](docs/PolygonRasterizationTimeFeatureTimes.md)
- - [PolygonRasterizationTimeIgnore](docs/PolygonRasterizationTimeIgnore.md)
  - [PolygonRasterizationTimeRegular](docs/PolygonRasterizationTimeRegular.md)
  - [PolygonRasterizationValue](docs/PolygonRasterizationValue.md)
  - [PolygonRasterizationValueAttribute](docs/PolygonRasterizationValueAttribute.md)
@@ -463,7 +465,9 @@ Class | Method | HTTP request | Description
  - [ProcessingGraph](docs/ProcessingGraph.md)
  - [Project](docs/Project.md)
  - [ProjectLayer](docs/ProjectLayer.md)
+ - [ProjectLayerUpdate](docs/ProjectLayerUpdate.md)
  - [ProjectListing](docs/ProjectListing.md)
+ - [ProjectOrderBy](docs/ProjectOrderBy.md)
  - [ProjectResource](docs/ProjectResource.md)
  - [ProjectUpdateToken](docs/ProjectUpdateToken.md)
  - [ProjectVersion](docs/ProjectVersion.md)
@@ -547,8 +551,10 @@ Class | Method | HTTP request | Description
  - [SpatialResolution](docs/SpatialResolution.md)
  - [StacApiRetries](docs/StacApiRetries.md)
  - [StacAssetBand](docs/StacAssetBand.md)
+ - [StacCoarserAsset](docs/StacCoarserAsset.md)
  - [StacDataProviderDefinition](docs/StacDataProviderDefinition.md)
  - [StacGrid](docs/StacGrid.md)
+ - [StacItemTime](docs/StacItemTime.md)
  - [StacProviderAuthentication](docs/StacProviderAuthentication.md)
  - [StacProviderDataset](docs/StacProviderDataset.md)
  - [StacProviderDatasetBand](docs/StacProviderDatasetBand.md)
@@ -651,8 +657,9 @@ Class | Method | HTTP request | Description
  - [Volume](docs/Volume.md)
  - [VolumeFileLayersResponse](docs/VolumeFileLayersResponse.md)
  - [Warp](docs/Warp.md)
- - [WarpMethod](docs/WarpMethod.md)
+ - [WarpDownsamplingMethod](docs/WarpDownsamplingMethod.md)
  - [WarpParameters](docs/WarpParameters.md)
+ - [WarpUpsamplingMethod](docs/WarpUpsamplingMethod.md)
  - [WcsRequest](docs/WcsRequest.md)
  - [WcsService](docs/WcsService.md)
  - [WcsVersion](docs/WcsVersion.md)

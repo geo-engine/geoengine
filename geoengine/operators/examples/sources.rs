@@ -35,10 +35,9 @@ fn setup_gdal_source(
             meta_data.result_descriptor.spatial_grid.spatial_grid,
             tiling_specification.tile_size,
         ),
-        overview_level: 0,
+        overview_level: std::num::NonZeroU32::MIN,
         meta_data: Box::new(meta_data),
         original_resolution_spatial_grid: None,
-        files_have_level: false,
         default_cache_ttl: CacheTtlSeconds::new(0),
         _phantom_data: PhantomData,
     }

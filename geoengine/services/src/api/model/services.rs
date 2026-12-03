@@ -994,6 +994,45 @@ pub struct StacProviderDatasetBand {
     pub asset_band: StacAssetBand,
     /// The band descriptor of the resulting geo engine dataset layer.
     pub band_descriptor: crate::api::model::operators::RasterBandDescriptor,
+    /// Coarser assets with the same band, finest first.
+    ///
+    /// When the source reads an overview level, it reads the coarsest of these
+    /// assets whose factor is not larger than the overview level, so it
+    /// transfers less data.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub coarser_assets: Vec<StacCoarserAsset>,
+}
+
+/// A coarser asset that holds the same band as a dataset band, e.g. the 60 m
+/// file of a band whose dataset has a resolution of 10 m.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct StacCoarserAsset {
+    /// How many times coarser than the dataset's resolution the asset's pixels
+    /// are, in both axes, e.g. 6 for 60 m files of a 10 m dataset. At least 2,
+    /// and increasing within a band.
+    #[schema(value_type = u32, minimum = 2)]
+    pub factor: std::num::NonZeroU32,
+    /// The band inside the coarser asset.
+    pub asset_band: StacAssetBand,
+}
+
+impl From<StacCoarserAsset> for crate::datasets::external::stac::StacCoarserAsset {
+    fn from(value: StacCoarserAsset) -> Self {
+        Self {
+            factor: value.factor,
+            asset_band: value.asset_band.into(),
+        }
+    }
+}
+
+impl From<crate::datasets::external::stac::StacCoarserAsset> for StacCoarserAsset {
+    fn from(value: crate::datasets::external::stac::StacCoarserAsset) -> Self {
+        Self {
+            factor: value.factor,
+            asset_band: value.asset_band.into(),
+        }
+    }
 }
 
 impl From<StacAssetBand> for crate::datasets::external::stac::StacAssetBand {
@@ -1019,6 +1058,7 @@ impl From<StacProviderDatasetBand> for crate::datasets::external::stac::StacProv
         Self {
             asset_band: value.asset_band.into(),
             band_descriptor: value.band_descriptor.into(),
+            coarser_assets: value.coarser_assets.into_iter().map(Into::into).collect(),
         }
     }
 }
@@ -1028,6 +1068,7 @@ impl From<crate::datasets::external::stac::StacProviderDatasetBand> for StacProv
         Self {
             asset_band: value.asset_band.into(),
             band_descriptor: value.band_descriptor.into(),
+            coarser_assets: value.coarser_assets.into_iter().map(Into::into).collect(),
         }
     }
 }
@@ -1126,6 +1167,44 @@ pub struct StacDataProviderDefinition {
     /// STAC searches one loading info request runs in parallel; omitted values use 8.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub max_concurrent_cell_searches: Option<i32>,
+    /// Which item time decides the layer time steps an item belongs to; omitted values use
+    /// `datetime`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub item_time: Option<StacItemTime>,
+    /// Asset file headers one STAC search reads in parallel to complete grid metadata the STAC
+    /// items lack, as for `NetCDF` assets; omitted values use 8.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(value_type = Option<u16>, minimum = 1, maximum = 65_535)]
+    pub max_concurrent_asset_probes: Option<std::num::NonZeroU16>,
+}
+
+/// Which time of a STAC item decides the layer time steps it belongs to.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum StacItemTime {
+    /// The item `datetime`, snapped to the time step that contains it.
+    Datetime,
+    /// The item's `start_datetime`/`end_datetime` range: the item belongs to every time step it
+    /// overlaps, as composites over several days do. Items without a range use their `datetime`.
+    Range,
+}
+
+impl From<StacItemTime> for crate::datasets::external::stac::StacItemTime {
+    fn from(value: StacItemTime) -> Self {
+        match value {
+            StacItemTime::Datetime => Self::Datetime,
+            StacItemTime::Range => Self::Range,
+        }
+    }
+}
+
+impl From<crate::datasets::external::stac::StacItemTime> for StacItemTime {
+    fn from(value: crate::datasets::external::stac::StacItemTime) -> Self {
+        match value {
+            crate::datasets::external::stac::StacItemTime::Datetime => Self::Datetime,
+            crate::datasets::external::stac::StacItemTime::Range => Self::Range,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, ToSchema)]
@@ -1165,6 +1244,10 @@ impl From<StacDataProviderDefinition>
             cache_ttl_secs: value.cache_ttl_secs.map(Into::into),
             stac_grid: value.stac_grid.map(Into::into),
             max_concurrent_cell_searches: value.max_concurrent_cell_searches,
+            item_time: value.item_time.map(Into::into),
+            max_concurrent_asset_probes: value
+                .max_concurrent_asset_probes
+                .map(|limit| i32::from(limit.get())),
         }
     }
 }
@@ -1190,6 +1273,12 @@ impl From<crate::datasets::external::stac::StacDataProviderDefinition>
             cache_ttl_secs: value.cache_ttl_secs.map(Into::into),
             stac_grid: value.stac_grid.map(Into::into),
             max_concurrent_cell_searches: value.max_concurrent_cell_searches,
+            item_time: value.item_time.map(Into::into),
+            // the database stores a positive `int`, which providers validate
+            max_concurrent_asset_probes: value
+                .max_concurrent_asset_probes
+                .and_then(|limit| u16::try_from(limit).ok())
+                .and_then(std::num::NonZeroU16::new),
         }
     }
 }

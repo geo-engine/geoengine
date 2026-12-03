@@ -51,6 +51,17 @@ rayon_threads = 0
 gdal_source_read_ahead = 8
 # GDAL tile reads a MultiBandGdalSource query keeps in flight
 multi_band_gdal_source_read_ahead = 16
+# Upper limit in MB for the memory that a Warp with the downsampling method `mode` keeps per output
+# tile. It keeps the sums of the weights per distinct value of each output pixel whose input pixels
+# it is still reading. Warp estimates the worst case when it is initialized and rejects the
+# processing graph if that exceeds the limit, e.g. for a large factor on 16-bit data without
+# overviews; usually, it needs far less.
+warp_mode_max_memory_per_tile_mb = 64
+# the largest error in input pixels of the approximate coordinate transformation of a raster
+# reprojection, as `gdalwarp -et`, for a `Warp` without the parameter `approximationErrorThreshold`.
+# Rows of output pixels are projected exactly only at a few points and interpolated in between,
+# which is much faster. `0.125` is the default of `gdalwarp -et`; `0` projects every pixel exactly.
+reprojection_approximation_error_px = 0.125
 
 [expression]
 # seconds a compiled expression stays in the cache without being requested; running queries keep
@@ -60,9 +71,17 @@ library_idle_ttl_seconds = 900
 library_sweep_interval_seconds = 30
 # cache size for compiled expressions in MB, each takes about 4.4 MB in the workspace directory
 library_cache_size_in_mb = 1_024
-# directory for the build of the dependencies and the compiled expressions, about 90 MB + cache size;
+# directory for the compiled expressions, about the cache size;
 # avoid the system's temp directory: its cleanup can delete files of a running server
 workspace_path = "expression_workspace"
+# directory with the dependencies of the expressions (about 50 MB), which the build of this binary
+# produced; they are linked into the server, so only its owner may write to this directory.
+# Empty uses the directory in the build directory (`target/…/build/geoengine-expression-*/out`),
+# which suffices for `cargo run` and tests. A deployment copies it next to the binary and sets it, e.g.:
+#   just backend export-expression-deps /usr/lib/geoengine/expression-deps --release
+#   dependencies_path = "/usr/lib/geoengine/expression-deps"
+# The server refuses a directory of another build or one built with another `rustc`.
+dependencies_path = ""
 # max. expressions to compile at the same time, further requests wait; each runs one `rustc` process
 max_concurrent_compilations = 8
 
@@ -100,6 +119,12 @@ filename_prefix = "geo_engine"
 # when the source is part of #[snafu(display())]. But in some cases this could
 # improve debugging.
 raw_error_messages = false
+
+[ogc]
+# How WMS GetMap and OGC API tiles resample rasters onto the requested grid: "symbology" uses the
+# methods for the colorizer ("mode" for palettes, "average"/"bilinear" for gradients and RGB),
+# "nearest" always uses nearest neighbor, which is faster. WCS always uses nearest neighbor.
+map_resampling = "symbology"
 
 [ogc.default_time]
 # type "Value" with start/end as ISO strings or "Now" for using the current time, use wcs.default_time etc. for override
@@ -236,12 +261,6 @@ scopes = []
 enabled = false
 endpoint = "http://127.0.0.1:4317"
 
-[gdal_process_pool.worker]
-# Threads of the OpenBLAS and OpenMP pools in each worker process. GDAL links them via Armadillo,
-# and a threaded OpenBLAS otherwise starts one idle thread per core in every worker. GDAL reads do
-# not use them.
-blas_threads = 1
-
 [gdal_process_pool.worker.gdal_config_options]
 # Process-global GDAL config options applied once when a GDAL worker process starts.
 #
@@ -255,12 +274,24 @@ blas_threads = 1
 #    - GDAL_DISABLE_READDIR_ON_OPEN
 #    - CPL_VSIL_CURL_ALLOWED_EXTENSIONS
 #    - GDAL_HTTP_LOW_SPEED_LIMIT, GDAL_HTTP_LOW_SPEED_TIME, GDAL_HTTP_CONNECTTIMEOUT
+#    - GDAL_HTTP_MAX_RETRY, GDAL_HTTP_RETRY_DELAY
 #
 # Every worker process has its own caches, so the GDAL memory bound of the pool is about
 # number_of_processes * (GDAL_CACHEMAX + VSI_CACHE_SIZE + CPL_VSIL_CURL_CACHE_SIZE (default 16mb)).
 GDAL_DISABLE_READDIR_ON_OPEN = "EMPTY_DIR"
 CPL_VSIL_CURL_ALLOWED_EXTENSIONS = ".tif,.tiff,.TIF,.jp2,.ovr"
 CPL_VSIL_CURL_CHUNK_SIZE = "1048576" # 1mb TODO: need to tune this!
+# With the patched OpenJPEG (see `environment` below), use 64 KB: it then fetches only the packets
+# a resolution needs, which 1 MB chunks would round up to whole tile-parts again. 256 KB was not
+# faster and downloaded about 45% more (Sentinel-2 bench). Stock OpenJPEG reads whole tile-parts,
+# so keep 1 MB with it.
+# Read 1 MB at once when a file is opened, so that 64 KB chunks do not slow down COGs: they keep
+# their header and smallest overviews at the start, which 1 MB chunks fetch in one request and
+# 64 KB chunks in several. With both, COG overviews were as fast as with 1 MB chunks and zooming
+# about 15% faster; JPEG 2000 files only download about 1 MB more per open (local bench, 100 ms per
+# request). Both options can also be set per dataset in its GDAL config options instead.
+# CPL_VSIL_CURL_CHUNK_SIZE = "65536"
+# GDAL_INGESTED_BYTES_AT_OPEN = "1048576"
 VSI_CACHE = "TRUE"
 VSI_CACHE_SIZE = "67108864" # 64mb per open file; a worker keeps one file open
 # block cache in mb per worker; without it, GDAL uses 5% of the RAM per worker process. With
@@ -273,9 +304,41 @@ GDAL_CACHEMAX = "256"
 GDAL_HTTP_LOW_SPEED_LIMIT = "1024"
 GDAL_HTTP_LOW_SPEED_TIME = "30"
 GDAL_HTTP_CONNECTTIMEOUT = "10"
-# Decode with one thread per worker: the pool already runs one read per worker in parallel, and
-# JP2OpenJPEG would otherwise start a thread per CPU in every worker.
-GDAL_NUM_THREADS = "1"
+# Retry requests that fail with HTTP 429 or 5xx, which object stores answer under load (GDAL's
+# default is no retry, so a single failed request fails the tile).
+GDAL_HTTP_MAX_RETRY = "5"
+GDAL_HTTP_RETRY_DELAY = "0.5"
+# Threads per worker for decoding (`ALL_CPUS` would start a thread per CPU in every worker). With
+# 4, JPEG 2000 reads several tiles of a file at once: zoomed-out Sentinel-2 views on CODE-DE were
+# about 40% faster than with 1 (level 16, 6.8 s -> 4.0 s) with the same download, and 2 to 3 times
+# faster on a local bench. 8 was not faster and downloaded up to 45% more. COG reads did not change.
+GDAL_NUM_THREADS = "4"
+
+[gdal_process_pool.worker.environment]
+# Environment variables of each worker process, set when it starts, in addition to those of the
+# server. For what GDAL reads as a config option, use `gdal_config_options` above instead; this is
+# for the dynamic loader and for libraries that read variables themselves, e.g. a different
+# OpenJPEG and its options:
+# LD_LIBRARY_PATH = "/opt/openjpeg-plt/lib"
+#
+# The patched OpenJPEG of geoengine-container can search for tiles speculatively: for files
+# without a TLM index it guesses where a tile starts and scans for its marker, instead of reading
+# every tile header before it. A crafted file can fool it into decoding other data, so it is off
+# unless set. Set "YES" only if every file this deployment will ever read is trusted (e.g. only
+# Sentinel-2 from CODE-DE or CREODIAS): OpenJPEG reads the variable from the worker's environment,
+# so it applies to all reads and cannot be set per dataset. Use it with the 64 KB chunks above.
+# Stock OpenJPEG ignores it.
+# OPJ_TILE_SEARCH = "YES"
+# Searches in the same part of a file wait for each other (default). "NO" lets them read in
+# parallel: faster on files with many nearly empty tiles (sea, no-data), but about 20% more
+# downloads, so keep the default.
+# OPJ_TILE_SEARCH_WAIT = "NO"
+#
+# One thread for the OpenBLAS and OpenMP pools: GDAL links them via Armadillo, and a threaded
+# OpenBLAS starts one idle thread per core in every worker as soon as it is loaded, before any GDAL
+# option applies. GDAL reads do not use them.
+OPENBLAS_NUM_THREADS = "1"
+OMP_NUM_THREADS = "1"
 
 [gdal_process_pool.worker.logging]
 # Logging for the GDAL worker processes. Independent from the main `[logging]` section because
@@ -289,6 +352,18 @@ filename_prefix = "geo_engine_worker"
 [gdal_process_pool.worker.open_telemetry]
 enabled = false
 endpoint = "http://127.0.0.1:4317"
+
+[gdal_process_pool.worker.retry]
+# Limits for retrying a failed open or read of a file in a GDAL worker. A dataset sets how often
+# its files are retried (STAC: 99 times); pauses start at 1 s and double. A missing file or a
+# denied access is never retried. A worker that retries holds one of `max_active_processes`, also
+# after the request was cancelled, so retries are capped in time.
+# Longest pause between two attempts.
+max_backoff_seconds = 8
+# No retry starts after this time from the first attempt. A tile waiting for its files longer
+# than a reverse proxy's timeout (e.g. nginx's `proxy_read_timeout`) fails anyway, so keep it
+# at most that timeout.
+max_duration_seconds = 180
 
 [data]
 volumes = { test_data = "test_data/" }

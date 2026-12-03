@@ -140,11 +140,16 @@ class TestTypedDataProviderDefinition(unittest.TestCase):
                                         y_idx = 56, 
                                         x_idx = 56, ), ), ), 
                             descriptor = 'source', 
-                            max_overview_level = 0, ), 
+                            max_overview_level = 1, ), 
                         bands = [
                             geoengine_api_client.models.stac_provider_dataset_band.StacProviderDatasetBand(
                                 asset_band = null, 
-                                band_descriptor = null, )
+                                band_descriptor = null, 
+                                coarser_assets = [
+                                    geoengine_api_client.models.stac_coarser_asset.StacCoarserAsset(
+                                        factor = 2, 
+                                        asset_band = null, )
+                                    ], )
                             ], )
                     ],
                 query_timeout_secs = 56,
@@ -153,6 +158,8 @@ class TestTypedDataProviderDefinition(unittest.TestCase):
                 stac_grid = geoengine_api_client.models.stac_grid.StacGrid(
                     target_number_of_cells = 1, ),
                 max_concurrent_cell_searches = 56,
+                item_time = 'datetime',
+                max_concurrent_asset_probes = 1,
                 user = '',
                 refresh_token = '',
                 expiry_date = datetime.datetime.strptime('2013-10-20 19:20:30.00', '%Y-%m-%d %H:%M:%S.%f')
@@ -232,11 +239,16 @@ class TestTypedDataProviderDefinition(unittest.TestCase):
                                         y_idx = 56, 
                                         x_idx = 56, ), ), ), 
                             descriptor = 'source', 
-                            max_overview_level = 0, ), 
+                            max_overview_level = 1, ), 
                         bands = [
                             geoengine_api_client.models.stac_provider_dataset_band.StacProviderDatasetBand(
                                 asset_band = null, 
-                                band_descriptor = null, )
+                                band_descriptor = null, 
+                                coarser_assets = [
+                                    geoengine_api_client.models.stac_coarser_asset.StacCoarserAsset(
+                                        factor = 2, 
+                                        asset_band = null, )
+                                    ], )
                             ], )
                     ],
         )
