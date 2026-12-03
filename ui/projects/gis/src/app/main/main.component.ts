@@ -154,9 +154,7 @@ export class MainComponent implements OnInit, AfterViewInit {
         // emit window height once to resize components if necessary
         this.windowHeight();
 
-        if (APP_FLAVOR.initialize) {
-            runInInjectionContext(this.injector, APP_FLAVOR.initialize);
-        }
+        runInInjectionContext(this.injector, () => APP_FLAVOR.initialize?.(this.config.FLAVOR));
 
         // set the stored tab index
         // this.layoutService.getLayerDetailViewTabIndexStream().subscribe(tabIndex => {

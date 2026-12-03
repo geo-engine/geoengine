@@ -6,5 +6,6 @@ import {AppFlavor} from './app-flavor';
  */
 export const APP_FLAVOR: AppFlavor = {
     configDefaults: {},
+    flavorConfigDefaults: {},
     additionalNavigationButtons: [],
 };

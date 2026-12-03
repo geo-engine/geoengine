@@ -30,11 +30,17 @@ const GIS_CONFIG_DEFAULTS = mergeDeepOverrideLists(DEFAULT_CORE_CONFIG, {
     },
 }) as AppConfigStructure;
 
-const APP_CONFIG_DEFAULTS = mergeDeepOverrideLists(GIS_CONFIG_DEFAULTS, APP_FLAVOR.configDefaults);
+/** The configuration that only the flavor of this build uses, see {@link AppFlavor.flavorConfigDefaults}. */
+export type FlavorConfig = (typeof APP_FLAVOR)['flavorConfigDefaults'];
+
+const APP_CONFIG_DEFAULTS = {
+    ...mergeDeepOverrideLists(GIS_CONFIG_DEFAULTS, APP_FLAVOR.configDefaults),
+    FLAVOR: APP_FLAVOR.flavorConfigDefaults,
+};
 
 @Injectable()
 export class AppConfig extends CoreConfig {
-    protected override config!: AppConfigStructure;
+    protected override config!: AppConfigStructure & {readonly FLAVOR: FlavorConfig};
 
     get COMPONENTS(): Components {
         return this.config.COMPONENTS;
@@ -42,6 +48,10 @@ export class AppConfig extends CoreConfig {
 
     get ROUTES(): Routes {
         return this.config.ROUTES;
+    }
+
+    get FLAVOR(): FlavorConfig {
+        return this.config.FLAVOR;
     }
 
     override load(): Promise<void> {

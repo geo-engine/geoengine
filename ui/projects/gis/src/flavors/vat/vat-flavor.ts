@@ -9,8 +9,13 @@ import {HelpComponent} from './help/help.component';
 import {SplashDialogComponent} from './splash-dialog/splash-dialog.component';
 import {AppFlavor} from '../../app/app-flavor';
 
-/** The data connector of the GFBio collections, whose collections can be opened with the query parameter `collectionId`. */
-const GFBIO_COLLECTIONS_DATA_PROVIDER_ID = 'f64e2d5b-3b80-476a-83f5-c330956b2909';
+/** The configuration that only VAT uses, in the section `FLAVOR` of `assets/config.json`. */
+export interface VatConfig {
+    readonly GFBIO_COLLECTIONS: {
+        /** The data connector of the GFBio collections, whose collections can be opened with the query parameter `collectionId`. */
+        readonly DATA_CONNECTOR_ID: string;
+    };
+}
 
 /**
  * VAT (Visualization, Analysis and Transformation System) of NFDI4Biodiversity:
@@ -18,7 +23,7 @@ const GFBIO_COLLECTIONS_DATA_PROVIDER_ID = 'f64e2d5b-3b80-476a-83f5-c330956b2909
  *
  * Build it with `ng build gis --configuration production,vat`.
  */
-export const APP_FLAVOR: AppFlavor = {
+export const APP_FLAVOR: AppFlavor<VatConfig> = {
     configDefaults: {
         COMPONENTS: {
             MAP_RESOLUTION_EXTENT_OVERLAY: {
@@ -43,6 +48,11 @@ export const APP_FLAVOR: AppFlavor = {
             MANAGER: false,
         },
     },
+    flavorConfigDefaults: {
+        GFBIO_COLLECTIONS: {
+            DATA_CONNECTOR_ID: 'f64e2d5b-3b80-476a-83f5-c330956b2909',
+        },
+    },
     additionalNavigationButtons: [
         {
             sidenavConfig: {component: HelpComponent},
@@ -60,7 +70,7 @@ export const APP_FLAVOR: AppFlavor = {
  * Opens the GFBio collection of the query parameter `collectionId`.
  * Without one, it shows the splash dialog unless the user turned it off.
  */
-function openCollectionOrSplashDialog(): void {
+function openCollectionOrSplashDialog(config: VatConfig): void {
     const route = inject(ActivatedRoute);
     const dialog = inject(MatDialog);
     const layersService = inject(LayersService);
@@ -69,7 +79,10 @@ function openCollectionOrSplashDialog(): void {
     const openDialog = async (params: ParamMap): Promise<void> => {
         const collectionId = params.get('collectionId');
         if (collectionId) {
-            const result = await layersService.getLayerCollectionItems(GFBIO_COLLECTIONS_DATA_PROVIDER_ID, `collections/${collectionId}`);
+            const result = await layersService.getLayerCollectionItems(
+                config.GFBIO_COLLECTIONS.DATA_CONNECTOR_ID,
+                `collections/${collectionId}`,
+            );
             dialog.open(GfBioCollectionDialogComponent, {data: {result}});
             return;
         }

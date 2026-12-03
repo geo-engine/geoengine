@@ -6,12 +6,13 @@ import {describe, expect, it, vi} from 'vitest';
 import {LayersService, UserService} from '@geoengine/common';
 import {GfBioCollectionDialogComponent} from './gfbio-collection/gfbio-collection-dialog.component';
 import {SplashDialogComponent} from './splash-dialog/splash-dialog.component';
-import {APP_FLAVOR} from './vat-flavor';
+import {APP_FLAVOR, VatConfig} from './vat-flavor';
 
 describe('VAT flavor', () => {
     function initialize(
         queryParams: Params,
         splashSetting: string | null,
+        config: VatConfig = APP_FLAVOR.flavorConfigDefaults,
     ): {open: ReturnType<typeof vi.fn>; getLayerCollectionItems: ReturnType<typeof vi.fn>} {
         const open = vi.fn();
         const getLayerCollectionItems = vi.fn().mockResolvedValue({items: []});
@@ -27,7 +28,7 @@ describe('VAT flavor', () => {
 
         const initializeFlavor = APP_FLAVOR.initialize;
         expect(initializeFlavor).toBeDefined();
-        TestBed.runInInjectionContext(() => initializeFlavor?.());
+        TestBed.runInInjectionContext(() => initializeFlavor?.(config));
 
         return {open, getLayerCollectionItems};
     }
@@ -38,6 +39,15 @@ describe('VAT flavor', () => {
         await vi.waitFor(() => expect(open).toHaveBeenCalledOnce());
         expect(getLayerCollectionItems).toHaveBeenCalledWith('f64e2d5b-3b80-476a-83f5-c330956b2909', 'collections/abc');
         expect(open).toHaveBeenCalledWith(GfBioCollectionDialogComponent, {data: {result: {items: []}}});
+    });
+
+    it('opens the GFBio collection from the data connector of the configuration', async () => {
+        const {open, getLayerCollectionItems} = initialize({collectionId: 'abc'}, null, {
+            GFBIO_COLLECTIONS: {DATA_CONNECTOR_ID: 'other-id'},
+        });
+
+        await vi.waitFor(() => expect(open).toHaveBeenCalledOnce());
+        expect(getLayerCollectionItems).toHaveBeenCalledWith('other-id', 'collections/abc');
     });
 
     it('shows the splash dialog without a collection', async () => {
