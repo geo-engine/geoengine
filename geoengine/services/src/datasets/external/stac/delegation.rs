@@ -259,7 +259,6 @@ impl geoengine_operators::source::gdal_worker_process::GdalReadAccess for FileAc
     async fn credentials(
         &self,
         params: &geoengine_operators::source::gdal_worker_process::GdalDatasetParameters,
-        expired_generation: Option<uuid::Uuid>,
     ) -> Result<
         Option<geoengine_operators::source::gdal_worker_process::S3ReadCredentials>,
         geoengine_operators::source::gdal_worker_process::GdalProcessPoolError,
@@ -289,7 +288,6 @@ impl geoengine_operators::source::gdal_worker_process::GdalReadAccess for FileAc
                         &self.client,
                         &self.access.profile,
                         session.as_ref(),
-                        expired_generation,
                         &self.grant_revision,
                     )
                     .await
@@ -314,7 +312,6 @@ impl geoengine_operators::source::gdal_worker_process::GdalReadAccess for FileAc
             access_key: keys.0,
             secret_key: keys.1,
             session_token: None,
-            expiration: None,
             generation: self.namespace,
         }))
     }

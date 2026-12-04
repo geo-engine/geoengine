@@ -528,7 +528,6 @@ where
 pub enum IpcProcessGdalErrorKind {
     FileNotFound,
     AccessDenied,
-    ExpiredS3Token,
     InvalidDataset,
     ConnectionTimeout,
     /// The netCDF driver needs `userfaultfd` to read files on remote `/vsi` file systems, and the
@@ -602,7 +601,6 @@ impl std::fmt::Display for IpcProcessGdalErrorKind {
         f.write_str(match self {
             Self::FileNotFound => "file not found",
             Self::AccessDenied => "access denied",
-            Self::ExpiredS3Token => "expired S3 credentials",
             Self::InvalidDataset => "invalid dataset",
             Self::ConnectionTimeout => "connection timeout",
             Self::UserfaultfdUnavailable => "remote NetCDF files cannot be read on this server",
@@ -616,7 +614,6 @@ impl std::fmt::Debug for IpcProcessGdalErrorKind {
         f.write_str(match self {
             Self::FileNotFound => "FileNotFound",
             Self::AccessDenied => "AccessDenied",
-            Self::ExpiredS3Token => "ExpiredS3Token",
             Self::InvalidDataset => "InvalidDataset",
             Self::ConnectionTimeout => "ConnectionTimeout",
             Self::UserfaultfdUnavailable => {
@@ -652,7 +649,6 @@ impl IpcProcessError {
                 self,
                 Self::GdalError {
                     kind: IpcProcessGdalErrorKind::AccessDenied
-                        | IpcProcessGdalErrorKind::ExpiredS3Token
                         | IpcProcessGdalErrorKind::UserfaultfdUnavailable,
                     ..
                 } | Self::Io {
@@ -711,17 +707,6 @@ fn is_open_access_denied_message(msg: &str) -> bool {
         .any(|pattern| msg.contains(pattern))
 }
 
-/// GDAL sometimes strips the S3 XML code and surfaces only the Message.
-fn is_expired_s3_token_message(message: &str) -> bool {
-    [
-        "ExpiredToken",
-        "RequestExpired",
-        "The provided token has expired",
-    ]
-    .iter()
-    .any(|signature| message.contains(signature))
-}
-
 impl From<gdal::errors::GdalError> for IpcProcessError {
     /// Maps a raw GDAL library error into a strongly-typed structural variant
     /// before serialization across the IPC channel.
@@ -730,9 +715,6 @@ impl From<gdal::errors::GdalError> for IpcProcessError {
 
         // Parse the error structural context cleanly
         let kind = match &err {
-            _ if is_expired_s3_token_message(&err_string) => {
-                IpcProcessGdalErrorKind::ExpiredS3Token
-            }
             _ if err_string.contains("userfaultfd") => {
                 IpcProcessGdalErrorKind::UserfaultfdUnavailable
             }
@@ -863,30 +845,6 @@ mod tests {
             })
             .is_grid()
         );
-    }
-
-    #[test]
-    fn it_distinguishes_the_s3_expiry_message_from_access_denied() {
-        for (msg, expected) in [
-            (
-                "The provided token has expired.",
-                IpcProcessGdalErrorKind::ExpiredS3Token,
-            ),
-            (
-                "AccessDenied: Access Denied",
-                IpcProcessGdalErrorKind::AccessDenied,
-            ),
-            (
-                "HTTP response code: 403",
-                IpcProcessGdalErrorKind::AccessDenied,
-            ),
-        ] {
-            let error = IpcProcessError::from(gdal::errors::GdalError::NullPointer {
-                method_name: "GDALOpenEx",
-                msg: msg.to_owned(),
-            });
-            assert!(matches!(error, IpcProcessError::GdalError { kind, .. } if kind == expected));
-        }
     }
 
     #[test]

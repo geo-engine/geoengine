@@ -13,22 +13,20 @@ pub trait GdalReadAccess: Send + Sync + fmt::Debug {
     fn read_scope(&self) -> Uuid;
     /// Validates the requested physical read.
     fn check_file(&self, params: &GdalDatasetParameters) -> Result<(), GdalProcessPoolError>;
-    /// Resolves credentials at dispatch, optionally replacing an expired grant.
+    /// Resolves credentials suitable for a read about to start.
     async fn credentials(
         &self,
         params: &GdalDatasetParameters,
-        expired_generation: Option<Uuid>,
     ) -> Result<Option<S3ReadCredentials>, GdalProcessPoolError>;
 }
 
-/// Short-lived IPC credentials for one S3 read.
+/// The credentials used by a worker to sign S3 reads.
 #[derive(Clone, Serialize, Deserialize)]
 pub struct S3ReadCredentials {
     pub endpoint: String,
     pub access_key: String,
     pub secret_key: String,
     pub session_token: Option<String>,
-    pub expiration: Option<chrono::DateTime<chrono::Utc>>,
     pub generation: Uuid,
 }
 

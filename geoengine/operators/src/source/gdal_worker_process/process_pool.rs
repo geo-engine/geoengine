@@ -600,7 +600,6 @@ impl GdalProcessPool {
             let job = match command {
                 WorkerCommand::Read(job) => job,
                 WorkerCommand::ClearCaches(reply) => {
-                    // The protected worker can be recreated on the next scoped S3 miss.
                     let result = sender
                         .send(WorkerRequest::ClearCaches)
                         .map_err(GdalProcessPoolError::from)
@@ -642,7 +641,13 @@ impl GdalProcessPool {
 
             let companion_span = Some(tracing::Span::current());
 
-            let res = Self::execute_worker_read(sender, receiver, &job);
+            let res = Self::execute_worker_read(
+                sender,
+                receiver,
+                job.request,
+                job.access,
+                &job.respond_to,
+            );
 
             let is_dead = res.is_err();
             let read_failed = matches!(res, Ok(Err(_)));
@@ -690,63 +695,36 @@ impl GdalProcessPool {
     fn execute_worker_read(
         sender: &IpcSender<WorkerRequest>,
         receiver: &IpcReceiver<WorkerResponse>,
-        job: &WorkerJob,
+        request: IpcChannelMessage,
+        access: Option<ReadAccessDispatch>,
+        respond_to: &oneshot::Sender<ReadResult>,
     ) -> Result<IpcProcessRasterResult, GdalProcessPoolError> {
-        let static_read = || {
-            Self::worker_read(
-                sender,
-                receiver,
-                WorkerRequest::Read(Box::new(job.request.clone())),
-            )
-        };
-        let Some(dispatch) = &job.access else {
-            return static_read();
-        };
-        let mut rejected = None;
-        let abandoned = || {
-            Ok(Err(IpcProcessError::IpcOther {
-                msg: "GDAL read was abandoned".to_owned(),
-            }))
-        };
-        while !job.respond_to.is_closed() {
-            let credentials = dispatch.runtime.block_on(
+        let credentials = access
+            .filter(|_| !respond_to.is_closed())
+            .map_or(Ok(None), |dispatch| {
                 dispatch
-                    .access
-                    .credentials(&job.request.0.dataset_params, rejected),
-            );
-            if job.respond_to.is_closed() {
-                return abandoned();
-            }
-            let grant = match credentials {
-                Ok(Some(grant)) => grant,
-                Ok(None) => return static_read(),
-                Err(_) => {
-                    return Ok(Err(IpcProcessError::IpcOther {
-                        msg: "STAC S3 access is unavailable for this request".to_owned(),
-                    }));
-                }
-            };
-            let generation = grant.generation;
-            let result = Self::worker_read(
-                sender,
-                receiver,
-                WorkerRequest::ReadWithS3Credentials(Box::new(job.request.clone()), grant),
-            );
-            if rejected.is_none()
-                && matches!(
-                    &result,
-                    Ok(Err(IpcProcessError::GdalError {
-                        kind: super::process_common::IpcProcessGdalErrorKind::ExpiredS3Token,
-                        ..
-                    }))
-                )
-            {
-                rejected = Some(generation);
-            } else {
-                return result;
-            }
+                    .runtime
+                    .block_on(dispatch.access.credentials(&request.0.dataset_params))
+            });
+        if respond_to.is_closed() {
+            return Ok(Err(IpcProcessError::IpcOther {
+                msg: "GDAL read was abandoned".to_owned(),
+            }));
         }
-        abandoned()
+        let credentials = match credentials {
+            Ok(credentials) => credentials,
+            Err(_) => {
+                return Ok(Err(IpcProcessError::IpcOther {
+                    msg: "STAC S3 access is unavailable for this request".to_owned(),
+                }));
+            }
+        };
+        let request = Box::new(request);
+        let command = match credentials {
+            Some(credentials) => WorkerRequest::ReadWithS3Credentials(request, credentials),
+            None => WorkerRequest::Read(request),
+        };
+        Self::worker_read(sender, receiver, command)
     }
 
     fn respawn_worker(
@@ -2355,7 +2333,6 @@ mod tests {
             async fn credentials(
                 &self,
                 _: &GdalDatasetParameters,
-                _: Option<Uuid>,
             ) -> Result<Option<S3ReadCredentials>, GdalProcessPoolError> {
                 Ok(Some(self.0.clone()))
             }
@@ -2450,7 +2427,6 @@ mod tests {
                         access_key: access_key.into(),
                         secret_key: "test-secret-key".into(),
                         session_token: Some(token.into()),
-                        expiration: Some(chrono::Utc::now() + chrono::TimeDelta::minutes(1)),
                         generation: Uuid::new_v4(),
                     }))))
             } else {

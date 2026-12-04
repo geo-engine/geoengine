@@ -21,35 +21,23 @@ use uuid::Uuid;
 type GrantKey = (SessionId, Arc<DelegationProfile>, Arc<GrantRevision>);
 type CompletedGrantKey = (GrantKey, Uuid);
 
+const MIN_READ_VALIDITY: TimeDelta = TimeDelta::seconds(30);
+
 struct GrantSlot {
     id: Uuid,
-    state: Mutex<GrantSlotState>,
-}
-
-#[derive(Default)]
-struct GrantSlotState {
-    backoff: Option<(std::time::Instant, bool)>,
+    retry_after: Mutex<Option<Instant>>,
 }
 
 struct IssuanceFailure {
     delay: Duration,
-    transient: bool,
 }
 
 impl IssuanceFailure {
     fn terminal() -> Self {
         Self {
             delay: Duration::from_secs(1),
-            transient: false,
         }
     }
-}
-
-fn usable_previous(grant: Option<&Grant>) -> Result<S3ReadCredentials, GdalProcessPoolError> {
-    grant
-        .filter(|grant| grant.expires_at > Utc::now() + TimeDelta::seconds(2))
-        .map(|grant| grant.credentials.clone())
-        .ok_or(GdalProcessPoolError::S3AccessUnavailable)
 }
 
 #[derive(Clone)]
@@ -86,7 +74,6 @@ impl Default for TedGrants {
 
 struct Grant {
     credentials: S3ReadCredentials,
-    refresh_at: DateTime<Utc>,
     expires_at: DateTime<Utc>,
 }
 
@@ -199,7 +186,6 @@ impl TedGrants {
         client: &Client,
         profile: &Arc<DelegationProfile>,
         session: &dyn SessionAccess,
-        expired_generation: Option<Uuid>,
         revision: &Arc<GrantRevision>,
     ) -> Result<S3ReadCredentials, GdalProcessPoolError> {
         let unavailable = GdalProcessPoolError::S3AccessUnavailable;
@@ -212,12 +198,12 @@ impl TedGrants {
             .get_with(key.clone(), async {
                 Arc::new(GrantSlot {
                     id: Uuid::new_v4(),
-                    state: Mutex::default(),
+                    retry_after: Mutex::default(),
                 })
             })
             .await;
         let completed_key = (key.clone(), slot.id);
-        let mut state = slot.state.lock().await;
+        let mut retry_after = slot.retry_after.lock().await;
 
         session.validate().await.map_err(|_| unavailable.clone())?;
         if !self
@@ -229,38 +215,22 @@ impl TedGrants {
         {
             return Err(unavailable);
         }
-        let mut previous = self.grants.get(&completed_key).await;
-        if let Some(grant) = &previous {
-            if Some(grant.credentials.generation) == expired_generation {
-                self.grants.invalidate(&completed_key).await;
-                previous = None;
-            } else if grant.refresh_at > Utc::now() {
-                return revision
-                    .is_current()
-                    .then(|| grant.credentials.clone())
-                    .ok_or(unavailable);
-            }
-        }
-
-        if let Some((until, transient)) = state.backoff
-            && Instant::now() < until
+        if let Some(grant) = self.grants.get(&completed_key).await
+            && grant.valid_for_read()
         {
-            return if transient && revision.is_current() {
-                usable_previous(previous.as_deref())
-            } else {
-                Err(unavailable)
-            };
+            return revision
+                .is_current()
+                .then(|| grant.credentials.clone())
+                .ok_or(unavailable);
+        }
+        if retry_after.is_some_and(|until| Instant::now() < until) {
+            return Err(unavailable);
         }
 
         let issued = match Self::issue(client, profile, session).await {
-            Ok(issued) => issued,
+            Ok(issued) => Arc::new(issued),
             Err(error) => {
-                state.backoff = Instant::now()
-                    .checked_add(error.delay)
-                    .map(|until| (until, error.transient));
-                if error.transient && session.validate().await.is_ok() && revision.is_current() {
-                    return usable_previous(previous.as_deref());
-                }
+                *retry_after = Instant::now().checked_add(error.delay);
                 self.grants.invalidate(&completed_key).await;
                 return Err(unavailable);
             }
@@ -272,14 +242,13 @@ impl TedGrants {
             .await
             .is_some_and(|active| Arc::ptr_eq(&active, &slot))
             || session.validate().await.is_err()
-            || issued.expires_at <= Utc::now()
+            || !issued.valid_for_read()
             || !revision.is_current()
         {
             return Err(unavailable);
         }
-        let credentials = issued.credentials.clone();
         self.grants
-            .insert(completed_key.clone(), Arc::new(issued))
+            .insert(completed_key.clone(), issued.clone())
             .await;
         if session.validate().await.is_err()
             || !self
@@ -288,12 +257,13 @@ impl TedGrants {
                 .await
                 .is_some_and(|active| Arc::ptr_eq(&active, &slot))
             || !revision.is_current()
+            || !issued.valid_for_read()
         {
             self.grants.invalidate(&completed_key).await;
             return Err(unavailable);
         }
-        state.backoff = None;
-        Ok(credentials)
+        *retry_after = None;
+        Ok(issued.credentials.clone())
     }
 
     async fn issue(
@@ -345,10 +315,7 @@ impl TedGrants {
                 _ => return Err(IssuanceFailure::terminal()),
             };
             if attempt == 2 || delay > Duration::from_secs(10) {
-                return Err(IssuanceFailure {
-                    delay,
-                    transient: true,
-                });
+                return Err(IssuanceFailure { delay });
             }
             tokio::time::sleep(delay).await;
         }
@@ -370,9 +337,16 @@ fn retry_after(headers: &reqwest::header::HeaderMap) -> Option<Duration> {
 }
 
 impl Grant {
+    fn valid_for_read(&self) -> bool {
+        Self::has_read_validity(self.expires_at)
+    }
+
+    fn has_read_validity(expires_at: DateTime<Utc>) -> bool {
+        expires_at - Utc::now() >= MIN_READ_VALIDITY
+    }
+
     fn from_response(value: TedResponse, endpoint: &str) -> Result<Self, GdalProcessPoolError> {
-        let lifetime = value.expiration - Utc::now();
-        if lifetime <= TimeDelta::zero()
+        if !Self::has_read_validity(value.expiration)
             || [
                 &value.access_key_id,
                 &value.secret_access_key,
@@ -385,13 +359,11 @@ impl Grant {
         }
         Ok(Self {
             expires_at: value.expiration,
-            refresh_at: value.expiration - (lifetime / 10).min(TimeDelta::seconds(30)),
             credentials: S3ReadCredentials {
                 endpoint: endpoint.to_owned(),
                 access_key: value.access_key_id,
                 secret_key: value.secret_access_key,
                 session_token: Some(value.session_token),
-                expiration: Some(value.expiration),
                 generation: Uuid::new_v4(),
             },
         })
@@ -470,7 +442,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn it_issues_once_per_session_and_reissues_an_expired_generation() {
+    async fn it_issues_once_per_session_and_renews_a_grant_before_it_expires() {
         let server = Server::run();
         for (bearer, key, times) in [("session-a", "access-a", 2), ("session-b", "access-b", 1)] {
             server.expect(
@@ -508,7 +480,7 @@ mod tests {
         };
         let provider_a = DataProviderId::from_u128(1);
         let revision = grants.provider_revision(provider_a);
-        let requests = (0..100).map(|_| grants.credentials(&client, &profile, &a, None, &revision));
+        let requests = (0..100).map(|_| grants.credentials(&client, &profile, &a, &revision));
         let issued = futures::future::try_join_all(requests).await.unwrap();
         let generation = issued[0].generation;
         assert!(
@@ -517,22 +489,31 @@ mod tests {
                 .all(|grant| grant.generation == generation && grant.access_key == "access-a")
         );
         let b_grant = grants
-            .credentials(&client, &profile, &b, None, &revision)
+            .credentials(&client, &profile, &b, &revision)
             .await
             .unwrap();
         assert_eq!(b_grant.access_key, "access-b");
-        let renewed = grants
-            .credentials(&client, &profile, &a, Some(generation), &revision)
-            .await
-            .unwrap();
-        assert_ne!(renewed.generation, generation);
-        assert_eq!(
-            grants
-                .credentials(&client, &profile, &a, Some(generation), &revision)
-                .await
-                .unwrap()
-                .generation,
-            renewed.generation
+        // Age the cached grant without waiting on the wall clock.
+        let key = (a.session_id(), profile.clone(), revision.clone());
+        let slot = grants.slots.get(&key).await.unwrap();
+        grants
+            .grants
+            .insert(
+                (key, slot.id),
+                Arc::new(Grant {
+                    credentials: issued[0].clone(),
+                    expires_at: Utc::now() + TimeDelta::seconds(15),
+                }),
+            )
+            .await;
+
+        let requests = (0..100).map(|_| grants.credentials(&client, &profile, &a, &revision));
+        let renewed = futures::future::try_join_all(requests).await.unwrap();
+        assert_ne!(renewed[0].generation, generation);
+        assert!(
+            renewed
+                .iter()
+                .all(|grant| grant.generation == renewed[0].generation)
         );
     }
 
@@ -592,7 +573,7 @@ mod tests {
         let revision = grants.provider_revision(provider_a);
         let other_revision = grants.provider_revision(provider_b);
         let other_grant = grants
-            .credentials(&client, &profile, &b, None, &other_revision)
+            .credentials(&client, &profile, &b, &other_revision)
             .await
             .unwrap();
         let racing = MockSession {
@@ -601,7 +582,7 @@ mod tests {
             renewed: None,
             refreshes: Default::default(),
         };
-        let issuance = grants.credentials(&client, &profile, &racing, None, &revision);
+        let issuance = grants.credentials(&client, &profile, &racing, &revision);
         tokio::pin!(issuance);
         tokio::select! {
             arrived = tokio::time::timeout(Duration::from_secs(5), request_arrived.notified()) => {
@@ -620,7 +601,7 @@ mod tests {
         assert!(other_revision.is_current());
         assert_eq!(
             grants
-                .credentials(&client, &profile, &b, None, &other_revision)
+                .credentials(&client, &profile, &b, &other_revision)
                 .await
                 .unwrap()
                 .generation,
@@ -628,7 +609,7 @@ mod tests {
         );
         assert!(
             grants
-                .credentials(&client, &profile, &racing, None, &revision)
+                .credentials(&client, &profile, &racing, &revision)
                 .await
                 .is_err()
         );
@@ -708,7 +689,7 @@ mod tests {
     }
 
     #[test]
-    fn it_rejects_expired_or_incomplete_ted_grants() {
+    fn it_rejects_near_expiry_or_incomplete_ted_grants() {
         let response = |expiration, session_token: &str| TedResponse {
             access_key_id: "key".to_owned(),
             secret_access_key: "secret".to_owned(),
@@ -717,14 +698,14 @@ mod tests {
         };
         assert!(
             Grant::from_response(
-                response(Utc::now() - TimeDelta::seconds(1), "token"),
+                response(Utc::now() + TimeDelta::seconds(15), "token"),
                 "https://s3.example"
             )
             .is_err()
         );
         assert!(
             Grant::from_response(
-                response(Utc::now() + TimeDelta::seconds(30), ""),
+                response(Utc::now() + TimeDelta::seconds(60), ""),
                 "https://s3.example"
             )
             .is_err()

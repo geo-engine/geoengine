@@ -366,22 +366,6 @@ fn run(token: Token, retry: WorkerRetryConfig) {
             WorkerRequest::ReadWithS3Credentials(message, credentials) => {
                 if retained_grant != Some(credentials.generation) {
                     dataset_cache.clear_caches();
-                    retained_grant = None;
-                }
-                if credentials
-                    .expiration
-                    .is_some_and(|expiry| expiry <= chrono::Utc::now())
-                {
-                    if retained_grant.take().is_some() {
-                        dataset_cache.clear_caches();
-                    }
-                    if send_result(Err(IpcProcessError::GdalError {
-                        kind: geoengine_operators::source::gdal_worker_process::process_common::IpcProcessGdalErrorKind::ExpiredS3Token,
-                        details: "S3 credentials expired before opening the dataset".to_owned(),
-                    }), &sender).is_err() {
-                        break;
-                    }
-                    continue;
                 }
                 retained_grant = Some(credentials.generation);
                 let mut payload = message.0;

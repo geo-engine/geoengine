@@ -44,7 +44,7 @@ Set `delegationProfile` on a STAC provider whose catalog and S3 endpoint match t
 
 With a delegation profile configured, Geo Engine partitions operator result caches by login session. Delegated STAC metadata, headers, and blocks also use session-scoped keys. GDAL opens the configured S3 endpoint directly and signs requests with the current credentials.
 
-Sign in again before trying delegation with a session created before the migration. Before enabling a provider in production, verify the login client's bearer audiences and TED entitlement in staging. Deployments that require S3 endpoint confinement can restrict worker egress. GDAL handles redirects through its direct S3 client. The worker refreshes a grant that has expired before open and retries once when GDAL reports a recognizable expiry. A generic read error can still surface if GDAL loses the upstream expiry code during a range read.
+Sign in again before trying delegation with a session created before the migration. Before enabling a provider in production, verify the login client's bearer audiences and TED entitlement in staging. Deployments that require S3 endpoint confinement can restrict worker egress. GDAL handles redirects through its direct S3 client. The profile requests a lifetime of one hour in this example. Geo Engine uses the expiration returned by TED and renews grants with less than 30 seconds remaining when a worker is ready to read.
 
 ## Tests & Formatting
 
