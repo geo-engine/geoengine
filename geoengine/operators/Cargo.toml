@@ -31,6 +31,7 @@ gdal-sys = { workspace = true }
 geo = { workspace = true }
 geoengine-datatypes = { path = "../datatypes" }
 geoengine-expression = { path = "../expression" }
+geoengine-raster-reader = { path = "../raster-reader" }
 ipc-channel = { workspace = true }
 itertools = { workspace = true }
 libloading = { workspace = true }

@@ -1,0 +1,45 @@
+//! Decoding of single JPEG 2000 tiles. The reader cuts a tile out of a file (the main header and
+//! the tile's tile-part, up to the resolutions it needs) and hands the bytes to a [`TileDecoder`].
+
+pub(crate) mod index;
+mod openjpeg;
+mod reader;
+
+pub use openjpeg::OpenJpeg;
+pub use reader::Jp2;
+
+use crate::Pixels;
+use crate::error::Result;
+
+/// Decodes one tile of a JPEG 2000 codestream. A trait, so that decoding can move into another
+/// process without changing the reader.
+pub trait TileDecoder: Send + Sync {
+    /// Decodes tile `tile` of `codestream` without its `reduce` finest resolutions, i.e. at
+    /// 1 / 2^`reduce` of its size. `location` names the file in errors.
+    ///
+    /// Fails with `Unsupported` for codestreams the reader does not handle (more than one
+    /// component), and `Invalid` if the decoder rejects the bytes.
+    fn decode(
+        &self,
+        location: &str,
+        codestream: &[u8],
+        tile: u32,
+        reduce: u32,
+    ) -> Result<DecodedTile>;
+
+    /// The threads one decode uses, which the store counts against its decode threads.
+    fn threads(&self) -> u32 {
+        1
+    }
+}
+
+/// The samples of a decoded tile, row by row.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DecodedTile {
+    /// pixels per row
+    pub width: usize,
+    /// rows
+    pub height: usize,
+    /// `width * height` samples
+    pub pixels: Pixels,
+}
