@@ -98,7 +98,7 @@ use geoengine_operators::{
     },
     util::gdal::{gdal_open_dataset, gdal_parameters_from_dataset, raster_descriptor_from_dataset},
 };
-use geoengine_raster_reader::util::test::RangeServer;
+use geoengine_raster_reader::test_server::RangeServer;
 use std::{
     collections::{BTreeMap, HashSet},
     hash::{DefaultHasher, Hash, Hasher},

@@ -1,13 +1,13 @@
 //! The entry point: one per server, holding the byte source and the headers of open files.
 
+use crate::bytes::Location;
+use crate::bytes::{ByteSource, ByteSourceConfig, Fetch, ReadStats};
 use crate::cog::Cog;
 use crate::decode::DecodePool;
 use crate::error::{Result, UnsupportedSnafu};
-use crate::header::HeaderLimits;
 use crate::jpeg2000::{Jp2, TileDecoder};
-use crate::location::Location;
-use crate::pixels::Block;
-use crate::source::{ByteSource, ByteSourceConfig, Fetch, ReadStats};
+use crate::raster::Block;
+use crate::raster::HeaderLimits;
 use std::ops::Range;
 use std::sync::Arc;
 

@@ -1,0 +1,160 @@
+//! Cloud-optimized `GeoTIFF` files: the header and its levels, and whole blocks of one level.
+//!
+//! `async-tiff` parses the IFDs and decodes the blocks; it gets its bytes through the byte source,
+//! so the byte source's planning, cache and limits apply.
+
+mod blocks;
+mod header;
+mod tiff_reader;
+
+use crate::bytes::{ByteSource, OpenFile, ReadStats};
+use crate::decode::DecodePool;
+use crate::error::{InvalidSnafu, LimitExceededSnafu, Result};
+use crate::raster::{Block, Header, HeaderLimits, Pixels};
+use crate::to_usize;
+use async_tiff::ImageFileDirectory;
+use async_tiff::metadata::TiffMetadataReader;
+use async_tiff::metadata::cache::ReadaheadMetadataCache;
+use blocks::{Area, copy_block, copy_mask, fetch_and_decode};
+use std::ops::Range;
+use std::sync::Arc;
+use tiff_reader::{TiffReader, from_tiff};
+
+/// Per level: the IFD of its data and of its mask.
+type LevelIfds = Vec<(ImageFileDirectory, Option<ImageFileDirectory>)>;
+
+/// An opened COG: its header and the IFDs of its levels and masks.
+#[derive(Debug)]
+pub struct Cog {
+    file: OpenFile,
+    header: Header,
+    ifds: LevelIfds,
+}
+
+impl Cog {
+    /// The raster's header.
+    pub fn header(&self) -> &Header {
+        &self.header
+    }
+
+    /// The file it was opened from, in the version it had then.
+    pub fn file(&self) -> &OpenFile {
+        &self.file
+    }
+
+    /// Reads and checks the header of `file`. The byte source fetched the file's start when it
+    /// was opened, so a COG's header usually costs no request of its own.
+    pub(crate) async fn open(
+        source: Arc<ByteSource>,
+        file: OpenFile,
+        limits: HeaderLimits,
+    ) -> Result<Self> {
+        // reads ahead as much as the open fetched, so a header that fits costs no request
+        let open_bytes = file.fetch().open_bytes;
+        let reader = TiffReader::new(source, file.clone());
+        let cache = ReadaheadMetadataCache::new(reader.clone()).with_initial_size(open_bytes);
+        let location = file.location().to_string();
+        let mut meta = TiffMetadataReader::try_open(&cache)
+            .await
+            .map_err(|e| from_tiff(&location, e))?;
+        let ifds = meta
+            .read_all_ifds(&cache)
+            .await
+            .map_err(|e| from_tiff(&location, e))?;
+        let (header, ifds) = header::check(&location, ifds, limits)?;
+        Ok(Self { file, header, ifds })
+    }
+
+    /// The blocks `x` by `y` (in blocks) of `level`, decoded; cropped at the level's edges.
+    pub(crate) async fn read_blocks(
+        &self,
+        source: Arc<ByteSource>,
+        decode: &DecodePool,
+        level: usize,
+        x: Range<u64>,
+        y: Range<u64>,
+        limits: HeaderLimits,
+    ) -> Result<(Block, ReadStats)> {
+        let location = self.file.location().to_string();
+        let (Some(info), Some((data_ifd, mask_ifd))) =
+            (self.header.levels.get(level), self.ifds.get(level))
+        else {
+            return InvalidSnafu {
+                location,
+                message: format!("no level {level}"),
+            }
+            .fail();
+        };
+        let (columns, rows) = info.blocks();
+        if x.start >= x.end || y.start >= y.end || x.end > columns || y.end > rows {
+            return InvalidSnafu {
+                location,
+                message: format!("no blocks {x:?} by {y:?} in level {level}"),
+            }
+            .fail();
+        }
+        let x0 = x.start * info.block_width;
+        let y0 = y.start * info.block_height;
+        let width = (x.end * info.block_width).min(info.width) - x0;
+        let height = (y.end * info.block_height).min(info.height) - y0;
+        let decoded = width * height * self.header.data_type.size() as u64;
+        if decoded > limits.max_decoded_bytes_per_read {
+            return LimitExceededSnafu {
+                what: format!("a read of {decoded} decoded bytes"),
+            }
+            .fail();
+        }
+
+        let reader = TiffReader::new(source, self.file.clone());
+        let blocks: Vec<(u64, u64)> = y
+            .clone()
+            .flat_map(|by| x.clone().map(move |bx| (bx, by)))
+            .collect();
+        let fill = self.header.nodata.unwrap_or(0.0);
+        let mut pixels = Pixels::filled(self.header.data_type, to_usize(width * height), fill);
+        let data = fetch_and_decode(&reader, decode, data_ifd, &blocks, &location);
+        let mask = async {
+            match mask_ifd {
+                Some(ifd) => fetch_and_decode(&reader, decode, ifd, &blocks, &location)
+                    .await
+                    .map(Some),
+                None => Ok(None),
+            }
+        };
+        let (data, mask) = futures::future::try_join(data, mask).await?;
+        let stored = !data.is_empty() || mask.as_ref().is_some_and(|tiles| !tiles.is_empty());
+
+        let area = Area {
+            x0,
+            y0,
+            width,
+            height,
+            block_width: info.block_width,
+            block_height: info.block_height,
+        };
+        for (block, decoded) in &data {
+            copy_block(&mut pixels, decoded, *block, &area, &location)?;
+        }
+        let mask = mask.map(|tiles| {
+            // missing mask blocks are invalid
+            let mut valid = vec![false; to_usize(width * height)];
+            for (block, decoded) in &tiles {
+                copy_mask(&mut valid, decoded, *block, &area);
+            }
+            valid
+        });
+        Ok((
+            Block {
+                width: to_usize(width),
+                height: to_usize(height),
+                pixels,
+                mask,
+                stored,
+            },
+            reader.stats(),
+        ))
+    }
+}
+
+#[cfg(test)]
+mod tests;

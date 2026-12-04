@@ -1,6 +1,6 @@
 //! What a reader of a raster needs to know about it, whatever its format.
 
-use crate::pixels::DataType;
+use super::pixels::DataType;
 
 /// Limits on sizes read from a header, checked before anything is allocated.
 #[derive(Clone, Copy, Debug)]

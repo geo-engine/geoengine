@@ -830,7 +830,7 @@ mod tests {
     };
     use geoengine_datatypes::test_data;
     use geoengine_datatypes::util::NonZeroFiniteF64;
-    use geoengine_raster_reader::util::test::RangeServer;
+    use geoengine_raster_reader::test_server::RangeServer;
     use std::sync::Arc;
 
     fn config() -> NativeReaderConfig {

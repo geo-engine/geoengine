@@ -2,8 +2,10 @@
 //! the tile's tile-part, up to the resolutions it needs) and hands the bytes to a [`TileDecoder`].
 
 pub(crate) mod index;
+mod openjpeg;
 mod reader;
 
+pub use openjpeg::OpenJpeg;
 pub use reader::Jp2;
 
 use crate::Pixels;
