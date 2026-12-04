@@ -11,7 +11,7 @@ use geoengine_operators::cache::new_raster_cache::{
 };
 use geoengine_operators::processing::ExpressionCacheConfig;
 use geoengine_operators::source::native_read::{
-    self, ByteSourceConfig, Fetch, HeaderLimits, NativeFormat, NativeReaderConfig,
+    self, ByteSourceConfig, Fetch, HeaderLimits, Jp2Decoding, NativeFormat, NativeReaderConfig,
     RasterStoreConfig, Retries,
 };
 use geoengine_operators::util::WarpMethods;
@@ -20,7 +20,7 @@ use serde::Deserialize;
 use snafu::ResultExt;
 use std::collections::{HashMap, HashSet};
 use std::net::SocketAddr;
-use std::num::{NonZeroU64, NonZeroUsize};
+use std::num::{NonZeroU16, NonZeroU64, NonZeroUsize};
 use std::path::PathBuf;
 use std::sync::{Arc, LazyLock, RwLock};
 use std::time::Duration;
@@ -844,6 +844,7 @@ pub struct NativeRasterReader {
     pub requests: NativeReaderRequests,
     pub limits: NativeReaderLimits,
     pub cog: NativeReaderFetch,
+    pub jp2: NativeReaderJp2,
 }
 
 /// The cache of downloaded bytes (`[raster.native_reader.cache]`).
@@ -906,6 +907,17 @@ impl From<NativeReaderFetch> for Fetch {
     }
 }
 
+/// How JPEG 2000 files are read (`[raster.native_reader.jp2]`).
+#[derive(Debug, Deserialize, Clone)]
+pub struct NativeReaderJp2 {
+    #[serde(flatten)]
+    pub fetch: NativeReaderFetch,
+    /// threads of one tile decode
+    pub decode_threads: NonZeroU16,
+    /// hosts whose files are decoded in the server; `*` is every host
+    pub trusted_hosts: Vec<String>,
+}
+
 impl ConfigElement for NativeRasterReader {
     const KEY: &'static str = "raster.native_reader";
 }
@@ -939,14 +951,17 @@ impl NativeRasterReader {
                     },
                 },
                 cog: self.cog.into(),
-                // JPEG 2000 is not read: the store has no tile decoder
-                jp2: self.cog.into(),
+                jp2: self.jp2.fetch.into(),
                 limits: HeaderLimits {
                     max_block_pixels: self.limits.max_block_pixels,
                     max_decoded_bytes_per_read: self.limits.max_decoded_mb_per_read * MB,
                 },
                 header_cache_entries: self.remembered_files,
                 decode_threads: self.decode_threads,
+            },
+            jp2_decoding: Jp2Decoding {
+                threads: self.jp2.decode_threads,
+                trusted_hosts: self.jp2.trusted_hosts.clone(),
             },
             fallback_ttl: Duration::from_secs(self.fallback_ttl_seconds),
         };

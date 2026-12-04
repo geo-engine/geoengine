@@ -27,14 +27,16 @@ use geoengine_datatypes::raster::{
 use geoengine_datatypes::spatial_reference::{SpatialReference, SpatialReferenceAuthority};
 use geoengine_datatypes::util::helpers::equals_or_both_nan;
 use geoengine_raster_reader::{
-    Block, DataType, Error as ReaderError, Header, Location, Pixels, RasterStore, StoreOptions,
+    Block, Cog, DataType, Error as ReaderError, Header, Jp2, Location, OpenJpeg, Pixels,
+    RasterStore, ReadStats, StoreOptions,
 };
 pub use geoengine_raster_reader::{
     ByteSourceConfig, Fetch, HeaderLimits, RasterStoreConfig, Retries,
 };
 use num::FromPrimitive;
 use serde::Deserialize;
-use std::num::NonZeroUsize;
+use std::num::{NonZeroU16, NonZeroUsize};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tracing::Instrument;
 use tracing::field::Empty;
@@ -45,6 +47,8 @@ use tracing::field::Empty;
 pub enum NativeFormat {
     /// cloud-optimized `GeoTIFF`: files with the extension `tif` or `tiff`
     Tif,
+    /// JPEG 2000 in the layout of Sentinel-2: files with the extension `jp2`
+    Jp2,
 }
 
 impl NativeFormat {
@@ -52,6 +56,7 @@ impl NativeFormat {
     fn of_extension(extension: &str) -> Option<Self> {
         match extension.to_ascii_lowercase().as_str() {
             "tif" | "tiff" => Some(Self::Tif),
+            "jp2" => Some(Self::Jp2),
             _ => None,
         }
     }
@@ -65,14 +70,29 @@ pub struct NativeReaderConfig {
     /// How the store fetches, caches, limits and decodes. As many files that the reader turned
     /// down are remembered as its `header_cache_entries`.
     pub store: RasterStoreConfig,
+    /// how JPEG 2000 tiles are decoded, and whose
+    pub jp2_decoding: Jp2Decoding,
     /// how long a file the reader cannot read is read with GDAL before it is tried again
     pub fallback_ttl: Duration,
+}
+
+/// The decoding of JPEG 2000 tiles in the server.
+#[derive(Clone, Debug)]
+pub struct Jp2Decoding {
+    /// threads of one tile decode
+    pub threads: NonZeroU16,
+    /// The hosts whose JPEG 2000 files are decoded in the server, as `host` or `host:port` (the
+    /// bucket for S3 without an endpoint); `*` is every host. A crash of the C decoder on a
+    /// crafted file would end the server, so files of other hosts are left to the GDAL workers.
+    pub trusted_hosts: Vec<String>,
 }
 
 /// Reads remote rasters for block reads without the GDAL workers. One per server.
 pub struct NativeRasterReader {
     store: RasterStore,
     formats: Vec<NativeFormat>,
+    /// lower-case hosts whose JPEG 2000 files it decodes, see [`NativeReaderConfig`]
+    jp2_trusted_hosts: Vec<String>,
     /// the S3 options of the workers' GDAL config options, which datasets' options override
     base: S3Options,
     /// files it turned down, which it does not try again for a while
@@ -104,10 +124,18 @@ impl NativeRasterReader {
             );
             &[]
         };
-        let store = RasterStore::new(config.store);
+        let store = RasterStore::new(config.store).with_tile_decoder(Arc::new(
+            OpenJpeg::with_threads(config.jp2_decoding.threads),
+        ));
         Self {
             store,
             formats: formats.to_vec(),
+            jp2_trusted_hosts: config
+                .jp2_decoding
+                .trusted_hosts
+                .iter()
+                .map(|host| host.to_ascii_lowercase())
+                .collect(),
             base,
             turned_down: moka::future::Cache::builder()
                 .time_to_live(config.fallback_ttl)
@@ -192,7 +220,7 @@ impl NativeRasterReader {
         params: &GdalDatasetParameters,
     ) -> Result<Option<RasterInfo>, LevelReadError> {
         let location = self.location_or_not_read(params)?;
-        match self.store.open_cog(&location).await {
+        match self.open(&location).await {
             Ok(file) => Ok(Some(raster_info(file.header()))),
             Err(error) => self
                 .missing_or_error(error, params, &location)
@@ -211,7 +239,7 @@ impl NativeRasterReader {
         // a file replaced since it was opened is opened once more
         for attempt in 0..2 {
             let started = Instant::now();
-            let file = match self.store.open_cog(&location).await {
+            let file = match self.open(&location).await {
                 Ok(file) => file,
                 Err(error) => {
                     return self
@@ -245,7 +273,6 @@ impl NativeRasterReader {
             let rows =
                 y0 / level_info.block_height..(y0 + height - 1) / level_info.block_height + 1;
             let (block, stats) = match self
-                .store
                 .read_blocks(&file, level, columns.clone(), rows.clone())
                 .await
             {
@@ -302,16 +329,50 @@ impl NativeRasterReader {
     }
 }
 
+/// A file opened in its format.
+enum Opened {
+    Cog(Arc<Cog>),
+    Jp2(Arc<Jp2>),
+}
+
+impl Opened {
+    fn header(&self) -> &Header {
+        match self {
+            Self::Cog(cog) => cog.header(),
+            Self::Jp2(jp2) => jp2.header(),
+        }
+    }
+}
+
 impl NativeRasterReader {
+    /// Opens the file in the format its extension names: JPEG 2000 for `jp2`, else a COG.
+    async fn open(&self, location: &Location) -> Result<Opened, ReaderError> {
+        if is_jp2(location) {
+            self.store.open_jp2(location).await.map(Opened::Jp2)
+        } else {
+            self.store.open_cog(location).await.map(Opened::Cog)
+        }
+    }
+
+    async fn read_blocks(
+        &self,
+        file: &Opened,
+        level: usize,
+        columns: std::ops::Range<u64>,
+        rows: std::ops::Range<u64>,
+    ) -> Result<(Block, ReadStats), ReaderError> {
+        match file {
+            Opened::Cog(cog) => self.store.read_blocks(cog, level, columns, rows).await,
+            Opened::Jp2(jp2) => self.store.read_jp2_blocks(jp2, level, columns, rows).await,
+        }
+    }
+
     /// The location of the file of `params`, if this reader reads it: a remote file with a listed
     /// extension, band 1, no open options, and config options it understands.
     fn location(&self, params: &GdalDatasetParameters) -> Option<Location> {
-        if params.rasterband_channel != 1
-            || params
-                .gdal_open_options
-                .as_ref()
-                .is_some_and(|options| !options.is_empty())
-        {
+        // the only open option it knows makes GDAL take a JPEG 2000 tile as a block, as it does
+        let known = |option: &String| option.eq_ignore_ascii_case("USE_TILE_AS_BLOCK=YES");
+        if params.rasterband_channel != 1 || !params.gdal_open_options.iter().flatten().all(known) {
             return None;
         }
         let path = params.file_path.to_str()?;
@@ -340,11 +401,12 @@ impl NativeRasterReader {
             }
         }
         let location = Location::parse(&url, options.store_options()).ok()?;
+        let jp2 = is_jp2(&location);
         let mappings = params.properties_mapping.iter().flatten();
         let serves = |mapping: &GdalMetadataMapping| {
             // of a COG, the header gives the items of `GDAL_METADATA` and `AREA_OR_POINT`, not
-            // the TIFF tags and other domains GDAL reports
-            mapping
+            // the TIFF tags and other domains GDAL reports; of a JPEG 2000 file, nothing
+            !jp2 && mapping
                 .source_key
                 .domain
                 .as_deref()
@@ -355,7 +417,18 @@ impl NativeRasterReader {
                     .to_ascii_uppercase()
                     .starts_with("TIFFTAG_")
         };
-        mappings.clone().all(serves).then_some(location)
+        (mappings.clone().all(serves) && (!jp2 || self.trusts(&location))).then_some(location)
+    }
+
+    /// Whether JPEG 2000 files of the location's host are decoded in the server.
+    fn trusts(&self, location: &Location) -> bool {
+        let host = location.host().to_ascii_lowercase();
+        let host = host
+            .split_once("://")
+            .map_or(host.as_str(), |(_, host)| host);
+        self.jp2_trusted_hosts
+            .iter()
+            .any(|trusted| trusted == "*" || trusted == host)
     }
 
     /// `Ok` for a missing file whose dataset counts that as no data; else the reader's error as
@@ -392,6 +465,12 @@ impl NativeRasterReader {
             | ReaderError::Transient { .. } => Err(LevelReadError::failed(file, error)),
         }
     }
+}
+
+fn is_jp2(location: &Location) -> bool {
+    location
+        .extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("jp2"))
 }
 
 /// The file as errors name it.
@@ -706,7 +785,7 @@ mod tests {
     fn config() -> NativeReaderConfig {
         const MIB: u64 = 1024 * 1024;
         NativeReaderConfig {
-            formats: vec![NativeFormat::Tif],
+            formats: vec![NativeFormat::Tif, NativeFormat::Jp2],
             store: RasterStoreConfig {
                 bytes: ByteSourceConfig {
                     chunk_size: 64 * 1024,
@@ -736,6 +815,10 @@ mod tests {
                 },
                 header_cache_entries: 4096,
                 decode_threads: 0,
+            },
+            jp2_decoding: Jp2Decoding {
+                threads: NonZeroU16::new(2).unwrap(),
+                trusted_hosts: vec!["*".to_string()],
             },
             fallback_ttl: Duration::from_secs(60),
         }
@@ -880,6 +963,81 @@ mod tests {
         }
     }
 
+    /// A JPEG 2000 file of 600 by 600 pixels in tiles of 256 with three resolutions and packet
+    /// lengths, written by GDAL.
+    fn write_jp2(dir: &std::path::Path) {
+        use gdal::DriverManager;
+        use gdal::raster::{Buffer, RasterCreationOptions};
+        let memory = DriverManager::get_driver_by_name("MEM").unwrap();
+        let mut dataset = memory
+            .create_with_band_type::<u8, _>("", 600, 600, 1)
+            .unwrap();
+        dataset
+            .set_spatial_ref(&gdal::spatial_ref::SpatialRef::from_epsg(4326).unwrap())
+            .unwrap();
+        dataset
+            .set_geo_transform(&[-10., 0.1, 0., 80., 0., -0.1])
+            .unwrap();
+        let data: Vec<u8> = (0..600 * 600_usize)
+            .map(|i| ((i * 2_654_435_761) % 251) as u8)
+            .collect();
+        dataset
+            .rasterband(1)
+            .unwrap()
+            .write((0, 0), (600, 600), &mut Buffer::new((600, 600), data))
+            .unwrap();
+        let options = [
+            "BLOCKXSIZE=256",
+            "BLOCKYSIZE=256",
+            "RESOLUTIONS=3",
+            "REVERSIBLE=YES",
+            "QUALITY=100",
+            "PLT=YES",
+            "TLM=YES",
+        ];
+        dataset
+            .create_copy(
+                &DriverManager::get_driver_by_name("JP2OpenJPEG").unwrap(),
+                dir.join("tiles.jp2"),
+                &RasterCreationOptions::from_iter(options.map(str::to_string)),
+            )
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn it_reads_jpeg_2000_as_the_gdal_workers_do() {
+        let dir = tempfile::tempdir().unwrap();
+        write_jp2(dir.path());
+        let server = RangeServer::start(dir.path().into(), Duration::ZERO);
+        let mut params = remote(&server, "tiles.jp2", (600, 600));
+        // shortcut: the reader does not read a JPEG 2000 file's metadata; map it by reading
+        // such datasets with GDAL
+        params.properties_mapping = None;
+        params.gdal_open_options = Some(vec!["USE_TILE_AS_BLOCK=YES".to_string()]);
+        for level in [1, 2, 4] {
+            let with_gdal = tiles(&params, level, &pool(), None).await;
+            let natively_pool = pool();
+            let natively = tiles(&params, level, &natively_pool, Some(native())).await;
+            let stats = natively_pool.request_stats();
+            assert_eq!(
+                (stats.headers, stats.reads),
+                (0, 0),
+                "no worker read the file"
+            );
+            assert_eq!(natively.len(), with_gdal.len());
+            for (native_tile, gdal_tile) in natively.iter().zip(&with_gdal) {
+                assert_eq!(
+                    native_tile.grid_array, gdal_tile.grid_array,
+                    "level {level}"
+                );
+                assert_eq!(
+                    native_tile.properties, gdal_tile.properties,
+                    "level {level}"
+                );
+            }
+        }
+    }
+
     #[tokio::test]
     async fn it_reads_files_it_does_not_support_with_gdal() {
         let server = RangeServer::start(test_data!("raster/landcover").into(), Duration::ZERO);
@@ -938,8 +1096,8 @@ mod tests {
         };
         assert_eq!(with("GDAL_HTTP_PROXY"), 0);
         assert_eq!(with("gdal_http_headers"), 0);
-        assert_eq!(with("AWS_REGION"), 1);
-        assert_eq!(with("GDAL_CACHEMAX"), 1);
+        assert_eq!(with("AWS_REGION"), 2);
+        assert_eq!(with("GDAL_CACHEMAX"), 2);
     }
 
     #[test]
@@ -982,11 +1140,66 @@ mod tests {
             Some("IMAGE_STRUCTURE"),
             "COMPRESSION"
         )));
+        assert!(!reads(&mapped(
+            "https://h.example/a.jp2",
+            None,
+            "AREA_OR_POINT"
+        )));
         let unmapped = GdalDatasetParameters {
             properties_mapping: None,
-            ..mapped("https://h.example/a.tif", None, "x")
+            ..mapped("https://h.example/a.jp2", None, "x")
         };
         assert!(reads(&unmapped));
+    }
+
+    #[test]
+    fn it_reads_jpeg_2000_only_from_trusted_hosts() {
+        let reader = |trusted: &[&str]| {
+            NativeRasterReader::new(
+                &NativeReaderConfig {
+                    jp2_decoding: Jp2Decoding {
+                        trusted_hosts: trusted.iter().map(|h| (*h).to_string()).collect(),
+                        ..config().jp2_decoding
+                    },
+                    ..config()
+                },
+                std::iter::empty(),
+            )
+        };
+        let s3 = |endpoint: Option<&str>| GdalDatasetParameters {
+            gdal_config_options: endpoint
+                .map(|e| vec![("AWS_S3_ENDPOINT".to_string(), e.to_string())]),
+            properties_mapping: None,
+            ..at("/vsis3/bucket/a.jp2", (1, 1))
+        };
+        let reads = |r: &NativeRasterReader, p: &GdalDatasetParameters| r.location(p).is_some();
+        let web = at("https://Data.Example:8443/a.jp2", (1, 1));
+        let other = GdalDatasetParameters {
+            gdal_config_options: None,
+            properties_mapping: None,
+            ..at("https://evil.example/a.jp2", (1, 1))
+        };
+        let web = GdalDatasetParameters {
+            gdal_config_options: None,
+            properties_mapping: None,
+            ..web
+        };
+
+        assert!(!reads(&reader(&[]), &web), "no host is trusted by default");
+        assert!(reads(&reader(&["*"]), &web));
+        let some = reader(&["data.example:8443", "EODATA.example", "bucket"]);
+        assert!(reads(&some, &web), "host and port, in any case");
+        assert!(!reads(&some, &other));
+        assert!(reads(&some, &s3(Some("eodata.example"))), "an S3 endpoint");
+        assert!(!reads(&some, &s3(Some("mirror.example"))));
+        assert!(reads(&some, &s3(None)), "the bucket without an endpoint");
+        // other formats are decoded by Rust code and need no trust
+        let tif = GdalDatasetParameters {
+            gdal_config_options: None,
+            properties_mapping: None,
+            ..at("https://evil.example/a.tif", (1, 1))
+        };
+        assert!(reads(&reader(&[]), &tif));
     }
 
     #[test]

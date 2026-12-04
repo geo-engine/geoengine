@@ -56,12 +56,12 @@ tile_shape_pixels_y = 512
 # (raster_reader_request) and decode (raster_reader_decode) is a span below its read, with the
 # time it waited for a connection or for a decode thread; `native_raster_read=debug` logs a line
 # per read.
-# the formats of the remote files read this way: "tif" (COG; files named .tif or .tiff); empty:
-# none, every file is read with GDAL. A file of a listed format that the reader cannot read is read
-# with GDAL.
+# the formats of the remote files read this way: "tif" (COG; files named .tif or .tiff) and "jp2"
+# (JPEG 2000 in the layout of Sentinel-2: one band, packet lengths in PLT markers); empty: none,
+# every file is read with GDAL. A file of a listed format that the reader cannot read is read with GDAL.
 formats = []
 # threads that decode blocks at the same time, over all reads of the server; 0 = one per core.
-# Further decodes wait.
+# Further decodes wait. A JPEG 2000 decode counts with its jp2.decode_threads.
 decode_threads = 0
 # how long a file this reader cannot read is read with GDAL before it is tried again
 fallback_ttl_seconds = 3600
@@ -107,6 +107,22 @@ header_kb = 64
 # for the next reads of the file; 64 (the chunk size) fetches only the blocks' bytes, which measured
 # 1.4 to 2.5 times slower at 100 ms per request
 fetch_kb = 1024
+
+[raster.native_reader.jp2]
+# what opening a JPEG 2000 file fetches of its start, where its main header and tile index are
+header_kb = 64
+# the least a miss of a JPEG 2000 read downloads; its reads fetch a tile's header before they know
+# its bytes, so they read ahead
+fetch_kb = 1024
+# threads of one JPEG 2000 tile decode (OpenJPEG), as GDAL_NUM_THREADS for the GDAL workers; a full
+# Sentinel-2 tile takes about 100 ms with 1 and 30 ms with 4
+decode_threads = 4
+# The hosts whose JPEG 2000 files are decoded in the server, as "host" or "host:port", e.g.
+# ["eodata.cloudferro.com"]; for S3 without an endpoint the bucket; ["*"] trusts every host.
+# JPEG 2000 is decoded by a C library (OpenJPEG) inside the server process, where a crash on a
+# crafted file would end the server and not only a worker. Files of hosts not listed here are read
+# with the GDAL workers. COGs need no trust: their decoders are Rust code.
+trusted_hosts = []
 
 [query_context]
 chunk_byte_size = 1048576 # TODO: find reasonable default

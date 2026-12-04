@@ -10,11 +10,11 @@ use geoengine_operators::source::gdal_worker_process::{
 };
 use geoengine_operators::source::level_source::LevelSource;
 use geoengine_operators::source::native_read::{
-    ByteSourceConfig, Fetch, HeaderLimits, NativeFormat, NativeRasterReader, NativeReaderConfig,
-    RasterStoreConfig, Retries,
+    ByteSourceConfig, Fetch, HeaderLimits, Jp2Decoding, NativeFormat, NativeRasterReader,
+    NativeReaderConfig, RasterStoreConfig, Retries,
 };
 use geoengine_raster_reader::test_server::RangeServer;
-use std::num::NonZeroUsize;
+use std::num::{NonZeroU16, NonZeroUsize};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -69,6 +69,10 @@ fn config() -> NativeReaderConfig {
             },
             header_cache_entries: 4096,
             decode_threads: 0,
+        },
+        jp2_decoding: Jp2Decoding {
+            threads: NonZeroU16::MIN,
+            trusted_hosts: Vec::new(),
         },
         fallback_ttl: Duration::from_secs(60),
     }
