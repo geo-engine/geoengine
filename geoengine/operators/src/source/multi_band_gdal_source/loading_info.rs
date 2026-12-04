@@ -1,7 +1,6 @@
 use super::GdalDatasetParameters;
 use crate::engine::RasterResultDescriptor;
 use crate::source::gdal_read::TilePlan;
-use crate::source::gdal_worker_process::GdalReadAccess;
 use geoengine_datatypes::{
     primitives::{
         CacheHint, CacheTtlSeconds, SpatialPartition2D, SpatialPartitioned, TimeInterval,
@@ -10,7 +9,6 @@ use geoengine_datatypes::{
 };
 use postgres_types::{FromSql, ToSql};
 use serde::{Deserialize, Serialize};
-use std::sync::Arc;
 
 #[derive(Serialize, Deserialize, Debug, Clone, FromSql, ToSql, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -27,7 +25,6 @@ pub struct MultiBandGdalLoadingInfo {
     time_steps: Vec<TimeInterval>,
     /// Fallback TTL used when a tile does not provide its own TTL.
     cache_ttl: Option<CacheTtlSeconds>,
-    pub(crate) read_access: Option<Arc<dyn GdalReadAccess>>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -78,15 +75,7 @@ impl MultiBandGdalLoadingInfo {
             files,
             time_steps,
             cache_ttl,
-            read_access: None,
         }
-    }
-
-    /// Binds physical reads to the caller's credentials.
-    #[must_use]
-    pub fn with_read_access(mut self, access: Option<Arc<dyn GdalReadAccess>>) -> Self {
-        self.read_access = access;
-        self
     }
 
     /// Return a gap-free list of time steps for the current loading info and query time.

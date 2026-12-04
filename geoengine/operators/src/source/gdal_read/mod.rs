@@ -5,8 +5,8 @@
 mod blocks;
 
 pub use blocks::BlockIo;
+pub use blocks::file_id;
 pub use blocks::{UnitRead, UnitResult};
-pub use blocks::{file_id, file_id_with_access};
 
 use crate::cache::new_raster_cache::SupportedRasterDataType;
 use crate::engine::{RasterOperator, SingleRasterSource, TypedRasterOperator};

@@ -52,15 +52,10 @@ fn setup() -> (Token, WorkerConfig) {
     }
 }
 
-static PRIVATE_GDAL_READ: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
-/// Route GDAL's diagnostic messages through tracing.
+/// We install a GDAL error handler that logs all messages with our log macros.
 fn reroute_gdal_logging() {
     gdal::config::set_error_handler(|error_type, error_num, error_msg| {
         const LOG_TARGET: &str = "GDAL";
-        if PRIVATE_GDAL_READ.load(std::sync::atomic::Ordering::Relaxed) {
-            return;
-        }
         match error_type {
             gdal::errors::CplErrType::None => {
                 // should never log anything
@@ -267,7 +262,8 @@ fn handle_request(
         request,
     }: IpcChannelMessagePayload,
     dataset_cache: &mut GdalDatasetHolder,
-) -> IpcProcessRasterResult {
+    sender: &IpcSender<WorkerResponse>,
+) -> Result<(), IpcProcessError> {
     match request {
         GdalRequest::Read {
             read_advise,
@@ -279,11 +275,13 @@ fn handle_request(
             data_type,
             level_factor,
             dataset_cache,
+            sender,
         ),
-        GdalRequest::Header => {
+        GdalRequest::Header => send_result(
             GdalHandling::load_raster_info_with_dataset_retry(dataset_cache, &dataset_params)
-                .map(IpcChannelResult::RasterInfo)
-        }
+                .map(IpcChannelResult::RasterInfo),
+            sender,
+        ),
     }
 }
 
@@ -293,11 +291,18 @@ fn raster_type_dispatch(
     data_type: geoengine_datatypes::raster::RasterDataType,
     level_factor: Option<NonZeroUsize>,
     dataset_cache: &mut GdalDatasetHolder,
-) -> IpcProcessRasterResult {
+    sender: &IpcSender<WorkerResponse>,
+) -> Result<(), IpcProcessError> {
     use geoengine_datatypes::raster::RasterDataType as T;
     macro_rules! dispatch {
         ($t:ty) => {
-            read_raster::<$t>(dataset_params, read_advise, level_factor, dataset_cache)
+            read_and_send::<$t>(
+                dataset_params,
+                read_advise,
+                level_factor,
+                dataset_cache,
+                sender,
+            )
         };
     }
     match data_type {
@@ -335,9 +340,6 @@ fn run(token: Token, retry: WorkerRetryConfig) {
             }
         };
 
-        let isolated_read = payload.dataset_params.scoped_s3_options().is_some();
-        dataset_cache.clear_on_s3_option_change(&payload.dataset_params);
-
         let _span = tracing::debug_span!(
             "gdal_worker_read_tile",
             read_id = payload.read_id.as_deref().unwrap_or(""),
@@ -347,42 +349,30 @@ fn run(token: Token, retry: WorkerRetryConfig) {
         .entered();
 
         // If helper returns an error, it means the underlying IPC channel is completely broken
-        PRIVATE_GDAL_READ.store(isolated_read, std::sync::atomic::Ordering::Relaxed);
-        let mut result = handle_request(payload, &mut dataset_cache);
-        if isolated_read && result.is_err() {
-            dataset_cache.clear_caches();
-            result = result.map_err(|error| match error {
-                IpcProcessError::GdalError { kind, .. } => IpcProcessError::GdalError {
-                    kind,
-                    details: "S3 raster read failed".to_owned(),
-                },
-                _ => IpcProcessError::IpcOther {
-                    msg: "S3 raster read failed".to_owned(),
-                },
-            });
-        }
-        PRIVATE_GDAL_READ.store(false, std::sync::atomic::Ordering::Relaxed);
-        if let Err(err) = send_result(result, &sender) {
+        if let Err(err) = handle_request(payload, &mut dataset_cache, &sender) {
             tracing::error!("Fatal IPC channel error: {err:?}. Exiting worker thread.");
             break;
         }
     }
 }
 
-fn read_raster<T: GdalType + Pixel + FromPrimitive>(
+fn read_and_send<T: GdalType + Pixel + FromPrimitive>(
     dataset_params: &GdalDatasetParameters,
     read_advise: GdalReadAdvise,
     level_factor: Option<NonZeroUsize>,
     dataset_cache: &mut GdalDatasetHolder,
-) -> IpcProcessRasterResult {
-    GdalHandling::load_tile_data_with_dataset_retry::<T>(
+    sender: &IpcSender<WorkerResponse>,
+) -> Result<(), IpcProcessError> {
+    let result = GdalHandling::load_tile_data_with_dataset_retry::<T>(
         dataset_cache,
         dataset_params,
         read_advise,
         level_factor,
     )
     .and_then(|p| GdalIpcBytePayload::try_from(p).map_err(Into::into))
-    .map(IpcChannelResult::Raster)
+    .map(IpcChannelResult::Raster);
+
+    send_result(result, sender)
 }
 
 /// Sends a worker result back to the server.

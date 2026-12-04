@@ -42,9 +42,9 @@ duration_seconds = 3600
 
 Set `delegationProfile` on a STAC provider whose catalog and S3 endpoint match the profile. Keep the provider's configured STAC account and S3 key pair for anonymous access. The profile's optional `roles` list scopes the TED grant.
 
-With a delegation profile configured, Geo Engine partitions operator result caches by login session. Delegated STAC metadata, headers, and blocks also use session-scoped keys. GDAL opens the configured S3 endpoint directly and signs requests with the current credentials.
+With a delegation profile configured, Geo Engine bypasses shared operator result caches. Each multiband raster source query uses a private GDAL worker and reads windows directly. Delegated STAC search results remain scoped to the login session. GDAL opens the configured S3 endpoint directly and signs requests with the credentials selected by services.
 
-Sign in again before trying delegation with a session created before the migration. Before enabling a provider in production, verify the login client's bearer audiences and TED entitlement in staging. Deployments that require S3 endpoint confinement can restrict worker egress. GDAL handles redirects through its direct S3 client. The profile requests a lifetime of one hour in this example. Geo Engine uses the expiration returned by TED and renews grants with less than 30 seconds remaining when a worker is ready to read.
+Sign in again before trying delegation with a session created before the migration. Before enabling a provider in production, verify the login client's bearer audiences and TED entitlement in staging. Deployments that require S3 endpoint confinement can restrict worker egress. GDAL handles redirects through its direct S3 client. The profile requests a lifetime of one hour in this example. Geo Engine uses the expiration returned by TED and renews grants with less than 30 seconds remaining when preparing source loading information or probing a file. A single source query can outlast the grant selected for it.
 
 ## Tests & Formatting
 

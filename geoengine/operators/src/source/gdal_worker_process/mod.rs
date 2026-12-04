@@ -20,7 +20,7 @@ pub use process_common::{RasterInfo, RasterLevelLayout};
 pub use process_impl::{OpenTelemetryConfig, WorkerConfig, WorkerLoggingConfig, WorkerRetryConfig};
 pub use process_pool::{
     DEFAULT_HEADER_CACHE_ENTRIES, GdalPoolDispatcher, GdalProcessPool, GdalProcessPoolError,
-    GdalReadAccess, PoolRequestStats,
+    PoolRequestStats,
 };
 pub use reader::{GdalPoolReader, GdalProcessReadResult};
 pub use reader_mode::{GdalReaderMode, OverviewReaderState, ReaderState};

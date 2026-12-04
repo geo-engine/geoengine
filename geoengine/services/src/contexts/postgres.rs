@@ -490,7 +490,6 @@ where
                 id: session.id,
             }),
             session,
-            cache_revision: self.provider_registry.revision(),
             context: self.clone(),
         }
     }
@@ -540,7 +539,6 @@ where
 {
     session: UserSession,
     stac_session_access: Arc<dyn crate::datasets::external::stac::delegation::SessionAccess>,
-    cache_revision: u64,
     context: PostgresContext<Tls>,
 }
 
@@ -580,17 +578,6 @@ where
         processing_graph: ProcessingGraphId,
         computation: ComputationId,
     ) -> Result<Self::QueryContext> {
-        let cache_partition = get_config_element::<
-            crate::datasets::external::stac::delegation::DelegationSettings,
-        >()?
-        .enabled()
-        .then(|| {
-            (
-                self.cache_revision,
-                crate::datasets::external::stac::delegation::session_scope(self.session.id),
-            )
-        });
-
         Ok(QueryContextImpl::new_with_extensions(
             self.context.query_ctx_chunk_size,
             self.context.exe_ctx_tiling_spec,
@@ -607,8 +594,7 @@ where
             Some(Box::new(QuotaCheckerImpl { user_db: self.db() }) as QuotaChecker),
             self.context.gdal_read_ahead,
             self.context.processing_runtime.clone(),
-        )
-        .with_cache_partition(cache_partition))
+        ))
     }
 
     fn execution_context(&self) -> Result<Self::ExecutionContext> {

@@ -111,16 +111,6 @@ impl GdalDatasetParameters {
                 .any(|file_system| file_path_str.contains(file_system))
     }
 
-    /// Returns the options for a scoped S3 read, which sets the session token
-    /// explicitly even when it uses a long-lived key pair.
-    pub fn scoped_s3_options(&self) -> Option<&[(String, String)]> {
-        self.gdal_config_options.as_deref().filter(|options| {
-            options
-                .iter()
-                .any(|(key, _)| key.eq_ignore_ascii_case("AWS_SESSION_TOKEN"))
-        })
-    }
-
     /// Returns the request-level GDAL config options supplied by the user.
     ///
     /// VSICURL process-global options that are frozen at first `/vsicurl/` use (cache size,

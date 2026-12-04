@@ -54,6 +54,8 @@ use rayon::ThreadPool;
 use std::{str::FromStr, sync::Arc};
 use tokio::sync::RwLock;
 
+pub(crate) mod scoped_gdal;
+
 pub use migrations::{
     CurrentSchemaMigration, DatabaseVersion, Migration, MigrationResult, initialize_database,
     migrate_database,
@@ -146,7 +148,6 @@ pub trait GeoEngineDb:
 }
 
 pub struct QueryContextImpl {
-    cache_partition: Option<(u64, uuid::Uuid)>,
     chunk_byte_size: ChunkByteSize,
     tiling_specification: TilingSpecification,
     thread_pool: Arc<ThreadPool>,
@@ -163,11 +164,6 @@ pub struct QueryContextImpl {
 }
 
 impl QueryContextImpl {
-    pub(crate) fn with_cache_partition(mut self, partition: Option<(u64, uuid::Uuid)>) -> Self {
-        self.cache_partition = partition;
-        self
-    }
-
     pub fn new(
         chunk_byte_size: ChunkByteSize,
         tiling_specification: TilingSpecification,
@@ -179,7 +175,6 @@ impl QueryContextImpl {
     ) -> Self {
         let (abort_registration, abort_trigger) = QueryAbortRegistration::new();
         QueryContextImpl {
-            cache_partition: None,
             chunk_byte_size,
             tiling_specification,
             thread_pool,
@@ -212,7 +207,6 @@ impl QueryContextImpl {
     ) -> Self {
         let (abort_registration, abort_trigger) = QueryAbortRegistration::new();
         QueryContextImpl {
-            cache_partition: None,
             chunk_byte_size,
             tiling_specification,
             thread_pool,
@@ -232,10 +226,6 @@ impl QueryContextImpl {
 
 #[async_trait::async_trait]
 impl QueryContext for QueryContextImpl {
-    fn cache_partition(&self) -> Option<(u64, uuid::Uuid)> {
-        self.cache_partition
-    }
-
     fn chunk_byte_size(&self) -> ChunkByteSize {
         self.chunk_byte_size
     }
@@ -381,6 +371,13 @@ where
         let wrapped = Box::new(InitializedOperatorWrapper::new(op, span))
             as Box<dyn geoengine_operators::engine::InitializedRasterOperator>;
 
+        if scoped_gdal::delegation_enabled() {
+            if wrapped.name() == "MultiBandGdalSource" {
+                return Box::new(scoped_gdal::ScopedRasterOperator(wrapped));
+            }
+            return wrapped;
+        }
+
         let cache_config = get_config_element::<Cache>().expect(
             "Cache config should be present because it is part of the Settings-default.toml",
         );
@@ -411,6 +408,10 @@ where
     ) -> Box<dyn InitializedVectorOperator> {
         let wrapped = Box::new(InitializedOperatorWrapper::new(op, span))
             as Box<dyn InitializedVectorOperator>;
+
+        if scoped_gdal::delegation_enabled() {
+            return wrapped;
+        }
 
         if get_config_element::<Cache>()
             .expect(

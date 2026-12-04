@@ -65,7 +65,7 @@ pub struct StacMultiBandMetaData {
     item_time: StacItemTime,
     grid: StacGrid,
     asset_prober: asset_probe::AssetProber,
-    file_access: Option<Arc<dyn geoengine_operators::source::gdal_worker_process::GdalReadAccess>>,
+    file_access: Option<Arc<super::delegation::FileAccess>>,
 }
 
 #[derive(Debug, Clone)]
@@ -231,10 +231,20 @@ impl
         };
         dedup_tile_files(&mut tile_files);
 
-        Ok(
-            MultiBandGdalLoadingInfo::new(time_steps, tile_files, self.cache_ttl_secs)
-                .with_read_access(self.file_access.clone()),
-        )
+        if let Some(access) = &self.file_access {
+            access
+                .prepare_reads(tile_files.iter_mut().map(|tile| &mut tile.params))
+                .await
+                .map_err(|source| geoengine_operators::error::Error::LoadingInfo {
+                    source: Box::new(source),
+                })?;
+        }
+
+        Ok(MultiBandGdalLoadingInfo::new(
+            time_steps,
+            tile_files,
+            self.cache_ttl_secs,
+        ))
     }
 
     async fn result_descriptor(&self) -> geoengine_operators::util::Result<RasterResultDescriptor> {
@@ -760,18 +770,37 @@ impl StacMultiBandMetaData {
             .map(|asset| asset.file_path.clone())
             .collect::<std::collections::BTreeSet<_>>();
 
+        let isolated_probes = if self.file_access.is_some() {
+            Some(
+                crate::contexts::scoped_gdal::ScopedGdalPool::for_probes()
+                    .await
+                    .map_err(|source| geoengine_operators::error::Error::LoadingInfo {
+                        source: Box::new(source),
+                    })?,
+            )
+        } else {
+            None
+        };
+        let asset_prober = isolated_probes.as_ref().map_or_else(
+            || self.asset_prober.clone(),
+            |pool| super::asset_probe::AssetProber::new(pool.pool().clone()),
+        );
+
         // stops at the first failed probe, without waiting for the others and their retries
         let probes = futures::stream::iter(file_paths)
-            .map(|file_path| async move {
-                self.asset_prober
-                    .probe_with_access(
-                        file_path.clone(),
-                        self.s3_config.as_ref(),
-                        self.cache_ttl_secs,
-                        self.file_access.clone(),
-                    )
-                    .await
-                    .map(|probe| (file_path, probe))
+            .map(|file_path| {
+                let asset_prober = &asset_prober;
+                async move {
+                    asset_prober
+                        .probe_with_access(
+                            file_path.clone(),
+                            self.s3_config.as_ref(),
+                            self.cache_ttl_secs,
+                            self.file_access.clone(),
+                        )
+                        .await
+                        .map(|probe| (file_path, probe))
+                }
             })
             .buffer_unordered(self.max_concurrent_asset_probes.get())
             .try_collect::<std::collections::HashMap<_, _>>()
@@ -820,13 +849,14 @@ impl StacMultiBandMetaData {
             .map_err(|error| geoengine_operators::error::Error::LoadingInfo {
                 source: Box::new(error),
             })?;
-            for (_, file) in &asset_files {
-                self.asset_prober.cache_header_for_tile_with_access(
-                    &file.params,
-                    self.s3_config.as_ref(),
-                    self.cache_ttl_secs,
-                    self.file_access.as_deref(),
-                );
+            if self.file_access.is_none() {
+                for (_, file) in &asset_files {
+                    self.asset_prober.cache_header_for_tile(
+                        &file.params,
+                        self.s3_config.as_ref(),
+                        self.cache_ttl_secs,
+                    );
+                }
             }
             files.extend(asset_files.into_iter().map(|(factor, file)| StacTileFile {
                 item_id: unprobed.item_id.clone(),

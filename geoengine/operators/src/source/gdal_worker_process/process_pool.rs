@@ -3,7 +3,7 @@ use dashmap::{DashMap, mapref::entry::Entry};
 use lru::LruCache;
 use snafu::Snafu;
 use std::collections::VecDeque;
-use std::hash::{BuildHasherDefault, Hash, Hasher};
+use std::hash::{BuildHasherDefault, Hasher};
 use std::num::NonZeroUsize;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -17,7 +17,7 @@ use ipc_channel::ipc::{IpcReceiver, IpcSender};
 use rustc_hash::FxHasher;
 
 use super::{
-    GdalDatasetParameters, GdalProcessPoolAccess,
+    GdalProcessPoolAccess,
     process_common::{
         GdalIpcPayload, GdalRequest, IpcChannelMessage, IpcChannelResult, IpcProcessError,
         IpcProcessRasterResult, RasterInfo, WorkerRequest, WorkerResponse,
@@ -69,9 +69,6 @@ pub enum GdalProcessPoolError {
 
     WorkerPanic,
 
-    #[snafu(display("STAC S3 access is unavailable for this request"))]
-    S3AccessUnavailable,
-
     #[snafu(display("Timed out waiting for GDAL worker caches to be cleared"))]
     CacheClearTimeout,
 }
@@ -105,7 +102,6 @@ struct WorkerJob {
     request: IpcChannelMessage,
     respond_to: oneshot::Sender<ReadResult>,
     dataset_hash: u64,
-    access: Option<ReadAccessDispatch>,
 }
 
 #[derive(Debug, Clone)]
@@ -264,7 +260,6 @@ struct DispatchChoice {
 
 struct QueuedRequest {
     dataset_hash: u64,
-    access: Option<ReadAccessDispatch>,
     request: IpcChannelMessage,
     /// Closed once the leader task drops its receiver because all callers gave up (see
     /// `await_read_or_abandon`). The broker then drops the request instead of reading it.
@@ -641,13 +636,18 @@ impl GdalProcessPool {
 
             let companion_span = Some(tracing::Span::current());
 
-            let res = Self::execute_worker_read(
-                sender,
-                receiver,
-                job.request,
-                job.access,
-                &job.respond_to,
-            );
+            let res = sender
+                .send(WorkerRequest::Read(Box::new(job.request)))
+                .map_err(GdalProcessPoolError::from)
+                .and_then(|()| receiver.recv().map_err(GdalProcessPoolError::from))
+                .and_then(|response| match response {
+                    WorkerResponse::ReadResult(result) => Ok(result),
+                    WorkerResponse::CachesCleared => Err(IpcProcessError::IpcOther {
+                        msg: "Unexpected worker response: expected ReadResult, received CachesCleared"
+                            .to_owned(),
+                    }
+                    .into()),
+                });
 
             let is_dead = res.is_err();
             let read_failed = matches!(res, Ok(Err(_)));
@@ -671,52 +671,6 @@ impl GdalProcessPool {
                 read_failed,
             });
         }
-    }
-
-    fn worker_read(
-        sender: &IpcSender<WorkerRequest>,
-        receiver: &IpcReceiver<WorkerResponse>,
-        command: WorkerRequest,
-    ) -> Result<IpcProcessRasterResult, GdalProcessPoolError> {
-        sender
-            .send(command)
-            .map_err(GdalProcessPoolError::from)
-            .and_then(|()| receiver.recv().map_err(GdalProcessPoolError::from))
-            .and_then(|response| match response {
-                WorkerResponse::ReadResult(result) => Ok(result),
-                WorkerResponse::CachesCleared => Err(IpcProcessError::IpcOther {
-                    msg: "Unexpected worker response: expected CachesCleared, received ReadResult"
-                        .to_owned(),
-                }
-                .into()),
-            })
-    }
-
-    fn execute_worker_read(
-        sender: &IpcSender<WorkerRequest>,
-        receiver: &IpcReceiver<WorkerResponse>,
-        mut request: IpcChannelMessage,
-        access: Option<ReadAccessDispatch>,
-        respond_to: &oneshot::Sender<ReadResult>,
-    ) -> Result<IpcProcessRasterResult, GdalProcessPoolError> {
-        let prepared = access
-            .filter(|_| !respond_to.is_closed())
-            .map_or(Ok(()), |dispatch| {
-                dispatch
-                    .runtime
-                    .block_on(dispatch.access.prepare_read(&mut request.0.dataset_params))
-            });
-        if respond_to.is_closed() {
-            return Ok(Err(IpcProcessError::IpcOther {
-                msg: "GDAL read was abandoned".to_owned(),
-            }));
-        }
-        if prepared.is_err() {
-            return Ok(Err(IpcProcessError::IpcOther {
-                msg: "STAC S3 access is unavailable for this request".to_owned(),
-            }));
-        }
-        Self::worker_read(sender, receiver, WorkerRequest::Read(Box::new(request)))
     }
 
     fn respawn_worker(
@@ -1233,7 +1187,6 @@ impl BrokerState {
                 request: req.request,
                 respond_to: req.respond_to,
                 dataset_hash: req.dataset_hash,
-                access: req.access,
             })));
         }
 
@@ -1250,32 +1203,9 @@ fn calculate_grid_distance(a: &GridBoundingBox2D, b: &GridBoundingBox2D) -> u64 
     dy.max(dx)
 }
 
-/// Resolves credentials for a physical read after Geo Engine cache lookups.
-#[async_trait::async_trait]
-pub trait GdalReadAccess: Send + Sync + std::fmt::Debug {
-    /// Distinguishes completed file content across provider configurations.
-    fn content_namespace(&self) -> uuid::Uuid;
-    /// Keeps in-flight failures within the credential context that caused them.
-    fn read_scope(&self) -> uuid::Uuid;
-    /// Validates the requested physical read.
-    fn check_file(&self, params: &GdalDatasetParameters) -> Result<(), GdalProcessPoolError>;
-    /// Sets credentials on the dispatched copy of the dataset parameters.
-    async fn prepare_read(
-        &self,
-        params: &mut GdalDatasetParameters,
-    ) -> Result<(), GdalProcessPoolError>;
-}
-
 #[derive(Clone)]
 pub struct GdalPoolDispatcher {
     pool: Arc<GdalProcessPool>,
-    access: Option<Arc<dyn GdalReadAccess>>,
-}
-
-#[derive(Clone)]
-struct ReadAccessDispatch {
-    access: Arc<dyn GdalReadAccess>,
-    runtime: tokio::runtime::Handle,
 }
 
 struct LeaderCleanupGuard {
@@ -1354,18 +1284,7 @@ async fn await_read_or_abandon(
 
 impl GdalPoolDispatcher {
     pub fn new(pool: Arc<GdalProcessPool>) -> Self {
-        Self { pool, access: None }
-    }
-
-    /// Bind physical reads to the credential resolver supplied by loading info.
-    #[must_use]
-    pub fn with_access(mut self, access: Option<Arc<dyn GdalReadAccess>>) -> Self {
-        self.access = access;
-        self
-    }
-
-    pub(crate) fn access(&self) -> Option<&dyn GdalReadAccess> {
-        self.access.as_deref()
+        Self { pool }
     }
 
     /// Read gdal tiles.
@@ -1456,11 +1375,6 @@ impl GdalPoolDispatcher {
     > {
         let mut s = rustc_hash::FxHasher::default();
         request.full_hash(&mut s);
-        if let Some(access) = &self.access {
-            access.check_file(&request.0.dataset_params)?;
-            access.content_namespace().hash(&mut s);
-            access.read_scope().hash(&mut s);
-        }
         let tile_key = s.finish();
 
         let mut rx = {
@@ -1493,10 +1407,6 @@ impl GdalPoolDispatcher {
                 let pool_clone = self.pool.clone();
                 let request_clone = request.clone();
                 let parent_span = tracing::Span::current();
-                let access = self.access.clone().map(|access| ReadAccessDispatch {
-                    access,
-                    runtime: tokio::runtime::Handle::current(),
-                });
 
                 // DETACHED LEADER: runs to completion as long as at least one caller waits for the result
                 tokio::spawn(async move {
@@ -1516,7 +1426,6 @@ impl GdalPoolDispatcher {
                         .broker_tx
                         .send(BrokerCommand::Read(Box::new(QueuedRequest {
                             dataset_hash: routing_hash,
-                            access,
                             request: request_clone,
                             respond_to: oneshot_tx,
                         })))
@@ -2056,7 +1965,6 @@ mod tests {
             let (tx, rx) = oneshot::channel();
             pool.broker_tx
                 .send(BrokerCommand::Read(Box::new(QueuedRequest {
-                    access: None,
                     dataset_hash: 0,
                     request: request.request.clone(),
                     respond_to: tx,
@@ -2313,151 +2221,6 @@ mod tests {
         }
     }
 
-    #[tokio::test]
-    #[allow(clippy::too_many_lines)]
-    async fn it_switches_signing_credentials_on_the_same_s3_worker() {
-        use httptest::{
-            Expectation, Server, all_of,
-            matchers::{any, contains, matches, not, request},
-            responders::status_code,
-        };
-        use uuid::Uuid;
-
-        #[derive(Debug)]
-        struct Access(Uuid, Vec<(String, String)>);
-
-        #[async_trait::async_trait]
-        impl GdalReadAccess for Access {
-            fn content_namespace(&self) -> Uuid {
-                Uuid::nil()
-            }
-            fn read_scope(&self) -> Uuid {
-                self.0
-            }
-            fn check_file(&self, _: &GdalDatasetParameters) -> Result<(), GdalProcessPoolError> {
-                Ok(())
-            }
-            async fn prepare_read(
-                &self,
-                params: &mut GdalDatasetParameters,
-            ) -> Result<(), GdalProcessPoolError> {
-                params
-                    .gdal_config_options
-                    .get_or_insert_with(Vec::new)
-                    .extend(self.1.clone());
-                Ok(())
-            }
-        }
-
-        let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("data.tif");
-        {
-            let driver = gdal::DriverManager::get_driver_by_name("GTiff").unwrap();
-            let mut dataset = driver
-                .create_with_band_type::<u8, _>(&path, 1, 1, 1)
-                .unwrap();
-            dataset
-                .set_geo_transform(&[0., 1., 0., 0., 0., -1.])
-                .unwrap();
-            dataset.rasterband(1).unwrap().fill(42., None).unwrap();
-        }
-        let bytes = std::fs::read(path).unwrap();
-        let server = Server::run();
-        for (access, token) in [
-            ("access-a", Some("token-a")),
-            ("access-b", Some("token-b")),
-            ("access-static", None),
-        ] {
-            for method in ["HEAD", "GET"] {
-                let response = if method == "HEAD" {
-                    status_code(200)
-                        .insert_header("Content-Length", bytes.len().to_string())
-                        .body(Vec::new())
-                } else {
-                    status_code(200).body(bytes.clone())
-                };
-                let signing = all_of![
-                    request::method_path(method, "/bucket/data.tif"),
-                    request::headers(contains((
-                        "authorization",
-                        matches(format!("Credential={access}/"))
-                    ))),
-                ];
-                let expectation = if token.is_some() {
-                    Expectation::matching(all_of![
-                        signing,
-                        request::headers(contains(("x-amz-security-token", token.unwrap())))
-                    ])
-                } else {
-                    Expectation::matching(all_of![
-                        signing,
-                        request::headers(not(contains(("x-amz-security-token", any()))))
-                    ])
-                };
-                let expectation = if method == "HEAD" {
-                    expectation.times(..)
-                } else {
-                    expectation.times(1..)
-                };
-                server.expect(expectation.respond_with(response));
-            }
-        }
-
-        let pool = GdalProcessPool::new(
-            1,
-            1,
-            1,
-            DEFAULT_HEADER_CACHE_ENTRIES,
-            WorkerConfig::default(),
-        );
-        let client = GdalPoolDispatcher::new(pool);
-        for (access_key, session_token) in [
-            ("access-a", Some("token-a")),
-            ("access-b", Some("token-b")),
-            ("access-static", None),
-        ] {
-            let (mut job, _) = make_request(0, 1, window([0, 0], [0, 0]));
-            let params = &mut job.request.0.dataset_params;
-            params.file_path = "s3://bucket/data.tif".into();
-            params.width = 1;
-            params.height = 1;
-            params.no_data_value = None;
-            let mut options = vec![
-                (
-                    "AWS_S3_ENDPOINT".into(),
-                    server.url_str("").trim_end_matches('/').to_owned(),
-                ),
-                ("AWS_VIRTUAL_HOSTING".into(), "FALSE".into()),
-                ("GDAL_DISABLE_READDIR_ON_OPEN".into(), "EMPTY_DIR".into()),
-            ];
-            let bound = if let Some(token) = session_token {
-                client.clone().with_access(Some(Arc::new(Access(
-                    Uuid::new_v4(),
-                    vec![
-                        ("AWS_ACCESS_KEY_ID".into(), access_key.into()),
-                        ("AWS_SECRET_ACCESS_KEY".into(), "test-secret-key".into()),
-                        ("AWS_SESSION_TOKEN".into(), token.into()),
-                        ("AWS_HTTPS".into(), "NO".into()),
-                    ],
-                ))))
-            } else {
-                options.extend([
-                    ("AWS_ACCESS_KEY_ID".into(), access_key.into()),
-                    ("AWS_SECRET_ACCESS_KEY".into(), "test-secret-key".into()),
-                ]);
-                client.clone()
-            };
-            params.gdal_config_options = Some(options);
-            let GdalRequest::Read { read_advise, .. } = &mut job.request.0.request else {
-                panic!("expected a pixel read request");
-            };
-            read_advise.gdal_read_widow = GdalReadWindow::new([0, 0].into(), [1, 1].into());
-            let payload = bound.read_data::<u8>(job.request).await.unwrap();
-            assert!(matches!(payload.data_variant,
-                super::super::process_common::GdalDataGridVariant::AllValid { data } if data == vec![42]));
-        }
-    }
-
     fn make_request(
         dataset_hash: u64,
         band: usize,
@@ -2479,7 +2242,6 @@ mod tests {
             },
         });
         let req = Box::new(QueuedRequest {
-            access: None,
             dataset_hash,
             request: msg,
             respond_to: tx,

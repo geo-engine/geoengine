@@ -219,12 +219,11 @@ where
         query: QueryRectangle<Self::SpatialBounds, Self::Selection>,
         ctx: &'a dyn QueryContext,
     ) -> Result<BoxStream<'a, Result<Self::Output>>> {
-        let cache_key = self.cache_key.with_cache_partition(ctx.cache_partition());
         let shared_cache = ctx
             .cache()
             .expect("`SharedCache` extension should be set during `ProContext` creation");
 
-        let cache_result = shared_cache.query_cache(&cache_key, &query).await;
+        let cache_result = shared_cache.query_cache(&self.cache_key, &query).await;
 
         if let Ok(Some(cache_result)) = cache_result {
             // cache hit
@@ -240,7 +239,7 @@ where
         tracing::debug!("cache miss for operator {}", self.cache_key);
         let source_stream = self.processor.query(query.clone(), ctx).await?;
 
-        let query_id = shared_cache.insert_query(&cache_key, &query).await;
+        let query_id = shared_cache.insert_query(&self.cache_key, &query).await;
 
         if let Err(e) = query_id {
             tracing::debug!("could not insert query into cache: {e}");
@@ -252,6 +251,7 @@ where
         // lazily insert tiles into the cache as they are produced
         let (stream_event_sender, mut stream_event_receiver) = unbounded_channel();
 
+        let cache_key = self.cache_key.clone();
         let tile_cache = shared_cache.clone();
         crate::util::spawn(async move {
             while let Some(event) = stream_event_receiver.recv().await {

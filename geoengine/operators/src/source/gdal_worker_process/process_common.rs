@@ -206,8 +206,7 @@ pub struct RasterLevelLayout {
 pub type IpcProcessRasterResult = Result<IpcChannelResult, IpcProcessError>;
 
 /// Commands executed sequentially by each GDAL worker.
-/// Reads may carry credential-bearing parameters, so commands omit Debug.
-#[derive(Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize)]
 pub enum WorkerRequest {
     Read(Box<IpcChannelMessage>),
     ClearCaches,

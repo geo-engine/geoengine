@@ -223,27 +223,17 @@ pub(crate) fn session_scope(session: SessionId) -> uuid::Uuid {
 #[derive(Debug)]
 pub(super) struct FileAccess {
     pub access: ProviderAccess,
-    pub namespace: uuid::Uuid,
     pub static_s3: Option<super::StacProviderS3Config>,
     pub grants: super::ted::TedGrants,
     pub grant_revision: Arc<super::GrantRevision>,
     pub client: reqwest::Client,
 }
 
-#[async_trait]
-impl geoengine_operators::source::gdal_worker_process::GdalReadAccess for FileAccess {
-    fn content_namespace(&self) -> uuid::Uuid {
-        self.namespace
-    }
-
-    fn read_scope(&self) -> uuid::Uuid {
-        self.access.scope()
-    }
-
+impl FileAccess {
     fn check_file(
         &self,
         params: &geoengine_operators::source::gdal_worker_process::GdalDatasetParameters,
-    ) -> Result<(), geoengine_operators::source::gdal_worker_process::GdalProcessPoolError> {
+    ) -> Result<(), Error> {
         if !self.grant_revision.is_current()
             || matches!(self.access.mode, AccessMode::Unavailable)
             || !params
@@ -251,19 +241,37 @@ impl geoengine_operators::source::gdal_worker_process::GdalReadAccess for FileAc
                 .to_str()
                 .is_some_and(|href| self.access.permits_asset(href))
         {
-            return Err(geoengine_operators::source::gdal_worker_process::GdalProcessPoolError::S3AccessUnavailable);
+            return Err(Error::StacDelegationUnavailable);
         }
         Ok(())
     }
 
-    async fn prepare_read(
+    pub(super) async fn prepare_reads<'a>(
         &self,
-        params: &mut geoengine_operators::source::gdal_worker_process::GdalDatasetParameters,
-    ) -> Result<(), geoengine_operators::source::gdal_worker_process::GdalProcessPoolError> {
-        use geoengine_operators::source::gdal_worker_process::GdalProcessPoolError;
+        parameters: impl Iterator<
+            Item = &'a mut geoengine_operators::source::gdal_worker_process::GdalDatasetParameters,
+        > + Send,
+    ) -> Result<()> {
+        let mut credentials = None;
+        for params in parameters {
+            if self.needs_s3_credentials(params)? {
+                let current = match &mut credentials {
+                    Some(current) => current,
+                    None => credentials.insert(self.s3_credentials().await?),
+                };
+                current.clone().apply_to(params);
+            }
+        }
+        Ok(())
+    }
+
+    fn needs_s3_credentials(
+        &self,
+        params: &geoengine_operators::source::gdal_worker_process::GdalDatasetParameters,
+    ) -> Result<bool> {
         self.check_file(params)?;
         if !params.file_path.to_string_lossy().starts_with("s3://") {
-            return Ok(());
+            return Ok(false);
         }
         let endpoint_matches = params.gdal_config_options.as_ref().is_some_and(|options| {
             let mut endpoints = options.iter().filter(|(key, _)| key == "AWS_S3_ENDPOINT");
@@ -272,12 +280,16 @@ impl geoengine_operators::source::gdal_worker_process::GdalReadAccess for FileAc
             }) && endpoints.next().is_none()
         });
         if !endpoint_matches {
-            return Err(GdalProcessPoolError::S3AccessUnavailable);
+            return Err(Error::StacDelegationUnavailable);
         }
 
+        Ok(true)
+    }
+
+    async fn s3_credentials(&self) -> Result<S3ReadCredentials> {
         match &self.access.mode {
             AccessMode::Oidc { session, .. } => {
-                let credentials = self
+                return self
                     .grants
                     .credentials(
                         &self.client,
@@ -285,31 +297,27 @@ impl geoengine_operators::source::gdal_worker_process::GdalReadAccess for FileAc
                         session.as_ref(),
                         &self.grant_revision,
                     )
-                    .await?;
-                credentials.apply_to(params);
-                return Ok(());
+                    .await;
             }
             AccessMode::Anonymous(session) => {
                 session
                     .validate()
                     .await
-                    .map_err(|_| GdalProcessPoolError::S3AccessUnavailable)?;
+                    .map_err(|_| Error::StacDelegationUnavailable)?;
             }
-            AccessMode::Unavailable => return Err(GdalProcessPoolError::S3AccessUnavailable),
+            AccessMode::Unavailable => return Err(Error::StacDelegationUnavailable),
             AccessMode::Service => {}
         }
         let keys = self
             .static_s3
             .as_ref()
             .and_then(|config| Some((config.access_key.clone()?, config.secret_key.clone()?)))
-            .ok_or(GdalProcessPoolError::S3AccessUnavailable)?;
-        let credentials = S3ReadCredentials {
+            .ok_or(Error::StacDelegationUnavailable)?;
+        Ok(S3ReadCredentials {
             access_key: keys.0,
             secret_key: keys.1,
             session_token: String::new(),
-        };
-        credentials.apply_to(params);
-        Ok(())
+        })
     }
 }
 

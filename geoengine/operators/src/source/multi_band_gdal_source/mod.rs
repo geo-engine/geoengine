@@ -275,12 +275,9 @@ where
             trace!(loading_info_ms, "loading_info timing");
         }
 
-        let gdal_worker = ctx
-            .get_gdal_worker()
-            .with_access(loading_info.read_access.clone());
+        let gdal_worker = ctx.get_gdal_worker();
         let read_ahead = ctx.gdal_read_ahead().multi_band_gdal_source;
-        let blocks =
-            BlockIo::from_query_context(ctx).map(|blocks| blocks.with_worker(gdal_worker.clone()));
+        let blocks = BlockIo::from_query_context(ctx);
         let time_steps = loading_info.time_steps().to_vec();
         let bands = query.attributes().clone().as_vec();
         let spatial_tiles = tiling_strategy

@@ -138,13 +138,6 @@ impl BlockIo {
         })
     }
 
-    /// Use the request's credential resolver for physical block reads.
-    #[must_use]
-    pub fn with_worker(mut self, worker: GdalPoolDispatcher) -> Self {
-        self.reader = worker.into();
-        self
-    }
-
     /// Whether the file of `params` is read through blocks: with [`BlockReadMode::Auto`] only
     /// remote files.
     pub fn reads(&self, params: &GdalDatasetParameters) -> bool {
@@ -232,11 +225,7 @@ impl BlockIo {
     where
         T: Pixel + GdalType + FromPrimitive + SupportedRasterDataType,
     {
-        let access = self.reader.dispatcher().access();
-        if let Some(access) = access {
-            access.check_file(params)?;
-        }
-        let file = file_id_with_access(params, access);
+        let file = file_id(params);
         let Some(Header { info, newly_cached }) = self.header(params, &file, cache_hint).await?
         else {
             return Ok(GdalProcessReadResult::FileNotFoundAsNoData);
@@ -791,24 +780,6 @@ pub fn file_id(params: &GdalDatasetParameters) -> Arc<str> {
     serde_json::to_string(params)
         .expect("dataset parameters serialize to JSON")
         .into()
-}
-
-/// Identify completed headers and blocks within a provider and caller's credential scope.
-pub fn file_id_with_access(
-    params: &GdalDatasetParameters,
-    access: Option<&dyn crate::source::gdal_worker_process::GdalReadAccess>,
-) -> Arc<str> {
-    let file = file_id(params);
-    if let Some(access) = access {
-        format!(
-            "{}:{}:{file}",
-            access.content_namespace(),
-            access.read_scope()
-        )
-        .into()
-    } else {
-        file
-    }
 }
 
 fn block_key<T: Pixel>(file: &Arc<str>, level_window: &LevelWindow, block: [usize; 2]) -> BlockKey {

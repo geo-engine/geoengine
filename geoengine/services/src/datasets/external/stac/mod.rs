@@ -503,7 +503,6 @@ pub struct StacDataProvider {
     grid: StacGrid,
     /// Reads the headers of assets that lack grid metadata
     asset_prober: asset_probe::AssetProber,
-    storage_namespace: uuid::Uuid,
     grant_revision: Arc<GrantRevision>,
 }
 
@@ -563,7 +562,6 @@ impl StacDataProvider {
             builder = builder.redirect(reqwest::redirect::Policy::none());
         }
         let mut client = StacClient::new(builder.build()?, &definition.api_url, request_registry)?;
-        let storage_namespace = uuid::Uuid::new_v4();
         client.access = profile.map(|profile| delegation::ProviderAccess {
             profile: Arc::new(profile),
             mode: delegation::AccessMode::Service,
@@ -587,27 +585,19 @@ impl StacDataProvider {
             item_time: definition.item_time.unwrap_or_default(),
             grid,
             asset_prober: asset_probe::AssetProber::new(gdal_process_pool),
-            storage_namespace,
             grant_revision,
         })
     }
 
-    fn file_access(
-        &self,
-    ) -> Option<Arc<dyn geoengine_operators::source::gdal_worker_process::GdalReadAccess>> {
+    fn file_access(&self) -> Option<Arc<delegation::FileAccess>> {
         self.client.access.clone().map(|access| {
             Arc::new(delegation::FileAccess {
                 access,
-                namespace: uuid::Uuid::new_v5(
-                    &self.storage_namespace,
-                    &self.query_cache.generation().to_le_bytes(),
-                ),
                 static_s3: self.s3_config.clone(),
                 grants: self.client.request_registry.ted_grants.clone(),
                 grant_revision: self.grant_revision.clone(),
                 client: self.client.http_client().clone(),
             })
-                as Arc<dyn geoengine_operators::source::gdal_worker_process::GdalReadAccess>
         })
     }
 

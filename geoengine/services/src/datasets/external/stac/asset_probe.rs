@@ -16,7 +16,7 @@ use geoengine_datatypes::primitives::{CacheHint, CacheTtlSeconds, Coordinate2D};
 use geoengine_datatypes::raster::{GeoTransform, RasterDataType};
 use geoengine_datatypes::spatial_reference::SpatialReference;
 use geoengine_datatypes::util::NonZeroFiniteF64;
-use geoengine_operators::source::gdal_read::file_id_with_access;
+use geoengine_operators::source::gdal_read::file_id;
 use geoengine_operators::source::gdal_worker_process::{
     GdalPoolDispatcher, GdalPoolReader, GdalProcessPool, GdalProcessPoolError, RasterInfo,
 };
@@ -115,22 +115,41 @@ impl AssetProber {
             .await
     }
 
-    pub(crate) async fn probe_with_access(
+    pub(super) async fn probe_with_access(
         &self,
         file_path: PathBuf,
         s3_config: Option<&StacProviderS3Config>,
         cache_ttl: Option<CacheTtlSeconds>,
-        access: Option<Arc<dyn geoengine_operators::source::gdal_worker_process::GdalReadAccess>>,
+        access: Option<Arc<super::delegation::FileAccess>>,
     ) -> Result<AssetProbe, AssetProbeError> {
-        let params = header_params(file_path.clone(), s3_config);
-        if let Some(access) = &access {
+        if let Some(access) = access {
+            let mut params = header_params(file_path.clone(), s3_config);
+            let error = || {
+                GdalProcessPoolError::IpcProcessError {
+                source: geoengine_operators::source::gdal_worker_process::process_common::IpcProcessError::IpcOther {
+                    msg: "STAC asset header read failed".to_owned(),
+                },
+            }
+            };
             access
-                .check_file(&params)
+                .prepare_reads(std::iter::once(&mut params))
+                .await
+                .map_err(|_| error())
                 .context(error::Read { path: &file_path })?;
+            let info = self
+                .reader()
+                .read_raster_info(params)
+                .await
+                .map_err(|_| error())
+                .context(error::Read { path: &file_path })?;
+            return asset_probe_from_raster_info(&info, file_path);
         }
-        let cache_key = file_id_with_access(&params, access.as_deref());
-        let reader =
-            GdalPoolReader::from(GdalPoolDispatcher::new(self.pool.clone()).with_access(access));
+        let params = header_params(file_path.clone(), s3_config);
+        let reader = self.reader();
+        // the placeholder grid is the same for every probe of the file, so the parameters
+        // identify the file and its options
+        let cache_key = file_id(&params);
+
         let info = match reader.cached_header(&cache_key) {
             Some(info) => info,
             None => {
@@ -148,12 +167,17 @@ impl AssetProber {
         asset_probe_from_raster_info(&info, file_path)
     }
 
-    pub(crate) fn cache_header_for_tile_with_access(
+    /// Caches the probed header of the file that `tile_params` read also under the key of
+    /// `tile_params`, which the block reader looks it up by, so the first tile of the file does
+    /// not read its header again.
+    ///
+    /// Only if the header is cached for `cache_ttl` and describes what `tile_params` read: band
+    /// 1 of the file, opened with the same options as the probe.
+    pub fn cache_header_for_tile(
         &self,
         tile_params: &GdalDatasetParameters,
         s3_config: Option<&StacProviderS3Config>,
         cache_ttl: Option<CacheTtlSeconds>,
-        access: Option<&dyn geoengine_operators::source::gdal_worker_process::GdalReadAccess>,
     ) {
         let Some(ttl) = cache_ttl else {
             return;
@@ -166,10 +190,12 @@ impl AssetProber {
             return;
         }
         let reader = self.reader();
-        let probe_key = file_id_with_access(&probe_params, access);
-        if let Some(info) = reader.cached_header(&probe_key) {
-            let tile_key = file_id_with_access(tile_params, access);
-            reader.cache_header(tile_key, info, CacheHint::seconds(ttl.seconds()));
+        if let Some(info) = reader.cached_header(&file_id(&probe_params)) {
+            reader.cache_header(
+                file_id(tile_params),
+                info,
+                CacheHint::seconds(ttl.seconds()),
+            );
         }
     }
 

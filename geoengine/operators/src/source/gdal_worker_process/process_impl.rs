@@ -401,23 +401,10 @@ impl GdalDatasetHolder {
         Self::is_hit(self.params.as_ref(), params)
     }
 
-    /// GDAL's process-wide VSI cache can reuse data across dataset opens.
-    pub fn clear_on_s3_option_change(&mut self, next: &GdalDatasetParameters) {
-        let previous_options = self
-            .params
-            .as_ref()
-            .and_then(GdalDatasetParameters::scoped_s3_options);
-        if previous_options != next.scoped_s3_options() {
-            self.clear_caches();
-        }
-    }
-
     /// Close the retained dataset before clearing GDAL's process-wide remote file caches.
     pub fn clear_caches(&mut self) {
         // Closing the dataset releases raster blocks and per-file VSI caches.
-        drop(self.dataset.take());
-        self.params = None;
-        self.thread_local = None;
+        drop(self.clear());
         // SAFETY: this worker processes commands sequentially, with no open dataset remaining.
         unsafe { gdal_sys::VSICurlClearCache() };
     }
@@ -456,9 +443,6 @@ impl GdalHandling {
         error: &IpcProcessError,
         decision: RetryDecision,
     ) {
-        if dataset_params.scoped_s3_options().is_some() {
-            return;
-        }
         let path = dataset_params.file_path.display();
         let max_attempts = limits.max_retries.saturating_add(1);
         match decision {

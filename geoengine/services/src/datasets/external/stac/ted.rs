@@ -1,8 +1,8 @@
 use super::delegation::{DelegationProfile, S3ReadCredentials, SessionAccess};
 use crate::contexts::SessionId;
+use crate::error::Error;
 use chrono::{DateTime, TimeDelta, Utc};
 use geoengine_datatypes::dataset::DataProviderId;
-use geoengine_operators::source::gdal_worker_process::GdalProcessPoolError;
 use moka::future::Cache;
 use reqwest::{Client, StatusCode};
 use serde::Deserialize;
@@ -187,8 +187,8 @@ impl TedGrants {
         profile: &Arc<DelegationProfile>,
         session: &dyn SessionAccess,
         revision: &Arc<GrantRevision>,
-    ) -> Result<S3ReadCredentials, GdalProcessPoolError> {
-        let unavailable = GdalProcessPoolError::S3AccessUnavailable;
+    ) -> Result<S3ReadCredentials, Error> {
+        let unavailable = Error::StacDelegationUnavailable;
         if !revision.is_current() {
             return Err(unavailable);
         }
@@ -205,7 +205,10 @@ impl TedGrants {
         let completed_key = (key.clone(), slot.id);
         let mut retry_after = slot.retry_after.lock().await;
 
-        session.validate().await.map_err(|_| unavailable.clone())?;
+        session
+            .validate()
+            .await
+            .map_err(|_| Error::StacDelegationUnavailable)?;
         if !self
             .slots
             .get(&key)
@@ -344,7 +347,7 @@ impl Grant {
         expires_at - Utc::now() >= MIN_READ_VALIDITY
     }
 
-    fn from_response(value: TedResponse) -> Result<Self, GdalProcessPoolError> {
+    fn from_response(value: TedResponse) -> Result<Self, Error> {
         if !Self::has_read_validity(value.expiration)
             || [
                 &value.access_key_id,
@@ -354,7 +357,7 @@ impl Grant {
             .into_iter()
             .any(|secret| secret.trim().is_empty() || secret.chars().any(char::is_control))
         {
-            return Err(GdalProcessPoolError::S3AccessUnavailable);
+            return Err(Error::StacDelegationUnavailable);
         }
         Ok(Self {
             expires_at: value.expiration,

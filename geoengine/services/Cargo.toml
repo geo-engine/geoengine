@@ -45,6 +45,7 @@ actix-web-httpauth = { workspace = true }
 actix-ws = { workspace = true }
 aes-gcm = { workspace = true }
 anyhow = { workspace = true }
+async-stream = { workspace = true }
 async-trait = { workspace = true }
 base64 = { workspace = true }
 bb8-postgres = { workspace = true }

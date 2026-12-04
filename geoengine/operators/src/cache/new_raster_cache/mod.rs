@@ -1253,8 +1253,7 @@ where
         ctx: &dyn QueryContext,
     ) -> Result<RasterTile2D<T>> {
         let key = CacheKey::Tile((
-            self.canonic_operator_name
-                .with_cache_partition(ctx.cache_partition()),
+            self.canonic_operator_name.clone(),
             job.band,
             time_interval,
             job.tile_info.global_upper_left_pixel_idx(),
