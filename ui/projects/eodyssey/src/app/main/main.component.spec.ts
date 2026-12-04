@@ -178,7 +178,7 @@ describe('EOdyssey debug reprojection', () => {
         layers.selectedPreset.mockReturnValue({connectorId: 'selected', layerId: 'preset'});
         fixture.detectChanges();
         const tileLayer = fixture.debugElement.query(By.css('geoengine-ol-ogc-api-map-tile-layer'));
-        expect(tileLayer.properties['dataLayerId']).toBe('preset');
+        expect(tileLayer.properties['layerId']).toBe('preset');
         expect(tileLayer.properties['isVisible']).toBe(false);
         expect(tileLayer.properties['minTileMatrixIndex']).toBe(6);
 
