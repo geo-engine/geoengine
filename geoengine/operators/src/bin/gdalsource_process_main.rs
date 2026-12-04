@@ -4,8 +4,7 @@ use std::num::NonZeroUsize;
 use gdal::raster::GdalType;
 use geoengine_datatypes::raster::Pixel;
 use geoengine_operators::source::gdal_worker_process::{
-    GdalDatasetParameters, OpenTelemetryConfig, S3ReadCredentials, WorkerConfig,
-    WorkerLoggingConfig,
+    GdalDatasetParameters, OpenTelemetryConfig, WorkerConfig, WorkerLoggingConfig,
     process_common::{
         GdalIpcBytePayload, GdalReadAdvise, GdalRequest, IpcChannelMessagePayload,
         IpcChannelResult, IpcProcessError, IpcProcessRasterResult, WorkerRequest, WorkerResponse,
@@ -315,36 +314,6 @@ fn raster_type_dispatch(
     }
 }
 
-fn apply_s3_credentials(params: &mut GdalDatasetParameters, credentials: S3ReadCredentials) {
-    params
-        .gdal_config_options
-        .get_or_insert_with(Vec::new)
-        .extend([
-            ("AWS_ACCESS_KEY_ID".to_owned(), credentials.access_key),
-            ("AWS_SECRET_ACCESS_KEY".to_owned(), credentials.secret_key),
-            (
-                "AWS_SESSION_TOKEN".to_owned(),
-                credentials.session_token.unwrap_or_default(),
-            ),
-            ("CPL_CURL_VERBOSE".to_owned(), "NO".to_owned()),
-            ("CPL_VSIL_CURL_USE_S3_REDIRECT".to_owned(), "NO".to_owned()),
-            (
-                "CPL_VSIL_CURL_AUTHORIZATION_HEADER_ALLOWED_IF_REDIRECT".to_owned(),
-                "NO".to_owned(),
-            ),
-            ("AWS_NO_SIGN_REQUEST".to_owned(), "NO".to_owned()),
-            (
-                "AWS_HTTPS".to_owned(),
-                if credentials.endpoint.starts_with("https://") {
-                    "YES"
-                } else {
-                    "NO"
-                }
-                .to_owned(),
-            ),
-        ]);
-}
-
 fn run(token: Token, retry: WorkerRetryConfig) {
     let (sender, receiver) = match setup_client::<WorkerRequest, WorkerResponse>(token) {
         Ok(pair) => pair,
@@ -363,14 +332,12 @@ fn run(token: Token, retry: WorkerRetryConfig) {
                 }
                 (message.0, false)
             }
-            WorkerRequest::ReadWithS3Credentials(message, credentials) => {
-                if retained_grant != Some(credentials.generation) {
+            WorkerRequest::ReadWithCredentials(message, generation) => {
+                if retained_grant != Some(generation) {
                     dataset_cache.clear_caches();
                 }
-                retained_grant = Some(credentials.generation);
-                let mut payload = message.0;
-                apply_s3_credentials(&mut payload.dataset_params, credentials);
-                (payload, true)
+                retained_grant = Some(generation);
+                (message.0, true)
             }
             WorkerRequest::ClearCaches => {
                 retained_grant = None;

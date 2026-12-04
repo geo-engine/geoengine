@@ -1,8 +1,8 @@
-use super::delegation::{DelegationProfile, SessionAccess};
+use super::delegation::{DelegationProfile, S3ReadCredentials, SessionAccess};
 use crate::contexts::SessionId;
 use chrono::{DateTime, TimeDelta, Utc};
 use geoengine_datatypes::dataset::DataProviderId;
-use geoengine_operators::source::gdal_worker_process::{GdalProcessPoolError, S3ReadCredentials};
+use geoengine_operators::source::gdal_worker_process::GdalProcessPoolError;
 use moka::future::Cache;
 use reqwest::{Client, StatusCode};
 use serde::Deserialize;
@@ -295,8 +295,7 @@ impl TedGrants {
                         .json()
                         .await
                         .map_err(|_| IssuanceFailure::terminal())?;
-                    return Grant::from_response(result, profile.s3_endpoint.as_str())
-                        .map_err(|_| IssuanceFailure::terminal());
+                    return Grant::from_response(result).map_err(|_| IssuanceFailure::terminal());
                 }
                 Ok(response) if response.status() == StatusCode::UNAUTHORIZED && !refreshed => {
                     refreshed = true;
@@ -345,7 +344,7 @@ impl Grant {
         expires_at - Utc::now() >= MIN_READ_VALIDITY
     }
 
-    fn from_response(value: TedResponse, endpoint: &str) -> Result<Self, GdalProcessPoolError> {
+    fn from_response(value: TedResponse) -> Result<Self, GdalProcessPoolError> {
         if !Self::has_read_validity(value.expiration)
             || [
                 &value.access_key_id,
@@ -360,10 +359,9 @@ impl Grant {
         Ok(Self {
             expires_at: value.expiration,
             credentials: S3ReadCredentials {
-                endpoint: endpoint.to_owned(),
                 access_key: value.access_key_id,
                 secret_key: value.secret_access_key,
-                session_token: Some(value.session_token),
+                session_token: value.session_token,
                 generation: Uuid::new_v4(),
             },
         })
@@ -697,18 +695,8 @@ mod tests {
             expiration,
         };
         assert!(
-            Grant::from_response(
-                response(Utc::now() + TimeDelta::seconds(15), "token"),
-                "https://s3.example"
-            )
-            .is_err()
+            Grant::from_response(response(Utc::now() + TimeDelta::seconds(15), "token")).is_err()
         );
-        assert!(
-            Grant::from_response(
-                response(Utc::now() + TimeDelta::seconds(60), ""),
-                "https://s3.example"
-            )
-            .is_err()
-        );
+        assert!(Grant::from_response(response(Utc::now() + TimeDelta::seconds(60), "")).is_err());
     }
 }

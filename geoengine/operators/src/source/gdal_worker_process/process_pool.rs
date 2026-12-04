@@ -17,7 +17,7 @@ use ipc_channel::ipc::{IpcReceiver, IpcSender};
 use rustc_hash::FxHasher;
 
 use super::{
-    GdalProcessPoolAccess,
+    GdalDatasetParameters, GdalProcessPoolAccess,
     process_common::{
         GdalIpcPayload, GdalRequest, IpcChannelMessage, IpcChannelResult, IpcProcessError,
         IpcProcessRasterResult, RasterInfo, WorkerRequest, WorkerResponse,
@@ -695,24 +695,24 @@ impl GdalProcessPool {
     fn execute_worker_read(
         sender: &IpcSender<WorkerRequest>,
         receiver: &IpcReceiver<WorkerResponse>,
-        request: IpcChannelMessage,
+        mut request: IpcChannelMessage,
         access: Option<ReadAccessDispatch>,
         respond_to: &oneshot::Sender<ReadResult>,
     ) -> Result<IpcProcessRasterResult, GdalProcessPoolError> {
-        let credentials = access
+        let generation = access
             .filter(|_| !respond_to.is_closed())
             .map_or(Ok(None), |dispatch| {
                 dispatch
                     .runtime
-                    .block_on(dispatch.access.credentials(&request.0.dataset_params))
+                    .block_on(dispatch.access.prepare_read(&mut request.0.dataset_params))
             });
         if respond_to.is_closed() {
             return Ok(Err(IpcProcessError::IpcOther {
                 msg: "GDAL read was abandoned".to_owned(),
             }));
         }
-        let credentials = match credentials {
-            Ok(credentials) => credentials,
+        let generation = match generation {
+            Ok(generation) => generation,
             Err(_) => {
                 return Ok(Err(IpcProcessError::IpcOther {
                     msg: "STAC S3 access is unavailable for this request".to_owned(),
@@ -720,8 +720,8 @@ impl GdalProcessPool {
             }
         };
         let request = Box::new(request);
-        let command = match credentials {
-            Some(credentials) => WorkerRequest::ReadWithS3Credentials(request, credentials),
+        let command = match generation {
+            Some(generation) => WorkerRequest::ReadWithCredentials(request, generation),
             None => WorkerRequest::Read(request),
         };
         Self::worker_read(sender, receiver, command)
@@ -1258,15 +1258,33 @@ fn calculate_grid_distance(a: &GridBoundingBox2D, b: &GridBoundingBox2D) -> u64 
     dy.max(dx)
 }
 
+/// Resolves credentials for a physical read after Geo Engine cache lookups.
+#[async_trait::async_trait]
+pub trait GdalReadAccess: Send + Sync + std::fmt::Debug {
+    /// Distinguishes completed file content across provider configurations.
+    fn content_namespace(&self) -> uuid::Uuid;
+    /// Keeps in-flight failures within the credential context that caused them.
+    fn read_scope(&self) -> uuid::Uuid;
+    /// Validates the requested physical read.
+    fn check_file(&self, params: &GdalDatasetParameters) -> Result<(), GdalProcessPoolError>;
+    /// Sets credentials on the dispatched copy of the dataset parameters.
+    /// The returned generation identifies the credential context retained by the worker.
+    /// Returns `None` if the original parameters can be used as-is.
+    async fn prepare_read(
+        &self,
+        params: &mut GdalDatasetParameters,
+    ) -> Result<Option<uuid::Uuid>, GdalProcessPoolError>;
+}
+
 #[derive(Clone)]
 pub struct GdalPoolDispatcher {
     pool: Arc<GdalProcessPool>,
-    access: Option<Arc<dyn super::GdalReadAccess>>,
+    access: Option<Arc<dyn GdalReadAccess>>,
 }
 
 #[derive(Clone)]
 struct ReadAccessDispatch {
-    access: Arc<dyn super::GdalReadAccess>,
+    access: Arc<dyn GdalReadAccess>,
     runtime: tokio::runtime::Handle,
 }
 
@@ -1351,12 +1369,12 @@ impl GdalPoolDispatcher {
 
     /// Bind physical reads to the credential resolver supplied by loading info.
     #[must_use]
-    pub fn with_access(mut self, access: Option<Arc<dyn super::GdalReadAccess>>) -> Self {
+    pub fn with_access(mut self, access: Option<Arc<dyn GdalReadAccess>>) -> Self {
         self.access = access;
         self
     }
 
-    pub(crate) fn access(&self) -> Option<&dyn super::GdalReadAccess> {
+    pub(crate) fn access(&self) -> Option<&dyn GdalReadAccess> {
         self.access.as_deref()
     }
 
@@ -2308,7 +2326,6 @@ mod tests {
     #[tokio::test]
     #[allow(clippy::too_many_lines)]
     async fn it_switches_signing_credentials_on_the_same_s3_worker() {
-        use crate::source::gdal_worker_process::{GdalReadAccess, S3ReadCredentials};
         use httptest::{
             Expectation, Server, all_of,
             matchers::{any, contains, matches, not, request},
@@ -2317,7 +2334,7 @@ mod tests {
         use uuid::Uuid;
 
         #[derive(Debug)]
-        struct Access(S3ReadCredentials);
+        struct Access(uuid::Uuid, Vec<(String, String)>);
 
         #[async_trait::async_trait]
         impl GdalReadAccess for Access {
@@ -2325,16 +2342,20 @@ mod tests {
                 Uuid::nil()
             }
             fn read_scope(&self) -> Uuid {
-                self.0.generation
+                self.0
             }
             fn check_file(&self, _: &GdalDatasetParameters) -> Result<(), GdalProcessPoolError> {
                 Ok(())
             }
-            async fn credentials(
+            async fn prepare_read(
                 &self,
-                _: &GdalDatasetParameters,
-            ) -> Result<Option<S3ReadCredentials>, GdalProcessPoolError> {
-                Ok(Some(self.0.clone()))
+                params: &mut GdalDatasetParameters,
+            ) -> Result<Option<Uuid>, GdalProcessPoolError> {
+                params
+                    .gdal_config_options
+                    .get_or_insert_with(Vec::new)
+                    .extend(self.1.clone());
+                Ok(Some(self.0))
             }
         }
 
@@ -2420,15 +2441,15 @@ mod tests {
                 ("GDAL_DISABLE_READDIR_ON_OPEN".into(), "EMPTY_DIR".into()),
             ];
             let bound = if let Some(token) = session_token {
-                client
-                    .clone()
-                    .with_access(Some(Arc::new(Access(S3ReadCredentials {
-                        endpoint: server.url_str("/"),
-                        access_key: access_key.into(),
-                        secret_key: "test-secret-key".into(),
-                        session_token: Some(token.into()),
-                        generation: Uuid::new_v4(),
-                    }))))
+                client.clone().with_access(Some(Arc::new(Access(
+                    Uuid::new_v4(),
+                    vec![
+                        ("AWS_ACCESS_KEY_ID".into(), access_key.into()),
+                        ("AWS_SECRET_ACCESS_KEY".into(), "test-secret-key".into()),
+                        ("AWS_SESSION_TOKEN".into(), token.into()),
+                        ("AWS_HTTPS".into(), "NO".into()),
+                    ],
+                ))))
             } else {
                 options.extend([
                     ("AWS_ACCESS_KEY_ID".into(), access_key.into()),

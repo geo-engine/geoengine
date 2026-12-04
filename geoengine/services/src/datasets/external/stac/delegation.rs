@@ -256,16 +256,14 @@ impl geoengine_operators::source::gdal_worker_process::GdalReadAccess for FileAc
         Ok(())
     }
 
-    async fn credentials(
+    async fn prepare_read(
         &self,
-        params: &geoengine_operators::source::gdal_worker_process::GdalDatasetParameters,
+        params: &mut geoengine_operators::source::gdal_worker_process::GdalDatasetParameters,
     ) -> Result<
-        Option<geoengine_operators::source::gdal_worker_process::S3ReadCredentials>,
+        Option<uuid::Uuid>,
         geoengine_operators::source::gdal_worker_process::GdalProcessPoolError,
     > {
-        use geoengine_operators::source::gdal_worker_process::{
-            GdalProcessPoolError, S3ReadCredentials,
-        };
+        use geoengine_operators::source::gdal_worker_process::GdalProcessPoolError;
         self.check_file(params)?;
         if !params.file_path.to_string_lossy().starts_with("s3://") {
             return Ok(None);
@@ -282,7 +280,7 @@ impl geoengine_operators::source::gdal_worker_process::GdalReadAccess for FileAc
 
         match &self.access.mode {
             AccessMode::Oidc { session, .. } => {
-                return self
+                let credentials = self
                     .grants
                     .credentials(
                         &self.client,
@@ -290,8 +288,8 @@ impl geoengine_operators::source::gdal_worker_process::GdalReadAccess for FileAc
                         session.as_ref(),
                         &self.grant_revision,
                     )
-                    .await
-                    .map(Some);
+                    .await?;
+                return Ok(Some(credentials.apply_to(params)));
             }
             AccessMode::Anonymous(session) => {
                 session
@@ -307,12 +305,46 @@ impl geoengine_operators::source::gdal_worker_process::GdalReadAccess for FileAc
             .as_ref()
             .and_then(|config| Some((config.access_key.clone()?, config.secret_key.clone()?)))
             .ok_or(GdalProcessPoolError::S3AccessUnavailable)?;
-        Ok(Some(S3ReadCredentials {
-            endpoint: self.access.profile.s3_endpoint.to_string(),
+        let credentials = S3ReadCredentials {
             access_key: keys.0,
             secret_key: keys.1,
-            session_token: None,
+            session_token: String::new(),
             generation: self.namespace,
-        }))
+        };
+        Ok(Some(credentials.apply_to(params)))
+    }
+}
+
+#[derive(Clone)]
+pub(super) struct S3ReadCredentials {
+    pub access_key: String,
+    pub secret_key: String,
+    pub session_token: String,
+    pub generation: uuid::Uuid,
+}
+
+impl S3ReadCredentials {
+    /// Applies credentials and options for a validated HTTPS STAC storage endpoint.
+    fn apply_to(
+        self,
+        params: &mut geoengine_operators::source::gdal_worker_process::GdalDatasetParameters,
+    ) -> uuid::Uuid {
+        params
+            .gdal_config_options
+            .get_or_insert_with(Vec::new)
+            .extend([
+                ("AWS_ACCESS_KEY_ID".into(), self.access_key),
+                ("AWS_SECRET_ACCESS_KEY".into(), self.secret_key),
+                ("AWS_SESSION_TOKEN".into(), self.session_token),
+                ("CPL_CURL_VERBOSE".into(), "NO".into()),
+                ("CPL_VSIL_CURL_USE_S3_REDIRECT".into(), "NO".into()),
+                (
+                    "CPL_VSIL_CURL_AUTHORIZATION_HEADER_ALLOWED_IF_REDIRECT".into(),
+                    "NO".into(),
+                ),
+                ("AWS_NO_SIGN_REQUEST".into(), "NO".into()),
+                ("AWS_HTTPS".into(), "YES".into()),
+            ]);
+        self.generation
     }
 }
