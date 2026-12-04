@@ -321,26 +321,12 @@ fn run(token: Token, retry: WorkerRetryConfig) {
     };
 
     let mut dataset_cache = GdalDatasetHolder::new(retry);
-    let mut retained_grant = None;
 
     // Loop runs indefinitely, reusing the process and its GDAL dataset cache
     while let Ok(message) = receiver.recv() {
-        let (payload, isolated_read) = match message {
-            WorkerRequest::Read(message) => {
-                if retained_grant.take().is_some() {
-                    dataset_cache.clear_caches();
-                }
-                (message.0, false)
-            }
-            WorkerRequest::ReadWithCredentials(message, generation) => {
-                if retained_grant != Some(generation) {
-                    dataset_cache.clear_caches();
-                }
-                retained_grant = Some(generation);
-                (message.0, true)
-            }
+        let payload = match message {
+            WorkerRequest::Read(message) => message.0,
             WorkerRequest::ClearCaches => {
-                retained_grant = None;
                 dataset_cache.clear_caches();
                 if sender.send(WorkerResponse::CachesCleared).is_err() {
                     break;
@@ -348,6 +334,9 @@ fn run(token: Token, retry: WorkerRetryConfig) {
                 continue;
             }
         };
+
+        let isolated_read = payload.dataset_params.scoped_s3_options().is_some();
+        dataset_cache.clear_on_s3_option_change(&payload.dataset_params);
 
         let _span = tracing::debug_span!(
             "gdal_worker_read_tile",
@@ -361,7 +350,6 @@ fn run(token: Token, retry: WorkerRetryConfig) {
         PRIVATE_GDAL_READ.store(isolated_read, std::sync::atomic::Ordering::Relaxed);
         let mut result = handle_request(payload, &mut dataset_cache);
         if isolated_read && result.is_err() {
-            retained_grant = None;
             dataset_cache.clear_caches();
             result = result.map_err(|error| match error {
                 IpcProcessError::GdalError { kind, .. } => IpcProcessError::GdalError {

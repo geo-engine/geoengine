@@ -362,7 +362,6 @@ impl Grant {
                 access_key: value.access_key_id,
                 secret_key: value.secret_access_key,
                 session_token: value.session_token,
-                generation: Uuid::new_v4(),
             },
         })
     }
@@ -442,7 +441,10 @@ mod tests {
     #[tokio::test]
     async fn it_issues_once_per_session_and_renews_a_grant_before_it_expires() {
         let server = Server::run();
-        for (bearer, key, times) in [("session-a", "access-a", 2), ("session-b", "access-b", 1)] {
+        for (bearer, keys) in [
+            ("session-a", &["access-a", "access-a-renewed"][..]),
+            ("session-b", &["access-b"][..]),
+        ] {
             server.expect(
                 Expectation::matching(all_of![
                     request::method_path("POST", "/api/v1/credentials"),
@@ -454,8 +456,16 @@ mod tests {
                         serde_json::json!({"duration_seconds": 3600})
                     ))),
                 ])
-                .times(times)
-                .respond_with(test_grant_response(key)),
+                .times(keys.len())
+                .respond_with(httptest::responders::cycle(
+                    keys.iter()
+                        .copied()
+                        .map(|key| {
+                            Box::new(test_grant_response(key))
+                                as Box<dyn httptest::responders::Responder>
+                        })
+                        .collect(),
+                )),
             );
         }
         let profile = test_profile(&server);
@@ -480,12 +490,7 @@ mod tests {
         let revision = grants.provider_revision(provider_a);
         let requests = (0..100).map(|_| grants.credentials(&client, &profile, &a, &revision));
         let issued = futures::future::try_join_all(requests).await.unwrap();
-        let generation = issued[0].generation;
-        assert!(
-            issued
-                .iter()
-                .all(|grant| grant.generation == generation && grant.access_key == "access-a")
-        );
+        assert!(issued.iter().all(|grant| grant.access_key == "access-a"));
         let b_grant = grants
             .credentials(&client, &profile, &b, &revision)
             .await
@@ -507,11 +512,10 @@ mod tests {
 
         let requests = (0..100).map(|_| grants.credentials(&client, &profile, &a, &revision));
         let renewed = futures::future::try_join_all(requests).await.unwrap();
-        assert_ne!(renewed[0].generation, generation);
         assert!(
             renewed
                 .iter()
-                .all(|grant| grant.generation == renewed[0].generation)
+                .all(|grant| grant.access_key == "access-a-renewed")
         );
     }
 
@@ -602,8 +606,8 @@ mod tests {
                 .credentials(&client, &profile, &b, &other_revision)
                 .await
                 .unwrap()
-                .generation,
-            other_grant.generation
+                .access_key,
+            other_grant.access_key
         );
         assert!(
             grants

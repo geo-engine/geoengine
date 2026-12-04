@@ -259,14 +259,11 @@ impl geoengine_operators::source::gdal_worker_process::GdalReadAccess for FileAc
     async fn prepare_read(
         &self,
         params: &mut geoengine_operators::source::gdal_worker_process::GdalDatasetParameters,
-    ) -> Result<
-        Option<uuid::Uuid>,
-        geoengine_operators::source::gdal_worker_process::GdalProcessPoolError,
-    > {
+    ) -> Result<(), geoengine_operators::source::gdal_worker_process::GdalProcessPoolError> {
         use geoengine_operators::source::gdal_worker_process::GdalProcessPoolError;
         self.check_file(params)?;
         if !params.file_path.to_string_lossy().starts_with("s3://") {
-            return Ok(None);
+            return Ok(());
         }
         let endpoint_matches = params.gdal_config_options.as_ref().is_some_and(|options| {
             let mut endpoints = options.iter().filter(|(key, _)| key == "AWS_S3_ENDPOINT");
@@ -289,7 +286,8 @@ impl geoengine_operators::source::gdal_worker_process::GdalReadAccess for FileAc
                         &self.grant_revision,
                     )
                     .await?;
-                return Ok(Some(credentials.apply_to(params)));
+                credentials.apply_to(params);
+                return Ok(());
             }
             AccessMode::Anonymous(session) => {
                 session
@@ -309,9 +307,9 @@ impl geoengine_operators::source::gdal_worker_process::GdalReadAccess for FileAc
             access_key: keys.0,
             secret_key: keys.1,
             session_token: String::new(),
-            generation: self.namespace,
         };
-        Ok(Some(credentials.apply_to(params)))
+        credentials.apply_to(params);
+        Ok(())
     }
 }
 
@@ -320,7 +318,6 @@ pub(super) struct S3ReadCredentials {
     pub access_key: String,
     pub secret_key: String,
     pub session_token: String,
-    pub generation: uuid::Uuid,
 }
 
 impl S3ReadCredentials {
@@ -328,7 +325,7 @@ impl S3ReadCredentials {
     fn apply_to(
         self,
         params: &mut geoengine_operators::source::gdal_worker_process::GdalDatasetParameters,
-    ) -> uuid::Uuid {
+    ) {
         params
             .gdal_config_options
             .get_or_insert_with(Vec::new)
@@ -345,6 +342,5 @@ impl S3ReadCredentials {
                 ("AWS_NO_SIGN_REQUEST".into(), "NO".into()),
                 ("AWS_HTTPS".into(), "YES".into()),
             ]);
-        self.generation
     }
 }

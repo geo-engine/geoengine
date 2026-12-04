@@ -699,9 +699,9 @@ impl GdalProcessPool {
         access: Option<ReadAccessDispatch>,
         respond_to: &oneshot::Sender<ReadResult>,
     ) -> Result<IpcProcessRasterResult, GdalProcessPoolError> {
-        let generation = access
+        let prepared = access
             .filter(|_| !respond_to.is_closed())
-            .map_or(Ok(None), |dispatch| {
+            .map_or(Ok(()), |dispatch| {
                 dispatch
                     .runtime
                     .block_on(dispatch.access.prepare_read(&mut request.0.dataset_params))
@@ -711,20 +711,12 @@ impl GdalProcessPool {
                 msg: "GDAL read was abandoned".to_owned(),
             }));
         }
-        let generation = match generation {
-            Ok(generation) => generation,
-            Err(_) => {
-                return Ok(Err(IpcProcessError::IpcOther {
-                    msg: "STAC S3 access is unavailable for this request".to_owned(),
-                }));
-            }
-        };
-        let request = Box::new(request);
-        let command = match generation {
-            Some(generation) => WorkerRequest::ReadWithCredentials(request, generation),
-            None => WorkerRequest::Read(request),
-        };
-        Self::worker_read(sender, receiver, command)
+        if prepared.is_err() {
+            return Ok(Err(IpcProcessError::IpcOther {
+                msg: "STAC S3 access is unavailable for this request".to_owned(),
+            }));
+        }
+        Self::worker_read(sender, receiver, WorkerRequest::Read(Box::new(request)))
     }
 
     fn respawn_worker(
@@ -1268,12 +1260,10 @@ pub trait GdalReadAccess: Send + Sync + std::fmt::Debug {
     /// Validates the requested physical read.
     fn check_file(&self, params: &GdalDatasetParameters) -> Result<(), GdalProcessPoolError>;
     /// Sets credentials on the dispatched copy of the dataset parameters.
-    /// The returned generation identifies the credential context retained by the worker.
-    /// Returns `None` if the original parameters can be used as-is.
     async fn prepare_read(
         &self,
         params: &mut GdalDatasetParameters,
-    ) -> Result<Option<uuid::Uuid>, GdalProcessPoolError>;
+    ) -> Result<(), GdalProcessPoolError>;
 }
 
 #[derive(Clone)]
@@ -2334,7 +2324,7 @@ mod tests {
         use uuid::Uuid;
 
         #[derive(Debug)]
-        struct Access(uuid::Uuid, Vec<(String, String)>);
+        struct Access(Uuid, Vec<(String, String)>);
 
         #[async_trait::async_trait]
         impl GdalReadAccess for Access {
@@ -2350,12 +2340,12 @@ mod tests {
             async fn prepare_read(
                 &self,
                 params: &mut GdalDatasetParameters,
-            ) -> Result<Option<Uuid>, GdalProcessPoolError> {
+            ) -> Result<(), GdalProcessPoolError> {
                 params
                     .gdal_config_options
                     .get_or_insert_with(Vec::new)
                     .extend(self.1.clone());
-                Ok(Some(self.0))
+                Ok(())
             }
         }
 
