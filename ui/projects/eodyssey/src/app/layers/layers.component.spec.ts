@@ -8,7 +8,8 @@ import {beforeEach, describe, expect, it, type Mock, vi} from 'vitest';
 import type {CollectionItem} from '@geoengine/api-client';
 import {LAYER_DB_ROOT_COLLECTION_ID, LayersService, Time, TimeStepDuration} from '@geoengine/common';
 import {FootprintsService, MapService, ProjectService} from '@geoengine/core';
-import {formatDate, LayersComponent} from './layers.component';
+import {formatDate} from './format-date';
+import {LayersComponent} from './layers.component';
 import {EOdysseyLayerService} from './layers.service';
 
 describe('formatDate', () => {

@@ -36,8 +36,15 @@ import {
 import {MeasureDirective, MeasurementType} from './measure.directive';
 import {AppConfig} from '../app-config.service';
 import {addCitationToMapImage} from './map-image-export';
-import {formatDate} from '../layers/layers.component';
+import {formatDate} from '../layers/format-date';
 import {EOdysseyLayerService} from '../layers/layers.service';
+
+/**
+ * The coarsest matrix level at which the data availability of a date is shown, also before the tiles load. Measured on CODE-DE for one
+ * date and a cold view with its margin: level 5 needs 12 catalog searches in 1.9 s, level 4 28 in 4.7 s, level 3 48; the server refuses
+ * more than its `max_footprint_searches` (50).
+ */
+const COARSEST_AVAILABILITY_LEVEL = 4;
 
 @Component({
     selector: 'geoengine-main',
@@ -122,16 +129,8 @@ export class MainComponent {
     });
     /** Shared, so the panel can tell why the imagery does not show. */
     readonly zoomRequired = this.eodysseyLayerService.zoomRequired;
-    /**
-     * The coarsest matrix level at which the data availability of a date is shown, also before the tiles load. Measured on CODE-DE for one
-     * date and a cold view with its margin: level 5 needs 12 catalog searches in 1.9 s, level 4 28 in 4.7 s, level 3 48; the server refuses
-     * more than its `max_footprint_searches` (50).
-     */
-    readonly COARSEST_AVAILABILITY_LEVEL = 4;
     /** Matrix levels before the tiles load at which the data availability is shown. */
-    readonly availabilityLevelsOut = computed(() =>
-        Math.max(0, (this.tileLayer()?.minTileMatrixIndex ?? 0) - this.COARSEST_AVAILABILITY_LEVEL),
-    );
+    readonly availabilityLevelsOut = computed(() => Math.max(0, (this.tileLayer()?.minTileMatrixIndex ?? 0) - COARSEST_AVAILABILITY_LEVEL));
     /** Whether the map is zoomed in far enough for the data availability, which is a bit before the tiles load. */
     readonly tilesLoadable = signal(false);
     /**

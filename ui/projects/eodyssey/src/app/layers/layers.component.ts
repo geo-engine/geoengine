@@ -19,18 +19,11 @@ import {
 } from '@geoengine/core';
 import {DataSourceNavigationComponent} from './data-source-navigation.component';
 import type {DataSourceDefinition} from './data-sources';
+import {formatDate} from './format-date';
 import {EOdysseyLayerService} from './layers.service';
 
 /** The dates the strip below the date shows. */
 const STRIP_DATES = 15;
-
-/** A date as precise as the time step of the data, e.g. "2024" for yearly data. Days without a time step. */
-export function formatDate(timeMs: number, unit?: string): string {
-    const formats: Record<string, string> = {year: 'YYYY', month: 'MM.YYYY', hour: 'DD.MM.YYYY HH:mm', minute: 'DD.MM.YYYY HH:mm'};
-    const singular = unit?.replace(/s$/, '');
-    const format = singular === 'second' || singular === 'millisecond' ? 'DD.MM.YYYY HH:mm:ss' : formats[singular ?? ''];
-    return new Time(timeMs).start.format(format ?? 'DD.MM.YYYY');
-}
 
 @Component({
     selector: 'geoengine-layers',
