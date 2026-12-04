@@ -12,7 +12,7 @@ use geoengine_operators::source::level_source::LevelSource;
 use geoengine_operators::source::native_read::{
     NativeFormat, NativeRasterReader, NativeReaderConfig,
 };
-use geoengine_raster_reader::util::test::RangeServer;
+use geoengine_raster_reader::test_server::RangeServer;
 use std::num::NonZeroUsize;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;

@@ -1,10 +1,11 @@
 //! The COG reader against GDAL: every level of every test file must give GDAL's pixels and masks.
 //! Variants are written with GDAL at test time, so no binary fixtures are needed.
 
-use crate::header::HeaderLimits;
-use crate::pixels::Block;
-use crate::source::{ByteSourceConfig, Fetch};
-use crate::util::test::{RangeServer, location, serve, values};
+use crate::bytes::{ByteSourceConfig, Fetch};
+use crate::raster::Block;
+use crate::raster::HeaderLimits;
+use crate::test_data::{location, serve, values};
+use crate::test_server::RangeServer;
 use crate::{Cog, Error, RasterStore, RasterStoreConfig};
 use gdal::raster::{Buffer, GdalType, RasterCreationOptions};
 use gdal::spatial_ref::SpatialRef;
@@ -471,7 +472,8 @@ async fn it_refuses_a_read_beyond_the_decoded_limit() {
 
 /// The parsing of the `GDAL_METADATA` tag.
 mod metadata {
-    use super::super::*;
+    use super::super::header::metadata_items;
+    use crate::raster::{DataType, Header};
 
     #[test]
     fn it_reads_gdal_metadata_items() {
