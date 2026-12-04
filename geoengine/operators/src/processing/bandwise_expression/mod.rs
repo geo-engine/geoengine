@@ -210,6 +210,17 @@ where
 
         Result::Ok(res)
     }
+
+    /// Whether the expression gives no data for no data.
+    fn maps_no_data_to_no_data(expression: &LinkedExpression) -> Result<bool> {
+        let expression = unsafe {
+            // we have to "trust" that the function has the signature we expect
+            expression
+                .function_1::<Option<f64>>()
+                .map_err(RasterExpressionError::from)?
+        };
+        Ok(expression(None).is_none())
+    }
 }
 
 #[async_trait]
@@ -283,11 +294,14 @@ where
     async fn _footprint_query<'a>(
         &'a self,
         query: RasterQueryRectangle,
-        _detail: crate::engine::FootprintDetail,
+        detail: crate::engine::FootprintDetail,
         ctx: &'a dyn crate::engine::QueryContext,
     ) -> Result<futures::stream::BoxStream<'a, Result<crate::engine::Footprint>>> {
-        // shortcut: data anywhere, an expression can give data where its input has none; forward
-        // the footprint of its source for expressions that keep no-data
+        // each band is computed from the same band of the source, pixel by pixel: where it has no
+        // data, the result has none, unless the expression makes data of no data
+        if !self.map_no_data || Self::maps_no_data_to_no_data(&self.expression)? {
+            return self.source.footprint_query(query, detail, ctx).await;
+        }
         Ok(crate::engine::unknown_footprints(
             self.time_query(query.time_interval(), ctx).await?,
         ))
@@ -506,5 +520,40 @@ mod tests {
             .collect();
 
         assert!(expected.tiles_equal_ignoring_cache_hint(&result));
+    }
+
+    /// With `mapNoData`, `A + 1` keeps no data, so the footprints are those of the source; an
+    /// expression that makes data of no data can be anywhere.
+    #[tokio::test]
+    async fn it_has_the_footprints_of_its_source_if_no_data_stays_no_data() {
+        use crate::engine::FootprintBounds;
+        use crate::engine::footprint_test_util::{
+            assert_footprints_follow_the_data, checked_footprints, one_of_four_tiles_source,
+        };
+
+        let bandwise = |expression: &str, map_no_data: bool| {
+            BandwiseExpression {
+                params: BandwiseExpressionParams {
+                    expression: expression.to_string(),
+                    output_type: RasterDataType::U8,
+                    map_no_data,
+                },
+                sources: SingleRasterSource {
+                    raster: one_of_four_tiles_source(),
+                },
+            }
+            .typed()
+        };
+
+        assert_footprints_follow_the_data(bandwise("x + 1", false)).await;
+        assert_footprints_follow_the_data(bandwise("x + 1", true)).await;
+
+        let footprints =
+            checked_footprints(bandwise("if x IS NODATA { 1 } else { x }", true), &[0]).await;
+        assert!(
+            footprints
+                .iter()
+                .all(|step| step.bounds == FootprintBounds::Unknown)
+        );
     }
 }
