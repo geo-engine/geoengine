@@ -5,7 +5,7 @@ use futures::{
     stream::{self, BoxStream},
 };
 use geoengine_datatypes::{
-    primitives::TimeInterval,
+    primitives::{CacheTtlSeconds, TimeInterval},
     raster::{GridBoundingBox2D, GridBoundingBoxExt, GridContains, GridIntersection, GridSize},
 };
 use std::sync::Arc;
@@ -164,6 +164,9 @@ fn merge_cheapest_pair(kept: &mut Vec<GridBoundingBox2D>) {
 pub struct Footprint {
     pub time: TimeInterval,
     pub bounds: FootprintBounds,
+    /// How long the answer holds, as the cache hint of the data it tells about. A tile skipped
+    /// because of it may be cached only that long, as the empty tile loaded instead would be.
+    pub cache_ttl: CacheTtlSeconds,
 }
 
 /// How the footprints of several inputs make the footprint of one step of their output.
@@ -255,14 +258,23 @@ pub fn zip_footprints(
                     .filter(|head| {
                         head.time.start() <= time.start() && time.end() <= head.time.end()
                     })
-                    .map(|head| head.bounds.clone())
+                    .map(|head| (head.bounds.clone(), head.cache_ttl))
             })
             .collect::<Vec<_>>();
+        let cache_ttl = covering
+            .iter()
+            .flatten()
+            .map(|(_, cache_ttl)| *cache_ttl)
+            .min()
+            .unwrap_or_else(CacheTtlSeconds::max);
         // merging the boxes is CPU work, which does not run on the async runtime
         let bounds = crate::util::spawn_blocking(move || {
             combine_bounds(
                 combine,
-                &covering.iter().map(Option::as_ref).collect::<Vec<_>>(),
+                &covering
+                    .iter()
+                    .map(|head| head.as_ref().map(|(bounds, _)| bounds))
+                    .collect::<Vec<_>>(),
                 max_boxes,
             )
         })
@@ -278,7 +290,14 @@ pub fn zip_footprints(
         }
         zip.current = Some(time);
 
-        Ok::<_, crate::error::Error>(Some((Footprint { time, bounds }, zip)))
+        Ok::<_, crate::error::Error>(Some((
+            Footprint {
+                time,
+                bounds,
+                cache_ttl,
+            },
+            zip,
+        )))
     })
     .boxed()
 }
@@ -299,6 +318,17 @@ pub enum FootprintDetail {
     /// Also the areas in which each step may have data, as exact as the source can tell. This is
     /// enough to skip empty tiles.
     Areas,
+}
+
+/// What a footprint query is for. Remote catalogs may refuse footprints to show as too large,
+/// while the footprints of a raster query search as much as the query itself would.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum FootprintPurpose {
+    /// To answer a raster query, e.g. to skip the tiles without data.
+    #[default]
+    Query,
+    /// To be shown to a user, e.g. in a calendar.
+    Display,
 }
 
 /// How the footprints of the source steps in a window, see [`window_footprints`], make the
@@ -369,6 +399,12 @@ pub fn window_footprints<'a>(
             .cloned()
             .collect();
 
+        // the window holds as long as each of its steps
+        let cache_ttl = steps
+            .iter()
+            .map(|step| step.cache_ttl)
+            .min()
+            .unwrap_or_else(CacheTtlSeconds::max);
         // merging the boxes of many steps is CPU work, which does not run on the async runtime
         let bounds = crate::util::spawn_blocking(move || {
             let mut bounds = steps.into_iter().map(|step| step.bounds);
@@ -386,6 +422,7 @@ pub fn window_footprints<'a>(
             Footprint {
                 time: window,
                 bounds,
+                cache_ttl,
             },
             state,
         )))
@@ -402,6 +439,7 @@ pub fn unknown_footprints(
             time.map(|time| Footprint {
                 time,
                 bounds: FootprintBounds::Unknown,
+                cache_ttl: CacheTtlSeconds::max(),
             })
         })
         .boxed()
@@ -599,6 +637,7 @@ mod tests {
                 boxes.iter().copied(),
                 DEFAULT_FOOTPRINT_BOXES_PER_STEP_LIMIT,
             ),
+            cache_ttl: CacheTtlSeconds::max(),
         }
     }
 

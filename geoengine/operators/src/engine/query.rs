@@ -80,6 +80,12 @@ pub trait QueryContext: Send + Sync + GdalProcessPoolAccess {
     /// The most output tiles whose source an operator visits for a footprint query. Above, it
     /// answers that the data may be anywhere.
     fn footprint_tiles_limit(&self) -> usize;
+    /// Whether operators ask their source where it has data and skip the tiles without.
+    fn footprint_skipping(&self) -> bool;
+    /// What the footprints of this query are for, see [`super::FootprintPurpose`].
+    fn footprint_purpose(&self) -> super::FootprintPurpose {
+        super::FootprintPurpose::Query
+    }
     fn tiling_specification(&self) -> TilingSpecification;
     fn thread_pool(&self) -> &Arc<ThreadPool>;
     fn default_cache_ttl(&self) -> CacheTtlSeconds;
@@ -219,6 +225,8 @@ pub struct MockQueryContext {
     pub footprint_boxes_per_step_limit: usize,
     /// see [`QueryContext::footprint_tiles_limit`]
     pub footprint_tiles_limit: usize,
+    /// see [`QueryContext::footprint_skipping`]
+    pub footprint_skipping: bool,
     pub tiling_specification: TilingSpecification,
     pub thread_pool: Arc<ThreadPool>,
 
@@ -251,6 +259,7 @@ impl MockQueryContext {
             chunk_byte_size,
             footprint_boxes_per_step_limit: super::DEFAULT_FOOTPRINT_BOXES_PER_STEP_LIMIT,
             footprint_tiles_limit: super::DEFAULT_FOOTPRINT_TILES_LIMIT,
+            footprint_skipping: false,
             tiling_specification,
             default_cache_ttl,
             thread_pool,
@@ -282,6 +291,7 @@ impl MockQueryContext {
             chunk_byte_size,
             footprint_boxes_per_step_limit: super::DEFAULT_FOOTPRINT_BOXES_PER_STEP_LIMIT,
             footprint_tiles_limit: super::DEFAULT_FOOTPRINT_TILES_LIMIT,
+            footprint_skipping: false,
             tiling_specification,
             default_cache_ttl,
             thread_pool: create_rayon_thread_pool(0),
@@ -311,6 +321,7 @@ impl MockQueryContext {
             chunk_byte_size,
             footprint_boxes_per_step_limit: super::DEFAULT_FOOTPRINT_BOXES_PER_STEP_LIMIT,
             footprint_tiles_limit: super::DEFAULT_FOOTPRINT_TILES_LIMIT,
+            footprint_skipping: false,
             tiling_specification,
             default_cache_ttl,
             thread_pool: create_rayon_thread_pool(num_threads),
@@ -340,6 +351,10 @@ impl QueryContext for MockQueryContext {
 
     fn footprint_tiles_limit(&self) -> usize {
         self.footprint_tiles_limit
+    }
+
+    fn footprint_skipping(&self) -> bool {
+        self.footprint_skipping
     }
 
     fn processing_runtime(&self) -> tokio::runtime::Handle {

@@ -1,12 +1,12 @@
 use super::{MultiBandGdalLoadingInfo, MultiBandGdalLoadingInfoQueryRectangle};
-use crate::engine::{FootprintDetail, RasterResultDescriptor};
+use crate::engine::{FootprintDetail, FootprintPurpose, RasterResultDescriptor};
 use crate::error::Error;
 use crate::util::Result;
 use async_trait::async_trait;
 use futures::stream::BoxStream;
 use geoengine_datatypes::dataset::DataId;
 use geoengine_datatypes::primitives::{
-    BandSelection, QueryRectangle, SpatialPartition2D, TimeInterval,
+    BandSelection, CacheTtlSeconds, QueryRectangle, SpatialPartition2D, TimeInterval,
 };
 use std::fmt::Debug;
 
@@ -38,6 +38,7 @@ pub trait MultiBandGdalMetaData: Debug + Send + Sync {
         &self,
         query: QueryRectangle<SpatialPartition2D, BandSelection>,
         detail: FootprintDetail,
+        purpose: FootprintPurpose,
     ) -> Result<MultiBandGdalFootprints>;
 
     /// A boxed copy, for `Clone` of `Box<dyn MultiBandGdalMetaData>`.
@@ -61,6 +62,9 @@ pub struct StepFootprint {
     /// The areas with data; none for a step without data. A provider that only knows that the
     /// step has data in the query, e.g. from a count of a catalog, gives the area of the query.
     pub areas: Vec<SpatialPartition2D>,
+    /// How long the answer holds, as the cache hint of the files it tells about; `None` for the
+    /// default of the source. A tile skipped because of it may be cached only that long.
+    pub cache_ttl: Option<CacheTtlSeconds>,
 }
 
 /// Gives the [`MultiBandGdalMetaData`] of a dataset. A provider without multi band GDAL datasets

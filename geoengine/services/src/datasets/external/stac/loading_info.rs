@@ -26,8 +26,8 @@ use geoengine_datatypes::spatial_reference::{
 };
 use geoengine_datatypes::util::NonZeroFiniteF64;
 use geoengine_operators::engine::{
-    FootprintDetail, MetaData, MetaDataProvider, RasterBandDescriptors, RasterResultDescriptor,
-    TimeDescriptor, VectorResultDescriptor,
+    FootprintDetail, FootprintPurpose, MetaData, MetaDataProvider, RasterBandDescriptors,
+    RasterResultDescriptor, TimeDescriptor, VectorResultDescriptor,
 };
 use geoengine_operators::mock::MockDatasetDataSourceLoadingInfo;
 use geoengine_operators::source::{
@@ -225,6 +225,7 @@ impl MultiBandGdalMetaData for StacMultiBandMetaData {
         &self,
         query: QueryRectangle<SpatialPartition2D, BandSelection>,
         detail: FootprintDetail,
+        purpose: FootprintPurpose,
     ) -> geoengine_operators::util::Result<MultiBandGdalFootprints> {
         let bounds = query.spatial_bounds();
         let bands = query.attributes().as_vec();
@@ -248,11 +249,12 @@ impl MultiBandGdalMetaData for StacMultiBandMetaData {
                                 time,
                                 // an aggregation tells no areas, so the one of the query
                                 areas: if has_data { vec![bounds] } else { Vec::new() },
+                                cache_ttl: metadata.cache_ttl_secs,
                             })
                             .collect());
                     }
                     let part = metadata
-                        .footprint_files(bounds, cells, one_step_request)
+                        .footprint_files(bounds, cells, one_step_request, purpose)
                         .await?;
                     Ok(part.footprints(&bands))
                 }
@@ -431,12 +433,13 @@ impl StacMultiBandMetaData {
     }
 
     /// The files of `cells` for their footprints. Unlike the files of a data query, the searches
-    /// they need are limited by `max_footprint_searches`.
+    /// that footprints to show need are limited by `max_footprint_searches`.
     async fn footprint_files(
         &self,
         spatial_bounds: SpatialPartition2D,
         cells: ChunkCells,
         one_step_request: bool,
+        purpose: FootprintPurpose,
     ) -> geoengine_operators::util::Result<MultiBandGdalLoadingInfoPart> {
         // Items with a time range are matched against the step a search asks for, so a search
         // over several steps cannot tell them apart; such items are searched step by step, like
@@ -448,6 +451,7 @@ impl StacMultiBandMetaData {
                 .await;
             self.reject_too_many_searches(
                 cells.time_steps.len() * cells.cell_bboxes.len() - known.len(),
+                purpose,
             )?;
             known
         } else {
@@ -456,6 +460,7 @@ impl StacMultiBandMetaData {
                 cells.time,
                 cells.time_steps.len(),
                 &cells.cell_bboxes,
+                purpose,
             )
             .await?
         };
@@ -662,14 +667,15 @@ impl StacMultiBandMetaData {
         time_interval: TimeInterval,
         number_of_steps: usize,
         cell_bboxes: &[(GridIdx2D, BoundingBox2D)],
+        purpose: FootprintPurpose,
     ) -> geoengine_operators::util::Result<KnownSteps> {
         if !self.query_cache.stores_results() {
             // Without a cache the loading info searches every step of every cell, one by one.
             // These are the searches the limit has to count.
-            self.reject_too_many_searches(number_of_steps * cell_bboxes.len())?;
+            self.reject_too_many_searches(number_of_steps * cell_bboxes.len(), purpose)?;
             return Ok(KnownSteps::new());
         }
-        self.search_missing_steps(items_url, time_interval, cell_bboxes)
+        self.search_missing_steps(items_url, time_interval, cell_bboxes, purpose)
             .await
     }
 
@@ -869,9 +875,16 @@ impl StacMultiBandMetaData {
 
     /// The limit counts the searches of one part (one chunk of `search_chunk_steps` steps), not of
     /// the whole request. The whole request is bounded by its number of time steps.
-    fn reject_too_many_searches(&self, searches: usize) -> geoengine_operators::util::Result<()> {
+    ///
+    /// Only footprints to show are bounded; those of a raster query search as much as the query
+    /// would.
+    fn reject_too_many_searches(
+        &self,
+        searches: usize,
+        purpose: FootprintPurpose,
+    ) -> geoengine_operators::util::Result<()> {
         let limit = self.query_cache.max_footprint_searches();
-        if searches > limit {
+        if purpose == FootprintPurpose::Display && searches > limit {
             return Err(geoengine_operators::error::Error::FootprintQueryTooLarge {
                 searches,
                 limit,
@@ -893,6 +906,7 @@ impl StacMultiBandMetaData {
         items_url: &Url,
         time_interval: TimeInterval,
         cell_bboxes: &[(GridIdx2D, BoundingBox2D)],
+        purpose: FootprintPurpose,
     ) -> geoengine_operators::util::Result<KnownSteps> {
         let mut known = KnownSteps::new();
         let TimeDimension::Regular(regular) = self.time_dimension else {
@@ -952,7 +966,7 @@ impl StacMultiBandMetaData {
             }
         }
 
-        self.reject_too_many_searches(searches.len())?;
+        self.reject_too_many_searches(searches.len(), purpose)?;
         known.extend(self.search_spans(items_url, dataset_id, searches).await?);
         Ok(known)
     }
@@ -3752,7 +3766,7 @@ mod grid_request_tests {
         util::Identifier,
     };
     use geoengine_operators::{
-        engine::{FootprintDetail, SpatialGridDescriptor},
+        engine::{FootprintDetail, FootprintPurpose, SpatialGridDescriptor},
         source::{
             MultiBandGdalLoadingInfoPart, MultiBandGdalLoadingInfoQueryRectangle,
             MultiBandGdalMetaData as _, StepFootprint,
@@ -3817,6 +3831,7 @@ mod grid_request_tests {
                 bounds,
                 self.chunk_cells(bounds, chunk)?,
                 self.is_one_step(time)?,
+                FootprintPurpose::Display,
             )
             .await
         }
@@ -3831,6 +3846,7 @@ mod grid_request_tests {
                 .footprints(
                     QueryRectangle::new(bounds, time, BandSelection::first()),
                     FootprintDetail::TimeSteps,
+                    FootprintPurpose::Display,
                 )
                 .await?
                 .try_next()
@@ -4723,6 +4739,7 @@ mod grid_request_tests {
             .footprints(
                 QueryRectangle::new(bounds(0.1, 0.4), window, BandSelection::first()),
                 FootprintDetail::Areas,
+                FootprintPurpose::Display,
             )
             .await
             .unwrap()
@@ -4784,6 +4801,7 @@ mod grid_request_tests {
             .footprints(
                 QueryRectangle::new(bounds(0.1, 0.4), window, BandSelection::first()),
                 FootprintDetail::Areas,
+                FootprintPurpose::Display,
             )
             .await
             .unwrap();
@@ -4854,11 +4872,13 @@ mod grid_request_tests {
             [
                 StepFootprint {
                     time: interval(3),
-                    areas: vec![bounds(0., 1.)]
+                    areas: vec![bounds(0., 1.)],
+                    cache_ttl: None,
                 },
                 StepFootprint {
                     time: interval(4),
-                    areas: vec![]
+                    areas: vec![],
+                    cache_ttl: None,
                 }
             ]
         );
@@ -5496,6 +5516,42 @@ mod grid_request_tests {
             across_chunks,
             Err(geoengine_operators::error::Error::FootprintQueryTooLarge { .. })
         ));
+    }
+
+    #[tokio::test]
+    async fn it_does_not_limit_the_footprint_searches_of_a_raster_query() {
+        let server = Server::run();
+        expect_aggregation_unsupported(&server);
+        server.expect(
+            Expectation::matching(request::method_path("GET", "/collections/test/items"))
+                .times(1..)
+                .respond_with(responders::json_encoded(collection(&[], None))),
+        );
+        let provider = provider(
+            &server,
+            1024 * 1024,
+            StacGrid {
+                target_number_of_cells: 256,
+            },
+        );
+        let meta = metadata(&provider, 0).await;
+        let world = SpatialPartition2D::new((-180., 90.).into(), (180., -90.).into()).unwrap();
+
+        // more cells than `max_footprint_searches` (50 in tests), which only bounds footprints to show
+        let footprints = meta
+            .footprints(
+                QueryRectangle::new(world, window(3, 5), BandSelection::first()),
+                FootprintDetail::Areas,
+                FootprintPurpose::Query,
+            )
+            .await
+            .unwrap()
+            .try_next()
+            .await
+            .unwrap()
+            .expect("footprints have at least one part");
+
+        assert_eq!(footprints.len(), 2);
     }
 
     #[tokio::test]
