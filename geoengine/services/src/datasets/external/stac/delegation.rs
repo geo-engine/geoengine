@@ -4,13 +4,9 @@ use crate::{
     error::{Error, Result},
 };
 use async_trait::async_trait;
-use geoengine_datatypes::primitives::{CacheDependency, CacheProvenance, CacheRequirement};
 use oauth2::AccessToken;
 use serde::Deserialize;
-use std::{
-    collections::{BTreeMap, HashMap},
-    sync::Arc,
-};
+use std::{collections::HashMap, sync::Arc};
 use url::Url;
 
 use super::StacDataProviderDefinition;
@@ -25,6 +21,12 @@ impl ConfigElement for DelegationSettings {
     const KEY: &'static str = "stac_delegation";
 }
 
+impl DelegationSettings {
+    pub(crate) fn enabled(&self) -> bool {
+        !self.profiles.is_empty()
+    }
+}
+
 /// Administrator-owned destinations for one upstream grant.
 #[derive(Clone, Debug, Deserialize, Eq, Hash, PartialEq)]
 pub(crate) struct DelegationProfile {
@@ -36,21 +38,11 @@ pub(crate) struct DelegationProfile {
     pub duration_seconds: u32,
     #[serde(default)]
     pub roles: Vec<String>,
-    #[serde(default)]
-    file_policies: BTreeMap<String, FilePolicy>,
-}
-
-#[derive(Clone, Debug, Default, Deserialize, Eq, Hash, PartialEq)]
-struct FilePolicy {
-    role: Option<String>,
 }
 
 impl DelegationProfile {
     pub fn from_provider(definition: &StacDataProviderDefinition) -> Result<Option<Self>> {
         let Some(name) = &definition.delegation_profile else {
-            if definition.collection_role.is_some() {
-                return Err(invalid_config());
-            }
             return Ok(None);
         };
         let settings = get_config_element::<DelegationSettings>()?;
@@ -85,13 +77,6 @@ impl DelegationProfile {
             })
             || profile.duration_seconds == 0
             || profile.roles.iter().any(|role| role.trim().is_empty())
-            || profile.file_policies.iter().any(|(href, policy)| {
-                !profile.permits_s3_href(href)
-                    || policy
-                        .role
-                        .as_ref()
-                        .is_some_and(|role| role.trim().is_empty())
-            })
             || profile.s3_buckets.is_empty()
             || profile.s3_buckets.iter().any(|bucket| {
                 bucket.is_empty()
@@ -100,10 +85,6 @@ impl DelegationProfile {
                     })
                     || matches!(bucket.as_str(), "." | "..")
             })
-            || definition
-                .collection_role
-                .as_ref()
-                .is_some_and(|role| role.trim().is_empty())
         {
             return Err(invalid_config());
         }
@@ -165,10 +146,6 @@ pub(crate) trait SessionAccess: Send + Sync + std::fmt::Debug {
     async fn login_origin(&self, issuer: &Url) -> Result<LoginOrigin>;
     async fn validate(&self) -> Result<()>;
     async fn token(&self, rejected: Option<&AccessToken>) -> Result<AccessToken>;
-
-    fn cache_access(&self) -> &dyn geoengine_operators::cache::access::CacheAccess {
-        &geoengine_operators::cache::access::PermissiveCacheAccess
-    }
 }
 
 pub(crate) enum LoginOrigin {
@@ -181,7 +158,6 @@ pub(crate) enum LoginOrigin {
 pub(crate) struct ProviderAccess {
     pub profile: Arc<DelegationProfile>,
     pub mode: AccessMode,
-    pub collection: CacheDependency,
 }
 
 #[derive(Clone)]
@@ -192,7 +168,7 @@ pub(crate) enum AccessMode {
         session: Arc<dyn SessionAccess>,
         subject: String,
     },
-    Unavailable(Option<Arc<dyn SessionAccess>>),
+    Unavailable,
 }
 
 impl std::fmt::Debug for ProviderAccess {
@@ -208,78 +184,18 @@ impl ProviderAccess {
         self.mode = match session.login_origin(&self.profile.issuer).await? {
             LoginOrigin::Anonymous => AccessMode::Anonymous(session),
             LoginOrigin::Oidc { subject } => AccessMode::Oidc { session, subject },
-            LoginOrigin::Unavailable => AccessMode::Unavailable(Some(session)),
+            LoginOrigin::Unavailable => AccessMode::Unavailable,
         };
         Ok(())
     }
 
-    pub fn cache_decision(
-        &self,
-        provenance: &CacheProvenance,
-    ) -> geoengine_operators::cache::access::CacheAccessDecision {
-        use geoengine_operators::cache::access::{CacheAccess, PermissiveCacheAccess};
-        match &self.mode {
-            AccessMode::Oidc { session, .. }
-            | AccessMode::Anonymous(session)
-            | AccessMode::Unavailable(Some(session)) => session.cache_access().evaluate(provenance),
-            AccessMode::Service | AccessMode::Unavailable(None) => {
-                PermissiveCacheAccess.evaluate(provenance)
-            }
-        }
-    }
-
-    pub fn collection_provenance(&self) -> CacheProvenance {
-        let mut provenance = CacheProvenance::default();
-        provenance.add(self.collection);
-        provenance
-    }
-
-    pub fn collection_dependency(
-        profile: &DelegationProfile,
-        definition: &StacDataProviderDefinition,
-        namespace: uuid::Uuid,
-    ) -> CacheDependency {
-        CacheDependency {
-            resource: uuid::Uuid::new_v5(&namespace, definition.collection_name.as_bytes()),
-            requirement: definition
-                .collection_role
-                .as_deref()
-                .map_or(CacheRequirement::Unrestricted, |role| {
-                    CacheRequirement::Role(role_id(&profile.issuer, role))
-                }),
-        }
-    }
-
-    pub fn file_dependency(&self, href: &str) -> CacheDependency {
-        let requirement =
-            self.profile
-                .file_policies
-                .get(href)
-                .map_or(CacheRequirement::Unknown, |policy| {
-                    policy
-                        .role
-                        .as_deref()
-                        .map_or(CacheRequirement::Unrestricted, |role| {
-                            CacheRequirement::Role(role_id(&self.profile.issuer, role))
-                        })
-                });
-        CacheDependency {
-            resource: uuid::Uuid::new_v5(&self.collection.resource, href.as_bytes()),
-            requirement,
-        }
-    }
-
     pub fn scope(&self) -> uuid::Uuid {
-        use crate::util::Identifier;
         match &self.mode {
             AccessMode::Anonymous(session) | AccessMode::Oidc { session, .. } => {
-                uuid::Uuid::new_v5(
-                    &uuid::Uuid::NAMESPACE_OID,
-                    session.session_id().uuid().as_bytes(),
-                )
+                session_scope(session.session_id())
             }
             AccessMode::Service => uuid::Uuid::nil(),
-            AccessMode::Unavailable(_) => uuid::Uuid::max(),
+            AccessMode::Unavailable => uuid::Uuid::max(),
         }
     }
 
@@ -298,9 +214,9 @@ impl ProviderAccess {
     }
 }
 
-fn role_id(issuer: &Url, role: &str) -> uuid::Uuid {
-    let namespace = uuid::Uuid::new_v5(&uuid::Uuid::NAMESPACE_URL, issuer.as_str().as_bytes());
-    uuid::Uuid::new_v5(&namespace, role.as_bytes())
+pub(crate) fn session_scope(session: SessionId) -> uuid::Uuid {
+    use crate::util::Identifier;
+    uuid::Uuid::new_v5(&uuid::Uuid::NAMESPACE_OID, session.uuid().as_bytes())
 }
 
 /// Storage credentials and cache namespace for one provider and request.
@@ -324,37 +240,12 @@ impl geoengine_operators::source::gdal_worker_process::GdalReadAccess for FileAc
         self.access.scope()
     }
 
-    fn file_provenance(
-        &self,
-        params: &geoengine_operators::source::gdal_worker_process::GdalDatasetParameters,
-    ) -> CacheProvenance {
-        let mut provenance = self.access.collection_provenance();
-        if let Some(href) = params.file_path.to_str() {
-            provenance.add(self.access.file_dependency(href));
-        } else {
-            provenance.merge(&CacheProvenance::unknown());
-        }
-        provenance
-    }
-
-    fn cache_decision(
-        &self,
-        provenance: &CacheProvenance,
-    ) -> geoengine_operators::cache::access::CacheAccessDecision {
-        use geoengine_operators::cache::access::CacheAccessDecision;
-        if self.grant_revision.is_current() {
-            self.access.cache_decision(provenance)
-        } else {
-            CacheAccessDecision::Deny
-        }
-    }
-
     fn check_file(
         &self,
         params: &geoengine_operators::source::gdal_worker_process::GdalDatasetParameters,
     ) -> Result<(), geoengine_operators::source::gdal_worker_process::GdalProcessPoolError> {
-        if self.cache_decision(&self.file_provenance(params))
-            == geoengine_operators::cache::access::CacheAccessDecision::Deny
+        if !self.grant_revision.is_current()
+            || matches!(self.access.mode, AccessMode::Unavailable)
             || !params
                 .file_path
                 .to_str()
@@ -410,7 +301,7 @@ impl geoengine_operators::source::gdal_worker_process::GdalReadAccess for FileAc
                     .await
                     .map_err(|_| GdalProcessPoolError::S3AccessUnavailable)?;
             }
-            AccessMode::Unavailable(_) => return Err(GdalProcessPoolError::S3AccessUnavailable),
+            AccessMode::Unavailable => return Err(GdalProcessPoolError::S3AccessUnavailable),
             AccessMode::Service => {}
         }
         let keys = self

@@ -225,20 +225,6 @@ impl Default for OpenTelemetryConfig {
 pub fn spawn_ipc_server_process<S, R>(
     worker_config: &WorkerConfig,
 ) -> Result<(ChildProcessGuard, IpcSender<S>, IpcReceiver<R>), IpcProcessError> {
-    spawn_worker_process(worker_config, false)
-}
-
-/// Starts a worker for S3 reads with curl's environment-based proxy bypass disabled.
-pub(super) fn spawn_tunneled_worker<S, R>(
-    worker_config: &WorkerConfig,
-) -> Result<(ChildProcessGuard, IpcSender<S>, IpcReceiver<R>), IpcProcessError> {
-    spawn_worker_process(worker_config, true)
-}
-
-fn spawn_worker_process<S, R>(
-    worker_config: &WorkerConfig,
-    tunneled: bool,
-) -> Result<(ChildProcessGuard, IpcSender<S>, IpcReceiver<R>), IpcProcessError> {
     let (server, token) = ipc::IpcOneShotServer::<(IpcSender<S>, IpcReceiver<R>)>::new()
         .map_err(IpcProcessError::from)?;
 
@@ -262,10 +248,6 @@ fn spawn_worker_process<S, R>(
         // llcov inserts these env params. We need to remove them from the gdal-processor processes. Otherwise the processes overwrite the main process data and the files become corrupt.
         cmd.env_remove("LLVM_PROFILE_FILE")
             .env_remove("LLVM_PROFILE_FILE_NAME");
-    }
-
-    if tunneled {
-        cmd.env_remove("NO_PROXY").env_remove("no_proxy");
     }
 
     let child = cmd.spawn().map_err(IpcProcessError::from)?;

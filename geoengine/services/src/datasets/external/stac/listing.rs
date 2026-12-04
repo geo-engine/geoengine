@@ -508,7 +508,6 @@ mod tests {
     fn sample_provider() -> StacDataProvider {
         let definition = StacDataProviderDefinition {
             delegation_profile: None,
-            collection_role: None,
             id: DataProviderId::new(),
             name: "Sentinel 2 L2A from STAC".to_owned(),
             description: String::new(),
@@ -554,7 +553,6 @@ mod tests {
     fn sample_provider_with_projection_variants() -> StacDataProvider {
         let definition = StacDataProviderDefinition {
             delegation_profile: None,
-            collection_role: None,
             id: DataProviderId::new(),
             name: "Sentinel 2 L2A from STAC".to_owned(),
             description: String::new(),

@@ -208,7 +208,7 @@ impl NewRasterCacheEnum {
     }
 
     /// The reads of block units that callers share: tiles that miss the same unit read it once.
-    pub(crate) fn block_reads(&self) -> &SingleRead<(BlockKey, Option<uuid::Uuid>), UnitRead> {
+    pub(crate) fn block_reads(&self) -> &SingleRead<BlockKey, UnitRead> {
         match self {
             NewRasterCacheEnum::InMemoryCompressedRasterTile2DFifo(cache) => {
                 &cache.store.block_reads
@@ -726,7 +726,7 @@ pub struct InMemoryCacheStore<SF, ES> {
     /// callers that got the same result, store it once. Never locked together with the others.
     storing: DashSet<Arc<CacheKey>>,
     /// See [`NewRasterCacheEnum::block_reads`].
-    block_reads: SingleRead<(BlockKey, Option<uuid::Uuid>), UnitRead>,
+    block_reads: SingleRead<BlockKey, UnitRead>,
     counters: CacheCounters,
 }
 
@@ -1254,7 +1254,7 @@ where
     ) -> Result<RasterTile2D<T>> {
         let key = CacheKey::Tile((
             self.canonic_operator_name
-                .with_cache_revision(ctx.cache_revision()),
+                .with_cache_partition(ctx.cache_partition()),
             job.band,
             time_interval,
             job.tile_info.global_upper_left_pixel_idx(),
@@ -1266,14 +1266,7 @@ where
 
         if let Some(stored_tile) = cache_store.get(&key).await? {
             tracing::trace!("Cache HIT for tile {:?}", key);
-            let tile = T::map_enum_to_tile(StorageFormat::load(stored_tile).await?)?;
-            match ctx.cache_access().evaluate(tile.cache_hint.provenance()) {
-                super::access::CacheAccessDecision::Allow => return Ok(tile),
-                super::access::CacheAccessDecision::Miss => {}
-                super::access::CacheAccessDecision::Deny => {
-                    return Err(crate::error::Error::CachedResourceAccessDenied);
-                }
-            }
+            return T::map_enum_to_tile(StorageFormat::load(stored_tile).await?);
         }
         tracing::trace!("Cache MISS for tile {:?}", key);
 

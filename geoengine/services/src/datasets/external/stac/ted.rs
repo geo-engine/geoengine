@@ -644,7 +644,6 @@ mod tests {
             delegation::{AccessMode, ProviderAccess},
         };
         use crate::util::retry::RetryPolicy;
-        use geoengine_datatypes::primitives::{CacheDependency, CacheRequirement};
         use httptest::{matchers::contains, responders::status_code};
 
         let server = Server::run();
@@ -681,10 +680,6 @@ mod tests {
         });
         client.access = Some(ProviderAccess {
             profile: Arc::new(profile),
-            collection: CacheDependency {
-                resource: Uuid::nil(),
-                requirement: CacheRequirement::Unrestricted,
-            },
             mode: AccessMode::Oidc {
                 session: session.clone(),
                 subject: "subject".to_owned(),

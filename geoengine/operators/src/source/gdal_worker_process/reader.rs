@@ -10,8 +10,8 @@ use crate::source::gdal_worker_process::{
     FileNotFoundHandling, GdalDatasetParameters, GdalPoolDispatcher, GdalProcessPoolError,
     GridAndProperties,
     process_common::{
-        GdalReadAdvise, GdalRequest, IpcChannelMessage, IpcChannelMessagePayload, IpcChannelResult,
-        IpcProcessError, IpcProcessGdalErrorKind, RasterInfo,
+        GdalReadAdvise, GdalRequest, IpcChannelMessage, IpcChannelMessagePayload, IpcProcessError,
+        IpcProcessGdalErrorKind, RasterInfo,
     },
 };
 
@@ -143,16 +143,6 @@ impl GdalPoolReader {
         Ok(GdalProcessReadResult::Grid(Box::new(GridAndProperties {
             grid,
             properties,
-        })))
-    }
-
-    /// Recheck a completed header after the worker queue and before credential resolution.
-    #[must_use]
-    pub fn with_completed_header(&self, cache_key: Arc<str>) -> Self {
-        let dispatcher = self.dispatcher().clone();
-        Self(dispatcher.clone().with_completed_read(Arc::new(move || {
-            let cached = dispatcher.cached_header(&cache_key);
-            Box::pin(async move { cached.map(IpcChannelResult::RasterInfo) })
         })))
     }
 

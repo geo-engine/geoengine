@@ -209,12 +209,7 @@ pub type IpcProcessRasterResult = Result<IpcChannelResult, IpcProcessError>;
 #[derive(Debug, Serialize, Deserialize)]
 pub enum WorkerRequest {
     Read(Box<IpcChannelMessage>),
-    ReadWithS3Credentials(
-        Box<IpcChannelMessage>,
-        super::S3ReadCredentials,
-        std::net::SocketAddr,
-        String,
-    ),
+    ReadWithS3Credentials(Box<IpcChannelMessage>, super::S3ReadCredentials),
     ClearCaches,
 }
 

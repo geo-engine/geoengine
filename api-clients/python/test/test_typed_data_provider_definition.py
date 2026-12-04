@@ -161,7 +161,6 @@ class TestTypedDataProviderDefinition(unittest.TestCase):
                 item_time = 'datetime',
                 max_concurrent_asset_probes = 1,
                 delegation_profile = '',
-                collection_role = '',
                 user = '',
                 refresh_token = '',
                 expiry_date = datetime.datetime.strptime('2013-10-20 19:20:30.00', '%Y-%m-%d %H:%M:%S.%f')

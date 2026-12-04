@@ -485,7 +485,7 @@ where
 
     fn session_context(&self, session: Self::Session) -> Self::SessionContext {
         PostgresSessionContext {
-            cache_access: Arc::new(crate::users::postgres_userdb::StacSessionAccess {
+            stac_session_access: Arc::new(crate::users::postgres_userdb::StacSessionAccess {
                 context: self.clone(),
                 id: session.id,
             }),
@@ -539,7 +539,7 @@ where
     <<Tls as MakeTlsConnect<Socket>>::TlsConnect as TlsConnect<Socket>>::Future: Send,
 {
     session: UserSession,
-    cache_access: Arc<dyn crate::datasets::external::stac::delegation::SessionAccess>,
+    stac_session_access: Arc<dyn crate::datasets::external::stac::delegation::SessionAccess>,
     cache_revision: u64,
     context: PostgresContext<Tls>,
 }
@@ -568,7 +568,7 @@ where
             self.context.stac_request_registry.clone(),
             self.context.gdal_process_pool.clone(),
         )
-        .with_stac_session_access(self.cache_access.clone())
+        .with_stac_session_access(self.stac_session_access.clone())
     }
 
     fn tasks(&self) -> Self::TaskManager {
@@ -580,7 +580,16 @@ where
         processing_graph: ProcessingGraphId,
         computation: ComputationId,
     ) -> Result<Self::QueryContext> {
-        // TODO: load config only once
+        let cache_partition = get_config_element::<
+            crate::datasets::external::stac::delegation::DelegationSettings,
+        >()?
+        .enabled()
+        .then(|| {
+            (
+                self.cache_revision,
+                crate::datasets::external::stac::delegation::session_scope(self.session.id),
+            )
+        });
 
         Ok(QueryContextImpl::new_with_extensions(
             self.context.query_ctx_chunk_size,
@@ -599,8 +608,7 @@ where
             self.context.gdal_read_ahead,
             self.context.processing_runtime.clone(),
         )
-        .with_cache_revision(self.cache_revision)
-        .with_cache_access(self.cache_access.clone()))
+        .with_cache_partition(cache_partition))
     }
 
     fn execution_context(&self) -> Result<Self::ExecutionContext> {

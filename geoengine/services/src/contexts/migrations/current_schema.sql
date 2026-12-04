@@ -940,8 +940,7 @@ CREATE TYPE "StacDataProviderDefinition" AS (
     max_concurrent_cell_searches int,
     item_time "StacItemTime",
     max_concurrent_asset_probes int,
-    delegation_profile text,
-    collection_role text
+    delegation_profile text
 );
 
 CREATE TYPE "DataProviderDefinition" AS (

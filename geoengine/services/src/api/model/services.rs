@@ -1179,9 +1179,6 @@ pub struct StacDataProviderDefinition {
     /// Server-configured profile for per-session STAC and S3 access.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub delegation_profile: Option<String>,
-    /// External role for the collection, qualified by the delegation profile's issuer.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub collection_role: Option<String>,
 }
 
 /// Which time of a STAC item decides the layer time steps it belongs to.
@@ -1236,7 +1233,6 @@ impl From<StacDataProviderDefinition>
     fn from(value: StacDataProviderDefinition) -> Self {
         crate::datasets::external::stac::StacDataProviderDefinition {
             delegation_profile: value.delegation_profile,
-            collection_role: value.collection_role,
             name: value.name,
             id: value.id.into(),
             description: value.description,
@@ -1267,7 +1263,6 @@ impl From<crate::datasets::external::stac::StacDataProviderDefinition>
         StacDataProviderDefinition {
             r#type: Default::default(),
             delegation_profile: value.delegation_profile,
-            collection_role: value.collection_role,
             name: value.name,
             id: value.id.into(),
             description: value.description,

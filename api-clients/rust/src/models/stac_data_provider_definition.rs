@@ -57,9 +57,6 @@ pub struct StacDataProviderDefinition {
     /// Server-configured profile for per-session STAC and S3 access.
     #[serde(rename = "delegationProfile", default, with = "::serde_with::rust::double_option", skip_serializing_if = "Option::is_none")]
     pub delegation_profile: Option<Option<String>>,
-    /// External role for the collection, qualified by the delegation profile's issuer.
-    #[serde(rename = "collectionRole", default, with = "::serde_with::rust::double_option", skip_serializing_if = "Option::is_none")]
-    pub collection_role: Option<Option<String>>,
 }
 
 impl StacDataProviderDefinition {
@@ -84,7 +81,6 @@ impl StacDataProviderDefinition {
             item_time: None,
             max_concurrent_asset_probes: None,
             delegation_profile: None,
-            collection_role: None,
         }
     }
 }

@@ -151,9 +151,6 @@ pub struct StacDataProviderDefinition {
     /// Server-configured profile for per-session STAC and S3 access.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub delegation_profile: Option<String>,
-    /// External role for the collection, qualified by the delegation profile's issuer.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub collection_role: Option<String>,
 }
 
 /// Which time of a STAC item decides the layer time steps it belongs to.
@@ -568,11 +565,6 @@ impl StacDataProvider {
         let mut client = StacClient::new(builder.build()?, &definition.api_url, request_registry)?;
         let storage_namespace = uuid::Uuid::new_v4();
         client.access = profile.map(|profile| delegation::ProviderAccess {
-            collection: delegation::ProviderAccess::collection_dependency(
-                &profile,
-                &definition,
-                storage_namespace,
-            ),
             profile: Arc::new(profile),
             mode: delegation::AccessMode::Service,
         });
@@ -638,7 +630,7 @@ impl StacDataProvider {
             if let Some(session) = session {
                 access.bind(session).await?;
             } else {
-                access.mode = delegation::AccessMode::Unavailable(None);
+                access.mode = delegation::AccessMode::Unavailable;
             }
             if !self.grant_revision.is_current() {
                 return Err(crate::error::Error::StacDelegationUnavailable);
@@ -763,15 +755,9 @@ mod tests {
         }))
         .unwrap();
         old.client.access = Some(delegation::ProviderAccess {
-            collection: delegation::ProviderAccess::collection_dependency(
-                &profile,
-                &definition,
-                old.storage_namespace,
-            ),
             profile: Arc::new(profile),
             mode: delegation::AccessMode::Service,
         });
-        let bound_before_update = old.bind_session(None).await.unwrap();
         request_registry.invalidate_provider_grants(definition.id);
         let current = request_registry.provider_grant_revision(definition.id);
 
@@ -781,13 +767,6 @@ mod tests {
             old.bind_session(None).await,
             Err(crate::error::Error::StacDelegationUnavailable)
         ));
-        assert_eq!(
-            bound_before_update
-                .file_access()
-                .unwrap()
-                .cache_decision(&geoengine_datatypes::primitives::CacheProvenance::default()),
-            geoengine_operators::cache::access::CacheAccessDecision::Deny
-        );
     }
 
     type AuthenticationBucketArrivals =

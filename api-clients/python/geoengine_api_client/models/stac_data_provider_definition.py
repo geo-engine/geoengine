@@ -54,8 +54,7 @@ class StacDataProviderDefinition(BaseModel):
     item_time: Optional[StacItemTime] = Field(default=None, description="Which item time decides the layer time steps an item belongs to; omitted values use `datetime`.", alias="itemTime")
     max_concurrent_asset_probes: Optional[Annotated[int, Field(le=65535, strict=True, ge=1)]] = Field(default=None, description="Asset file headers one STAC search reads in parallel to complete grid metadata the STAC items lack, as for `NetCDF` assets; omitted values use 8.", alias="maxConcurrentAssetProbes")
     delegation_profile: Optional[StrictStr] = Field(default=None, description="Server-configured profile for per-session STAC and S3 access.", alias="delegationProfile")
-    collection_role: Optional[StrictStr] = Field(default=None, description="External role for the collection, qualified by the delegation profile's issuer.", alias="collectionRole")
-    __properties: ClassVar[List[str]] = ["type", "name", "id", "description", "priority", "apiUrl", "collectionName", "s3Config", "authentication", "timeDimension", "datasets", "queryTimeoutSecs", "pageLimit", "cacheTtlSecs", "stacGrid", "maxConcurrentCellSearches", "itemTime", "maxConcurrentAssetProbes", "delegationProfile", "collectionRole"]
+    __properties: ClassVar[List[str]] = ["type", "name", "id", "description", "priority", "apiUrl", "collectionName", "s3Config", "authentication", "timeDimension", "datasets", "queryTimeoutSecs", "pageLimit", "cacheTtlSecs", "stacGrid", "maxConcurrentCellSearches", "itemTime", "maxConcurrentAssetProbes", "delegationProfile"]
 
     @field_validator('type')
     def type_validate_enum(cls, value):
@@ -166,11 +165,6 @@ class StacDataProviderDefinition(BaseModel):
         if self.delegation_profile is None and "delegation_profile" in self.model_fields_set:
             _dict['delegationProfile'] = None
 
-        # set to None if collection_role (nullable) is None
-        # and model_fields_set contains the field
-        if self.collection_role is None and "collection_role" in self.model_fields_set:
-            _dict['collectionRole'] = None
-
         return _dict
 
     @classmethod
@@ -201,8 +195,7 @@ class StacDataProviderDefinition(BaseModel):
             "maxConcurrentCellSearches": obj.get("maxConcurrentCellSearches"),
             "itemTime": obj.get("itemTime"),
             "maxConcurrentAssetProbes": obj.get("maxConcurrentAssetProbes"),
-            "delegationProfile": obj.get("delegationProfile"),
-            "collectionRole": obj.get("collectionRole")
+            "delegationProfile": obj.get("delegationProfile")
         })
         return _obj
 

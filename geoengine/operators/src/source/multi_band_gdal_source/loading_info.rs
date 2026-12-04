@@ -4,8 +4,7 @@ use crate::source::gdal_read::TilePlan;
 use crate::source::gdal_worker_process::GdalReadAccess;
 use geoengine_datatypes::{
     primitives::{
-        BoundingBox2D, CacheHint, CacheProvenance, CacheTtlSeconds, SpatialPartition2D,
-        SpatialPartitioned, TimeInterval,
+        CacheHint, CacheTtlSeconds, SpatialPartition2D, SpatialPartitioned, TimeInterval,
     },
     raster::TileInformation,
 };
@@ -29,18 +28,6 @@ pub struct MultiBandGdalLoadingInfo {
     /// Fallback TTL used when a tile does not provide its own TTL.
     cache_ttl: Option<CacheTtlSeconds>,
     pub(crate) read_access: Option<Arc<dyn GdalReadAccess>>,
-    collection_provenance: CacheProvenance,
-    search_cells: Vec<SearchCellProvenance>,
-}
-
-/// Dependencies established by a metadata search over one cell and time step.
-#[derive(Debug, Clone)]
-pub struct SearchCellProvenance {
-    pub bounds: BoundingBox2D,
-    pub time: TimeInterval,
-    pub provenance: CacheProvenance,
-    /// Whether this result may be retained by an operator cache.
-    pub cacheable: bool,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -92,27 +79,13 @@ impl MultiBandGdalLoadingInfo {
             time_steps,
             cache_ttl,
             read_access: None,
-            collection_provenance: CacheProvenance::default(),
-            search_cells: Vec::new(),
         }
     }
 
-    /// Binds physical reads to the access capability chosen for this request.
+    /// Binds physical reads to the caller's credentials.
     #[must_use]
     pub fn with_read_access(mut self, access: Option<Arc<dyn GdalReadAccess>>) -> Self {
         self.read_access = access;
-        self
-    }
-
-    /// Records collection and header-probe dependencies for source output tiles.
-    #[must_use]
-    pub fn with_search_provenance(
-        mut self,
-        collection: CacheProvenance,
-        cells: Vec<SearchCellProvenance>,
-    ) -> Self {
-        self.collection_provenance = collection;
-        self.search_cells = cells;
         self
     }
 
@@ -158,25 +131,12 @@ impl MultiBandGdalLoadingInfo {
     ) -> TilePlan {
         let mut files = self.tile_files(time, tile, band);
         files.reverse();
-        let mut cache_hint = self.cache_hint(default_ttl);
-        let mut provenance = self.collection_provenance;
-        let partition = tile.spatial_partition();
-        for cell in self
-            .search_cells
-            .iter()
-            .filter(|cell| cell.time.intersects(&time) && partition.intersects_bbox(&cell.bounds))
-        {
-            provenance.merge(&cell.provenance);
-            if !cell.cacheable {
-                cache_hint = CacheHint::no_cache();
-            }
-        }
         TilePlan {
             tile,
             time,
             band,
             files,
-            cache_hint: cache_hint.with_provenance(provenance),
+            cache_hint: self.cache_hint(default_ttl),
         }
     }
 }

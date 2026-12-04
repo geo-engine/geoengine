@@ -7,7 +7,6 @@ pub mod process_impl;
 mod process_pool;
 pub mod reader;
 pub mod reader_mode;
-mod s3_tunnel;
 
 use geoengine_datatypes::raster::{GeoTransform, GridBoundingBox2D, SpatialGridDefinition};
 use num::integer::div_floor;

@@ -219,20 +219,12 @@ where
         query: QueryRectangle<Self::SpatialBounds, Self::Selection>,
         ctx: &'a dyn QueryContext,
     ) -> Result<BoxStream<'a, Result<Self::Output>>> {
+        let cache_key = self.cache_key.with_cache_partition(ctx.cache_partition());
         let shared_cache = ctx
             .cache()
             .expect("`SharedCache` extension should be set during `ProContext` creation");
 
-        let cache_key = self.cache_key.with_cache_revision(ctx.cache_revision());
-        let cache_result = shared_cache
-            .query_cache_with_access(&cache_key, &query, ctx.cache_access())
-            .await;
-        if matches!(
-            cache_result,
-            Err(super::error::CacheError::ResourceAccessDenied)
-        ) {
-            return Err(crate::error::Error::CachedResourceAccessDenied);
-        }
+        let cache_result = shared_cache.query_cache(&cache_key, &query).await;
 
         if let Ok(Some(cache_result)) = cache_result {
             // cache hit

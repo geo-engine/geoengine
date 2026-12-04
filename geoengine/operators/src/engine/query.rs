@@ -73,20 +73,15 @@ impl TestDefault for ChunkByteSize {
 }
 
 pub trait QueryContext: Send + Sync + GdalProcessPoolAccess {
+    /// Isolates cached results for queries using user-specific upstream credentials.
+    fn cache_partition(&self) -> Option<(u64, uuid::Uuid)> {
+        None
+    }
+
     fn chunk_byte_size(&self) -> ChunkByteSize;
     fn tiling_specification(&self) -> TilingSpecification;
     fn thread_pool(&self) -> &Arc<ThreadPool>;
     fn default_cache_ttl(&self) -> CacheTtlSeconds;
-
-    /// Separates in-flight work from lookups after provider changes and cache clears.
-    fn cache_revision(&self) -> u64 {
-        0
-    }
-
-    /// Checks the external resource requirements when releasing cached content.
-    fn cache_access(&self) -> &dyn crate::cache::access::CacheAccess {
-        &crate::cache::access::PermissiveCacheAccess
-    }
 
     fn gdal_read_ahead(&self) -> GdalReadAhead {
         GdalReadAhead::default()

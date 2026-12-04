@@ -97,8 +97,7 @@ class TestStacDataProviderDefinition(unittest.TestCase):
                 max_concurrent_cell_searches = 56,
                 item_time = 'datetime',
                 max_concurrent_asset_probes = 1,
-                delegation_profile = '',
-                collection_role = ''
+                delegation_profile = ''
             )
         else:
             return StacDataProviderDefinition(

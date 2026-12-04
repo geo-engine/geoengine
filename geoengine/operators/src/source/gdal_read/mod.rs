@@ -127,7 +127,6 @@ pub async fn assemble_tile<T: Pixel + GdalType + FromPrimitive + SupportedRaster
     let mut properties = None;
     let reader = GdalPoolReader::from(gdal_worker.clone());
     let factor = reader_mode.level_factor();
-    let mut provenance = *plan.cache_hint.provenance();
     let path = ReadPath::of(blocks, &plan);
 
     let files = FileRead::of_tile(
@@ -163,9 +162,6 @@ pub async fn assemble_tile<T: Pixel + GdalType + FromPrimitive + SupportedRaster
                 continue;
             }
         }
-        if let Some(access) = gdal_worker.access() {
-            provenance.merge(&access.file_provenance(&file.params));
-        }
         reads.push_back(read_file::<T>(file, path, &reader, factor, plan.cache_hint));
     }
     while let Some(read) = reads.next().await {
@@ -187,7 +183,7 @@ pub async fn assemble_tile<T: Pixel + GdalType + FromPrimitive + SupportedRaster
         plan.tile.global_geo_transform,
         raster.unbounded(),
         properties.unwrap_or_default(),
-        plan.cache_hint.with_provenance(provenance),
+        plan.cache_hint,
     ))
 }
 

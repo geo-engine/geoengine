@@ -1,8 +1,10 @@
 # EOdyssey implementation plan for per-user STAC and S3 access
 
-An anonymous visitor should be able to open the map as today. On a cache miss, the STAC provider uses its configured STAC account and S3 keys. After a CloudFerro login, a cache miss should use that session’s Keycloak access token for STAC and exchange it with CloudFerro TED for temporary S3 credentials. The account that makes the upstream request spends the upstream quota. A warm tile can serve both visitors without a STAC request, a TED exchange or an S3 read.
+**Initial PR scope.** The current PR changes the credentials supplied to the existing STAC and GDAL read paths. GDAL connects directly to S3. Delegated results are isolated by session. Cross-session cache reuse and role checks, enforcement of the destination across GDAL redirects, and detection of token expiry hidden by a mid-read GDAL error are follow-up work. The design below describes the broader plan.
 
-**Cache visibility in the first release is intentionally permissive.** Every caller who passes the existing Geo Engine session and resource checks can receive a shared hit, including content the upstream would deny on a miss. Prepare a check at every place that hands cached data to a caller. Enforcing CloudFerro roles is a later release. The enabling assumption is that visibility applies to a whole STAC collection or a whole S3 object and that authorized readers see identical content.
+An anonymous visitor should be able to open the map as today. On a cache miss, the STAC provider uses its configured STAC account and S3 keys. After a CloudFerro login, a cache miss should use that session’s Keycloak access token for STAC and exchange it with CloudFerro TED for temporary S3 credentials. The account that makes the upstream request spends the upstream quota. With the proposed shared-cache design, a warm tile could serve both visitors without a STAC request, a TED exchange or an S3 read.
+
+**Proposed shared-cache visibility.** During a permissive rollout of shared caching, every caller who passes the existing Geo Engine session and resource checks could receive a shared hit, including content the upstream would deny on a miss. Prepare a check at every place that hands cached data to a caller. Enforcing CloudFerro roles is a later release. The enabling assumption is that visibility applies to a whole STAC collection or a whole S3 object and that authorized readers see identical content.
 
 ## Where the change fits
 

@@ -20,7 +20,7 @@ use geoengine_datatypes::raster::RasterTile2D;
 use geoengine_datatypes::{
     collections::{FeatureCollection, FeatureCollectionInfos, FeatureCollectionModifications},
     primitives::{
-        BandSelection, BoundingBox2D, ColumnSelection, Geometry, RasterQueryRectangle,
+        BandSelection, BoundingBox2D, CacheHint, ColumnSelection, Geometry, RasterQueryRectangle,
         VectorQueryRectangle,
     },
     raster::{GridIndexAccess, Pixel, RasterDataType},
@@ -91,7 +91,7 @@ where
 
         let collection = covered_pixels.collection_ref();
 
-        let mut cache_hint = collection.cache_hint;
+        let mut cache_hint = CacheHint::max_duration();
 
         let rd = raster_processor.raster_result_descriptor();
 

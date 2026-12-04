@@ -14970,13 +14970,6 @@
               "null"
             ],
             "description": "Server-configured profile for per-session STAC and S3 access."
-          },
-          "collectionRole": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "External role for the collection, qualified by the delegation profile's issuer."
           }
         }
       },

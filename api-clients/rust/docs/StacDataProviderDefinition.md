@@ -23,7 +23,6 @@ Name | Type | Description | Notes
 **item_time** | Option<[**models::StacItemTime**](StacItemTime.md)> | Which item time decides the layer time steps an item belongs to; omitted values use `datetime`. | [optional]
 **max_concurrent_asset_probes** | Option<**i32**> | Asset file headers one STAC search reads in parallel to complete grid metadata the STAC items lack, as for `NetCDF` assets; omitted values use 8. | [optional]
 **delegation_profile** | Option<**String**> | Server-configured profile for per-session STAC and S3 access. | [optional]
-**collection_role** | Option<**String**> | External role for the collection, qualified by the delegation profile's issuer. | [optional]
 
 [[Back to Model list]](../README.md#documentation-for-models) [[Back to API list]](../README.md#documentation-for-api-endpoints) [[Back to README]](../README.md)
 

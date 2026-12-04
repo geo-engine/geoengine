@@ -33,7 +33,7 @@ use geoengine_datatypes::{
     },
 };
 
-pub use loading_info::{GdalMultiBand, MultiBandGdalLoadingInfo, SearchCellProvenance, TileFile};
+pub use loading_info::{GdalMultiBand, MultiBandGdalLoadingInfo, TileFile};
 use num::FromPrimitive;
 use serde::{Deserialize, Serialize};
 use snafu::ensure;

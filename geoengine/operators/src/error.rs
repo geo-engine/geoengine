@@ -20,9 +20,6 @@ use strum::IntoStaticStr;
 #[snafu(visibility(pub(crate)))]
 #[snafu(context(suffix(false)))] // disables default `Snafu` suffix
 pub enum Error {
-    #[snafu(display("Access to a cached resource was denied"))]
-    CachedResourceAccessDenied,
-
     UnsupportedRasterValue,
 
     InvalidMeteosatSatellite,

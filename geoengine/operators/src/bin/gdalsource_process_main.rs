@@ -4,7 +4,8 @@ use std::num::NonZeroUsize;
 use gdal::raster::GdalType;
 use geoengine_datatypes::raster::Pixel;
 use geoengine_operators::source::gdal_worker_process::{
-    GdalDatasetParameters, OpenTelemetryConfig, WorkerConfig, WorkerLoggingConfig,
+    GdalDatasetParameters, OpenTelemetryConfig, S3ReadCredentials, WorkerConfig,
+    WorkerLoggingConfig,
     process_common::{
         GdalIpcBytePayload, GdalReadAdvise, GdalRequest, IpcChannelMessagePayload,
         IpcChannelResult, IpcProcessError, IpcProcessRasterResult, WorkerRequest, WorkerResponse,
@@ -314,6 +315,36 @@ fn raster_type_dispatch(
     }
 }
 
+fn apply_s3_credentials(params: &mut GdalDatasetParameters, credentials: S3ReadCredentials) {
+    params
+        .gdal_config_options
+        .get_or_insert_with(Vec::new)
+        .extend([
+            ("AWS_ACCESS_KEY_ID".to_owned(), credentials.access_key),
+            ("AWS_SECRET_ACCESS_KEY".to_owned(), credentials.secret_key),
+            (
+                "AWS_SESSION_TOKEN".to_owned(),
+                credentials.session_token.unwrap_or_default(),
+            ),
+            ("CPL_CURL_VERBOSE".to_owned(), "NO".to_owned()),
+            ("CPL_VSIL_CURL_USE_S3_REDIRECT".to_owned(), "NO".to_owned()),
+            (
+                "CPL_VSIL_CURL_AUTHORIZATION_HEADER_ALLOWED_IF_REDIRECT".to_owned(),
+                "NO".to_owned(),
+            ),
+            ("AWS_NO_SIGN_REQUEST".to_owned(), "NO".to_owned()),
+            (
+                "AWS_HTTPS".to_owned(),
+                if credentials.endpoint.starts_with("https://") {
+                    "YES"
+                } else {
+                    "NO"
+                }
+                .to_owned(),
+            ),
+        ]);
+}
+
 fn run(token: Token, retry: WorkerRetryConfig) {
     let (sender, receiver) = match setup_client::<WorkerRequest, WorkerResponse>(token) {
         Ok(pair) => pair,
@@ -321,16 +352,29 @@ fn run(token: Token, retry: WorkerRetryConfig) {
     };
 
     let mut dataset_cache = GdalDatasetHolder::new(retry);
+    let mut retained_grant = None;
 
     // Loop runs indefinitely, reusing the process and its GDAL dataset cache
     while let Ok(message) = receiver.recv() {
         let (payload, isolated_read) = match message {
-            WorkerRequest::Read(message) => (message.0, false),
-            WorkerRequest::ReadWithS3Credentials(message, credentials, proxy, worker_endpoint) => {
+            WorkerRequest::Read(message) => {
+                if retained_grant.take().is_some() {
+                    dataset_cache.clear_caches();
+                }
+                (message.0, false)
+            }
+            WorkerRequest::ReadWithS3Credentials(message, credentials) => {
+                if retained_grant != Some(credentials.generation) {
+                    dataset_cache.clear_caches();
+                    retained_grant = None;
+                }
                 if credentials
                     .expiration
                     .is_some_and(|expiry| expiry <= chrono::Utc::now())
                 {
+                    if retained_grant.take().is_some() {
+                        dataset_cache.clear_caches();
+                    }
                     if send_result(Err(IpcProcessError::GdalError {
                         kind: geoengine_operators::source::gdal_worker_process::process_common::IpcProcessGdalErrorKind::ExpiredS3Token,
                         details: "S3 credentials expired before opening the dataset".to_owned(),
@@ -339,36 +383,13 @@ fn run(token: Token, retry: WorkerRetryConfig) {
                     }
                     continue;
                 }
-                let proxy = format!("http://{proxy}");
+                retained_grant = Some(credentials.generation);
                 let mut payload = message.0;
-                let params = &mut payload.dataset_params;
-                let options = params.gdal_config_options.get_or_insert_with(Vec::new);
-                options.retain(|(key, _)| key != "AWS_S3_ENDPOINT");
-                options.extend([
-                    ("AWS_ACCESS_KEY_ID".to_owned(), credentials.access_key),
-                    ("AWS_SECRET_ACCESS_KEY".to_owned(), credentials.secret_key),
-                    (
-                        "AWS_SESSION_TOKEN".to_owned(),
-                        credentials.session_token.unwrap_or_default(),
-                    ),
-                    ("CPL_CURL_VERBOSE".to_owned(), "NO".to_owned()),
-                    ("CPL_VSIL_CURL_USE_S3_REDIRECT".to_owned(), "NO".to_owned()),
-                    (
-                        "CPL_VSIL_CURL_AUTHORIZATION_HEADER_ALLOWED_IF_REDIRECT".to_owned(),
-                        "NO".to_owned(),
-                    ),
-                    ("AWS_NO_SIGN_REQUEST".to_owned(), "NO".to_owned()),
-                    ("GDAL_HTTP_PROXY".to_owned(), proxy.clone()),
-                    ("GDAL_HTTPS_PROXY".to_owned(), proxy),
-                    ("GDAL_HTTP_UNSAFESSL".to_owned(), "NO".to_owned()),
-                    ("AWS_S3_ENDPOINT".to_owned(), worker_endpoint),
-                    ("AWS_HTTPS".to_owned(), "NO".to_owned()),
-                    ("GDAL_HTTP_MAX_RETRY".to_owned(), "0".to_owned()),
-                ]);
-                params.retry = None;
+                apply_s3_credentials(&mut payload.dataset_params, credentials);
                 (payload, true)
             }
             WorkerRequest::ClearCaches => {
+                retained_grant = None;
                 dataset_cache.clear_caches();
                 if sender.send(WorkerResponse::CachesCleared).is_err() {
                     break;
@@ -388,7 +409,8 @@ fn run(token: Token, retry: WorkerRetryConfig) {
         // If helper returns an error, it means the underlying IPC channel is completely broken
         PRIVATE_GDAL_READ.store(isolated_read, std::sync::atomic::Ordering::Relaxed);
         let mut result = handle_request(payload, &mut dataset_cache);
-        if isolated_read {
+        if isolated_read && result.is_err() {
+            retained_grant = None;
             dataset_cache.clear_caches();
             result = result.map_err(|error| match error {
                 IpcProcessError::GdalError { kind, .. } => IpcProcessError::GdalError {

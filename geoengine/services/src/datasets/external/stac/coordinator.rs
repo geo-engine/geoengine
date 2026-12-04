@@ -729,7 +729,7 @@ impl StacClient {
                             Box::pin(run_attempt(job, completed_before))
                         })?
                 }
-                AccessMode::Unavailable(_) => return Err(StacClientError::DelegationUnavailable),
+                AccessMode::Unavailable => return Err(StacClientError::DelegationUnavailable),
                 AccessMode::Service | AccessMode::Anonymous(_) => self
                     .request_registry
                     .shared(&self.origin, self.coordinator_authentication.as_ref())?,
@@ -875,7 +875,7 @@ async fn run_attempt(job: AttemptJob, completed_before: usize) -> AttemptComplet
                 builder = builder.bearer_auth(token.secret());
                 delegated_token = Some(token);
             }
-            Some(AccessMode::Unavailable(_)) => return Err(StacClientError::DelegationUnavailable),
+            Some(AccessMode::Unavailable) => return Err(StacClientError::DelegationUnavailable),
             mode => {
                 if let Some(AccessMode::Anonymous(session)) = mode {
                     session

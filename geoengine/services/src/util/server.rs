@@ -482,12 +482,6 @@ pub trait CacheControlHeader {
 
 impl CacheControlHeader for CacheHint {
     fn cache_control_header(&self) -> (HeaderName, HeaderValue) {
-        if self.provenance().requires_revalidation() {
-            return (
-                actix_http::header::CACHE_CONTROL,
-                HeaderValue::from_static("private, no-store"),
-            );
-        }
         let value = match self.expires().seconds_to_expiration() {
             // RFC 2616:
             // "To mark a response as "never expires," an origin server sends an Expires date approximately one year

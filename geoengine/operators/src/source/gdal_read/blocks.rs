@@ -28,8 +28,7 @@ use crate::cache::new_raster_cache::{
 };
 use crate::engine::QueryContext;
 use crate::source::gdal_worker_process::process_common::{
-    GdalDataGridVariant, GdalIpcPayload, GdalReadAdvise, GdalReadWindow, IpcChannelResult,
-    IpcProcessError,
+    GdalReadAdvise, GdalReadWindow, IpcProcessError,
 };
 use crate::source::gdal_worker_process::reader::{GdalPoolReader, flip_grid_y_if_needed};
 use crate::source::gdal_worker_process::{
@@ -139,7 +138,7 @@ impl BlockIo {
         })
     }
 
-    /// Use the same credential resolver as direct source reads.
+    /// Use the request's credential resolver for physical block reads.
     #[must_use]
     pub fn with_worker(mut self, worker: GdalPoolDispatcher) -> Self {
         self.reader = worker.into();
@@ -149,12 +148,7 @@ impl BlockIo {
     /// Whether the file of `params` is read through blocks: with [`BlockReadMode::Auto`] only
     /// remote files.
     pub fn reads(&self, params: &GdalDatasetParameters) -> bool {
-        (!self.remote_only || params.is_remote())
-            && self.reader.dispatcher().access().is_none_or(|access| {
-                has_shareable_options(params)
-                    && access.cache_decision(&access.file_provenance(params))
-                        == crate::cache::access::CacheAccessDecision::Allow
-            })
+        !self.remote_only || params.is_remote()
     }
 
     /// Whether blocks read for `cache_hint` stay in the cache. If they do not, each tile reads
@@ -186,7 +180,6 @@ impl BlockIo {
         // so a file that appears later is read at once.
         let Some(info) = self
             .reader
-            .with_completed_header(file.clone())
             .read_raster_info_or_no_data(params.clone())
             .await?
         else {
@@ -243,8 +236,7 @@ impl BlockIo {
         if let Some(access) = access {
             access.check_file(params)?;
         }
-        let file =
-            file_id_with_access(params, access).ok_or(GdalProcessPoolError::S3AccessUnavailable)?;
+        let file = file_id_with_access(params, access);
         let Some(Header { info, newly_cached }) = self.header(params, &file, cache_hint).await?
         else {
             return Ok(GdalProcessReadResult::FileNotFoundAsNoData);
@@ -465,13 +457,7 @@ impl BlockIo {
 
         let this = self.clone();
         let (params, file_id, level_window) = (params.clone(), file.clone(), *level_window);
-        let unit_key = (
-            block_key::<T>(file, &level_window, level_window.unit_of(piece)),
-            self.reader
-                .dispatcher()
-                .access()
-                .map(crate::source::gdal_worker_process::GdalReadAccess::read_scope),
-        );
+        let unit_key = block_key::<T>(file, &level_window, level_window.unit_of(piece));
         let unit = self
             .cache
             .block_reads()
@@ -488,50 +474,6 @@ impl BlockIo {
         T::map_enum_to_unit(unit).map_err(|source| IpcProcessError::IpcOther {
             msg: source.to_string(),
         })?
-    }
-
-    async fn completed_unit<T>(
-        cache: &NewRasterCacheEnum,
-        file: &Arc<str>,
-        level: LevelWindow,
-        bounds: GridBoundingBox2D,
-    ) -> Option<IpcChannelResult>
-    where
-        T: Pixel + SupportedRasterDataType,
-    {
-        let mut pieces = Vec::new();
-        for piece in level.pieces_in(bounds) {
-            let tile = cache
-                .get_block::<T>(block_key::<T>(file, &level, piece))
-                .await
-                .ok()??;
-            pieces.push(Arc::new(Block {
-                grid: tile
-                    .grid_array
-                    .set_grid_bounds(level.piece_bounds(piece))
-                    .ok()?,
-                properties: tile.properties,
-            }));
-        }
-        let properties = pieces.first()?.properties.clone();
-        let data_variant = match compose(bounds, &pieces) {
-            GridOrEmpty::Empty(_) => GdalDataGridVariant::Empty,
-            GridOrEmpty::Grid(masked) => GdalDataGridVariant::WithExplicitMask {
-                data: masked.inner_grid.data,
-                validity_mask: masked
-                    .validity_mask
-                    .data
-                    .into_iter()
-                    .map(u8::from)
-                    .collect(),
-            },
-        };
-        let payload = GdalIpcPayload {
-            dimensions: bounds,
-            properties,
-            data_variant,
-        };
-        Some(IpcChannelResult::Raster(payload.try_into().ok()?))
     }
 
     /// Reads the unit of `piece` and caches all its pieces.
@@ -553,18 +495,8 @@ impl BlockIo {
             bounds_of_target: unit_bounds,
             flip_y: false,
         };
-        let cache = self.cache.clone();
-        let lookup_file = file.clone();
-        let reader = GdalPoolReader::from(self.reader.dispatcher().clone().with_completed_read(
-            Arc::new(move || {
-                let cache = cache.clone();
-                let file = lookup_file.clone();
-                Box::pin(async move {
-                    Self::completed_unit::<T>(&cache, &file, level_window, unit_bounds).await
-                })
-            }),
-        ));
-        let data = match reader
+        let data = match self
+            .reader
             .read_level_data::<T>(params, level_window.factor, read_advise)
             .await?
         {
@@ -861,63 +793,22 @@ pub fn file_id(params: &GdalDatasetParameters) -> Arc<str> {
         .into()
 }
 
-fn has_shareable_options(params: &GdalDatasetParameters) -> bool {
-    params.gdal_open_options.as_ref().is_none_or(|options| {
-        options
-            .iter()
-            .all(|option| option == "USE_TILE_AS_BLOCK=YES")
-    }) && params.gdal_config_options.as_ref().is_none_or(|options| {
-        options.iter().all(|(name, value)| match name.as_str() {
-            "GDAL_DISABLE_READDIR_ON_OPEN" => value == "EMPTY_DIR",
-            "CPL_VSIL_CURL_ALLOWED_EXTENSIONS" => value == ".tif,.tiff,.jp2,.nc",
-            "AWS_S3_ENDPOINT" => !value.contains(['@', '?', '#']),
-            "AWS_VIRTUAL_HOSTING" => value == "FALSE",
-            _ => false,
-        })
-    })
-}
-
-#[derive(serde::Serialize)]
-struct FileContentKey<'a> {
-    namespace: uuid::Uuid,
-    path: &'a std::path::Path,
-    band: usize,
-    geo_transform: &'a crate::source::GdalDatasetGeoTransform,
-    shape: (usize, usize),
-    no_data: Option<u64>,
-    alpha_mask: bool,
-    missing_file: &'a crate::source::FileNotFoundHandling,
-    properties: &'a Option<Vec<crate::source::GdalMetadataMapping>>,
-    open_options: &'a Option<Vec<String>>,
-    address_options: &'a Option<Vec<(String, String)>>,
-}
-
-/// Identifies a credential-free asset for sharing headers and decoded blocks.
+/// Identify completed headers and blocks within a provider and caller's credential scope.
 pub fn file_id_with_access(
     params: &GdalDatasetParameters,
     access: Option<&dyn crate::source::gdal_worker_process::GdalReadAccess>,
-) -> Option<Arc<str>> {
-    let Some(access) = access else {
-        return Some(file_id(params));
-    };
-    if !has_shareable_options(params) {
-        return None;
+) -> Arc<str> {
+    let file = file_id(params);
+    if let Some(access) = access {
+        format!(
+            "{}:{}:{file}",
+            access.content_namespace(),
+            access.read_scope()
+        )
+        .into()
+    } else {
+        file
     }
-
-    let key = FileContentKey {
-        namespace: access.content_namespace(),
-        path: &params.file_path,
-        band: params.rasterband_channel,
-        geo_transform: &params.geo_transform,
-        shape: (params.height, params.width),
-        no_data: params.no_data_value.map(f64::to_bits),
-        alpha_mask: params.allow_alphaband_as_mask,
-        missing_file: &params.file_not_found_handling,
-        properties: &params.properties_mapping,
-        open_options: &params.gdal_open_options,
-        address_options: &params.gdal_config_options,
-    };
-    serde_json::to_string(&key).ok().map(Into::into)
 }
 
 fn block_key<T: Pixel>(file: &Arc<str>, level_window: &LevelWindow, block: [usize; 2]) -> BlockKey {

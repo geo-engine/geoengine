@@ -4,9 +4,6 @@ use snafu::Snafu;
 #[snafu(visibility(pub(crate)))]
 #[snafu(context(suffix(false)))]
 pub enum CacheError {
-    #[snafu(display("Access to a cached resource was denied"))]
-    ResourceAccessDenied,
-
     LandingZoneRatioMustBeLargerThanZero,
     LandingZoneRatioMustBeSmallerThenHalfCacheSize,
     ElementAndQueryDoNotIntersect,

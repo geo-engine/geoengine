@@ -81,7 +81,6 @@ function StacDataProviderDefinitionFromJSONTyped(json, ignoreDiscriminator) {
         'itemTime': json['itemTime'] === undefined ? undefined : json['itemTime'] === null ? null : (0, StacItemTime_1.StacItemTimeFromJSON)(json['itemTime']),
         'maxConcurrentAssetProbes': json['maxConcurrentAssetProbes'] === undefined ? undefined : json['maxConcurrentAssetProbes'] === null ? null : json['maxConcurrentAssetProbes'],
         'delegationProfile': json['delegationProfile'] === undefined ? undefined : json['delegationProfile'] === null ? null : json['delegationProfile'],
-        'collectionRole': json['collectionRole'] === undefined ? undefined : json['collectionRole'] === null ? null : json['collectionRole'],
     };
 }
 function StacDataProviderDefinitionToJSON(json) {
@@ -111,6 +110,5 @@ function StacDataProviderDefinitionToJSONTyped(value, ignoreDiscriminator = fals
         'itemTime': (0, StacItemTime_1.StacItemTimeToJSON)(value['itemTime']),
         'maxConcurrentAssetProbes': value['maxConcurrentAssetProbes'],
         'delegationProfile': value['delegationProfile'],
-        'collectionRole': value['collectionRole'],
     };
 }

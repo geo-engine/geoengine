@@ -376,7 +376,7 @@ where
 
         let mut new_collection = state.covered_pixels.collection().add_columns(&columns)?;
 
-        new_collection.cache_hint.merge_with(&self.cache_hint);
+        new_collection.cache_hint = self.cache_hint;
 
         Ok(new_collection)
     }

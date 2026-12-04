@@ -168,7 +168,6 @@ proc-macro2 = "1.0"
 proj = "=0.28.0" # needs to stay fixed to use fixed proj version
 proj-sys = "=0.25.0" # needs to stay fixed to use fixed proj version
 pwhash = "1.0"
-quick-xml = "=0.42.0"
 quote = "1.0"
 rand = "0.10"
 rayon = "1.12"

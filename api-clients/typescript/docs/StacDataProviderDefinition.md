@@ -25,7 +25,6 @@ Name | Type
 `itemTime` | [StacItemTime](StacItemTime.md)
 `maxConcurrentAssetProbes` | number
 `delegationProfile` | string
-`collectionRole` | string
 
 ## Example
 
@@ -53,7 +52,6 @@ const example = {
   "itemTime": null,
   "maxConcurrentAssetProbes": null,
   "delegationProfile": null,
-  "collectionRole": null,
 } satisfies StacDataProviderDefinition
 
 console.log(example)

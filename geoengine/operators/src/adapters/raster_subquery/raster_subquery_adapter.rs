@@ -474,8 +474,7 @@ where
                 tile,
                 band,
                 GridOrEmpty::new_empty_shape(tile.tile_size_in_pixels),
-                CacheHint::max_duration()
-                    .with_provenance(geoengine_datatypes::primitives::CacheProvenance::unknown()),
+                CacheHint::max_duration(),
             )
         });
 

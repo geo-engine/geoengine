@@ -38,15 +38,13 @@ ted_credentials_url = "https://ted.example/api/v1/credentials"
 s3_endpoint = "https://storage.example"
 s3_buckets = ["eodata"]
 duration_seconds = 3600
-
-[stac_delegation.profiles.cloudferro.file_policies]
-"s3://eodata/restricted.tif" = { role = "imagery-reader" }
-"s3://eodata/public.tif" = {}
 ```
 
-Set `delegationProfile` on a STAC provider whose catalog and S3 endpoint match the profile. Keep the provider's configured STAC account and S3 key pair for anonymous access. `collectionRole` and the file mapping use role names from the profile's issuer. An absent file policy is unknown. The profile's optional `roles` list scopes the TED grant.
+Set `delegationProfile` on a STAC provider whose catalog and S3 endpoint match the profile. Keep the provider's configured STAC account and S3 key pair for anonymous access. The profile's optional `roles` list scopes the TED grant.
 
-Geo Engine shares completed content with callers who pass its session and provider permission checks during the initial rollout. Sign in again before trying delegation with a session created before the migration. Confirm the login client's bearer audiences, TED entitlement, and behavior for inaccessible collections in staging before opting in a production provider. Scoped GDAL workers connect through a loopback proxy that allows only the configured S3 endpoint.
+With a delegation profile configured, Geo Engine partitions operator result caches by login session. Delegated STAC metadata, headers, and blocks also use session-scoped keys. GDAL opens the configured S3 endpoint directly and signs requests with the current credentials.
+
+Sign in again before trying delegation with a session created before the migration. Before enabling a provider in production, verify the login client's bearer audiences and TED entitlement in staging. Deployments that require S3 endpoint confinement can restrict worker egress. GDAL handles redirects through its direct S3 client. The worker refreshes a grant that has expired before open and retries once when GDAL reports a recognizable expiry. A generic read error can still surface if GDAL loses the upstream expiry code during a range read.
 
 ## Tests & Formatting
 

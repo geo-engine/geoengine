@@ -11,17 +11,6 @@ pub trait GdalReadAccess: Send + Sync + fmt::Debug {
     fn content_namespace(&self) -> Uuid;
     /// Keeps in-flight failures within the credential context that caused them.
     fn read_scope(&self) -> Uuid;
-    /// Identifies the file policy and its source collection.
-    fn file_provenance(
-        &self,
-        params: &GdalDatasetParameters,
-    ) -> geoengine_datatypes::primitives::CacheProvenance;
-    /// Evaluates resource requirements before releasing data from a cache.
-    fn cache_decision(
-        &self,
-        provenance: &geoengine_datatypes::primitives::CacheProvenance,
-    ) -> crate::cache::access::CacheAccessDecision;
-
     /// Validates the requested physical read.
     fn check_file(&self, params: &GdalDatasetParameters) -> Result<(), GdalProcessPoolError>;
     /// Resolves credentials at dispatch, optionally replacing an expired grant.
