@@ -89,16 +89,16 @@ max_size_in_mb = 16
 retries = 3
 retry_timeout_seconds = 30
 
-# what bounds memory: the most of each
+# what bounds memory
 [raster.native_reader.limits]
 # megabytes of all requests under way together, which bounds the memory of downloads; further
 # requests wait
-download_mb = 256
+max_download_mb = 256
 # the most one read may download, and the most it may decode to; reads beyond fail
-read_mb = 256
-decoded_mb_per_read = 512
+max_read_mb = 256
+max_decoded_mb_per_read = 512
 # the most pixels a block of a file may have; files with larger blocks are read with GDAL
-block_pixels = 16777216
+max_block_pixels = 16777216
 
 [raster.native_reader.cog]
 # what opening a COG fetches of its start, where its header is
