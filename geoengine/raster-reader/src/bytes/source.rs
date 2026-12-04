@@ -5,18 +5,17 @@
 //! per host and a budget of bytes in flight. It awaits the other reads' downloads while its own
 //! run, so sharing never costs an extra round trip.
 
-use super::download::{Download, DownloadJob, InFlight};
+use super::download::{Download, DownloadJob, Downloads, InFlight};
 use super::location::Location;
 use super::stores::{Retries, StoreRegistry};
 use crate::error::{Error, LimitExceededSnafu, Result, TransientSnafu};
 use crate::to_usize;
 use bytes::Bytes;
 use dashmap::DashMap;
-use dashmap::mapref::entry::Entry;
 use futures::FutureExt;
 use futures::future::Shared;
 use object_store::{GetOptions, GetRange, ObjectStore};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::num::NonZeroUsize;
 use std::ops::Range;
 use std::sync::Arc;
@@ -151,7 +150,7 @@ pub struct ByteSource {
     stores: StoreRegistry,
     chunks: moka::future::Cache<ChunkKey, Bytes>,
     versions: moka::future::Cache<Location, Arc<FileVersion>>,
-    in_flight: Arc<DashMap<ChunkKey, InFlight>>,
+    in_flight: Arc<Downloads>,
     hosts: DashMap<String, Arc<Semaphore>>,
     /// in KiB, as permits are counted in `u32`
     bytes_in_flight: Arc<Semaphore>,
@@ -327,39 +326,61 @@ impl ByteSource {
 
         let mut stats = ReadStats::default();
         let mut have: BTreeMap<u64, Bytes> = BTreeMap::new();
-        // (offset of the download's first byte, download, chunks this read takes from it)
-        let mut pending: Vec<(u64, Shared<Download>, Vec<u64>)> = Vec::new();
-        let mut missing = Vec::new();
-        for &index in &needed {
-            let key = (file.id.clone(), index);
-            if let Some(chunk) = self.chunks.get(&key).await {
-                stats.cached_chunks += 1;
-                have.insert(index, chunk);
-            } else if let Some((start, download)) = self.running(&key) {
-                stats.shared_chunks += 1;
-                pending.push((start, download, vec![index]));
-            } else {
-                missing.push(index);
+        // (offset of the download's first byte, download, chunks this read takes from it, whether
+        // this read started it)
+        let mut pending: Vec<(u64, Shared<Download>, Vec<u64>, bool)> = Vec::new();
+        let mut open: Vec<u64> = needed.into_iter().collect();
+        // Until every chunk is cached or has a download. A chunk whose download ends between the
+        // look into the cache and the look at the downloads is in the cache in the next round.
+        while !open.is_empty() {
+            let mut uncached = Vec::new();
+            for index in std::mem::take(&mut open) {
+                if let Some(chunk) = self.chunks.get(&(file.id.clone(), index)).await {
+                    stats.cached_chunks += 1;
+                    have.insert(index, chunk);
+                } else {
+                    uncached.push(index);
+                }
             }
+            if uncached.is_empty() {
+                break;
+            }
+            {
+                // One step for all reads of the file: holding its entry, the read sees every
+                // running download and registers its own, so reads that start together never
+                // download a chunk twice.
+                let mut downloads = self.in_flight.entry(file.id.clone()).or_default();
+                let mut missing = Vec::new();
+                for index in uncached {
+                    if let Some((start, download)) = running(&downloads, index) {
+                        stats.shared_chunks += 1;
+                        pending.push((start, download, vec![index], false));
+                    } else if self.chunks.contains_key(&(file.id.clone(), index)) {
+                        open.push(index);
+                    } else {
+                        missing.push(index);
+                    }
+                }
+                for request in self.plan(file, &downloads, &missing) {
+                    let taken = missing
+                        .iter()
+                        .copied()
+                        .filter(|i| request.contains(i))
+                        .collect();
+                    let (start, download) = self.start_download(file, &mut downloads, request);
+                    stats.requests += 1;
+                    pending.push((start, download, taken, true));
+                }
+            }
+            self.in_flight
+                .remove_if(&file.id, |_, chunks| chunks.is_empty());
         }
-
-        for request in self.plan(file, &missing) {
-            let taken = missing
-                .iter()
-                .copied()
-                .filter(|i| request.contains(i))
-                .collect();
-            let (start, download) = self.start_download(file, request);
-            stats.requests += 1;
-            pending.push((start, download, taken));
-        }
-        let own = stats.requests;
 
         // all at once: this read's downloads run while it awaits the others'
         let results =
-            futures::future::join_all(pending.iter().map(|(_, download, _)| download.clone()))
+            futures::future::join_all(pending.iter().map(|(_, download, _, _)| download.clone()))
                 .await;
-        for (position, ((start, _, taken), result)) in pending.iter().zip(results).enumerate() {
+        for ((start, _, taken, own), result) in pending.iter().zip(results) {
             let bytes = match result {
                 Some(Ok(bytes)) => bytes,
                 Some(Err(error)) => {
@@ -376,8 +397,7 @@ impl ByteSource {
                     .fail();
                 }
             };
-            // the own downloads were pushed last
-            if position as u64 >= pending.len() as u64 - own {
+            if *own {
                 stats.bytes += bytes.len() as u64;
             }
             for &index in taken {
@@ -413,22 +433,20 @@ impl ByteSource {
         Ok((bytes, stats))
     }
 
-    /// The download another read started for `key`, and the offset of its first byte.
-    fn running(&self, key: &ChunkKey) -> Option<(u64, Shared<Download>)> {
-        let entry = self.in_flight.get(key)?;
-        entry.download.upgrade().map(|d| (entry.start, d))
-    }
-
-    /// Whether nobody holds or downloads chunk `index` of `file`.
-    fn free(&self, file: &OpenFile, index: u64) -> bool {
-        let key = (file.id.clone(), index);
-        !self.chunks.contains_key(&key) && self.running(&key).is_none()
+    /// Whether nobody holds or downloads chunk `index` of `file`, whose downloads are `downloads`.
+    fn free(&self, file: &OpenFile, downloads: &HashMap<u64, InFlight>, index: u64) -> bool {
+        !self.chunks.contains_key(&(file.id.clone(), index)) && running(downloads, index).is_none()
     }
 
     /// The requests for `missing` chunks (ascending), as ranges of chunk indices: widened to the
     /// fetch size where the neighbours are free, merged across small gaps, split at the request
     /// size.
-    fn plan(&self, file: &OpenFile, missing: &[u64]) -> Vec<Range<u64>> {
+    fn plan(
+        &self,
+        file: &OpenFile,
+        downloads: &HashMap<u64, InFlight>,
+        missing: &[u64],
+    ) -> Vec<Range<u64>> {
         if missing.is_empty() || file.size == 0 {
             return Vec::new();
         }
@@ -446,10 +464,10 @@ impl ByteSource {
         for run in &mut runs {
             let low = run.start / per_fetch * per_fetch;
             let high = ((run.end - 1) / per_fetch * per_fetch + per_fetch - 1).min(last);
-            while run.start > low && self.free(file, run.start - 1) {
+            while run.start > low && self.free(file, downloads, run.start - 1) {
                 run.start -= 1;
             }
-            while run.end - 1 < high && self.free(file, run.end) {
+            while run.end - 1 < high && self.free(file, downloads, run.end) {
                 run.end += 1;
             }
         }
@@ -477,15 +495,20 @@ impl ByteSource {
             .collect()
     }
 
-    /// Registers the chunks of `request` that nobody downloads as this read's, and returns the
-    /// download. It starts when it is first awaited, after the registration.
-    fn start_download(&self, file: &OpenFile, request: Range<u64>) -> (u64, Shared<Download>) {
+    /// Registers the chunks of `request` that nobody downloads in the file's `downloads` as this
+    /// read's, and returns the download. It starts when it is first awaited.
+    fn start_download(
+        &self,
+        file: &OpenFile,
+        downloads: &mut HashMap<u64, InFlight>,
+        request: Range<u64>,
+    ) -> (u64, Shared<Download>) {
         let cs = self.config.chunk_size;
         let id = self.next_download.fetch_add(1, Ordering::Relaxed);
         let range = request.start * cs..(request.end * cs).min(file.size);
         let keys: Vec<ChunkKey> = request
             .clone()
-            .filter(|&i| self.free(file, i))
+            .filter(|&i| self.free(file, downloads, i))
             .map(|i| (file.id.clone(), i))
             .collect();
 
@@ -522,25 +545,16 @@ impl ByteSource {
         .shared();
 
         if let Some(weak) = download.downgrade() {
-            for key in keys {
-                let entry = InFlight {
-                    id,
-                    start: range.start,
-                    download: weak.clone(),
-                };
-                match self.in_flight.entry(key) {
-                    Entry::Vacant(vacant) => {
-                        vacant.insert(entry);
-                    }
-                    // a download whose readers are all gone
-                    Entry::Occupied(mut occupied)
-                        if occupied.get().download.upgrade().is_none() =>
-                    {
-                        occupied.insert(entry);
-                    }
-                    // another read registered it meanwhile: both download it, which is harmless
-                    Entry::Occupied(_) => {}
-                }
+            for (_, index) in keys {
+                // replaces a download whose readers are all gone
+                downloads.insert(
+                    index,
+                    InFlight {
+                        id,
+                        start: range.start,
+                        download: weak.clone(),
+                    },
+                );
             }
         }
         (range.start, download)
@@ -571,6 +585,13 @@ impl ByteSource {
         self.chunks.run_pending_tasks().await;
         self.chunks.weighted_size()
     }
+}
+
+/// The download that has chunk `index` among a file's `downloads`, and the offset of its first
+/// byte.
+fn running(downloads: &HashMap<u64, InFlight>, index: u64) -> Option<(u64, Shared<Download>)> {
+    let chunk = downloads.get(&index)?;
+    chunk.download.upgrade().map(|d| (chunk.start, d))
 }
 
 /// The milliseconds since `start`, for a span.
