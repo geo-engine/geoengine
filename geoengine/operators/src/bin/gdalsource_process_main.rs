@@ -326,7 +326,7 @@ fn run(token: Token, retry: WorkerRetryConfig) {
     while let Ok(message) = receiver.recv() {
         let (payload, isolated_read) = match message {
             WorkerRequest::Read(message) => (message.0, false),
-            WorkerRequest::ReadWithS3Credentials(message, credentials, proxy) => {
+            WorkerRequest::ReadWithS3Credentials(message, credentials, proxy, worker_endpoint) => {
                 if credentials
                     .expiration
                     .is_some_and(|expiry| expiry <= chrono::Utc::now())
@@ -342,29 +342,29 @@ fn run(token: Token, retry: WorkerRetryConfig) {
                 let proxy = format!("http://{proxy}");
                 let mut payload = message.0;
                 let params = &mut payload.dataset_params;
-                params
-                    .gdal_config_options
-                    .get_or_insert_with(Vec::new)
-                    .extend([
-                        ("AWS_ACCESS_KEY_ID".to_owned(), credentials.access_key),
-                        ("AWS_SECRET_ACCESS_KEY".to_owned(), credentials.secret_key),
-                        (
-                            "AWS_SESSION_TOKEN".to_owned(),
-                            credentials.session_token.unwrap_or_default(),
-                        ),
-                        ("CPL_CURL_VERBOSE".to_owned(), "NO".to_owned()),
-                        ("CPL_VSIL_CURL_USE_S3_REDIRECT".to_owned(), "NO".to_owned()),
-                        (
-                            "CPL_VSIL_CURL_AUTHORIZATION_HEADER_ALLOWED_IF_REDIRECT".to_owned(),
-                            "NO".to_owned(),
-                        ),
-                        ("AWS_NO_SIGN_REQUEST".to_owned(), "NO".to_owned()),
-                        ("GDAL_HTTP_PROXY".to_owned(), proxy.clone()),
-                        ("GDAL_HTTPS_PROXY".to_owned(), proxy),
-                        ("GDAL_HTTP_UNSAFESSL".to_owned(), "NO".to_owned()),
-                        ("AWS_HTTPS".to_owned(), "YES".to_owned()),
-                        ("GDAL_HTTP_MAX_RETRY".to_owned(), "0".to_owned()),
-                    ]);
+                let options = params.gdal_config_options.get_or_insert_with(Vec::new);
+                options.retain(|(key, _)| key != "AWS_S3_ENDPOINT");
+                options.extend([
+                    ("AWS_ACCESS_KEY_ID".to_owned(), credentials.access_key),
+                    ("AWS_SECRET_ACCESS_KEY".to_owned(), credentials.secret_key),
+                    (
+                        "AWS_SESSION_TOKEN".to_owned(),
+                        credentials.session_token.unwrap_or_default(),
+                    ),
+                    ("CPL_CURL_VERBOSE".to_owned(), "NO".to_owned()),
+                    ("CPL_VSIL_CURL_USE_S3_REDIRECT".to_owned(), "NO".to_owned()),
+                    (
+                        "CPL_VSIL_CURL_AUTHORIZATION_HEADER_ALLOWED_IF_REDIRECT".to_owned(),
+                        "NO".to_owned(),
+                    ),
+                    ("AWS_NO_SIGN_REQUEST".to_owned(), "NO".to_owned()),
+                    ("GDAL_HTTP_PROXY".to_owned(), proxy.clone()),
+                    ("GDAL_HTTPS_PROXY".to_owned(), proxy),
+                    ("GDAL_HTTP_UNSAFESSL".to_owned(), "NO".to_owned()),
+                    ("AWS_S3_ENDPOINT".to_owned(), worker_endpoint),
+                    ("AWS_HTTPS".to_owned(), "NO".to_owned()),
+                    ("GDAL_HTTP_MAX_RETRY".to_owned(), "0".to_owned()),
+                ]);
                 params.retry = None;
                 (payload, true)
             }

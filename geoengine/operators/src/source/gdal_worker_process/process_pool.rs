@@ -768,8 +768,16 @@ impl GdalProcessPool {
                     Box::new(job.request.clone()),
                     grant,
                     tunnel.address,
+                    tunnel.worker_endpoint.clone(),
                 ),
             );
+            let result = match (result, tunnel.rejection()) {
+                (Ok(_), Some(kind)) => Ok(Err(IpcProcessError::GdalError {
+                    kind,
+                    details: "S3 rejected the raster read".to_owned(),
+                })),
+                (result, _) => result,
+            };
             drop(tunnel);
             if rejected.is_none()
                 && matches!(
@@ -2568,6 +2576,231 @@ mod tests {
             bound.read_header(job.request).await.unwrap().data_type,
             geoengine_datatypes::raster::RasterDataType::U8
         );
+    }
+
+    #[derive(Debug)]
+    struct RefreshingAccess {
+        grant: super::super::S3ReadCredentials,
+        first: uuid::Uuid,
+        requests: std::sync::Mutex<Vec<Option<uuid::Uuid>>>,
+    }
+
+    #[async_trait::async_trait]
+    impl super::super::GdalReadAccess for RefreshingAccess {
+        fn content_namespace(&self) -> uuid::Uuid {
+            self.first
+        }
+
+        fn read_scope(&self) -> uuid::Uuid {
+            self.first
+        }
+
+        fn file_provenance(
+            &self,
+            _: &GdalDatasetParameters,
+        ) -> geoengine_datatypes::primitives::CacheProvenance {
+            Default::default()
+        }
+
+        fn cache_decision(
+            &self,
+            _: &geoengine_datatypes::primitives::CacheProvenance,
+        ) -> crate::cache::access::CacheAccessDecision {
+            crate::cache::access::CacheAccessDecision::Allow
+        }
+
+        fn check_file(&self, _: &GdalDatasetParameters) -> Result<(), GdalProcessPoolError> {
+            Ok(())
+        }
+
+        async fn credentials(
+            &self,
+            _: &GdalDatasetParameters,
+            expired_generation: Option<uuid::Uuid>,
+        ) -> Result<Option<super::super::S3ReadCredentials>, GdalProcessPoolError> {
+            self.requests.lock().unwrap().push(expired_generation);
+            let mut grant = self.grant.clone();
+            if expired_generation.is_none() {
+                grant.generation = self.first;
+                grant.access_key = "original-key".to_owned();
+            }
+            Ok(Some(grant))
+        }
+    }
+
+    struct TiledS3Asset {
+        bytes: httptest::bytes::Bytes,
+        first_error: &'static str,
+        second_error: Option<&'static str>,
+        failed_keys: Arc<std::sync::Mutex<Vec<&'static str>>>,
+    }
+
+    impl httptest::responders::Responder for TiledS3Asset {
+        fn respond<'a>(
+            &mut self,
+            request: &'a httptest::http::Request<httptest::bytes::Bytes>,
+        ) -> std::pin::Pin<
+            Box<dyn Future<Output = httptest::http::Response<httptest::bytes::Bytes>> + Send + 'a>,
+        > {
+            let length = self.bytes.len();
+            let response = httptest::http::Response::builder().header("accept-ranges", "bytes");
+            let response = if request.method() == "HEAD" {
+                response
+                    .header("content-length", length)
+                    .body(httptest::bytes::Bytes::new())
+            } else {
+                let (first, last) = request.headers()["range"]
+                    .to_str()
+                    .unwrap()
+                    .strip_prefix("bytes=")
+                    .unwrap()
+                    .split_once('-')
+                    .unwrap();
+                let first = first.parse::<usize>().unwrap();
+                let last = last.parse::<usize>().unwrap().min(length - 1);
+                let authorization = request.headers()["authorization"].to_str().unwrap();
+                let (key, error) = if authorization.contains("Credential=original-key/") {
+                    ("original-key", Some(self.first_error))
+                } else {
+                    assert!(authorization.contains("Credential=refreshed-key/"));
+                    ("refreshed-key", self.second_error)
+                };
+                if let Some(code) = error.filter(|_| first > 0) {
+                    self.failed_keys.lock().unwrap().push(key);
+                    response
+                        .status(403)
+                        .header("content-type", "application/xml")
+                        .body(format!("<Error><Code>{code}</Code></Error>").into())
+                } else {
+                    response
+                        .status(206)
+                        .header("content-range", format!("bytes {first}-{last}/{length}"))
+                        .body(self.bytes.slice(first..=last))
+                }
+            }
+            .unwrap();
+            Box::pin(async move { response })
+        }
+    }
+
+    fn tiled_s3_fixture() -> httptest::bytes::Bytes {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("tiled.tif");
+        {
+            let driver = gdal::DriverManager::get_driver_by_name("GTiff").unwrap();
+            let options = gdal::raster::RasterCreationOptions::from_iter([
+                "TILED=YES",
+                "BLOCKXSIZE=128",
+                "BLOCKYSIZE=128",
+            ]);
+            let mut dataset = driver
+                .create_with_band_type_with_options::<u8, _>(&path, 256, 256, 1, &options)
+                .unwrap();
+            dataset
+                .set_geo_transform(&[0., 1., 0., 0., 0., -1.])
+                .unwrap();
+            dataset.rasterband(1).unwrap().fill(42., None).unwrap();
+        }
+        httptest::bytes::Bytes::from(std::fs::read(path).unwrap())
+    }
+
+    #[tokio::test]
+    async fn it_refreshes_expiry_on_a_pixel_range_once_and_does_not_refresh_access_denied() {
+        use super::super::process_common::{GdalDataGridVariant, IpcProcessGdalErrorKind};
+        use httptest::{Expectation, Server, matchers::request};
+
+        let bytes = tiled_s3_fixture();
+        let client = GdalPoolDispatcher::new(GdalProcessPool::new(
+            1,
+            1,
+            1,
+            DEFAULT_HEADER_CACHE_ENTRIES,
+            WorkerConfig::default(),
+        ));
+        for (first_error, second_error, expected_failed_keys) in [
+            ("ExpiredToken", None, &["original-key"][..]),
+            (
+                "ExpiredToken",
+                Some("RequestExpired"),
+                &["original-key", "refreshed-key"],
+            ),
+            ("AccessDenied", None, &["original-key"]),
+        ] {
+            let server = Server::run();
+            let failed_keys = Arc::new(std::sync::Mutex::new(Vec::new()));
+            server.expect(
+                Expectation::matching(request::path("/bucket/tiled.tif"))
+                    .times(2..)
+                    .respond_with(TiledS3Asset {
+                        bytes: bytes.clone(),
+                        first_error,
+                        second_error,
+                        failed_keys: failed_keys.clone(),
+                    }),
+            );
+            let access = Arc::new(RefreshingAccess {
+                grant: super::super::S3ReadCredentials {
+                    endpoint: server.url_str("/"),
+                    access_key: "refreshed-key".to_owned(),
+                    secret_key: "test-secret-key".to_owned(),
+                    session_token: Some("session-token".to_owned()),
+                    expiration: None,
+                    generation: uuid::Uuid::new_v4(),
+                },
+                first: uuid::Uuid::new_v4(),
+                requests: std::sync::Mutex::default(),
+            });
+            let window = window([255, 255], [255, 255]);
+            let (mut job, _) = make_request(0, 1, window);
+            let params = &mut job.request.0.dataset_params;
+            params.file_path = "s3://bucket/tiled.tif".into();
+            params.width = 256;
+            params.height = 256;
+            params.no_data_value = None;
+            params.gdal_config_options = Some(vec![
+                ("AWS_VIRTUAL_HOSTING".into(), "FALSE".into()),
+                ("GDAL_DISABLE_READDIR_ON_OPEN".into(), "EMPTY_DIR".into()),
+            ]);
+            let result = client
+                .clone()
+                .with_access(Some(access.clone()))
+                .read_data::<u8>(job.request)
+                .await;
+            let requests = access.requests.lock().unwrap();
+            if first_error == "AccessDenied" {
+                assert!(matches!(
+                    result,
+                    Err(GdalProcessPoolError::IpcProcessError {
+                        source: IpcProcessError::GdalError {
+                            kind: IpcProcessGdalErrorKind::AccessDenied,
+                            ..
+                        }
+                    })
+                ));
+                assert_eq!(*requests, [None]);
+            } else {
+                assert_eq!(*requests, [None, Some(access.first)]);
+                if second_error.is_some() {
+                    assert!(matches!(
+                        result,
+                        Err(GdalProcessPoolError::IpcProcessError {
+                            source: IpcProcessError::GdalError {
+                                kind: IpcProcessGdalErrorKind::ExpiredS3Token,
+                                ..
+                            }
+                        })
+                    ));
+                } else {
+                    assert!(matches!(
+                        result.unwrap().data_variant,
+                        GdalDataGridVariant::AllValid { data } if data == vec![42]
+                    ));
+                }
+            }
+            let mut failed_keys = failed_keys.lock().unwrap();
+            failed_keys.dedup();
+            assert_eq!(failed_keys.as_slice(), expected_failed_keys);
+        }
     }
 
     fn make_request(

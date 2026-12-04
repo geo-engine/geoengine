@@ -49,7 +49,9 @@ paste = { workspace = true }
 pin-project = { workspace = true }
 postgres-protocol = { workspace = true }
 postgres-types = { workspace = true }
+quick-xml = { workspace = true }
 rayon = { workspace = true }
+reqwest = { workspace = true }
 rustc-hash = { workspace = true }
 serde = { workspace = true }
 serde_bytes = { workspace = true }

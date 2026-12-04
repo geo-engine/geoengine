@@ -213,6 +213,7 @@ pub enum WorkerRequest {
         Box<IpcChannelMessage>,
         super::S3ReadCredentials,
         std::net::SocketAddr,
+        String,
     ),
     ClearCaches,
 }
