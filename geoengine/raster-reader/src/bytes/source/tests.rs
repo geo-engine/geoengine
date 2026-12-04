@@ -435,3 +435,44 @@ async fn it_joins_neighbouring_reads_while_they_wait_for_a_connection() {
         "the open and three requests"
     );
 }
+
+/// A read that is dropped after its request was sent leaves the bytes in the cache; one that is
+/// dropped while it waits for a connection sends no request.
+#[tokio::test]
+async fn it_finishes_a_sent_download_and_drops_a_waiting_one_without_readers() {
+    let (_dir, server, bytes) = serve(Duration::from_millis(200));
+    let source = Arc::new(ByteSource::new(ByteSourceConfig {
+        connections_per_host: NonZeroUsize::new(1).unwrap(),
+        ..config()
+    }));
+    let file = source
+        .open(&location(&server, "a.bin"), FETCH)
+        .await
+        .unwrap();
+    let before = requests(&server);
+
+    let read = |chunk: u64| {
+        let (source, file) = (source.clone(), file.clone());
+        tokio::spawn(async move { source.read(&file, &[chunk * KIB..(chunk + 1) * KIB]).await })
+    };
+    let sent = read(7);
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    let waiting = read(30);
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    sent.abort();
+    waiting.abort();
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert_eq!(
+        requests(&server) - before,
+        1,
+        "only the request that was sent"
+    );
+
+    let (read, stats) = source.read(&file, &[7 * KIB..8 * KIB]).await.unwrap();
+    assert_eq!(read[0], bytes[7 * 1024..8 * 1024]);
+    assert_eq!((stats.requests, stats.cached_chunks), (0, 1));
+    assert!(
+        source.in_flight.is_empty(),
+        "nothing is left of the downloads"
+    );
+}

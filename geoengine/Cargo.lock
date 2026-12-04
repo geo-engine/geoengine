@@ -2929,7 +2929,6 @@ dependencies = [
  "snafu",
  "tempfile",
  "tokio",
- "tokio-util",
  "tracing",
  "url",
 ]
