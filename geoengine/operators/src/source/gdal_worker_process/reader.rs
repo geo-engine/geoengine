@@ -1,7 +1,12 @@
+use crate::source::level_source::{
+    HeaderCache, LevelRead, LevelReadError, LevelSource, WorkersSnafu,
+};
 use gdal::raster::GdalType;
-use geoengine_datatypes::primitives::CacheHint;
-use geoengine_datatypes::raster::{GridBoundingBox2D, GridOrEmpty, MaskedGrid, Pixel};
+use geoengine_datatypes::raster::{
+    GridBoundingBox2D, GridBounds, GridOrEmpty, GridShapeAccess, MaskedGrid, Pixel,
+};
 use num::FromPrimitive;
+use snafu::ResultExt;
 use std::num::NonZeroUsize;
 use std::sync::Arc;
 use tracing::Instrument;
@@ -10,8 +15,8 @@ use crate::source::gdal_worker_process::{
     FileNotFoundHandling, GdalDatasetParameters, GdalPoolDispatcher, GdalProcessPoolError,
     GridAndProperties,
     process_common::{
-        GdalReadAdvise, GdalRequest, IpcChannelMessage, IpcChannelMessagePayload, IpcProcessError,
-        IpcProcessGdalErrorKind, RasterInfo,
+        GdalReadAdvise, GdalReadWindow, GdalRequest, IpcChannelMessage, IpcChannelMessagePayload,
+        IpcProcessError, IpcProcessGdalErrorKind, RasterInfo,
     },
 };
 
@@ -55,6 +60,39 @@ pub struct GdalPoolReader(GdalPoolDispatcher);
 impl From<GdalPoolDispatcher> for GdalPoolReader {
     fn from(value: GdalPoolDispatcher) -> Self {
         GdalPoolReader(value)
+    }
+}
+
+impl LevelSource for GdalPoolReader {
+    async fn raster_info(
+        &self,
+        file: &GdalDatasetParameters,
+    ) -> Result<Option<RasterInfo>, LevelReadError> {
+        self.read_raster_info_or_no_data(file.clone())
+            .await
+            .context(WorkersSnafu)
+    }
+
+    async fn read_level<T: Pixel + GdalType + FromPrimitive>(
+        &self,
+        file: &GdalDatasetParameters,
+        factor: NonZeroUsize,
+        window: GridBoundingBox2D,
+    ) -> Result<LevelRead<T>, LevelReadError> {
+        let read_advise = GdalReadAdvise {
+            gdal_read_widow: GdalReadWindow::new(window.min_index(), window.grid_shape()),
+            read_window_bounds: window,
+            bounds_of_target: window,
+            flip_y: false,
+        };
+        match self
+            .read_level_data(file.clone(), factor, read_advise)
+            .await
+            .context(WorkersSnafu)?
+        {
+            GdalProcessReadResult::Grid(data) => Ok(Some(*data)),
+            GdalProcessReadResult::FileNotFoundAsNoData => Ok(None),
+        }
     }
 }
 
@@ -174,15 +212,9 @@ impl GdalPoolReader {
         )
     }
 
-    /// The header of `file` if it is cached and still valid.
-    pub fn cached_header(&self, file: &str) -> Option<RasterInfo> {
-        self.dispatcher().cached_header(file)
-    }
-
-    /// Caches the header of `file` until `cache_hint` expires. Returns whether no valid header
-    /// of `file` was cached before.
-    pub fn cache_header(&self, file: Arc<str>, info: RasterInfo, cache_hint: CacheHint) -> bool {
-        self.dispatcher().cache_header(file, info, cache_hint)
+    /// The server's cache of file headers.
+    pub fn header_cache(&self) -> Arc<HeaderCache> {
+        self.dispatcher().header_cache()
     }
 
     async fn read_header(

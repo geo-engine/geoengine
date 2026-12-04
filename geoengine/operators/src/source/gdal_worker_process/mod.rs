@@ -1,6 +1,5 @@
 mod db_types;
 mod gdal_dataset_params;
-mod grid_and_properties;
 pub mod process_common;
 pub mod process_impl;
 mod process_pool;
@@ -11,11 +10,11 @@ use geoengine_datatypes::raster::{GeoTransform, GridBoundingBox2D, SpatialGridDe
 use num::integer::div_floor;
 use std::num::NonZeroU32;
 
+pub use crate::source::grid_and_properties::GridAndProperties;
 pub use gdal_dataset_params::{
     FileNotFoundHandling, GdalDatasetGeoTransform, GdalDatasetParameters, GdalMetadataMapping,
     GdalRetryOptions, GdalSourceTimePlaceholder, TimeReference,
 };
-pub use grid_and_properties::GridAndProperties;
 pub use process_common::{RasterInfo, RasterLevelLayout};
 pub use process_impl::{OpenTelemetryConfig, WorkerConfig, WorkerLoggingConfig, WorkerRetryConfig};
 pub use process_pool::{

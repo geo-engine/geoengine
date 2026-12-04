@@ -825,6 +825,90 @@ impl ConfigElement for OpenTelemetry {
     const KEY: &'static str = "open_telemetry";
 }
 
+/// Reads remote rasters for block reads without the GDAL workers (`[raster.native_reader]`).
+#[derive(Debug, Deserialize, Clone)]
+pub struct NativeRasterReader {
+    /// the formats of the remote files read without GDAL, e.g. `["tif"]`; empty: none
+    pub formats: Vec<geoengine_operators::source::native_read::NativeFormat>,
+    pub cache_size_in_mb: u64,
+    /// the unit of the cache and of sharing downloads
+    pub chunk_kb: u64,
+    /// what an open fetches of a COG's start, where its header is
+    pub cog_header_kb: u64,
+    /// the least a miss of a COG read downloads
+    pub cog_fetch_kb: u64,
+    /// threads that decode blocks at the same time, over all reads; 0 is one per core
+    pub decode_threads: usize,
+    /// missing ranges closer than this are fetched with one request
+    pub merge_gap_kb: u64,
+    /// the most one request asks for
+    pub max_request_mb: u64,
+    /// megabytes of all requests under way together; requests beyond it wait
+    pub max_download_mb: u64,
+    /// the most one read may download
+    pub max_read_mb: u64,
+    /// the most pixels a block of a file may have
+    pub max_block_pixels: u64,
+    /// the most megabytes one read may decode to
+    pub max_decoded_mb_per_read: u64,
+    /// requests to one host at the same time, e.g. a provider's connection limit
+    pub connections_per_host: NonZeroUsize,
+    /// retries of a failed request
+    pub retries: usize,
+    /// the time after which a request is not retried any more
+    pub retry_timeout_seconds: u64,
+    /// how long a file's version is trusted before it is checked again
+    pub version_check_seconds: u64,
+    /// how long a file the reader cannot read is read with GDAL before it is tried again
+    pub fallback_ttl_seconds: u64,
+    /// files whose header is kept, and files the reader turned down that it remembers
+    pub remembered_files: u64,
+}
+
+impl ConfigElement for NativeRasterReader {
+    const KEY: &'static str = "raster.native_reader";
+}
+
+impl NativeRasterReader {
+    /// The reader, or `None` if no format is listed. It takes the S3 settings of the workers'
+    /// GDAL config options, so that it reads the same stores.
+    pub fn reader(
+        &self,
+        worker: &GdalProcessPoolWorkerConfig,
+    ) -> Option<Arc<geoengine_operators::source::native_read::NativeRasterReader>> {
+        const MB: u64 = 1024 * 1024;
+        if self.formats.is_empty() {
+            return None;
+        }
+        let config = geoengine_operators::source::native_read::NativeReaderConfig {
+            formats: self.formats.clone(),
+            cache_size_bytes: self.cache_size_in_mb * MB,
+            chunk_bytes: self.chunk_kb * 1024,
+            max_request_bytes: self.max_request_mb * MB,
+            max_bytes_in_flight: self.max_download_mb * MB,
+            max_bytes_per_read: self.max_read_mb * MB,
+            max_block_pixels: self.max_block_pixels,
+            max_decoded_bytes_per_read: self.max_decoded_mb_per_read * MB,
+            retries: self.retries,
+            retry_timeout: std::time::Duration::from_secs(self.retry_timeout_seconds),
+            remembered_files: self.remembered_files,
+            cog_header_bytes: self.cog_header_kb * 1024,
+            cog_fetch_bytes: self.cog_fetch_kb * 1024,
+            decode_threads: self.decode_threads,
+            merge_gap_bytes: self.merge_gap_kb * 1024,
+            connections_per_host: self.connections_per_host,
+            version_check: std::time::Duration::from_secs(self.version_check_seconds),
+            fallback_ttl: std::time::Duration::from_secs(self.fallback_ttl_seconds),
+        };
+        Some(Arc::new(
+            geoengine_operators::source::native_read::NativeRasterReader::new(
+                &config,
+                worker.gdal_config_options.iter().flatten(),
+            ),
+        ))
+    }
+}
+
 #[derive(Debug, Deserialize, Clone)]
 pub struct Cache {
     pub enabled: bool,
@@ -1020,6 +1104,7 @@ impl ConfigElement for Wildlive {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use geoengine_operators::source::native_read::NativeFormat;
 
     /// `Settings-default.toml` alone, without the overrides of `Settings-test.toml`
     fn default_settings() -> Config {
@@ -1404,6 +1489,29 @@ mod tests {
             .validate()
             .is_err()
         );
+    }
+
+    #[test]
+    fn it_builds_the_native_reader_only_with_formats() {
+        let mut settings = get_config_element::<NativeRasterReader>().unwrap();
+        assert!(settings.formats.is_empty(), "off by default");
+        assert!(
+            settings
+                .reader(&GdalProcessPoolWorkerConfig::default())
+                .is_none()
+        );
+
+        settings.formats = vec![NativeFormat::Tif];
+        assert!(
+            settings
+                .reader(&GdalProcessPoolWorkerConfig::default())
+                .is_some()
+        );
+
+        // it knows every GDAL config option the workers have by default, else it would be off
+        let pool = get_config_element::<GdalProcessPool>().unwrap();
+        let reader = settings.reader(&pool.worker).unwrap();
+        assert_eq!(reader.formats(), [NativeFormat::Tif]);
     }
 
     #[test]

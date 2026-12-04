@@ -40,6 +40,7 @@ use geoengine_operators::{
     meta::quota::QuotaChecker,
     processing::ExpressionEnvironment,
     source::gdal_worker_process::{GdalProcessPool, GdalProcessPoolAccess},
+    source::native_read::NativeRasterReader,
     util::create_rayon_thread_pool,
 };
 use rayon::ThreadPool;
@@ -71,6 +72,8 @@ where
     volumes: Volumes,
     tile_cache: Arc<SharedCache>,
     new_raster_cache: Option<Arc<NewRasterCacheEnum>>,
+    /// reads remote rasters for block reads without the GDAL workers, if enabled
+    native_raster_reader: Option<Arc<NativeRasterReader>>,
     default_cache_ttl: CacheTtlSeconds,
     provider_registry: Arc<DataConnectorRegistry>,
     stac_request_registry: StacRequestRegistry,
@@ -145,6 +148,8 @@ where
 
         let provider_registry = Arc::new(DataConnectorRegistry::default());
         gdal_process_pool_config.validate()?;
+        let native_raster_reader = get_config_element::<crate::config::NativeRasterReader>()?
+            .reader(&gdal_process_pool_config.worker);
         let gdal_process_pool: Arc<GdalProcessPool> = GdalProcessPool::new(
             gdal_process_pool_config.number_of_processes as usize,
             gdal_process_pool_config.max_active_processes as usize,
@@ -187,6 +192,7 @@ where
             volumes: Default::default(),
             tile_cache: Arc::new(SharedCache::test_default()),
             new_raster_cache,
+            native_raster_reader,
             default_cache_ttl: CacheTtlSeconds::new(0),
             provider_registry,
             stac_request_registry,
@@ -223,6 +229,8 @@ where
 
         let provider_registry = Arc::new(DataConnectorRegistry::default());
         gdal_process_pool_config.validate()?;
+        let native_raster_reader = get_config_element::<crate::config::NativeRasterReader>()?
+            .reader(&gdal_process_pool_config.worker);
         let gdal_process_pool: Arc<GdalProcessPool> = GdalProcessPool::new(
             gdal_process_pool_config.number_of_processes as usize,
             gdal_process_pool_config.max_active_processes as usize,
@@ -268,6 +276,7 @@ where
                 .expect("tile cache creation should work because the config is valid"),
             ),
             new_raster_cache,
+            native_raster_reader,
             default_cache_ttl: CacheTtlSeconds::new(cache_config.default_ttl_seconds),
             provider_registry,
             stac_request_registry,
@@ -313,6 +322,8 @@ where
 
         let provider_registry = Arc::new(DataConnectorRegistry::default());
         gdal_process_pool_config.validate()?;
+        let native_raster_reader = get_config_element::<crate::config::NativeRasterReader>()?
+            .reader(&gdal_process_pool_config.worker);
         let gdal_process_pool: Arc<GdalProcessPool> = GdalProcessPool::new(
             gdal_process_pool_config.number_of_processes as usize,
             gdal_process_pool_config.max_active_processes as usize,
@@ -358,6 +369,7 @@ where
                 .expect("tile cache creation should work because the config is valid"),
             ),
             new_raster_cache,
+            native_raster_reader,
             default_cache_ttl: CacheTtlSeconds::new(cache_config.default_ttl_seconds),
             provider_registry,
             stac_request_registry,
@@ -542,6 +554,9 @@ where
         if let Some(cache) = &self.new_raster_cache {
             cache.clear();
         }
+        if let Some(reader) = &self.native_raster_reader {
+            reader.clear();
+        }
         gdal_result.map_err(|source| Error::Operator {
             source: geoengine_operators::error::Error::QueryingProcessorFailed {
                 source: Box::new(source),
@@ -616,6 +631,7 @@ where
             self.context.gdal_read_ahead,
             self.context.processing_runtime.clone(),
         )
+        .with_native_raster_reader(self.context.native_raster_reader.clone())
         .with_footprint_boxes_per_step_limit(self.context.query_ctx_footprint_boxes_per_step_limit)
         .with_footprint_tiles_limit(self.context.query_ctx_footprint_tiles_limit))
     }

@@ -3099,7 +3099,8 @@ mod tests {
         let header = geoengine_operators::source::gdal_worker_process::GdalPoolDispatcher::new(
             gdal_process_pool,
         )
-        .cached_header(&geoengine_operators::source::gdal_read::file_id(
+        .header_cache()
+        .get(&geoengine_operators::source::gdal_read::file_id(
             &file.params,
         ))
         .expect("the probed header is cached for the tile");
