@@ -1,11 +1,11 @@
 use crate::adapters::next_merged_interval;
 use crate::util::Result;
 use futures::{
-    StreamExt, TryStreamExt,
+    StreamExt,
     stream::{self, BoxStream},
 };
 use geoengine_datatypes::{
-    primitives::{CacheTtlSeconds, TimeInterval},
+    primitives::TimeInterval,
     raster::{GridBoundingBox2D, GridBoundingBoxExt, GridContains, GridIntersection, GridSize},
 };
 use std::sync::Arc;
@@ -164,9 +164,6 @@ fn merge_cheapest_pair(kept: &mut Vec<GridBoundingBox2D>) {
 pub struct Footprint {
     pub time: TimeInterval,
     pub bounds: FootprintBounds,
-    /// How long the answer holds, as the cache hint of the data it tells about. A tile skipped
-    /// because of it may be cached only that long, as the empty tile loaded instead would be.
-    pub cache_ttl: CacheTtlSeconds,
 }
 
 /// How the footprints of several inputs make the footprint of one step of their output.
@@ -258,23 +255,14 @@ pub fn zip_footprints(
                     .filter(|head| {
                         head.time.start() <= time.start() && time.end() <= head.time.end()
                     })
-                    .map(|head| (head.bounds.clone(), head.cache_ttl))
+                    .map(|head| head.bounds.clone())
             })
             .collect::<Vec<_>>();
-        let cache_ttl = covering
-            .iter()
-            .flatten()
-            .map(|(_, cache_ttl)| *cache_ttl)
-            .min()
-            .unwrap_or_else(CacheTtlSeconds::max);
         // merging the boxes is CPU work, which does not run on the async runtime
         let bounds = crate::util::spawn_blocking(move || {
             combine_bounds(
                 combine,
-                &covering
-                    .iter()
-                    .map(|head| head.as_ref().map(|(bounds, _)| bounds))
-                    .collect::<Vec<_>>(),
+                &covering.iter().map(Option::as_ref).collect::<Vec<_>>(),
                 max_boxes,
             )
         })
@@ -290,14 +278,7 @@ pub fn zip_footprints(
         }
         zip.current = Some(time);
 
-        Ok::<_, crate::error::Error>(Some((
-            Footprint {
-                time,
-                bounds,
-                cache_ttl,
-            },
-            zip,
-        )))
+        Ok::<_, crate::error::Error>(Some((Footprint { time, bounds }, zip)))
     })
     .boxed()
 }
@@ -320,116 +301,6 @@ pub enum FootprintDetail {
     Areas,
 }
 
-/// What a footprint query is for. Remote catalogs may refuse footprints to show as too large,
-/// while the footprints of a raster query search as much as the query itself would.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum FootprintPurpose {
-    /// To answer a raster query, e.g. to skip the tiles without data.
-    #[default]
-    Query,
-    /// To be shown to a user, e.g. in a calendar.
-    Display,
-}
-
-/// How the footprints of the source steps in a window, see [`window_footprints`], make the
-/// footprint of the window.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum WindowRule {
-    /// Data where any of the steps has data.
-    Union,
-    /// Data only where the first step has data.
-    First,
-    /// Data only where the last step has data.
-    Last,
-}
-
-/// The footprint of each window from the footprints of the source steps that intersect it. Both
-/// streams are read in time order, and only the steps of the current window are held.
-pub fn window_footprints<'a>(
-    windows: BoxStream<'a, Result<TimeInterval>>,
-    source: BoxStream<'a, Result<Footprint>>,
-    rule: WindowRule,
-    max_boxes: usize,
-) -> BoxStream<'a, Result<Footprint>> {
-    struct State<'a> {
-        windows: BoxStream<'a, Result<TimeInterval>>,
-        source: BoxStream<'a, Result<Footprint>>,
-        /// steps of the window before that reach into the next ones
-        carried: Vec<Footprint>,
-        /// the first step after the window before
-        pending: Option<Footprint>,
-    }
-
-    let state = State {
-        windows,
-        source,
-        carried: Vec::new(),
-        pending: None,
-    };
-    futures::stream::try_unfold(state, move |mut state| async move {
-        let Some(window) = state.windows.try_next().await? else {
-            return Ok(None);
-        };
-
-        let mut steps: Vec<Footprint> = std::mem::take(&mut state.carried)
-            .into_iter()
-            .filter(|step| step.time.intersects(&window))
-            .collect();
-        loop {
-            let next = match state.pending.take() {
-                Some(step) => Some(step),
-                None => state.source.try_next().await?,
-            };
-            match next {
-                Some(step) if step.time.start() < window.end() => {
-                    if step.time.intersects(&window) {
-                        steps.push(step);
-                    }
-                }
-                Some(step) => {
-                    state.pending = Some(step);
-                    break;
-                }
-                None => break,
-            }
-        }
-        state.carried = steps
-            .iter()
-            .filter(|step| step.time.end() > window.end())
-            .cloned()
-            .collect();
-
-        // the window holds as long as each of its steps
-        let cache_ttl = steps
-            .iter()
-            .map(|step| step.cache_ttl)
-            .min()
-            .unwrap_or_else(CacheTtlSeconds::max);
-        // merging the boxes of many steps is CPU work, which does not run on the async runtime
-        let bounds = crate::util::spawn_blocking(move || {
-            let mut bounds = steps.into_iter().map(|step| step.bounds);
-            match rule {
-                WindowRule::Union => bounds.fold(FootprintBounds::empty(), |all, step| {
-                    all.union(&step, max_boxes)
-                }),
-                WindowRule::First => bounds.next().unwrap_or_else(FootprintBounds::empty),
-                WindowRule::Last => bounds.next_back().unwrap_or_else(FootprintBounds::empty),
-            }
-        })
-        .await?;
-
-        Ok(Some((
-            Footprint {
-                time: window,
-                bounds,
-                cache_ttl,
-            },
-            state,
-        )))
-    })
-    .boxed()
-}
-
 /// The answer of a processor that knows its time steps but not where their data is.
 pub fn unknown_footprints(
     time_steps: BoxStream<'_, Result<TimeInterval>>,
@@ -439,7 +310,6 @@ pub fn unknown_footprints(
             time.map(|time| Footprint {
                 time,
                 bounds: FootprintBounds::Unknown,
-                cache_ttl: CacheTtlSeconds::max(),
             })
         })
         .boxed()
@@ -637,7 +507,6 @@ mod tests {
                 boxes.iter().copied(),
                 DEFAULT_FOOTPRINT_BOXES_PER_STEP_LIMIT,
             ),
-            cache_ttl: CacheTtlSeconds::max(),
         }
     }
 

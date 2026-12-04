@@ -1,6 +1,6 @@
 use super::meta_data::{MultiBandGdalFootprints, MultiBandGdalMetaData, StepFootprint};
 use super::{GdalDatasetParameters, MultiBandGdalLoadingInfoQueryRectangle};
-use crate::engine::{FootprintDetail, FootprintPurpose, RasterResultDescriptor, StaticMetaData};
+use crate::engine::{FootprintDetail, RasterResultDescriptor, StaticMetaData};
 use crate::source::gdal_read::TilePlan;
 use futures::{
     StreamExt, future,
@@ -87,7 +87,6 @@ impl MultiBandGdalMetaData
         &self,
         query: QueryRectangle<SpatialPartition2D, BandSelection>,
         _detail: FootprintDetail,
-        _purpose: FootprintPurpose,
     ) -> crate::util::Result<MultiBandGdalFootprints> {
         // the same steps as `time_steps`
         let time = query.time_interval();
@@ -160,7 +159,6 @@ impl MultiBandGdalLoadingInfoPart {
             .map(|&time| StepFootprint {
                 time,
                 areas: self.file_bounds(time, bands).collect(),
-                cache_ttl: self.cache_ttl,
             })
             .collect()
     }
@@ -206,11 +204,7 @@ impl MultiBandGdalLoadingInfoPart {
     }
 
     pub fn cache_hint(&self, default_ttl: CacheTtlSeconds) -> CacheHint {
-        self.cache_ttl(default_ttl).into()
-    }
-
-    pub fn cache_ttl(&self, default_ttl: CacheTtlSeconds) -> CacheTtlSeconds {
-        self.cache_ttl.unwrap_or(default_ttl)
+        self.cache_ttl.unwrap_or(default_ttl).into()
     }
 
     /// The plan of one output tile, with its files highest z-index first.
@@ -323,12 +317,10 @@ mod tests {
                 StepFootprint {
                     time: TimeInterval::new_unchecked(0, 5),
                     areas: vec![area],
-                    cache_ttl: None,
                 },
                 StepFootprint {
                     time: TimeInterval::new_unchecked(5, 10),
                     areas: vec![],
-                    cache_ttl: None,
                 },
             ]
         );

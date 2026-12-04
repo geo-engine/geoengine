@@ -1004,17 +1004,16 @@ where
     ) -> Result<BoxStream<'a, Result<Self::Output>>> {
         let (tiling_strategy, sub_query) = self.sub_query(ctx);
 
-        Ok(
-            RasterSubQueryAdapter::<'a, P, _, _>::with_source_time_steps(
-                &self.source,
-                query,
-                tiling_strategy,
-                ctx,
-                sub_query,
-            )
-            .await?
-            .box_pin(),
-        )
+        let time_stream = self.time_query(query.time_interval(), ctx).await?;
+
+        Ok(Box::pin(RasterSubQueryAdapter::<'a, P, _, _, _>::new(
+            &self.source,
+            query,
+            tiling_strategy,
+            ctx,
+            sub_query,
+            time_stream,
+        )))
     }
 
     fn result_descriptor(&self) -> &RasterResultDescriptor {

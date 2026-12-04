@@ -26,7 +26,6 @@ use geoengine_datatypes::{
     primitives::{CacheTtlSeconds, RasterQueryRectangle, VectorQueryRectangle},
     raster::TilingSpecification,
 };
-use geoengine_operators::engine::FootprintPurpose;
 use geoengine_operators::{
     cache::{
         cache_operator::InitializedCacheOperator,
@@ -114,14 +113,6 @@ pub trait SessionContext: 'static + Send + Sync + Clone {
         computation: ComputationId,
     ) -> Result<Self::QueryContext>;
 
-    /// A query context for footprints that are shown to a user, see
-    /// [`FootprintPurpose::Display`].
-    fn footprints_query_context(
-        &self,
-        processing_graph: ProcessingGraphId,
-        computation: ComputationId,
-    ) -> Result<Self::QueryContext>;
-
     /// Create a new execution context initializing operators
     fn execution_context(&self) -> Result<Self::ExecutionContext>;
 
@@ -157,8 +148,6 @@ pub struct QueryContextImpl {
     chunk_byte_size: ChunkByteSize,
     footprint_boxes_per_step_limit: usize,
     footprint_tiles_limit: usize,
-    footprint_skipping: bool,
-    footprint_purpose: FootprintPurpose,
     tiling_specification: TilingSpecification,
     thread_pool: Arc<ThreadPool>,
     default_cache_ttl: CacheTtlSeconds,
@@ -189,8 +178,6 @@ impl QueryContextImpl {
             footprint_boxes_per_step_limit:
                 geoengine_operators::engine::DEFAULT_FOOTPRINT_BOXES_PER_STEP_LIMIT,
             footprint_tiles_limit: geoengine_operators::engine::DEFAULT_FOOTPRINT_TILES_LIMIT,
-            footprint_skipping: false,
-            footprint_purpose: FootprintPurpose::Query,
             tiling_specification,
             thread_pool,
             default_cache_ttl,
@@ -226,8 +213,6 @@ impl QueryContextImpl {
             footprint_boxes_per_step_limit:
                 geoengine_operators::engine::DEFAULT_FOOTPRINT_BOXES_PER_STEP_LIMIT,
             footprint_tiles_limit: geoengine_operators::engine::DEFAULT_FOOTPRINT_TILES_LIMIT,
-            footprint_skipping: false,
-            footprint_purpose: FootprintPurpose::Query,
             tiling_specification,
             thread_pool,
             default_cache_ttl,
@@ -259,20 +244,6 @@ impl QueryContextImpl {
         self.footprint_tiles_limit = footprint_tiles_limit;
         self
     }
-
-    /// Sets whether operators skip the tiles where their source has no data.
-    #[must_use]
-    pub fn with_footprint_skipping(mut self, footprint_skipping: bool) -> Self {
-        self.footprint_skipping = footprint_skipping;
-        self
-    }
-
-    /// Sets what the footprints of this query are for.
-    #[must_use]
-    pub fn with_footprint_purpose(mut self, footprint_purpose: FootprintPurpose) -> Self {
-        self.footprint_purpose = footprint_purpose;
-        self
-    }
 }
 
 #[async_trait::async_trait]
@@ -287,14 +258,6 @@ impl QueryContext for QueryContextImpl {
 
     fn footprint_tiles_limit(&self) -> usize {
         self.footprint_tiles_limit
-    }
-
-    fn footprint_skipping(&self) -> bool {
-        self.footprint_skipping
-    }
-
-    fn footprint_purpose(&self) -> FootprintPurpose {
-        self.footprint_purpose
     }
 
     fn thread_pool(&self) -> &Arc<ThreadPool> {

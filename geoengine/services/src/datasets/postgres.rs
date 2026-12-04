@@ -31,7 +31,7 @@ use geoengine_datatypes::primitives::{
 use geoengine_datatypes::primitives::{TimeInterval, VectorQueryRectangle};
 use geoengine_datatypes::raster::{GridBoundingBoxExt, SpatialGridDefinition};
 use geoengine_datatypes::util::Identifier;
-use geoengine_operators::engine::{FootprintDetail, FootprintPurpose, TypedResultDescriptor};
+use geoengine_operators::engine::{FootprintDetail, TypedResultDescriptor};
 use geoengine_operators::engine::{
     MetaData, MetaDataProvider, RasterResultDescriptor, VectorResultDescriptor,
 };
@@ -1071,7 +1071,6 @@ where
         &self,
         query: QueryRectangle<geoengine_datatypes::primitives::SpatialPartition2D, BandSelection>,
         _detail: FootprintDetail,
-        _purpose: FootprintPurpose,
     ) -> Result<MultiBandGdalFootprints, geoengine_operators::error::Error> {
         let conn = self.db.conn_pool.get().await.map_err(|e| {
             geoengine_operators::error::Error::MetaData {
@@ -1233,7 +1232,6 @@ where
                     .filter(|(_, file_time)| time.intersects(file_time))
                     .map(|(area, _)| *area)
                     .collect(),
-                cache_ttl: self.dataset_cache_ttl, // as the files of `part`
             })
             .collect())
     }

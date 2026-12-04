@@ -307,33 +307,14 @@ impl RasterQueryProcessor for BandNeighborhoodAggregateProcessor {
     async fn _footprint_query<'a>(
         &'a self,
         query: RasterQueryRectangle,
-        detail: crate::engine::FootprintDetail,
+        _detail: crate::engine::FootprintDetail,
         ctx: &'a dyn crate::engine::QueryContext,
     ) -> Result<futures::stream::BoxStream<'a, Result<crate::engine::Footprint>>> {
-        // an output band is computed from the source bands around it, on the same grid: it can
-        // have data only where one of them has
-        let radius = match &self.aggregate {
-            NeighborhoodAggregate::FirstDerivative { .. } => 1,
-            NeighborhoodAggregate::Average { window_size } => window_size / 2,
-        };
-        let last_source_band = self
-            .source
-            .raster_result_descriptor()
-            .bands
-            .count()
-            .saturating_sub(1);
-        let bands = query.attributes().as_slice();
-        let (Some(&first), Some(&last)) = (bands.iter().min(), bands.iter().max()) else {
-            return self.source.footprint_query(query, detail, ctx).await;
-        };
-        let source_query = RasterQueryRectangle::new(
-            query.spatial_bounds(),
-            query.time_interval(),
-            BandSelection::new(
-                (first.saturating_sub(radius)..=(last + radius).min(last_source_band)).collect(),
-            )?,
-        );
-        self.source.footprint_query(source_query, detail, ctx).await
+        // shortcut: data anywhere, it could forward the footprint of its source, if no-data stays
+        // no-data; do that with a footprint test
+        Ok(crate::engine::unknown_footprints(
+            self.time_query(query.time_interval(), ctx).await?,
+        ))
     }
 }
 
@@ -1083,32 +1064,5 @@ mod tests {
                 "})
             .tile_origin([-1, 0]),
         );
-    }
-
-    /// The first derivative of band 0 reads bands 0 and 1: its footprints are where either has
-    /// data, so not in tile 0 of the second step, where neither has.
-    #[tokio::test]
-    async fn it_has_the_footprints_of_the_source_bands_it_reads() {
-        use crate::engine::footprint_test_util::{
-            checked_footprints, step_boxes, tile_box, two_band_source,
-        };
-
-        let operator = BandNeighborhoodAggregate {
-            params: BandNeighborhoodAggregateParams {
-                aggregate: NeighborhoodAggregate::FirstDerivative {
-                    band_distance: BandDistance::EquallySpaced { distance: 1.0 },
-                },
-            },
-            sources: SingleRasterSource {
-                raster: two_band_source(),
-            },
-        }
-        .typed();
-
-        let footprints = checked_footprints(operator, &[0]).await;
-        let steps = step_boxes(&footprints);
-        assert_eq!(steps.len(), 2);
-        assert_ne!(steps[0], []);
-        assert!(!footprints[1].bounds.intersects(&tile_box(0)));
     }
 }

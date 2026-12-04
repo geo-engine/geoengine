@@ -478,18 +478,18 @@ where
         query: RasterQueryRectangle,
         ctx: &'a dyn QueryContext,
     ) -> Result<BoxStream<'a, Result<Self::Output>>> {
+        let time_stream = self.time_query(query.time_interval(), ctx).await?;
+
         // return the adapter which will reproject the tiles and uses the fill adapter to inject missing tiles
-        Ok(
-            RasterSubQueryAdapter::<'a, P, _, _>::with_source_time_steps(
-                &self.source,
-                query,
-                self.tiling_strategy(ctx),
-                ctx,
-                self.sub_query(),
-            )
-            .await?
-            .box_pin(),
+        Ok(RasterSubQueryAdapter::<'a, P, _, _, _>::new(
+            &self.source,
+            query,
+            self.tiling_strategy(ctx),
+            ctx,
+            self.sub_query(),
+            time_stream,
         )
+        .box_pin())
     }
 
     fn result_descriptor(&self) -> &RasterResultDescriptor {
