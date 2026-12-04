@@ -391,3 +391,47 @@ async fn it_downloads_a_block_once_for_reads_that_start_together() {
     }
     assert_eq!(requests(&server) - before, rounds.end - rounds.start);
 }
+
+/// With every connection busy, a download waits; reads of neighbouring chunks join it and it
+/// becomes one request. A read of chunks further away gets its own.
+#[tokio::test]
+async fn it_joins_neighbouring_reads_while_they_wait_for_a_connection() {
+    let (_dir, server, bytes) = serve(Duration::from_millis(200));
+    let source = Arc::new(ByteSource::new(ByteSourceConfig {
+        connections_per_host: NonZeroUsize::new(1).unwrap(),
+        ..config()
+    }));
+    let file = source
+        .open(&location(&server, "a.bin"), FETCH)
+        .await
+        .unwrap();
+    let before = requests(&server);
+
+    let read = |chunk: u64| {
+        let (source, file) = (source.clone(), file.clone());
+        tokio::spawn(async move {
+            let range = chunk * KIB..(chunk + 1) * KIB;
+            (range.clone(), source.read(&file, &[range]).await)
+        })
+    };
+    // the first takes the connection; 20, 21 and 19 wait and become one request, 40 another
+    let mut reads = Vec::new();
+    for chunk in [10, 20, 21, 19, 40] {
+        reads.push(read(chunk));
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let mut own_requests = 0;
+    for read in reads {
+        let (range, result) = read.await.unwrap();
+        let (read, stats) = result.unwrap();
+        assert_eq!(read[0], bytes[to_usize(range.start)..to_usize(range.end)]);
+        own_requests += stats.requests;
+    }
+    assert_eq!(requests(&server) - before, 3);
+    assert_eq!(own_requests, 3);
+    assert_eq!(
+        server.totals().1,
+        (1 + 1 + 3 + 1) * KIB,
+        "the open and three requests"
+    );
+}
