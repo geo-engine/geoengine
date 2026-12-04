@@ -1,7 +1,7 @@
 //! The JPEG 2000 reader against GDAL: the levels it lists, and the pixels of every level.
 
-use crate::source::{ByteSourceConfig, Fetch};
-use crate::util::test::{location, serve, write_jpeg2000};
+use crate::bytes::{ByteSourceConfig, Fetch};
+use crate::test_data::{location, serve, write_jpeg2000};
 use crate::{DecodedTile, Error, RasterStore, RasterStoreConfig, Result, TileDecoder};
 use gdal::Dataset;
 use std::path::{Path, PathBuf};
@@ -148,7 +148,7 @@ async fn it_refuses_what_it_does_not_read() {
 mod decoded {
     use super::*;
     use crate::OpenJpeg;
-    use crate::util::test::values;
+    use crate::test_data::values;
     use gdal::DatasetOptions;
 
     /// GDAL's pixels of the whole `level` (0: full resolution).
@@ -171,7 +171,7 @@ mod decoded {
     /// Reads every level of `name` whole and compares it with GDAL's pixels.
     async fn assert_levels_equal_gdal(
         store: &RasterStore,
-        server: &crate::util::test::RangeServer,
+        server: &crate::test_server::RangeServer,
         path: &Path,
     ) {
         let name = path.file_name().and_then(|n| n.to_str()).unwrap();

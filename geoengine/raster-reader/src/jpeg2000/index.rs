@@ -641,7 +641,7 @@ mod tests {
         }
         let value = |x: usize, y: usize| ((y * 300 + x) * 997 % 4096) as u16;
         let path =
-            crate::util::test::write_jpeg2000(dir.path(), "t.jp2", (300, 260), 1, value, &options);
+            crate::test_data::write_jpeg2000(dir.path(), "t.jp2", (300, 260), 1, value, &options);
         std::fs::read(path).unwrap()
     }
 

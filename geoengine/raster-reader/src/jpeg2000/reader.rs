@@ -7,12 +7,12 @@
 
 use super::index::{self, MainHeader, Parse, TilePart};
 use super::{DecodedTile, TileDecoder};
+use crate::bytes::{ByteSource, OpenFile, ReadStats};
 use crate::decode::DecodePool;
 use crate::error::{Error, InvalidSnafu, LimitExceededSnafu, Result, UnsupportedSnafu};
-use crate::header::{Header, HeaderLimits, Level};
-use crate::pixels::{Block, DataType, Pixels};
-use crate::source::{ByteSource, OpenFile, ReadStats};
-use crate::util::to_usize;
+use crate::raster::{Block, DataType, Pixels};
+use crate::raster::{Header, HeaderLimits, Level};
+use crate::to_usize;
 use bytes::Bytes;
 use std::ops::Range;
 use std::sync::atomic::{AtomicU32, Ordering};

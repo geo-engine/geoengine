@@ -1,0 +1,349 @@
+use super::*;
+use crate::bytes::StoreOptions;
+use crate::test_server::RangeServer;
+
+const KIB: u64 = 1024;
+
+/// Opens fetch one chunk, misses fetch what they need.
+const FETCH: Fetch = Fetch {
+    open_bytes: KIB,
+    miss_bytes: KIB,
+};
+
+/// Small sizes, so that the tests count chunks of one KiB.
+fn config() -> ByteSourceConfig {
+    ByteSourceConfig {
+        chunk_size: KIB,
+        merge_gap: 0,
+        max_request_size: 64 * KIB,
+        cache_size: 1024 * KIB,
+        connections_per_host: NonZeroUsize::new(8).unwrap(),
+        max_bytes_in_flight: 1024 * KIB,
+        max_bytes_per_read: 1024 * KIB,
+        version_check: Duration::from_secs(60),
+        retries: Retries {
+            max_retries: 2,
+            timeout: Duration::from_secs(10),
+        },
+    }
+}
+
+fn content(len: usize, seed: u8) -> Vec<u8> {
+    (0..len).map(|i| (i % 251) as u8 ^ seed).collect()
+}
+
+/// A directory with a file of 64 KiB, served by a range server answering after `latency`.
+fn serve(latency: Duration) -> (tempfile::TempDir, RangeServer, Vec<u8>) {
+    let dir = tempfile::tempdir().unwrap();
+    let bytes = content(64 * 1024, 0);
+    std::fs::write(dir.path().join("a.bin"), &bytes).unwrap();
+    let server = RangeServer::start(dir.path().into(), latency);
+    (dir, server, bytes)
+}
+
+fn location(server: &RangeServer, file: &str) -> Location {
+    Location::parse(
+        &server.url(file),
+        StoreOptions {
+            allow_http: true,
+            ..StoreOptions::default()
+        },
+    )
+    .unwrap()
+}
+
+fn requests(server: &RangeServer) -> u64 {
+    server.totals().0
+}
+
+#[tokio::test]
+async fn it_reads_the_bytes_of_ranges() {
+    let (_dir, server, bytes) = serve(Duration::ZERO);
+    let source = ByteSource::new(config());
+    let file = source
+        .open(&location(&server, "a.bin"), FETCH)
+        .await
+        .unwrap();
+    assert_eq!(file.size(), 64 * KIB);
+
+    let (read, stats) = source
+        .read(&file, &[10..20, 5000..7000, 65_000..70_000])
+        .await
+        .unwrap();
+    assert_eq!(read[0], bytes[10..20]);
+    assert_eq!(read[1], bytes[5000..7000]);
+    assert_eq!(read[2], bytes[65_000..], "clamped to the file");
+    assert_eq!(stats.cached_chunks, 1, "the open fetched the first chunk");
+
+    let (again, stats) = source.read(&file, &[5000..7000]).await.unwrap();
+    assert_eq!(again[0], bytes[5000..7000]);
+    assert_eq!((stats.requests, stats.cached_chunks), (0, 3));
+}
+
+#[tokio::test]
+async fn it_downloads_chunks_once_for_concurrent_readers() {
+    let (_dir, server, bytes) = serve(Duration::from_millis(200));
+    let source = ByteSource::new(config());
+    let file = source
+        .open(&location(&server, "a.bin"), FETCH)
+        .await
+        .unwrap();
+    let before = requests(&server);
+
+    let read = || source.read(&file, &[2048..4096]);
+    let (a, b, c) = tokio::join!(read(), read(), read());
+    for result in [a, b, c] {
+        assert_eq!(result.unwrap().0[0], bytes[2048..4096]);
+    }
+    assert_eq!(requests(&server) - before, 1);
+}
+
+#[tokio::test]
+async fn it_requests_its_own_chunks_while_it_awaits_another_reads() {
+    let latency = Duration::from_millis(300);
+    let (_dir, server, bytes) = serve(latency);
+    let source = Arc::new(ByteSource::new(config()));
+    let file = source
+        .open(&location(&server, "a.bin"), FETCH)
+        .await
+        .unwrap();
+    let before = requests(&server);
+
+    let first = {
+        let (source, file) = (source.clone(), file.clone());
+        tokio::spawn(async move { source.read(&file, &[2048..3072]).await })
+    };
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    let started = Instant::now();
+    let (read, stats) = source.read(&file, &[2048..6144]).await.unwrap();
+    let took = started.elapsed();
+
+    assert_eq!(read[0], bytes[2048..6144]);
+    assert_eq!((stats.shared_chunks, stats.requests), (1, 1));
+    assert!(took < latency * 3 / 2, "one round trip, not two: {took:?}");
+    first.await.unwrap().unwrap();
+    assert_eq!(requests(&server) - before, 2);
+}
+
+#[tokio::test]
+async fn it_merges_nearby_ranges_and_caps_requests() {
+    let (_dir, server, bytes) = serve(Duration::ZERO);
+    let source = ByteSource::new(ByteSourceConfig {
+        merge_gap: 4 * KIB,
+        max_request_size: 8 * KIB,
+        ..config()
+    });
+    let file = source
+        .open(&location(&server, "a.bin"), FETCH)
+        .await
+        .unwrap();
+
+    let (read, stats) = source
+        .read(&file, &[10_240..11_264, 12_288..13_312])
+        .await
+        .unwrap();
+    assert_eq!(read, [&bytes[10_240..11_264], &bytes[12_288..13_312]]);
+    assert_eq!(stats.requests, 1, "a gap of one chunk is merged");
+
+    let before = requests(&server);
+    let (read, stats) = source.read(&file, &[20_480..53_248]).await.unwrap();
+    assert_eq!(read[0], bytes[20_480..53_248]);
+    assert_eq!(stats.requests, 4, "32 KiB in requests of at most 8 KiB");
+    assert_eq!(requests(&server) - before, 4);
+}
+
+#[tokio::test]
+async fn it_limits_the_connections_per_host() {
+    let latency = Duration::from_millis(200);
+    let (_dir, server, _) = serve(latency);
+    let source = ByteSource::new(ByteSourceConfig {
+        connections_per_host: NonZeroUsize::new(2).unwrap(),
+        ..config()
+    });
+    let file = source
+        .open(&location(&server, "a.bin"), FETCH)
+        .await
+        .unwrap();
+    server.reset();
+
+    let ranges: Vec<Range<u64>> = (1..=6).map(|i| i * 8 * KIB..i * 8 * KIB + 100).collect();
+    let started = Instant::now();
+    let (_, stats) = source.read(&file, &ranges).await.unwrap();
+
+    assert_eq!(stats.requests, 6);
+    assert_eq!(server.peak_concurrent_requests(), 2);
+    assert!(started.elapsed() >= latency * 3, "three rounds of two");
+}
+
+#[tokio::test]
+async fn it_waits_for_the_byte_budget() {
+    let (_dir, server, _) = serve(Duration::from_millis(200));
+    let source = ByteSource::new(ByteSourceConfig {
+        max_bytes_in_flight: 2 * KIB,
+        ..config()
+    });
+    let file = source
+        .open(&location(&server, "a.bin"), FETCH)
+        .await
+        .unwrap();
+    server.reset();
+
+    let ranges: Vec<Range<u64>> = (1..=6).map(|i| i * 8 * KIB..i * 8 * KIB + 100).collect();
+    source.read(&file, &ranges).await.unwrap();
+    assert_eq!(
+        server.peak_concurrent_requests(),
+        2,
+        "two chunks of one KiB fit"
+    );
+}
+
+#[tokio::test]
+async fn it_refuses_a_read_beyond_the_limit() {
+    let (_dir, server, _) = serve(Duration::ZERO);
+    let source = ByteSource::new(ByteSourceConfig {
+        max_bytes_per_read: 4 * KIB,
+        ..config()
+    });
+    let file = source
+        .open(&location(&server, "a.bin"), FETCH)
+        .await
+        .unwrap();
+    let result = source.read(&file, &[0..8 * KIB]).await;
+    assert!(
+        matches!(result, Err(Error::LimitExceeded { .. })),
+        "{result:?}"
+    );
+}
+
+#[tokio::test]
+async fn it_notices_a_changed_file() {
+    let (dir, server, _) = serve(Duration::ZERO);
+    let source = ByteSource::new(config());
+    let location = location(&server, "a.bin");
+    let file = source.open(&location, FETCH).await.unwrap();
+    source.read(&file, &[5 * KIB..6 * KIB]).await.unwrap();
+
+    let replaced = content(65 * 1024, 7);
+    std::fs::write(dir.path().join("a.bin"), &replaced).unwrap();
+
+    let result = source.read(&file, &[10 * KIB..11 * KIB]).await;
+    assert!(matches!(result, Err(Error::Changed { .. })), "{result:?}");
+
+    let file = source.open(&location, FETCH).await.unwrap();
+    assert_eq!(file.size(), 65 * KIB);
+    let (read, _) = source.read(&file, &[5 * KIB..6 * KIB]).await.unwrap();
+    assert_eq!(read[0], replaced[5 * 1024..6 * 1024], "not the old chunk");
+}
+
+#[tokio::test]
+async fn it_keeps_a_shared_download_when_one_reader_is_dropped() {
+    let (_dir, server, bytes) = serve(Duration::from_millis(300));
+    let source = Arc::new(ByteSource::new(config()));
+    let file = source
+        .open(&location(&server, "a.bin"), FETCH)
+        .await
+        .unwrap();
+    let before = requests(&server);
+
+    let read = |source: Arc<ByteSource>, file: OpenFile| {
+        tokio::spawn(async move { source.read(&file, &[7 * KIB..8 * KIB]).await })
+    };
+    let dropped = read(source.clone(), file.clone());
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    let kept = read(source.clone(), file.clone());
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    dropped.abort();
+
+    let (read, stats) = kept.await.unwrap().unwrap();
+    assert_eq!(read[0], bytes[7 * 1024..8 * 1024]);
+    assert_eq!(stats.shared_chunks, 1);
+    assert_eq!(requests(&server) - before, 1);
+}
+
+#[tokio::test]
+async fn it_keeps_the_cache_within_its_size() {
+    let (_dir, server, _) = serve(Duration::ZERO);
+    let source = ByteSource::new(ByteSourceConfig {
+        cache_size: 8 * KIB,
+        ..config()
+    });
+    let file = source
+        .open(&location(&server, "a.bin"), FETCH)
+        .await
+        .unwrap();
+    source.read(&file, &[0..32 * KIB]).await.unwrap();
+    assert!(source.cached_bytes().await <= 8 * KIB);
+}
+
+#[tokio::test]
+async fn it_reads_local_files_without_the_cache() {
+    let dir = tempfile::tempdir().unwrap();
+    let bytes = content(10_000, 3);
+    let path = dir.path().join("a.bin");
+    std::fs::write(&path, &bytes).unwrap();
+    let source = ByteSource::new(config());
+
+    let location = Location::parse(path.to_str().unwrap(), StoreOptions::default()).unwrap();
+    let file = source.open(&location, FETCH).await.unwrap();
+    let (read, _) = source.read(&file, &[100..5000]).await.unwrap();
+
+    assert_eq!(read[0], bytes[100..5000]);
+    assert_eq!(source.cached_bytes().await, 0);
+}
+
+/// A server that answers every request with `status` and counts the requests.
+#[test]
+fn it_sends_only_strong_etags_as_if_match() {
+    let meta = |e_tag: Option<&str>| object_store::ObjectMeta {
+        location: object_store::path::Path::from("a.tif"),
+        last_modified: Default::default(),
+        size: 10,
+        e_tag: e_tag.map(str::to_string),
+        version: None,
+    };
+    assert_eq!(
+        version_of(&meta(Some("\"abc\""))).etag.as_deref(),
+        Some("\"abc\"")
+    );
+    let weak = version_of(&meta(Some("W/\"abc\"")));
+    assert_eq!(weak.etag, None);
+    assert_eq!(weak.tag, "W/\"abc\"", "it still tells versions apart");
+    assert_eq!(version_of(&meta(None)).etag, None);
+}
+
+/// Opens a file on a server that answers every request with `status`, and checks that it got
+/// `requests` requests.
+async fn open_failing(status: u16, requests: usize) -> Result<OpenFile> {
+    use httptest::{Expectation, Server, matchers::any, responders::status_code};
+    let server = Server::run();
+    server.expect(
+        Expectation::matching(any())
+            .times(requests)
+            .respond_with(status_code(status)),
+    );
+    let options = StoreOptions {
+        allow_http: true,
+        ..StoreOptions::default()
+    };
+    let location = Location::parse(&server.url("/a.bin").to_string(), options).unwrap();
+    ByteSource::new(config()).open(&location, FETCH).await
+}
+
+#[tokio::test]
+async fn it_does_not_retry_a_missing_file() {
+    let result = open_failing(404, 1).await;
+    assert!(matches!(result, Err(Error::NotFound { .. })), "{result:?}");
+}
+
+#[tokio::test]
+async fn it_does_not_retry_a_denied_file() {
+    let result = open_failing(403, 1).await;
+    assert!(matches!(result, Err(Error::Denied { .. })), "{result:?}");
+}
+
+#[tokio::test]
+async fn it_retries_server_errors_and_then_fails() {
+    // the request and two retries
+    let result = open_failing(503, 3).await;
+    assert!(matches!(result, Err(Error::Store { .. })), "{result:?}");
+}
