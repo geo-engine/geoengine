@@ -28,23 +28,24 @@ Cf. [Settings-default.toml](Settings-default.toml) for all available configurati
 
 ### STAC delegated access
 
-Define a named profile in `Settings.toml` using the issuer of the backend's OIDC login client.
+Configure TED once in `Settings.toml` and list the approved STAC origin and S3 endpoint pairs. Delegation uses the existing `[oidc].issuer` and checks that the session was issued by it.
 
 ```toml
-[stac_delegation.profiles.cloudferro]
-issuer = "https://identity.example/realms/eodata"
-stac_origin = "https://catalog.example"
+[stac_delegation]
 ted_credentials_url = "https://ted.example/api/v1/credentials"
+duration_seconds = 3600
+
+[[stac_delegation.destinations]]
+stac_origin = "https://catalog.example"
 s3_endpoint = "https://storage.example"
 s3_buckets = ["eodata"]
-duration_seconds = 3600
 ```
 
-Set `delegationProfile` on a STAC provider whose catalog and S3 endpoint match the profile. Keep the provider's configured STAC account and S3 key pair for anonymous access. The profile's optional `roles` list scopes the TED grant.
+Geo Engine automatically delegates access for signed-in OIDC users when both of the provider's existing URLs match the same approved pair. Add a destination entry for each pair and list the buckets that may use delegated credentials. Providers outside the list and anonymous sessions continue to use their configured STAC authentication and S3 credentials. The optional deployment-wide `roles` list scopes TED grants.
 
-With a delegation profile configured, Geo Engine bypasses shared operator result caches. Each multiband raster source query uses a private GDAL worker and reads windows directly. Delegated STAC search results remain scoped to the login session. GDAL opens the configured S3 endpoint directly and signs requests with the credentials selected by services.
+When delegation is configured, Geo Engine bypasses shared operator result caches. Each multiband raster source query uses a private GDAL worker and reads windows directly. Delegated STAC search results remain scoped to the login session. GDAL opens the configured S3 endpoint directly and signs requests with the credentials selected by services.
 
-Sign in again before trying delegation with a session created before the migration. Before enabling a provider in production, verify the login client's bearer audiences and TED entitlement in staging. Deployments that require S3 endpoint confinement can restrict worker egress. GDAL handles redirects through its direct S3 client. The profile requests a lifetime of one hour in this example. Geo Engine uses the expiration returned by TED and renews grants with less than 30 seconds remaining when preparing source loading information or probing a file. A single source query can outlast the grant selected for it.
+Sign in again before trying delegation with a session created before the migration. Before enabling a destination in production, verify the login client's bearer audiences and TED entitlement in staging. Deployments that require S3 endpoint confinement can restrict worker egress. GDAL handles redirects through its direct S3 client. Geo Engine requests a lifetime of one hour by default, uses the expiration returned by TED, and renews grants with less than 30 seconds remaining when preparing source loading information or probing a file. A single source query can outlast the grant selected for it.
 
 ## Tests & Formatting
 

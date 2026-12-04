@@ -1371,7 +1371,6 @@ mod tests {
         api_url: String,
     ) -> crate::datasets::external::stac::StacDataProviderDefinition {
         crate::datasets::external::stac::StacDataProviderDefinition {
-            delegation_profile: None,
             name: "Sentinel 2 L2A from STAC".to_owned(),
             id: provider_id,
             description: String::new(),
@@ -2823,7 +2822,6 @@ mod tests {
         let admin_ctx = app_ctx.session_context(admin_session);
 
         let provider_def = crate::datasets::external::stac::StacDataProviderDefinition {
-            delegation_profile: None,
             name: "Sentinel 2 L2A from STAC".to_owned(),
             id: provider_id,
             description: "Test STAC provider for NDVI processing graph".to_owned(),
@@ -3163,7 +3161,6 @@ mod grid_request_tests {
         };
         let mut provider = StacDataProvider::from_definition_with_request_registry(
             StacDataProviderDefinition {
-                delegation_profile: None,
                 id: DataProviderId::new(),
                 name: "test".to_owned(),
                 description: String::new(),

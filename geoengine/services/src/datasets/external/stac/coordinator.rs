@@ -716,14 +716,14 @@ impl StacClient {
     ) -> Result<T, StacClientError> {
         let request = request.build()?;
         let channels = if let Some(access) = &self.access {
-            if !access.profile.permits_stac_url(request.url()) {
+            if !access.policy.permits_stac_url(request.url()) {
                 return Err(StacClientError::DelegationUnavailable);
             }
             match &access.mode {
                 AccessMode::Oidc { subject, .. } => {
                     let mut identity = identity_for(&self.origin, None);
                     identity.delegated_account =
-                        Some((access.profile.issuer.clone(), subject.clone()));
+                        Some((access.policy.issuer.clone(), subject.clone()));
                     self.request_registry
                         .shared_with_dispatch(identity, |job, completed_before| {
                             Box::pin(run_attempt(job, completed_before))

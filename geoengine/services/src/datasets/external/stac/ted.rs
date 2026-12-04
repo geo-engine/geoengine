@@ -1,4 +1,4 @@
-use super::delegation::{DelegationProfile, S3ReadCredentials, SessionAccess};
+use super::delegation::{DelegationPolicy, S3ReadCredentials, SessionAccess};
 use crate::contexts::SessionId;
 use crate::error::Error;
 use chrono::{DateTime, TimeDelta, Utc};
@@ -18,7 +18,7 @@ use std::{
 use tokio::sync::Mutex;
 use uuid::Uuid;
 
-type GrantKey = (SessionId, Arc<DelegationProfile>, Arc<GrantRevision>);
+type GrantKey = (SessionId, Arc<DelegationPolicy>, Arc<GrantRevision>);
 type CompletedGrantKey = (GrantKey, Uuid);
 
 const MIN_READ_VALIDITY: TimeDelta = TimeDelta::seconds(30);
@@ -184,7 +184,7 @@ impl TedGrants {
     pub async fn credentials(
         &self,
         client: &Client,
-        profile: &Arc<DelegationProfile>,
+        policy: &Arc<DelegationPolicy>,
         session: &dyn SessionAccess,
         revision: &Arc<GrantRevision>,
     ) -> Result<S3ReadCredentials, Error> {
@@ -192,7 +192,7 @@ impl TedGrants {
         if !revision.is_current() {
             return Err(unavailable);
         }
-        let key = (session.session_id(), profile.clone(), revision.clone());
+        let key = (session.session_id(), policy.clone(), revision.clone());
         let slot = self
             .slots
             .get_with(key.clone(), async {
@@ -230,7 +230,7 @@ impl TedGrants {
             return Err(unavailable);
         }
 
-        let issued = match Self::issue(client, profile, session).await {
+        let issued = match Self::issue(client, policy, session).await {
             Ok(issued) => Arc::new(issued),
             Err(error) => {
                 *retry_after = Instant::now().checked_add(error.delay);
@@ -238,7 +238,7 @@ impl TedGrants {
                 return Err(unavailable);
             }
         };
-        // A removed slot cannot publish into the current session or profile.
+        // A removed slot cannot publish into the current session or policy.
         if !self
             .slots
             .get(&key)
@@ -271,12 +271,12 @@ impl TedGrants {
 
     async fn issue(
         client: &Client,
-        profile: &DelegationProfile,
+        policy: &DelegationPolicy,
         session: &dyn SessionAccess,
     ) -> Result<Grant, IssuanceFailure> {
-        let mut body = serde_json::json!({ "duration_seconds": profile.duration_seconds });
-        if !profile.roles.is_empty() {
-            body["roles"] = serde_json::json!(profile.roles);
+        let mut body = serde_json::json!({ "duration_seconds": policy.duration_seconds });
+        if !policy.roles.is_empty() {
+            body["roles"] = serde_json::json!(policy.roles);
         }
         let mut rejected = None;
         let mut refreshed = false;
@@ -287,7 +287,7 @@ impl TedGrants {
                 .map_err(|_| IssuanceFailure::terminal())?;
             rejected = None;
             let response = client
-                .post(profile.ted_credentials_url.clone())
+                .post(policy.ted_credentials_url.clone())
                 .bearer_auth(token.secret())
                 .json(&body)
                 .send()
@@ -419,8 +419,8 @@ mod tests {
         }
     }
 
-    fn test_profile(server: &Server) -> Arc<DelegationProfile> {
-        let profile: DelegationProfile = serde_json::from_value(serde_json::json!({
+    fn test_policy(server: &Server) -> Arc<DelegationPolicy> {
+        let policy: DelegationPolicy = serde_json::from_value(serde_json::json!({
             "issuer": "https://issuer.example/realm",
             "stac_origin": "https://catalog.example/",
             "ted_credentials_url": server.url_str("/api/v1/credentials"),
@@ -429,7 +429,7 @@ mod tests {
             "duration_seconds": 3600,
         }))
         .unwrap();
-        Arc::new(profile)
+        Arc::new(policy)
     }
 
     fn test_grant_response(access_key: &str) -> httptest::responders::ResponseBuilder<String> {
@@ -471,7 +471,7 @@ mod tests {
                 )),
             );
         }
-        let profile = test_profile(&server);
+        let policy = test_policy(&server);
         let grants = TedGrants::default();
         let client = Client::builder()
             .redirect(reqwest::redirect::Policy::none())
@@ -491,16 +491,16 @@ mod tests {
         };
         let provider_a = DataProviderId::from_u128(1);
         let revision = grants.provider_revision(provider_a);
-        let requests = (0..100).map(|_| grants.credentials(&client, &profile, &a, &revision));
+        let requests = (0..100).map(|_| grants.credentials(&client, &policy, &a, &revision));
         let issued = futures::future::try_join_all(requests).await.unwrap();
         assert!(issued.iter().all(|grant| grant.access_key == "access-a"));
         let b_grant = grants
-            .credentials(&client, &profile, &b, &revision)
+            .credentials(&client, &policy, &b, &revision)
             .await
             .unwrap();
         assert_eq!(b_grant.access_key, "access-b");
         // Age the cached grant without waiting on the wall clock.
-        let key = (a.session_id(), profile.clone(), revision.clone());
+        let key = (a.session_id(), policy.clone(), revision.clone());
         let slot = grants.slots.get(&key).await.unwrap();
         grants
             .grants
@@ -513,7 +513,7 @@ mod tests {
             )
             .await;
 
-        let requests = (0..100).map(|_| grants.credentials(&client, &profile, &a, &revision));
+        let requests = (0..100).map(|_| grants.credentials(&client, &policy, &a, &revision));
         let renewed = futures::future::try_join_all(requests).await.unwrap();
         assert!(
             renewed
@@ -561,7 +561,7 @@ mod tests {
                 }
             }),
         );
-        let profile = test_profile(&server);
+        let policy = test_policy(&server);
         let grants = TedGrants::default();
         let client = Client::builder()
             .redirect(reqwest::redirect::Policy::none())
@@ -578,7 +578,7 @@ mod tests {
         let revision = grants.provider_revision(provider_a);
         let other_revision = grants.provider_revision(provider_b);
         let other_grant = grants
-            .credentials(&client, &profile, &b, &other_revision)
+            .credentials(&client, &policy, &b, &other_revision)
             .await
             .unwrap();
         let racing = MockSession {
@@ -587,7 +587,7 @@ mod tests {
             renewed: None,
             refreshes: Default::default(),
         };
-        let issuance = grants.credentials(&client, &profile, &racing, &revision);
+        let issuance = grants.credentials(&client, &policy, &racing, &revision);
         tokio::pin!(issuance);
         tokio::select! {
             arrived = tokio::time::timeout(Duration::from_secs(5), request_arrived.notified()) => {
@@ -606,7 +606,7 @@ mod tests {
         assert!(other_revision.is_current());
         assert_eq!(
             grants
-                .credentials(&client, &profile, &b, &other_revision)
+                .credentials(&client, &policy, &b, &other_revision)
                 .await
                 .unwrap()
                 .access_key,
@@ -614,7 +614,7 @@ mod tests {
         );
         assert!(
             grants
-                .credentials(&client, &profile, &racing, &revision)
+                .credentials(&client, &policy, &racing, &revision)
                 .await
                 .is_err()
         );
@@ -643,7 +643,7 @@ mod tests {
                 .respond_with(status_code(response).body("{}")),
             );
         }
-        let profile: DelegationProfile = serde_json::from_value(serde_json::json!({
+        let policy: DelegationPolicy = serde_json::from_value(serde_json::json!({
             "issuer": "https://issuer.example/realm",
             "stac_origin": server.url_str("/"),
             "ted_credentials_url": "https://ted.example/api/v1/credentials",
@@ -665,7 +665,7 @@ mod tests {
             refreshes: Default::default(),
         });
         client.access = Some(ProviderAccess {
-            profile: Arc::new(profile),
+            policy: Arc::new(policy),
             mode: AccessMode::Oidc {
                 session: session.clone(),
                 subject: "subject".to_owned(),

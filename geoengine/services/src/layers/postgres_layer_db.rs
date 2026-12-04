@@ -991,7 +991,7 @@ where
             .as_ref()
             .as_any()
             .downcast_ref::<crate::datasets::external::stac::StacDataProvider>()
-            && stac.delegation_profile().is_some()
+            && stac.uses_delegation()
         {
             return Ok(Box::new(
                 stac.bind_session(self.stac_session_access.clone()).await?,

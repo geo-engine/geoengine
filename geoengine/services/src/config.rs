@@ -811,6 +811,40 @@ impl ConfigElement for Oidc {
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct DelegationSettings {
+    pub(crate) ted_credentials_url: Option<Url>,
+    #[serde(default = "default_duration_seconds")]
+    pub(crate) duration_seconds: u32,
+    #[serde(default)]
+    pub(crate) roles: Vec<String>,
+    #[serde(default)]
+    pub(crate) destinations: Vec<DelegationDestination>,
+}
+
+fn default_duration_seconds() -> u32 {
+    3600
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct DelegationDestination {
+    pub(crate) stac_origin: Url,
+    pub(crate) s3_endpoint: Url,
+    pub(crate) s3_buckets: Vec<String>,
+}
+
+impl ConfigElement for DelegationSettings {
+    const KEY: &'static str = "stac_delegation";
+}
+
+impl DelegationSettings {
+    pub(crate) fn enabled(&self) -> bool {
+        !self.destinations.is_empty()
+    }
+}
+
+#[derive(Debug, Deserialize)]
 pub struct OpenTelemetry {
     pub enabled: bool,
     pub endpoint: String,

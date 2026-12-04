@@ -1721,7 +1721,6 @@ mod tests {
         use geoengine_datatypes::{dataset::DataProviderId, util::Identifier};
 
         let mapping = StacDataProviderDefinition {
-            delegation_profile: None,
             name: "element84-test".to_string(),
             id: DataProviderId::new(),
             description: String::new(),

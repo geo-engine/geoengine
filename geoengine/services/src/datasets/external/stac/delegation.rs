@@ -1,35 +1,19 @@
 use crate::{
-    config::{ConfigElement, get_config_element},
+    config::{DelegationSettings, Oidc, get_config_element},
     contexts::SessionId,
     error::{Error, Result},
 };
 use async_trait::async_trait;
 use oauth2::AccessToken;
 use serde::Deserialize;
-use std::{collections::HashMap, sync::Arc};
+use std::{collections::HashSet, sync::Arc};
 use url::Url;
 
 use super::StacDataProviderDefinition;
 
-#[derive(Debug, Deserialize)]
-pub(crate) struct DelegationSettings {
-    #[serde(default)]
-    profiles: HashMap<String, DelegationProfile>,
-}
-
-impl ConfigElement for DelegationSettings {
-    const KEY: &'static str = "stac_delegation";
-}
-
-impl DelegationSettings {
-    pub(crate) fn enabled(&self) -> bool {
-        !self.profiles.is_empty()
-    }
-}
-
-/// Administrator-owned destinations for one upstream grant.
+/// Deployment policy resolved for one provider and the configured OIDC issuer.
 #[derive(Clone, Debug, Deserialize, Eq, Hash, PartialEq)]
-pub(crate) struct DelegationProfile {
+pub(crate) struct DelegationPolicy {
     pub issuer: Url,
     pub stac_origin: Url,
     pub ted_credentials_url: Url,
@@ -40,55 +24,90 @@ pub(crate) struct DelegationProfile {
     pub roles: Vec<String>,
 }
 
-impl DelegationProfile {
+impl DelegationPolicy {
     pub fn from_provider(definition: &StacDataProviderDefinition) -> Result<Option<Self>> {
-        let Some(name) = &definition.delegation_profile else {
+        let settings = get_config_element::<DelegationSettings>()?;
+        if !settings.enabled() {
+            return Ok(None);
+        }
+        Self::resolve(&settings, definition, get_config_element::<Oidc>()?.issuer)
+    }
+
+    fn resolve(
+        settings: &DelegationSettings,
+        definition: &StacDataProviderDefinition,
+        issuer: Url,
+    ) -> Result<Option<Self>> {
+        let ted_credentials_url = settings
+            .ted_credentials_url
+            .as_ref()
+            .ok_or_else(invalid_config)?;
+        let mut pairs = HashSet::new();
+        if !is_trusted_https(&issuer)
+            || !is_trusted_https(ted_credentials_url)
+            || ted_credentials_url.path() != "/api/v1/credentials"
+            || settings.duration_seconds == 0
+            || settings.roles.iter().any(|role| role.trim().is_empty())
+            || settings.destinations.iter().any(|destination| {
+                !is_https_origin(&destination.stac_origin)
+                    || !is_https_origin(&destination.s3_endpoint)
+                    || !pairs.insert((&destination.stac_origin, &destination.s3_endpoint))
+                    || destination.s3_buckets.is_empty()
+                    || destination.s3_buckets.iter().any(|bucket| {
+                        bucket.is_empty()
+                            || !bucket.bytes().all(|c| {
+                                c.is_ascii_lowercase()
+                                    || c.is_ascii_digit()
+                                    || matches!(c, b'.' | b'-')
+                            })
+                            || matches!(bucket.as_str(), "." | "..")
+                    })
+            })
+        {
+            return Err(invalid_config());
+        }
+
+        let (Ok(catalog), Some(config)) = (Url::parse(&definition.api_url), &definition.s3_config)
+        else {
             return Ok(None);
         };
-        let settings = get_config_element::<DelegationSettings>()?;
-        let profile = settings.profiles.get(name).ok_or_else(invalid_config)?;
-        let catalog = Url::parse(&definition.api_url).map_err(|_| invalid_config())?;
-        let endpoint = definition
-            .s3_config
-            .as_ref()
-            .and_then(|config| parse_s3_endpoint(&config.endpoint));
-        if !is_trusted_https(&profile.issuer)
-            || !is_https_origin(&profile.stac_origin)
-            || !is_https_origin(&profile.s3_endpoint)
-            || !is_trusted_https(&profile.ted_credentials_url)
-            || profile.ted_credentials_url.path() != "/api/v1/credentials"
-            || !is_trusted_https(&catalog)
-            || catalog.origin() != profile.stac_origin.origin()
+        let Some(endpoint) = parse_s3_endpoint(&config.endpoint) else {
+            return Ok(None);
+        };
+        let Some(destination) = settings.destinations.iter().find(|destination| {
+            catalog.origin() == destination.stac_origin.origin()
+                && endpoint == destination.s3_endpoint
+        }) else {
+            return Ok(None);
+        };
+
+        if !is_trusted_https(&catalog)
             || definition.collection_name.is_empty()
             || matches!(definition.collection_name.as_str(), "." | "..")
             || definition
                 .collection_name
                 .contains(['/', '\\', '?', '#', '%'])
             || definition.collection_name.chars().any(char::is_control)
-            || endpoint.as_ref() != Some(&profile.s3_endpoint)
-            || definition.s3_config.as_ref().is_none_or(|config| {
-                [&config.access_key, &config.secret_key]
-                    .into_iter()
-                    .any(|key| {
-                        key.as_ref().is_none_or(|key| {
-                            key.trim().is_empty() || key.chars().any(char::is_control)
-                        })
+            || [&config.access_key, &config.secret_key]
+                .into_iter()
+                .any(|key| {
+                    key.as_ref().is_none_or(|key| {
+                        key.trim().is_empty() || key.chars().any(char::is_control)
                     })
-            })
-            || profile.duration_seconds == 0
-            || profile.roles.iter().any(|role| role.trim().is_empty())
-            || profile.s3_buckets.is_empty()
-            || profile.s3_buckets.iter().any(|bucket| {
-                bucket.is_empty()
-                    || !bucket.bytes().all(|c| {
-                        c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, b'.' | b'-')
-                    })
-                    || matches!(bucket.as_str(), "." | "..")
-            })
+                })
         {
             return Err(invalid_config());
         }
-        Ok(Some(profile.clone()))
+
+        Ok(Some(Self {
+            issuer,
+            stac_origin: destination.stac_origin.clone(),
+            ted_credentials_url: ted_credentials_url.clone(),
+            s3_endpoint: destination.s3_endpoint.clone(),
+            s3_buckets: destination.s3_buckets.clone(),
+            duration_seconds: settings.duration_seconds,
+            roles: settings.roles.clone(),
+        }))
     }
 
     pub fn permits_stac_url(&self, url: &Url) -> bool {
@@ -136,7 +155,7 @@ fn is_https_origin(url: &Url) -> bool {
 }
 
 fn invalid_config() -> Error {
-    Error::InvalidStacDelegationProfile
+    Error::InvalidStacDelegationConfig
 }
 
 /// Server-side lookup bound to a single validated Geo Engine session.
@@ -156,7 +175,7 @@ pub(crate) enum LoginOrigin {
 
 #[derive(Clone)]
 pub(crate) struct ProviderAccess {
-    pub profile: Arc<DelegationProfile>,
+    pub policy: Arc<DelegationPolicy>,
     pub mode: AccessMode,
 }
 
@@ -181,7 +200,7 @@ impl std::fmt::Debug for ProviderAccess {
 
 impl ProviderAccess {
     pub async fn bind(&mut self, session: Arc<dyn SessionAccess>) -> Result<()> {
-        self.mode = match session.login_origin(&self.profile.issuer).await? {
+        self.mode = match session.login_origin(&self.policy.issuer).await? {
             LoginOrigin::Anonymous => AccessMode::Anonymous(session),
             LoginOrigin::Oidc { subject } => AccessMode::Oidc { session, subject },
             LoginOrigin::Unavailable => AccessMode::Unavailable,
@@ -201,7 +220,7 @@ impl ProviderAccess {
 
     pub fn permits_asset(&self, href: &str) -> bool {
         if href.starts_with("s3://") {
-            return self.profile.permits_s3_href(href);
+            return self.policy.permits_s3_href(href);
         }
         Url::parse(href).is_ok_and(|url| {
             matches!(url.scheme(), "http" | "https")
@@ -276,7 +295,7 @@ impl FileAccess {
         let endpoint_matches = params.gdal_config_options.as_ref().is_some_and(|options| {
             let mut endpoints = options.iter().filter(|(key, _)| key == "AWS_S3_ENDPOINT");
             endpoints.next().is_some_and(|(_, value)| {
-                parse_s3_endpoint(value).is_some_and(|url| url == self.access.profile.s3_endpoint)
+                parse_s3_endpoint(value).is_some_and(|url| url == self.access.policy.s3_endpoint)
             }) && endpoints.next().is_none()
         });
         if !endpoint_matches {
@@ -293,7 +312,7 @@ impl FileAccess {
                     .grants
                     .credentials(
                         &self.client,
-                        &self.access.profile,
+                        &self.access.policy,
                         session.as_ref(),
                         &self.grant_revision,
                     )
@@ -350,5 +369,104 @@ impl S3ReadCredentials {
                 ("AWS_NO_SIGN_REQUEST".into(), "NO".into()),
                 ("AWS_HTTPS".into(), "YES".into()),
             ]);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::datasets::external::stac::StacProviderS3Config;
+
+    fn settings() -> DelegationSettings {
+        serde_json::from_value(serde_json::json!({
+            "ted_credentials_url": "https://ted.example/api/v1/credentials",
+            "destinations": [
+                {
+                    "stac_origin": "https://catalog.example",
+                    "s3_endpoint": "https://storage.example",
+                    "s3_buckets": ["eodata"]
+                },
+                {
+                    "stac_origin": "https://other-catalog.example",
+                    "s3_endpoint": "https://other-storage.example",
+                    "s3_buckets": ["other"]
+                }
+            ]
+        }))
+        .unwrap()
+    }
+
+    fn provider() -> StacDataProviderDefinition {
+        let mut provider: StacDataProviderDefinition =
+            serde_json::from_str::<crate::api::model::services::StacDataProviderDefinition>(
+                include_str!("../../../../../test_data/provider_defs_api/stac_sentinel2.json"),
+            )
+            .unwrap()
+            .into();
+        provider.api_url = "https://catalog.example/stac/v1".to_owned();
+        provider.s3_config = Some(StacProviderS3Config {
+            endpoint: "storage.example".to_owned(),
+            access_key: Some("anonymous-access-key".to_owned()),
+            secret_key: Some("anonymous-secret-key".to_owned()),
+        });
+        provider
+    }
+
+    #[test]
+    fn resolves_existing_provider_urls_with_the_configured_issuer() {
+        let issuer = Url::parse("https://identity.example/realms/eodata").unwrap();
+        let policy = DelegationPolicy::resolve(&settings(), &provider(), issuer.clone())
+            .unwrap()
+            .unwrap();
+
+        assert_eq!(policy.issuer, issuer);
+        assert_eq!(policy.duration_seconds, 3600);
+        assert_eq!(policy.roles, [] as [String; 0]);
+        assert!(policy.permits_s3_href("s3://eodata/file.tif"));
+        assert!(!policy.permits_s3_href("s3://other/file.tif"));
+    }
+
+    #[test]
+    fn a_pair_requires_both_urls_from_the_same_destination_entry() {
+        let settings = settings();
+        let issuer = Url::parse("https://identity.example/realms/eodata").unwrap();
+        let mut provider = provider();
+        provider.s3_config.as_mut().unwrap().endpoint = "https://other-storage.example".to_owned();
+
+        assert!(
+            DelegationPolicy::resolve(&settings, &provider, issuer.clone())
+                .unwrap()
+                .is_none()
+        );
+
+        provider.api_url = "https://other-catalog.example".to_owned();
+        let policy = DelegationPolicy::resolve(&settings, &provider, issuer.clone())
+            .unwrap()
+            .unwrap();
+        assert!(policy.permits_s3_href("s3://other/file.tif"));
+        assert!(!policy.permits_s3_href("s3://eodata/file.tif"));
+
+        provider.s3_config = None;
+        assert!(
+            DelegationPolicy::resolve(&settings, &provider, issuer)
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn rejects_multiple_entries_for_the_same_pair() {
+        let mut settings = settings();
+        let [first, second] = settings.destinations.as_mut_slice() else {
+            unreachable!();
+        };
+        second.stac_origin = first.stac_origin.clone();
+        second.s3_endpoint = first.s3_endpoint.clone();
+        let issuer = Url::parse("https://identity.example/realms/eodata").unwrap();
+
+        assert!(matches!(
+            DelegationPolicy::resolve(&settings, &provider(), issuer),
+            Err(Error::InvalidStacDelegationConfig)
+        ));
     }
 }

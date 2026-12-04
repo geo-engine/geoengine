@@ -1,4 +1,4 @@
-use crate::{config, datasets::external::stac::delegation::DelegationSettings, error::Error};
+use crate::{config, error::Error};
 use futures::{StreamExt, stream::BoxStream};
 use geoengine_datatypes::{
     primitives::{
@@ -24,7 +24,7 @@ use std::sync::{Arc, OnceLock};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 pub(super) fn delegation_enabled() -> bool {
-    config::get_config_element::<DelegationSettings>()
+    config::get_config_element::<config::DelegationSettings>()
         .expect("STAC delegation settings must be valid")
         .enabled()
 }

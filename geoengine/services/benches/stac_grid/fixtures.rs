@@ -427,7 +427,6 @@ pub(super) fn provider(
     };
     let api_url = server.url_str("/").trim_end_matches('/').to_owned();
     let definition = StacDataProviderDefinition {
-        delegation_profile: None,
         id: DataProviderId::new(),
         name: "benchmark".to_owned(),
         description: String::new(),

@@ -1176,9 +1176,6 @@ pub struct StacDataProviderDefinition {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(value_type = Option<u16>, minimum = 1, maximum = 65_535)]
     pub max_concurrent_asset_probes: Option<std::num::NonZeroU16>,
-    /// Server-configured profile for per-session STAC and S3 access.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub delegation_profile: Option<String>,
 }
 
 /// Which time of a STAC item decides the layer time steps it belongs to.
@@ -1232,7 +1229,6 @@ impl From<StacDataProviderDefinition>
 {
     fn from(value: StacDataProviderDefinition) -> Self {
         crate::datasets::external::stac::StacDataProviderDefinition {
-            delegation_profile: value.delegation_profile,
             name: value.name,
             id: value.id.into(),
             description: value.description,
@@ -1262,7 +1258,6 @@ impl From<crate::datasets::external::stac::StacDataProviderDefinition>
     fn from(value: crate::datasets::external::stac::StacDataProviderDefinition) -> Self {
         StacDataProviderDefinition {
             r#type: Default::default(),
-            delegation_profile: value.delegation_profile,
             name: value.name,
             id: value.id.into(),
             description: value.description,

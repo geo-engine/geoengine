@@ -148,9 +148,6 @@ pub struct StacDataProviderDefinition {
     /// metadata; omitted values use 8.
     #[serde(default)]
     pub max_concurrent_asset_probes: Option<i32>,
-    /// Server-configured profile for per-session STAC and S3 access.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub delegation_profile: Option<String>,
 }
 
 /// Which time of a STAC item decides the layer time steps it belongs to.
@@ -464,7 +461,7 @@ impl<D: GeoEngineDb> DataProviderDefinition<D> for StacDataProviderDefinition {
                 // `update` with the new provider as both `self` and `new`.
                 validate_authentication(new.authentication.as_ref())?;
                 validate_s3_config(new.s3_config.as_ref())?;
-                delegation::DelegationProfile::from_provider(&new)?;
+                delegation::DelegationPolicy::from_provider(&new)?;
                 new.stac_grid.unwrap_or_default().validate()?;
                 positive_limit(new.max_concurrent_cell_searches, "cell searches")?;
                 positive_limit(new.max_concurrent_asset_probes, "asset probes")?;
@@ -554,16 +551,16 @@ impl StacDataProvider {
         let max_concurrent_asset_probes =
             positive_limit(definition.max_concurrent_asset_probes, "asset probes")?;
 
-        let profile = delegation::DelegationProfile::from_provider(&definition)?;
+        let policy = delegation::DelegationPolicy::from_provider(&definition)?;
         let mut builder = reqwest::Client::builder().timeout(std::time::Duration::from_secs(
             definition.query_timeout_secs as u64,
         ));
-        if profile.is_some() {
+        if policy.is_some() {
             builder = builder.redirect(reqwest::redirect::Policy::none());
         }
         let mut client = StacClient::new(builder.build()?, &definition.api_url, request_registry)?;
-        client.access = profile.map(|profile| delegation::ProviderAccess {
-            profile: Arc::new(profile),
+        client.access = policy.map(|policy| delegation::ProviderAccess {
+            policy: Arc::new(policy),
             mode: delegation::AccessMode::Service,
         });
 
@@ -601,11 +598,8 @@ impl StacDataProvider {
         })
     }
 
-    pub(crate) fn delegation_profile(&self) -> Option<&delegation::DelegationProfile> {
-        self.client
-            .access
-            .as_ref()
-            .map(|access| access.profile.as_ref())
+    pub(crate) fn uses_delegation(&self) -> bool {
+        self.client.access.is_some()
     }
 
     pub(crate) async fn bind_session(
@@ -735,7 +729,7 @@ mod tests {
             revision.clone(),
         )
         .unwrap();
-        let profile = serde_json::from_value(serde_json::json!({
+        let policy = serde_json::from_value(serde_json::json!({
             "issuer": "https://issuer.example/",
             "stac_origin": "https://catalog.example/",
             "ted_credentials_url": "https://ted.example/api/v1/credentials",
@@ -745,7 +739,7 @@ mod tests {
         }))
         .unwrap();
         old.client.access = Some(delegation::ProviderAccess {
-            profile: Arc::new(profile),
+            policy: Arc::new(policy),
             mode: delegation::AccessMode::Service,
         });
         request_registry.invalidate_provider_grants(definition.id);

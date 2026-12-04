@@ -272,8 +272,8 @@ pub enum Error {
     },
     #[snafu(display("STAC delegation is unavailable for this request"))]
     StacDelegationUnavailable,
-    #[snafu(display("STAC provider does not match a valid server delegation profile"))]
-    InvalidStacDelegationProfile,
+    #[snafu(display("Invalid STAC delegation settings or matching provider definition"))]
+    InvalidStacDelegationConfig,
     StacInvalidGeoTransform,
     StacInvalidBbox,
     #[snafu(display("Irregular time dimensions are not supported by the STAC provider"))]

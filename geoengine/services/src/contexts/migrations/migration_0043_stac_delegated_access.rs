@@ -6,7 +6,7 @@ use crate::error::Result;
 use async_trait::async_trait;
 use tokio_postgres::Transaction;
 
-/// Adds opt-in STAC delegation settings and records the issuing realm of new OIDC sessions.
+/// Records the issuer and refresh timing of OIDC sessions for STAC delegation.
 pub struct Migration0043StacDelegatedAccess;
 
 #[async_trait]

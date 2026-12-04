@@ -47,7 +47,6 @@ Name | Type
 `maxConcurrentCellSearches` | number
 `itemTime` | [StacItemTime](StacItemTime.md)
 `maxConcurrentAssetProbes` | number
-`delegationProfile` | string
 `user` | string
 `refreshToken` | string
 `expiryDate` | Date
@@ -100,7 +99,6 @@ const example = {
   "maxConcurrentCellSearches": null,
   "itemTime": null,
   "maxConcurrentAssetProbes": null,
-  "delegationProfile": null,
   "user": null,
   "refreshToken": null,
   "expiryDate": null,

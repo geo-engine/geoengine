@@ -420,12 +420,13 @@ client_id = "geoengine"
 client_secret = ""
 broker_provider = "wildlive-portal"
 
-# Named trusted destinations for STAC providers that opt into delegated access.
-# [stac_delegation.profiles.cloudferro]
-# issuer = "https://identity.example/realms/eodata"
-# stac_origin = "https://catalog.example"
+# Delegation applies to providers matching an approved STAC origin and S3 endpoint.
+[stac_delegation]
 # ted_credentials_url = "https://ted.example/api/v1/credentials"
+# duration_seconds = 3600
+# roles = []
+
+# [[stac_delegation.destinations]]
+# stac_origin = "https://catalog.example"
 # s3_endpoint = "https://s3.example"
 # s3_buckets = ["eodata"]
-# duration_seconds = 3600
-[stac_delegation]

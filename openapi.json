@@ -14963,13 +14963,6 @@
             "description": "Asset file headers one STAC search reads in parallel to complete grid metadata the STAC\nitems lack, as for `NetCDF` assets; omitted values use 8.",
             "maximum": 65535,
             "minimum": 1
-          },
-          "delegationProfile": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "Server-configured profile for per-session STAC and S3 access."
           }
         }
       },
