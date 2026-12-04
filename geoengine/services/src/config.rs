@@ -16,7 +16,7 @@ use serde::Deserialize;
 use snafu::ResultExt;
 use std::collections::{HashMap, HashSet};
 use std::net::SocketAddr;
-use std::num::{NonZeroU64, NonZeroUsize};
+use std::num::{NonZeroU16, NonZeroU64, NonZeroUsize};
 use std::path::PathBuf;
 use std::sync::{Arc, LazyLock, RwLock};
 use std::time::Duration;
@@ -837,8 +837,16 @@ pub struct NativeRasterReader {
     pub cog_header_kb: u64,
     /// the least a miss of a COG read downloads
     pub cog_fetch_kb: u64,
+    /// what an open fetches of a JPEG 2000 file's start, where its main header is
+    pub jp2_header_kb: u64,
+    /// the least a miss of a JPEG 2000 read downloads
+    pub jp2_fetch_kb: u64,
     /// threads that decode blocks at the same time, over all reads; 0 is one per core
     pub decode_threads: usize,
+    /// threads of one JPEG 2000 tile decode
+    pub jp2_decode_threads: NonZeroU16,
+    /// hosts whose JPEG 2000 files are decoded in the server; `*` is every host
+    pub jp2_trusted_hosts: Vec<String>,
     /// missing ranges closer than this are fetched with one request
     pub merge_gap_kb: u64,
     /// the most one request asks for
@@ -894,7 +902,11 @@ impl NativeRasterReader {
             remembered_files: self.remembered_files,
             cog_header_bytes: self.cog_header_kb * 1024,
             cog_fetch_bytes: self.cog_fetch_kb * 1024,
+            jp2_header_bytes: self.jp2_header_kb * 1024,
+            jp2_fetch_bytes: self.jp2_fetch_kb * 1024,
             decode_threads: self.decode_threads,
+            jp2_decode_threads: self.jp2_decode_threads,
+            jp2_trusted_hosts: self.jp2_trusted_hosts.clone(),
             merge_gap_bytes: self.merge_gap_kb * 1024,
             connections_per_host: self.connections_per_host,
             version_check: std::time::Duration::from_secs(self.version_check_seconds),

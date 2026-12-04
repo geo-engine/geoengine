@@ -13,7 +13,7 @@ use geoengine_operators::source::native_read::{
     NativeFormat, NativeRasterReader, NativeReaderConfig,
 };
 use geoengine_raster_reader::util::test::RangeServer;
-use std::num::NonZeroUsize;
+use std::num::{NonZeroU16, NonZeroUsize};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -51,7 +51,11 @@ fn config() -> NativeReaderConfig {
         remembered_files: 4096,
         cog_header_bytes: 64 * 1024,
         cog_fetch_bytes: 64 * 1024,
+        jp2_header_bytes: 64 * 1024,
+        jp2_fetch_bytes: 64 * 1024,
         decode_threads: 0,
+        jp2_decode_threads: NonZeroU16::MIN,
+        jp2_trusted_hosts: Vec::new(),
         merge_gap_bytes: 64 * 1024,
         connections_per_host: NonZeroUsize::new(8).expect("8 should not be zero"),
         version_check: Duration::from_secs(60),
