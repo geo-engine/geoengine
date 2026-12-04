@@ -1,0 +1,90 @@
+//! What a reader of a raster needs to know about it, whatever its format.
+
+use crate::pixels::DataType;
+
+/// Limits on sizes read from a header, checked before anything is allocated.
+#[derive(Clone, Copy, Debug)]
+pub struct HeaderLimits {
+    /// pixels of one block
+    pub max_block_pixels: u64,
+    /// decoded bytes of one read
+    pub max_decoded_bytes_per_read: u64,
+}
+
+/// Values for tests; a server sets every field from its settings.
+#[cfg(test)]
+impl Default for HeaderLimits {
+    fn default() -> Self {
+        Self {
+            max_block_pixels: 4096 * 4096,
+            max_decoded_bytes_per_read: 512 * 1024 * 1024,
+        }
+    }
+}
+
+/// One level of a raster: its size and its block size, in pixels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Level {
+    /// pixels per row
+    pub width: u64,
+    /// rows
+    pub height: u64,
+    /// pixels per row of a block
+    pub block_width: u64,
+    /// rows of a block
+    pub block_height: u64,
+}
+
+impl Level {
+    /// Blocks per row and per column.
+    pub fn blocks(&self) -> (u64, u64) {
+        (
+            self.width.div_ceil(self.block_width),
+            self.height.div_ceil(self.block_height),
+        )
+    }
+}
+
+/// An entry of the `GDAL_METADATA` tag.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MetadataItem {
+    /// the item's key
+    pub name: String,
+    /// the band, from 0; `None` for the dataset
+    pub sample: Option<u32>,
+    /// what a band item says of its band, e.g. `scale`, `offset` or `description`
+    pub role: Option<String>,
+    /// the metadata domain; `None` for the default one
+    pub domain: Option<String>,
+    /// the item's text
+    pub value: String,
+}
+
+/// What a reader of the raster needs to know about it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Header {
+    /// full resolution first, then the overviews from fine to coarse
+    pub levels: Vec<Level>,
+    /// the type of the samples
+    pub data_type: DataType,
+    /// the value that marks pixels without data, if the file names one
+    pub nodata: Option<f64>,
+    /// GDAL's order: origin x, pixel width, row rotation, origin y, column rotation, pixel height
+    pub geo_transform: Option<[f64; 6]>,
+    /// the EPSG code of the CRS, if the file names one
+    pub epsg: Option<u32>,
+    /// whether a mask says which pixels are valid
+    pub has_mask: bool,
+    /// the metadata items of the dataset and its bands
+    pub metadata: Vec<MetadataItem>,
+}
+
+impl Header {
+    /// The value of the item `name` of the first band (`sample` 0) with `role`, e.g. "scale".
+    pub fn band_role(&self, role: &str) -> Option<&str> {
+        self.metadata
+            .iter()
+            .find(|item| item.sample == Some(0) && item.role.as_deref() == Some(role))
+            .map(|item| item.value.as_str())
+    }
+}

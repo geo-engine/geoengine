@@ -34,7 +34,6 @@
 )]
 
 pub mod metrics;
-pub mod range_server;
 
 use config::{Config, ConfigError, Environment, File, Map, Source, Value, ValueKind};
 use criterion::{BenchmarkGroup, Criterion, SamplingMode, measurement::WallTime};
