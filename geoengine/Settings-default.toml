@@ -103,10 +103,12 @@ max_block_pixels = 16777216
 [raster.native_reader.cog]
 # what opening a COG fetches of its start, where its header is
 header_kb = 64
-# the least a miss of a COG read downloads: more is fewer requests for more bytes. 1024 reads ahead
-# for the next reads of the file; 64 (the chunk size) fetches only the blocks' bytes, which measured
-# 1.4 to 2.5 times slower at 100 ms per request
-fetch_kb = 1024
+# the least a miss of a COG read downloads: more is fewer requests for more bytes. It reads ahead
+# for the next reads of the file. Measured at 100 ms per request and 8 requests at once: against
+# 1024, 2048 took a quarter to a half fewer requests and 5 to 10% less time for a fifth more bytes;
+# 4096 was no faster. 64 (the chunk size) fetches only the blocks' bytes and was 1.4 to 2.5 times
+# slower
+fetch_kb = 2048
 
 [raster.native_reader.jp2]
 # what opening a JPEG 2000 file fetches of its start, where its main header and tile index are
