@@ -1365,7 +1365,7 @@ impl GdalPoolDispatcher {
     /// concurrent requests, submits to the broker and waits for the result.
     async fn dispatch_dedup(
         &self,
-        request: IpcChannelMessage,
+        mut request: IpcChannelMessage,
     ) -> Result<
         Arc<(
             Result<IpcChannelResult, GdalProcessPoolError>,
@@ -1377,7 +1377,7 @@ impl GdalPoolDispatcher {
         request.full_hash(&mut s);
         let tile_key = s.finish();
 
-        let mut rx = {
+        let (mut rx, different_credentials) = {
             // holds the shard lock of the key until the entry is dropped
             let entry = self.pool.in_flight_tiles.entry(tile_key);
 
@@ -1389,7 +1389,9 @@ impl GdalPoolDispatcher {
             if let Some(in_flight) = in_flight.filter(|r| same_read(&r.request, &request)) {
                 tracing::trace!("Follower attached to existing fetch: {tile_key}");
                 self.pool.counters.count(&request, true);
-                in_flight.tx.subscribe()
+                let different_credentials = in_flight.request.0.dataset_params.gdal_config_options
+                    != request.0.dataset_params.gdal_config_options;
+                (in_flight.tx.subscribe(), different_credentials)
             } else {
                 self.pool.counters.count(&request, false);
                 tracing::trace!("Spawning background fetch task for: {tile_key}");
@@ -1452,7 +1454,7 @@ impl GdalPoolDispatcher {
                     let _ = tx.send(Some(std::sync::Arc::new((leader_res, companion_span))));
                 });
 
-                rx
+                (rx, false)
             }
         };
 
@@ -1476,13 +1478,21 @@ impl GdalPoolDispatcher {
             tracing::Span::current().follows_from(span.id());
         }
 
+        // An upstream failure under another account does not decide this caller's read.
+        if different_credentials && shared_res.0.is_err() {
+            let params = &mut request.0.dataset_params;
+            params.gdal_config_options = params.gdal_config_options_for_request();
+            return Box::pin(self.dispatch_dedup(request)).await;
+        }
+
         Ok(shared_res)
     }
 }
 
 /// Whether two requests read the same data. The tracing id differs per request.
 fn same_read(a: &IpcChannelMessage, b: &IpcChannelMessage) -> bool {
-    a.0.dataset_params == b.0.dataset_params && a.0.request == b.0.request
+    a.0.dataset_params.read_identity() == b.0.dataset_params.read_identity()
+        && a.0.request == b.0.request
 }
 
 impl GdalProcessPoolAccess for Arc<GdalProcessPool> {
@@ -2683,53 +2693,117 @@ mod tests {
         assert_eq!(dropped, 3);
     }
 
-    #[tokio::test]
-    async fn dedup_sends_only_one_broker_read() {
-        let (broker_tx, mut broker_rx) = mpsc::channel::<BrokerCommand>(64);
-        let read_count = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        let read_count_clone = read_count.clone();
+    fn s3_read_options(identity: &str) -> Vec<(String, String)> {
+        [
+            ("AWS_S3_ENDPOINT", "https://s3.example"),
+            ("AWS_ACCESS_KEY_ID", identity),
+            ("AWS_SECRET_ACCESS_KEY", identity),
+            ("AWS_SESSION_TOKEN", identity),
+        ]
+        .into_iter()
+        .map(|(key, value)| (key.to_owned(), value.to_owned()))
+        .collect()
+    }
 
-        let pool = Arc::new(GdalProcessPool {
-            broker_tx,
-            in_flight_tiles: DashMap::default(),
-            header_cache: HeaderCache::default(),
-            counters: PoolCounters::default(),
-        });
-
-        // Mock broker: respond to every Read with a fixed success result.
-        tokio::spawn(async move {
-            while let Some(cmd) = broker_rx.recv().await {
-                if let BrokerCommand::Read(req) = cmd {
-                    read_count_clone.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                    let _ = req.respond_to.send(empty_read_result());
-                }
-            }
-        });
-
-        let dispatcher = GdalPoolDispatcher::new(pool.clone());
+    #[test]
+    fn only_opt_in_s3_read_identities_omit_credentials() {
+        use crate::source::gdal_read::file_id;
 
         let w = window([0, 0], [255, 255]);
-        let (msg_a, _) = make_request(42, 1, w);
-        let (msg_b, _) = make_request(42, 1, w);
+        let mut a = make_request(42, 1, w).0.request;
+        a.0.dataset_params.file_path = "s3://bucket/data.tif".into();
+        a.0.dataset_params.gdal_config_options = Some(s3_read_options("first"));
+        let mut b = a.clone();
+        b.0.dataset_params.gdal_config_options = Some(s3_read_options("second"));
 
-        let d1 = dispatcher.clone();
-        let d2 = dispatcher.clone();
-        let (r1, r2) = tokio::join!(
-            async move { d1.read_data::<u8>(msg_a.request).await },
-            async move { d2.read_data::<u8>(msg_b.request).await },
-        );
+        assert!(!same_read(&a, &b));
+        a.0.dataset_params.share_s3_reads(uuid::Uuid::from_u128(42));
+        b.0.dataset_params.share_s3_reads(uuid::Uuid::from_u128(42));
+        assert!(same_read(&a, &b));
+        let key = file_id(&a.0.dataset_params);
+        assert_eq!(key, file_id(&b.0.dataset_params));
+        assert!(!key.contains("first"));
+        assert!(!key.contains("AWS_SECRET_ACCESS_KEY"));
 
-        assert!(r1.is_ok());
+        b.0.dataset_params.gdal_config_options.as_mut().unwrap()[0].1 =
+            "https://other.example".to_owned();
+        assert!(!same_read(&a, &b));
+        assert_ne!(key, file_id(&b.0.dataset_params));
+
+        b.0.dataset_params = a.0.dataset_params.clone();
+        b.0.dataset_params.share_s3_reads(uuid::Uuid::from_u128(43));
+        assert!(!same_read(&a, &b));
+        assert_ne!(key, file_id(&b.0.dataset_params));
+    }
+
+    #[tokio::test]
+    async fn shared_s3_reads_use_the_first_callers_credentials() {
+        check_shared_s3_read(false).await;
+    }
+
+    #[tokio::test]
+    async fn follower_reads_with_its_own_s3_credentials_after_leader_failure() {
+        check_shared_s3_read(true).await;
+    }
+
+    async fn check_shared_s3_read(leader_fails: bool) {
+        let (pool, mut held) = pool_with_holding_broker();
+        let dispatcher = GdalPoolDispatcher::new(pool.clone());
+        let make_s3_request = |identity| {
+            let (mut message, _) = make_request(42, 1, window([0, 0], [255, 255]));
+            let params = &mut message.request.0.dataset_params;
+            params.file_path = "s3://bucket/data.tif".into();
+            params.gdal_config_options = Some(s3_read_options(identity));
+            params.share_s3_reads(uuid::Uuid::from_u128(42));
+            message.request
+        };
+        let request_a = make_s3_request("leader");
+        let request_b = make_s3_request("follower");
+        let broker = async {
+            let first = held.recv().await.unwrap();
+            assert_eq!(
+                first
+                    .request
+                    .0
+                    .dataset_params
+                    .gdal_config_options_for_request(),
+                Some(s3_read_options("leader"))
+            );
+            let mut first_result = empty_read_result();
+            if leader_fails {
+                first_result.result = Err(GdalProcessPoolError::WorkerPanic);
+            }
+            first.respond_to.send(first_result).ok().unwrap();
+            if leader_fails {
+                let retry = held.recv().await.unwrap();
+                assert_eq!(
+                    retry
+                        .request
+                        .0
+                        .dataset_params
+                        .gdal_config_options_for_request(),
+                    Some(s3_read_options("follower"))
+                );
+                retry.respond_to.send(empty_read_result()).ok().unwrap();
+            }
+        };
+
+        let (r1, r2, ()) = tokio::time::timeout(Duration::from_secs(5), async {
+            tokio::join!(
+                dispatcher.read_data::<u8>(request_a),
+                dispatcher.read_data::<u8>(request_b),
+                broker,
+            )
+        })
+        .await
+        .unwrap();
+
+        assert_eq!(r1.is_err(), leader_fails);
         assert!(r2.is_ok());
-        assert_eq!(
-            read_count.load(std::sync::atomic::Ordering::SeqCst),
-            1,
-            "only one BrokerCommand::Read should have been sent (dedup)"
-        );
         assert_eq!(
             pool.request_stats(),
             PoolRequestStats {
-                reads: 1,
+                reads: 1 + u64::from(leader_fails),
                 reads_joined: 1,
                 ..Default::default()
             }

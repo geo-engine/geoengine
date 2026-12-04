@@ -111,7 +111,7 @@ struct TedResponse {
 /// Captured before loading a provider definition and shared by every session bound to it.
 #[derive(Debug)]
 pub(crate) struct GrantRevision {
-    id: Uuid,
+    pub(super) id: Uuid,
     revoked: AtomicBool,
 }
 

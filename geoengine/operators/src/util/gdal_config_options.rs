@@ -16,7 +16,7 @@ impl GdalConfigOptions {
 
             // TODO: check if overriding existing config (local & global) is ok for the given key
             gdal::config::set_config_option(key, value)?;
-            tracing::trace!("set {key}={value}");
+            tracing::trace!(option = %key, "set GDAL config option");
 
             original_configs.push((key.clone(), old));
         }
@@ -53,7 +53,7 @@ impl TemporaryGdalThreadLocalConfigOptions {
 
             // TODO: check if overriding existing config (local & global) is ok for the given key
             gdal::config::set_thread_local_config_option(key, value)?;
-            tracing::trace!("set {key}={value}");
+            tracing::trace!(option = %key, "set GDAL config option");
 
             original_configs.push((key.clone(), old));
         }

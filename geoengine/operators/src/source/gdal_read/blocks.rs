@@ -777,7 +777,7 @@ fn grid_error(
 /// # Panics
 /// Never: dataset parameters always serialize to JSON.
 pub fn file_id(params: &GdalDatasetParameters) -> Arc<str> {
-    serde_json::to_string(params)
+    serde_json::to_string(params.read_identity().as_ref())
         .expect("dataset parameters serialize to JSON")
         .into()
 }

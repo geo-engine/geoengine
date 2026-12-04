@@ -604,6 +604,7 @@ where
             self.context.exe_ctx_tiling_spec,
             self.context.gdal_process_pool.clone(),
             self.context.new_raster_cache.clone(),
+            self.context.provider_registry.revision(),
             self.context.default_cache_ttl,
             self.context.ort_environment.clone(),
             self.context.expression_environment.clone(),

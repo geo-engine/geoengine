@@ -134,12 +134,13 @@ impl
         let time_interval =
             stac_query_time_interval(query.query_rectangle.time_interval(), self.time_dimension)?;
 
+        let time_steps = regular_time_steps(self.time_dimension, time_interval)?
+            .collect::<geoengine_operators::util::Result<Vec<_>>>()?;
         if !query.fetch_tiles {
             // Regular layers expose every step, including steps without any assets.
             // Their time axis is defined by the provider, so no STAC search is needed.
             return Ok(MultiBandGdalLoadingInfo::new(
-                regular_time_steps(self.time_dimension, time_interval)?
-                    .collect::<geoengine_operators::util::Result<Vec<_>>>()?,
+                time_steps,
                 Vec::new(),
                 self.cache_ttl_secs,
             ));
@@ -163,8 +164,6 @@ impl
         )?;
 
         let (grid, cells) = self.grid_cells(spatial_bounds)?;
-        let time_steps = regular_time_steps(self.time_dimension, time_interval)?
-            .collect::<geoengine_operators::util::Result<Vec<_>>>()?;
         // Cell bounds do not depend on the time step, so they are projected once.
         let mut cell_bboxes = Vec::new();
         for cell in cells {
@@ -240,10 +239,11 @@ impl
                 })?;
         }
 
+        let cache_ttl = (self.file_access.is_some() && tile_files.is_empty())
+            .then_some(CacheTtlSeconds::new(0))
+            .or(self.cache_ttl_secs);
         Ok(MultiBandGdalLoadingInfo::new(
-            time_steps,
-            tile_files,
-            self.cache_ttl_secs,
+            time_steps, tile_files, cache_ttl,
         ))
     }
 
@@ -770,37 +770,18 @@ impl StacMultiBandMetaData {
             .map(|asset| asset.file_path.clone())
             .collect::<std::collections::BTreeSet<_>>();
 
-        let isolated_probes = if self.file_access.is_some() {
-            Some(
-                crate::contexts::scoped_gdal::ScopedGdalPool::for_probes()
-                    .await
-                    .map_err(|source| geoengine_operators::error::Error::LoadingInfo {
-                        source: Box::new(source),
-                    })?,
-            )
-        } else {
-            None
-        };
-        let asset_prober = isolated_probes.as_ref().map_or_else(
-            || self.asset_prober.clone(),
-            |pool| super::asset_probe::AssetProber::new(pool.pool().clone()),
-        );
-
         // stops at the first failed probe, without waiting for the others and their retries
         let probes = futures::stream::iter(file_paths)
-            .map(|file_path| {
-                let asset_prober = &asset_prober;
-                async move {
-                    asset_prober
-                        .probe_with_access(
-                            file_path.clone(),
-                            self.s3_config.as_ref(),
-                            self.cache_ttl_secs,
-                            self.file_access.clone(),
-                        )
-                        .await
-                        .map(|probe| (file_path, probe))
-                }
+            .map(|file_path| async move {
+                self.asset_prober
+                    .probe_with_access(
+                        file_path.clone(),
+                        self.s3_config.as_ref(),
+                        self.cache_ttl_secs,
+                        self.file_access.clone(),
+                    )
+                    .await
+                    .map(|probe| (file_path, probe))
             })
             .buffer_unordered(self.max_concurrent_asset_probes.get())
             .try_collect::<std::collections::HashMap<_, _>>()

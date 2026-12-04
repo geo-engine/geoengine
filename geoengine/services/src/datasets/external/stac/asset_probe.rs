@@ -122,29 +122,18 @@ impl AssetProber {
         cache_ttl: Option<CacheTtlSeconds>,
         access: Option<Arc<super::delegation::FileAccess>>,
     ) -> Result<AssetProbe, AssetProbeError> {
-        if let Some(access) = access {
-            let mut params = header_params(file_path.clone(), s3_config);
-            let error = || {
-                GdalProcessPoolError::IpcProcessError {
-                source: geoengine_operators::source::gdal_worker_process::process_common::IpcProcessError::IpcOther {
-                    msg: "STAC asset header read failed".to_owned(),
-                },
-            }
-            };
+        let mut params = header_params(file_path.clone(), s3_config);
+        if let Some(access) = &access {
             access
                 .prepare_reads(std::iter::once(&mut params))
                 .await
-                .map_err(|_| error())
+                .map_err(|_| GdalProcessPoolError::IpcProcessError {
+                    source: geoengine_operators::source::gdal_worker_process::process_common::IpcProcessError::IpcOther {
+                        msg: "STAC asset header read failed".to_owned(),
+                    },
+                })
                 .context(error::Read { path: &file_path })?;
-            let info = self
-                .reader()
-                .read_raster_info(params)
-                .await
-                .map_err(|_| error())
-                .context(error::Read { path: &file_path })?;
-            return asset_probe_from_raster_info(&info, file_path);
         }
-        let params = header_params(file_path.clone(), s3_config);
         let reader = self.reader();
         // the placeholder grid is the same for every probe of the file, so the parameters
         // identify the file and its options

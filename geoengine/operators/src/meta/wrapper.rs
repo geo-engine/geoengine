@@ -22,11 +22,22 @@ use tracing::{Level, span};
 pub struct InitializedOperatorWrapper<S> {
     source: S,
     span: CreateSpan,
+    cache_revision: Option<u64>,
 }
 
 impl<S> InitializedOperatorWrapper<S> {
     pub fn new(source: S, span: CreateSpan) -> Self {
-        Self { source, span }
+        Self {
+            source,
+            span,
+            cache_revision: None,
+        }
+    }
+
+    #[must_use]
+    pub fn with_cache_revision(mut self, revision: Option<u64>) -> Self {
+        self.cache_revision = revision;
+        self
     }
 }
 
@@ -150,7 +161,11 @@ impl InitializedRasterOperator for InitializedOperatorWrapper<Box<dyn Initialize
     }
 
     fn canonic_name(&self) -> CanonicOperatorName {
-        self.source.canonic_name()
+        let name = self.source.canonic_name();
+        match self.cache_revision {
+            Some(revision) => CanonicOperatorName::from(&(revision, name.to_string())),
+            None => name,
+        }
     }
 
     fn name(&self) -> &'static str {
@@ -196,7 +211,11 @@ impl InitializedVectorOperator for InitializedOperatorWrapper<Box<dyn Initialize
     }
 
     fn canonic_name(&self) -> CanonicOperatorName {
-        self.source.canonic_name()
+        let name = self.source.canonic_name();
+        match self.cache_revision {
+            Some(revision) => CanonicOperatorName::from(&(revision, name.to_string())),
+            None => name,
+        }
     }
 
     fn name(&self) -> &'static str {

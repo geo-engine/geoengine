@@ -278,6 +278,7 @@ impl FileAccess {
                     Some(current) => current,
                     None => credentials.insert(self.s3_credentials().await?),
                 };
+                params.share_s3_reads(self.grant_revision.id);
                 current.clone().apply_to(params);
             }
         }
@@ -353,22 +354,26 @@ impl S3ReadCredentials {
         self,
         params: &mut geoengine_operators::source::gdal_worker_process::GdalDatasetParameters,
     ) {
-        params
-            .gdal_config_options
-            .get_or_insert_with(Vec::new)
-            .extend([
-                ("AWS_ACCESS_KEY_ID".into(), self.access_key),
-                ("AWS_SECRET_ACCESS_KEY".into(), self.secret_key),
-                ("AWS_SESSION_TOKEN".into(), self.session_token),
-                ("CPL_CURL_VERBOSE".into(), "NO".into()),
-                ("CPL_VSIL_CURL_USE_S3_REDIRECT".into(), "NO".into()),
-                (
-                    "CPL_VSIL_CURL_AUTHORIZATION_HEADER_ALLOWED_IF_REDIRECT".into(),
-                    "NO".into(),
-                ),
-                ("AWS_NO_SIGN_REQUEST".into(), "NO".into()),
-                ("AWS_HTTPS".into(), "YES".into()),
-            ]);
+        let options = params.gdal_config_options.get_or_insert_with(Vec::new);
+        options.retain(|(key, _)| {
+            !matches!(
+                key.as_str(),
+                "AWS_ACCESS_KEY_ID" | "AWS_SECRET_ACCESS_KEY" | "AWS_SESSION_TOKEN"
+            )
+        });
+        options.extend([
+            ("AWS_ACCESS_KEY_ID".into(), self.access_key),
+            ("AWS_SECRET_ACCESS_KEY".into(), self.secret_key),
+            ("AWS_SESSION_TOKEN".into(), self.session_token),
+            ("CPL_CURL_VERBOSE".into(), "NO".into()),
+            ("CPL_VSIL_CURL_USE_S3_REDIRECT".into(), "NO".into()),
+            (
+                "CPL_VSIL_CURL_AUTHORIZATION_HEADER_ALLOWED_IF_REDIRECT".into(),
+                "NO".into(),
+            ),
+            ("AWS_NO_SIGN_REQUEST".into(), "NO".into()),
+            ("AWS_HTTPS".into(), "YES".into()),
+        ]);
     }
 }
 

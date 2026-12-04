@@ -54,8 +54,6 @@ use rayon::ThreadPool;
 use std::{str::FromStr, sync::Arc};
 use tokio::sync::RwLock;
 
-pub(crate) mod scoped_gdal;
-
 pub use migrations::{
     CurrentSchemaMigration, DatabaseVersion, Migration, MigrationResult, initialize_database,
     migrate_database,
@@ -145,6 +143,12 @@ pub trait GeoEngineDb:
     + UserDb
     + ProcessingGraphRegistry
 {
+}
+
+fn delegation_enabled() -> bool {
+    get_config_element::<crate::config::DelegationSettings>()
+        .expect("STAC delegation settings must be valid")
+        .enabled()
 }
 
 pub struct QueryContextImpl {
@@ -292,6 +296,7 @@ where
     tiling_specification: TilingSpecification,
     gdal_process_pool: Arc<GdalProcessPool>,
     new_raster_cache: Option<Arc<NewRasterCacheEnum>>,
+    provider_cache_revision: u64,
     default_cache_ttl: CacheTtlSeconds,
     ort_environment: OrtEnvironment,
     expression_environment: ExpressionEnvironment,
@@ -310,6 +315,7 @@ where
         tiling_specification: TilingSpecification,
         gdal_process_pool: Arc<GdalProcessPool>,
         new_raster_cache: Option<Arc<NewRasterCacheEnum>>,
+        provider_cache_revision: u64,
         default_cache_ttl: CacheTtlSeconds,
         ort_environment: OrtEnvironment,
         expression_environment: ExpressionEnvironment,
@@ -322,6 +328,7 @@ where
             tiling_specification,
             gdal_process_pool,
             new_raster_cache,
+            provider_cache_revision,
             default_cache_ttl,
             ort_environment,
             expression_environment,
@@ -368,15 +375,10 @@ where
         let reads_cached_blocks = op.reads_cached_blocks();
         // `reads_cached_blocks` only says the operator can read blocks. Only with `On` do all its
         // files go through blocks; with `Auto`, local files read windows, so its tiles are cached
-        let wrapped = Box::new(InitializedOperatorWrapper::new(op, span))
-            as Box<dyn geoengine_operators::engine::InitializedRasterOperator>;
-
-        if scoped_gdal::delegation_enabled() {
-            if wrapped.name() == "MultiBandGdalSource" {
-                return Box::new(scoped_gdal::ScopedRasterOperator(wrapped));
-            }
-            return wrapped;
-        }
+        let wrapped = Box::new(
+            InitializedOperatorWrapper::new(op, span)
+                .with_cache_revision(delegation_enabled().then_some(self.provider_cache_revision)),
+        ) as Box<dyn geoengine_operators::engine::InitializedRasterOperator>;
 
         let cache_config = get_config_element::<Cache>().expect(
             "Cache config should be present because it is part of the Settings-default.toml",
@@ -406,12 +408,10 @@ where
         op: Box<dyn InitializedVectorOperator>,
         span: CreateSpan,
     ) -> Box<dyn InitializedVectorOperator> {
-        let wrapped = Box::new(InitializedOperatorWrapper::new(op, span))
-            as Box<dyn InitializedVectorOperator>;
-
-        if scoped_gdal::delegation_enabled() {
-            return wrapped;
-        }
+        let wrapped = Box::new(
+            InitializedOperatorWrapper::new(op, span)
+                .with_cache_revision(delegation_enabled().then_some(self.provider_cache_revision)),
+        ) as Box<dyn geoengine_operators::engine::InitializedVectorOperator>;
 
         if get_config_element::<Cache>()
             .expect(
