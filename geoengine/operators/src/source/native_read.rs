@@ -27,8 +27,11 @@ use geoengine_datatypes::raster::{
 use geoengine_datatypes::spatial_reference::{SpatialReference, SpatialReferenceAuthority};
 use geoengine_datatypes::util::helpers::equals_or_both_nan;
 use geoengine_raster_reader::{
-    Block, ByteSourceConfig, Cog, DataType, Error as ReaderError, Fetch, Header, HeaderLimits, Jp2,
-    Location, OpenJpeg, Pixels, RasterStore, RasterStoreConfig, ReadStats, Retries, StoreOptions,
+    Block, Cog, DataType, Error as ReaderError, Header, Jp2, Location, OpenJpeg, Pixels,
+    RasterStore, ReadStats, StoreOptions,
+};
+pub use geoengine_raster_reader::{
+    ByteSourceConfig, Fetch, HeaderLimits, RasterStoreConfig, Retries,
 };
 use num::FromPrimitive;
 use serde::Deserialize;
@@ -64,51 +67,24 @@ impl NativeFormat {
 pub struct NativeReaderConfig {
     /// the formats it reads; empty: none
     pub formats: Vec<NativeFormat>,
-    /// the chunk cache
-    pub cache_size_bytes: u64,
-    /// the unit of the cache and of sharing downloads
-    pub chunk_bytes: u64,
-    /// the most one request asks for; longer runs are split and fetched in parallel
-    pub max_request_bytes: u64,
-    /// bytes of all requests under way together; requests beyond it wait
-    pub max_bytes_in_flight: u64,
-    /// the most one read may download
-    pub max_bytes_per_read: u64,
-    /// the most pixels a block may have
-    pub max_block_pixels: u64,
-    /// the most bytes one read may decode to
-    pub max_decoded_bytes_per_read: u64,
-    /// retries of a failed request
-    pub retries: usize,
-    /// the time after which a request is not retried any more
-    pub retry_timeout: Duration,
-    /// files whose header is kept, and files it turned down that it remembers
-    pub remembered_files: u64,
-    /// what an open fetches of a COG's start, where its header is
-    pub cog_header_bytes: u64,
-    /// the least a miss of a COG read downloads; its reads know their bytes, so the chunk size
-    /// fetches only them
-    pub cog_fetch_bytes: u64,
-    /// what an open fetches of a JPEG 2000 file's start, where its main header is
-    pub jp2_header_bytes: u64,
-    /// the least a miss of a JPEG 2000 read downloads
-    pub jp2_fetch_bytes: u64,
-    /// threads that decode blocks at the same time, over all reads; 0 is one per core
-    pub decode_threads: usize,
-    /// threads of one JPEG 2000 tile decode
-    pub jp2_decode_threads: NonZeroU16,
+    /// How the store fetches, caches, limits and decodes. As many files that the reader turned
+    /// down are remembered as its `header_cache_entries`.
+    pub store: RasterStoreConfig,
+    /// how JPEG 2000 tiles are decoded, and whose
+    pub jp2_decoding: Jp2Decoding,
+    /// how long a file the reader cannot read is read with GDAL before it is tried again
+    pub fallback_ttl: Duration,
+}
+
+/// The decoding of JPEG 2000 tiles in the server.
+#[derive(Clone, Debug)]
+pub struct Jp2Decoding {
+    /// threads of one tile decode
+    pub threads: NonZeroU16,
     /// The hosts whose JPEG 2000 files are decoded in the server, as `host` or `host:port` (the
     /// bucket for S3 without an endpoint); `*` is every host. A crash of the C decoder on a
     /// crafted file would end the server, so files of other hosts are left to the GDAL workers.
-    pub jp2_trusted_hosts: Vec<String>,
-    /// missing ranges closer than this are fetched with one request
-    pub merge_gap_bytes: u64,
-    /// requests to one host at the same time
-    pub connections_per_host: NonZeroUsize,
-    /// how long a file's version is trusted
-    pub version_check: Duration,
-    /// how long a file the reader cannot read is read with GDAL before it is tried again
-    pub fallback_ttl: Duration,
+    pub trusted_hosts: Vec<String>,
 }
 
 /// Reads remote rasters for block reads without the GDAL workers. One per server.
@@ -148,49 +124,22 @@ impl NativeRasterReader {
             );
             &[]
         };
-        let store = RasterStore::new(RasterStoreConfig {
-            bytes: ByteSourceConfig {
-                chunk_size: config.chunk_bytes,
-                merge_gap: config.merge_gap_bytes,
-                max_request_size: config.max_request_bytes,
-                cache_size: config.cache_size_bytes,
-                connections_per_host: config.connections_per_host,
-                max_bytes_in_flight: config.max_bytes_in_flight,
-                max_bytes_per_read: config.max_bytes_per_read,
-                version_check: config.version_check,
-                retries: Retries {
-                    max_retries: config.retries,
-                    timeout: config.retry_timeout,
-                },
-            },
-            cog: Fetch {
-                open_bytes: config.cog_header_bytes,
-                miss_bytes: config.cog_fetch_bytes,
-            },
-            jp2: Fetch {
-                open_bytes: config.jp2_header_bytes,
-                miss_bytes: config.jp2_fetch_bytes,
-            },
-            limits: HeaderLimits {
-                max_block_pixels: config.max_block_pixels,
-                max_decoded_bytes_per_read: config.max_decoded_bytes_per_read,
-            },
-            header_cache_entries: config.remembered_files,
-            decode_threads: config.decode_threads,
-        })
-        .with_tile_decoder(Arc::new(OpenJpeg::with_threads(config.jp2_decode_threads)));
+        let store = RasterStore::new(config.store).with_tile_decoder(Arc::new(
+            OpenJpeg::with_threads(config.jp2_decoding.threads),
+        ));
         Self {
             store,
             formats: formats.to_vec(),
             jp2_trusted_hosts: config
-                .jp2_trusted_hosts
+                .jp2_decoding
+                .trusted_hosts
                 .iter()
                 .map(|host| host.to_ascii_lowercase())
                 .collect(),
             base,
             turned_down: moka::future::Cache::builder()
                 .time_to_live(config.fallback_ttl)
-                .max_capacity(config.remembered_files)
+                .max_capacity(config.store.header_cache_entries)
                 .build(),
         }
     }
@@ -834,28 +783,43 @@ mod tests {
     use std::sync::Arc;
 
     fn config() -> NativeReaderConfig {
+        const MIB: u64 = 1024 * 1024;
         NativeReaderConfig {
             formats: vec![NativeFormat::Tif, NativeFormat::Jp2],
-            cache_size_bytes: 100_000_000,
-            chunk_bytes: 64 * 1024,
-            max_request_bytes: 16 * 1024 * 1024,
-            max_bytes_in_flight: 256 * 1024 * 1024,
-            max_bytes_per_read: 256 * 1024 * 1024,
-            max_block_pixels: 4096 * 4096,
-            max_decoded_bytes_per_read: 512 * 1024 * 1024,
-            retries: 3,
-            retry_timeout: Duration::from_secs(30),
-            remembered_files: 4096,
-            cog_header_bytes: 64 * 1024,
-            cog_fetch_bytes: 64 * 1024,
-            jp2_header_bytes: 64 * 1024,
-            jp2_fetch_bytes: 64 * 1024,
-            decode_threads: 0,
-            jp2_decode_threads: NonZeroU16::new(2).unwrap(),
-            jp2_trusted_hosts: vec!["*".to_string()],
-            merge_gap_bytes: 64 * 1024,
-            connections_per_host: NonZeroUsize::new(8).unwrap(),
-            version_check: Duration::from_secs(60),
+            store: RasterStoreConfig {
+                bytes: ByteSourceConfig {
+                    chunk_size: 64 * 1024,
+                    merge_gap: 64 * 1024,
+                    max_request_size: 16 * MIB,
+                    cache_size: 100 * MIB,
+                    connections_per_host: NonZeroUsize::new(8).unwrap(),
+                    max_bytes_in_flight: 256 * MIB,
+                    max_bytes_per_read: 256 * MIB,
+                    version_check: Duration::from_secs(60),
+                    retries: Retries {
+                        max_retries: 3,
+                        timeout: Duration::from_secs(30),
+                    },
+                },
+                cog: Fetch {
+                    open_bytes: 64 * 1024,
+                    miss_bytes: 64 * 1024,
+                },
+                jp2: Fetch {
+                    open_bytes: 64 * 1024,
+                    miss_bytes: 64 * 1024,
+                },
+                limits: HeaderLimits {
+                    max_block_pixels: 4096 * 4096,
+                    max_decoded_bytes_per_read: 512 * MIB,
+                },
+                header_cache_entries: 4096,
+                decode_threads: 0,
+            },
+            jp2_decoding: Jp2Decoding {
+                threads: NonZeroU16::new(2).unwrap(),
+                trusted_hosts: vec!["*".to_string()],
+            },
             fallback_ttl: Duration::from_secs(60),
         }
     }
@@ -1193,7 +1157,10 @@ mod tests {
         let reader = |trusted: &[&str]| {
             NativeRasterReader::new(
                 &NativeReaderConfig {
-                    jp2_trusted_hosts: trusted.iter().map(|h| (*h).to_string()).collect(),
+                    jp2_decoding: Jp2Decoding {
+                        trusted_hosts: trusted.iter().map(|h| (*h).to_string()).collect(),
+                        ..config().jp2_decoding
+                    },
                     ..config()
                 },
                 std::iter::empty(),

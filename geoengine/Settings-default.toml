@@ -60,57 +60,69 @@ tile_shape_pixels_y = 512
 # (JPEG 2000 in the layout of Sentinel-2: one band, packet lengths in PLT markers); empty: none,
 # every file is read with GDAL. A file of a listed format that the reader cannot read is read with GDAL.
 formats = []
+# threads that decode blocks at the same time, over all reads of the server; 0 = one per core.
+# Further decodes wait. A JPEG 2000 decode counts with its jp2.decode_threads.
+decode_threads = 0
+# how long a file this reader cannot read is read with GDAL before it is tried again
+fallback_ttl_seconds = 3600
+# files whose header is kept in memory, and files the reader turned down that it remembers
+remembered_files = 4096
+
 # the cache of downloaded bytes, shared by all reads
-cache_size_in_mb = 2048
+[raster.native_reader.cache]
+size_in_mb = 2048
 # the unit of the cache and of sharing a download between reads
 chunk_kb = 64
+# how long a file's version (its ETag) is trusted before the next read checks it
+version_check_seconds = 60
+
+# the requests to the stores
+[raster.native_reader.requests]
+# requests to one host at the same time, e.g. a provider's connection limit
+connections_per_host = 8
+# missing ranges closer than this are fetched with one request
+merge_gap_kb = 1024
+# the most one request asks for; longer runs of bytes are split and fetched in parallel
+max_size_in_mb = 16
+# retries of a failed request, and the time after which it is not retried any more; missing and
+# denied files are never retried
+retries = 3
+retry_timeout_seconds = 30
+
+# what bounds memory: the most of each
+[raster.native_reader.limits]
+# megabytes of all requests under way together, which bounds the memory of downloads; further
+# requests wait
+download_mb = 256
+# the most one read may download, and the most it may decode to; reads beyond fail
+read_mb = 256
+decoded_mb_per_read = 512
+# the most pixels a block of a file may have; files with larger blocks are read with GDAL
+block_pixels = 16777216
+
+[raster.native_reader.cog]
 # what opening a COG fetches of its start, where its header is
-cog_header_kb = 64
+header_kb = 64
 # the least a miss of a COG read downloads: more is fewer requests for more bytes. 1024 reads ahead
 # for the next reads of the file; 64 (the chunk size) fetches only the blocks' bytes, which measured
 # 1.4 to 2.5 times slower at 100 ms per request
-cog_fetch_kb = 1024
+fetch_kb = 1024
+
+[raster.native_reader.jp2]
 # what opening a JPEG 2000 file fetches of its start, where its main header and tile index are
-jp2_header_kb = 64
+header_kb = 64
 # the least a miss of a JPEG 2000 read downloads; its reads fetch a tile's header before they know
 # its bytes, so they read ahead
-jp2_fetch_kb = 1024
-# threads that decode blocks at the same time, over all reads of the server; 0 = one per core.
-# Further decodes wait. A JPEG 2000 decode counts with its jp2_decode_threads.
-decode_threads = 0
+fetch_kb = 1024
 # threads of one JPEG 2000 tile decode (OpenJPEG), as GDAL_NUM_THREADS for the GDAL workers; a full
 # Sentinel-2 tile takes about 100 ms with 1 and 30 ms with 4
-jp2_decode_threads = 4
+decode_threads = 4
 # The hosts whose JPEG 2000 files are decoded in the server, as "host" or "host:port", e.g.
 # ["eodata.cloudferro.com"]; for S3 without an endpoint the bucket; ["*"] trusts every host.
 # JPEG 2000 is decoded by a C library (OpenJPEG) inside the server process, where a crash on a
 # crafted file would end the server and not only a worker. Files of hosts not listed here are read
 # with the GDAL workers. COGs need no trust: their decoders are Rust code.
-jp2_trusted_hosts = []
-# missing ranges closer than this are fetched with one request
-merge_gap_kb = 1024
-# the most one request asks for; longer runs of bytes are split and fetched in parallel
-max_request_mb = 16
-# megabytes of all requests under way together, which bounds the memory of downloads; further
-# requests wait
-max_download_mb = 256
-# the most one read may download, and the most it may decode to; reads beyond fail
-max_read_mb = 256
-max_decoded_mb_per_read = 512
-# the most pixels a block of a file may have; files with larger blocks are read with GDAL
-max_block_pixels = 16777216
-# requests to one host at the same time, e.g. a provider's connection limit
-connections_per_host = 8
-# retries of a failed request, and the time after which it is not retried any more; missing and
-# denied files are never retried
-retries = 3
-retry_timeout_seconds = 30
-# how long a file's version (its ETag) is trusted before the next read checks it
-version_check_seconds = 60
-# how long a file this reader cannot read is read with GDAL before it is tried again
-fallback_ttl_seconds = 3600
-# files whose header is kept in memory, and files the reader turned down that it remembers
-remembered_files = 4096
+trusted_hosts = []
 
 [query_context]
 chunk_byte_size = 1048576 # TODO: find reasonable default

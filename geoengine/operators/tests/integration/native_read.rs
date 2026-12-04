@@ -10,7 +10,8 @@ use geoengine_operators::source::gdal_worker_process::{
 };
 use geoengine_operators::source::level_source::LevelSource;
 use geoengine_operators::source::native_read::{
-    NativeFormat, NativeRasterReader, NativeReaderConfig,
+    ByteSourceConfig, Fetch, HeaderLimits, Jp2Decoding, NativeFormat, NativeRasterReader,
+    NativeReaderConfig, RasterStoreConfig, Retries,
 };
 use geoengine_raster_reader::test_server::RangeServer;
 use std::num::{NonZeroU16, NonZeroUsize};
@@ -39,26 +40,40 @@ fn config() -> NativeReaderConfig {
     const MIB: u64 = 1024 * 1024;
     NativeReaderConfig {
         formats: vec![NativeFormat::Tif],
-        cache_size_bytes: 100 * MIB,
-        chunk_bytes: 64 * 1024,
-        max_request_bytes: 16 * MIB,
-        max_bytes_in_flight: 256 * MIB,
-        max_bytes_per_read: 256 * MIB,
-        max_block_pixels: 4096 * 4096,
-        max_decoded_bytes_per_read: 512 * MIB,
-        retries: 3,
-        retry_timeout: Duration::from_secs(30),
-        remembered_files: 4096,
-        cog_header_bytes: 64 * 1024,
-        cog_fetch_bytes: 64 * 1024,
-        jp2_header_bytes: 64 * 1024,
-        jp2_fetch_bytes: 64 * 1024,
-        decode_threads: 0,
-        jp2_decode_threads: NonZeroU16::MIN,
-        jp2_trusted_hosts: Vec::new(),
-        merge_gap_bytes: 64 * 1024,
-        connections_per_host: NonZeroUsize::new(8).expect("8 should not be zero"),
-        version_check: Duration::from_secs(60),
+        store: RasterStoreConfig {
+            bytes: ByteSourceConfig {
+                chunk_size: 64 * 1024,
+                merge_gap: 64 * 1024,
+                max_request_size: 16 * MIB,
+                cache_size: 100 * MIB,
+                connections_per_host: NonZeroUsize::new(8).expect("8 should not be zero"),
+                max_bytes_in_flight: 256 * MIB,
+                max_bytes_per_read: 256 * MIB,
+                version_check: Duration::from_secs(60),
+                retries: Retries {
+                    max_retries: 3,
+                    timeout: Duration::from_secs(30),
+                },
+            },
+            cog: Fetch {
+                open_bytes: 64 * 1024,
+                miss_bytes: 64 * 1024,
+            },
+            jp2: Fetch {
+                open_bytes: 64 * 1024,
+                miss_bytes: 64 * 1024,
+            },
+            limits: HeaderLimits {
+                max_block_pixels: 4096 * 4096,
+                max_decoded_bytes_per_read: 512 * MIB,
+            },
+            header_cache_entries: 4096,
+            decode_threads: 0,
+        },
+        jp2_decoding: Jp2Decoding {
+            threads: NonZeroU16::MIN,
+            trusted_hosts: Vec::new(),
+        },
         fallback_ttl: Duration::from_secs(60),
     }
 }
