@@ -10,6 +10,10 @@ use geoengine_operators::cache::new_raster_cache::{
     BlockReadMode, DEFAULT_MIN_BLOCK_TTL_SECONDS, NewRasterCacheEnum,
 };
 use geoengine_operators::processing::ExpressionCacheConfig;
+use geoengine_operators::source::native_read::{
+    self, ByteSourceConfig, Fetch, HeaderLimits, NativeFormat, NativeReaderConfig,
+    RasterStoreConfig, Retries,
+};
 use geoengine_operators::util::WarpMethods;
 use geoengine_operators::util::raster_stream_to_geotiff::GdalCompressionNumThreads;
 use serde::Deserialize;
@@ -829,40 +833,73 @@ impl ConfigElement for OpenTelemetry {
 #[derive(Debug, Deserialize, Clone)]
 pub struct NativeRasterReader {
     /// the formats of the remote files read without GDAL, e.g. `["tif"]`; empty: none
-    pub formats: Vec<geoengine_operators::source::native_read::NativeFormat>,
-    pub cache_size_in_mb: u64,
-    /// the unit of the cache and of sharing downloads
-    pub chunk_kb: u64,
-    /// what an open fetches of a COG's start, where its header is
-    pub cog_header_kb: u64,
-    /// the least a miss of a COG read downloads
-    pub cog_fetch_kb: u64,
+    pub formats: Vec<NativeFormat>,
     /// threads that decode blocks at the same time, over all reads; 0 is one per core
     pub decode_threads: usize,
-    /// missing ranges closer than this are fetched with one request
-    pub merge_gap_kb: u64,
-    /// the most one request asks for
-    pub max_request_mb: u64,
-    /// megabytes of all requests under way together; requests beyond it wait
-    pub max_download_mb: u64,
-    /// the most one read may download
-    pub max_read_mb: u64,
-    /// the most pixels a block of a file may have
-    pub max_block_pixels: u64,
-    /// the most megabytes one read may decode to
-    pub max_decoded_mb_per_read: u64,
-    /// requests to one host at the same time, e.g. a provider's connection limit
-    pub connections_per_host: NonZeroUsize,
-    /// retries of a failed request
-    pub retries: usize,
-    /// the time after which a request is not retried any more
-    pub retry_timeout_seconds: u64,
-    /// how long a file's version is trusted before it is checked again
-    pub version_check_seconds: u64,
     /// how long a file the reader cannot read is read with GDAL before it is tried again
     pub fallback_ttl_seconds: u64,
     /// files whose header is kept, and files the reader turned down that it remembers
     pub remembered_files: u64,
+    pub cache: NativeReaderCache,
+    pub requests: NativeReaderRequests,
+    pub limits: NativeReaderLimits,
+    pub cog: NativeReaderFetch,
+}
+
+/// The cache of downloaded bytes (`[raster.native_reader.cache]`).
+#[derive(Debug, Deserialize, Clone)]
+pub struct NativeReaderCache {
+    pub size_in_mb: u64,
+    /// the unit of the cache and of sharing downloads
+    pub chunk_kb: u64,
+    /// how long a file's version is trusted before it is checked again
+    pub version_check_seconds: u64,
+}
+
+/// The requests to the stores (`[raster.native_reader.requests]`).
+#[derive(Debug, Deserialize, Clone)]
+pub struct NativeReaderRequests {
+    /// requests to one host at the same time, e.g. a provider's connection limit
+    pub connections_per_host: NonZeroUsize,
+    /// missing ranges closer than this are fetched with one request
+    pub merge_gap_kb: u64,
+    /// the most one request asks for
+    pub max_size_in_mb: u64,
+    /// retries of a failed request
+    pub retries: usize,
+    /// the time after which a request is not retried any more
+    pub retry_timeout_seconds: u64,
+}
+
+/// What bounds the reader's memory (`[raster.native_reader.limits]`).
+#[derive(Debug, Deserialize, Clone)]
+pub struct NativeReaderLimits {
+    /// megabytes of all requests under way together; requests beyond it wait
+    pub download_mb: u64,
+    /// the most one read may download
+    pub read_mb: u64,
+    /// the most megabytes one read may decode to
+    pub decoded_mb_per_read: u64,
+    /// the most pixels a block of a file may have
+    pub block_pixels: u64,
+}
+
+/// What the reads of a format fetch (`[raster.native_reader.cog]`).
+#[derive(Debug, Deserialize, Clone, Copy)]
+pub struct NativeReaderFetch {
+    /// what an open fetches of a file's start, where its header is
+    pub header_kb: u64,
+    /// the least a miss of a read downloads
+    pub fetch_kb: u64,
+}
+
+impl From<NativeReaderFetch> for Fetch {
+    fn from(fetch: NativeReaderFetch) -> Self {
+        Self {
+            open_bytes: fetch.header_kb * 1024,
+            miss_bytes: fetch.fetch_kb * 1024,
+        }
+    }
 }
 
 impl ConfigElement for NativeRasterReader {
@@ -875,37 +912,44 @@ impl NativeRasterReader {
     pub fn reader(
         &self,
         worker: &GdalProcessPoolWorkerConfig,
-    ) -> Option<Arc<geoengine_operators::source::native_read::NativeRasterReader>> {
+    ) -> Option<Arc<native_read::NativeRasterReader>> {
         const MB: u64 = 1024 * 1024;
         if self.formats.is_empty() {
             return None;
         }
-        let config = geoengine_operators::source::native_read::NativeReaderConfig {
+        let config = NativeReaderConfig {
             formats: self.formats.clone(),
-            cache_size_bytes: self.cache_size_in_mb * MB,
-            chunk_bytes: self.chunk_kb * 1024,
-            max_request_bytes: self.max_request_mb * MB,
-            max_bytes_in_flight: self.max_download_mb * MB,
-            max_bytes_per_read: self.max_read_mb * MB,
-            max_block_pixels: self.max_block_pixels,
-            max_decoded_bytes_per_read: self.max_decoded_mb_per_read * MB,
-            retries: self.retries,
-            retry_timeout: std::time::Duration::from_secs(self.retry_timeout_seconds),
-            remembered_files: self.remembered_files,
-            cog_header_bytes: self.cog_header_kb * 1024,
-            cog_fetch_bytes: self.cog_fetch_kb * 1024,
-            decode_threads: self.decode_threads,
-            merge_gap_bytes: self.merge_gap_kb * 1024,
-            connections_per_host: self.connections_per_host,
-            version_check: std::time::Duration::from_secs(self.version_check_seconds),
-            fallback_ttl: std::time::Duration::from_secs(self.fallback_ttl_seconds),
+            store: RasterStoreConfig {
+                bytes: ByteSourceConfig {
+                    chunk_size: self.cache.chunk_kb * 1024,
+                    merge_gap: self.requests.merge_gap_kb * 1024,
+                    max_request_size: self.requests.max_size_in_mb * MB,
+                    cache_size: self.cache.size_in_mb * MB,
+                    connections_per_host: self.requests.connections_per_host,
+                    max_bytes_in_flight: self.limits.download_mb * MB,
+                    max_bytes_per_read: self.limits.read_mb * MB,
+                    version_check: Duration::from_secs(self.cache.version_check_seconds),
+                    retries: Retries {
+                        max_retries: self.requests.retries,
+                        timeout: Duration::from_secs(self.requests.retry_timeout_seconds),
+                    },
+                },
+                cog: self.cog.into(),
+                // JPEG 2000 is not read: the store has no tile decoder
+                jp2: self.cog.into(),
+                limits: HeaderLimits {
+                    max_block_pixels: self.limits.block_pixels,
+                    max_decoded_bytes_per_read: self.limits.decoded_mb_per_read * MB,
+                },
+                header_cache_entries: self.remembered_files,
+                decode_threads: self.decode_threads,
+            },
+            fallback_ttl: Duration::from_secs(self.fallback_ttl_seconds),
         };
-        Some(Arc::new(
-            geoengine_operators::source::native_read::NativeRasterReader::new(
-                &config,
-                worker.gdal_config_options.iter().flatten(),
-            ),
-        ))
+        Some(Arc::new(native_read::NativeRasterReader::new(
+            &config,
+            worker.gdal_config_options.iter().flatten(),
+        )))
     }
 }
 
