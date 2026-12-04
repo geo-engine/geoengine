@@ -310,7 +310,7 @@ pub(super) struct FileAccess {
     pub namespace: uuid::Uuid,
     pub static_s3: Option<super::StacProviderS3Config>,
     pub grants: super::ted::TedGrants,
-    pub grant_revision: u64,
+    pub grant_revision: Arc<super::GrantRevision>,
     pub client: reqwest::Client,
 }
 
@@ -341,7 +341,12 @@ impl geoengine_operators::source::gdal_worker_process::GdalReadAccess for FileAc
         &self,
         provenance: &CacheProvenance,
     ) -> geoengine_operators::cache::access::CacheAccessDecision {
-        self.access.cache_decision(provenance)
+        use geoengine_operators::cache::access::CacheAccessDecision;
+        if self.grant_revision.is_current() {
+            self.access.cache_decision(provenance)
+        } else {
+            CacheAccessDecision::Deny
+        }
     }
 
     fn check_file(
@@ -394,7 +399,7 @@ impl geoengine_operators::source::gdal_worker_process::GdalReadAccess for FileAc
                         &self.access.profile,
                         session.as_ref(),
                         expired_generation,
-                        self.grant_revision,
+                        &self.grant_revision,
                     )
                     .await
                     .map(Some);

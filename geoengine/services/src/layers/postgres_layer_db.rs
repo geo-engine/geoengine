@@ -971,9 +971,18 @@ where
                 };
 
                 async move {
+                    // A concurrent edit must revoke the revision held by this load.
+                    let revision = db.stac_request_registry.provider_grant_revision(id);
                     let definition = db.get_layer_provider_definition(id).await?;
-
-                    Box::new(definition).initialize(db).await.map(Arc::from)
+                    let provider = match definition {
+                        TypedDataProviderDefinition::StacDataProviderDefinition(definition) => {
+                            definition
+                                .initialize_with_grant_revision(db, revision)
+                                .await?
+                        }
+                        definition => Box::new(definition).initialize(db).await?,
+                    };
+                    Ok(Arc::from(provider))
                 }
             })
             .await?;
@@ -1047,9 +1056,6 @@ where
         let old_definition = self.get_layer_provider_definition(id).await?;
         let provider = DataProviderDefinition::<Self>::update(&old_definition, provider).await?;
 
-        let uses_delegation = [&old_definition, &provider].into_iter().any(|definition| {
-            matches!(definition, TypedDataProviderDefinition::StacDataProviderDefinition(stac) if stac.delegation_profile.is_some())
-        });
         let prio = DataProviderDefinition::<Self>::priority(&provider);
 
         let clamp_prio = Self::clamp_prio(&provider, prio);
@@ -1080,9 +1086,7 @@ where
 
         tx.commit().await?;
 
-        if uses_delegation {
-            self.stac_request_registry.invalidate_profile_grants();
-        }
+        self.stac_request_registry.invalidate_provider_grants(id);
         self.provider_registry.invalidate_provider(id).await;
 
         Ok(())
@@ -1096,26 +1100,11 @@ where
             .await
             .boxed_context(crate::error::PermissionDb)?;
 
-        let stmt = tx
-            .prepare(
-                "
-              DELETE FROM layer_providers
-              WHERE id = $1
-              RETURNING ((definition).stac_data_provider_definition).delegation_profile IS NOT NULL
-              ",
-            )
+        tx.execute("DELETE FROM layer_providers WHERE id = $1", &[&id])
             .await?;
-
-        let delegated = tx
-            .query_opt(&stmt, &[&id])
-            .await?
-            .is_some_and(|row| row.get::<_, bool>(0));
-
         tx.commit().await?;
 
-        if delegated {
-            self.stac_request_registry.invalidate_profile_grants();
-        }
+        self.stac_request_registry.invalidate_provider_grants(id);
         self.provider_registry.invalidate_provider(id).await;
 
         Ok(())

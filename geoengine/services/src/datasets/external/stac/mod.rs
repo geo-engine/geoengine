@@ -33,6 +33,7 @@ pub(crate) use coordinator::StacClient;
 pub use coordinator::StacRequestRegistry;
 pub use grid::{ProjectedStacGrid, StacGrid, StacGridCell, StacGridCells};
 pub use loading_info::{StacMultiBandMetaData, StacTileFile};
+pub(crate) use ted::GrantRevision;
 
 const DEFAULT_QUERY_TIMEOUT_SECS: i64 = 60;
 const DEFAULT_PAGE_LIMIT: i64 = 100;
@@ -385,16 +386,19 @@ impl StacProviderDatasetBand {
     }
 }
 
-#[async_trait]
-impl<D: GeoEngineDb> DataProviderDefinition<D> for StacDataProviderDefinition {
-    async fn initialize(self: Box<Self>, db: D) -> crate::error::Result<Box<dyn DataProvider>> {
-        let mut definition = *self;
-        let authentication = definition.authentication.take();
+impl StacDataProviderDefinition {
+    pub(crate) async fn initialize_with_grant_revision<D: GeoEngineDb>(
+        mut self,
+        db: D,
+        grant_revision: Arc<GrantRevision>,
+    ) -> crate::error::Result<Box<dyn DataProvider>> {
+        let authentication = self.authentication.take();
         validate_authentication(authentication.as_ref())?;
-        let mut provider = StacDataProvider::from_definition_with_request_registry(
-            definition,
+        let mut provider = StacDataProvider::from_definition_with_grant_revision(
+            self,
             db.stac_request_registry().clone(),
             db.gdal_process_pool().clone(),
+            grant_revision,
         )?;
 
         provider.client = if provider.client.access.is_some() {
@@ -404,6 +408,14 @@ impl<D: GeoEngineDb> DataProviderDefinition<D> for StacDataProviderDefinition {
         };
 
         Ok(Box::new(provider))
+    }
+}
+
+#[async_trait]
+impl<D: GeoEngineDb> DataProviderDefinition<D> for StacDataProviderDefinition {
+    async fn initialize(self: Box<Self>, db: D) -> crate::error::Result<Box<dyn DataProvider>> {
+        let revision = db.stac_request_registry().provider_grant_revision(self.id);
+        self.initialize_with_grant_revision(db, revision).await
     }
 
     fn type_name(&self) -> &'static str {
@@ -495,7 +507,7 @@ pub struct StacDataProvider {
     /// Reads the headers of assets that lack grid metadata
     asset_prober: asset_probe::AssetProber,
     storage_namespace: uuid::Uuid,
-    grant_revision: u64,
+    grant_revision: Arc<GrantRevision>,
 }
 
 impl StacDataProvider {
@@ -521,6 +533,21 @@ impl StacDataProvider {
         definition: StacDataProviderDefinition,
         request_registry: StacRequestRegistry,
         gdal_process_pool: Arc<GdalProcessPool>,
+    ) -> crate::error::Result<Self> {
+        let revision = request_registry.provider_grant_revision(definition.id);
+        Self::from_definition_with_grant_revision(
+            definition,
+            request_registry,
+            gdal_process_pool,
+            revision,
+        )
+    }
+
+    fn from_definition_with_grant_revision(
+        definition: StacDataProviderDefinition,
+        request_registry: StacRequestRegistry,
+        gdal_process_pool: Arc<GdalProcessPool>,
+        grant_revision: Arc<GrantRevision>,
     ) -> crate::error::Result<Self> {
         validate_s3_config(definition.s3_config.as_ref())?;
         validate_time_dimension(definition.time_dimension)?;
@@ -550,7 +577,6 @@ impl StacDataProvider {
             mode: delegation::AccessMode::Service,
         });
 
-        let grant_revision = client.request_registry.ted_grants.revision();
         Ok(Self {
             id: definition.id,
             name: definition.name,
@@ -586,7 +612,7 @@ impl StacDataProvider {
                 ),
                 static_s3: self.s3_config.clone(),
                 grants: self.client.request_registry.ted_grants.clone(),
-                grant_revision: self.grant_revision,
+                grant_revision: self.grant_revision.clone(),
                 client: self.client.http_client().clone(),
             })
                 as Arc<dyn geoengine_operators::source::gdal_worker_process::GdalReadAccess>
@@ -605,12 +631,17 @@ impl StacDataProvider {
         session: Option<Arc<dyn delegation::SessionAccess>>,
     ) -> crate::error::Result<Self> {
         let mut provider = self.clone();
-        provider.grant_revision = self.client.request_registry.ted_grants.revision();
         if let Some(access) = &mut provider.client.access {
+            if !self.grant_revision.is_current() {
+                return Err(crate::error::Error::StacDelegationUnavailable);
+            }
             if let Some(session) = session {
                 access.bind(session).await?;
             } else {
                 access.mode = delegation::AccessMode::Unavailable(None);
+            }
+            if !self.grant_revision.is_current() {
+                return Err(crate::error::Error::StacDelegationUnavailable);
             }
         }
         Ok(provider)
@@ -703,6 +734,60 @@ mod tests {
             .unwrap();
         assert!(Arc::ptr_eq(&expected, &first_coordinator));
         assert!(Arc::ptr_eq(&expected, &second_coordinator));
+    }
+
+    #[tokio::test]
+    async fn a_connector_loaded_before_an_update_cannot_bind_with_the_new_grant_revision() {
+        let request_registry = StacRequestRegistry::new();
+        let definition: StacDataProviderDefinition =
+            serde_json::from_str::<crate::api::model::services::StacDataProviderDefinition>(
+                include_str!("../../../../../test_data/provider_defs_api/stac_sentinel2.json"),
+            )
+            .unwrap()
+            .into();
+        let revision = request_registry.provider_grant_revision(definition.id);
+        let mut old = StacDataProvider::from_definition_with_grant_revision(
+            definition.clone(),
+            request_registry.clone(),
+            crate::util::tests::gdal_process_pool_without_workers(),
+            revision.clone(),
+        )
+        .unwrap();
+        let profile = serde_json::from_value(serde_json::json!({
+            "issuer": "https://issuer.example/",
+            "stac_origin": "https://catalog.example/",
+            "ted_credentials_url": "https://ted.example/api/v1/credentials",
+            "s3_endpoint": "https://storage.example/",
+            "s3_buckets": ["data"],
+            "duration_seconds": 3600,
+        }))
+        .unwrap();
+        old.client.access = Some(delegation::ProviderAccess {
+            collection: delegation::ProviderAccess::collection_dependency(
+                &profile,
+                &definition,
+                old.storage_namespace,
+            ),
+            profile: Arc::new(profile),
+            mode: delegation::AccessMode::Service,
+        });
+        let bound_before_update = old.bind_session(None).await.unwrap();
+        request_registry.invalidate_provider_grants(definition.id);
+        let current = request_registry.provider_grant_revision(definition.id);
+
+        assert!(!revision.is_current());
+        assert!(current.is_current());
+        assert!(matches!(
+            old.bind_session(None).await,
+            Err(crate::error::Error::StacDelegationUnavailable)
+        ));
+        assert_eq!(
+            bound_before_update
+                .file_access()
+                .unwrap()
+                .cache_decision(&geoengine_datatypes::primitives::CacheProvenance::default()),
+            geoengine_operators::cache::access::CacheAccessDecision::Deny
+        );
     }
 
     type AuthenticationBucketArrivals =
