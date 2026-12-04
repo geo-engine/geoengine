@@ -873,15 +873,19 @@ pub struct NativeReaderRequests {
 
 /// What bounds the reader's memory (`[raster.native_reader.limits]`).
 #[derive(Debug, Deserialize, Clone)]
+#[allow(
+    clippy::struct_field_names,
+    reason = "every limit is a maximum, and the settings should say so"
+)]
 pub struct NativeReaderLimits {
     /// megabytes of all requests under way together; requests beyond it wait
-    pub download_mb: u64,
+    pub max_download_mb: u64,
     /// the most one read may download
-    pub read_mb: u64,
+    pub max_read_mb: u64,
     /// the most megabytes one read may decode to
-    pub decoded_mb_per_read: u64,
+    pub max_decoded_mb_per_read: u64,
     /// the most pixels a block of a file may have
-    pub block_pixels: u64,
+    pub max_block_pixels: u64,
 }
 
 /// What the reads of a format fetch (`[raster.native_reader.cog]`).
@@ -926,8 +930,8 @@ impl NativeRasterReader {
                     max_request_size: self.requests.max_size_in_mb * MB,
                     cache_size: self.cache.size_in_mb * MB,
                     connections_per_host: self.requests.connections_per_host,
-                    max_bytes_in_flight: self.limits.download_mb * MB,
-                    max_bytes_per_read: self.limits.read_mb * MB,
+                    max_bytes_in_flight: self.limits.max_download_mb * MB,
+                    max_bytes_per_read: self.limits.max_read_mb * MB,
                     version_check: Duration::from_secs(self.cache.version_check_seconds),
                     retries: Retries {
                         max_retries: self.requests.retries,
@@ -938,8 +942,8 @@ impl NativeRasterReader {
                 // JPEG 2000 is not read: the store has no tile decoder
                 jp2: self.cog.into(),
                 limits: HeaderLimits {
-                    max_block_pixels: self.limits.block_pixels,
-                    max_decoded_bytes_per_read: self.limits.decoded_mb_per_read * MB,
+                    max_block_pixels: self.limits.max_block_pixels,
+                    max_decoded_bytes_per_read: self.limits.max_decoded_mb_per_read * MB,
                 },
                 header_cache_entries: self.remembered_files,
                 decode_threads: self.decode_threads,
