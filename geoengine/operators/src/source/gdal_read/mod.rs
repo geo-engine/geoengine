@@ -3,10 +3,12 @@
 //! and `tile_stream` drives the plans of a query in order with bounded read-ahead.
 
 mod blocks;
+mod level_sources;
 
 pub use blocks::BlockIo;
 pub use blocks::file_id;
 pub use blocks::{UnitRead, UnitResult};
+pub use level_sources::LevelSources;
 
 use crate::cache::new_raster_cache::SupportedRasterDataType;
 use crate::engine::{RasterOperator, SingleRasterSource, TypedRasterOperator};
