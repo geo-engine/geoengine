@@ -347,3 +347,47 @@ async fn it_retries_server_errors_and_then_fails() {
     let result = open_failing(503, 3).await;
     assert!(matches!(result, Err(Error::Store { .. })), "{result:?}");
 }
+
+/// Reads that start at the same moment on several threads, as the tiles of one query do: each
+/// round, 16 reads of different chunks of one fetch block, which one request must serve.
+#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+async fn it_downloads_a_block_once_for_reads_that_start_together() {
+    const BLOCK: u64 = 16 * KIB;
+    let dir = tempfile::tempdir().unwrap();
+    let bytes = content(1024 * 1024, 7);
+    std::fs::write(dir.path().join("b.bin"), &bytes).unwrap();
+    let server = RangeServer::start(dir.path().into(), Duration::from_millis(20));
+    let source = Arc::new(ByteSource::new(config()));
+    let fetch = Fetch {
+        open_bytes: KIB,
+        miss_bytes: BLOCK,
+    };
+    let file = source
+        .open(&location(&server, "b.bin"), fetch)
+        .await
+        .unwrap();
+    let before = requests(&server);
+
+    let rounds = 1..41;
+    for block in rounds.clone() {
+        let barrier = Arc::new(tokio::sync::Barrier::new(16));
+        let reads: Vec<_> = (0..16)
+            .map(|chunk| {
+                let (source, file, barrier) = (source.clone(), file.clone(), barrier.clone());
+                let range = block * BLOCK + chunk * KIB..block * BLOCK + (chunk + 1) * KIB;
+                tokio::spawn(async move {
+                    barrier.wait().await;
+                    (range.clone(), source.read(&file, &[range]).await)
+                })
+            })
+            .collect();
+        for read in reads {
+            let (range, result) = read.await.unwrap();
+            assert_eq!(
+                result.unwrap().0[0],
+                bytes[to_usize(range.start)..to_usize(range.end)]
+            );
+        }
+    }
+    assert_eq!(requests(&server) - before, rounds.end - rounds.start);
+}

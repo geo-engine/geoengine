@@ -2,13 +2,15 @@
 //! limit, whose chunks go into the cache and which other reads can wait for.
 
 use super::location::Location;
-use super::source::{ChunkKey, millis};
+use super::source::{ChunkKey, FileId, millis};
 use crate::error::{Error, Result};
 use crate::to_usize;
 use bytes::Bytes;
 use dashmap::DashMap;
+use dashmap::mapref::entry::Entry;
 use futures::future::{BoxFuture, WeakShared};
 use object_store::{GetOptions, GetRange, ObjectStore, path::Path};
+use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::Arc;
 use std::time::Instant;
@@ -16,6 +18,10 @@ use tokio::sync::Semaphore;
 
 /// A running download of a run of chunks: its bytes, or `None` if its task panicked.
 pub(super) type Download = BoxFuture<'static, Option<Result<Bytes>>>;
+
+/// The chunks being downloaded, by file. A read decides which chunks it downloads while it holds
+/// its file's entry, so two reads never decide for the same chunk at once.
+pub(super) type Downloads = DashMap<Arc<FileId>, HashMap<u64, InFlight>>;
 
 /// A chunk being downloaded. Only the reads that wait hold the download strongly, so it is
 /// aborted when the last of them is gone, as `SingleRead` in the operators does.
@@ -37,7 +43,7 @@ pub(super) struct DownloadJob {
     pub budget_kib: u32,
     pub connections: Arc<Semaphore>,
     pub chunks: moka::future::Cache<ChunkKey, Bytes>,
-    pub in_flight: Arc<DashMap<ChunkKey, InFlight>>,
+    pub in_flight: Arc<Downloads>,
     pub keys: Vec<ChunkKey>,
     pub id: u64,
     pub chunk_size: u64,
@@ -96,16 +102,21 @@ impl DownloadJob {
 
 /// Removes a download's chunks from the table of downloads when it ends or is aborted.
 struct Registered {
-    pub in_flight: Arc<DashMap<ChunkKey, InFlight>>,
+    pub in_flight: Arc<Downloads>,
     pub keys: Vec<ChunkKey>,
     pub id: u64,
 }
 
 impl Drop for Registered {
     fn drop(&mut self) {
-        for key in &self.keys {
-            self.in_flight
-                .remove_if(key, |_, entry| entry.id == self.id);
+        let Some((file, _)) = self.keys.first() else {
+            return;
+        };
+        if let Entry::Occupied(mut chunks) = self.in_flight.entry(file.clone()) {
+            chunks.get_mut().retain(|_, chunk| chunk.id != self.id);
+            if chunks.get().is_empty() {
+                chunks.remove();
+            }
         }
     }
 }
