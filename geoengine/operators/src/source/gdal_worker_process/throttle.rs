@@ -1,17 +1,19 @@
 //! Rate limiting of a data source, as a GDAL worker observes it while it reads.
 //!
 //! Object stores answer too many requests with HTTP 429, S3 also with 503 (`SlowDown`). GDAL
-//! retries such requests itself (`GDAL_HTTP_MAX_RETRY`) and the worker retries failed reads on
-//! top (`WorkerRetryConfig`), so a read can wait for minutes. The worker reports each retry as a
-//! [`ThrottleEvent`] before the result of the read, so that callers can tell users why a tile
-//! takes long. Reads are never aborted for it.
+//! does not retry them in a worker (`GDAL_HTTP_RETRY_CODES`); the worker retries rate limited
+//! reads within `WorkerRetryConfig`, so a read can wait for minutes. It waits out a short rate
+//! limit itself and hands a longer one back to the pool, which retries the read later and gives
+//! the worker to other reads meanwhile. The worker reports each retry as a [`ThrottleEvent`]
+//! before the result of the read, so that callers can tell users why a tile takes long. Reads
+//! are never aborted for it.
 //!
 //! Data connectors report the rate limits of their own requests the same way, e.g. the STAC
 //! provider those of its search API, so a [`ReadStatusListener`] hears of both.
 
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU16, AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -111,16 +113,20 @@ pub fn parse_gdal_http_retry_warning(msg: &str) -> Option<HttpRetry> {
 /// The throttling HTTP status of the message of a failed GDAL call, if it says that the data
 /// source rate limits requests.
 pub fn throttling_status_of_error_message(msg: &str) -> Option<u16> {
-    const TOO_MANY_REQUESTS: [&str; 5] = [
+    // `response_code=…`: a failed request of a multi-range read, e.g. `Request for <url> range
+    // 0-99 failed with response_code=429`
+    const TOO_MANY_REQUESTS: [&str; 6] = [
         "HTTP response code: 429",
+        "response_code=429",
         "HTTP error code: 429",
         "HTTP error code : 429",
         "Too Many Requests",
         "TooManyRequests",
     ];
     // S3 answers `SlowDown` with a 503
-    const UNAVAILABLE: [&str; 4] = [
+    const UNAVAILABLE: [&str; 5] = [
         "HTTP response code: 503",
+        "response_code=503",
         "HTTP error code: 503",
         "HTTP error code : 503",
         "SlowDown",
@@ -135,6 +141,53 @@ pub fn throttling_status_of_error_message(msg: &str) -> Option<u16> {
         Some(503)
     } else {
         None
+    }
+}
+
+/// The HTTP status of the latest rate limit that GDAL reported in this process since
+/// [`take_rate_limit_status`], 0 for none. A worker reads one file at a time, so it belongs to
+/// the running attempt; GDAL also reports from its decoder threads, hence an atomic.
+static RATE_LIMIT_STATUS: AtomicU16 = AtomicU16::new(0);
+
+/// Notes a message of GDAL's error handler if it tells of a rate limit, e.g. `HTTP response code:
+/// 429`. GDAL may fail the read later with an error that does not say so, e.g. `IReadBlock
+/// failed`, and the worker still retries it as a rate limit, see [`take_rate_limit_status`].
+pub fn note_gdal_error_message(msg: &str) {
+    if let Some(status) = throttling_status_of_error_message(msg) {
+        RATE_LIMIT_STATUS.store(status, Ordering::Relaxed);
+    }
+}
+
+/// Notes a debug message of GDAL's `/vsicurl/` and its relatives if it tells of a rate limited
+/// request, e.g. `VSICURL: Got response_code=429` or `S3: Got response_code=503`.
+///
+/// GDAL reports a rate limited range request of a block only this way: the read then fails with
+/// e.g. `IReadBlock failed`, without an error that names the status. A worker turns on these debug
+/// messages with [`super::process_impl::GDAL_CPL_DEBUG_HTTP_KEYS`].
+pub fn note_gdal_debug_message(msg: &str) {
+    if let Some(status) = http_status_of_gdal_debug_message(msg)
+        && is_throttling_status(status)
+    {
+        RATE_LIMIT_STATUS.store(status, Ordering::Relaxed);
+    }
+}
+
+/// The HTTP status of a debug message of GDAL about an answered request, e.g. `VSICURL: Got
+/// response_code=429`.
+fn http_status_of_gdal_debug_message(msg: &str) -> Option<u16> {
+    let (_, rest) = msg.split_once("Got response_code=")?;
+    let digits = rest
+        .find(|c: char| !c.is_ascii_digit())
+        .map_or(rest, |end| &rest[..end]);
+    digits.parse().ok()
+}
+
+/// The HTTP status of the rate limit noted since the last call, see
+/// [`note_gdal_error_message`] and [`note_gdal_debug_message`]; `None` if GDAL reported none.
+pub fn take_rate_limit_status() -> Option<u16> {
+    match RATE_LIMIT_STATUS.swap(0, Ordering::Relaxed) {
+        0 => None,
+        status => Some(status),
     }
 }
 
@@ -382,6 +435,57 @@ mod tests {
         );
         assert_eq!(
             parse_gdal_http_retry_warning("TIFFReadDirectory: Unknown field with tag 42112"),
+            None
+        );
+    }
+
+    /// The wording of GDAL 3.12 for a failed request of a multi-range read, which `GTiff` uses for
+    /// the blocks of a remote file.
+    #[test]
+    fn it_finds_rate_limits_in_failed_multi_range_requests() {
+        assert_eq!(
+            throttling_status_of_error_message(
+                "Request for http://127.0.0.1:45033/file_2.tif range 78685-81998 failed with response_code=429"
+            ),
+            Some(429)
+        );
+        assert_eq!(
+            throttling_status_of_error_message(
+                "Request for https://bucket.s3.amazonaws.com/a.tif range 0-99 failed with response_code=503"
+            ),
+            Some(503)
+        );
+        assert_eq!(
+            throttling_status_of_error_message(
+                "Request for https://host/a.tif range 0-99 failed with response_code=404"
+            ),
+            None
+        );
+    }
+
+    /// The wording of GDAL 3.12 for range requests of `/vsicurl/` and `/vsis3/`.
+    #[test]
+    fn it_parses_the_http_status_of_gdal_debug_messages() {
+        assert_eq!(
+            http_status_of_gdal_debug_message("VSICURL: Got response_code=429"),
+            Some(429)
+        );
+        assert_eq!(
+            http_status_of_gdal_debug_message("S3: Got response_code=503"),
+            Some(503)
+        );
+        assert_eq!(
+            http_status_of_gdal_debug_message("VSICURL: Got response_code=206"),
+            Some(206)
+        );
+        assert_eq!(
+            http_status_of_gdal_debug_message(
+                "VSICURL: Downloading 196608-262429 (https://host/a.tif)..."
+            ),
+            None
+        );
+        assert_eq!(
+            http_status_of_gdal_debug_message("GTiff: ScanDirectories()"),
             None
         );
     }

@@ -15,6 +15,7 @@ use std::{
 
 use super::throttle::{ThrottleEvent, throttling_status_of_error_message};
 use super::{GdalDatasetGeoTransform, GdalDatasetParameters, GridAndProperties};
+use crate::util::retry::RetryProgress;
 
 /// This struct is used to advise the GDAL reader how to read the data from the dataset.
 /// The Processing graph is as follows:
@@ -209,7 +210,12 @@ pub type IpcProcessRasterResult = Result<IpcChannelResult, IpcProcessError>;
 /// Commands executed sequentially by each GDAL worker.
 #[derive(Debug, Serialize, Deserialize)]
 pub enum WorkerRequest {
-    Read(Box<IpcChannelMessage>),
+    /// Reads the message. With a `retry`, its retries continue from it, and rate limited attempts
+    /// are not retried by the worker but answered with [`WorkerResponse::HandedBack`].
+    Read {
+        message: Box<IpcChannelMessage>,
+        retry: Option<RetryProgress>,
+    },
     ClearCaches,
 }
 
@@ -218,9 +224,34 @@ pub enum WorkerRequest {
 pub enum WorkerResponse {
     ReadResult(IpcProcessRasterResult),
     CachesCleared,
-    /// A request of the running read was rate limited and is retried. A worker sends any number
-    /// of these before the `ReadResult` of the read, see [`super::throttle`].
+    /// A request of the running read was rate limited and is retried, the read goes on. A
+    /// worker sends any number of these before the `ReadResult` or `HandedBack` of the read, so
+    /// that users hear of the rate limit while they wait, see [`super::throttle`].
     Throttled(ThrottleEvent),
+    /// The data source rate limited the read for longer than the worker waits itself, and the
+    /// pool is to retry it later. Ends the read instead of a `ReadResult`.
+    HandedBack(HandedBackRead),
+}
+
+impl WorkerResponse {
+    /// The name of the variant, for errors about unexpected responses.
+    pub fn variant_name(&self) -> &'static str {
+        match self {
+            Self::ReadResult(_) => "ReadResult",
+            Self::CachesCleared => "CachesCleared",
+            Self::Throttled(_) => "Throttled",
+            Self::HandedBack(_) => "HandedBack",
+        }
+    }
+}
+
+/// A read that its data source rate limited, which a worker hands back to the pool to retry.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HandedBackRead {
+    /// The rate limit; the read is to be retried after its `retry_in`.
+    pub event: ThrottleEvent,
+    /// Where the retries of the read continue.
+    pub progress: RetryProgress,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -654,6 +685,44 @@ impl IpcProcessError {
 
     /// Whether retrying cannot help: the file does not exist, access to it is denied, or it
     /// cannot be read in this environment.
+    /// Whether the data source rate limited the request, e.g. with HTTP 429.
+    pub fn is_rate_limited(&self) -> bool {
+        matches!(
+            self,
+            Self::GdalError {
+                kind: IpcProcessGdalErrorKind::RateLimited,
+                ..
+            }
+        )
+    }
+
+    /// This error as a rate limit with `http_status`, for an attempt during which GDAL reported
+    /// a rate limit but failed with another error, see
+    /// [`super::throttle::note_gdal_error_message`].
+    #[must_use]
+    pub fn into_rate_limited(self, http_status: u16) -> Self {
+        Self::GdalError {
+            kind: IpcProcessGdalErrorKind::RateLimited,
+            details: format!("HTTP response code: {http_status} of a request of the read: {self}"),
+        }
+    }
+
+    /// The [`ThrottleEvent`] of a rate limited request that is retried after `retry_in`, `None`
+    /// for other errors.
+    pub fn throttle_event(&self, retry_in: std::time::Duration) -> Option<ThrottleEvent> {
+        let Self::GdalError {
+            kind: IpcProcessGdalErrorKind::RateLimited,
+            details,
+        } = self
+        else {
+            return None;
+        };
+        Some(ThrottleEvent {
+            http_status: throttling_status_of_error_message(details).unwrap_or(429),
+            retry_in,
+        })
+    }
+
     pub fn is_permanent(&self) -> bool {
         self.is_file_not_found()
             || matches!(

@@ -14,7 +14,7 @@ use std::num::NonZeroU32;
 
 pub use gdal_dataset_params::{
     FileNotFoundHandling, GdalDatasetGeoTransform, GdalDatasetParameters, GdalMetadataMapping,
-    GdalRetryOptions, GdalSourceTimePlaceholder, TimeReference,
+    GdalRetryOptions, GdalSourceTimePlaceholder, RateLimitDomain, TimeReference,
 };
 pub use grid_and_properties::GridAndProperties;
 pub use process_common::{RasterInfo, RasterLevelLayout};
