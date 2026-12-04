@@ -5,7 +5,7 @@
 //! per host and a budget of bytes in flight. It awaits the other reads' downloads while its own
 //! run, so sharing never costs an extra round trip.
 
-use super::download::{Download, DownloadJob, Downloads, InFlight};
+use super::download::{Download, DownloadJob, Downloads, FileDownloads, InFlight, Waiting};
 use super::location::Location;
 use super::stores::{Retries, StoreRegistry};
 use crate::error::{Error, LimitExceededSnafu, Result, TransientSnafu};
@@ -15,7 +15,7 @@ use dashmap::DashMap;
 use futures::FutureExt;
 use futures::future::Shared;
 use object_store::{GetOptions, GetRange, ObjectStore};
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroUsize;
 use std::ops::Range;
 use std::sync::Arc;
@@ -326,9 +326,8 @@ impl ByteSource {
 
         let mut stats = ReadStats::default();
         let mut have: BTreeMap<u64, Bytes> = BTreeMap::new();
-        // (offset of the download's first byte, download, chunks this read takes from it, whether
-        // this read started it)
-        let mut pending: Vec<(u64, Shared<Download>, Vec<u64>, bool)> = Vec::new();
+        // the downloads this read waits for, and the chunks it takes from each
+        let mut pending: Vec<(Shared<Download>, Vec<u64>)> = Vec::new();
         let mut open: Vec<u64> = needed.into_iter().collect();
         // Until every chunk is cached or has a download. A chunk whose download ends between the
         // look into the cache and the look at the downloads is in the cache in the next round.
@@ -352,9 +351,9 @@ impl ByteSource {
                 let mut downloads = self.in_flight.entry(file.id.clone()).or_default();
                 let mut missing = Vec::new();
                 for index in uncached {
-                    if let Some((start, download)) = running(&downloads, index) {
+                    if let Some(download) = running(&downloads, index) {
                         stats.shared_chunks += 1;
-                        pending.push((start, download, vec![index], false));
+                        pending.push((download, vec![index]));
                     } else if self.chunks.contains_key(&(file.id.clone(), index)) {
                         open.push(index);
                     } else {
@@ -367,22 +366,23 @@ impl ByteSource {
                         .copied()
                         .filter(|i| request.contains(i))
                         .collect();
-                    let (start, download) = self.start_download(file, &mut downloads, request);
-                    stats.requests += 1;
-                    pending.push((start, download, taken, true));
+                    let bytes = (request.end * cs).min(file.size) - request.start * cs;
+                    let (download, new) = self.start_download(file, &mut downloads, request);
+                    stats.requests += u64::from(new);
+                    stats.bytes += bytes;
+                    pending.push((download, taken));
                 }
             }
             self.in_flight
-                .remove_if(&file.id, |_, chunks| chunks.is_empty());
+                .remove_if(&file.id, |_, downloads| downloads.is_empty());
         }
 
         // all at once: this read's downloads run while it awaits the others'
         let results =
-            futures::future::join_all(pending.iter().map(|(_, download, _, _)| download.clone()))
-                .await;
-        for ((start, _, taken, own), result) in pending.iter().zip(results) {
-            let bytes = match result {
-                Some(Ok(bytes)) => bytes,
+            futures::future::join_all(pending.iter().map(|(download, _)| download.clone())).await;
+        for ((_, taken), result) in pending.iter().zip(results) {
+            let (start, bytes) = match result {
+                Some(Ok(download)) => download,
                 Some(Err(error)) => {
                     if matches!(error, Error::Changed { .. }) {
                         self.versions.invalidate(file.location()).await;
@@ -397,9 +397,6 @@ impl ByteSource {
                     .fail();
                 }
             };
-            if *own {
-                stats.bytes += bytes.len() as u64;
-            }
             for &index in taken {
                 let from = to_usize(index * cs - start).min(bytes.len());
                 let to = (from + to_usize(cs)).min(bytes.len());
@@ -434,19 +431,14 @@ impl ByteSource {
     }
 
     /// Whether nobody holds or downloads chunk `index` of `file`, whose downloads are `downloads`.
-    fn free(&self, file: &OpenFile, downloads: &HashMap<u64, InFlight>, index: u64) -> bool {
+    fn free(&self, file: &OpenFile, downloads: &FileDownloads, index: u64) -> bool {
         !self.chunks.contains_key(&(file.id.clone(), index)) && running(downloads, index).is_none()
     }
 
     /// The requests for `missing` chunks (ascending), as ranges of chunk indices: widened to the
     /// fetch size where the neighbours are free, merged across small gaps, split at the request
     /// size.
-    fn plan(
-        &self,
-        file: &OpenFile,
-        downloads: &HashMap<u64, InFlight>,
-        missing: &[u64],
-    ) -> Vec<Range<u64>> {
+    fn plan(&self, file: &OpenFile, downloads: &FileDownloads, missing: &[u64]) -> Vec<Range<u64>> {
         if missing.is_empty() || file.size == 0 {
             return Vec::new();
         }
@@ -495,69 +487,100 @@ impl ByteSource {
             .collect()
     }
 
-    /// Registers the chunks of `request` that nobody downloads in the file's `downloads` as this
-    /// read's, and returns the download. It starts when it is first awaited.
+    /// The download for `request`, with the chunks of it that nobody downloads registered as its
+    /// own in the file's `downloads`, and whether it is a new one. A download that still waits for
+    /// a connection and whose chunks touch the request takes it along, up to the request size; so
+    /// neighbouring reads become one request when the connections are the limit, and separate
+    /// requests at the same time when they are not. It starts when it is first awaited.
     fn start_download(
         &self,
         file: &OpenFile,
-        downloads: &mut HashMap<u64, InFlight>,
+        downloads: &mut FileDownloads,
         request: Range<u64>,
-    ) -> (u64, Shared<Download>) {
+    ) -> (Shared<Download>, bool) {
         let cs = self.config.chunk_size;
-        let id = self.next_download.fetch_add(1, Ordering::Relaxed);
-        let range = request.start * cs..(request.end * cs).min(file.size);
-        let keys: Vec<ChunkKey> = request
+        let free: Vec<u64> = request
             .clone()
             .filter(|&i| self.free(file, downloads, i))
-            .map(|i| (file.id.clone(), i))
             .collect();
 
-        let job = DownloadJob {
-            store: self.stores.store(file.location(), self.config.retries),
-            location: file.location().clone(),
-            path: file.location().path.clone(),
-            range: range.clone(),
-            etag: file.etag.clone(),
-            budget: self.bytes_in_flight.clone(),
-            budget_kib: kib(range.end - range.start).min(self.budget_kib),
-            connections: self.host_limit(file.location()),
-            chunks: self.chunks.clone(),
-            in_flight: self.in_flight.clone(),
-            keys: keys.clone(),
-            id,
-            chunk_size: cs,
+        // forgets the downloads whose readers went before they started
+        downloads
+            .waiting
+            .retain(|_, waiting| waiting.download.upgrade().is_some());
+        let per_request = (self.config.max_request_size / cs).max(1);
+        let joined = downloads.waiting.iter_mut().find_map(|(&id, waiting)| {
+            let chunks = &waiting.chunks;
+            let touches = chunks.end == request.start || request.end == chunks.start;
+            let joint = chunks.start.min(request.start)..chunks.end.max(request.end);
+            if !touches || joint.end - joint.start > per_request {
+                return None;
+            }
+            let download = waiting.download.upgrade()?;
+            waiting.chunks = joint;
+            Some((id, download))
+        });
+        let (id, download, new) = if let Some((id, download)) = joined {
+            (id, download, false)
+        } else {
+            let id = self.next_download.fetch_add(1, Ordering::Relaxed);
+            let job = DownloadJob {
+                store: self.stores.store(file.location(), self.config.retries),
+                location: file.location().clone(),
+                path: file.location().path.clone(),
+                file: file.id.clone(),
+                file_size: file.size,
+                etag: file.etag.clone(),
+                budget: self.bytes_in_flight.clone(),
+                budget_kib: self.budget_kib,
+                connections: self.host_limit(file.location()),
+                chunks: self.chunks.clone(),
+                in_flight: self.in_flight.clone(),
+                id,
+                chunk_size: cs,
+            };
+            // A span of the read that starts the download, so the request shows in the trace of
+            // its query; reads that join the download later do not get one. The download records
+            // what it requests when it has a connection.
+            let span = tracing::debug_span!(
+                "raster_reader_request",
+                file = %file.location(),
+                offset = Empty,
+                bytes = Empty,
+                wait_ms = Empty,
+            );
+            let download: Shared<Download> = async move {
+                AbortOnDropHandle::new(tokio::spawn(job.run().instrument(span)))
+                    .await
+                    .ok()
+            }
+            .boxed()
+            .shared();
+            (id, download, true)
         };
-        // A span of the read that starts the download, so the request shows in the trace of its
-        // query; reads that join the download later do not get one.
-        let span = tracing::debug_span!(
-            "raster_reader_request",
-            file = %file.location(),
-            offset = range.start,
-            bytes = range.end - range.start,
-            wait_ms = Empty,
-        );
-        let download: Shared<Download> = async move {
-            AbortOnDropHandle::new(tokio::spawn(job.run().instrument(span)))
-                .await
-                .ok()
-        }
-        .boxed()
-        .shared();
 
         if let Some(weak) = download.downgrade() {
-            for (_, index) in keys {
+            for index in free {
                 // replaces a download whose readers are all gone
-                downloads.insert(
+                downloads.chunks.insert(
                     index,
                     InFlight {
                         id,
-                        start: range.start,
                         download: weak.clone(),
                     },
                 );
             }
+            if new {
+                downloads.waiting.insert(
+                    id,
+                    Waiting {
+                        chunks: request,
+                        download: weak,
+                    },
+                );
+            }
         }
-        (range.start, download)
+        (download, new)
     }
 
     fn host_limit(&self, location: &Location) -> Arc<Semaphore> {
@@ -587,11 +610,9 @@ impl ByteSource {
     }
 }
 
-/// The download that has chunk `index` among a file's `downloads`, and the offset of its first
-/// byte.
-fn running(downloads: &HashMap<u64, InFlight>, index: u64) -> Option<(u64, Shared<Download>)> {
-    let chunk = downloads.get(&index)?;
-    chunk.download.upgrade().map(|d| (chunk.start, d))
+/// The download that has chunk `index` among a file's `downloads`.
+fn running(downloads: &FileDownloads, index: u64) -> Option<Shared<Download>> {
+    downloads.chunks.get(&index)?.download.upgrade()
 }
 
 /// The milliseconds since `start`, for a span.
@@ -650,7 +671,7 @@ fn assemble(
     Ok(out.into())
 }
 
-fn kib(bytes: u64) -> u32 {
+pub(super) fn kib(bytes: u64) -> u32 {
     u32::try_from(bytes.div_ceil(1024).max(1)).unwrap_or(u32::MAX)
 }
 
