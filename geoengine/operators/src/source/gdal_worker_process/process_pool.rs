@@ -23,6 +23,7 @@ use super::{
         IpcProcessRasterResult, RasterInfo, WorkerRequest, WorkerResponse,
     },
     process_impl::{ChildProcessGuard, WorkerConfig, spawn_ipc_server_process},
+    throttle::{ObservedThrottle, ReadId, ReadStatusListener, ReportedThrottles, ThrottleEvent},
 };
 
 // --- Core Structural Parameters & Tuning Constants ---
@@ -51,6 +52,20 @@ const MAX_ELIGIBLE_SCAN_DEPTH: usize = 16;
 
 /// Interval for logging the broker statistics.
 const STATS_REPORT_INTERVAL: Duration = Duration::from_secs(30);
+
+/// How often the broker visits all queued reads at most to tell them that they wait for rate
+/// limited reads, see `BrokerState::tell_queue_about_throttled_workers`. Well below the expiry of
+/// the status of the server (`[gdal_process_pool.throttling] status_expiry_seconds`), so that the
+/// hint stays.
+const QUEUE_HINT_INTERVAL: Duration = Duration::from_secs(5);
+
+/// Waits until `deadline`, or forever without one.
+async fn sleep_until_or_never(deadline: Option<Instant>) {
+    match deadline {
+        Some(deadline) => tokio::time::sleep_until(tokio::time::Instant::from_std(deadline)).await,
+        None => std::future::pending().await,
+    }
+}
 
 type FastHashMap<K, V> = std::collections::HashMap<K, V, BuildHasherDefault<FxHasher>>;
 
@@ -102,6 +117,7 @@ struct WorkerJob {
     request: IpcChannelMessage,
     respond_to: oneshot::Sender<ReadResult>,
     dataset_hash: u64,
+    status: ReadStatus,
 }
 
 #[derive(Debug, Clone)]
@@ -181,6 +197,9 @@ struct WorkerProcess {
     // A single, unified state representing what the GDAL process last worked on.
     affinity: Option<WorkerAffinity>,
     pending_clears: usize,
+    /// The latest rate limit of the read the worker runs, `None` while it is idle or its read
+    /// was not rate limited.
+    throttled: Option<ObservedThrottle>,
 }
 
 impl WorkerProcess {
@@ -264,6 +283,7 @@ struct QueuedRequest {
     /// Closed once the leader task drops its receiver because all callers gave up (see
     /// `await_read_or_abandon`). The broker then drops the request instead of reading it.
     respond_to: oneshot::Sender<ReadResult>,
+    status: ReadStatus,
 }
 
 /// Result of a read operation, carrying the IPC payload and the companion
@@ -289,6 +309,11 @@ enum BrokerCommand {
     WorkerCachesCleared {
         worker_id: usize,
     },
+    /// The read of the worker is rate limited, see [`BrokerState::worker_throttled`].
+    WorkerThrottled {
+        worker_id: usize,
+        throttle: ObservedThrottle,
+    },
     WorkerDied {
         worker_id: usize,
         dataset_hash: u64,
@@ -307,7 +332,16 @@ enum BrokerCommand {
 struct InFlightRead {
     request: IpcChannelMessage,
     tx: InFlightTile,
+    status: ReadStatus,
+    id: ReadId,
 }
+
+/// The latest [`ThrottleEvent`] of a read and when it arrived, `None` while its data source did
+/// not rate limit it.
+/// Shared by all callers of a deduplicated read, so that each of them can tell its user. The
+/// worker's companion thread updates it while the read runs. The broker sets it while the read
+/// is queued behind rate limited reads, see `BrokerState::throttle_blocking_queue`.
+type ReadStatus = Arc<tokio::sync::watch::Sender<Option<ObservedThrottle>>>;
 
 type SharedResult = Option<
     Arc<(
@@ -495,6 +529,7 @@ impl GdalProcessPool {
                         child_guard,
                         affinity: None,
                         pending_clears: 0,
+                        throttled: None,
                     });
                     std::thread::sleep(Duration::from_millis(INITIAL_SPAWN_DELAY_MS));
                 }
@@ -598,14 +633,16 @@ impl GdalProcessPool {
                     let result = sender
                         .send(WorkerRequest::ClearCaches)
                         .map_err(GdalProcessPoolError::from)
-                        .and_then(|()| receiver.recv().map_err(GdalProcessPoolError::from))
+                        .and_then(|()| Self::recv_skipping_throttled(receiver, |_| {}))
                         .and_then(|response| match response {
                             WorkerResponse::CachesCleared => Ok(()),
-                            WorkerResponse::ReadResult(_) => Err(IpcProcessError::IpcOther {
-                                msg: "Unexpected worker response: expected CachesCleared, received ReadResult"
-                                    .to_owned(),
+                            WorkerResponse::ReadResult(_) | WorkerResponse::Throttled(_) => {
+                                Err(IpcProcessError::IpcOther {
+                                    msg: "Unexpected worker response: expected CachesCleared, received ReadResult"
+                                        .to_owned(),
+                                }
+                                .into())
                             }
-                            .into()),
                         });
                     let failed = result.is_err();
                     let notification = if failed {
@@ -636,17 +673,36 @@ impl GdalProcessPool {
 
             let companion_span = Some(tracing::Span::current());
 
+            let status = &job.status;
             let res = sender
                 .send(WorkerRequest::Read(Box::new(job.request)))
                 .map_err(GdalProcessPoolError::from)
-                .and_then(|()| receiver.recv().map_err(GdalProcessPoolError::from))
+                .and_then(|()| {
+                    Self::recv_skipping_throttled(receiver, |event| {
+                        tracing::debug!(
+                            http_status = event.http_status,
+                            retry_in = ?event.retry_in,
+                            "GDAL worker read is rate limited"
+                        );
+                        let throttle = ObservedThrottle::now(event);
+                        status.send_replace(Some(throttle));
+                        // only for the hint of queued reads: a full channel must not block the
+                        // read, and the next event of the read tells the broker again
+                        let _ = broker_tx.try_send(BrokerCommand::WorkerThrottled {
+                            worker_id,
+                            throttle,
+                        });
+                    })
+                })
                 .and_then(|response| match response {
                     WorkerResponse::ReadResult(result) => Ok(result),
-                    WorkerResponse::CachesCleared => Err(IpcProcessError::IpcOther {
-                        msg: "Unexpected worker response: expected ReadResult, received CachesCleared"
-                            .to_owned(),
+                    WorkerResponse::CachesCleared | WorkerResponse::Throttled(_) => {
+                        Err(IpcProcessError::IpcOther {
+                            msg: "Unexpected worker response: expected ReadResult, received CachesCleared"
+                                .to_owned(),
+                        }
+                        .into())
                     }
-                    .into()),
                 });
 
             let is_dead = res.is_err();
@@ -670,6 +726,20 @@ impl GdalProcessPool {
                 window,
                 read_failed,
             });
+        }
+    }
+
+    /// Receives the next response of a worker that is not a [`WorkerResponse::Throttled`],
+    /// handing those to `on_throttled`: a worker sends them while it reads, before the result.
+    fn recv_skipping_throttled(
+        receiver: &IpcReceiver<WorkerResponse>,
+        mut on_throttled: impl FnMut(ThrottleEvent),
+    ) -> Result<WorkerResponse, GdalProcessPoolError> {
+        loop {
+            match receiver.recv()? {
+                WorkerResponse::Throttled(event) => on_throttled(event),
+                response => return Ok(response),
+            }
         }
     }
 
@@ -735,6 +805,7 @@ impl GdalProcessPool {
         stats_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
 
         loop {
+            let queue_hint_deadline = state.queue_hint_deadline();
             let first_cmd = tokio::select! {
                 cmd = rx.recv() => match cmd {
                     Some(cmd) => cmd,
@@ -742,6 +813,12 @@ impl GdalProcessPool {
                 },
                 _ = stats_tick.tick() => {
                     state.report_and_reset_stats();
+                    continue;
+                }
+                () = sleep_until_or_never(queue_hint_deadline) => {
+                    // not before the deadline, else the visit would be skipped again
+                    let now = queue_hint_deadline.map_or_else(Instant::now, |d| d.max(Instant::now()));
+                    state.tell_queue_about_throttled_workers(now);
                     continue;
                 }
             };
@@ -755,13 +832,19 @@ impl GdalProcessPool {
                 }
             }
 
+            // whether queued reads may now wait behind rate limited ones
+            let mut queue_may_wait_for_throttled = false;
+            // the status of the reads that arrive with this batch
+            let mut new_reads = Vec::new();
             for cmd in batch {
                 match cmd {
                     BrokerCommand::ClearCaches(reply) => {
                         let _ = reply.send(state.clear_caches());
                     }
                     BrokerCommand::Read(req) => {
+                        new_reads.push(req.status.clone());
                         state.enqueue_request(req);
+                        queue_may_wait_for_throttled = true;
                     }
                     BrokerCommand::ReturnWorker {
                         worker_id,
@@ -775,12 +858,20 @@ impl GdalProcessPool {
                     BrokerCommand::WorkerCachesCleared { worker_id } => {
                         state.finish_clearing_worker(worker_id);
                     }
+                    BrokerCommand::WorkerThrottled {
+                        worker_id,
+                        throttle,
+                    } => {
+                        state.worker_throttled(worker_id, throttle);
+                        queue_may_wait_for_throttled = true;
+                    }
                     BrokerCommand::WorkerDied {
                         worker_id,
                         dataset_hash,
                     } => {
                         state.release_read_capacity(dataset_hash);
                         state.set_affinity(worker_id, None);
+                        state.workers[worker_id].throttled = None;
                         Self::respawn_worker(worker_id, &mut state, &broker_tx, &worker_config);
                     }
                     BrokerCommand::WorkerDiedDuringClear { worker_id } => {
@@ -803,6 +894,10 @@ impl GdalProcessPool {
             }
 
             state.try_dispatch();
+            if queue_may_wait_for_throttled {
+                state.tell_new_reads_about_throttled_workers(&new_reads);
+                state.tell_queue_about_throttled_workers(Instant::now());
+            }
 
             let elapsed = start_tick.elapsed();
             if elapsed > THROTTLING_THRESHOLD_DURATION {
@@ -819,6 +914,17 @@ impl GdalProcessPool {
     }
 }
 
+/// Sets the status of a read to `throttle`, unless it already has a newer rate limit.
+fn tell_about_throttle(status: &ReadStatus, throttle: ObservedThrottle) {
+    status.send_if_modified(|status| {
+        let newer = status.is_none_or(|old| old.at < throttle.at);
+        if newer {
+            *status = Some(throttle);
+        }
+        newer
+    });
+}
+
 // Encapsulates all state variables and synchronous routing logic inside the broker.
 struct BrokerState {
     /// Unordered: `swap_remove` reorders it, so recency comes from `WorkerAffinity::timestamp`.
@@ -833,6 +939,12 @@ struct BrokerState {
     stats: BrokerStats,
     /// Number of workers holding each dataset open, to evict duplicates first.
     dataset_holders: FastHashMap<u64, usize>,
+    /// When the broker last told the queued reads that they wait for rate limited reads, `None`
+    /// while they do not.
+    queue_hint_at: Option<Instant>,
+    /// Whether the broker skipped a visit of the queued reads within [`QUEUE_HINT_INTERVAL`],
+    /// so that it visits them once the interval ends, see [`Self::queue_hint_deadline`].
+    queue_hint_pending: bool,
 }
 
 impl BrokerState {
@@ -858,6 +970,8 @@ impl BrokerState {
             max_active_processes,
             strategy,
             stats: BrokerStats::default(),
+            queue_hint_at: None,
+            queue_hint_pending: false,
         }
     }
 
@@ -960,10 +1074,108 @@ impl BrokerState {
             timestamp: Instant::now(),
         });
         self.set_affinity(worker_id, affinity);
+        self.workers[worker_id].throttled = None;
 
         if self.workers[worker_id].pending_clears == 0 {
             self.idle_workers.push(worker_id);
         }
+    }
+
+    /// Records that the read of the worker is rate limited. Events of a read that the worker
+    /// finished already are ignored.
+    fn worker_throttled(&mut self, worker_id: usize, throttle: ObservedThrottle) {
+        if self.idle_workers.contains(&worker_id) {
+            return;
+        }
+        let Some(worker) = self.workers.get_mut(worker_id) else {
+            return;
+        };
+        if worker.throttled.is_none_or(|old| old.at <= throttle.at) {
+            worker.throttled = Some(throttle);
+        }
+    }
+
+    /// The latest rate limit of the running reads if queued reads wait for them alone: no
+    /// worker is free to start a read, and all running reads are rate limited. Their workers
+    /// retry until the data source lets them through, so the queued reads wait for the rate
+    /// limit too, also those of other users.
+    fn throttle_blocking_queue(&self) -> Option<ObservedThrottle> {
+        let full =
+            self.idle_workers.is_empty() || self.global_active_count >= self.max_active_processes;
+        if !full || self.global_active_count == 0 {
+            return None;
+        }
+        let mut throttled = 0;
+        let mut latest: Option<ObservedThrottle> = None;
+        for throttle in self.workers.iter().filter_map(|worker| worker.throttled) {
+            throttled += 1;
+            if latest.is_none_or(|l| l.at < throttle.at) {
+                latest = Some(throttle);
+            }
+        }
+        (throttled >= self.global_active_count)
+            .then_some(latest)
+            .flatten()
+    }
+
+    /// Tells the queued reads that they wait for rate limited reads, see
+    /// [`Self::throttle_blocking_queue`], so that their users see why their tiles take long.
+    /// A queued read keeps the rate limit once it starts, until its own events replace it or
+    /// it ends, as its tiles were late because of it.
+    ///
+    /// It visits all queued reads, so it does so at most every [`QUEUE_HINT_INTERVAL`] while
+    /// they wait, not for every rate limit of a worker. A visit it skips is made up for once the
+    /// interval ends, see [`Self::queue_hint_deadline`], so a newer rate limit reaches the queue
+    /// within the interval. Reads that arrive meanwhile hear of it at once, see
+    /// [`Self::tell_new_reads_about_throttled_workers`].
+    fn tell_queue_about_throttled_workers(&mut self, now: Instant) {
+        let Some(throttle) = self.throttle_blocking_queue() else {
+            self.queue_hint_at = None;
+            self.queue_hint_pending = false;
+            return;
+        };
+        if self
+            .queue_hint_at
+            .is_some_and(|at| now < at + QUEUE_HINT_INTERVAL)
+        {
+            self.queue_hint_pending = true;
+            return;
+        }
+        self.queue_hint_at = Some(now);
+        self.queue_hint_pending = false;
+        for req in self
+            .dataset_registry
+            .values()
+            .flat_map(|slot| slot.queue.iter())
+            .filter(|req| !req.respond_to.is_closed())
+        {
+            tell_about_throttle(&req.status, throttle);
+        }
+    }
+
+    /// Tells the reads that just arrived, given by their status, that they wait for rate limited
+    /// reads, see [`Self::throttle_blocking_queue`], without waiting for the next visit of the
+    /// queue. Call it after dispatching: a read that already started runs unthrottled, so then
+    /// the queue does not wait for rate limits and no read is told.
+    fn tell_new_reads_about_throttled_workers(&self, new_reads: &[ReadStatus]) {
+        if new_reads.is_empty() {
+            return;
+        }
+        let Some(throttle) = self.throttle_blocking_queue() else {
+            return;
+        };
+        for status in new_reads {
+            tell_about_throttle(status, throttle);
+        }
+    }
+
+    /// When the broker visits the queued reads again to make up for a skipped visit, see
+    /// [`Self::tell_queue_about_throttled_workers`].
+    fn queue_hint_deadline(&self) -> Option<Instant> {
+        self.queue_hint_pending
+            .then_some(self.queue_hint_at)
+            .flatten()
+            .map(|at| at + QUEUE_HINT_INTERVAL)
     }
 
     /// Removes the dataset's slot when nothing is queued or read, so the registry does not keep
@@ -1187,10 +1399,12 @@ impl BrokerState {
                 request: req.request,
                 respond_to: req.respond_to,
                 dataset_hash: req.dataset_hash,
+                status: req.status,
             })));
         }
 
         self.set_affinity(worker_id, Some(busy_affinity));
+        self.workers[worker_id].throttled = None;
     }
 }
 
@@ -1206,6 +1420,43 @@ fn calculate_grid_distance(a: &GridBoundingBox2D, b: &GridBoundingBox2D) -> u64 
 #[derive(Clone)]
 pub struct GdalPoolDispatcher {
     pool: Arc<GdalProcessPool>,
+    read_status_listener: Arc<dyn ReadStatusListener>,
+}
+
+/// Waits for the result of a read, reporting its rate limits to `listener` meanwhile.
+async fn await_shared_result(
+    rx: &mut tokio::sync::watch::Receiver<SharedResult>,
+    status_rx: &mut tokio::sync::watch::Receiver<Option<ObservedThrottle>>,
+    read: ReadId,
+    listener: &dyn ReadStatusListener,
+) -> Result<(), GdalProcessPoolError> {
+    let mut reported = ReportedThrottles::new(listener);
+    // a follower may join a read that is already rate limited; it reports the event with the
+    // time it arrived, so that an old rate limit does not look new
+    report_status(status_rx, read, &mut reported);
+    while rx.borrow().is_none() {
+        tokio::select! {
+            result_sent = rx.changed() => {
+                if result_sent.is_err() {
+                    // Background task panicked before sending
+                    return Err(GdalProcessPoolError::WorkerPanic);
+                }
+            }
+            Ok(()) = status_rx.changed() => report_status(status_rx, read, &mut reported),
+        }
+    }
+    Ok(())
+}
+
+/// Reports the latest rate limit in the status of `read`, if it has one.
+fn report_status(
+    status_rx: &mut tokio::sync::watch::Receiver<Option<ObservedThrottle>>,
+    read: ReadId,
+    reported: &mut ReportedThrottles<'_>,
+) {
+    if let Some(throttle) = *status_rx.borrow_and_update() {
+        reported.report(read, throttle);
+    }
 }
 
 struct LeaderCleanupGuard {
@@ -1284,7 +1535,18 @@ async fn await_read_or_abandon(
 
 impl GdalPoolDispatcher {
     pub fn new(pool: Arc<GdalProcessPool>) -> Self {
-        Self { pool }
+        Self {
+            pool,
+            read_status_listener: super::throttle::noop_read_status_listener(),
+        }
+    }
+
+    /// Reports the rate limited reads of this dispatcher to `listener`, see
+    /// [`ReadStatusListener`].
+    #[must_use]
+    pub fn with_read_status_listener(mut self, listener: Arc<dyn ReadStatusListener>) -> Self {
+        self.read_status_listener = listener;
+        self
     }
 
     /// Read gdal tiles.
@@ -1377,7 +1639,7 @@ impl GdalPoolDispatcher {
         request.full_hash(&mut s);
         let tile_key = s.finish();
 
-        let mut rx = {
+        let (mut rx, mut status_rx, read_id) = {
             // holds the shard lock of the key until the entry is dropped
             let entry = self.pool.in_flight_tiles.entry(tile_key);
 
@@ -1389,18 +1651,27 @@ impl GdalPoolDispatcher {
             if let Some(in_flight) = in_flight.filter(|r| same_read(&r.request, &request)) {
                 tracing::trace!("Follower attached to existing fetch: {tile_key}");
                 self.pool.counters.count(&request, true);
-                in_flight.tx.subscribe()
+                (
+                    in_flight.tx.subscribe(),
+                    in_flight.status.subscribe(),
+                    in_flight.id,
+                )
             } else {
                 self.pool.counters.count(&request, false);
                 tracing::trace!("Spawning background fetch task for: {tile_key}");
                 let (tx, rx) = tokio::sync::watch::channel(None);
                 let tx = Arc::new(tx);
+                let (status, status_rx) = tokio::sync::watch::channel(None);
+                let status = Arc::new(status);
+                let read_id = ReadId::next();
                 // a different request with the same hash reads on its own, unregistered; either
                 // way the shard lock is released here, before the leader is spawned
                 if let Entry::Vacant(vacant) = entry {
                     vacant.insert(InFlightRead {
                         request: request.clone(),
                         tx: tx.clone(),
+                        status: status.clone(),
+                        id: read_id,
                     });
                 }
 
@@ -1428,6 +1699,7 @@ impl GdalPoolDispatcher {
                             dataset_hash: routing_hash,
                             request: request_clone,
                             respond_to: oneshot_tx,
+                            status,
                         })))
                         .await;
 
@@ -1452,17 +1724,18 @@ impl GdalPoolDispatcher {
                     let _ = tx.send(Some(std::sync::Arc::new((leader_res, companion_span))));
                 });
 
-                rx
+                (rx, status_rx, read_id)
             }
         };
 
         // ALL requests (including the one that spawned the background task) wait for the task.
-        while rx.borrow().is_none() {
-            if rx.changed().await.is_err() {
-                // Background task panicked before sending
-                return Err(GdalProcessPoolError::WorkerPanic);
-            }
-        }
+        await_shared_result(
+            &mut rx,
+            &mut status_rx,
+            read_id,
+            self.read_status_listener.as_ref(),
+        )
+        .await?;
 
         let shared_res = rx
             .borrow()
@@ -1488,6 +1761,11 @@ fn same_read(a: &IpcChannelMessage, b: &IpcChannelMessage) -> bool {
 impl GdalProcessPoolAccess for Arc<GdalProcessPool> {
     fn get_gdal_pool(&self) -> &std::sync::Arc<GdalProcessPool> {
         self
+    }
+
+    /// The pool itself serves no query, so there is no user to tell.
+    fn read_status_listener(&self) -> Arc<dyn ReadStatusListener> {
+        super::throttle::noop_read_status_listener()
     }
 }
 
@@ -1717,6 +1995,7 @@ mod tests {
             child_guard: ChildProcessGuard::from_child(child),
             affinity: None,
             pending_clears: 0,
+            throttled: None,
         };
         (wp, job_rx)
     }
@@ -1968,6 +2247,7 @@ mod tests {
                     dataset_hash: 0,
                     request: request.request.clone(),
                     respond_to: tx,
+                    status: Arc::default(),
                 })))
                 .await
                 .unwrap();
@@ -2221,6 +2501,83 @@ mod tests {
         }
     }
 
+    /// A worker reports the rate limit of a request that GDAL retries, and the read still
+    /// succeeds: rate limits never abort a read.
+    #[tokio::test]
+    async fn it_reports_rate_limited_http_requests_of_a_real_worker() {
+        use httptest::{Expectation, Server, cycle, matchers::request, responders::status_code};
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("data.tif");
+        {
+            let driver = gdal::DriverManager::get_driver_by_name("GTiff").unwrap();
+            let mut dataset = driver
+                .create_with_band_type::<u8, _>(&path, 1, 1, 1)
+                .unwrap();
+            dataset
+                .set_geo_transform(&[0., 1., 0., 0., 0., -1.])
+                .unwrap();
+            dataset.rasterband(1).unwrap().fill(1., None).unwrap();
+            dataset.flush_cache().unwrap();
+        }
+        let bytes = std::fs::read(path).unwrap();
+        let server = Server::run();
+        let ok_head = || status_code(200).insert_header("Content-Length", bytes.len().to_string());
+        server.expect(
+            Expectation::matching(request::method_path("HEAD", "/data.tif"))
+                .times(1..)
+                .respond_with(cycle![
+                    status_code(429),
+                    ok_head(),
+                    ok_head(),
+                    ok_head(),
+                    ok_head(),
+                    ok_head(),
+                ]),
+        );
+        server.expect(
+            Expectation::matching(request::method_path("GET", "/data.tif"))
+                .times(1..)
+                .respond_with(status_code(200).body(bytes.clone())),
+        );
+        let pool = GdalProcessPool::new(
+            1,
+            1,
+            1,
+            DEFAULT_HEADER_CACHE_ENTRIES,
+            WorkerConfig::default(),
+        );
+        let listener = Arc::new(RecordingListener::default());
+        let dispatcher = GdalPoolDispatcher::new(pool).with_read_status_listener(listener.clone());
+
+        let (mut request, _) = make_request(0, 1, window([0, 0], [0, 0]));
+        let params = &mut request.request.0.dataset_params;
+        params.file_path = server.url_str("/data.tif").into();
+        params.width = 1;
+        params.height = 1;
+        params.no_data_value = None;
+        params.gdal_config_options = Some(vec![
+            ("GDAL_DISABLE_READDIR_ON_OPEN".into(), "EMPTY_DIR".into()),
+            ("CPL_VSIL_CURL_ALLOWED_EXTENSIONS".into(), ".tif".into()),
+            ("GDAL_HTTP_MAX_RETRY".into(), "3".into()),
+            ("GDAL_HTTP_RETRY_DELAY".into(), "0.01".into()),
+        ]);
+        let GdalRequest::Read { read_advise, .. } = &mut request.request.0.request else {
+            panic!("expected a pixel read request");
+        };
+        read_advise.gdal_read_widow = GdalReadWindow::new([0, 0].into(), [1, 1].into());
+
+        let payload = dispatcher.read_data::<u8>(request.request).await.unwrap();
+        assert!(matches!(payload.data_variant,
+            super::super::process_common::GdalDataGridVariant::AllValid { data } if data == vec![1]));
+
+        let calls = listener.calls();
+        let Some((Some((throttle, true)), "throttled")) = calls.first() else {
+            panic!("expected a rate limited request, got {calls:?}");
+        };
+        assert_eq!(throttle.event.http_status, 429);
+        assert_eq!(calls.last(), Some(&(None, "ended")));
+    }
+
     fn make_request(
         dataset_hash: u64,
         band: usize,
@@ -2245,6 +2602,7 @@ mod tests {
             dataset_hash,
             request: msg,
             respond_to: tx,
+            status: Arc::default(),
         });
         (req, rx)
     }
@@ -2302,6 +2660,174 @@ mod tests {
             state.dataset_registry.is_empty(),
             "no slot kept after the last read"
         );
+    }
+
+    fn throttle_at(at: Instant) -> ObservedThrottle {
+        ObservedThrottle {
+            event: ThrottleEvent {
+                http_status: 429,
+                retry_in: Duration::from_millis(500),
+            },
+            at,
+        }
+    }
+
+    #[test]
+    fn queued_reads_hear_of_the_rate_limit_when_all_running_reads_are_throttled() {
+        let (w0, mut rx0) = dummy_worker(0);
+        let mut state = BrokerState::new(vec![w0], 2, 4, SchedulingStrategy::GlobalMatrix);
+        let w = window([0, 0], [255, 255]);
+        let (running, _running_rx) = make_request(100, 1, w);
+        // another dataset, e.g. of another user
+        let (queued, _queued_rx) = make_request(200, 1, w);
+        let queued_status = queued.status.clone();
+
+        state.enqueue_request(running);
+        state.try_dispatch();
+        let job = read_job(rx0.try_recv().unwrap());
+        state.enqueue_request(queued);
+        state.try_dispatch();
+
+        state.tell_queue_about_throttled_workers(Instant::now());
+        assert_eq!(*queued_status.borrow(), None, "not throttled yet");
+
+        let earlier = Instant::now();
+        let throttle = throttle_at(earlier + Duration::from_secs(1));
+        state.worker_throttled(0, throttle);
+        state.tell_queue_about_throttled_workers(Instant::now());
+        assert_eq!(*queued_status.borrow(), Some(throttle));
+
+        // an older event, e.g. reported late, does not replace it
+        state.worker_throttled(0, throttle_at(earlier));
+        state.tell_queue_about_throttled_workers(Instant::now());
+        assert_eq!(*queued_status.borrow(), Some(throttle));
+
+        state.release_worker(0, job.dataset_hash, 1, Some(w), false);
+        assert_eq!(state.workers[0].throttled, None);
+    }
+
+    #[test]
+    fn it_tells_a_read_that_arrives_between_visits_at_once() {
+        let (w0, mut rx0) = dummy_worker(0);
+        let mut state = BrokerState::new(vec![w0], 2, 4, SchedulingStrategy::GlobalMatrix);
+        let w = window([0, 0], [255, 255]);
+        let (running, _running_rx) = make_request(100, 1, w);
+        let (first, _first_rx) = make_request(200, 1, w);
+        let (second, _second_rx) = make_request(300, 1, w);
+        let second_status = second.status.clone();
+
+        state.enqueue_request(running);
+        state.try_dispatch();
+        let job = read_job(rx0.try_recv().unwrap());
+        state.enqueue_request(first);
+        let start = Instant::now();
+        let throttle = throttle_at(start);
+        state.worker_throttled(0, throttle);
+        state.tell_queue_about_throttled_workers(start);
+
+        state.enqueue_request(second);
+        state.try_dispatch();
+        state.tell_new_reads_about_throttled_workers(std::slice::from_ref(&second_status));
+        state.tell_queue_about_throttled_workers(start + Duration::from_secs(1));
+        assert_eq!(*second_status.borrow(), Some(throttle));
+
+        // once the queue does not wait anymore, the next wait is told at once
+        state.release_worker(0, job.dataset_hash, 1, Some(w), false);
+        state.tell_queue_about_throttled_workers(start + Duration::from_secs(1));
+        assert_eq!(state.queue_hint_at, None);
+        assert_eq!(state.queue_hint_deadline(), None);
+    }
+
+    #[test]
+    fn it_makes_up_for_a_skipped_visit_once_the_hint_interval_ends() {
+        let (w0, mut rx0) = dummy_worker(0);
+        let mut state = BrokerState::new(vec![w0], 2, 4, SchedulingStrategy::GlobalMatrix);
+        let w = window([0, 0], [255, 255]);
+        let (running, _running_rx) = make_request(100, 1, w);
+        let (queued, _queued_rx) = make_request(200, 1, w);
+        let queued_status = queued.status.clone();
+
+        state.enqueue_request(running);
+        state.try_dispatch();
+        let _job = read_job(rx0.try_recv().unwrap());
+        state.enqueue_request(queued);
+        let start = Instant::now();
+        let first = throttle_at(start);
+        state.worker_throttled(0, first);
+        state.tell_queue_about_throttled_workers(start);
+        assert_eq!(*queued_status.borrow(), Some(first));
+        assert_eq!(state.queue_hint_deadline(), None, "nothing skipped yet");
+
+        // a newer rate limit within the interval waits for the end of the interval
+        let newer = throttle_at(start + Duration::from_secs(1));
+        state.worker_throttled(0, newer);
+        state.tell_queue_about_throttled_workers(start + Duration::from_secs(1));
+        assert_eq!(*queued_status.borrow(), Some(first));
+        assert_eq!(
+            state.queue_hint_deadline(),
+            Some(start + QUEUE_HINT_INTERVAL)
+        );
+
+        // the broker visits the queue at the deadline, also without a new command
+        state.tell_queue_about_throttled_workers(start + QUEUE_HINT_INTERVAL);
+        assert_eq!(*queued_status.borrow(), Some(newer));
+        assert_eq!(state.queue_hint_deadline(), None);
+    }
+
+    #[test]
+    fn queued_reads_hear_nothing_while_a_running_read_is_not_throttled() {
+        let (w0, mut rx0) = dummy_worker(0);
+        let (w1, mut rx1) = dummy_worker(1);
+        let mut state = BrokerState::new(vec![w0, w1], 2, 2, SchedulingStrategy::GlobalMatrix);
+        let w = window([0, 0], [255, 255]);
+        let (a, _a_rx) = make_request(100, 1, w);
+        let (b, _b_rx) = make_request(200, 1, w);
+        let (queued, _queued_rx) = make_request(300, 1, w);
+        let queued_status = queued.status.clone();
+
+        state.enqueue_request(a);
+        state.enqueue_request(b);
+        state.try_dispatch();
+        let _ = read_job(rx0.try_recv().unwrap());
+        let _ = read_job(rx1.try_recv().unwrap());
+        state.enqueue_request(queued);
+        state.try_dispatch();
+
+        let throttle = throttle_at(Instant::now());
+        state.worker_throttled(0, throttle);
+        state.tell_queue_about_throttled_workers(Instant::now());
+        assert_eq!(
+            *queued_status.borrow(),
+            None,
+            "worker 1 may finish soon and start the queued read"
+        );
+
+        state.worker_throttled(1, throttle);
+        state.tell_queue_about_throttled_workers(Instant::now());
+        assert_eq!(*queued_status.borrow(), Some(throttle));
+    }
+
+    #[test]
+    fn queued_reads_hear_nothing_while_a_worker_is_free() {
+        let (w0, mut rx0) = dummy_worker(0);
+        let (w1, _rx1) = dummy_worker(1);
+        // one read per dataset, so the second read of the dataset waits although worker 1 is free
+        let mut state = BrokerState::new(vec![w0, w1], 1, 2, SchedulingStrategy::GlobalMatrix);
+        let w = window([0, 0], [255, 255]);
+        let (running, _running_rx) = make_request(100, 1, w);
+        let (queued, _queued_rx) = make_request(100, 1, window([256, 0], [511, 255]));
+        let queued_status = queued.status.clone();
+
+        state.enqueue_request(running);
+        state.try_dispatch();
+        let _ = read_job(rx0.try_recv().unwrap());
+        state.enqueue_request(queued);
+        state.try_dispatch();
+        assert_eq!(state.idle_workers, vec![1]);
+
+        state.worker_throttled(0, throttle_at(Instant::now()));
+        state.tell_queue_about_throttled_workers(Instant::now());
+        assert_eq!(*queued_status.borrow(), None);
     }
 
     #[test]
@@ -2629,6 +3155,173 @@ mod tests {
 
         let _ = queued.respond_to.send(empty_read_result());
         assert!(follower.await.unwrap().is_ok());
+    }
+
+    /// A call of a [`ReadStatusListener`]: the read, the throttle and `first` of
+    /// `read_throttled`, `None` for `throttled_read_ended`, and the name of the method.
+    type ListenerCall = (ReadId, Option<(ObservedThrottle, bool)>, &'static str);
+
+    /// Records the calls of a [`ReadStatusListener`].
+    #[derive(Default)]
+    struct RecordingListener(Mutex<Vec<ListenerCall>>);
+
+    impl ReadStatusListener for RecordingListener {
+        fn read_throttled(&self, read: ReadId, throttle: ObservedThrottle, first: bool) {
+            self.0
+                .lock()
+                .unwrap()
+                .push((read, Some((throttle, first)), "throttled"));
+        }
+
+        fn throttled_read_ended(&self, read: ReadId) {
+            self.0.lock().unwrap().push((read, None, "ended"));
+        }
+    }
+
+    impl RecordingListener {
+        /// The calls without their read.
+        fn calls(&self) -> Vec<(Option<(ObservedThrottle, bool)>, &'static str)> {
+            self.0
+                .lock()
+                .unwrap()
+                .iter()
+                .map(|(_, call, name)| (*call, *name))
+                .collect()
+        }
+
+        /// The reads of the calls, each once.
+        fn reads(&self) -> Vec<ReadId> {
+            let mut reads: Vec<ReadId> = Vec::new();
+            for (read, _, _) in self.0.lock().unwrap().iter() {
+                if !reads.contains(read) {
+                    reads.push(*read);
+                }
+            }
+            reads
+        }
+    }
+
+    fn throttle_event(retry_in_ms: u64) -> ThrottleEvent {
+        ThrottleEvent {
+            http_status: 429,
+            retry_in: Duration::from_millis(retry_in_ms),
+        }
+    }
+
+    #[tokio::test]
+    async fn it_reports_rate_limits_to_the_leader_and_late_followers() {
+        let (pool, mut held) = pool_with_holding_broker();
+        let leader_listener = Arc::new(RecordingListener::default());
+        let follower_listener = Arc::new(RecordingListener::default());
+        let w = window([0, 0], [255, 255]);
+        let (msg_a, _) = make_request(42, 1, w);
+        let (msg_b, _) = make_request(42, 1, w);
+
+        let leader_dispatcher = GdalPoolDispatcher::new(pool.clone())
+            .with_read_status_listener(leader_listener.clone());
+        let leader =
+            tokio::spawn(async move { leader_dispatcher.read_data::<u8>(msg_a.request).await });
+        let queued = held.recv().await.unwrap();
+
+        let first = ObservedThrottle::now(throttle_event(500));
+        queued.status.send_replace(Some(first));
+        tokio::time::sleep(Duration::from_millis(20)).await;
+
+        // joins the read after its first event, which it reports with its original time
+        let follower_dispatcher =
+            GdalPoolDispatcher::new(pool).with_read_status_listener(follower_listener.clone());
+        let follower =
+            tokio::spawn(async move { follower_dispatcher.read_data::<u8>(msg_b.request).await });
+        tokio::time::sleep(Duration::from_millis(20)).await;
+
+        let second = ObservedThrottle::now(throttle_event(1000));
+        queued.status.send_replace(Some(second));
+        tokio::time::sleep(Duration::from_millis(20)).await;
+
+        let _ = queued.respond_to.send(empty_read_result());
+        drop(queued.status);
+        assert!(leader.await.unwrap().is_ok());
+        assert!(follower.await.unwrap().is_ok());
+
+        assert_eq!(
+            leader_listener.calls(),
+            vec![
+                (Some((first, true)), "throttled"),
+                (Some((second, false)), "throttled"),
+                (None, "ended"),
+            ]
+        );
+        assert_eq!(
+            follower_listener.calls(),
+            vec![
+                (Some((first, true)), "throttled"),
+                (Some((second, false)), "throttled"),
+                (None, "ended"),
+            ]
+        );
+        assert_eq!(leader_listener.reads().len(), 1);
+        assert_eq!(
+            leader_listener.reads(),
+            follower_listener.reads(),
+            "the follower reports the read of the leader"
+        );
+    }
+
+    #[tokio::test]
+    async fn it_reports_nothing_for_reads_without_rate_limits() {
+        let (pool, mut held) = pool_with_holding_broker();
+        let listener = Arc::new(RecordingListener::default());
+        let (msg, _) = make_request(42, 1, window([0, 0], [255, 255]));
+
+        let dispatcher = GdalPoolDispatcher::new(pool).with_read_status_listener(listener.clone());
+        let read = tokio::spawn(async move { dispatcher.read_data::<u8>(msg.request).await });
+        let queued = held.recv().await.unwrap();
+        let _ = queued.respond_to.send(empty_read_result());
+
+        assert!(read.await.unwrap().is_ok());
+        assert!(listener.0.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn it_ends_the_report_of_a_rate_limited_read_when_the_caller_stops_waiting() {
+        let (pool, mut held) = pool_with_holding_broker();
+        let listener = Arc::new(RecordingListener::default());
+        let (msg, _) = make_request(42, 1, window([0, 0], [255, 255]));
+
+        let dispatcher = GdalPoolDispatcher::new(pool).with_read_status_listener(listener.clone());
+        let read = tokio::spawn(async move { dispatcher.read_data::<u8>(msg.request).await });
+        let queued = held.recv().await.unwrap();
+        let throttle = ObservedThrottle::now(throttle_event(500));
+        queued.status.send_replace(Some(throttle));
+        tokio::time::sleep(Duration::from_millis(20)).await;
+
+        read.abort();
+        let _ = read.await;
+
+        assert_eq!(
+            listener.calls(),
+            vec![(Some((throttle, true)), "throttled"), (None, "ended")]
+        );
+    }
+
+    #[test]
+    fn it_hands_throttle_events_over_before_the_result() {
+        let (sender, receiver) = ipc_channel::ipc::channel::<WorkerResponse>().unwrap();
+        sender
+            .send(WorkerResponse::Throttled(throttle_event(500)))
+            .unwrap();
+        sender
+            .send(WorkerResponse::Throttled(throttle_event(1000)))
+            .unwrap();
+        sender.send(WorkerResponse::CachesCleared).unwrap();
+
+        let mut events = Vec::new();
+        let response =
+            GdalProcessPool::recv_skipping_throttled(&receiver, |event| events.push(event))
+                .unwrap();
+
+        assert!(matches!(response, WorkerResponse::CachesCleared));
+        assert_eq!(events, vec![throttle_event(500), throttle_event(1000)]);
     }
 
     #[test]
