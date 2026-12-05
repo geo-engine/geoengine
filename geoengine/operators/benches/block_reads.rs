@@ -95,12 +95,8 @@ use geoengine_operators::{
     source::{
         GdalMetaDataStatic, GdalProcessPool, GdalSource, GdalSourceParameters,
         MultiBandGdalLoadingInfoPart, MultiBandGdalMetaData, MultiBandGdalSource,
-        MultiBandGdalSourceParameters, TileFile,
-        gdal_worker_process::PoolRequestStats,
-        native_read::{
-            ByteSourceConfig, Fetch, HeaderLimits, Jp2Decoding, NativeFormat, NativeRasterReader,
-            NativeReaderConfig, RasterStoreConfig, Retries,
-        },
+        MultiBandGdalSourceParameters, TileFile, gdal_worker_process::PoolRequestStats,
+        native_read::NativeRasterReader,
     },
     util::gdal::{gdal_open_dataset, gdal_parameters_from_dataset, raster_descriptor_from_dataset},
 };
@@ -447,53 +443,6 @@ impl Counts {
             per(self.cache.reads_joined),
         );
     }
-}
-
-/// The native raster reader as the server's default settings make it, with both formats on and
-/// every host trusted.
-fn native_reader() -> Arc<NativeRasterReader> {
-    const MIB: u64 = 1024 * 1024;
-    let config = NativeReaderConfig {
-        formats: vec![NativeFormat::Tif, NativeFormat::Jp2],
-        store: RasterStoreConfig {
-            bytes: ByteSourceConfig {
-                chunk_size: 64 * 1024,
-                merge_gap: MIB,
-                max_request_size: 16 * MIB,
-                cache_size: 2048 * MIB,
-                connections_per_host: std::num::NonZeroUsize::new(8).unwrap(),
-                max_bytes_in_flight: 256 * MIB,
-                max_bytes_per_read: 256 * MIB,
-                version_check: Duration::from_secs(60),
-                retries: Retries {
-                    max: 3,
-                    timeout: Duration::from_secs(30),
-                    rate_limit_timeout: Duration::from_secs(180),
-                    rate_limit_pause: Duration::from_secs(1),
-                },
-            },
-            cog: Fetch {
-                open_bytes: 64 * 1024,
-                miss_bytes: 2 * MIB,
-            },
-            jp2: Fetch {
-                open_bytes: 64 * 1024,
-                miss_bytes: 4 * MIB,
-            },
-            limits: HeaderLimits {
-                max_block_pixels: 4096 * 4096,
-                max_decoded_bytes_per_read: 512 * MIB,
-            },
-            header_cache_entries: 4096,
-            decode_threads: 0,
-        },
-        jp2_decoding: Jp2Decoding {
-            threads: std::num::NonZeroU16::new(4).unwrap(),
-            trusted_hosts: vec!["*".to_string()],
-        },
-        fallback_ttl: Duration::from_secs(3600),
-    };
-    Arc::new(NativeRasterReader::new(&config, std::iter::empty()))
 }
 
 /// Runs the queries one after another and returns a hash of all tiles.
@@ -1009,7 +958,7 @@ fn block_reads(c: &mut Criterion) {
             .with_min_block_ttl(CacheTtlSeconds::new(3600))
             .with_block_read_mode(BlockReadMode::On),
     );
-    let native_reader = native_reader();
+    let native_reader = common::native_reader();
     let hashes: Mutex<BTreeMap<String, u64>> = Mutex::default();
 
     let mut group = common::group(c, "block_reads");

@@ -21,6 +21,9 @@
 //! - `GEOENGINE_BENCH_ROUNDS`: the number of rounds, default 3. Before each round, the GDAL
 //!   workers are cleared and the bucket of the limited server fills up again.
 //!
+//! - `GEOENGINE_BENCH_MODE`: `gdal` (default) reads with the GDAL workers; `native` reads with the
+//!   native raster reader and the raster cache, as block reads do, both empty before each round.
+//!
 //! The bench uses no criterion measurement: a round depends on the state of the rate limit, so
 //! the rounds are reported one by one, with their median.
 
@@ -43,6 +46,8 @@ use geoengine_datatypes::{
     raster::{GridBoundingBox2D, GridBoundingBoxExt, GridBounds},
     util::Identifier,
 };
+use geoengine_operators::cache::new_raster_cache::{BlockReadMode, NewRasterCacheEnum};
+use geoengine_operators::source::native_read::NativeRasterReader;
 use geoengine_operators::{
     engine::{
         InitializedRasterOperator, ProcessingGraphOperatorPath, QueryProcessor, RasterOperator,
@@ -137,7 +142,12 @@ fn add_dataset(env: &mut Env, server: &RangeServer, directory: &Path, file: &str
 }
 
 /// The time until each tile of the queries ended, from `start`, with one task per query.
-async fn read_all(env: &Env, datasets: &[NamedData], start: Instant) -> Vec<Duration> {
+async fn read_all(
+    env: &Env,
+    datasets: &[NamedData],
+    start: Instant,
+    native: Option<&(Arc<NewRasterCacheEnum>, Arc<NativeRasterReader>)>,
+) -> Vec<Duration> {
     let mut tasks = Vec::new();
     for data in datasets {
         let processor = GdalSource {
@@ -165,7 +175,11 @@ async fn read_all(env: &Env, datasets: &[NamedData], start: Instant) -> Vec<Dura
             .unwrap()
             .shift_by_offset(scene.min_index());
             let processor = processor.clone();
-            let query_ctx = env.new_query_ctx();
+            let mut query_ctx = env.new_query_ctx();
+            if let Some((cache, reader)) = native {
+                query_ctx.new_raster_cache = Some(cache.clone());
+                query_ctx.native_raster_reader = Some(reader.clone());
+            }
             tasks.push(tokio::spawn(async move {
                 let query = RasterQueryRectangle::new(
                     window,
@@ -211,6 +225,9 @@ fn main() {
         burst: requests_per_second.saturating_mul(NonZeroU32::new(2).unwrap()),
     };
     let rounds = env_number("GEOENGINE_BENCH_ROUNDS", 3_usize);
+    let mode = std::env::var("GEOENGINE_BENCH_MODE").unwrap_or_else(|_| "gdal".to_string());
+    assert!(["gdal", "native"].contains(&mode.as_str()), "mode {mode}");
+    let native_reader = (mode == "native").then(common::native_reader);
 
     let directory = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("rate_limits");
     std::fs::create_dir_all(&directory).unwrap();
@@ -239,7 +256,7 @@ fn main() {
         &files[LIMITED_FILES],
     )];
     println!(
-        "rate limit {requests_per_second} requests/s (bursts of {}), latency {latency:?}, {LIMITED_FILES} limited files of {} tiles",
+        "mode {mode}, rate limit {requests_per_second} requests/s (bursts of {}), latency {latency:?}, {LIMITED_FILES} limited files of {} tiles",
         limit.burst,
         (FILE_SIZE as isize / TILE_SIZE).pow(2),
     );
@@ -251,13 +268,25 @@ fn main() {
         std::thread::sleep(limit.refill_time());
         limited_server.reset();
         unlimited_server.reset();
+        // an empty raster cache and an empty reader per round
+        let native = native_reader.as_ref().map(|reader| {
+            reader.clear();
+            (
+                Arc::new(
+                    NewRasterCacheEnum::new_lru(1024 * 1024 * 1024)
+                        .with_block_read_mode(BlockReadMode::Auto),
+                ),
+                reader.clone(),
+            )
+        });
+        let native = native.as_ref();
 
         let start = Instant::now();
         let (limited_times, unlimited_times) = env.runtime.block_on(async {
-            let limited_reads = read_all(&env, &limited, start);
+            let limited_reads = read_all(&env, &limited, start, native);
             let unlimited_reads = async {
                 tokio::time::sleep(UNLIMITED_DELAY).await;
-                read_all(&env, &unlimited, Instant::now()).await
+                read_all(&env, &unlimited, Instant::now(), native).await
             };
             futures::join!(limited_reads, unlimited_reads)
         });
