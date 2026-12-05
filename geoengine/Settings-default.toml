@@ -58,7 +58,9 @@ tile_shape_pixels_y = 512
 # per read.
 # the formats of the remote files read this way: "tif" (COG; files named .tif or .tiff); empty:
 # none, every file is read with GDAL. A file of a listed format that the reader cannot read is read
-# with GDAL.
+# with GDAL. So is a file on S3 whose keys (or AWS_NO_SIGN_REQUEST) are not in the dataset's or the
+# workers' GDAL config options: this reader takes no credentials from the environment, from files
+# or from the machine.
 formats = []
 # threads that decode blocks at the same time, over all reads of the server; 0 = one per core.
 # Further decodes wait.
