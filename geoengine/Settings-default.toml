@@ -90,6 +90,15 @@ max_size_in_mb = 16
 # denied files are never retried
 retries = 3
 retry_timeout_seconds = 30
+# A host that rate limits requests (HTTP 429 or 503): after the retries above, a request gives its
+# connection back, all requests to the host pause, and it is sent again after the pause, however
+# often, for up to rate_limit_retry_seconds from its first attempt. Its pauses start at
+# rate_limit_pause_ms and double, up to 16 times. The reads of the host take longer meanwhile and
+# their users get the rate limit hint, as for reads of the GDAL workers
+# (`[gdal_process_pool.worker.retry] max_duration_seconds`); keep both at most a reverse proxy's
+# timeout.
+rate_limit_retry_seconds = 180
+rate_limit_pause_ms = 1000
 
 # what bounds memory
 [raster.native_reader.limits]

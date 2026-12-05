@@ -51,8 +51,10 @@ fn config() -> NativeReaderConfig {
                 max_bytes_per_read: 256 * MIB,
                 version_check: Duration::from_secs(60),
                 retries: Retries {
-                    max_retries: 3,
+                    max: 3,
                     timeout: Duration::from_secs(30),
+                    rate_limit_timeout: Duration::from_secs(10),
+                    rate_limit_pause: Duration::from_millis(50),
                 },
             },
             cog: Fetch {
