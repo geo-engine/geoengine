@@ -98,7 +98,9 @@ pub struct ReadStats {
 #[derive(Debug)]
 struct FileVersion {
     size: u64,
-    etag: Option<String>,
+    /// The conditions under which a request still reads this version. Shared, so that the
+    /// futures that hold an open file stay small.
+    unchanged: Arc<GetOptions>,
     tag: String,
 }
 
@@ -114,7 +116,7 @@ pub(super) struct FileId {
 pub struct OpenFile {
     id: Arc<FileId>,
     size: u64,
-    etag: Option<String>,
+    unchanged: Arc<GetOptions>,
     /// the misses of its reads, with `miss_bytes` a multiple of the chunk size
     fetch: Fetch,
 }
@@ -179,6 +181,9 @@ impl ByteSource {
             chunks: moka::future::Cache::builder()
                 .max_capacity(config.cache_size)
                 .weigher(|_, chunk: &Bytes| u32::try_from(chunk.len()).unwrap_or(u32::MAX))
+                // least recently used: moka's default keeps out a new entry that was asked for less
+                // often than the one it would replace, which is everything read ahead
+                .eviction_policy(moka::policy::EvictionPolicy::lru())
                 .build(),
             versions: moka::future::Cache::builder()
                 .time_to_live(config.version_check)
@@ -223,7 +228,7 @@ impl ByteSource {
                 tag: version.tag.clone(),
             }),
             size: version.size,
-            etag: version.etag.clone(),
+            unchanged: version.unchanged.clone(),
             fetch,
         })
     }
@@ -529,7 +534,7 @@ impl ByteSource {
                 path: file.location().path.clone(),
                 file: file.id.clone(),
                 file_size: file.size,
-                etag: file.etag.clone(),
+                unchanged: file.unchanged.clone(),
                 budget: self.bytes_in_flight.clone(),
                 budget_kib: self.budget_kib,
                 connections: self.host_limit(file.location()),
@@ -625,10 +630,18 @@ fn version_of(meta: &object_store::ObjectMeta) -> FileVersion {
             meta.last_modified.timestamp_nanos_opt().unwrap_or_default()
         )
     });
+    // sent as `If-Match`, which compares strongly: a weak tag would never match
+    let if_match = meta.e_tag.clone().filter(|tag| !tag.starts_with("W/"));
+    // without a strong tag, the time says whether the file changed; 0 is a server that gave none
+    let if_unmodified_since =
+        (if_match.is_none() && meta.last_modified.timestamp() != 0).then_some(meta.last_modified);
     FileVersion {
         size: meta.size,
-        // sent as `If-Match`, which compares strongly: a weak tag would never match
-        etag: meta.e_tag.clone().filter(|tag| !tag.starts_with("W/")),
+        unchanged: Arc::new(GetOptions {
+            if_match,
+            if_unmodified_since,
+            ..GetOptions::default()
+        }),
         tag,
     }
 }

@@ -140,6 +140,8 @@ impl NativeRasterReader {
             turned_down: moka::future::Cache::builder()
                 .time_to_live(config.fallback_ttl)
                 .max_capacity(config.store.header_cache_entries)
+                // moka's default keeps a new entry out of a full cache
+                .eviction_policy(moka::policy::EvictionPolicy::lru())
                 .build(),
         }
     }
@@ -377,7 +379,8 @@ impl NativeRasterReader {
         }
         let path = params.file_path.to_str()?;
         let url = if let Some(rest) = path.strip_prefix("/vsis3/") {
-            format!("s3://{rest}")
+            // a key is taken as it is, and the URL's path is percent-decoded
+            format!("s3://{}", rest.replace('%', "%25"))
         } else if let Some(rest) = path.strip_prefix("/vsicurl/") {
             rest.to_string()
         } else {
@@ -399,6 +402,11 @@ impl NativeRasterReader {
                 // an option that may change what or how GDAL reads, e.g. extra HTTP headers
                 return None;
             }
+        }
+        // GDAL would look for credentials in its environment, in files or at the machine's
+        // metadata service. This reader uses only what the options say.
+        if url.starts_with("s3://") && !options.states_credentials() {
+            return None;
         }
         let location = Location::parse(&url, options.store_options()).ok()?;
         let jp2 = is_jp2(&location);
@@ -529,6 +537,11 @@ impl S3Options {
             _ => return false,
         }
         true
+    }
+
+    /// Whether the options say how requests are signed: with keys, or not at all.
+    fn states_credentials(&self) -> bool {
+        self.no_sign_request || (self.access_key_id.is_some() && self.secret_access_key.is_some())
     }
 
     fn store_options(&self) -> StoreOptions {
@@ -1167,8 +1180,13 @@ mod tests {
             )
         };
         let s3 = |endpoint: Option<&str>| GdalDatasetParameters {
-            gdal_config_options: endpoint
-                .map(|e| vec![("AWS_S3_ENDPOINT".to_string(), e.to_string())]),
+            gdal_config_options: Some(
+                [("AWS_NO_SIGN_REQUEST", "YES")]
+                    .into_iter()
+                    .chain(endpoint.map(|e| ("AWS_S3_ENDPOINT", e)))
+                    .map(|(k, v)| (k.to_string(), v.to_string()))
+                    .collect(),
+            ),
             properties_mapping: None,
             ..at("/vsis3/bucket/a.jp2", (1, 1))
         };
@@ -1221,12 +1239,30 @@ mod tests {
         assert!(reads(&params(&format!("{server_url}/a.tif"), vec![])));
         assert!(reads(&params(
             "/vsis3/bucket/a.TIF",
-            vec![("AWS_S3_ENDPOINT", "eodata.example"), ("AWS_HTTPS", "NO")]
+            vec![
+                ("AWS_S3_ENDPOINT", "eodata.example"),
+                ("AWS_HTTPS", "NO"),
+                ("AWS_ACCESS_KEY_ID", "id"),
+                ("AWS_SECRET_ACCESS_KEY", "secret")
+            ]
         )));
         assert!(reads(&params(
             "s3://bucket/a.tiff",
-            vec![("CPL_VSIL_CURL_CHUNK_SIZE", "65536")]
+            vec![
+                ("CPL_VSIL_CURL_CHUNK_SIZE", "65536"),
+                ("AWS_NO_SIGN_REQUEST", "YES")
+            ]
         )));
+        assert!(
+            !reads(&params(
+                "/vsis3/bucket/a.tif",
+                vec![
+                    ("AWS_S3_ENDPOINT", "eodata.example"),
+                    ("AWS_ACCESS_KEY_ID", "id")
+                ]
+            )),
+            "credentials that GDAL would take from its environment"
+        );
         assert!(
             !reads(&params(&format!("{server_url}/a.nc"), vec![])),
             "not a listed format"
@@ -1249,10 +1285,22 @@ mod tests {
                 ("AWS_S3_ENDPOINT", "eodata.example"),
                 ("AWS_HTTPS", "NO"),
                 ("AWS_VIRTUAL_HOSTING", "FALSE"),
+                ("AWS_NO_SIGN_REQUEST", "YES"),
             ],
         );
         let location = native.location(&s3).unwrap();
         assert_eq!(location.to_string(), "s3://bucket/a.tif");
+
+        let percent = GdalDatasetParameters {
+            file_path: "/vsis3/bucket/a%20b.tif".into(),
+            ..s3
+        };
+        let location = native.location(&percent).unwrap();
+        assert_eq!(
+            location.to_string(),
+            "s3://bucket/a%20b.tif",
+            "the key as it is"
+        );
     }
 
     /// The server's settings name the workers' GDAL options in lower case.

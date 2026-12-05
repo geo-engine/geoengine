@@ -301,14 +301,51 @@ fn it_sends_only_strong_etags_as_if_match() {
         e_tag: e_tag.map(str::to_string),
         version: None,
     };
-    assert_eq!(
-        version_of(&meta(Some("\"abc\""))).etag.as_deref(),
-        Some("\"abc\"")
-    );
+    let strong = version_of(&meta(Some("\"abc\""))).unchanged;
+    assert_eq!(strong.if_match.as_deref(), Some("\"abc\""));
+    assert_eq!(strong.if_unmodified_since, None);
     let weak = version_of(&meta(Some("W/\"abc\"")));
-    assert_eq!(weak.etag, None);
+    assert_eq!(weak.unchanged.if_match, None);
     assert_eq!(weak.tag, "W/\"abc\"", "it still tells versions apart");
-    assert_eq!(version_of(&meta(None)).etag, None);
+    assert_eq!(version_of(&meta(None)).unchanged.if_match, None);
+    // a server that gave no time: nothing to compare
+    assert_eq!(weak.unchanged.if_unmodified_since, None);
+
+    let modified = object_store::ObjectMeta {
+        last_modified: "2026-01-02T03:04:05Z".parse().unwrap(),
+        ..meta(Some("W/\"abc\""))
+    };
+    assert_eq!(
+        version_of(&modified).unchanged.if_unmodified_since,
+        Some(modified.last_modified),
+        "without a strong tag, the time is the check"
+    );
+}
+
+/// A full cache must take what a miss read ahead, or every read of a neighbour is a request.
+#[tokio::test]
+async fn it_keeps_read_ahead_in_a_full_cache() {
+    let (_dir, server, _) = serve(Duration::ZERO);
+    let source = ByteSource::new(ByteSourceConfig {
+        cache_size: 8 * KIB,
+        ..config()
+    });
+    let ahead = Fetch {
+        miss_bytes: 4 * KIB,
+        ..FETCH
+    };
+    let file = source
+        .open(&location(&server, "a.bin"), ahead)
+        .await
+        .unwrap();
+    source.read(&file, &[0..32 * KIB]).await.unwrap();
+    source.cached_bytes().await;
+    source.read(&file, &[40 * KIB..41 * KIB]).await.unwrap();
+    source.cached_bytes().await;
+
+    let before = requests(&server);
+    source.read(&file, &[41 * KIB..44 * KIB]).await.unwrap();
+    assert_eq!(requests(&server), before);
 }
 
 /// Opens a file on a server that answers every request with `status`, and checks that it got

@@ -145,6 +145,41 @@ async fn it_refuses_what_it_does_not_read() {
     assert!(matches!(error, Error::Unsupported { .. }), "{error}");
 }
 
+/// A tile whose first part does not say how many parts it has may go on elsewhere in the file.
+#[tokio::test]
+async fn it_refuses_tiles_with_an_unknown_number_of_parts() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = write(
+        dir.path(),
+        "plain.jp2",
+        (300, 260),
+        1,
+        &["BLOCKXSIZE=128", "BLOCKYSIZE=128"],
+    );
+    let mut bytes = std::fs::read(&path).unwrap();
+    // SOT: marker, length 10, tile (2 bytes), tile-part length (4), part index, part count
+    let sots: Vec<usize> = (0..bytes.len() - 12)
+        .filter(|&i| bytes[i..i + 4] == [0xFF, 0x90, 0, 10] && bytes[i + 10..i + 12] == [0, 1])
+        .collect();
+    assert_eq!(sots.len(), 9, "one tile-part per tile");
+    for sot in sots {
+        bytes[sot + 11] = 0;
+    }
+    std::fs::write(&path, bytes).unwrap();
+
+    let (_served, server) = serve(&[&path]);
+    let store = store(Arc::new(NoDecoder));
+    let jp2 = store
+        .open_jp2(&location(&server, "plain.jp2"))
+        .await
+        .unwrap();
+    let error = store
+        .read_jp2_blocks(&jp2, 0, 0..1, 0..1)
+        .await
+        .unwrap_err();
+    assert!(matches!(error, Error::Unsupported { .. }), "{error}");
+}
+
 mod decoded {
     use super::*;
     use crate::OpenJpeg;

@@ -293,7 +293,8 @@ impl Jp2 {
                     }
                 }
             };
-            if usize::from(part.tile) != tile || part.index != 0 || part.count > 1 {
+            if usize::from(part.tile) != tile || part.index != 0 || part.count != 1 {
+                // a count of 0 is "not stated": more parts may follow that are never looked for
                 return unsupported(location, "tiles of several tile-parts");
             }
             let needed = part.needed(&self.main, reduce);
