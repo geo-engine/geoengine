@@ -19,7 +19,6 @@ moka = { workspace = true }
 object_store = { workspace = true }
 snafu = { workspace = true }
 tokio = { workspace = true }
-tokio-util = { workspace = true }
 tracing = { workspace = true }
 url = { workspace = true }
 

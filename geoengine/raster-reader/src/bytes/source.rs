@@ -22,7 +22,6 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 use tokio::sync::Semaphore;
-use tokio_util::task::AbortOnDropHandle;
 use tracing::Instrument;
 use tracing::field::Empty;
 
@@ -549,13 +548,11 @@ impl ByteSource {
                 bytes = Empty,
                 wait_ms = Empty,
             );
-            let download: Shared<Download> = async move {
-                AbortOnDropHandle::new(tokio::spawn(job.run().instrument(span)))
-                    .await
-                    .ok()
-            }
-            .boxed()
-            .shared();
+            // a task of its own, which goes on when the reads that wait for it are dropped
+            let download: Shared<Download> =
+                async move { tokio::spawn(job.run().instrument(span)).await.ok() }
+                    .boxed()
+                    .shared();
             (id, download, true)
         };
 

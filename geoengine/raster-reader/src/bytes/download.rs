@@ -1,6 +1,7 @@
 //! One download of a run of chunks: a request under the byte budget and the host's connection
 //! limit, whose chunks go into the cache and which other reads can wait for. While it waits for a
-//! connection, reads of neighbouring chunks extend it.
+//! connection, reads of neighbouring chunks extend it. Once its request is sent it finishes, even if
+//! no read waits for it any more.
 
 use super::location::Location;
 use super::source::{ChunkKey, FileId, kib, millis};
@@ -9,7 +10,7 @@ use crate::to_usize;
 use bytes::Bytes;
 use dashmap::DashMap;
 use dashmap::mapref::entry::Entry;
-use futures::future::{BoxFuture, WeakShared};
+use futures::future::{BoxFuture, Shared, WeakShared};
 use object_store::{GetOptions, GetRange, ObjectStore, path::Path};
 use std::collections::HashMap;
 use std::ops::Range;
@@ -32,16 +33,19 @@ pub(super) struct FileDownloads {
     pub chunks: HashMap<u64, InFlight>,
     /// by id, the downloads that still wait for a connection
     pub waiting: HashMap<u64, Waiting>,
+    /// By id, the downloads whose request is sent. They are held here, so that they stay shared
+    /// until they end: the request is paid for, and its bytes go into the cache.
+    pub sent: HashMap<u64, Shared<Download>>,
 }
 
 impl FileDownloads {
     pub fn is_empty(&self) -> bool {
-        self.chunks.is_empty() && self.waiting.is_empty()
+        self.chunks.is_empty() && self.waiting.is_empty() && self.sent.is_empty()
     }
 }
 
-/// A chunk being downloaded. Only the reads that wait hold the download strongly, so it is
-/// aborted when the last of them is gone, as `SingleRead` in the operators does.
+/// A chunk being downloaded. While the download waits for a connection, only the reads that wait
+/// for it hold it, so it sends no request if the last of them is gone by then.
 pub(super) struct InFlight {
     pub id: u64,
     pub download: WeakShared<Download>,
@@ -91,7 +95,10 @@ impl DownloadJob {
             .in_flight
             .get_mut(&self.file)
             .and_then(|mut downloads| {
-                let chunks = downloads.waiting.remove(&self.id)?.chunks;
+                let waiting = downloads.waiting.remove(&self.id)?;
+                // no request if no read waits for it any more
+                downloads.sent.insert(self.id, waiting.download.upgrade()?);
+                let chunks = waiting.chunks;
                 let mine = downloads.chunks.iter().filter(|(_, c)| c.id == self.id);
                 Some((chunks, mine.map(|(&index, _)| index).collect::<Vec<u64>>()))
             });
@@ -162,6 +169,7 @@ impl Drop for Registered {
         if let Entry::Occupied(mut downloads) = self.in_flight.entry(self.file.clone()) {
             downloads.get_mut().chunks.retain(|_, c| c.id != self.id);
             downloads.get_mut().waiting.remove(&self.id);
+            downloads.get_mut().sent.remove(&self.id);
             if downloads.get().is_empty() {
                 downloads.remove();
             }
