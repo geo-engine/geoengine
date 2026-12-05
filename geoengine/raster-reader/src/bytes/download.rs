@@ -67,7 +67,8 @@ pub(super) struct DownloadJob {
     pub path: Path,
     pub file: Arc<FileId>,
     pub file_size: u64,
-    pub etag: Option<String>,
+    /// the conditions under which the request still reads the version of `file`
+    pub unchanged: GetOptions,
     pub budget: Arc<Semaphore>,
     /// all permits of `budget`: a request asks for at most these
     pub budget_kib: u32,
@@ -130,8 +131,7 @@ impl DownloadJob {
                 &self.path,
                 GetOptions {
                     range: Some(GetRange::Bounded(range.clone())),
-                    if_match: self.etag.clone(),
-                    ..GetOptions::default()
+                    ..self.unchanged.clone()
                 },
             )
             .await
