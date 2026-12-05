@@ -812,7 +812,9 @@ impl QuotaCheck for NoQuota {
 }
 
 /// The native raster reader as the server's default settings make it, with both formats on and
-/// every host trusted.
+/// every host trusted. `GEOENGINE_BENCH_NATIVE_CACHE_MB`, `GEOENGINE_BENCH_CONNECTIONS`,
+/// `GEOENGINE_BENCH_DECODE_THREADS` and `GEOENGINE_BENCH_JP2_THREADS` change its byte cache,
+/// connections per host, decode threads in all and threads per JPEG 2000 decode.
 pub fn native_reader() -> Arc<geoengine_operators::source::native_read::NativeRasterReader> {
     use geoengine_operators::source::native_read::{
         ByteSourceConfig, Fetch, HeaderLimits, Jp2Decoding, NativeFormat, NativeRasterReader,
@@ -826,8 +828,12 @@ pub fn native_reader() -> Arc<geoengine_operators::source::native_read::NativeRa
                 chunk_size: 64 * 1024,
                 merge_gap: MIB,
                 max_request_size: 16 * MIB,
-                cache_size: 2048 * MIB,
-                connections_per_host: std::num::NonZeroUsize::new(8).unwrap(),
+                cache_size: env_number("GEOENGINE_BENCH_NATIVE_CACHE_MB", 2048) * MIB,
+                connections_per_host: std::num::NonZeroUsize::new(env_number(
+                    "GEOENGINE_BENCH_CONNECTIONS",
+                    8,
+                ) as usize)
+                .unwrap(),
                 max_bytes_in_flight: 256 * MIB,
                 max_bytes_per_read: 256 * MIB,
                 version_check: Duration::from_secs(60),
@@ -851,13 +857,22 @@ pub fn native_reader() -> Arc<geoengine_operators::source::native_read::NativeRa
                 max_decoded_bytes_per_read: 512 * MIB,
             },
             header_cache_entries: 4096,
-            decode_threads: 0,
+            decode_threads: env_number("GEOENGINE_BENCH_DECODE_THREADS", 0) as usize,
         },
         jp2_decoding: Jp2Decoding {
-            threads: std::num::NonZeroU16::new(4).unwrap(),
+            threads: std::num::NonZeroU16::new(env_number("GEOENGINE_BENCH_JP2_THREADS", 4) as u16)
+                .unwrap(),
             trusted_hosts: vec!["*".to_string()],
         },
         fallback_ttl: Duration::from_secs(3600),
     };
     Arc::new(NativeRasterReader::new(&config, std::iter::empty()))
+}
+
+/// The number in the environment variable `name`, or `default`.
+fn env_number(name: &str, default: u64) -> u64 {
+    std::env::var(name)
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(default)
 }
