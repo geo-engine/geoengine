@@ -410,9 +410,10 @@ mod tests {
             assert!(!part.packets.is_empty(), "GDAL writes packet lengths");
             let part_bytes = &file[usize::try_from(at).unwrap()..];
             for reduce in 0..3_u8 {
-                let needed = part.needed(&header, reduce);
-                let cut = index::cut_out("tiles.jp2", &header, &file, 0, &part, part_bytes, needed)
-                    .unwrap();
+                let packets = header.packets_up_to(tile, header.levels - reduce);
+                let needed = part.needed(packets);
+                let cut = [(part.clone(), needed, part_bytes)];
+                let cut = index::cut_out("tiles.jp2", &header, &file, 0, &cut).unwrap();
                 let got = OpenJpeg::default()
                     .decode("tiles.jp2", &cut, tile, u32::from(reduce))
                     .unwrap();
