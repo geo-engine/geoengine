@@ -73,9 +73,13 @@ impl RasterStore {
             source: Arc::new(ByteSource::new(config.bytes)),
             headers: moka::future::Cache::builder()
                 .max_capacity(config.header_cache_entries)
+                // see the chunk cache of the byte source
+                .eviction_policy(moka::policy::EvictionPolicy::lru())
                 .build(),
             jp2_headers: moka::future::Cache::builder()
                 .max_capacity(config.header_cache_entries)
+                // see the chunk cache of the byte source
+                .eviction_policy(moka::policy::EvictionPolicy::lru())
                 .build(),
             cog: config.cog,
             jp2: config.jp2,
