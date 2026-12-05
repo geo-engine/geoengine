@@ -7,7 +7,7 @@ use geoengine_datatypes::primitives::{CacheTtlSeconds, MAX_CACHE_TTL_SECONDS, Ti
 use geoengine_datatypes::util::test::TestDefault;
 use geoengine_expression::ExpressionDependencies;
 use geoengine_operators::cache::new_raster_cache::{
-    BlockReadMode, DEFAULT_MIN_BLOCK_TTL_SECONDS, NewRasterCacheEnum,
+    BlockReadMode, DEFAULT_MIN_BLOCK_TTL_SECONDS, NewRasterCacheEnum, SingleFlightErrors,
 };
 use geoengine_operators::processing::ExpressionCacheConfig;
 use geoengine_operators::util::WarpMethods;
@@ -859,6 +859,15 @@ pub struct Cache {
     pub block_reads: BlockReadMode,
     /// With block reads, the least time file blocks and headers stay cached
     pub min_block_ttl_seconds: u32,
+    /// With the new raster cache, joins concurrent misses of the same tile into one computation:
+    /// the first miss computes the tile, the others wait for it. Without it, every concurrent miss
+    /// computes the tile, so the work of shared inputs is repeated.
+    /// See `NewRasterCacheEnum::with_single_flight`.
+    pub single_flight_tiles: bool,
+    /// With `single_flight_tiles`, what the misses that joined a failed computation of a tile get:
+    /// "share" the error of the computation, or "retry" by computing the tile again.
+    /// See `NewRasterCacheEnum::with_single_flight_errors`.
+    pub single_flight_errors: SingleFlightErrors,
 }
 
 impl Cache {
@@ -883,7 +892,9 @@ impl Cache {
             Arc::new(
                 NewRasterCacheEnum::new_lru(self.new_raster_cache_size_in_bytes())
                     .with_min_block_ttl(CacheTtlSeconds::new(self.min_block_ttl_seconds))
-                    .with_block_read_mode(self.block_reads),
+                    .with_block_read_mode(self.block_reads)
+                    .with_single_flight(self.single_flight_tiles)
+                    .with_single_flight_errors(self.single_flight_errors),
             )
         })
     }
@@ -953,6 +964,8 @@ impl TestDefault for Cache {
             default_ttl_seconds: 0,
             block_reads: BlockReadMode::Auto,
             min_block_ttl_seconds: DEFAULT_MIN_BLOCK_TTL_SECONDS,
+            single_flight_tiles: true,
+            single_flight_errors: SingleFlightErrors::Share,
         }
     }
 }
@@ -1451,6 +1464,59 @@ mod tests {
             }
             .validate()
             .is_err()
+        );
+    }
+
+    #[test]
+    fn it_gives_the_new_raster_cache_the_single_flight_setting() {
+        let cache = |single_flight_tiles| Cache {
+            enabled: true,
+            enable_new_raster_cache: true,
+            single_flight_tiles,
+            ..Cache::test_default()
+        };
+        assert!(cache(true).new_raster_cache().unwrap().single_flight());
+        assert!(!cache(false).new_raster_cache().unwrap().single_flight());
+        assert!(
+            default_element::<Cache>().single_flight_tiles,
+            "single flight is on in the default settings"
+        );
+    }
+
+    #[test]
+    fn it_gives_the_new_raster_cache_the_single_flight_errors_setting() {
+        let cache = |single_flight_errors| Cache {
+            enabled: true,
+            enable_new_raster_cache: true,
+            single_flight_errors,
+            ..Cache::test_default()
+        };
+        assert_eq!(
+            cache(SingleFlightErrors::Retry)
+                .new_raster_cache()
+                .unwrap()
+                .single_flight_errors(),
+            SingleFlightErrors::Retry
+        );
+        assert_eq!(
+            cache(SingleFlightErrors::Share)
+                .new_raster_cache()
+                .unwrap()
+                .single_flight_errors(),
+            SingleFlightErrors::Share
+        );
+        assert_eq!(
+            default_element::<Cache>().single_flight_errors,
+            SingleFlightErrors::Share,
+            "failed computations share their error in the default settings"
+        );
+        assert_eq!(
+            serde_json::from_str::<SingleFlightErrors>("\"retry\"").unwrap(),
+            SingleFlightErrors::Retry
+        );
+        assert_eq!(
+            serde_json::from_str::<SingleFlightErrors>("\"share\"").unwrap(),
+            SingleFlightErrors::Share
         );
     }
 

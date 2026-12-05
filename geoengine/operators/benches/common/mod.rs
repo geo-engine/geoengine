@@ -50,6 +50,7 @@ use geoengine_datatypes::{
     util::Identifier,
 };
 use geoengine_operators::{
+    cache::new_raster_cache::CacheStats,
     call_on_generic_raster_processor,
     engine::{
         GdalReadAhead, InitializedRasterOperator, MetaData, MockExecutionContext, MockQueryContext,
@@ -719,6 +720,18 @@ async fn count<P: RasterQueryProcessor + ?Sized>(
     // a query without tiles means a broken case (wrong time or area), not a fast one
     assert_ne!(tiles, 0);
     (tiles, empty)
+}
+
+/// The cache statistics of the operations between `before` and `after`, field by field.
+pub fn cache_stats_since(after: CacheStats, before: CacheStats) -> CacheStats {
+    CacheStats {
+        hits: after.hits - before.hits,
+        misses: after.misses - before.misses,
+        stored: after.stored - before.stored,
+        inserts_joined: after.inserts_joined - before.inserts_joined,
+        reads_joined: after.reads_joined - before.reads_joined,
+        tiles_joined: after.tiles_joined - before.tiles_joined,
+    }
 }
 
 /// A benchmark group with flat sampling: the iterations here take milliseconds to a second, so
