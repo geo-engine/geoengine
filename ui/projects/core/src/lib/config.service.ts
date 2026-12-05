@@ -63,7 +63,7 @@ export interface ConfigMap {
 export type Basemaps = Record<string, Basemap>;
 
 export interface Basemap {
-    readonly TYPE: Wms['TYPE'] | VectorTiles['TYPE'];
+    readonly TYPE: Wms['TYPE'] | VectorTiles['TYPE'] | FlatGeobuf['TYPE'];
     readonly URL: string;
     readonly ATTRIBUTION: string;
 }
@@ -86,6 +86,18 @@ export interface VectorTiles extends Basemap {
     readonly LAYER_EXTENTS: Record<string, [number, number, number, number]>;
     readonly MAX_ZOOM: number;
 }
+
+/** Features of a FlatGeobuf file in EPSG:4326 at `URL`, which the browser loads whole and reprojects, so they are available in every projection. */
+export interface FlatGeobuf extends Basemap {
+    readonly TYPE: 'FGB';
+}
+
+/** The land of Natural Earth, which comes with the UI. It is shown if the selected basemap is not available for the projection. */
+export const FALLBACK_BASEMAP: FlatGeobuf = {
+    TYPE: 'FGB',
+    URL: 'assets/fallback-base-layer/ne_50m_land.fgb',
+    ATTRIBUTION: 'Made with Natural Earth.',
+};
 
 interface Time {
     readonly ALLOW_RANGES: boolean;

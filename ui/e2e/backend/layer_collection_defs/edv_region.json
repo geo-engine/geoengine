@@ -1,0 +1,8 @@
+{
+    "id": "d4f7a1c3-8b2e-4d6f-a5c9-3e1b7d2f6a80",
+    "name": "World",
+    "description": "A region of the EOdyssey test catalogue",
+    "collections": [],
+    "layers": ["e5a8c2f4-9d1b-4f7e-b6a3-4c2d8e1f7b90"],
+    "properties": [["edv:crs", "EPSG:4326"]]
+}

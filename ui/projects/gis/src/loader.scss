@@ -1,0 +1,77 @@
+// The loading screen of `index.html`, shown until the app replaces the content of `<geoengine-root>`.
+// Every flavor includes it in its global styles with its own logo and colors, so all of them share one `index.html`.
+// Production builds inline these rules into `index.html` (critical CSS), so the loader shows before the stylesheets have loaded.
+
+/// @param $logo `url()` of the logo in the center, relative to the stylesheet that includes the mixin, so that the build bundles it
+/// @param $logo-aspect-ratio width / height of the logo
+/// @param $logo-width width of the logo; it has to fit into the spinner
+/// @param $background background color
+/// @param $background-light background color if the user prefers a light color scheme, or `null` to keep `$background`
+@mixin loader($logo, $logo-aspect-ratio, $logo-width, $background, $background-light: null) {
+    .geoengine-loader {
+        --loader-width: 30vw;
+
+        position: fixed;
+        inset: 0;
+        overflow: hidden;
+        background: $background;
+
+        @if $background-light {
+            @media (prefers-color-scheme: light) {
+                background: $background-light;
+            }
+        }
+    }
+
+    .geoengine-loader-logo {
+        position: absolute;
+        left: calc(50% - #{$logo-width} / 2);
+        top: calc(50% - #{$logo-width} / #{$logo-aspect-ratio} / 2);
+        width: $logo-width;
+        height: calc(#{$logo-width} / #{$logo-aspect-ratio});
+        background: $logo center / contain no-repeat;
+        opacity: 0.87;
+    }
+
+    .geoengine-loader-spinner {
+        position: absolute;
+        left: calc(50% - var(--loader-width) / 2);
+        top: calc(50% - var(--loader-width) / 2);
+        width: var(--loader-width);
+        height: var(--loader-width);
+        box-sizing: border-box;
+        border-radius: 50%;
+        border-top: 4px solid rgba(245, 245, 245, 1);
+        border-right: 4px solid transparent;
+        animation: geoengine-loader-rotation 1s linear infinite;
+
+        &::after {
+            content: '';
+            position: absolute;
+            left: 0;
+            top: 0;
+            width: var(--loader-width);
+            height: var(--loader-width);
+            box-sizing: border-box;
+            border-radius: 50%;
+            border-left: 4px solid rgba(245, 245, 245, 0.12);
+            border-bottom: 4px solid transparent;
+            animation: geoengine-loader-rotation 0.5s linear infinite reverse;
+
+            @if $background-light {
+                @media (prefers-color-scheme: light) {
+                    border-left-color: rgba(245, 245, 245, 0.5);
+                }
+            }
+        }
+    }
+
+    @keyframes geoengine-loader-rotation {
+        0% {
+            transform: rotate(0deg);
+        }
+        100% {
+            transform: rotate(360deg);
+        }
+    }
+}
