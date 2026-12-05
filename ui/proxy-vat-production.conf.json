@@ -1,0 +1,8 @@
+{
+    "/api/**": {
+        "target": "https://vat.gfbio.org/",
+        "changeOrigin": true,
+        "secure": false,
+        "logLevel": "debug"
+    }
+}

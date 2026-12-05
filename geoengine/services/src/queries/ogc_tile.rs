@@ -239,6 +239,10 @@ pub async fn render_tile<C: ApplicationContext>(
         .symbology
         .and_then(Symbology::into_raster_symbology)
         .map(|symbology| symbology.raster_colorizer);
+    // the user knows the layer's processing graph, not the one around it that the tile is read
+    // with; its id is the hash of the graph, as `/layers/{provider}/{layer}/processingGraphId`
+    // registers it, so that no tile writes to the database for it
+    let layer_processing_graph = ProcessingGraphId::from_hash(&layer.processing_graph);
     let tile = tile_on_grid(
         layer.processing_graph,
         &execution_context,
@@ -264,6 +268,7 @@ pub async fn render_tile<C: ApplicationContext>(
 
     let (processor, query_ctx, computation_id) = create_query_processor_and_query_context(
         tile.processing_graph,
+        layer_processing_graph,
         &tile.initialized_operator,
         &ctx,
     )
@@ -401,6 +406,10 @@ pub async fn render_coverage_tile<C: ApplicationContext>(
 
     let layer = load_tile_layer::<C>(&ctx, &query).await?;
 
+    // the user knows the layer's processing graph, not the one around it that the tile is read
+    // with; its id is the hash of the graph, as `/layers/{provider}/{layer}/processingGraphId`
+    // registers it, so that no tile writes to the database for it
+    let layer_processing_graph = ProcessingGraphId::from_hash(&layer.processing_graph);
     // nearest neighbour, so that the values are values of the data
     let tile = tile_on_grid(layer.processing_graph, &execution_context, &query, |_| {
         Ok((WarpMethods::NEAREST, ()))
@@ -422,6 +431,7 @@ pub async fn render_coverage_tile<C: ApplicationContext>(
 
     let (processor, query_ctx, computation_id) = create_query_processor_and_query_context(
         tile.processing_graph,
+        layer_processing_graph,
         &tile.initialized_operator,
         &ctx,
     )
@@ -443,8 +453,11 @@ pub async fn render_coverage_tile<C: ApplicationContext>(
     Ok((image_bytes, cache_hint, computation_id))
 }
 
+/// `reported_processing_graph` is the processing graph that rate limited reads are reported as,
+/// see [`SessionContext::query_context_reported_as`].
 async fn create_query_processor_and_query_context<C: SessionContext>(
     processing_graph: ProcessingGraph,
+    reported_processing_graph: ProcessingGraphId,
     initialized_operator: &dyn InitializedRasterOperator,
     ctx: &C,
 ) -> OgcApiResult<(TypedRasterQueryProcessor, C::QueryContext, ComputationId)> {
@@ -454,7 +467,11 @@ async fn create_query_processor_and_query_context<C: SessionContext>(
         .instrument(debug_span!("register_processing_graph"))
         .await?; // TODO: can we get this without re-registering it?
     let computation_id = ComputationId::new();
-    let query_ctx = ctx.query_context(processing_graph_id, computation_id)?;
+    let query_ctx = ctx.query_context_reported_as(
+        processing_graph_id,
+        computation_id,
+        reported_processing_graph,
+    )?;
 
     let query_processor = initialized_operator
         .query_processor()

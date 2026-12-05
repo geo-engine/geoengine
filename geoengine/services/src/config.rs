@@ -614,6 +614,19 @@ pub struct GdalProcessPool {
     pub header_cache_entries: NonZeroUsize,
     #[serde(default)]
     pub worker: GdalProcessPoolWorkerConfig,
+    pub throttling: GdalProcessPoolThrottling,
+}
+
+/// How rate limits of data sources that GDAL workers read from are handled.
+#[serde_with::serde_as]
+#[derive(Debug, Clone, Copy, Deserialize)]
+pub struct GdalProcessPoolThrottling {
+    /// Without a new rate limit for this long after the last of the pauses that its rate limits
+    /// announced ends, a processing graph is not reported as waiting for rate limited reads
+    /// anymore. Whole seconds in the settings.
+    #[serde(rename = "status_expiry_seconds")]
+    #[serde_as(as = "serde_with::DurationSeconds<u64>")]
+    pub status_expiry: Duration,
 }
 
 impl GdalProcessPool {
@@ -1239,6 +1252,9 @@ mod tests {
             header_cache_entries:
                 geoengine_operators::source::gdal_worker_process::DEFAULT_HEADER_CACHE_ENTRIES,
             worker: GdalProcessPoolWorkerConfig::default(),
+            throttling: GdalProcessPoolThrottling {
+                status_expiry: Duration::from_secs(30),
+            },
         }
     }
 
@@ -1315,8 +1331,9 @@ mod tests {
         assert_eq!(
             retry(None, None),
             WorkerRetryConfig {
-                max_backoff_seconds: 8,
-                max_duration_seconds: 180,
+                max_backoff: Duration::from_secs(8),
+                max_duration: Duration::from_secs(180),
+                rate_limit_wait_in_worker: Duration::from_secs(2),
             }
         );
         // a local file may set one limit and keeps the other; the environment wins
@@ -1324,17 +1341,48 @@ mod tests {
         assert_eq!(
             retry(Some(local), None),
             WorkerRetryConfig {
-                max_backoff_seconds: 2,
-                max_duration_seconds: 180,
+                max_backoff: Duration::from_secs(2),
+                ..WorkerRetryConfig::default()
             }
         );
         assert_eq!(
             retry(Some(local), Some("20")),
             WorkerRetryConfig {
-                max_backoff_seconds: 2,
-                max_duration_seconds: 20,
+                max_backoff: Duration::from_secs(2),
+                max_duration: Duration::from_secs(20),
+                ..WorkerRetryConfig::default()
             }
         );
+    }
+
+    #[test]
+    fn it_reads_the_status_expiry_of_rate_limits_in_seconds() {
+        let expiry = |env: Option<&str>| {
+            let config = Config::builder()
+                .add_source(default_settings())
+                .add_source(
+                    Environment::with_prefix("geoengine")
+                        .separator("__")
+                        .source(Some(
+                            env.map(|env| {
+                                (
+                                "GEOENGINE__GDAL_PROCESS_POOL__THROTTLING__STATUS_EXPIRY_SECONDS"
+                                    .to_string(),
+                                env.to_string(),
+                            )
+                            })
+                            .into_iter()
+                            .collect(),
+                        )),
+                )
+                .build()
+                .unwrap();
+            let pool: GdalProcessPool = config.get(GdalProcessPool::KEY).unwrap();
+            pool.throttling.status_expiry
+        };
+
+        assert_eq!(expiry(None), Duration::from_secs(30));
+        assert_eq!(expiry(Some("5")), Duration::from_secs(5));
     }
 
     #[test]

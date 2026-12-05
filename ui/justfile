@@ -32,7 +32,7 @@ lint fix="false" only-errors="" project="": common::_clear (format fix)
 build project="gis": common::_clear
     npm run build-prod:{{ project }}
 
-[arg("type", long="type", help="Run type, e.g., `local` or `nightly`.")]
+[arg("type", long="type", help="Run type, e.g., `local`, `nightly`, `staging` or `production`.")]
 run project="gis" type="local": common::_clear
     rm -rf dist/common \
            dist/core
@@ -47,6 +47,49 @@ test ci="false" project="" include="" filter="": common::_clear
         {{ project }} \
         {{ if include == "" { "" } else { "--include=" + include } }} \
         {{ if filter == "" { "" } else { '--filter="' + filter + '"' } }}
+
+# Run a clean backend with the test data of the screenshots (`e2e/backend`), in its own schema `screenshots`.
+[arg("prebuilt", long="prebuilt", value="true", help="Whether to start the debug binary that is already built, e.g. in CI, instead of building it with cargo.")]
+[group("screenshots")]
+screenshot-backend prebuilt="false": common::_clear
+    cd ../geoengine && \
+        GEOENGINE__POSTGRES__SCHEMA=screenshots \
+        GEOENGINE__POSTGRES__CLEAR_DATABASE_ON_START=true \
+        GEOENGINE__WEB__EXTERNAL_ADDRESS=http://localhost:3030/api \
+        GEOENGINE__DATAPROVIDER__LAYER_DEFS_PATH=../ui/e2e/backend/layer_defs \
+        GEOENGINE__DATAPROVIDER__LAYER_COLLECTION_DEFS_PATH=../ui/e2e/backend/layer_collection_defs \
+        {{ if prebuilt == "true" { "./target/debug/geoengine-server" } else { "just run" } }}
+
+# Compare the apps with `docs/screenshots` without writing images. Needs `just ui screenshot-backend`.
+[group("screenshots")]
+test-screenshots app="": common::_clear
+    #!/usr/bin/env bash
+    set -euo pipefail
+    # check every app, even if one fails, and fail at the end
+    failed=""
+    for app in {{ if app == "" { "gis vat eodyssey" } else { app } }}; do
+        SCREENSHOT_APP="$app" npx playwright test --update-snapshots=none || failed="$failed $app"
+    done
+    if [ -n "$failed" ]; then
+        echo "Screenshots failed for:$failed (reports in playwright-report/<app>)"
+        exit 1
+    fi
+
+# Update the screenshots in `docs/screenshots` that changed visibly, and add missing ones. Rewrite all of them with `--force`.
+[arg("force", long="force", value="true", help="Whether to rewrite all screenshots, even those without visible changes.")]
+[group("screenshots")]
+update-screenshots force="false" app="": common::_clear
+    #!/usr/bin/env bash
+    set -euo pipefail
+    # check every app, even if one fails, and fail at the end
+    failed=""
+    for app in {{ if app == "" { "gis vat eodyssey" } else { app } }}; do
+        SCREENSHOT_APP="$app" npx playwright test --update-snapshots={{ if force == "true" { "all" } else { "changed" } }} || failed="$failed $app"
+    done
+    if [ -n "$failed" ]; then
+        echo "Screenshots failed for:$failed (reports in playwright-report/<app>)"
+        exit 1
+    fi
 
 [group("update")]
 update-step1-angular: common::_clear install && (lint "true" "--quiet" "gis")
