@@ -1824,6 +1824,11 @@ impl GdalPoolDispatcher {
         self
     }
 
+    /// Who hears of the rate limited reads of this dispatcher.
+    pub fn read_status_listener(&self) -> &Arc<dyn ReadStatusListener> {
+        &self.read_status_listener
+    }
+
     /// Read gdal tiles.
     ///
     /// Identical concurrent tile requests are coalesced via a leader/follower mechanism: the

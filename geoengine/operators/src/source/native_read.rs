@@ -13,6 +13,7 @@
 
 use crate::source::gdal_worker_process::{
     FileNotFoundHandling, GdalDatasetGeoTransform, GdalDatasetParameters, GdalMetadataMapping,
+    ObservedThrottle, ReadId, ReadStatusListener, ReportedThrottles, ThrottleEvent,
 };
 use crate::source::grid_and_properties::GridAndProperties;
 use crate::source::level_source::{
@@ -156,6 +157,40 @@ impl NativeRasterReader {
     pub fn clear(&self) {
         self.store.clear();
         self.turned_down.invalidate_all();
+    }
+
+    /// Runs `read`, a read of the file of `params`, and reports the rate limits of the file's
+    /// host meanwhile to `listener`, as the GDAL workers report those of their reads. The host's
+    /// requests pause after a rate limit, whichever read it hit, so every read of the host takes
+    /// longer then.
+    pub async fn reporting_rate_limits<T>(
+        &self,
+        params: &GdalDatasetParameters,
+        listener: &dyn ReadStatusListener,
+        read: impl Future<Output = T>,
+    ) -> T {
+        let Some(location) = self.location(params) else {
+            return read.await;
+        };
+        let mut rate_limits = self.store.rate_limits(&location);
+        let id = ReadId::next();
+        // ends the reported read when this read is done or dropped
+        let mut reported = ReportedThrottles::new(listener);
+        tokio::pin!(read);
+        loop {
+            tokio::select! {
+                result = &mut read => return result,
+                Ok(()) = rate_limits.changed() => {
+                    if let Some(limit) = *rate_limits.borrow_and_update() {
+                        let event = ThrottleEvent {
+                            http_status: limit.http_status,
+                            retry_in: limit.retry_in,
+                        };
+                        reported.report(id, ObservedThrottle { event, at: limit.at });
+                    }
+                }
+            }
+        }
     }
 
     /// Whether it reads the file of `params`: a remote file with a listed extension and options
@@ -783,8 +818,8 @@ mod tests {
     use crate::cache::new_raster_cache::NewRasterCacheEnum;
     use crate::source::gdal_read::{BlockIo, TilePlan, assemble_tile};
     use crate::source::gdal_worker_process::{
-        DEFAULT_HEADER_CACHE_ENTRIES, GdalMetadataMapping, GdalProcessPool, GdalProcessPoolAccess,
-        GdalReaderMode, OverviewReaderState, ReaderState, WorkerConfig,
+        DEFAULT_HEADER_CACHE_ENTRIES, GdalMetadataMapping, GdalPoolDispatcher, GdalProcessPool,
+        GdalProcessPoolAccess, GdalReaderMode, OverviewReaderState, ReaderState, WorkerConfig,
     };
     use geoengine_datatypes::primitives::{CacheHint, CacheTtlSeconds, TimeInterval};
     use geoengine_datatypes::raster::{
@@ -810,8 +845,10 @@ mod tests {
                     max_bytes_per_read: 256 * MIB,
                     version_check: Duration::from_secs(60),
                     retries: Retries {
-                        max_retries: 3,
+                        max: 3,
                         timeout: Duration::from_secs(30),
+                        rate_limit_timeout: Duration::from_secs(10),
+                        rate_limit_pause: Duration::from_millis(50),
                     },
                 },
                 cog: Fetch {
@@ -890,7 +927,16 @@ mod tests {
         pool: &Arc<GdalProcessPool>,
         native: Option<Arc<NativeRasterReader>>,
     ) -> Vec<RasterTile2D<u8>> {
-        let gdal_worker = pool.get_gdal_worker();
+        tiles_through(params, level, pool.get_gdal_worker(), native).await
+    }
+
+    /// [`tiles`] with the GDAL reads, and the listener of rate limits, of `gdal_worker`.
+    async fn tiles_through(
+        params: &GdalDatasetParameters,
+        level: usize,
+        gdal_worker: GdalPoolDispatcher,
+        native: Option<Arc<NativeRasterReader>>,
+    ) -> Vec<RasterTile2D<u8>> {
         let cache = Arc::new(NewRasterCacheEnum::new_lru(100_000_000));
         let blocks = BlockIo::new(cache, gdal_worker.clone(), CacheTtlSeconds::new(60))
             .with_native_reader(native);
@@ -1056,6 +1102,94 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// Counts the calls of a [`ReadStatusListener`].
+    #[derive(Default)]
+    struct CountingListener {
+        throttled: std::sync::atomic::AtomicUsize,
+        first: std::sync::atomic::AtomicUsize,
+        ended: std::sync::atomic::AtomicUsize,
+    }
+
+    impl ReadStatusListener for CountingListener {
+        fn read_throttled(&self, _: ReadId, throttle: ObservedThrottle, first: bool) {
+            assert_eq!(throttle.event.http_status, 429);
+            self.throttled
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            self.first
+                .fetch_add(usize::from(first), std::sync::atomic::Ordering::Relaxed);
+        }
+
+        fn throttled_read_ended(&self, _: ReadId) {
+            self.ended
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+
+    /// A host that rate limits: the native reads wait and give the same tiles, and the listener
+    /// of the query hears of each rate limited read and of its end.
+    #[tokio::test]
+    async fn it_waits_out_rate_limits_and_tells_the_listener() {
+        use geoengine_raster_reader::test_server::RateLimit;
+        use std::num::NonZeroU32;
+        use std::sync::atomic::Ordering;
+        let limit = RateLimit {
+            requests: NonZeroU32::new(5).unwrap(),
+            per: Duration::from_secs(1),
+            burst: NonZeroU32::new(1).unwrap(),
+        };
+        let directory: std::path::PathBuf = test_data!("raster").into();
+        let limited = RangeServer::start_rate_limited(directory.clone(), Duration::ZERO, limit);
+        let unlimited = RangeServer::start(directory, Duration::ZERO);
+        let mut config = config();
+        // without the store's own retries, so that each rate limit reaches the reader
+        config.store.bytes.retries.max = 0;
+        let native = Arc::new(NativeRasterReader::new(&config, std::iter::empty()));
+        let listener = Arc::new(CountingListener::default());
+        let pool = pool();
+        let gdal_worker = pool
+            .get_gdal_worker()
+            .with_read_status_listener(listener.clone());
+
+        // two files right after each other: more than the host answers
+        for file in [
+            "cloud_optimized_geotiff_from_stream_compressed.tiff",
+            "geotiff_with_mask_from_stream_compressed.tiff",
+        ] {
+            let natively = tiles_through(
+                &remote(&limited, file, (600, 600)),
+                1,
+                gdal_worker.clone(),
+                Some(native.clone()),
+            )
+            .await;
+            let with_gdal = tiles(
+                &remote(&unlimited, file, (600, 600)),
+                1,
+                &self::pool(),
+                None,
+            )
+            .await;
+            assert_eq!(natively.len(), with_gdal.len());
+            for (native_tile, gdal_tile) in natively.iter().zip(&with_gdal) {
+                assert_eq!(native_tile.grid_array, gdal_tile.grid_array, "{file}");
+            }
+        }
+        assert!(limited.requests_answered_with_429() > 0, "the host limited");
+        assert_eq!(
+            pool.request_stats().reads,
+            0,
+            "no worker read the limited host"
+        );
+        let first = listener.first.load(Ordering::Relaxed);
+        assert!(first > 0, "the listener heard of a rate limited read");
+        assert!(listener.throttled.load(Ordering::Relaxed) >= first);
+        assert_eq!(
+            listener.ended.load(Ordering::Relaxed),
+            first,
+            "each ended once"
+        );
     }
 
     #[tokio::test]

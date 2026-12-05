@@ -883,6 +883,10 @@ pub struct NativeReaderRequests {
     pub retries: usize,
     /// the time after which a request is not retried any more
     pub retry_timeout_seconds: u64,
+    /// how long a request that the host rate limits is sent again
+    pub rate_limit_retry_seconds: u64,
+    /// the first pause of a rate limited request
+    pub rate_limit_pause_ms: u64,
 }
 
 /// What bounds the reader's memory (`[raster.native_reader.limits]`).
@@ -959,8 +963,12 @@ impl NativeRasterReader {
                     max_bytes_per_read: self.limits.max_read_mb * MB,
                     version_check: Duration::from_secs(self.cache.version_check_seconds),
                     retries: Retries {
-                        max_retries: self.requests.retries,
+                        max: self.requests.retries,
                         timeout: Duration::from_secs(self.requests.retry_timeout_seconds),
+                        rate_limit_timeout: Duration::from_secs(
+                            self.requests.rate_limit_retry_seconds,
+                        ),
+                        rate_limit_pause: Duration::from_millis(self.requests.rate_limit_pause_ms),
                     },
                 },
                 cog: self.cog.into(),

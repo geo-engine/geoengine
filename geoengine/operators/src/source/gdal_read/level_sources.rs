@@ -55,7 +55,9 @@ impl LevelSources {
         file: &GdalDatasetParameters,
     ) -> Result<Option<RasterInfo>, LevelReadError> {
         if let Some(native) = self.native_for(file) {
-            match native.raster_info(file).await {
+            let listener = &**self.gdal.read_status_listener();
+            let read = Box::pin(native.raster_info(file));
+            match native.reporting_rate_limits(file, listener, read).await {
                 Err(LevelReadError::NotRead { file, source }) => not_read(&file, &*source),
                 answer => return answer,
             }
@@ -71,7 +73,10 @@ impl LevelSources {
         window: GridBoundingBox2D,
     ) -> Result<LevelRead<T>, LevelReadError> {
         if let Some(native) = self.native_for(file) {
-            match native.read_level(file, factor, window).await {
+            let listener = &**self.gdal.read_status_listener();
+            // boxed: the futures of block reads that hold it stay small
+            let read = Box::pin(native.read_level(file, factor, window));
+            match native.reporting_rate_limits(file, listener, read).await {
                 Err(LevelReadError::NotRead { file, source }) => not_read(&file, &*source),
                 answer => return answer,
             }

@@ -89,6 +89,14 @@ impl RasterStore {
         }
     }
 
+    /// The rate limits of the host of `location` from now on, see [`ByteSource::rate_limits`].
+    pub fn rate_limits(
+        &self,
+        location: &Location,
+    ) -> tokio::sync::watch::Receiver<Option<crate::RateLimited>> {
+        self.source.rate_limits(location)
+    }
+
     /// Forgets everything cached: downloaded bytes, file versions and headers.
     pub fn clear(&self) {
         self.source.clear();

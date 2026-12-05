@@ -73,6 +73,19 @@ pub type Result<T, E = Error> = std::result::Result<T, E>;
 impl Error {
     /// The error of a store operation on `location`. Missing and denied files are told apart from
     /// other failures, as they are never retried.
+    /// The HTTP status of a store that rate limits requests, if this is its answer: 429, or 503 as
+    /// S3 answers.
+    pub fn rate_limit_status(&self) -> Option<u16> {
+        let Self::Store { source, .. } = self else {
+            return None;
+        };
+        // `object_store` gives the status only in the text of its error
+        let text = source.to_string();
+        [429, 503]
+            .into_iter()
+            .find(|status| text.contains(&format!("status code: {status}")))
+    }
+
     pub(crate) fn from_store(
         location: &impl std::fmt::Display,
         error: object_store::Error,

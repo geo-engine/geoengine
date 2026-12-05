@@ -13,7 +13,7 @@ use tracing::Instrument;
 
 use crate::source::gdal_worker_process::{
     FileNotFoundHandling, GdalDatasetParameters, GdalPoolDispatcher, GdalProcessPoolError,
-    GridAndProperties,
+    GridAndProperties, ReadStatusListener,
     process_common::{
         GdalReadAdvise, GdalReadWindow, GdalRequest, IpcChannelMessage, IpcChannelMessagePayload,
         IpcProcessError, IpcProcessGdalErrorKind, RasterInfo,
@@ -100,6 +100,11 @@ impl GdalPoolReader {
     #[inline]
     fn dispatcher(&self) -> &GdalPoolDispatcher {
         &self.0
+    }
+
+    /// Who hears of the rate limited reads of this reader.
+    pub fn read_status_listener(&self) -> &Arc<dyn ReadStatusListener> {
+        self.0.read_status_listener()
     }
 
     /// Reads a tile via the worker process and applies the required post-processing

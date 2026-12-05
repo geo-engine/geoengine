@@ -12,9 +12,14 @@ use std::time::Duration;
 #[derive(Clone, Copy, Debug)]
 pub struct Retries {
     /// how often a failed request is sent again
-    pub max_retries: usize,
+    pub max: usize,
     /// the time after which a request is not retried any more
     pub timeout: Duration,
+    /// How long a request that the host rate limits (HTTP 429 or 503) is sent again, from its
+    /// first attempt on. Rate limits do not count against `max`.
+    pub rate_limit_timeout: Duration,
+    /// the first pause of a rate limited request; its pauses double
+    pub rate_limit_pause: Duration,
 }
 
 /// One store per store key, built on first use.
@@ -45,7 +50,7 @@ impl StoreRegistry {
 fn build_store(location: &Location, retries: Retries) -> Result<Arc<dyn ObjectStore>> {
     let options = &location.store.options;
     let retry = RetryConfig {
-        max_retries: retries.max_retries,
+        max_retries: retries.max,
         retry_timeout: retries.timeout,
         ..RetryConfig::default()
     };
