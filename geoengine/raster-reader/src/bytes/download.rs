@@ -3,8 +3,10 @@
 //! connection, reads of neighbouring chunks extend it. Once its request is sent it finishes, even if
 //! no read waits for it any more.
 
+use super::host::Host;
 use super::location::Location;
 use super::source::{ChunkKey, FileId, kib, millis};
+use super::stores::Retries;
 use crate::error::{Error, Result, TransientSnafu};
 use crate::to_usize;
 use bytes::Bytes;
@@ -72,7 +74,8 @@ pub(super) struct DownloadJob {
     pub budget: Arc<Semaphore>,
     /// all permits of `budget`: a request asks for at most these
     pub budget_kib: u32,
-    pub connections: Arc<Semaphore>,
+    pub host: Arc<Host>,
+    pub retries: Retries,
     pub chunks: moka::future::Cache<ChunkKey, Bytes>,
     pub in_flight: Arc<Downloads>,
     pub id: u64,
@@ -90,7 +93,7 @@ impl DownloadJob {
         };
         let store = self.store?;
         let waiting = Instant::now();
-        let _connection = self.connections.clone().acquire_owned().await.ok();
+        let connection = self.host.connection().await;
         // with the connection, the request is fixed: it leaves the waiting downloads
         let claimed = self
             .in_flight
@@ -126,19 +129,21 @@ impl DownloadJob {
         span.record("wait_ms", millis(waiting));
 
         let store_error = |e: object_store::Error| Error::from_store(&self.location, e);
-        let bytes = store
-            .get_opts(
-                &self.path,
-                GetOptions {
-                    range: Some(GetRange::Bounded(range.clone())),
-                    ..(*self.unchanged).clone()
-                },
-            )
-            .await
-            .map_err(store_error)?
-            .bytes()
-            .await
-            .map_err(store_error)?;
+        let request = || {
+            let options = GetOptions {
+                range: Some(GetRange::Bounded(range.clone())),
+                ..(*self.unchanged).clone()
+            };
+            async {
+                let answer = store.get_opts(&self.path, options).await;
+                answer
+                    .map_err(store_error)?
+                    .bytes()
+                    .await
+                    .map_err(store_error)
+            }
+        };
+        let bytes = self.host.send(self.retries, connection, request).await?;
 
         for index in keys {
             let from = to_usize(index * self.chunk_size - range.start).min(bytes.len());

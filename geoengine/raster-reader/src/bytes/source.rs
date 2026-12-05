@@ -6,6 +6,7 @@
 //! run, so sharing never costs an extra round trip.
 
 use super::download::{Download, DownloadJob, Downloads, FileDownloads, InFlight, Waiting};
+use super::host::{Host, RateLimited};
 use super::location::Location;
 use super::stores::{Retries, StoreRegistry};
 use crate::error::{Error, LimitExceededSnafu, Result, TransientSnafu};
@@ -63,8 +64,10 @@ impl Default for ByteSourceConfig {
             max_bytes_per_read: 256 * MIB,
             version_check: Duration::from_secs(60),
             retries: Retries {
-                max_retries: 3,
+                max: 3,
                 timeout: Duration::from_secs(30),
+                rate_limit_timeout: Duration::from_secs(180),
+                rate_limit_pause: Duration::from_secs(1),
             },
         }
     }
@@ -152,7 +155,7 @@ pub struct ByteSource {
     chunks: moka::future::Cache<ChunkKey, Bytes>,
     versions: moka::future::Cache<Location, Arc<FileVersion>>,
     in_flight: Arc<Downloads>,
-    hosts: DashMap<String, Arc<Semaphore>>,
+    hosts: DashMap<String, Arc<Host>>,
     /// in KiB, as permits are counted in `u32`
     bytes_in_flight: Arc<Semaphore>,
     /// all permits of `bytes_in_flight`: a request asks for at most these
@@ -261,21 +264,23 @@ impl ByteSource {
         let (version, bytes) = async {
             let waiting = Instant::now();
             let _budget = self.budget(open_bytes).await;
-            let _connection = self.connection(location).await;
+            let host = self.host(location);
+            let connection = host.connection().await;
             tracing::Span::current().record("wait_ms", millis(waiting));
-            let result = store
-                .get_opts(
-                    &location.path,
-                    GetOptions {
-                        range: Some(GetRange::Bounded(0..open_bytes)),
-                        ..GetOptions::default()
-                    },
-                )
-                .await
-                .map_err(store_error)?;
-            let version = Arc::new(version_of(&result.meta));
-            let bytes = result.bytes().await.map_err(store_error)?;
-            Ok::<_, Error>((version, bytes))
+            let request = || async {
+                let options = GetOptions {
+                    range: Some(GetRange::Bounded(0..open_bytes)),
+                    ..GetOptions::default()
+                };
+                let result = store
+                    .get_opts(&location.path, options)
+                    .await
+                    .map_err(store_error)?;
+                let version = Arc::new(version_of(&result.meta));
+                let bytes = result.bytes().await.map_err(store_error)?;
+                Ok::<_, Error>((version, bytes))
+            };
+            host.send(self.config.retries, connection, request).await
         }
         .instrument(span)
         .await?;
@@ -537,7 +542,8 @@ impl ByteSource {
                 unchanged: file.unchanged.clone(),
                 budget: self.bytes_in_flight.clone(),
                 budget_kib: self.budget_kib,
-                connections: self.host_limit(file.location()),
+                host: self.host(file.location()),
+                retries: self.config.retries,
                 chunks: self.chunks.clone(),
                 in_flight: self.in_flight.clone(),
                 id,
@@ -585,15 +591,21 @@ impl ByteSource {
         (download, new)
     }
 
-    fn host_limit(&self, location: &Location) -> Arc<Semaphore> {
+    fn host(&self, location: &Location) -> Arc<Host> {
         self.hosts
             .entry(location.host())
-            .or_insert_with(|| Arc::new(Semaphore::new(self.config.connections_per_host.get())))
+            .or_insert_with(|| Arc::new(Host::new(self.config.connections_per_host.get())))
             .clone()
     }
 
-    async fn connection(&self, location: &Location) -> Option<tokio::sync::OwnedSemaphorePermit> {
-        self.host_limit(location).acquire_owned().await.ok()
+    /// The rate limits of the host of `location` from now on (HTTP 429 or 503 answers to
+    /// requests of any read): the value is the last one. Its requests are sent again after a
+    /// pause, so a read of the host takes longer meanwhile.
+    pub fn rate_limits(
+        &self,
+        location: &Location,
+    ) -> tokio::sync::watch::Receiver<Option<RateLimited>> {
+        self.host(location).rate_limits()
     }
 
     async fn budget(&self, bytes: u64) -> Option<tokio::sync::OwnedSemaphorePermit> {
