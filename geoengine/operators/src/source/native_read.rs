@@ -978,7 +978,7 @@ mod tests {
 
     /// A JPEG 2000 file of 600 by 600 pixels in tiles of 256 with three resolutions and packet
     /// lengths, written by GDAL.
-    fn write_jp2(dir: &std::path::Path) {
+    fn write_jp2(dir: &std::path::Path, name: &str, tile_parts: &str) {
         use gdal::DriverManager;
         use gdal::raster::{Buffer, RasterCreationOptions};
         let memory = DriverManager::get_driver_by_name("MEM").unwrap();
@@ -1007,11 +1007,12 @@ mod tests {
             "QUALITY=100",
             "PLT=YES",
             "TLM=YES",
+            tile_parts,
         ];
         dataset
             .create_copy(
                 &DriverManager::get_driver_by_name("JP2OpenJPEG").unwrap(),
-                dir.join("tiles.jp2"),
+                dir.join(name),
                 &RasterCreationOptions::from_iter(options.map(str::to_string)),
             )
             .unwrap();
@@ -1020,14 +1021,20 @@ mod tests {
     #[tokio::test]
     async fn it_reads_jpeg_2000_as_the_gdal_workers_do() {
         let dir = tempfile::tempdir().unwrap();
-        write_jp2(dir.path());
+        // tiles of one tile-part, and of one per resolution
+        write_jp2(dir.path(), "tiles.jp2", "TILEPARTS=DISABLED");
+        write_jp2(dir.path(), "parts.jp2", "TILEPARTS=RESOLUTIONS");
         let server = RangeServer::start(dir.path().into(), Duration::ZERO);
-        let mut params = remote(&server, "tiles.jp2", (600, 600));
-        // shortcut: the reader does not read a JPEG 2000 file's metadata; map it by reading
-        // such datasets with GDAL
-        params.properties_mapping = None;
-        params.gdal_open_options = Some(vec!["USE_TILE_AS_BLOCK=YES".to_string()]);
-        for level in [1, 2, 4] {
+        let files = ["tiles.jp2", "parts.jp2"];
+        for (name, level) in files
+            .into_iter()
+            .flat_map(|name| [1, 2, 4].map(|l| (name, l)))
+        {
+            let mut params = remote(&server, name, (600, 600));
+            // shortcut: the reader does not read a JPEG 2000 file's metadata; map it by reading
+            // such datasets with GDAL
+            params.properties_mapping = None;
+            params.gdal_open_options = Some(vec!["USE_TILE_AS_BLOCK=YES".to_string()]);
             let with_gdal = tiles(&params, level, &pool(), None).await;
             let natively_pool = pool();
             let natively = tiles(&params, level, &natively_pool, Some(native())).await;
@@ -1041,11 +1048,11 @@ mod tests {
             for (native_tile, gdal_tile) in natively.iter().zip(&with_gdal) {
                 assert_eq!(
                     native_tile.grid_array, gdal_tile.grid_array,
-                    "level {level}"
+                    "{name} level {level}"
                 );
                 assert_eq!(
                     native_tile.properties, gdal_tile.properties,
-                    "level {level}"
+                    "{name} level {level}"
                 );
             }
         }
