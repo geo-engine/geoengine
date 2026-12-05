@@ -1,5 +1,10 @@
 //! Decoding of single JPEG 2000 tiles. The reader cuts a tile out of a file (the main header and
-//! the tile's tile-part, up to the resolutions it needs) and hands the bytes to a [`TileDecoder`].
+//! the tile's tile-parts, up to the resolutions it needs) and hands the bytes to a
+//! [`TileDecoder`].
+//!
+//! What it reads: one component, one quality layer, progression LRCP or RLCP, tiles that halve
+//! evenly at every level. A tile may be one tile-part or several; the reader's module says how
+//! it finds them and when a file is left to GDAL.
 
 pub(crate) mod index;
 mod openjpeg;

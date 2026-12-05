@@ -5,8 +5,13 @@
 //! returns its result or how many bytes it needs, so the reader fetches exactly those.
 //!
 //! Supported is the layout of Sentinel-2: one component, one quality layer, progression LRCP or
-//! RLCP, one tile-part per tile, packet lengths in PLT markers. Anything else is `Unsupported`,
-//! so the file is read with GDAL.
+//! RLCP. Anything else is `Unsupported`, so the file is read with GDAL.
+//!
+//! With one layer and one component, both progressions store a tile's packets by resolution,
+//! coarsest first. So a decode that drops resolutions needs only the first packets of the tile,
+//! and the packet lengths in PLT markers say how many bytes those are. A tile may be stored in
+//! several tile-parts, e.g. one per resolution: its packets are those of its parts, in the order
+//! of the parts. Which parts a read needs is decided in the reader; [`cut_out`] joins them.
 
 use crate::HeaderLimits;
 use crate::error::{Error, Result};
@@ -129,13 +134,12 @@ pub struct TilePart {
 }
 
 impl TilePart {
-    /// The bytes of the tile-part a decode without `reduce` resolutions needs, from its start.
-    pub fn needed(&self, header: &MainHeader, reduce: u8) -> u64 {
-        if reduce == 0 || self.packets.is_empty() {
+    /// The bytes of the tile-part, from its start, that hold its first `packets` packets; all of
+    /// it without packet lengths.
+    pub fn needed(&self, packets: u64) -> u64 {
+        if self.packets.is_empty() {
             return u64::from(self.length);
         }
-        let resolution = header.levels.saturating_sub(reduce);
-        let packets = header.packets_up_to(u32::from(self.tile), resolution);
         let packets = usize::try_from(packets).unwrap_or(usize::MAX);
         let bytes: u64 = self
             .packets
@@ -570,26 +574,23 @@ pub fn tile_part(location: &str, bytes: &[u8], base: u64, start: u64) -> Result<
     })())
 }
 
-/// A codestream of the main header (without TLM) and the first `needed` bytes of `part`, which a
-/// decoder decodes as the tile. `header_bytes` are the file from offset `header_base`, `part_bytes`
-/// from the tile-part's start.
-pub fn cut_out(
+/// A codestream of the main header (without TLM) and the tile-parts `parts` of one tile, which a
+/// decoder decodes as the tile. `header_bytes` are the file from offset `header_base`.
+///
+/// Each of `parts` is a tile-part, how many of its bytes are needed, and its bytes from its
+/// start. They are the tile's first parts in order; the last may be cut short, the others are
+/// whole. In the cut-out each part states its cut length and that the tile has as many parts as
+/// were given, so that the decoder waits for no further one.
+pub fn cut_out<B: AsRef<[u8]>>(
     location: &str,
     header: &MainHeader,
     header_bytes: &[u8],
     header_base: u64,
-    part: &TilePart,
-    part_bytes: &[u8],
-    needed: u64,
+    parts: &[(TilePart, u64, B)],
 ) -> Result<Vec<u8>> {
     let h = Window {
         bytes: header_bytes,
         base: header_base,
-        location,
-    };
-    let p = Window {
-        bytes: part_bytes,
-        base: part.start,
         location,
     };
     let stopped = |stop: Stop| match stop {
@@ -599,17 +600,29 @@ pub fn cut_out(
             message: "JPEG 2000: a cut-out from bytes that were not read".to_string(),
         },
     };
-    let needed32 =
-        u32::try_from(needed).map_err(|_| stopped(p.invalid("a tile-part beyond 4 GB")))?;
-    let mut out = Vec::with_capacity(usize::try_from(needed).unwrap_or(0) + 4096);
+    let count = u8::try_from(parts.len())
+        .map_err(|_| stopped(h.invalid("a tile of more than 255 tile-parts")))?;
+    let bytes: u64 = parts.iter().map(|(_, needed, _)| needed).sum();
+    let mut out = Vec::with_capacity(usize::try_from(bytes).unwrap_or(0) + 4096);
     out.extend_from_slice(&SOC.to_be_bytes());
     for &(start, length) in &header.segments {
         out.extend_from_slice(h.get(start, length).map_err(stopped)?);
     }
-    let tile_part_start = out.len();
-    out.extend_from_slice(p.get(part.start, needed).map_err(stopped)?);
-    // Psot: the cut tile-part's length
-    out[tile_part_start + 6..tile_part_start + 10].copy_from_slice(&needed32.to_be_bytes());
+    for (part, needed, part_bytes) in parts {
+        let p = Window {
+            bytes: part_bytes.as_ref(),
+            base: part.start,
+            location,
+        };
+        let needed32 =
+            u32::try_from(*needed).map_err(|_| stopped(p.invalid("a tile-part beyond 4 GB")))?;
+        let tile_part_start = out.len();
+        out.extend_from_slice(p.get(part.start, *needed).map_err(stopped)?);
+        // Psot: the cut tile-part's length
+        out[tile_part_start + 6..tile_part_start + 10].copy_from_slice(&needed32.to_be_bytes());
+        // TNsot: the parts of the tile in this cut-out
+        out[tile_part_start + 11] = count;
+    }
     out.extend_from_slice(&EOC.to_be_bytes());
     Ok(out)
 }
@@ -670,8 +683,9 @@ mod tests {
             // one packet per resolution with the default precincts
             assert_eq!(part.packets.len(), 3);
             assert_eq!(header.packets_up_to(0, 0), 1);
-            assert!(part.needed(&header, 2) < part.needed(&header, 1));
-            assert_eq!(part.needed(&header, 0), u64::from(part.length));
+            assert!(part.needed(1) < part.needed(2));
+            assert_eq!(part.needed(3), u64::from(part.length));
+            assert_eq!(header.packets_up_to(0, header.levels), 3, "all of the tile");
         }
     }
 
@@ -729,7 +743,7 @@ mod tests {
                 if let Ok(Parse::Done(part)) =
                     tile_part("t.jp2", &corrupt, 0, header.first_tile_part)
                 {
-                    let _ = part.needed(&header, 1);
+                    let _ = part.needed(header.packets_up_to(0, 1));
                 }
                 corrupt[i] = file[i];
             }
