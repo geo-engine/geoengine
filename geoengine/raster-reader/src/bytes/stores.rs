@@ -62,8 +62,8 @@ fn build_store(location: &Location, retries: Retries) -> Result<Arc<dyn ObjectSt
             .build()
             .map(|store| Arc::new(store) as _),
         StoreKind::S3 { bucket } => {
-            // the server's `AWS_*` environment first, as GDAL reads it, then the dataset's options
-            let mut builder = object_store::aws::AmazonS3Builder::from_env()
+            // only the options of the location: nothing of the server's `AWS_*` environment
+            let mut builder = object_store::aws::AmazonS3Builder::new()
                 .with_bucket_name(bucket.as_str())
                 .with_allow_http(options.allow_http)
                 .with_virtual_hosted_style_request(options.virtual_hosted_style)
