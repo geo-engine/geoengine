@@ -22,6 +22,7 @@ fn test_job(
             authentication: None,
             reply,
             permit: coordinator.capacity.clone().try_acquire_owned().unwrap(),
+            admission: Admission::pending().0,
         },
         receiver,
     )
@@ -161,6 +162,15 @@ fn execute_job_with_policy(
     id: usize,
     policy: RetryPolicy,
 ) -> tokio::task::JoinHandle<Result<serde_json::Value, StacClientError>> {
+    execute_job_reporting(coordinator, id, policy, Arc::new(NoopReadStatusListener))
+}
+
+fn execute_job_reporting(
+    coordinator: Arc<ActorChannels>,
+    id: usize,
+    policy: RetryPolicy,
+    listener: Arc<dyn ReadStatusListener>,
+) -> tokio::task::JoinHandle<Result<serde_json::Value, StacClientError>> {
     tokio::spawn(async move {
         // Use the fixture's registry and origin so lookup selects its dispatcher.
         let registry = StacRequestRegistry {
@@ -170,7 +180,11 @@ fn execute_job_with_policy(
         let origin = format!("https://{}/", coordinator.identity.host);
         let client = StacClient::new(reqwest::Client::new(), &origin, registry).unwrap();
         client
-            .execute_json(client.get(format!("https://actor.test/{id}")), &policy)
+            .execute_json(
+                client.get(format!("https://actor.test/{id}")),
+                &policy,
+                listener.as_ref(),
+            )
             .await
     })
 }
@@ -489,4 +503,249 @@ async fn it_retires_only_registry_owned_coordinators() {
     assert!(ActorChannels::try_retire(&weak));
     assert!(weak.upgrade().is_none());
     tokio::task::yield_now().await;
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Heard {
+    Throttled {
+        read: ReadId,
+        throttle: ObservedThrottle,
+        first: bool,
+    },
+    Ended(ReadId),
+}
+
+#[derive(Debug, Default)]
+struct RecordingListener(std::sync::Mutex<Vec<Heard>>);
+
+impl RecordingListener {
+    fn heard(&self) -> Vec<Heard> {
+        self.0.lock().unwrap().clone()
+    }
+
+    async fn wait_for(&self, count: usize) -> Vec<Heard> {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let heard = self.heard();
+                if heard.len() >= count {
+                    return heard;
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("expected {count} events, heard {:?}", self.heard()))
+    }
+}
+
+impl ReadStatusListener for RecordingListener {
+    fn read_throttled(&self, read: ReadId, throttle: ObservedThrottle, first: bool) {
+        self.0.lock().unwrap().push(Heard::Throttled {
+            read,
+            throttle,
+            first,
+        });
+    }
+
+    fn throttled_read_ended(&self, read: ReadId) {
+        self.0.lock().unwrap().push(Heard::Ended(read));
+    }
+}
+
+fn too_many_requests(retry_after_secs: u64) -> reqwest::Response {
+    httptest::http::Response::builder()
+        .status(429)
+        .header("retry-after", retry_after_secs.to_string())
+        .body("")
+        .unwrap()
+        .into()
+}
+
+/// The single rate limit that `heard` reports and ends, and its read.
+fn reported_and_ended(heard: &[Heard]) -> (ReadId, ObservedThrottle) {
+    let [
+        Heard::Throttled {
+            read,
+            throttle,
+            first: true,
+        },
+        Heard::Ended(ended),
+    ] = heard
+    else {
+        panic!("expected one rate limit that ends, heard {heard:?}");
+    };
+    assert_eq!(read, ended);
+    (*read, *throttle)
+}
+
+#[tokio::test]
+async fn it_reports_a_429_to_its_request_and_to_requests_that_wait_for_its_cooldown() {
+    let (_registry, coordinator, mut starts) = controlled_coordinator("report-429");
+    let limited_listener = Arc::new(RecordingListener::default());
+    let limited = execute_job_reporting(
+        coordinator.clone(),
+        1,
+        RetryPolicy::new().max_retries(2),
+        limited_listener.clone(),
+    );
+    let (_, first_response) = next_start(&mut starts).await;
+    first_response.send(too_many_requests(1)).unwrap();
+    limited_listener.wait_for(1).await;
+
+    // a request of another query that arrives during the cooldown waits for it
+    let waiting_listener = Arc::new(RecordingListener::default());
+    let waiting = execute_job_reporting(
+        coordinator,
+        2,
+        RetryPolicy::new().max_retries(1),
+        waiting_listener.clone(),
+    );
+    waiting_listener.wait_for(1).await;
+
+    // admission resumes after the cooldown, which ends the rate limit before the attempts start
+    let mut restarted = [next_start(&mut starts).await, next_start(&mut starts).await];
+    restarted.sort_by(|a, b| a.0.cmp(&b.0));
+    let limited_heard = limited_listener.wait_for(2).await;
+    let waiting_heard = waiting_listener.wait_for(2).await;
+    let [(_, limited_response), (_, waiting_response)] = restarted;
+    limited_response.send(response(1, None)).unwrap();
+    waiting_response.send(response(2, None)).unwrap();
+    assert_eq!(
+        limited.await.unwrap().unwrap(),
+        serde_json::json!({"id": 1})
+    );
+    assert_eq!(
+        waiting.await.unwrap().unwrap(),
+        serde_json::json!({"id": 2})
+    );
+
+    let (limited_read, limited_throttle) = reported_and_ended(&limited_heard);
+    let (waiting_read, waiting_throttle) = reported_and_ended(&waiting_heard);
+    assert_ne!(limited_read, waiting_read);
+    // both wait for the same 429, so the waiting request does not report it as a new one
+    assert_eq!(limited_throttle, waiting_throttle);
+    assert_eq!(limited_throttle.event.http_status, 429);
+    assert!(limited_throttle.event.retry_in <= Duration::from_secs(1));
+    assert!(limited_throttle.event.retry_in > Duration::from_millis(900));
+    // nothing more after the requests are done
+    assert_eq!(limited_listener.heard(), limited_heard);
+    assert_eq!(waiting_listener.heard(), waiting_heard);
+}
+
+#[tokio::test]
+async fn it_does_not_report_a_cooldown_to_a_request_whose_attempt_already_runs() {
+    let (_registry, coordinator, mut starts) = controlled_coordinator("report-running");
+    let running_listener = Arc::new(RecordingListener::default());
+    let running = execute_job_reporting(
+        coordinator.clone(),
+        1,
+        RetryPolicy::new().max_retries(1),
+        running_listener.clone(),
+    );
+    let (_, running_response) = next_start(&mut starts).await;
+
+    // another request receives a 429 while the attempt of the first one runs
+    let limited_listener = Arc::new(RecordingListener::default());
+    let limited = execute_job_reporting(
+        coordinator,
+        2,
+        RetryPolicy::new().max_retries(2),
+        limited_listener.clone(),
+    );
+    let (_, limited_response) = next_start(&mut starts).await;
+    limited_response.send(too_many_requests(10)).unwrap();
+    limited_listener.wait_for(1).await;
+
+    running_response.send(response(1, None)).unwrap();
+    assert_eq!(
+        running.await.unwrap().unwrap(),
+        serde_json::json!({"id": 1})
+    );
+    assert_eq!(running_listener.heard(), Vec::new());
+    limited.abort();
+}
+
+#[tokio::test]
+async fn it_reports_a_headerless_429_until_the_retry_after_its_own_backoff_is_admitted() {
+    let (_registry, coordinator, mut starts) = controlled_coordinator("report-backoff");
+    let listener = Arc::new(RecordingListener::default());
+    let limited = execute_job_reporting(
+        coordinator,
+        1,
+        RetryPolicy::new().max_retries(2).initial_delay_ms(2_000),
+        listener.clone(),
+    );
+    let (_, first_response) = next_start(&mut starts).await;
+    let received = Instant::now();
+    first_response
+        .send(
+            httptest::http::Response::builder()
+                .status(429)
+                .body("")
+                .unwrap()
+                .into(),
+        )
+        .unwrap();
+    listener.wait_for(1).await;
+
+    // the shared cooldown of a second ends, but the request still backs off for two seconds
+    tokio::time::sleep(Duration::from_millis(1_500)).await;
+    assert_eq!(listener.heard().len(), 1, "heard {:?}", listener.heard());
+
+    let (_, retry_response) = next_start(&mut starts).await;
+    assert!(received.elapsed() >= Duration::from_secs(2));
+    // the hint announces the backoff, not the shorter cooldown
+    let (_, throttle) = reported_and_ended(&listener.wait_for(2).await);
+    assert_eq!(throttle.event.retry_in, Duration::from_secs(2));
+    retry_response.send(response(1, None)).unwrap();
+    assert_eq!(
+        limited.await.unwrap().unwrap(),
+        serde_json::json!({"id": 1})
+    );
+    assert_eq!(listener.heard().len(), 2);
+}
+
+#[tokio::test]
+async fn it_ends_the_rate_limit_of_a_request_that_stops_waiting_for_a_cooldown() {
+    let (_registry, coordinator, mut starts) = controlled_coordinator("report-429-cancel");
+    let limited =
+        execute_job_with_policy(coordinator.clone(), 1, RetryPolicy::new().max_retries(2));
+    let (_, first_response) = next_start(&mut starts).await;
+    first_response.send(too_many_requests(10)).unwrap();
+
+    let leaving_listener = Arc::new(RecordingListener::default());
+    let leaving = execute_job_reporting(
+        coordinator,
+        2,
+        RetryPolicy::new().max_retries(1),
+        leaving_listener.clone(),
+    );
+    leaving_listener.wait_for(1).await;
+    leaving.abort();
+
+    reported_and_ended(&leaving_listener.wait_for(2).await);
+    limited.abort();
+}
+
+#[tokio::test]
+async fn it_does_not_report_pacing_by_learned_quota_windows() {
+    let (_registry, coordinator, mut starts) = controlled_coordinator("report-pacing");
+    let exhausting = execute_job(coordinator.clone(), 1);
+    let (_, exhausting_response) = next_start(&mut starts).await;
+    // the quota is used up until it resets in a second, without a 429
+    exhausting_response.send(response(1, Some(0))).unwrap();
+    exhausting.await.unwrap().unwrap();
+
+    let paced_listener = Arc::new(RecordingListener::default());
+    let paced = execute_job_reporting(
+        coordinator,
+        2,
+        RetryPolicy::new().max_retries(1),
+        paced_listener.clone(),
+    );
+    let (_, paced_response) = next_start(&mut starts).await;
+    paced_response.send(response(2, None)).unwrap();
+    paced.await.unwrap().unwrap();
+
+    assert_eq!(paced_listener.heard(), Vec::new());
 }

@@ -30,6 +30,9 @@ use geoengine_operators::engine::{
     TimeDescriptor, VectorResultDescriptor,
 };
 use geoengine_operators::mock::MockDatasetDataSourceLoadingInfo;
+use geoengine_operators::source::gdal_worker_process::{
+    ReadStatusListener, noop_read_status_listener,
+};
 use geoengine_operators::source::{
     FileNotFoundHandling, GdalDatasetGeoTransform, GdalDatasetParameters, GdalLoadingInfo,
     GdalRetryOptions, LoadingInfoResolution, MultiBandGdalFootprints, MultiBandGdalLoadingInfo,
@@ -86,9 +89,11 @@ enum StacQueryState {
     Finished,
 }
 
+/// Fetches one page of a STAC search, telling `listener` while the STAC API rate limits it.
 async fn query_stac_item_collection(
     client: &StacClient,
     query_state: &StacQueryState,
+    listener: &dyn ReadStatusListener,
 ) -> geoengine_operators::util::Result<(stac::ItemCollection, StacQueryState)> {
     let request_policy = RetryPolicy::new().stop_on_status(&[400, 404]);
 
@@ -103,7 +108,7 @@ async fn query_stac_item_collection(
 
             let request = client.get(query_url.clone()).query(query_params);
             let item_collection: stac::ItemCollection = client
-                .execute_json(request, &request_policy)
+                .execute_json(request, &request_policy, listener)
                 .await
                 .map_err(
                     |e| geoengine_operators::error::Error::QueryingProcessorFailed {
@@ -134,7 +139,7 @@ async fn query_stac_item_collection(
 
             let request = client.get(next_url.clone());
             let item_collection: stac::ItemCollection = client
-                .execute_json(request, &request_policy)
+                .execute_json(request, &request_policy, listener)
                 .await
                 .map_err(
                     |e| geoengine_operators::error::Error::QueryingProcessorFailed {
@@ -211,10 +216,11 @@ impl MultiBandGdalMetaData for StacMultiBandMetaData {
             .chunks(query.query_rectangle.time_interval())?
             .and_then(move |chunk| {
                 let metadata = metadata.clone();
+                let listener = query.read_status_listener.clone();
                 async move {
                     let cells = metadata.chunk_cells(bounds, chunk)?;
                     metadata
-                        .files_part(bounds, cells, query.resolution, KnownSteps::new())
+                        .files_part(bounds, cells, query.resolution, KnownSteps::new(), listener)
                         .await
                 }
             })
@@ -459,8 +465,15 @@ impl StacMultiBandMetaData {
             )
             .await?
         };
-        self.files_part(spatial_bounds, cells, LoadingInfoResolution::Native, known)
-            .await
+        // a footprint query has no listener for the rate limits of its searches
+        self.files_part(
+            spatial_bounds,
+            cells,
+            LoadingInfoResolution::Native,
+            known,
+            noop_read_status_listener(),
+        )
+        .await
     }
 
     /// The files of `cells`: each search of a step and cell that `known` does not answer goes
@@ -471,6 +484,7 @@ impl StacMultiBandMetaData {
         cells: ChunkCells,
         resolution: LoadingInfoResolution,
         known: KnownSteps,
+        read_status_listener: Arc<dyn ReadStatusListener>,
     ) -> geoengine_operators::util::Result<MultiBandGdalLoadingInfoPart> {
         let items_url = self.items_url()?;
 
@@ -485,6 +499,7 @@ impl StacMultiBandMetaData {
                 let found = known.get(&(cell, step)).cloned();
                 let metadata = self.clone();
                 let url = items_url.clone();
+                let listener = read_status_listener.clone();
                 async move {
                     // the window search found it, which the limit counted; the cache may not have kept it
                     if let Some(found) = found {
@@ -493,9 +508,15 @@ impl StacMultiBandMetaData {
                     metadata
                         .query_cache
                         .clone()
-                        .get_or_fetch(metadata.dataset.clone(), cell, step, move || async move {
-                            metadata.search_bbox(url, bbox, step).await
-                        })
+                        .get_or_fetch(
+                            metadata.dataset.clone(),
+                            cell,
+                            step,
+                            listener,
+                            move |listener| async move {
+                                metadata.search_bbox(url, bbox, step, &listener).await
+                            },
+                        )
                         .await
                 }
             })
@@ -979,7 +1000,10 @@ impl StacMultiBandMetaData {
                                 metadata.dataset.clone(),
                                 cell,
                                 span,
-                                move || async move { metadata.search_bbox(url, bbox, span).await },
+                                noop_read_status_listener(),
+                                move |listener| async move {
+                                    metadata.search_bbox(url, bbox, span, &listener).await
+                                },
                             )
                             .await?;
                         return Ok(vec![((cell, span), files)]);
@@ -988,17 +1012,25 @@ impl StacMultiBandMetaData {
                     // The entry for the span only makes concurrent callers share one search; its
                     // result is the span's files, which every caller splits into steps itself.
                     let result = cache
-                        .get_or_fetch(metadata.dataset.clone(), cell, span, move || async move {
-                            let files = metadata.search_bbox(url, bbox, span).await?;
-                            for (step, step_files) in files_per_step(time_dimension, span, &files)?
-                            {
-                                metadata
-                                    .query_cache
-                                    .insert(metadata.dataset.clone(), cell, step, step_files)
-                                    .await;
-                            }
-                            Ok(files)
-                        })
+                        .get_or_fetch(
+                            metadata.dataset.clone(),
+                            cell,
+                            span,
+                            noop_read_status_listener(),
+                            move |listener| async move {
+                                let files =
+                                    metadata.search_bbox(url, bbox, span, &listener).await?;
+                                for (step, step_files) in
+                                    files_per_step(time_dimension, span, &files)?
+                                {
+                                    metadata
+                                        .query_cache
+                                        .insert(metadata.dataset.clone(), cell, step, step_files)
+                                        .await;
+                                }
+                                Ok(files)
+                            },
+                        )
                         .await;
                     // Only the step entries count: a stale marker must not hide evicted steps.
                     cache.remove(dataset_id, cell, span).await;
@@ -1034,6 +1066,7 @@ impl StacMultiBandMetaData {
         items_url: Url,
         bbox: geoengine_datatypes::primitives::BoundingBox2D,
         time_interval: TimeInterval,
+        read_status_listener: &Arc<dyn ReadStatusListener>,
     ) -> geoengine_operators::util::Result<Vec<StacTileFile>> {
         let mut files = Vec::new();
         let mut unprobed_assets = Vec::new();
@@ -1043,7 +1076,9 @@ impl StacMultiBandMetaData {
         };
 
         while !matches!(state, StacQueryState::Finished) {
-            let (collection, next_state) = query_stac_item_collection(&self.client, &state).await?;
+            let (collection, next_state) =
+                query_stac_item_collection(&self.client, &state, read_status_listener.as_ref())
+                    .await?;
 
             for item in collection.items {
                 self.collect_stac_item(
@@ -1062,7 +1097,8 @@ impl StacMultiBandMetaData {
         }
 
         let probed_assets = unprobed_assets.len();
-        self.add_probed_assets(unprobed_assets, &mut files).await?;
+        self.add_probed_assets(unprobed_assets, &mut files, read_status_listener)
+            .await?;
         debug!(
             dataset = %self.dataset.name,
             %bbox,
@@ -1390,6 +1426,7 @@ impl StacMultiBandMetaData {
         &self,
         unprobed_assets: Vec<UnprobedAsset>,
         files: &mut Vec<StacTileFile>,
+        read_status_listener: &Arc<dyn ReadStatusListener>,
     ) -> geoengine_operators::util::Result<()> {
         if unprobed_assets.is_empty() {
             return Ok(());
@@ -1408,6 +1445,7 @@ impl StacMultiBandMetaData {
                         file_path.clone(),
                         self.s3_config.as_ref(),
                         self.cache_ttl_secs,
+                        read_status_listener.clone(),
                     )
                     .await
                     .map(|probe| (file_path, probe))
@@ -2005,6 +2043,9 @@ mod tests {
     use geoengine_operators::engine::SpatialGridDescriptor;
     use geoengine_operators::engine::{ProcessingGraphOperatorPath, RasterBandDescriptor};
     use geoengine_operators::source::MultiBandGdalLoadingInfoQueryRectangle;
+    use geoengine_operators::source::gdal_worker_process::{
+        NoopReadStatusListener, noop_read_status_listener,
+    };
     use httptest::{
         Expectation, Server, all_of,
         matchers::{contains, request, url_decoded},
@@ -3050,7 +3091,10 @@ mod tests {
         meta.cache_ttl_secs = Some(CacheTtlSeconds::new(60));
         let items_url = Url::parse(&server.url_str("/collections/sentinel-2-l2a/items")).unwrap();
         let bbox = BoundingBox2D::new((-11.0, 74.9).into(), (-10.8, 75.0).into()).unwrap();
-        let files = match meta.search_bbox(items_url, bbox, day(1)).await {
+        let files = match meta
+            .search_bbox(items_url, bbox, day(1), &noop_read_status_listener())
+            .await
+        {
             Ok(files) => files,
             Err(geoengine_operators::error::Error::LoadingInfo { source })
                 if source
@@ -3321,7 +3365,7 @@ mod tests {
             query_url: Url::parse(&server.url_str("/initial-items")).unwrap(),
             query_params: vec![],
         };
-        query_stac_item_collection(&client, &initial_query)
+        query_stac_item_collection(&client, &initial_query, &NoopReadStatusListener)
             .await
             .expect("initial authenticated STAC request should succeed");
 
@@ -3329,7 +3373,7 @@ mod tests {
             next_url: Url::parse(&server.url_str("/next-items")).unwrap(),
         };
         let cloned_client = client.clone();
-        query_stac_item_collection(&cloned_client, &next_page_query)
+        query_stac_item_collection(&cloned_client, &next_page_query, &NoopReadStatusListener)
             .await
             .expect("authenticated STAC pagination request should succeed");
 
@@ -3349,7 +3393,7 @@ mod tests {
             query_url: Url::parse(&server.url_str("/refreshed-items")).unwrap(),
             query_params: vec![],
         };
-        query_stac_item_collection(&cloned_client, &refreshed_query)
+        query_stac_item_collection(&cloned_client, &refreshed_query, &NoopReadStatusListener)
             .await
             .expect("refreshed authenticated STAC request should succeed");
     }
@@ -3751,6 +3795,7 @@ mod grid_request_tests {
         spatial_reference::SpatialReference,
         util::Identifier,
     };
+    use geoengine_operators::source::gdal_worker_process::NoopReadStatusListener;
     use geoengine_operators::{
         engine::{FootprintDetail, SpatialGridDescriptor},
         source::{
@@ -5578,6 +5623,7 @@ mod grid_request_tests {
             .execute_json::<Value>(
                 provider.client.get(server.url_str("/quota-discovery")),
                 &crate::util::retry::RetryPolicy::new(),
+                &NoopReadStatusListener,
             )
             .await
             .unwrap();
@@ -5941,6 +5987,69 @@ mod grid_request_tests {
     }
 
     #[tokio::test]
+    async fn it_tells_the_query_while_the_stac_api_rate_limits_its_search() {
+        use geoengine_operators::source::gdal_worker_process::{
+            ObservedThrottle, ReadId, ReadStatusListener,
+        };
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        #[derive(Default)]
+        struct RecordingListener(Mutex<Vec<(Option<u16>, ReadId)>>);
+
+        impl ReadStatusListener for RecordingListener {
+            fn read_throttled(&self, read: ReadId, throttle: ObservedThrottle, _first: bool) {
+                self.0
+                    .lock()
+                    .unwrap()
+                    .push((Some(throttle.event.http_status), read));
+            }
+
+            fn throttled_read_ended(&self, read: ReadId) {
+                self.0.lock().unwrap().push((None, read));
+            }
+        }
+
+        let server = Server::run();
+        let attempts = Arc::new(AtomicUsize::new(0));
+        server.expect(
+            Expectation::matching(request::method_path("GET", "/collections/test/items"))
+                .times(2)
+                .respond_with(move || {
+                    let first = attempts.fetch_add(1, Ordering::SeqCst) == 0;
+                    responders::status_code(if first { 429 } else { 200 })
+                        .append_header("Content-Type", "application/json")
+                        .append_header("Retry-After", "1")
+                        .body(
+                            serde_json::to_string(&collection(&[item("retried", 0.)], None))
+                                .unwrap(),
+                        )
+                }),
+        );
+        let provider = provider(
+            &server,
+            0,
+            StacGrid {
+                target_number_of_cells: 64_800,
+            },
+        );
+        let listener = Arc::new(RecordingListener::default());
+        let mut rate_limited = query(bounds(0.1, 0.4), interval(3));
+        rate_limited.read_status_listener = listener.clone();
+        let info = metadata(&provider, 0)
+            .await
+            .first_part(rate_limited)
+            .await
+            .unwrap();
+        assert_file(&info, 0., "retried");
+
+        let heard = listener.0.lock().unwrap().clone();
+        let [(Some(429), read), (None, ended)] = heard.as_slice() else {
+            panic!("expected one rate limit that ends, heard {heard:?}");
+        };
+        assert_eq!(read, ended);
+    }
+
+    #[tokio::test]
     async fn it_returns_exhausted_rate_limit_retries_without_exponential_backoff() {
         let server = Server::run();
         server.expect(
@@ -5959,7 +6068,7 @@ mod grid_request_tests {
         };
         let result = tokio::time::timeout(
             Duration::from_secs(12),
-            super::query_stac_item_collection(&client, &state),
+            super::query_stac_item_collection(&client, &state, &NoopReadStatusListener),
         )
         .await
         .expect("ten rate-limit attempts should finish with fixed cooldowns");
@@ -6024,6 +6133,7 @@ mod grid_request_tests {
                         .client
                         .get(server.url_str("/collections/other/items")),
                     &crate::util::retry::RetryPolicy::new(),
+                    &NoopReadStatusListener,
                 )
                 .await
                 .unwrap();

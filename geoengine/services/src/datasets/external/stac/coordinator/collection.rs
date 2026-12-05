@@ -4,6 +4,7 @@ use crate::datasets::external::stac::common::half_open_end;
 use crate::util::retry::RetryPolicy;
 use chrono::DateTime;
 use geoengine_datatypes::primitives::{TimeInstance, TimeInterval};
+use geoengine_operators::source::gdal_worker_process::NoopReadStatusListener;
 use serde::Deserialize;
 use tracing::debug;
 use url::Url;
@@ -36,6 +37,8 @@ impl StacClient {
             .execute_json::<Collection>(
                 self.get(collection_url),
                 &RetryPolicy::new().max_retries(1).initial_delay_ms(200),
+                // asked while a source initializes, before any query listens
+                &NoopReadStatusListener,
             )
             .await
             .map_err(|error| debug!("STAC collection extent is not known: {error}"))?;

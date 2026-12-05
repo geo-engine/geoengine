@@ -343,7 +343,7 @@ jobs:
       matrix:
         app: 
           - {project: gis, name: gis}
-          - {project: gfbio, name: vat}
+          - {project: vat, name: vat}
           - {project: eodyssey, name: eodyssey}
 
     runs-on: ubuntu-26.04
@@ -371,9 +371,6 @@ jobs:
         run: |
           echo "BUILD_TAG=${{matrix.app.project}}" >> $GITHUB_ENV
 
-      - name: Modify `BUILD_TAG` if dashboard
-        if: contains(fromJSON('["gis", "manager", "eodyssey"]'), env.BUILD_TAG) == false
-        run: echo "BUILD_TAG=dashboards/${{env.BUILD_TAG}}" >> $GITHUB_ENV
     
       - uses: extractions/setup-just@v4
 
@@ -438,7 +435,7 @@ jobs:
       - name: Post to a Slack channel
         if: contains(needs.*.result, 'failure')
         id: slack
-        uses: slackapi/slack-github-action@v4.0.0
+        uses: slackapi/slack-github-action@v4.1.0
         with:
           channel-id: "geoengine-dev-core"
           slack-message: "⚠️ The workflow ${{ github.workflow }} in the repository ${{ github.event.repository.name }} FAILED!"

@@ -70,7 +70,7 @@ use geoengine_operators::{
     source::{
         GdalMetaDataRegular, GdalProcessPool, GdalSource, GdalSourceParameters,
         MultiBandGdalMetaData,
-        gdal_worker_process::{DEFAULT_HEADER_CACHE_ENTRIES, WorkerConfig},
+        gdal_worker_process::{DEFAULT_HEADER_CACHE_ENTRIES, WorkerConfig, WorkerRetryConfig},
     },
     util::{
         AdaptToGrid, TargetGrid, WarpMethods, create_rayon_thread_pool,
@@ -321,6 +321,11 @@ impl Env {
                 .into_iter()
                 .map(|(name, value)| (name.to_ascii_uppercase(), value))
                 .collect(),
+                retry: setting(
+                    &settings,
+                    "gdal_process_pool.worker.retry",
+                    WorkerRetryConfig::default(),
+                ),
                 ..WorkerConfig::default()
             },
         );
