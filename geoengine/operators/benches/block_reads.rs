@@ -35,7 +35,7 @@
 //!
 //! - `GEOENGINE_BENCH_CASES`: comma separated case names to run, default all. Use it rather than a
 //!   criterion filter, which still does the untimed run of every case.
-//! - `GEOENGINE_BENCH_MODES`: comma separated modes to run, default both. For remote files, to bound the
+//! - `GEOENGINE_BENCH_MODES`: comma separated modes to run, default all. For remote files, to bound the
 //!   traffic.
 //! - `GEOENGINE_BENCH_CACHE_MB`: the size of the raster cache, default 2 GiB. The bench prints its peak
 //!   memory at the end.
@@ -53,7 +53,8 @@
 //!   `view_overview_32` and `view_overview_64` of the single-band cases, 2 and 4 times coarser than
 //!   the files' coarsest overview, which only datasets without declared levels may ask for.
 //!
-//! Modes: `window` queries without the raster cache, `block` with it.
+//! Modes: `window` queries without the raster cache, `block` with it, `native` with it and the
+//! native raster reader (default settings of the server), which reads the files without the workers.
 //! Cold cases clear the GDAL workers and the raster cache before each iteration, untimed; warm
 //! cases keep both. The OS page cache is not cleared; with a local server its cost is small.
 //! Each case prints the requests, bytes served and distinct bytes per file, and the pool and cache
@@ -94,7 +95,12 @@ use geoengine_operators::{
     source::{
         GdalMetaDataStatic, GdalProcessPool, GdalSource, GdalSourceParameters,
         MultiBandGdalLoadingInfoPart, MultiBandGdalMetaData, MultiBandGdalSource,
-        MultiBandGdalSourceParameters, TileFile, gdal_worker_process::PoolRequestStats,
+        MultiBandGdalSourceParameters, TileFile,
+        gdal_worker_process::PoolRequestStats,
+        native_read::{
+            ByteSourceConfig, Fetch, HeaderLimits, Jp2Decoding, NativeFormat, NativeRasterReader,
+            NativeReaderConfig, RasterStoreConfig, Retries,
+        },
     },
     util::gdal::{gdal_open_dataset, gdal_parameters_from_dataset, raster_descriptor_from_dataset},
 };
@@ -443,13 +449,63 @@ impl Counts {
     }
 }
 
+/// The native raster reader as the server's default settings make it, with both formats on and
+/// every host trusted.
+fn native_reader() -> Arc<NativeRasterReader> {
+    const MIB: u64 = 1024 * 1024;
+    let config = NativeReaderConfig {
+        formats: vec![NativeFormat::Tif, NativeFormat::Jp2],
+        store: RasterStoreConfig {
+            bytes: ByteSourceConfig {
+                chunk_size: 64 * 1024,
+                merge_gap: MIB,
+                max_request_size: 16 * MIB,
+                cache_size: 2048 * MIB,
+                connections_per_host: std::num::NonZeroUsize::new(8).unwrap(),
+                max_bytes_in_flight: 256 * MIB,
+                max_bytes_per_read: 256 * MIB,
+                version_check: Duration::from_secs(60),
+                retries: Retries {
+                    max_retries: 3,
+                    timeout: Duration::from_secs(30),
+                },
+            },
+            cog: Fetch {
+                open_bytes: 64 * 1024,
+                miss_bytes: 2 * MIB,
+            },
+            jp2: Fetch {
+                open_bytes: 64 * 1024,
+                miss_bytes: 4 * MIB,
+            },
+            limits: HeaderLimits {
+                max_block_pixels: 4096 * 4096,
+                max_decoded_bytes_per_read: 512 * MIB,
+            },
+            header_cache_entries: 4096,
+            decode_threads: 0,
+        },
+        jp2_decoding: Jp2Decoding {
+            threads: std::num::NonZeroU16::new(4).unwrap(),
+            trusted_hosts: vec!["*".to_string()],
+        },
+        fallback_ttl: Duration::from_secs(3600),
+    };
+    Arc::new(NativeRasterReader::new(&config, std::iter::empty()))
+}
+
 /// Runs the queries one after another and returns a hash of all tiles.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "what a case and a mode are made of"
+)]
 async fn run(
     env: &Env,
     source: TypedRasterOperator,
     bands: u32,
     query: &Query,
     cache: Option<Arc<NewRasterCacheEnum>>,
+    native: Option<Arc<NativeRasterReader>>,
     hash_tiles: bool,
     view_times: &Mutex<ViewTimes>,
 ) -> u64 {
@@ -473,6 +529,7 @@ async fn run(
     let new_query_ctx = || {
         let mut query_ctx = env.new_query_ctx();
         query_ctx.new_raster_cache.clone_from(&cache);
+        query_ctx.native_raster_reader.clone_from(&native);
         query_ctx
     };
 
@@ -950,6 +1007,7 @@ fn block_reads(c: &mut Criterion) {
             .with_min_block_ttl(CacheTtlSeconds::new(3600))
             .with_block_read_mode(BlockReadMode::On),
     );
+    let native_reader = native_reader();
     let hashes: Mutex<BTreeMap<String, u64>> = Mutex::default();
 
     let mut group = common::group(c, "block_reads");
@@ -965,7 +1023,11 @@ fn block_reads(c: &mut Criterion) {
         if !only.is_empty() && !only.split(',').any(|name| case.name == name) {
             continue;
         }
-        for (mode, use_cache) in [("window", false), ("block", true)] {
+        for (mode, use_cache, native) in [
+            ("window", false, false),
+            ("block", true, false),
+            ("native", true, true),
+        ] {
             if !modes.is_empty() && !modes.split(',').any(|name| mode == name) {
                 continue;
             }
@@ -976,6 +1038,7 @@ fn block_reads(c: &mut Criterion) {
                     if cold { "_cold" } else { "_warm" }
                 );
                 let (env, server, cache, hashes, pool) = (&env, &server, &cache, &hashes, &pool);
+                let native_reader = &native_reader;
                 let view_times = &view_times;
                 let source = case.source.clone();
 
@@ -988,6 +1051,7 @@ fn block_reads(c: &mut Criterion) {
                                 case.bands,
                                 &case.query,
                                 use_cache.then(|| cache.clone()),
+                                native.then(|| native_reader.clone()),
                                 hash_tiles,
                                 view_times,
                             )
@@ -995,6 +1059,7 @@ fn block_reads(c: &mut Criterion) {
                         let clear = || async {
                             pool.clear_caches().await.unwrap();
                             cache.clear();
+                            native_reader.clear();
                         };
                         if cold {
                             clear().await;
@@ -1032,6 +1097,7 @@ fn block_reads(c: &mut Criterion) {
                 env.runtime.block_on(async {
                     pool.clear_caches().await.unwrap();
                     cache.clear();
+                    native_reader.clear();
                     server.reset();
                     let before = Counts::now(server, pool, cache);
                     let hash = run(
@@ -1040,6 +1106,7 @@ fn block_reads(c: &mut Criterion) {
                         case.bands,
                         &case.query,
                         use_cache.then(|| cache.clone()),
+                        native.then(|| native_reader.clone()),
                         true,
                         view_times,
                     )
@@ -1071,6 +1138,7 @@ fn block_reads(c: &mut Criterion) {
                                 if cold {
                                     pool.clear_caches().await.unwrap();
                                     cache.clear();
+                                    native_reader.clear();
                                 }
                                 let start = Instant::now();
                                 std::hint::black_box(
@@ -1080,6 +1148,7 @@ fn block_reads(c: &mut Criterion) {
                                         case.bands,
                                         &case.query,
                                         use_cache.then(|| cache.clone()),
+                                        native.then(|| native_reader.clone()),
                                         false,
                                         view_times,
                                     )

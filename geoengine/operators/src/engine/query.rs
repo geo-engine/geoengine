@@ -231,6 +231,8 @@ pub struct MockQueryContext {
     pub quota_tracking: Option<QuotaTracking>,
     pub quota_checker: Option<QuotaChecker>,
     pub new_raster_cache: Option<Arc<crate::cache::new_raster_cache::NewRasterCacheEnum>>,
+    /// see [`QueryContext::native_raster_reader`]; the constructors set none
+    pub native_raster_reader: Option<Arc<crate::source::native_read::NativeRasterReader>>,
     /// see [`QueryContext::gdal_read_ahead`]; the server reads it from `[query_context]`
     pub gdal_read_ahead: GdalReadAhead,
 
@@ -265,6 +267,7 @@ impl MockQueryContext {
             new_raster_cache: Some(Arc::new(
                 crate::cache::new_raster_cache::NewRasterCacheEnum::new_fifo(1_073_741_824),
             )),
+            native_raster_reader: None,
             gdal_read_ahead: GdalReadAhead::default(),
             abort_registration,
             abort_trigger: Some(abort_trigger),
@@ -296,6 +299,7 @@ impl MockQueryContext {
             new_raster_cache: Some(Arc::new(
                 crate::cache::new_raster_cache::NewRasterCacheEnum::new_fifo(1_073_741_824),
             )),
+            native_raster_reader: None,
             gdal_read_ahead: GdalReadAhead::default(),
             abort_registration,
             abort_trigger: Some(abort_trigger),
@@ -326,6 +330,7 @@ impl MockQueryContext {
             new_raster_cache: Some(Arc::new(
                 crate::cache::new_raster_cache::NewRasterCacheEnum::new_fifo(1_073_741_824),
             )),
+            native_raster_reader: None,
             gdal_read_ahead: GdalReadAhead::default(),
             abort_registration,
             abort_trigger: Some(abort_trigger),
@@ -391,6 +396,10 @@ impl QueryContext for MockQueryContext {
 
     fn new_raster_cache(&self) -> Option<Arc<crate::cache::new_raster_cache::NewRasterCacheEnum>> {
         self.new_raster_cache.clone()
+    }
+
+    fn native_raster_reader(&self) -> Option<Arc<crate::source::native_read::NativeRasterReader>> {
+        self.native_raster_reader.clone()
     }
 }
 
