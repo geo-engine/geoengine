@@ -98,8 +98,9 @@ pub struct ReadStats {
 #[derive(Debug)]
 struct FileVersion {
     size: u64,
-    /// the conditions under which a request still reads this version
-    unchanged: GetOptions,
+    /// The conditions under which a request still reads this version. Shared, so that the
+    /// futures that hold an open file stay small.
+    unchanged: Arc<GetOptions>,
     tag: String,
 }
 
@@ -115,7 +116,7 @@ pub(super) struct FileId {
 pub struct OpenFile {
     id: Arc<FileId>,
     size: u64,
-    unchanged: GetOptions,
+    unchanged: Arc<GetOptions>,
     /// the misses of its reads, with `miss_bytes` a multiple of the chunk size
     fetch: Fetch,
 }
@@ -636,11 +637,11 @@ fn version_of(meta: &object_store::ObjectMeta) -> FileVersion {
         (if_match.is_none() && meta.last_modified.timestamp() != 0).then_some(meta.last_modified);
     FileVersion {
         size: meta.size,
-        unchanged: GetOptions {
+        unchanged: Arc::new(GetOptions {
             if_match,
             if_unmodified_since,
             ..GetOptions::default()
-        },
+        }),
         tag,
     }
 }
