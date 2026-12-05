@@ -82,6 +82,7 @@ async fn it_propagates_registry_capacity_errors_without_sending_or_retrying() {
         .execute_json::<serde_json::Value>(
             client.get("https://full.registry.test/items"),
             &RetryPolicy::new(),
+            &NoopReadStatusListener,
         )
         .await
         .unwrap_err();
@@ -168,8 +169,11 @@ fn it_returns_an_error_when_the_actor_runtime_stops_during_a_request() {
         .build()
         .unwrap();
     let policy = RetryPolicy::new();
-    let mut request =
-        Box::pin(client.execute_json::<serde_json::Value>(client.get(origin), &policy));
+    let mut request = Box::pin(client.execute_json::<serde_json::Value>(
+        client.get(origin),
+        &policy,
+        &NoopReadStatusListener,
+    ));
     assert!(
         caller_runtime
             .block_on(async { request.as_mut().now_or_never() })
@@ -204,7 +208,7 @@ fn it_returns_an_error_when_submission_races_with_actor_shutdown() {
         .build()
         .unwrap();
     let error = caller_runtime
-        .block_on(client.execute_attempt(&channels, &request))
+        .block_on(client.execute_attempt(&channels, &request, || {}))
         .unwrap_err();
     assert!(matches!(error, StacClientError::CoordinatorStopped));
 }

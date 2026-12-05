@@ -28,6 +28,7 @@ mod grid;
 mod listing;
 mod loading_info;
 mod storage;
+mod throttles;
 use cache::StacQueryCache;
 pub(crate) use coordinator::StacClient;
 pub use coordinator::StacRequestRegistry;
@@ -606,6 +607,7 @@ impl DataProvider for StacDataProvider {
 mod tests {
     use super::coordinator::StacClientError;
     use super::*;
+    use geoengine_operators::source::gdal_worker_process::NoopReadStatusListener;
     use httptest::{Expectation, Server, matchers::request, responders};
     use std::time::Duration;
 
@@ -799,10 +801,18 @@ mod tests {
         let policy = crate::util::retry::RetryPolicy::new().stop_on_status(&[400, 404]);
         let exhausted = Instant::now();
         first
-            .execute_json::<Value>(first.get(server.url_str("/probe")), &policy)
+            .execute_json::<Value>(
+                first.get(server.url_str("/probe")),
+                &policy,
+                &NoopReadStatusListener,
+            )
             .await
             .unwrap();
-        let waiting = same.execute_json::<Value>(same.get(server.url_str("/shared")), &policy);
+        let waiting = same.execute_json::<Value>(
+            same.get(server.url_str("/shared")),
+            &policy,
+            &NoopReadStatusListener,
+        );
         tokio::pin!(waiting);
         assert!(
             tokio::time::timeout(Duration::from_millis(50), &mut waiting)
@@ -812,7 +822,11 @@ mod tests {
         );
         tokio::time::timeout(
             Duration::from_millis(300),
-            other.execute_json::<Value>(other.get(server.url_str("/independent")), &policy),
+            other.execute_json::<Value>(
+                other.get(server.url_str("/independent")),
+                &policy,
+                &NoopReadStatusListener,
+            ),
         )
         .await
         .expect("different authentication has an independent quota")
@@ -820,8 +834,11 @@ mod tests {
         if authenticated {
             tokio::time::timeout(
                 Duration::from_millis(300),
-                anonymous
-                    .execute_json::<Value>(anonymous.get(server.url_str("/anonymous")), &policy),
+                anonymous.execute_json::<Value>(
+                    anonymous.get(server.url_str("/anonymous")),
+                    &policy,
+                    &NoopReadStatusListener,
+                ),
             )
             .await
             .expect("anonymous quota is independent of authenticated quota")
@@ -874,12 +891,20 @@ mod tests {
         let policy = crate::util::retry::RetryPolicy::new().max_retries(1);
         let started = Instant::now();
         client
-            .execute_json::<Value>(client.get(server.url_str("/items")), &policy)
+            .execute_json::<Value>(
+                client.get(server.url_str("/items")),
+                &policy,
+                &NoopReadStatusListener,
+            )
             .await
             .unwrap();
         tokio::time::timeout(
             Duration::from_secs(3),
-            cloned.execute_json::<Value>(cloned.get(server.url_str("/next")), &policy),
+            cloned.execute_json::<Value>(
+                cloned.get(server.url_str("/next")),
+                &policy,
+                &NoopReadStatusListener,
+            ),
         )
         .await
         .expect("the cloned client should proceed after the shared quota resets")
@@ -958,12 +983,16 @@ mod tests {
             .timeout(Duration::from_millis(100));
         let policy = crate::util::retry::RetryPolicy::new().stop_on_status(&[400, 404]);
         client
-            .execute_json::<serde_json::Value>(client.get(server.url_str("/probe")), &policy)
+            .execute_json::<serde_json::Value>(
+                client.get(server.url_str("/probe")),
+                &policy,
+                &NoopReadStatusListener,
+            )
             .await
             .unwrap();
         tokio::time::timeout(
             Duration::from_secs(3),
-            client.execute_json::<serde_json::Value>(queued, &policy),
+            client.execute_json::<serde_json::Value>(queued, &policy, &NoopReadStatusListener),
         )
         .await
         .unwrap()
@@ -1199,15 +1228,27 @@ mod tests {
         let coordinator = registry.shared(&origin, None).unwrap();
 
         client
-            .execute_json::<Value>(client.get(server.url_str("/first")), &policy)
+            .execute_json::<Value>(
+                client.get(server.url_str("/first")),
+                &policy,
+                &NoopReadStatusListener,
+            )
             .await
             .unwrap();
         clone
-            .execute_json::<Value>(clone.get(server.url_str("/second")), &policy)
+            .execute_json::<Value>(
+                clone.get(server.url_str("/second")),
+                &policy,
+                &NoopReadStatusListener,
+            )
             .await
             .unwrap();
         client
-            .execute_json::<Value>(client.get(server.url_str("/third")), &policy)
+            .execute_json::<Value>(
+                client.get(server.url_str("/third")),
+                &policy,
+                &NoopReadStatusListener,
+            )
             .await
             .unwrap();
 
@@ -1264,6 +1305,7 @@ mod tests {
             .execute_json::<Value>(
                 existing_anonymous_clone.get(server.url_str("/anonymous")),
                 &policy,
+                &NoopReadStatusListener,
             )
             .await
             .unwrap();
@@ -1280,12 +1322,20 @@ mod tests {
             .unwrap();
         for _ in 0..2 {
             authenticated
-                .execute_json::<Value>(authenticated.get(server.url_str("/authenticated")), &policy)
+                .execute_json::<Value>(
+                    authenticated.get(server.url_str("/authenticated")),
+                    &policy,
+                    &NoopReadStatusListener,
+                )
                 .await
                 .unwrap();
         }
         anonymous
-            .execute_json::<Value>(anonymous.get(server.url_str("/anonymous")), &policy)
+            .execute_json::<Value>(
+                anonymous.get(server.url_str("/anonymous")),
+                &policy,
+                &NoopReadStatusListener,
+            )
             .await
             .unwrap();
     }
@@ -1319,7 +1369,7 @@ mod tests {
         let origin = url::Url::parse(&server.url_str("/")).unwrap();
         let first_coordinator = first_runtime.block_on(async {
             client
-                .execute_json::<Value>(request("/first"), &policy)
+                .execute_json::<Value>(request("/first"), &policy, &NoopReadStatusListener)
                 .await
                 .unwrap();
             registry.shared(&origin, None).unwrap()
@@ -1333,14 +1383,14 @@ mod tests {
             .unwrap();
         second_runtime.block_on(async {
             client
-                .execute_json::<Value>(request("/second"), &policy)
+                .execute_json::<Value>(request("/second"), &policy, &NoopReadStatusListener)
                 .await
                 .unwrap();
             let replacement = registry.shared(&origin, None).unwrap();
             assert!(!replacement.is_closed());
             assert!(!Arc::ptr_eq(&first_coordinator, &replacement));
             client
-                .execute_json::<Value>(request("/third"), &policy)
+                .execute_json::<Value>(request("/third"), &policy, &NoopReadStatusListener)
                 .await
                 .unwrap();
             assert!(Arc::ptr_eq(
@@ -1367,6 +1417,7 @@ mod tests {
             client.execute_json::<serde_json::Value>(
                 request,
                 &crate::util::retry::RetryPolicy::new(),
+                &NoopReadStatusListener,
             ),
         )
         .await
@@ -1407,12 +1458,20 @@ mod tests {
         .unwrap();
         let policy = crate::util::retry::RetryPolicy::new().max_retries(1);
         let error = fast
-            .execute_json::<serde_json::Value>(fast.get(server.url_str("/items")), &policy)
+            .execute_json::<serde_json::Value>(
+                fast.get(server.url_str("/items")),
+                &policy,
+                &NoopReadStatusListener,
+            )
             .await
             .unwrap_err();
         assert!(matches!(error, StacClientError::Http { source } if source.is_timeout()));
         let result = slow
-            .execute_json::<serde_json::Value>(slow.get(server.url_str("/items")), &policy)
+            .execute_json::<serde_json::Value>(
+                slow.get(server.url_str("/items")),
+                &policy,
+                &NoopReadStatusListener,
+            )
             .await
             .unwrap();
         assert_eq!(result, serde_json::json!({"complete": true}));

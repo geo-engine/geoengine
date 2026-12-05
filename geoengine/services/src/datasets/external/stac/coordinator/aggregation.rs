@@ -9,6 +9,7 @@ use chrono::DateTime;
 use geoengine_datatypes::primitives::{
     BoundingBox2D, TimeGranularity, TimeInstance, TimeInterval, TimeStep,
 };
+use geoengine_operators::source::gdal_worker_process::NoopReadStatusListener;
 use serde::Deserialize;
 use tracing::debug;
 use url::Url;
@@ -97,6 +98,8 @@ impl StacClient {
                     .max_retries(1)
                     .initial_delay_ms(200)
                     .stop_on_status(&UNSUPPORTED_STATUSES),
+                // only footprints plan with aggregations, and they have no listener
+                &NoopReadStatusListener,
             )
             .await;
         let response = match response {

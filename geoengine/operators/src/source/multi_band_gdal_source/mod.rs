@@ -11,7 +11,9 @@ use crate::source::GdalDatasetParameters;
 use crate::source::gdal_read::{
     BlockIo, ensure_overview_level_exists, overview_source, tile_stream,
 };
-use crate::source::gdal_worker_process::{GdalReaderMode, OverviewReaderState, ReaderState};
+use crate::source::gdal_worker_process::{
+    GdalReaderMode, OverviewReaderState, ReadStatusListener, ReaderState, noop_read_status_listener,
+};
 use crate::{
     engine::{
         InitializedRasterOperator, RasterOperator, RasterQueryProcessor, RasterResultDescriptor,
@@ -46,6 +48,7 @@ use serde::{Deserialize, Serialize};
 use snafu::ensure;
 use std::marker::PhantomData;
 use std::num::NonZeroU32;
+use std::sync::Arc;
 use std::time::Instant;
 use tracing::{debug, trace};
 
@@ -105,6 +108,10 @@ pub struct MultiBandGdalLoadingInfoQueryRectangle {
     /// For an overview level, metadata may return files that are coarser than the native
     /// resolution, but not coarser than the level, to read less data.
     pub resolution: LoadingInfoResolution,
+    /// Hears about the rate limits of the reads that metadata makes through the GDAL pool, e.g.
+    /// header probes of STAC assets, so that they reach the user of the query like those of its
+    /// tiles. A no-op by default.
+    pub read_status_listener: Arc<dyn ReadStatusListener>,
 }
 
 /// The resolution a source produces its tiles in, relative to the native resolution of the data.
@@ -137,7 +144,16 @@ impl MultiBandGdalLoadingInfoQueryRectangle {
         Self {
             query_rectangle,
             resolution,
+            read_status_listener: noop_read_status_listener(),
         }
+    }
+
+    /// Reports the rate limits of the reads of the metadata to `listener`, see
+    /// [`Self::read_status_listener`].
+    #[must_use]
+    pub fn with_read_status_listener(mut self, listener: Arc<dyn ReadStatusListener>) -> Self {
+        self.read_status_listener = listener;
+        self
     }
 }
 
@@ -272,7 +288,8 @@ where
                     MultiBandGdalLoadingInfoQueryRectangle::with_query_rectangle(
                         spatial_query_rectangle(&query, produced_tiling_grid),
                         self.loading_info_resolution(),
-                    ),
+                    )
+                    .with_read_status_listener(ctx.read_status_listener()),
                 )
                 .await?,
             ctx,
