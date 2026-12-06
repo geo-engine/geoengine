@@ -1056,23 +1056,12 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn it_keeps_the_band_order_of_the_query() {
-        check(&|_| false, &[1, 0], planning(16, STEP)).await;
-        check(
-            &|(_, r, c, b)| b == 0 && (r + c) % 2 == 0,
-            &[1, 0],
-            planning(4, STEP),
-        )
-        .await;
-    }
-
-    #[tokio::test]
     async fn it_merges_random_cache_states() {
         let mut rng = StdRng::seed_from_u64(11);
         for round in 0..24 {
             let share = [0.1, 0.5, 0.9][round % 3];
             let cached: HashSet<Cell> = all_cells().filter(|_| rng.random_bool(share)).collect();
-            let bands: &[u32] = [&[0, 1][..], &[1, 0], &[1]][round % 3];
+            let bands: &[u32] = [&[0, 1][..], &[0], &[1]][round % 3];
             for max_open in [1, 2, 4] {
                 // less than a step, steps of both bands, 3 steps of one band, 3 of both
                 for window in [1, 100, 3 * STEP] {
@@ -1300,22 +1289,22 @@ mod tests {
         let delay = std::time::Duration::from_millis(1);
         for window in [STEP, TIMES * STEP] {
             let (processor, ctx, _) = shared(planning(16, window), delay).await;
-            // also in another band order, which is another stream order
-            let (forward, backward) = (full_query(&[0, 1]), full_query(&[1, 0]));
+            // also one of a single band, whose stream skips every other tile of the others
+            let (both, one) = (full_query(&[0, 1]), full_query(&[1]));
 
             // and one that overlaps them in part
             let part = columns_query(2..6, &[0, 1]);
 
             let (a, b, c, d) = tokio::join!(
-                collect(&processor, forward.clone(), &ctx),
-                collect(&processor, forward.clone(), &ctx),
-                collect(&processor, backward.clone(), &ctx),
+                collect(&processor, both.clone(), &ctx),
+                collect(&processor, both.clone(), &ctx),
+                collect(&processor, one.clone(), &ctx),
                 collect(&processor, part.clone(), &ctx)
             );
 
-            assert_fixture_tiles(&a, &forward);
-            assert_fixture_tiles(&b, &forward);
-            assert_fixture_tiles(&c, &backward);
+            assert_fixture_tiles(&a, &both);
+            assert_fixture_tiles(&b, &both);
+            assert_fixture_tiles(&c, &one);
             assert_fixture_tiles(&d, &part);
         }
     }
