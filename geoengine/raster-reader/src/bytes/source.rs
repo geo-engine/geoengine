@@ -280,7 +280,7 @@ impl ByteSource {
                 let bytes = result.bytes().await.map_err(store_error)?;
                 Ok::<_, Error>((version, bytes))
             };
-            host.send(self.config.retries, connection, request).await
+            host.send(connection, request).await
         }
         .instrument(span)
         .await?;
@@ -543,7 +543,6 @@ impl ByteSource {
                 budget: self.bytes_in_flight.clone(),
                 budget_kib: self.budget_kib,
                 host: self.host(file.location()),
-                retries: self.config.retries,
                 chunks: self.chunks.clone(),
                 in_flight: self.in_flight.clone(),
                 id,
@@ -594,7 +593,12 @@ impl ByteSource {
     fn host(&self, location: &Location) -> Arc<Host> {
         self.hosts
             .entry(location.host())
-            .or_insert_with(|| Arc::new(Host::new(self.config.connections_per_host.get())))
+            .or_insert_with(|| {
+                Arc::new(Host::new(
+                    self.config.connections_per_host.get(),
+                    self.config.retries,
+                ))
+            })
             .clone()
     }
 
