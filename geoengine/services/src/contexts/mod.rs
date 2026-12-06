@@ -15,6 +15,7 @@ use crate::{
     permissions::PermissionDb,
     processing_graphs::{processing_graph::ProcessingGraphId, registry::ProcessingGraphRegistry},
     projects::ProjectDb,
+    queries::read_status::ProcessingGraphReadStatus,
     quota::ComputationId,
     tasks::{TaskContext, TaskManager},
     users::{OidcManager, RoleDb, UserAuth, UserDb},
@@ -45,9 +46,10 @@ use geoengine_operators::{
     mock::MockDatasetDataSourceLoadingInfo,
     processing::ExpressionEnvironment,
     source::{
-        GdalLoadingInfo, MultiBandGdalLoadingInfo, MultiBandGdalLoadingInfoQueryRectangle,
-        OgrSourceDataset,
-        gdal_worker_process::{GdalProcessPool, GdalProcessPoolAccess},
+        GdalLoadingInfo, MultiBandGdalMetaData, MultiBandGdalMetaDataProvider, OgrSourceDataset,
+        gdal_worker_process::{
+            GdalProcessPool, GdalProcessPoolAccess, ReadStatusListener, noop_read_status_listener,
+        },
     },
 };
 use rayon::ThreadPool;
@@ -112,10 +114,26 @@ pub trait SessionContext: 'static + Send + Sync + Clone {
         &self,
         processing_graph: ProcessingGraphId,
         computation: ComputationId,
+    ) -> Result<Self::QueryContext> {
+        self.query_context_reported_as(processing_graph, computation, processing_graph)
+    }
+
+    /// Like [`Self::query_context`], but reports the rate limited reads of the query as reads of
+    /// `reported_processing_graph`, see [`Self::read_status`]: the processing graph that the user
+    /// knows, when the query runs a graph wrapped around it, e.g. an OGC API tile of a layer.
+    fn query_context_reported_as(
+        &self,
+        processing_graph: ProcessingGraphId,
+        computation: ComputationId,
+        reported_processing_graph: ProcessingGraphId,
     ) -> Result<Self::QueryContext>;
 
     /// Create a new execution context initializing operators
     fn execution_context(&self) -> Result<Self::ExecutionContext>;
+
+    /// The processing graphs of this session whose queries currently wait for reads that their
+    /// data source rate limits
+    fn read_status(&self) -> Vec<ProcessingGraphReadStatus>;
 
     /// Get the list of available data volumes
     fn volumes(&self) -> Result<Vec<Volume>>;
@@ -147,6 +165,8 @@ pub trait GeoEngineDb:
 
 pub struct QueryContextImpl {
     chunk_byte_size: ChunkByteSize,
+    footprint_boxes_per_step_limit: usize,
+    footprint_tiles_limit: usize,
     tiling_specification: TilingSpecification,
     thread_pool: Arc<ThreadPool>,
     default_cache_ttl: CacheTtlSeconds,
@@ -159,9 +179,12 @@ pub struct QueryContextImpl {
     gdal_process_pool: Arc<GdalProcessPool>,
     gdal_read_ahead: GdalReadAhead,
     processing_runtime: tokio::runtime::Handle,
+    /// hears about the reads of this query that their data source rate limits
+    read_status_listener: Arc<dyn ReadStatusListener>,
 }
 
 impl QueryContextImpl {
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         chunk_byte_size: ChunkByteSize,
         tiling_specification: TilingSpecification,
@@ -170,10 +193,14 @@ impl QueryContextImpl {
         default_cache_ttl: CacheTtlSeconds,
         gdal_read_ahead: GdalReadAhead,
         processing_runtime: tokio::runtime::Handle,
+        read_status_listener: Arc<dyn ReadStatusListener>,
     ) -> Self {
         let (abort_registration, abort_trigger) = QueryAbortRegistration::new();
         QueryContextImpl {
             chunk_byte_size,
+            footprint_boxes_per_step_limit:
+                geoengine_operators::engine::DEFAULT_FOOTPRINT_BOXES_PER_STEP_LIMIT,
+            footprint_tiles_limit: geoengine_operators::engine::DEFAULT_FOOTPRINT_TILES_LIMIT,
             tiling_specification,
             thread_pool,
             default_cache_ttl,
@@ -186,6 +213,7 @@ impl QueryContextImpl {
             gdal_process_pool,
             gdal_read_ahead,
             processing_runtime,
+            read_status_listener,
         }
     }
 
@@ -202,10 +230,14 @@ impl QueryContextImpl {
         quota_checker: Option<QuotaChecker>,
         gdal_read_ahead: GdalReadAhead,
         processing_runtime: tokio::runtime::Handle,
+        read_status_listener: Arc<dyn ReadStatusListener>,
     ) -> Self {
         let (abort_registration, abort_trigger) = QueryAbortRegistration::new();
         QueryContextImpl {
             chunk_byte_size,
+            footprint_boxes_per_step_limit:
+                geoengine_operators::engine::DEFAULT_FOOTPRINT_BOXES_PER_STEP_LIMIT,
+            footprint_tiles_limit: geoengine_operators::engine::DEFAULT_FOOTPRINT_TILES_LIMIT,
             tiling_specification,
             thread_pool,
             default_cache_ttl,
@@ -218,7 +250,25 @@ impl QueryContextImpl {
             gdal_process_pool,
             gdal_read_ahead,
             processing_runtime,
+            read_status_listener,
         }
+    }
+
+    /// Sets the most boxes a footprint of one time step keeps.
+    #[must_use]
+    pub fn with_footprint_boxes_per_step_limit(
+        mut self,
+        footprint_boxes_per_step_limit: usize,
+    ) -> Self {
+        self.footprint_boxes_per_step_limit = footprint_boxes_per_step_limit;
+        self
+    }
+
+    /// Sets the most output tiles whose source an operator visits for a footprint query.
+    #[must_use]
+    pub fn with_footprint_tiles_limit(mut self, footprint_tiles_limit: usize) -> Self {
+        self.footprint_tiles_limit = footprint_tiles_limit;
+        self
     }
 }
 
@@ -226,6 +276,14 @@ impl QueryContextImpl {
 impl QueryContext for QueryContextImpl {
     fn chunk_byte_size(&self) -> ChunkByteSize {
         self.chunk_byte_size
+    }
+
+    fn footprint_boxes_per_step_limit(&self) -> usize {
+        self.footprint_boxes_per_step_limit
+    }
+
+    fn footprint_tiles_limit(&self) -> usize {
+        self.footprint_tiles_limit
     }
 
     fn thread_pool(&self) -> &Arc<ThreadPool> {
@@ -278,6 +336,9 @@ impl QueryContext for QueryContextImpl {
 impl GdalProcessPoolAccess for QueryContextImpl {
     fn get_gdal_pool(&self) -> &Arc<GdalProcessPool> {
         &self.gdal_process_pool
+    }
+    fn read_status_listener(&self) -> Arc<dyn ReadStatusListener> {
+        self.read_status_listener.clone()
     }
 }
 
@@ -339,11 +400,8 @@ where
             VectorQueryRectangle,
         > + MetaDataProvider<OgrSourceDataset, VectorResultDescriptor, VectorQueryRectangle>
         + MetaDataProvider<GdalLoadingInfo, RasterResultDescriptor, RasterQueryRectangle>
-        + MetaDataProvider<
-            MultiBandGdalLoadingInfo,
-            RasterResultDescriptor,
-            MultiBandGdalLoadingInfoQueryRectangle,
-        > + LayerProviderDb
+        + MultiBandGdalMetaDataProvider
+        + LayerProviderDb
         + MlModelDb,
 {
     fn thread_pool(&self) -> &Arc<ThreadPool> {
@@ -501,6 +559,10 @@ where
     fn get_gdal_pool(&self) -> &Arc<GdalProcessPool> {
         &self.gdal_process_pool
     }
+    /// Execution contexts initialize operators and run no user query, so there is no one to tell.
+    fn read_status_listener(&self) -> Arc<dyn ReadStatusListener> {
+        noop_read_status_listener()
+    }
 }
 
 // TODO: use macro(?) for delegating meta_data function to DatasetDB to avoid redundant code
@@ -628,41 +690,22 @@ where
 }
 
 #[async_trait]
-impl<D>
-    MetaDataProvider<
-        MultiBandGdalLoadingInfo,
-        RasterResultDescriptor,
-        MultiBandGdalLoadingInfoQueryRectangle,
-    > for ExecutionContextImpl<D>
+impl<D> MultiBandGdalMetaDataProvider for ExecutionContextImpl<D>
 where
-    D: DatasetDb
-        + MetaDataProvider<
-            MultiBandGdalLoadingInfo,
-            RasterResultDescriptor,
-            MultiBandGdalLoadingInfoQueryRectangle,
-        > + LayerProviderDb,
+    D: DatasetDb + MultiBandGdalMetaDataProvider + LayerProviderDb,
 {
-    async fn meta_data(
+    async fn multi_band_gdal_meta_data(
         &self,
         data_id: &DataId,
-    ) -> Result<
-        Box<
-            dyn MetaData<
-                    MultiBandGdalLoadingInfo,
-                    RasterResultDescriptor,
-                    MultiBandGdalLoadingInfoQueryRectangle,
-                >,
-        >,
-        geoengine_operators::error::Error,
-    > {
+    ) -> Result<Box<dyn MultiBandGdalMetaData>, geoengine_operators::error::Error> {
         match data_id {
-            DataId::Internal { dataset_id: _ } => {
-                self.db.meta_data(&data_id.clone()).await.map_err(|e| {
-                    geoengine_operators::error::Error::LoadingInfo {
-                        source: Box::new(e),
-                    }
-                })
-            }
+            DataId::Internal { dataset_id: _ } => self
+                .db
+                .multi_band_gdal_meta_data(data_id)
+                .await
+                .map_err(|e| geoengine_operators::error::Error::LoadingInfo {
+                    source: Box::new(e),
+                }),
             DataId::External(external) => {
                 self.db
                     .load_layer_provider(external.provider_id)
@@ -670,7 +713,7 @@ where
                     .map_err(|e| geoengine_operators::error::Error::DatasetMetaData {
                         source: Box::new(e),
                     })?
-                    .meta_data(data_id)
+                    .multi_band_gdal_meta_data(data_id)
                     .await
             }
         }

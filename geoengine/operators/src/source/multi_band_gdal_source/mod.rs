@@ -1,7 +1,8 @@
 use crate::cache::new_raster_cache::SupportedRasterDataType;
 use crate::engine::{
-    CanonicOperatorName, MetaData, OperatorData, OperatorName, ProcessingGraphOperatorPath,
-    QueryContext, QueryProcessor, SpatialGridDescriptor, TypedRasterOperator,
+    CanonicOperatorName, Footprint, FootprintBounds, OperatorData, OperatorName,
+    ProcessingGraphOperatorPath, QueryContext, QueryProcessor, SpatialGridDescriptor,
+    TypedRasterOperator,
 };
 use crate::optimization::{
     OptimizableOperator, OptimizationError, SourceOverviewLevelMustBePowerOfTwo,
@@ -10,7 +11,9 @@ use crate::source::GdalDatasetParameters;
 use crate::source::gdal_read::{
     BlockIo, ensure_overview_level_exists, overview_source, tile_stream,
 };
-use crate::source::gdal_worker_process::{GdalReaderMode, OverviewReaderState, ReaderState};
+use crate::source::gdal_worker_process::{
+    GdalReaderMode, OverviewReaderState, ReadStatusListener, ReaderState, noop_read_status_listener,
+};
 use crate::{
     engine::{
         InitializedRasterOperator, RasterOperator, RasterQueryProcessor, RasterResultDescriptor,
@@ -20,6 +23,7 @@ use crate::{
 };
 use async_trait::async_trait;
 pub use error::GdalSourceError;
+use futures::TryStreamExt as _;
 use futures::stream::{self, BoxStream, StreamExt};
 use geoengine_datatypes::{
     dataset::NamedData,
@@ -28,22 +32,29 @@ use geoengine_datatypes::{
         SpatialResolution, TimeInterval,
     },
     raster::{
-        GridBoundingBox2D, Pixel, RasterDataType, RasterTile2D, SpatialGridDefinition, TileSize,
-        TilingGrid,
+        GridBoundingBox2D, GridIntersection, Pixel, RasterDataType, RasterTile2D,
+        SpatialGridDefinition, TileSize, TilingGrid,
     },
 };
 
-pub use loading_info::{GdalMultiBand, MultiBandGdalLoadingInfo, TileFile};
+pub use loading_info::{
+    GdalMultiBand, MultiBandGdalLoadingInfo, MultiBandGdalLoadingInfoPart, TileFile,
+};
+pub use meta_data::{
+    MultiBandGdalFootprints, MultiBandGdalMetaData, MultiBandGdalMetaDataProvider, StepFootprint,
+};
 use num::FromPrimitive;
 use serde::{Deserialize, Serialize};
 use snafu::ensure;
 use std::marker::PhantomData;
 use std::num::NonZeroU32;
+use std::sync::Arc;
 use std::time::Instant;
 use tracing::{debug, trace};
 
 mod error;
 mod loading_info;
+mod meta_data;
 
 /// Parameters for the GDAL Source Operator
 #[derive(Debug, PartialEq, Eq, Clone, Serialize, Deserialize)]
@@ -84,27 +95,23 @@ impl OperatorData for GdalSourceParameters {
     }
 }
 
-type MultiBandGdalMetaData = Box<
-    dyn MetaData<
-            MultiBandGdalLoadingInfo,
-            RasterResultDescriptor,
-            MultiBandGdalLoadingInfoQueryRectangle,
-        >,
->;
-
-/// A query rectangle on rasters in coordinate (instead of pixel) space. This is used to request tiles that are anchored in coordinates space.
-/// Additionaly you can also specify to fetch tiles (with gdal params).
-/// Set `fetch_tiles` to false if you only want to access the time steps.
+/// A query rectangle on rasters in coordinate (instead of pixel) space. This is used to request
+/// tiles that are anchored in coordinates space.
+///
+/// A provider may answer a long time range in several parts, see [`MultiBandGdalLoadingInfo`].
 #[derive(Clone, Debug)]
 pub struct MultiBandGdalLoadingInfoQueryRectangle {
     pub query_rectangle: QueryRectangle<SpatialPartition2D, BandSelection>,
-    pub fetch_tiles: bool,
     /// The resolution the source produces its tiles in: the native resolution or an
     /// overview level.
     ///
     /// For an overview level, metadata may return files that are coarser than the native
     /// resolution, but not coarser than the level, to read less data.
     pub resolution: LoadingInfoResolution,
+    /// Hears about the rate limits of the reads that metadata makes through the GDAL pool, e.g.
+    /// header probes of STAC assets, so that they reach the user of the query like those of its
+    /// tiles. A no-op by default.
+    pub read_status_listener: Arc<dyn ReadStatusListener>,
 }
 
 /// The resolution a source produces its tiles in, relative to the native resolution of the data.
@@ -122,50 +129,46 @@ impl MultiBandGdalLoadingInfoQueryRectangle {
         spatial_bounds: SpatialPartition2D,
         time_interval: TimeInterval,
         attributes: BandSelection,
-        fetch_tiles: bool,
     ) -> Self {
-        Self {
-            query_rectangle: QueryRectangle::new(spatial_bounds, time_interval, attributes),
-            fetch_tiles,
-            resolution: LoadingInfoResolution::Native,
-        }
+        Self::with_query_rectangle(
+            QueryRectangle::new(spatial_bounds, time_interval, attributes),
+            LoadingInfoResolution::Native,
+        )
     }
 
+    /// The query for tiles in `resolution`.
     pub fn with_query_rectangle(
         query_rectangle: QueryRectangle<SpatialPartition2D, BandSelection>,
-        fetch_tiles: bool,
+        resolution: LoadingInfoResolution,
     ) -> Self {
         Self {
             query_rectangle,
-            fetch_tiles,
-            resolution: LoadingInfoResolution::Native,
+            resolution,
+            read_status_listener: noop_read_status_listener(),
         }
     }
 
-    /// Sets the resolution the source produces its tiles in.
+    /// Reports the rate limits of the reads of the metadata to `listener`, see
+    /// [`Self::read_status_listener`].
     #[must_use]
-    pub fn with_resolution(mut self, resolution: LoadingInfoResolution) -> Self {
-        self.resolution = resolution;
+    pub fn with_read_status_listener(mut self, listener: Arc<dyn ReadStatusListener>) -> Self {
+        self.read_status_listener = listener;
         self
     }
 }
 
-fn raster_query_rectangle_to_loading_info_query_rectangle(
+/// The query in coordinates of the tiling grid, for the meta data.
+fn spatial_query_rectangle(
     raster_query_rectangle: &RasterQueryRectangle,
     tiling_spatial_grid: TilingGrid,
-    resolution: LoadingInfoResolution,
-    fetch_tiles: bool,
-) -> MultiBandGdalLoadingInfoQueryRectangle {
-    MultiBandGdalLoadingInfoQueryRectangle::new(
+) -> QueryRectangle<SpatialPartition2D, BandSelection> {
+    QueryRectangle::new(
         tiling_spatial_grid
-            .tiling_strategy()
             .geo_transform
             .grid_to_spatial_bounds(&raster_query_rectangle.spatial_bounds()),
         raster_query_rectangle.time_interval(),
         raster_query_rectangle.attributes().clone(),
-        fetch_tiles,
     )
-    .with_resolution(resolution)
 }
 
 pub struct GdalSourceProcessor<T>
@@ -174,7 +177,7 @@ where
 {
     pub produced_result_descriptor: RasterResultDescriptor,
     pub tiling_grid: TilingGrid,
-    pub meta_data: MultiBandGdalMetaData,
+    pub meta_data: Box<dyn MultiBandGdalMetaData>,
     pub overview_level: NonZeroU32,
     pub original_resolution_spatial_grid: Option<SpatialGridDefinition>,
     pub default_cache_ttl: CacheTtlSeconds,
@@ -194,6 +197,22 @@ where
                 LoadingInfoResolution::Native,
                 LoadingInfoResolution::OverviewLevel,
             )
+    }
+
+    /// The `parts` of a meta data answer, read ahead. The first part is read before this returns,
+    /// so its errors come right away. The next part is read in the background while the caller
+    /// works on the current one, so at most two parts are held at a time. Only one part is read
+    /// ahead, because a part can cost searches of a remote catalogue that are wasted if the query
+    /// ends early.
+    async fn read_ahead<Part: Send + 'static>(
+        mut parts: BoxStream<'static, Result<Part>>,
+        ctx: &dyn QueryContext,
+    ) -> Result<BoxStream<'static, Result<Part>>> {
+        let Some(first) = parts.try_next().await? else {
+            return Ok(parts);
+        };
+        let rest = crate::util::spawn_stream(&ctx.processing_runtime(), 1, async { Ok(parts) });
+        Ok(stream::once(async { Ok(first) }).chain(rest).boxed())
     }
 }
 
@@ -246,15 +265,19 @@ where
         };
 
         let loading_info_start = tracing::enabled!(tracing::Level::TRACE).then(Instant::now);
-        let loading_info = self
-            .meta_data
-            .loading_info(raster_query_rectangle_to_loading_info_query_rectangle(
-                &query,
-                self.tiling_grid,
-                self.loading_info_resolution(),
-                true,
-            ))
-            .await?;
+        let parts = Self::read_ahead(
+            self.meta_data
+                .loading_info(
+                    MultiBandGdalLoadingInfoQueryRectangle::with_query_rectangle(
+                        spatial_query_rectangle(&query, self.tiling_grid),
+                        self.loading_info_resolution(),
+                    )
+                    .with_read_status_listener(ctx.read_status_listener()),
+                )
+                .await?,
+            ctx,
+        )
+        .await?;
         if let Some(loading_info_start) = loading_info_start {
             let loading_info_ms = loading_info_start.elapsed().as_millis();
             trace!(loading_info_ms, "loading_info timing");
@@ -263,30 +286,32 @@ where
         let gdal_worker = ctx.get_gdal_worker();
         let read_ahead = ctx.gdal_read_ahead().multi_band_gdal_source;
         let blocks = BlockIo::from_query_context(ctx);
-        let time_steps = loading_info.time_steps().to_vec();
         let bands = query.attributes().clone().as_vec();
         let spatial_tiles = tiling_strategy
             .tile_information_iterator_from_pixel_bounds(query.spatial_bounds())
             .collect::<Vec<_>>();
 
-        debug!(
-            "num timesteps: {}, num bands: {}, num spatial tiles: {}",
-            time_steps.len(),
-            bands.len(),
-            spatial_tiles.len()
-        );
-
         // create a stream with a tile for each band of each spatial tile for each time step
-        let time_tile_band_iter = itertools::iproduct!(
-            time_steps.into_iter(),
-            spatial_tiles.into_iter(),
-            bands.into_iter(),
-        );
-
         let default_cache_ttl = self.default_cache_ttl;
-        let plans = stream::iter(time_tile_band_iter).map(move |(time, tile, band)| {
-            Ok(loading_info.tile_plan(time, tile, band, default_cache_ttl))
-        });
+        let plans = parts
+            .map_ok(move |loading_info| {
+                let time_steps = loading_info.time_steps().to_vec();
+                debug!(
+                    "num timesteps: {}, num bands: {}, num spatial tiles: {}",
+                    time_steps.len(),
+                    bands.len(),
+                    spatial_tiles.len()
+                );
+                let time_tile_band_iter = itertools::iproduct!(
+                    time_steps.into_iter(),
+                    spatial_tiles.clone().into_iter(),
+                    bands.clone().into_iter(),
+                );
+                stream::iter(time_tile_band_iter).map(move |(time, tile, band)| {
+                    Ok(loading_info.tile_plan(time, tile, band, default_cache_ttl))
+                })
+            })
+            .try_flatten();
 
         Ok(tile_stream(
             plans,
@@ -315,26 +340,53 @@ where
         query: TimeInterval,
         _ctx: &'a dyn QueryContext,
     ) -> Result<BoxStream<'a, Result<TimeInterval>>> {
-        let q_bounds = self
-            .raster_result_descriptor()
-            .tiling_grid_definition()
-            .pixel_bounds;
-        let query = RasterQueryRectangle::new(q_bounds, query, BandSelection::first());
+        self.meta_data.time_steps(query).await
+    }
 
-        let qrect = raster_query_rectangle_to_loading_info_query_rectangle(
-            &query,
-            self.tiling_grid,
-            LoadingInfoResolution::Native,
-            false,
-        );
+    async fn _footprint_query<'a>(
+        &'a self,
+        query: RasterQueryRectangle,
+        detail: crate::engine::FootprintDetail,
+        ctx: &'a dyn QueryContext,
+    ) -> Result<BoxStream<'a, Result<Footprint>>> {
+        let max_boxes = ctx.footprint_boxes_per_step_limit();
+        let tiling_grid = self.tiling_grid;
+        let geo_transform = tiling_grid.geo_transform;
+        let query_bounds = query.spatial_bounds();
 
-        let loading_info = self.meta_data.loading_info(qrect).await?;
+        let parts = Self::read_ahead(
+            self.meta_data
+                .footprints(spatial_query_rectangle(&query, tiling_grid), detail)
+                .await?,
+            ctx,
+        )
+        .await?;
 
-        let time_steps = loading_info.time_steps().to_vec();
-
-        let stream = stream::iter(time_steps).map(Result::Ok).boxed();
-
-        Ok(stream)
+        Ok(parts
+            .and_then(move |steps| {
+                // merging the boxes of many files is CPU work, which does not run on the async
+                // runtime
+                let task = crate::util::spawn_blocking(move || {
+                    steps
+                        .into_iter()
+                        .map(|StepFootprint { time, areas }| {
+                            let bounds = FootprintBounds::from_boxes(
+                                areas.iter().filter_map(|area| {
+                                    geo_transform
+                                        .spatial_to_grid_bounds(area)
+                                        .intersection(&query_bounds)
+                                }),
+                                max_boxes,
+                            );
+                            Ok(Footprint { time, bounds })
+                        })
+                        .collect::<Vec<Result<Footprint>>>()
+                });
+                async move { Ok(task.await?) }
+            })
+            .map_ok(stream::iter)
+            .try_flatten()
+            .boxed())
     }
 }
 
@@ -352,7 +404,7 @@ impl RasterOperator for MultiBandGdalSource {
         context: &dyn crate::engine::ExecutionContext,
     ) -> Result<Box<dyn InitializedRasterOperator>> {
         let data_id = context.resolve_named_data(&self.params.data).await?;
-        let meta_data: MultiBandGdalMetaData = context.meta_data(&data_id).await?;
+        let meta_data = context.multi_band_gdal_meta_data(&data_id).await?;
 
         debug!(
             "Initializing MultiBandGdalSource for {:?}.",
@@ -409,7 +461,7 @@ impl RasterOperator for MultiBandGdalSource {
 pub struct InitializedGdalSourceOperator {
     name: CanonicOperatorName,
     path: ProcessingGraphOperatorPath,
-    pub meta_data: MultiBandGdalMetaData,
+    pub meta_data: Box<dyn MultiBandGdalMetaData>,
     pub produced_result_descriptor: RasterResultDescriptor,
     pub tiling_grid: TilingGrid,
     pub data_name: NamedData,
@@ -426,7 +478,7 @@ impl InitializedGdalSourceOperator {
         name: CanonicOperatorName,
         path: ProcessingGraphOperatorPath,
         data_name: NamedData,
-        meta_data: MultiBandGdalMetaData,
+        meta_data: Box<dyn MultiBandGdalMetaData>,
         result_descriptor: RasterResultDescriptor,
         tile_size: TileSize,
         default_cache_ttl: CacheTtlSeconds,
@@ -457,7 +509,7 @@ impl InitializedGdalSourceOperator {
         name: CanonicOperatorName,
         path: ProcessingGraphOperatorPath,
         data_name: NamedData,
-        meta_data: MultiBandGdalMetaData,
+        meta_data: Box<dyn MultiBandGdalMetaData>,
         result_descriptor: RasterResultDescriptor,
         tile_size: TileSize,
         overview_level: NonZeroU32,
@@ -622,6 +674,7 @@ mod tests {
     use std::str::FromStr;
 
     use super::*;
+    use crate::engine::FootprintDetail;
     use crate::engine::{
         MockExecutionContext, RasterBandDescriptor, StaticMetaData, TimeDescriptor,
     };
@@ -973,8 +1026,8 @@ mod tests {
             time_steps.last().unwrap().end(),
         )));
 
-        let meta: MultiBandGdalMetaData = Box::new(StaticMetaData {
-            loading_info: MultiBandGdalLoadingInfo::new(time_steps, files, None),
+        let meta: Box<dyn MultiBandGdalMetaData> = Box::new(StaticMetaData {
+            loading_info: MultiBandGdalLoadingInfoPart::new(time_steps, files, None),
             result_descriptor: RasterResultDescriptor {
                 data_type: RasterDataType::U16,
                 spatial_reference: SpatialReference::epsg_4326().into(),
@@ -994,7 +1047,7 @@ mod tests {
             phantom: Default::default(),
         });
 
-        ctx.add_meta_data(id, name.clone(), meta);
+        ctx.add_multi_band_gdal_meta_data(id, name.clone(), meta);
 
         name
     }
@@ -1045,6 +1098,383 @@ mod tests {
                     .unwrap()
             })
             .collect()
+    }
+
+    /// A provider that answers a long time range in parts of three steps, like a STAC provider
+    /// that searches in chunks. It has no files and records the times of the parts that were read.
+    #[derive(Debug, Clone)]
+    struct ChunkedMetaData {
+        result_descriptor: RasterResultDescriptor,
+        asked: std::sync::Arc<std::sync::Mutex<Vec<TimeInterval>>>,
+        /// Answers a query for time steps without files, with data in every second step.
+        knows_availability: bool,
+    }
+
+    const STEP_MS: i64 = 10;
+    const STEPS_PER_ANSWER: usize = 3;
+
+    impl ChunkedMetaData {
+        /// The parts of `time`, each of up to three steps, recording the time of each part read.
+        fn parts(&self, time: TimeInterval) -> BoxStream<'static, Result<Vec<TimeInterval>>> {
+            let first = time.start().inner().div_euclid(STEP_MS);
+            let last = (time.end().inner() - 1).div_euclid(STEP_MS);
+            let parts = (first..=last)
+                .collect::<Vec<_>>()
+                .chunks(STEPS_PER_ANSWER)
+                .map(<[i64]>::to_vec)
+                .collect::<Vec<_>>();
+            let asked = self.asked.clone();
+            stream::iter(parts)
+                .map(move |steps| {
+                    let time_steps = steps
+                        .iter()
+                        .map(|i| TimeInterval::new(i * STEP_MS, (i + 1) * STEP_MS))
+                        .collect::<std::result::Result<Vec<_>, _>>()?;
+                    asked.lock().unwrap().push(TimeInterval::new(
+                        time_steps[0].start(),
+                        time_steps[time_steps.len() - 1].end(),
+                    )?);
+                    Ok(time_steps)
+                })
+                .boxed()
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl MultiBandGdalMetaData for ChunkedMetaData {
+        async fn result_descriptor(&self) -> Result<RasterResultDescriptor> {
+            Ok(self.result_descriptor.clone())
+        }
+
+        async fn time_steps(
+            &self,
+            time: TimeInterval,
+        ) -> Result<BoxStream<'static, Result<TimeInterval>>> {
+            Ok(self
+                .parts(time)
+                .map_ok(|steps| stream::iter(steps).map(Ok))
+                .try_flatten()
+                .boxed())
+        }
+
+        async fn loading_info(
+            &self,
+            query: MultiBandGdalLoadingInfoQueryRectangle,
+        ) -> Result<MultiBandGdalLoadingInfo> {
+            Ok(self
+                .parts(query.query_rectangle.time_interval())
+                .map_ok(|steps| MultiBandGdalLoadingInfoPart::new(steps, Vec::new(), None))
+                .boxed())
+        }
+
+        async fn footprints(
+            &self,
+            query: QueryRectangle<SpatialPartition2D, BandSelection>,
+            detail: FootprintDetail,
+        ) -> Result<MultiBandGdalFootprints> {
+            let knows_availability =
+                detail == FootprintDetail::TimeSteps && self.knows_availability;
+            let query_area = query.spatial_bounds();
+            Ok(self
+                .parts(query.time_interval())
+                .map_ok(move |steps| {
+                    steps
+                        .into_iter()
+                        .map(|step| {
+                            // with data in every second step; otherwise from the files, of which it has none
+                            let areas = if knows_availability
+                                && step.start().inner().div_euclid(STEP_MS) % 2 == 0
+                            {
+                                vec![query_area]
+                            } else {
+                                vec![]
+                            };
+                            StepFootprint { time: step, areas }
+                        })
+                        .collect()
+                })
+                .boxed())
+        }
+
+        fn box_clone(&self) -> Box<dyn MultiBandGdalMetaData> {
+            Box::new(self.clone())
+        }
+    }
+
+    /// A source on the fake provider, the context to query it with and the times of the parts that were read.
+    async fn chunked_source(
+        knows_availability: bool,
+    ) -> Result<(
+        crate::engine::BoxRasterQueryProcessor<u16>,
+        crate::engine::MockQueryContext,
+        std::sync::Arc<std::sync::Mutex<Vec<TimeInterval>>>,
+    )> {
+        let mut execution_context = MockExecutionContext::test_default();
+        let query_ctx = execution_context.mock_query_context_test_default();
+
+        let result_descriptor = RasterResultDescriptor {
+            data_type: RasterDataType::U16,
+            spatial_reference: SpatialReference::epsg_4326().into(),
+            time: TimeDescriptor::new_irregular(None),
+            spatial_grid: SpatialGridDescriptor::source_from_parts(
+                GeoTransform::new_unchecked((-180.0, 90.0).into(), 0.2, -0.2),
+                GridBoundingBox2D::new([0, 0], [899, 1799]).unwrap(),
+                TileSize::default_512(),
+            ),
+            bands: vec![RasterBandDescriptor::new(
+                "band 0".to_string(),
+                Measurement::Unitless,
+            )]
+            .try_into()
+            .unwrap(),
+        };
+        let asked = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let id: DataId = DatasetId::new().into();
+        let name = NamedData::with_system_name("chunked");
+        let meta: Box<dyn MultiBandGdalMetaData> = Box::new(ChunkedMetaData {
+            result_descriptor,
+            asked: asked.clone(),
+            knows_availability,
+        });
+        execution_context.add_multi_band_gdal_meta_data(id, name.clone(), meta);
+
+        let processor = MultiBandGdalSource {
+            params: GdalSourceParameters::new(name),
+        }
+        .typed()
+        .initialize(
+            ProcessingGraphOperatorPath::initialize_root(),
+            &execution_context,
+        )
+        .await?
+        .query_processor()?
+        .get_u16()
+        .unwrap();
+
+        Ok((processor, query_ctx, asked))
+    }
+
+    fn ten_steps_query() -> RasterQueryRectangle {
+        RasterQueryRectangle::new(
+            GridBoundingBox2D::new([0, 0], [899, 1799]).unwrap(),
+            TimeInterval::new(0, 10 * STEP_MS).unwrap(),
+            BandSelection::first(),
+        )
+    }
+
+    #[tokio::test]
+    async fn it_asks_for_the_footprints_of_a_long_range_part_by_part() -> Result<()> {
+        let (processor, query_ctx, asked) = chunked_source(true).await?;
+
+        // ten steps, so four parts of at most three steps
+        let mut stream = processor
+            .footprint_query(ten_steps_query(), FootprintDetail::Areas, &query_ctx)
+            .await?;
+
+        // only one part ahead of the stream is read, however long the stream waits
+        let first = stream.try_next().await?.unwrap();
+        assert_eq!(first.time, TimeInterval::new(0, STEP_MS).unwrap());
+        for _ in 0..20 {
+            tokio::task::yield_now().await;
+        }
+        assert_eq!(asked.lock().unwrap().len(), 2);
+
+        let mut times = vec![first.time];
+        while let Some(footprint) = stream.try_next().await? {
+            assert!(footprint.bounds.is_empty());
+            times.push(footprint.time);
+        }
+
+        assert_eq!(
+            times,
+            (0..10)
+                .map(|i| TimeInterval::new(i * STEP_MS, (i + 1) * STEP_MS).unwrap())
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(
+            *asked.lock().unwrap(),
+            [(0, 30), (30, 60), (60, 90), (90, 100)]
+                .map(|(start, end)| TimeInterval::new(start, end).unwrap())
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn it_the_data_and_time_streams_read_a_long_range_part_by_part() -> Result<()> {
+        let steps = (0..10)
+            .map(|i| TimeInterval::new(i * STEP_MS, (i + 1) * STEP_MS).unwrap())
+            .collect::<Vec<_>>();
+        let parts = [(0, 30), (30, 60), (60, 90), (90, 100)]
+            .map(|(start, end)| TimeInterval::new(start, end).unwrap());
+
+        let (processor, query_ctx, asked) = chunked_source(false).await?;
+        let times = processor
+            .time_query(ten_steps_query().time_interval(), &query_ctx)
+            .await?
+            .try_collect::<Vec<_>>()
+            .await?;
+        assert_eq!(times, steps);
+        assert_eq!(*asked.lock().unwrap(), parts);
+
+        // one tile per step, in time order
+        let (processor, query_ctx, asked) = chunked_source(false).await?;
+        let one_tile = RasterQueryRectangle::new(
+            GridBoundingBox2D::new([0, 0], [511, 511]).unwrap(),
+            ten_steps_query().time_interval(),
+            BandSelection::first(),
+        );
+        let tiles = processor
+            .query(one_tile, &query_ctx)
+            .await?
+            .try_collect::<Vec<_>>()
+            .await?;
+        assert_eq!(
+            tiles.iter().map(|tile| tile.time).collect::<Vec<_>>(),
+            steps
+        );
+        assert_eq!(*asked.lock().unwrap(), parts);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn it_gives_the_query_bounds_to_steps_with_data_when_asked_for_time_steps() -> Result<()>
+    {
+        let (processor, query_ctx, _) = chunked_source(true).await?;
+        let query = ten_steps_query();
+
+        let footprints: Vec<Footprint> = processor
+            .footprint_query(query.clone(), FootprintDetail::TimeSteps, &query_ctx)
+            .await?
+            .try_collect()
+            .await?;
+
+        // the fake provider says that every second step has data
+        assert_eq!(footprints.len(), 10);
+        for (i, footprint) in footprints.iter().enumerate() {
+            let expected = if i % 2 == 0 {
+                FootprintBounds::from_boxes(
+                    [query.spatial_bounds()],
+                    crate::engine::DEFAULT_FOOTPRINT_BOXES_PER_STEP_LIMIT,
+                )
+            } else {
+                FootprintBounds::empty()
+            };
+            assert_eq!(footprint.bounds, expected, "step {i}");
+        }
+
+        // with boxes asked for, the fake provider does not tell and has no files
+        let footprints: Vec<Footprint> = processor
+            .footprint_query(query, FootprintDetail::Areas, &query_ctx)
+            .await?
+            .try_collect()
+            .await?;
+        assert!(
+            footprints
+                .iter()
+                .all(|footprint| footprint.bounds.is_empty())
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn it_footprints_cover_the_loaded_tiles_and_tell_empty_steps_and_bands() -> Result<()> {
+        let mut execution_context = MockExecutionContext::test_default();
+        let query_ctx = execution_context.mock_query_context_test_default();
+
+        let january = TimeInterval::new_unchecked(
+            TimeInstance::from_str("2025-01-01T00:00:00Z").unwrap(),
+            TimeInstance::from_str("2025-02-01T00:00:00Z").unwrap(),
+        );
+        let february = TimeInterval::new_unchecked(
+            TimeInstance::from_str("2025-02-01T00:00:00Z").unwrap(),
+            TimeInstance::from_str("2025-03-01T00:00:00Z").unwrap(),
+        );
+
+        let files = tiles_by_file_name(&["2025-01-01_tile_x0_y0_b0.tif"]);
+        let partition = files[0].spatial_partition;
+        let dataset_name =
+            add_multi_tile_dataset(&mut execution_context, files, vec![january, february]);
+
+        let processor = MultiBandGdalSource {
+            params: GdalSourceParameters::new(dataset_name),
+        }
+        .typed()
+        .initialize(
+            ProcessingGraphOperatorPath::initialize_root(),
+            &execution_context,
+        )
+        .await?
+        .query_processor()?;
+
+        let tiling_grid = processor
+            .result_descriptor()
+            .spatial_grid_descriptor()
+            .tiling_grid_definition();
+        let geo_transform = tiling_grid.geo_transform;
+        let query_bounds = tiling_grid
+            .to_spatial_grid()
+            .spatial_bounds_to_compatible_spatial_grid(SpatialPartition2D::new_unchecked(
+                (-180., 90.).into(),
+                (180.0, -90.).into(),
+            ))
+            .grid_bounds();
+        let query = |band: u32| {
+            RasterQueryRectangle::new(
+                query_bounds,
+                TimeInterval::new_unchecked(january.start(), february.end()),
+                BandSelection::new(vec![band]).unwrap(),
+            )
+        };
+
+        let processor = processor.get_u16().unwrap();
+
+        let footprints: Vec<Footprint> = processor
+            .footprint_query(query(0), FootprintDetail::Areas, &query_ctx)
+            .await?
+            .try_collect()
+            .await?;
+
+        assert_eq!(
+            footprints,
+            [
+                Footprint {
+                    time: january,
+                    bounds: FootprintBounds::from_boxes(
+                        [geo_transform.spatial_to_grid_bounds(&partition)],
+                        crate::engine::DEFAULT_FOOTPRINT_BOXES_PER_STEP_LIMIT,
+                    ),
+                },
+                Footprint {
+                    time: february,
+                    bounds: FootprintBounds::empty(),
+                },
+            ]
+        );
+
+        let tiles: Vec<_> = processor
+            .query(query(0), &query_ctx)
+            .await?
+            .try_collect()
+            .await?;
+        let valid_tiles = tiles.iter().filter(|tile| !tile.is_empty());
+        assert!(valid_tiles.clone().next().is_some());
+        for tile in valid_tiles {
+            assert_eq!(tile.time, january);
+            assert!(
+                footprints[0]
+                    .bounds
+                    .intersects(&tile.tile_information().global_pixel_bounds())
+            );
+        }
+
+        let other_band: Vec<Footprint> = processor
+            .footprint_query(query(1), FootprintDetail::Areas, &query_ctx)
+            .await?
+            .try_collect()
+            .await?;
+        assert!(other_band.iter().all(|step| step.bounds.is_empty()));
+
+        Ok(())
     }
 
     #[tokio::test]
@@ -2109,8 +2539,17 @@ mod tests {
                         );
 
                         let tile = std::panic::AssertUnwindSafe(assemble_tile::<u16>(
-                            MultiBandGdalLoadingInfo::new(vec![time_interval], files.clone(), None)
-                                .tile_plan(time_interval, tile_info, 0, CacheTtlSeconds::new(0)),
+                            MultiBandGdalLoadingInfoPart::new(
+                                vec![time_interval],
+                                files.clone(),
+                                None,
+                            )
+                            .tile_plan(
+                                time_interval,
+                                tile_info,
+                                0,
+                                CacheTtlSeconds::new(0),
+                            ),
                             reader_mode,
                             &gpp.get_gdal_worker(),
                             None,
@@ -2304,19 +2743,16 @@ mod tests {
                 ),
                 GeoTransform::new_unchecked((0.0, 0.0).into(), LEVEL as f64, -LEVEL as f64),
             );
-            let tile = assemble_tile::<u16>(
-                MultiBandGdalLoadingInfo::new(vec![time_interval], vec![file], None).tile_plan(
-                    time_interval,
-                    tile_info,
-                    0,
-                    CacheTtlSeconds::new(0),
-                ),
-                reader_mode,
-                &gpp.get_gdal_worker(),
-                None,
-            )
-            .await
-            .unwrap();
+            let tile =
+                assemble_tile::<u16>(
+                    MultiBandGdalLoadingInfoPart::new(vec![time_interval], vec![file], None)
+                        .tile_plan(time_interval, tile_info, 0, CacheTtlSeconds::new(0)),
+                    reader_mode,
+                    &gpp.get_gdal_worker(),
+                    None,
+                )
+                .await
+                .unwrap();
 
             // tile pixels that lie completely inside the file
             let x_min = -(-origin_x).div_euclid(LEVEL);
@@ -2428,7 +2864,7 @@ mod tests {
         }
         files.extend([tile_a, tile_b]);
         files.sort_by_key(|file| file.z_index);
-        let loading_info = MultiBandGdalLoadingInfo::new(vec![time_interval], files, None);
+        let loading_info = MultiBandGdalLoadingInfoPart::new(vec![time_interval], files, None);
 
         // Both files and tile share the same spatial grid
         let data_grid = SpatialGridDefinition::new(

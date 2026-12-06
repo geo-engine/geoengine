@@ -15,7 +15,7 @@ export class BasemapService {
     protected readonly selectedBasemap: WritableSignal<NamedBasemap>;
     public readonly basemapProjections: Signal<Array<string>> = computed(() => {
         const currentBasemap = this.selectedBasemap();
-        return allowedBasemapProjections(currentBasemap);
+        return allowedBasemapProjections(currentBasemap, this.config.MAP.VALID_CRS);
     });
 
     constructor() {
@@ -78,7 +78,7 @@ export class BasemapService {
  *
  *  TODO: proper type parsing/checking
  */
-function checkBasemaps(basemaps: Basemaps, defaultBasemap: string): void {
+export function checkBasemaps(basemaps: Basemaps, defaultBasemap: string): void {
     if (!defaultBasemap) {
         throw new Error('CONFIG ERROR: Default basemap undefined');
     }
@@ -88,7 +88,7 @@ function checkBasemaps(basemaps: Basemaps, defaultBasemap: string): void {
     }
 
     for (const basemap of Object.values(basemaps)) {
-        const BASEMAP_TYPES = ['WMS', 'MVT'];
+        const BASEMAP_TYPES = ['WMS', 'MVT', 'FGB'];
         if (!BASEMAP_TYPES.includes(basemap.TYPE)) {
             throw new Error(`CONFIG ERROR: Basemap type ${basemap.TYPE} is not supported (supported types: ${BASEMAP_TYPES.join(', ')})`);
         }
@@ -105,7 +105,8 @@ function removeBasemapPreferenceInBrowser(): void {
     localStorage.removeItem(PATH_PREFIX + STORAGE_KEY);
 }
 
-export function allowedBasemapProjections(basemap: Basemap): Array<string> {
+/** The projections in which `basemap` is available, out of `validCrs` for basemaps that the browser reprojects. */
+export function allowedBasemapProjections(basemap: Basemap, validCrs: Array<string>): Array<string> {
     switch (basemap.TYPE) {
         case 'MVT': {
             const vectorTilesBasemap = basemap as VectorTiles;
@@ -115,5 +116,7 @@ export function allowedBasemapProjections(basemap: Basemap): Array<string> {
             const wmsBasemap = basemap as Wms;
             return wmsBasemap.PROJECTIONS;
         }
+        case 'FGB':
+            return validCrs;
     }
 }

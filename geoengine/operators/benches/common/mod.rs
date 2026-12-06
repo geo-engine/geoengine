@@ -70,7 +70,8 @@ use geoengine_operators::{
     },
     source::{
         GdalMetaDataRegular, GdalProcessPool, GdalSource, GdalSourceParameters,
-        gdal_worker_process::{DEFAULT_HEADER_CACHE_ENTRIES, WorkerConfig},
+        MultiBandGdalMetaData,
+        gdal_worker_process::{DEFAULT_HEADER_CACHE_ENTRIES, WorkerConfig, WorkerRetryConfig},
     },
     util::{
         AdaptToGrid, TargetGrid, WarpMethods, create_rayon_thread_pool,
@@ -322,6 +323,11 @@ impl Env {
                 .into_iter()
                 .map(|(name, value)| (name.to_ascii_uppercase(), value))
                 .collect(),
+                retry: setting(
+                    &settings,
+                    "gdal_process_pool.worker.retry",
+                    WorkerRetryConfig::default(),
+                ),
                 ..WorkerConfig::default()
             },
         );
@@ -381,7 +387,7 @@ impl Env {
         meta_data: Box<dyn MetaData<L, R, Q>>,
     ) -> NamedData
     where
-        L: Send + Sync + 'static,
+        L: 'static,
         R: Send + Sync + 'static + ResultDescriptor,
         Q: Send + Sync + 'static,
     {
@@ -389,6 +395,20 @@ impl Env {
         self.exe_ctx
             .inner
             .add_meta_data(DataId::from(DatasetId::new()), data.clone(), meta_data);
+        data
+    }
+
+    pub fn add_multi_band_gdal_data(
+        &mut self,
+        name: &str,
+        meta_data: Box<dyn MultiBandGdalMetaData>,
+    ) -> NamedData {
+        let data = NamedData::with_system_name(name);
+        self.exe_ctx.inner.add_multi_band_gdal_meta_data(
+            DataId::from(DatasetId::new()),
+            data.clone(),
+            meta_data,
+        );
         data
     }
 

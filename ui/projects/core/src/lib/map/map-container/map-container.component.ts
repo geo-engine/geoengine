@@ -49,7 +49,7 @@ import {applyBackground, stylefunction} from 'ol-mapbox-style';
 import {combineLatest, Observable, Subscription} from 'rxjs';
 import {filter, first, map as rxMap, mergeMap, startWith} from 'rxjs/operators';
 import {olExtentToTuple, SpatialReference, Symbology, VectorSymbology} from '@geoengine/common';
-import {Basemap, CoreConfig, DrawSettingsStyle, VectorTiles, Wms} from '../../config.service';
+import {Basemap, CoreConfig, DrawSettingsStyle, FALLBACK_BASEMAP, VectorTiles, Wms} from '../../config.service';
 import {FeatureSelection, ProjectService} from '../../project/project.service';
 import {SpatialReferenceService, WGS_84} from '../../spatial-references/spatial-reference.service';
 import {MapLayerComponent} from '../map-layer.component';
@@ -663,36 +663,19 @@ export class MapContainerComponent implements AfterContentInit, AfterViewInit, O
         });
     }
 
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    private createBackgroundLayer(projection: SpatialReference, basemap: Basemap): OlLayer<OlSource, any> {
-        if (!allowedBasemapProjections(basemap).includes(projection.srsString)) {
-            console.warn(`${basemap.TYPE} basemap is not available for projection ${projection.srsString}`);
-
-            // use fallback if background layer is not available for projection
-            return new OlLayerVector({
-                source: this.backgroundLayerSource as OlSourceVector,
-                background: 'rgba(158, 189, 255, 1)',
-                style: (feature: OlFeatureLike, _resolution: number): OlStyleStyle => {
-                    if (feature.getId() === 'BACKGROUND') {
-                        return new OlStyleStyle({
-                            fill: new OlStyleFill({
-                                color: 'rgba(158, 189, 255, 1)',
-                            }),
-                        });
-                    } else {
-                        return new OlStyleStyle({
-                            stroke: new OlStyleStroke({
-                                color: 'rgba(225, 230, 240, .5)',
-                                width: 1,
-                            }),
-                            fill: new OlStyleFill({
-                                color: 'rgba(225, 230, 240, 1)',
-                            }),
-                        });
-                    }
-                },
-            });
+    /** `basemap`, or the fallback if `basemap` is not available for `projection`. */
+    private basemapForProjection(projection: SpatialReference, basemap: Basemap): Basemap {
+        if (allowedBasemapProjections(basemap, this.config.MAP.VALID_CRS).includes(projection.srsString)) {
+            return basemap;
         }
+
+        console.warn(`${basemap.TYPE} basemap is not available for projection ${projection.srsString}`);
+        return FALLBACK_BASEMAP;
+    }
+
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    private createBackgroundLayer(projection: SpatialReference, selectedBasemap: Basemap): OlLayer<OlSource, any> {
+        const basemap = this.basemapForProjection(projection, selectedBasemap);
 
         switch (basemap.TYPE) {
             case 'MVT': {
@@ -716,43 +699,36 @@ export class MapContainerComponent implements AfterContentInit, AfterViewInit, O
                     source: this.backgroundLayerSource as OlTileWmsSource,
                 });
             }
+            case 'FGB': {
+                return new OlLayerVector({
+                    source: this.backgroundLayerSource as OlSourceVector,
+                    background: 'rgba(158, 189, 255, 1)',
+                    style: (feature: OlFeatureLike, _resolution: number): OlStyleStyle => {
+                        if (feature.getId() === 'BACKGROUND') {
+                            return new OlStyleStyle({
+                                fill: new OlStyleFill({
+                                    color: 'rgba(158, 189, 255, 1)',
+                                }),
+                            });
+                        } else {
+                            return new OlStyleStyle({
+                                stroke: new OlStyleStroke({
+                                    color: 'rgba(225, 230, 240, .5)',
+                                    width: 1,
+                                }),
+                                fill: new OlStyleFill({
+                                    color: 'rgba(225, 230, 240, 1)',
+                                }),
+                            });
+                        }
+                    },
+                });
+            }
         }
     }
 
-    private createBackgroundLayerSource(projection: SpatialReference, basemap: Basemap): OlSource {
-        if (!allowedBasemapProjections(basemap).includes(projection.srsString)) {
-            console.warn(`${basemap.TYPE} basemap is not available for projection ${projection.srsString}`);
-
-            // use fallback if background layer is not available for projection
-            const source = new OlSourceVector({
-                wrapX: false,
-            });
-
-            source.setLoader(async (_extent, _resolution, sourceProjection): Promise<Array<OlFeatureLike>> => {
-                const dataProjection = 'EPSG:4326';
-                const response = await fetch('assets/fallback-base-layer/ne_50m_land.fgb');
-
-                if (response.body === null) {
-                    return [];
-                }
-
-                const features = [];
-                for await (const _feature of flatgeobuf.deserialize(response.body)) {
-                    const geometry = _feature.getGeometry()!;
-                    geometry.transform(dataProjection, sourceProjection);
-
-                    const feature = new OlFeature(geometry);
-                    feature.setProperties(_feature.getProperties());
-                    feature.setId(_feature.getId());
-
-                    features.push(feature);
-                }
-
-                return features;
-            });
-
-            return source;
-        }
+    private createBackgroundLayerSource(projection: SpatialReference, selectedBasemap: Basemap): OlSource {
+        const basemap = this.basemapForProjection(projection, selectedBasemap);
 
         const attributions = `<em>Basemap:</em> ${basemap.ATTRIBUTION}`;
 
@@ -805,6 +781,37 @@ export class MapContainerComponent implements AfterContentInit, AfterViewInit, O
                     crossOrigin: 'anonymous',
                     attributions,
                 });
+            }
+            case 'FGB': {
+                const source = new OlSourceVector({
+                    wrapX: false,
+                    attributions,
+                });
+
+                source.setLoader(async (_extent, _resolution, sourceProjection): Promise<Array<OlFeatureLike>> => {
+                    const dataProjection = 'EPSG:4326';
+                    const response = await fetch(basemap.URL);
+
+                    if (response.body === null) {
+                        return [];
+                    }
+
+                    const features = [];
+                    for await (const _feature of flatgeobuf.deserialize(response.body)) {
+                        const geometry = _feature.getGeometry()!;
+                        geometry.transform(dataProjection, sourceProjection);
+
+                        const feature = new OlFeature(geometry);
+                        feature.setProperties(_feature.getProperties());
+                        feature.setId(_feature.getId());
+
+                        features.push(feature);
+                    }
+
+                    return features;
+                });
+
+                return source;
             }
         }
     }

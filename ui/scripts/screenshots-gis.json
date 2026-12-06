@@ -1,0 +1,52 @@
+{
+    "start": [],
+    "add-data": ["button:has-text(\"add a first layer\")"],
+    "data-catalog": ["button:has-text(\"add a first layer\")", "text=Data Catalog", "text=A test collection"],
+    "layer-added": ["button:has-text(\"add a first layer\")", "text=Data Catalog", "text=A test collection", "text=Natural Earth II – RGB"],
+    "layer-menu": [
+        "button:has-text(\"add a first layer\")",
+        "text=Data Catalog",
+        "text=A test collection",
+        "text=Natural Earth II – RGB",
+        "button:has-text(\"more_vert\")"
+    ],
+    "symbology": [
+        "button:has-text(\"add a first layer\")",
+        "text=Data Catalog",
+        "text=A test collection",
+        "text=Natural Earth II – RGB",
+        "button:has-text(\"more_vert\")",
+        "text=Edit Symbology"
+    ],
+    "rename-dialog": [
+        "button:has-text(\"add a first layer\")",
+        "text=Data Catalog",
+        "text=A test collection",
+        "text=Ports in Germany",
+        "button:has-text(\"more_vert\")",
+        "text=Rename"
+    ],
+    "datatable": [
+        "button:has-text(\"add a first layer\")",
+        "text=Data Catalog",
+        "text=A test collection",
+        "text=Ports in Germany",
+        "button:has-text(\"more_vert\")",
+        "text=Show Datatable"
+    ],
+    "operators": ["button:has(mat-icon[data-mat-icon-name=\"cogs\"])"],
+    "operator-dialog": [
+        "button:has-text(\"add a first layer\")",
+        "text=Data Catalog",
+        "text=A test collection",
+        "text=Natural Earth II – R",
+        "button:has(mat-icon[data-mat-icon-name=\"cogs\"])",
+        "text=Expression"
+    ],
+    "plots": ["button:has-text(\"equalizer\")"],
+    "tasks": ["button:has-text(\"assignment\")"],
+    "user": ["button:has-text(\"person_outline\")"],
+    "time": ["button:has-text(\"access_time\")"],
+    "workspace-settings": ["button:has-text(\"settings\")"],
+    "layer-list-menu": ["button:has-text(\"layers\") >> nth=0"]
+}

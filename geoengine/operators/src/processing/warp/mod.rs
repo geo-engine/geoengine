@@ -2328,4 +2328,58 @@ mod tests {
         )
         .await;
     }
+
+    #[tokio::test]
+    async fn it_has_footprints_where_its_tiles_read_data() {
+        use crate::engine::footprint_test_util::{
+            assert_footprints_follow_the_data, one_of_four_tiles_source,
+        };
+
+        let finer = WarpParams {
+            output_resolution: Some(SpatialResolution::new_unchecked(0.5, 0.5)),
+            ..Default::default()
+        };
+        let coarser = WarpParams {
+            output_resolution: Some(SpatialResolution::new_unchecked(2., 2.)),
+            ..Default::default()
+        };
+        let projected = WarpParams {
+            target_spatial_reference: Some(SpatialReference::new(
+                geoengine_datatypes::spatial_reference::SpatialReferenceAuthority::Epsg,
+                3857,
+            )),
+            ..Default::default()
+        };
+        // the kernels, which have their own processor, also with a projection
+        let bilinear = WarpParams {
+            upsampling: WarpUpsampling::Bilinear,
+            ..finer
+        };
+        let average = WarpParams {
+            downsampling: WarpDownsampling::Average,
+            ..coarser
+        };
+        let projected_bilinear = WarpParams {
+            upsampling: WarpUpsampling::Bilinear,
+            downsampling: WarpDownsampling::Average,
+            ..projected
+        };
+        for params in [
+            finer,
+            coarser,
+            projected,
+            bilinear,
+            average,
+            projected_bilinear,
+        ] {
+            assert_footprints_follow_the_data(
+                Warp {
+                    params,
+                    sources: one_of_four_tiles_source().into(),
+                }
+                .typed(),
+            )
+            .await;
+        }
+    }
 }

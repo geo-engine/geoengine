@@ -3912,6 +3912,105 @@
         ]
       }
     },
+    "/processingGraphs/{id}/footprints": {
+      "get": {
+        "tags": [
+          "Processing Graphs"
+        ],
+        "summary": "Gets when and where the data of a raster processing graph may exist.",
+        "operationId": "get_processing_graph_footprints_handler",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Processing graph id",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/ProcessingGraphId"
+            }
+          },
+          {
+            "name": "spatialBounds",
+            "in": "query",
+            "description": "`minX,minY,maxX,maxY` in the spatial reference of the processing graph.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "timeInterval",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "attributes",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "The number of time steps to answer. At most, and by default, 100.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "includeAreas",
+            "in": "query",
+            "description": "Whether the answer has the boxes in which each time step may have data (the default).\n`false`: only which time steps have data, without `bounds`. This is much cheaper for\ncatalogs that can count items, and it does not reject large areas that they can count.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The footprints per time step",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RasterFootprints"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "Needs too many catalog searches, query a smaller area or time range": {
+                    "value": {
+                      "error": "FootprintQueryTooLarge",
+                      "message": "Footprint query needs 120 catalog searches, the limit is 50. Query a smaller area or time range."
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session_token": []
+          }
+        ]
+      }
+    },
     "/processingGraphs/{id}/metadata": {
       "get": {
         "tags": [
@@ -4927,6 +5026,45 @@
         "responses": {
           "200": {
             "description": "The project of the session was updated."
+          }
+        },
+        "security": [
+          {
+            "session_token": []
+          }
+        ]
+      }
+    },
+    "/session/readStatus": {
+      "get": {
+        "tags": [
+          "Session"
+        ],
+        "summary": "Lists the processing graphs whose queries in the current session wait for reads that their\ndata source rate limits, e.g. with HTTP 429. This includes reads that wait for a free worker\nwhile all workers retry rate limited reads, also those of other sessions, and the requests\nto the search API of a data connector, e.g. STAC. Empty while nothing is rate limited.",
+        "description": "Clients can poll this while a layer loads for long, to tell users why its tiles are late.",
+        "operationId": "read_status_handler",
+        "responses": {
+          "200": {
+            "description": "The rate limited processing graphs of the session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ProcessingGraphReadStatus"
+                  }
+                },
+                "example": [
+                  {
+                    "processingGraphId": "c2b4f5a6-3e1d-5b8a-9f0e-7d6c5b4a3f21",
+                    "throttledReads": 3,
+                    "throttledForSeconds": 12.4,
+                    "httpStatus": 429,
+                    "retryInSeconds": 2.0
+                  }
+                ]
+              }
+            }
           }
         },
         "security": [
@@ -12875,6 +13013,47 @@
         "type": "string",
         "format": "uuid"
       },
+      "ProcessingGraphReadStatus": {
+        "type": "object",
+        "description": "A processing graph whose queries in the current session wait for reads that their data source\nrate limits. The reads are retried until they succeed, so its tiles arrive late, not never.",
+        "required": [
+          "processingGraphId",
+          "throttledReads",
+          "throttledForSeconds",
+          "httpStatus",
+          "retryInSeconds"
+        ],
+        "properties": {
+          "processingGraphId": {
+            "$ref": "#/components/schemas/ProcessingGraphId"
+          },
+          "throttledReads": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The number of reads that are currently rate limited.",
+            "minimum": 1
+          },
+          "throttledForSeconds": {
+            "type": "number",
+            "format": "double",
+            "description": "How long the first of these reads has been rate limited, in seconds.",
+            "minimum": 0
+          },
+          "httpStatus": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The HTTP status of the latest rate limit, 429 or 503.",
+            "maximum": 599,
+            "minimum": 100
+          },
+          "retryInSeconds": {
+            "type": "number",
+            "format": "double",
+            "description": "The pause before the next attempt of the latest rate limited read, in seconds. 0 if it\nis retried at once.",
+            "minimum": 0
+          }
+        }
+      },
       "Project": {
         "type": "object",
         "required": [
@@ -13429,6 +13608,37 @@
               "start": 1388534400000,
               "end": 1388534401000
             }
+          }
+        }
+      },
+      "RasterFootprints": {
+        "type": "object",
+        "description": "When and where the data of a raster processing graph may exist.",
+        "required": [
+          "spatialReference",
+          "steps"
+        ],
+        "properties": {
+          "spatialReference": {
+            "type": "string",
+            "description": "The spatial reference of the `bounds`, which is the one of the processing graph. It is part\nof the answer so that a client can project the boxes onto its map without asking for the\nmetadata of the graph first."
+          },
+          "steps": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TimeStepFootprint"
+            }
+          },
+          "next": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TimeInterval",
+                "description": "The rest of the requested time interval, if it has more time steps than were answered.\nSend it as `timeInterval` to get the next steps."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -15244,6 +15454,24 @@
             "format": "int32",
             "description": "STAC searches one loading info request runs in parallel; omitted values use 8."
           },
+          "datetimeFrequencyAggregation": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether the STAC server has the `datetime_frequency` aggregation and answers in the bucket\nsize it is asked for with `datetime_frequency_interval` (e.g. CODE-DE; Earth Search and the\nCopernicus Data Space cannot).\n\nIf set, the availability of a calendar comes from one aggregation over the view per chunk\nof time steps, at any zoom, instead of one search per grid cell and page, which is much\nfaster. Days without items are stored as empty for the grid cells inside the view, so\ntheir map tiles need no search. Map tiles and the boxes of a date on the map still search.\nOmitted values do not use it.\n\nThe aggregation counts an item only in the time step of its start. Do not set it for a\nsource whose items are longer than a time step, like composites of ten days on daily steps:\ntheir later steps would read as empty, so such an item is answered with an error. A shorter\nitem that crosses the border of a step, like an orbit pass over midnight, is not rejected:\nits part in the later step can read as empty."
+          },
+          "timeBounds": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TimeInterval",
+                "description": "The time of the datasets. Omitted values come from the temporal extent of the collection,\nso this is only needed where that is missing or wrong. Apps use it to ask no dates before\nthe data starts."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "itemTime": {
             "oneOf": [
               {
@@ -16932,6 +17160,39 @@
             "minimum": 0
           }
         }
+      },
+      "TimeStepFootprint": {
+        "type": "object",
+        "description": "Where the data of one time step may exist.",
+        "required": [
+          "time",
+          "status",
+          "bounds"
+        ],
+        "properties": {
+          "time": {
+            "$ref": "#/components/schemas/TimeInterval"
+          },
+          "status": {
+            "$ref": "#/components/schemas/TimeStepFootprintStatus"
+          },
+          "bounds": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SpatialPartition2D"
+            },
+            "description": "The boxes in which the step may have data. Empty if the status is not `data`, or if only\nthe time steps were asked for (`includeAreas=false`)."
+          }
+        }
+      },
+      "TimeStepFootprintStatus": {
+        "type": "string",
+        "description": "Whether a time step has data in the queried area.",
+        "enum": [
+          "data",
+          "empty",
+          "unknown"
+        ]
       },
       "TypeNames": {
         "type": "string"

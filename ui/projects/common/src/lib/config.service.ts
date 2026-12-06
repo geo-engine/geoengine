@@ -137,6 +137,12 @@ export class CommonConfig {
 }
 
 /**
+ * Makes every property of `T` optional, recursively, e.g. for configuration defaults that are merged with {@link mergeDeepOverrideLists}.
+ * Arrays stay complete, since the merge replaces them as a whole.
+ */
+export type DeepPartial<T> = T extends ReadonlyArray<unknown> ? T : T extends object ? {[K in keyof T]?: DeepPartial<T[K]>} : T;
+
+/**
  * A version of ImmutableJS `mergeDeep` that replaces Lists instead of concatenating them.
  */
 export function mergeDeepOverrideLists<C>(a: C, b: Iterable<unknown> | Iterable<[unknown, unknown]> | Record<string, unknown>): C {

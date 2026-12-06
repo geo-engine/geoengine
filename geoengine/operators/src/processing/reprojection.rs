@@ -492,34 +492,15 @@ where
         query: RasterQueryRectangle,
         ctx: &'a dyn QueryContext,
     ) -> Result<BoxStream<'a, Result<Self::Output>>> {
-        let state = self.state;
-
-        // setup the subquery
-        let sub_query_spec = TileReprojectionSubQuery {
-            in_srs: self.from,
-            out_srs: self.to,
-            fold_fn: fold_by_coordinate_lookup_future,
-            state,
-            index_cache: Default::default(),
-            approximation_error: self.approximation_error,
-            _phantom_data: PhantomData,
-        };
-
-        let tiling_strat = self
-            .result_descriptor
-            .spatial_grid_descriptor()
-            .tiling_grid_definition()
-            .tiling_strategy();
-
         let time_stream = self.time_query(query.time_interval(), ctx).await?;
 
         // return the adapter which will reproject the tiles and uses the fill adapter to inject missing tiles
         Ok(RasterSubQueryAdapter::<'a, P, _, _, _>::new(
             &self.source,
             query,
-            tiling_strat,
+            self.tiling_strategy(),
             ctx,
-            sub_query_spec,
+            self.sub_query(),
             time_stream,
         )
         .box_pin())
@@ -527,6 +508,35 @@ where
 
     fn result_descriptor(&self) -> &RasterResultDescriptor {
         &self.result_descriptor
+    }
+}
+
+impl<Q, P> RasterReprojectionProcessor<Q, P>
+where
+    Q: RasterQueryProcessor<RasterType = P>,
+    P: Pixel,
+{
+    /// The tiles of the output
+    fn tiling_strategy(&self) -> geoengine_datatypes::raster::TilingStrategy {
+        self.result_descriptor
+            .spatial_grid_descriptor()
+            .tiling_grid_definition()
+            .tiling_strategy()
+    }
+
+    /// How a tile of the output is computed from the source
+    fn sub_query<'a>(
+        &self,
+    ) -> impl crate::adapters::SubQueryTileAggregator<'a, P> + 'static + use<'a, Q, P> {
+        TileReprojectionSubQuery {
+            in_srs: self.from,
+            out_srs: self.to,
+            fold_fn: fold_by_coordinate_lookup_future,
+            state: self.state,
+            index_cache: Default::default(),
+            approximation_error: self.approximation_error,
+            _phantom_data: PhantomData,
+        }
     }
 }
 
@@ -544,6 +554,32 @@ where
         ctx: &'a dyn QueryContext,
     ) -> Result<BoxStream<'a, Result<geoengine_datatypes::primitives::TimeInterval>>> {
         self.source.time_query(query, ctx).await
+    }
+
+    async fn _footprint_query<'a>(
+        &'a self,
+        query: RasterQueryRectangle,
+        detail: crate::engine::FootprintDetail,
+        ctx: &'a dyn QueryContext,
+    ) -> Result<BoxStream<'a, Result<crate::engine::Footprint>>> {
+        // an output pixel reads the input pixels around the one under it
+        let output_bounds = crate::adapters::source_box_mapping(
+            [1, 1],
+            self.state.in_spatial_grid.geo_transform(),
+            self.state.out_spatial_grid.geo_transform(),
+            Some((self.from, self.to, self.approximation_error)),
+        );
+        crate::adapters::subquery_footprints(
+            &self.source,
+            self.result_descriptor(),
+            query,
+            self.tiling_strategy(),
+            self.sub_query(),
+            detail,
+            ctx,
+            output_bounds,
+        )
+        .await
     }
 }
 
@@ -1644,7 +1680,7 @@ mod tests {
     /// A `Reprojection` with `dataBounds` optimizes to a `Warp` that derives its grid from the
     /// data bounds as well, so the optimized operator keeps the extent of the original one.
     #[tokio::test]
-    async fn optimized_raster_reprojection_keeps_data_bounds() {
+    async fn it_optimized_raster_reprojection_keeps_data_bounds() {
         let exe_ctx = MockExecutionContext::test_default();
         // 200 km × 200 km in UTM zone 32N, a small part of the zone's area of use
         let source = || {
