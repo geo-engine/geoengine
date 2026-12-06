@@ -439,8 +439,21 @@ impl NativeRasterReader {
         }
         // GDAL would look for credentials in its environment, in files or at the machine's
         // metadata service. This reader uses only what the options say.
-        if url.starts_with("s3://") && !options.states_credentials() {
-            return Err(left("S3 credentials that the options do not state"));
+        if let Some(rest) = url.strip_prefix("s3://") {
+            if !options.states_credentials() {
+                return Err(left("S3 credentials that the options do not state"));
+            }
+            // GDAL follows AWS to a bucket's region, this reader does not
+            if options.endpoint.is_none() && options.region.is_none() {
+                return Err(left(
+                    "an S3 bucket without a region or endpoint in the options",
+                ));
+            }
+            // as a host name, a bucket with dots fails the TLS check; GDAL then asks by path
+            let bucket = rest.split('/').next().unwrap_or_default();
+            if options.virtual_hosting && bucket.contains('.') {
+                return Err(left("an S3 bucket with dots in its name"));
+            }
         }
         let location = Location::parse(&url, options.store_options())
             .map_err(|_| left("a URL it does not read, e.g. one with a query"))?;
@@ -1318,7 +1331,8 @@ mod tests {
             "s3://bucket/a.tiff",
             vec![
                 ("CPL_VSIL_CURL_CHUNK_SIZE", "65536"),
-                ("AWS_NO_SIGN_REQUEST", "YES")
+                ("AWS_NO_SIGN_REQUEST", "YES"),
+                ("AWS_REGION", "eu-central-1")
             ]
         )));
         assert!(
@@ -1406,6 +1420,42 @@ mod tests {
         assert_eq!(
             why(&s3),
             (true, "S3 credentials that the options do not state")
+        );
+        let keys = |path: &str, more: &[(&str, &str)]| GdalDatasetParameters {
+            gdal_config_options: Some(
+                [("AWS_NO_SIGN_REQUEST", "YES")]
+                    .iter()
+                    .chain(more)
+                    .map(|(k, v)| ((*k).to_string(), (*v).to_string()))
+                    .collect(),
+            ),
+            ..at(path, (1, 1))
+        };
+        assert_eq!(
+            why(&keys("/vsis3/bucket/a.tif", &[])),
+            (
+                true,
+                "an S3 bucket without a region or endpoint in the options"
+            )
+        );
+        let region = [("AWS_REGION", "eu-central-1")];
+        assert!(
+            native
+                .location_or_reason(&keys("/vsis3/bucket/a.tif", &region))
+                .is_ok()
+        );
+        assert_eq!(
+            why(&keys("/vsis3/data.example.org/a.tif", &region)),
+            (true, "an S3 bucket with dots in its name")
+        );
+        let path_style = [
+            ("AWS_REGION", "eu-central-1"),
+            ("AWS_VIRTUAL_HOSTING", "FALSE"),
+        ];
+        assert!(
+            native
+                .location_or_reason(&keys("/vsis3/data.example.org/a.tif", &path_style))
+                .is_ok()
         );
 
         let local = GdalDatasetParameters {
