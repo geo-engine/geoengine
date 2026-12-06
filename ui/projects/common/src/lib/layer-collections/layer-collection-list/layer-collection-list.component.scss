@@ -1,3 +1,5 @@
+@use '@angular/material' as mat;
+
 cdk-virtual-scroll-viewport {
     height: 100%;
 }
@@ -11,6 +13,13 @@ mat-spinner {
 }
 
 mat-list-item {
+    // as high as the other rows and as `itemSizePx` of the virtual scrolling; Material 3 would make it 64px
+    @include mat.list-overrides(
+        (
+            list-item-two-line-container-height: 72px,
+        )
+    );
+
     h4,
     p {
         overflow: hidden;
