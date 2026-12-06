@@ -158,7 +158,13 @@ async fn it_reports_reads_requests_and_decodes_as_spans() {
     ] {
         assert!(fields.contains(field), "{field} in {fields}");
     }
-    for field in ["bytes=", "cached_chunks=", "shared_chunks="] {
+    for field in [
+        "bytes=",
+        "joined_requests=",
+        "joined_bytes=",
+        "cached_chunks=",
+        "shared_chunks=",
+    ] {
         assert!(fields.contains(field), "{field} in {fields}");
     }
     assert!(count("raster_reader_request") >= 2, "{log}");
