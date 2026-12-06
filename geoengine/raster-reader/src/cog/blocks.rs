@@ -6,8 +6,55 @@ use crate::decode::DecodePool;
 use crate::error::{Error, InvalidSnafu, Result};
 use crate::raster::Pixels;
 use crate::to_usize;
-use async_tiff::decoder::DecoderRegistry;
+use async_tiff::decoder::{Decoder, DecoderRegistry};
+use async_tiff::error::AsyncTiffResult;
+use async_tiff::tags::{Compression, PhotometricInterpretation};
 use async_tiff::{ImageFileDirectory, TileByteRange, TypedArray};
+use bytes::Bytes;
+use std::sync::Arc;
+
+/// Inflates a block into a buffer of the block's size. The decoder of `async-tiff` starts with an
+/// empty buffer, which grows and is copied several times per block. The size also bounds what a
+/// block may inflate to.
+#[derive(Debug)]
+struct SizedDeflate(usize);
+
+impl Decoder for SizedDeflate {
+    fn decode_tile(
+        &self,
+        buffer: Bytes,
+        _: PhotometricInterpretation,
+        _: Option<&[u8]>,
+        _: u16,
+        _: u16,
+        _: Option<&[u32]>,
+    ) -> AsyncTiffResult<Vec<u8>> {
+        // writes into the reserved space as it is: no fill before, and never more than the size
+        let mut out = Vec::with_capacity(self.0);
+        flate2::Decompress::new(true)
+            .decompress_vec(&buffer, &mut out, flate2::FlushDecompress::Finish)
+            .map_err(std::io::Error::other)?;
+        Ok(out)
+    }
+}
+
+/// The decoders for the blocks of `ifd`.
+fn decoders(ifd: &ImageFileDirectory) -> DecoderRegistry {
+    let bytes_per_sample = ifd
+        .bits_per_sample()
+        .iter()
+        .map(|bits| bits.div_ceil(8) as usize);
+    let block = ifd.tile_width().unwrap_or(0) as usize
+        * ifd.tile_height().unwrap_or(0) as usize
+        * bytes_per_sample.sum::<usize>().max(1);
+    let mut registry = DecoderRegistry::default();
+    for compression in [Compression::Deflate, Compression::OldDeflate] {
+        registry
+            .as_mut()
+            .insert(compression, Box::new(SizedDeflate(block)));
+    }
+    registry
+}
 
 /// The rectangle of a read in a level's pixels, and the level's block size.
 pub(super) struct Area {
@@ -42,14 +89,15 @@ pub(super) async fn fetch_and_decode(
         .fetch_tiles(&present, reader)
         .await
         .map_err(|e| from_tiff(location, e))?;
+    let decoders = Arc::new(decoders(ifd));
     let decodes = tiles.into_iter().map(|tile| {
         let location = location.to_string();
+        let decoders = decoders.clone();
         let block = (tile.x() as u64, tile.y() as u64);
         async move {
             let decoded = decode
                 .run(1, move || {
-                    tile.decode(&DecoderRegistry::default())
-                        .map(|array| array.into_inner().0)
+                    tile.decode(&decoders).map(|array| array.into_inner().0)
                 })
                 .await
                 .ok_or_else(|| {
