@@ -814,7 +814,8 @@ impl QuotaCheck for NoQuota {
 /// The native raster reader as the server's default settings make it, with both formats on and
 /// every host trusted. `GEOENGINE_BENCH_NATIVE_CACHE_MB`, `GEOENGINE_BENCH_CONNECTIONS`,
 /// `GEOENGINE_BENCH_DECODE_THREADS` and `GEOENGINE_BENCH_JP2_THREADS` change its byte cache,
-/// connections per host, decode threads in all and threads per JPEG 2000 decode.
+/// connections per host, decode threads in all and threads per JPEG 2000 decode;
+/// `GEOENGINE_BENCH_COG_FETCH_KB` what a miss of a COG read fetches.
 pub fn native_reader() -> Arc<geoengine_operators::source::native_read::NativeRasterReader> {
     use geoengine_operators::source::native_read::{
         ByteSourceConfig, Fetch, HeaderLimits, Jp2Decoding, NativeFormat, NativeRasterReader,
@@ -846,7 +847,7 @@ pub fn native_reader() -> Arc<geoengine_operators::source::native_read::NativeRa
             },
             cog: Fetch {
                 open_bytes: 64 * 1024,
-                miss_bytes: 2 * MIB,
+                miss_bytes: env_number("GEOENGINE_BENCH_COG_FETCH_KB", 2048) * 1024,
             },
             jp2: Fetch {
                 open_bytes: 64 * 1024,
