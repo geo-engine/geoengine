@@ -47,7 +47,8 @@ mat-list-item {
         flex-direction: row;
         align-items: center;
 
-        padding: 0 1rem;
+        // the icon where list items have it
+        padding: 0 1rem 0 var(--mat-list-list-item-leading-icon-start-space, 1rem);
         cursor: pointer;
         box-sizing: border-box;
         height: inherit;
@@ -68,9 +69,9 @@ mat-list-item {
     .icon {
         flex-shrink: 0;
 
-        width: 1.5rem;
-        height: 1.5rem;
-        font-size: 1.5rem;
+        width: var(--mat-list-list-item-leading-icon-size, 1.5rem);
+        height: var(--mat-list-list-item-leading-icon-size, 1.5rem);
+        font-size: var(--mat-list-list-item-leading-icon-size, 1.5rem);
         box-sizing: content-box;
         border-radius: 50%;
     }
@@ -93,8 +94,15 @@ mat-list-item {
             text-overflow: ellipsis;
         }
 
+        // like the title and the line of a list item, so that a parent can make all rows smaller with the tokens of the list
+        > :first-child {
+            font-size: var(--mat-list-list-item-label-text-size, 1em);
+            letter-spacing: var(--mat-list-list-item-label-text-tracking, normal);
+        }
+
         :nth-child(n + 2) {
-            font-size: 0.875rem;
+            font-size: var(--mat-list-list-item-supporting-text-size, 0.875rem);
+            letter-spacing: var(--mat-list-list-item-supporting-text-tracking, normal);
         }
     }
 

@@ -142,6 +142,39 @@ mat-toolbar.topbar {
     --mat-list-list-item-one-line-container-height: 44px;
     --mat-list-list-item-two-line-container-height: 56px;
     --mat-list-list-item-leading-icon-size: 20px;
+    // e.g., the breadcrumbs of the data catalog, which would not fit into the panel
+    --mat-button-outlined-horizontal-padding: 12px;
+
+    // Material places the two lines of a list item on fixed baselines, for its large rows. In the smaller rows, the two
+    // lines are a block in the middle instead, with the same space above and below.
+    ::ng-deep .mdc-list-item--with-two-lines {
+        .mdc-list-item__content {
+            align-self: center;
+        }
+
+        .mdc-list-item__primary-text {
+            margin-bottom: 0;
+            line-height: var(--mat-sys-body-medium-line-height);
+
+            &::before,
+            &::after {
+                display: none;
+            }
+        }
+
+        .mdc-list-item__secondary-text {
+            margin: 0;
+            line-height: var(--mat-sys-body-small-line-height);
+
+            &::before {
+                display: none;
+            }
+        }
+
+        .mdc-list-item__start {
+            margin-top: calc((var(--mat-list-list-item-two-line-container-height) - var(--mat-list-list-item-leading-icon-size)) / 2);
+        }
+    }
 
     ::ng-deep .mat-mdc-subheader {
         margin: 1rem 1rem 0.25rem;
@@ -179,20 +212,22 @@ mat-toolbar.topbar {
     position: static;
     max-width: min(30rem, 60vw);
     padding: 0;
-    border-radius: var(--mat-sys-corner-medium);
+    border-radius: var(--mat-sys-corner-large);
     background-color: var(--mat-sys-surface);
-    box-shadow: var(--mat-sys-level1);
+    box-shadow: var(--mat-sys-level2);
     color: var(--mat-sys-on-surface-variant);
     font: var(--mat-sys-body-small);
 
+    // as large as the buttons of the map controls above
     button {
-        width: 32px;
-        height: 32px;
+        width: 44px;
+        height: 44px;
         margin: 0;
-        border-radius: var(--mat-sys-corner-medium);
+        border-radius: var(--mat-sys-corner-large);
         background: none;
         color: inherit;
         font: inherit;
+        font-size: var(--mat-sys-title-medium-size);
         font-weight: 500;
     }
 
