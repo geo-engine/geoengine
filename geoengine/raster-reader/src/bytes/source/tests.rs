@@ -434,6 +434,43 @@ async fn it_waits_out_a_rate_limit() {
     assert_eq!(last.http_status, 429);
 }
 
+/// Once a host rate limits, its requests are paced: sent one after the other with a pause
+/// between, not all again at once. The host then rejects few of them.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn it_paces_the_requests_of_a_rate_limited_host() {
+    use crate::test_server::RateLimit;
+    use std::num::NonZeroU32;
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("a.bin"), content(256 * 1024, 0)).unwrap();
+    let limit = RateLimit {
+        requests: NonZeroU32::new(20).unwrap(),
+        per: Duration::from_secs(1),
+        burst: NonZeroU32::new(2).unwrap(),
+    };
+    let server = RangeServer::start_rate_limited(dir.path().into(), Duration::ZERO, limit);
+    let mut config = config();
+    // without the store's own retries, so that each rejected request is one of the source
+    config.retries.max = 0;
+    let source = Arc::new(ByteSource::new(config));
+    let file = source
+        .open(&location(&server, "a.bin"), FETCH)
+        .await
+        .unwrap();
+
+    // 60 chunks that are apart, so each is a request of its own: 3 seconds at the host's rate
+    let reads = (0..60_u64).map(|i| {
+        let (source, file) = (source.clone(), file.clone());
+        let range = (4 * i + 2) * KIB..(4 * i + 3) * KIB;
+        tokio::spawn(async move { source.read(&file, &[range]).await.map(|_| ()) })
+    });
+    for read in futures::future::join_all(reads).await {
+        read.unwrap().unwrap();
+    }
+    let rejected = server.requests_answered_with_429();
+    assert!(rejected > 0, "the host limited");
+    assert!(rejected <= 30, "{rejected} of 60 requests were rejected");
+}
+
 /// A request that stays rate limited fails once its time is over, as a rate limit.
 #[tokio::test]
 async fn it_gives_up_on_a_rate_limit_after_its_time() {

@@ -6,7 +6,6 @@
 use super::host::Host;
 use super::location::Location;
 use super::source::{ChunkKey, FileId, kib, millis};
-use super::stores::Retries;
 use crate::error::{Error, Result, TransientSnafu};
 use crate::to_usize;
 use bytes::Bytes;
@@ -75,7 +74,6 @@ pub(super) struct DownloadJob {
     /// all permits of `budget`: a request asks for at most these
     pub budget_kib: u32,
     pub host: Arc<Host>,
-    pub retries: Retries,
     pub chunks: moka::future::Cache<ChunkKey, Bytes>,
     pub in_flight: Arc<Downloads>,
     pub id: u64,
@@ -143,7 +141,7 @@ impl DownloadJob {
                     .map_err(store_error)
             }
         };
-        let bytes = self.host.send(self.retries, connection, request).await?;
+        let bytes = self.host.send(connection, request).await?;
 
         for index in keys {
             let from = to_usize(index * self.chunk_size - range.start).min(bytes.len());
