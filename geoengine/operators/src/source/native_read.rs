@@ -520,6 +520,13 @@ impl NativeRasterReader {
         let location = Location::parse(&url, options.store_options())
             .map_err(|_| left("a URL it does not read, e.g. one with a query"))?;
         let jp2 = is_jp2(&location);
+        // without it, GDAL may list other blocks and levels than this reader's, and both share
+        // the cache of headers
+        if jp2 && !params.gdal_open_options.iter().flatten().any(known) {
+            return Err(left(
+                "JPEG 2000 without the open option USE_TILE_AS_BLOCK=YES",
+            ));
+        }
         let mappings = params.properties_mapping.iter().flatten();
         let serves = |mapping: &GdalMetadataMapping| {
             // of a COG, the header gives the items of `GDAL_METADATA` and `AREA_OR_POINT`, not
@@ -1010,7 +1017,11 @@ mod tests {
                     key: "AREA_OR_POINT".to_string(),
                 },
             }]),
-            gdal_open_options: None,
+            // as the STAC provider opens JPEG 2000
+            gdal_open_options: std::path::Path::new(path)
+                .extension()
+                .is_some_and(|e| e == "jp2")
+                .then(|| vec!["USE_TILE_AS_BLOCK=YES".to_string()]),
             gdal_config_options: Some(vec![
                 (
                     "GDAL_DISABLE_READDIR_ON_OPEN".to_string(),
@@ -1517,6 +1528,18 @@ mod tests {
         };
 
         assert!(!reads(&reader(&[]), &web), "no host is trusted by default");
+        let without_option = GdalDatasetParameters {
+            gdal_open_options: None,
+            ..web.clone()
+        };
+        assert_eq!(
+            reader(&["*"])
+                .location_or_reason(&without_option)
+                .err()
+                .map(|left| left.reason),
+            Some("JPEG 2000 without the open option USE_TILE_AS_BLOCK=YES")
+        );
+        assert!(reads(&reader(&["*"]), &web));
         let some = reader(&["data.example:8443", "EODATA.example", "bucket"]);
         assert!(reads(&some, &web), "host and port, in any case");
         assert!(!reads(&some, &other));
