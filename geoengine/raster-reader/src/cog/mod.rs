@@ -15,7 +15,7 @@ use crate::to_usize;
 use async_tiff::ImageFileDirectory;
 use async_tiff::metadata::TiffMetadataReader;
 use async_tiff::metadata::cache::ReadaheadMetadataCache;
-use blocks::{Area, copy_block, copy_mask, fetch_and_decode};
+use blocks::{Area, copy_block, copy_mask, fetch_and_decode, into_pixels};
 use std::ops::Range;
 use std::sync::Arc;
 use tiff_reader::{TiffReader, from_tiff};
@@ -110,8 +110,6 @@ impl Cog {
             .clone()
             .flat_map(|by| x.clone().map(move |bx| (bx, by)))
             .collect();
-        let fill = self.header.nodata.unwrap_or(0.0);
-        let mut pixels = Pixels::filled(self.header.data_type, to_usize(width * height), fill);
         let data = fetch_and_decode(&reader, decode, data_ifd, &blocks, &location);
         let mask = async {
             match mask_ifd {
@@ -121,7 +119,7 @@ impl Cog {
                 None => Ok(None),
             }
         };
-        let (data, mask) = futures::future::try_join(data, mask).await?;
+        let (mut data, mask) = futures::future::try_join(data, mask).await?;
         let stored = !data.is_empty() || mask.as_ref().is_some_and(|tiles| !tiles.is_empty());
 
         let area = Area {
@@ -132,9 +130,20 @@ impl Cog {
             block_width: info.block_width,
             block_height: info.block_height,
         };
-        for (block, decoded) in &data {
-            copy_block(&mut pixels, decoded, *block, &area, &location)?;
-        }
+        // a read of one whole block, the common case, is the decoded block itself
+        let whole = (width, height) == (info.block_width, info.block_height) && data.len() == 1;
+        let pixels = match whole.then(|| data.pop()).flatten() {
+            Some((_, decoded)) => into_pixels(decoded, self.header.data_type, &location)?,
+            None => {
+                let fill = self.header.nodata.unwrap_or(0.0);
+                let mut pixels =
+                    Pixels::filled(self.header.data_type, to_usize(width * height), fill);
+                for (block, decoded) in &data {
+                    copy_block(&mut pixels, decoded, *block, &area, &location)?;
+                }
+                pixels
+            }
+        };
         let mask = mask.map(|tiles| {
             // missing mask blocks are invalid
             let mut valid = vec![false; to_usize(width * height)];

@@ -103,6 +103,43 @@ pub(super) fn copy_block(
     )
 }
 
+/// A decoded block as the pixels of a read, without a copy.
+pub(super) fn into_pixels(
+    decoded: TypedArray,
+    data_type: crate::DataType,
+    location: &str,
+) -> Result<Pixels> {
+    macro_rules! take {
+        ($($ours:ident = $theirs:ident),*) => {
+            match decoded {
+                $(TypedArray::$theirs(block) => Some(Pixels::$ours(block)),)*
+                TypedArray::Bool(_) => None,
+            }
+        };
+    }
+    let pixels = take!(
+        U8 = UInt8,
+        U16 = UInt16,
+        U32 = UInt32,
+        U64 = UInt64,
+        I8 = Int8,
+        I16 = Int16,
+        I32 = Int32,
+        I64 = Int64,
+        F32 = Float32,
+        F64 = Float64
+    );
+    pixels
+        .filter(|pixels| pixels.data_type() == data_type)
+        .ok_or_else(|| {
+            InvalidSnafu {
+                location: location.to_string(),
+                message: format!("a block decoded to another type than {data_type:?}"),
+            }
+            .build()
+        })
+}
+
 /// Copies a decoded mask block into `valid`; any non-zero value is valid.
 pub(super) fn copy_mask(valid: &mut [bool], decoded: &TypedArray, block: (u64, u64), area: &Area) {
     match decoded {
