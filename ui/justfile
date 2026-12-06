@@ -91,6 +91,13 @@ update-screenshots force="false" app="": common::_clear
         exit 1
     fi
 
+# Compare screenshots of an app between the working tree and a git ref side by side, e.g. for a PR description. Needs `just ui screenshot-backend`.
+[arg("base", long="base", help="The git ref to compare with, e.g. `main` or a commit.")]
+[arg("only", long="only", help="Whether to take only some screenshots, e.g. `--only=start,time`.")]
+[group("screenshots")]
+compare-screenshots app="gis" base="main" only="": common::_clear
+    node scripts/compare-screenshots.mjs --base {{ base }} {{ if only == "" { "" } else { "--only " + only } }} {{ app }}
+
 [group("update")]
 update-step1-angular: common::_clear install && (lint "true" "--quiet" "gis")
     #!/usr/bin/env bash

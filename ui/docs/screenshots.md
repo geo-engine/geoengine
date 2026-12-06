@@ -49,3 +49,12 @@ The flows that lead to each screenshot are in `e2e/screenshot-flows/<app>.json`,
     On macOS or Windows, Chromium renders text differently: update the screenshots in the devcontainer there.
 
 - If the CI fails, the report of each app is in the artifact `ui-screenshot-report-…` (`playwright-report/<app>`), with the expected, actual and diff image.
+
+## Comparing with another version
+
+`just ui compare-screenshots <app> [--base=<ref>] [--only=<names>]` shows a visual change, e.g. for the description of a PR.
+It serves the working tree and the git ref (default `main`, checked out into a temporary worktree) at the same time, runs the same flows against both and writes the pairs side by side to `screenshot-comparison/<app>/`, with an `index.html` that shows all of them.
+
+- It needs the backend of `just ui screenshot-backend` and isolates the pages like the test above.
+- Besides the flows of the docs, it runs those of `scripts/screenshots-<app>.json`, which cover more of the UI but are not checked in CI.
+- The images are not meant to be committed: drag them into the description of the PR, where GitHub keeps them as attachments.

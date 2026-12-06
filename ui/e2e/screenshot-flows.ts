@@ -39,6 +39,43 @@ export interface FlowResult {
     readonly mask: ReadonlyArray<Locator>;
 }
 
+const LOCAL_BASEMAP = 'Natural Earth Land (local)';
+
+/** The defaults of the apps, but with the basemap that comes with the UI instead of one from basemap.geoengine.io. */
+const SCREENSHOT_CONFIG = {
+    MAP: {
+        BASEMAPS: {
+            [LOCAL_BASEMAP]: {
+                TYPE: 'FGB',
+                URL: 'assets/fallback-base-layer/ne_50m_land.fgb',
+                ATTRIBUTION: 'Made with Natural Earth.',
+            },
+        },
+        DEFAULT_BASEMAP: LOCAL_BASEMAP,
+    },
+};
+
+/**
+ * Makes `page` independent of everything but the app at `baseUrl` and its local backend:
+ * requests to other hosts fail, and the app gets a fixed config instead of a local `assets/config.json` (ignored by git).
+ *
+ * @returns the URLs of the blocked requests, filled while the page runs
+ */
+export async function isolatePage(page: Page, baseUrl: string): Promise<ReadonlyArray<string>> {
+    // the local backend is allowed on its own port, since some of its URLs point to it directly
+    const appHostname = new URL(baseUrl).hostname;
+    const blockedRequests: Array<string> = [];
+    await page.route(
+        (url) => url.hostname !== appHostname,
+        async (route) => {
+            blockedRequests.push(route.request().url());
+            await route.abort('blockedbyclient');
+        },
+    );
+    await page.route('**/assets/config.json', (route) => route.fulfill({json: SCREENSHOT_CONFIG}));
+    return blockedRequests;
+}
+
 /** Waits this long after loading the page and after every step, so that the app settles. */
 export const DEFAULT_WAIT_MS = 1500;
 

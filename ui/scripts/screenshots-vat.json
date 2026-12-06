@@ -1,0 +1,132 @@
+{
+    "add-data": {
+        "localStorage": {
+            "_showStartupSplashScreen": "false"
+        },
+        "steps": [
+            "button:has-text(\"add a first layer\")"
+        ]
+    },
+    "data-catalog": {
+        "localStorage": {
+            "_showStartupSplashScreen": "false"
+        },
+        "steps": [
+            "button:has-text(\"add a first layer\")",
+            "text=Data Catalog",
+            "text=A test collection"
+        ]
+    },
+    "layer-menu": {
+        "localStorage": {
+            "_showStartupSplashScreen": "false"
+        },
+        "steps": [
+            "button:has-text(\"add a first layer\")",
+            "text=Data Catalog",
+            "text=A test collection",
+            "text=Natural Earth II – RGB",
+            "button:has-text(\"more_vert\")"
+        ]
+    },
+    "symbology": {
+        "localStorage": {
+            "_showStartupSplashScreen": "false"
+        },
+        "steps": [
+            "button:has-text(\"add a first layer\")",
+            "text=Data Catalog",
+            "text=A test collection",
+            "text=Natural Earth II – RGB",
+            "button:has-text(\"more_vert\")",
+            "text=Edit Symbology"
+        ]
+    },
+    "rename-dialog": {
+        "localStorage": {
+            "_showStartupSplashScreen": "false"
+        },
+        "steps": [
+            "button:has-text(\"add a first layer\")",
+            "text=Data Catalog",
+            "text=A test collection",
+            "text=Ports in Germany",
+            "button:has-text(\"more_vert\")",
+            "text=Rename"
+        ]
+    },
+    "datatable": {
+        "localStorage": {
+            "_showStartupSplashScreen": "false"
+        },
+        "steps": [
+            "button:has-text(\"add a first layer\")",
+            "text=Data Catalog",
+            "text=A test collection",
+            "text=Ports in Germany",
+            "button:has-text(\"more_vert\")",
+            "text=Show Datatable"
+        ]
+    },
+    "operators": {
+        "localStorage": {
+            "_showStartupSplashScreen": "false"
+        },
+        "steps": [
+            "button:has(mat-icon[data-mat-icon-name=\"cogs\"])"
+        ]
+    },
+    "operator-dialog": {
+        "localStorage": {
+            "_showStartupSplashScreen": "false"
+        },
+        "steps": [
+            "button:has-text(\"add a first layer\")",
+            "text=Data Catalog",
+            "text=A test collection",
+            "text=Natural Earth II – R",
+            "button:has(mat-icon[data-mat-icon-name=\"cogs\"])",
+            "text=Expression"
+        ]
+    },
+    "plots": {
+        "localStorage": {
+            "_showStartupSplashScreen": "false"
+        },
+        "steps": [
+            "button:has-text(\"equalizer\")"
+        ]
+    },
+    "user": {
+        "localStorage": {
+            "_showStartupSplashScreen": "false"
+        },
+        "steps": [
+            "button:has-text(\"person_outline\")"
+        ]
+    },
+    "time": {
+        "localStorage": {
+            "_showStartupSplashScreen": "false"
+        },
+        "steps": [
+            "button:has-text(\"access_time\")"
+        ]
+    },
+    "workspace-settings": {
+        "localStorage": {
+            "_showStartupSplashScreen": "false"
+        },
+        "steps": [
+            "button:has-text(\"settings\")"
+        ]
+    },
+    "layer-list-menu": {
+        "localStorage": {
+            "_showStartupSplashScreen": "false"
+        },
+        "steps": [
+            "button:has-text(\"layers\") >> nth=0"
+        ]
+    }
+}
