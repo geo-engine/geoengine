@@ -20,14 +20,15 @@
 @use 'sass:map';
 @use '@angular/material' as mat;
 
-// Corner radii, so that buttons, dialogs and cards are not much rounder than with Material 2.
-// Elements that are round in Material 2 as well, like icon buttons, checkboxes or sliders, keep `corner-full`.
+// The shape scale of Material 3 with smaller radii, so that dialogs and cards are not much rounder than with Material 2.
+// It still grows from step to step, as the spec intends: the larger a container, the rounder its corners.
+// `corner-extra-small` keeps its default of 4px. Elements that are round in Material 2 as well, like icon buttons,
+// checkboxes or sliders, keep `corner-full`.
 $_corners: (
-    corner-extra-small: 4px,
-    corner-small: 4px,
+    corner-small: 6px,
     corner-medium: 8px,
-    corner-large: 8px,
-    corner-extra-large: 8px,
+    corner-large: 12px,
+    corner-extra-large: 16px,
 );
 
 // The Material 2 typography classes, the Material 3 type scale of the same size, and whether they have the bottom margin of headings
