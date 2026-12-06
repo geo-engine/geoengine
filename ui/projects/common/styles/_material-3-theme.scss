@@ -185,11 +185,10 @@ $_corners: (
             )
         );
 
-        // List items are rectangles, as in Material 2. Disabled ones are only faded, without a grey state layer.
+        // the active list item is a rectangle, as in Material 2, instead of a pill
         @include mat.list-overrides(
             (
                 active-indicator-shape: 0,
-                list-item-disabled-state-layer-opacity: 0,
             )
         );
 
