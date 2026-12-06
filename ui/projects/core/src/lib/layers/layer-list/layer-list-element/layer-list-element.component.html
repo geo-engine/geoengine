@@ -46,10 +46,12 @@
                 <mat-icon>description</mat-icon>
                 <span class="mat-body-medium">Show Provenance</span>
             </button>
-            <button mat-menu-item (click)="showDatatable(layer())">
-                <mat-icon>table</mat-icon>
-                <span class="mat-body-medium">Show Datatable</span>
-            </button>
+            @if (layer().layerType === 'vector') {
+                <button mat-menu-item (click)="showDatatable(layer())">
+                    <mat-icon>table</mat-icon>
+                    <span class="mat-body-medium">Show Datatable</span>
+                </button>
+            }
             <button mat-menu-item (click)="copyWorkflowIdToClipboard(layer())">
                 <mat-icon>content_copy</mat-icon>
                 <span class="mat-body-medium">Copy Processing Graph Id to Clipboard</span>

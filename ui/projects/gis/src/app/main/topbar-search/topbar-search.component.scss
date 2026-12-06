@@ -1,0 +1,103 @@
+:host {
+    display: flex;
+    justify-content: flex-end;
+    min-width: 0;
+}
+
+.search-field {
+    box-sizing: border-box; // with its padding, as wide as its parent
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+
+    width: 100%;
+    max-width: 25rem;
+    height: 40px;
+    padding: 0 1rem;
+
+    border-radius: 20px;
+    background-color: var(--mat-sys-surface-container-highest);
+    color: var(--mat-sys-on-surface-variant);
+    cursor: text;
+
+    &:focus-within {
+        outline: 2px solid var(--mat-sys-primary);
+        outline-offset: -2px;
+    }
+
+    input {
+        flex: 1;
+        min-width: 0;
+        border: none;
+        outline: none;
+        background: none;
+        font: var(--mat-sys-body-medium);
+        color: var(--mat-sys-on-surface);
+
+        &::placeholder {
+            color: var(--mat-sys-on-surface-variant);
+        }
+    }
+}
+
+// the popup and the panel of the autocomplete are in overlays outside of this component
+::ng-deep .topbar-search-popup {
+    width: min(25rem, calc(100vw - 2rem));
+    padding: 0.5rem;
+
+    border-radius: var(--mat-sys-corner-large);
+    background-color: var(--mat-sys-surface);
+    box-shadow: var(--mat-sys-level2);
+
+    .search-field {
+        max-width: none;
+    }
+}
+
+::ng-deep .topbar-search-panel {
+    .mdc-list-item__primary-text {
+        flex: 1;
+        min-width: 0;
+    }
+
+    .result {
+        display: flex;
+        align-items: center;
+        gap: 0.75rem;
+        min-width: 0;
+    }
+
+    img {
+        flex: none;
+        width: 24px;
+        height: 24px;
+        border-radius: 50%;
+    }
+
+    .text {
+        flex: 1;
+        display: flex;
+        flex-direction: column;
+        min-width: 0;
+    }
+
+    .name {
+        font: var(--mat-sys-body-medium);
+        color: var(--mat-sys-on-surface);
+    }
+
+    .description {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        font: var(--mat-sys-body-small);
+        color: var(--mat-sys-on-surface-variant);
+    }
+
+    .group {
+        flex: none;
+        margin-left: auto;
+        font: var(--mat-sys-label-small);
+        color: var(--mat-sys-on-surface-variant);
+    }
+}

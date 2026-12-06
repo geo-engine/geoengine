@@ -1,0 +1,18 @@
+<div class="start">
+    <div class="slot top-start">
+        <ng-content select="[geoengineOverlayTopStart]"></ng-content>
+    </div>
+    <div class="spacer"></div>
+    <div class="slot bottom-start">
+        <ng-content select="[geoengineOverlayBottomStart]"></ng-content>
+    </div>
+</div>
+<div class="slot top-end" #topEnd>
+    <ng-content select="[geoengineOverlayTopEnd]"></ng-content>
+</div>
+<div class="slot bottom-end">
+    <ng-content select="[geoengineOverlayBottomEnd]"></ng-content>
+</div>
+<div class="slot bottom" #bottom>
+    <ng-content select="[geoengineOverlayBottom]"></ng-content>
+</div>

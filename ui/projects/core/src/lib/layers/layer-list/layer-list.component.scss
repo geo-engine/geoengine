@@ -1,18 +1,26 @@
+// as high as the content, and it scrolls if the parent limits the height
+:host {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+}
+
 .container {
-    max-height: inherit;
-    height: inherit;
-    border-right: solid 1px rgba(245, 245, 245, 0.32);
-    width: 16vw;
-    min-width: 200px;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    width: 100%;
 }
 
 .layer-list {
-    max-height: inherit;
     overflow-y: auto;
     overflow-x: hidden;
     max-width: 100%;
     min-height: 0;
     display: block;
+
+    scrollbar-width: thin;
+    scrollbar-color: var(--mat-sys-outline-variant) transparent;
 }
 
 .layer-list-box {
@@ -27,6 +35,9 @@
     justify-content: space-between;
     box-sizing: border-box;
     background-color: var(--mat-sys-surface, white);
+
+    // the touch targets of the buttons and the progress bar reach out of the row, and the list would scroll
+    overflow: hidden;
 }
 
 .add-first-layer-spinner {

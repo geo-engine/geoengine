@@ -1,15 +1,23 @@
 .map-info {
-    z-index: 1;
     display: block;
-    position: absolute;
-    margin-bottom: 0.5rem;
-    max-height: 62px;
-    left: 0.5rem;
-    background-color: var(--mat-sys-surface, white);
-    border: solid 1px #ccc;
-    font-size: 0.7rem;
-    padding: 0.5rem;
+    padding: 0.25rem 0.75rem;
+
+    border: none;
+    border-radius: var(--mat-sys-corner-medium);
+    background-color: var(--mat-sys-surface);
+    box-shadow: var(--mat-sys-level1);
+    color: var(--mat-sys-on-surface-variant);
+
+    font: var(--mat-sys-body-small);
+    text-align: left;
     white-space: pre-line;
-    overflow: visible;
     cursor: pointer;
+
+    table {
+        border-collapse: collapse;
+    }
+
+    td {
+        padding: 0 0.25rem 0 0;
+    }
 }

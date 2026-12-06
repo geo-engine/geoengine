@@ -1,138 +1,150 @@
 import {CdkPortalOutlet, ComponentPortal} from '@angular/cdk/portal';
 import {AsyncPipe} from '@angular/common';
-import {
-    Component,
-    ChangeDetectionStrategy,
-    HostBinding,
-    OnChanges,
-    SimpleChanges,
-    OnDestroy,
-    Injector,
-    ChangeDetectorRef,
-    inject,
-    input,
-    viewChild,
-} from '@angular/core';
-import {MatButton} from '@angular/material/button';
+import {ChangeDetectionStrategy, Component, effect, inject, input, untracked, viewChild} from '@angular/core';
+import {toSignal} from '@angular/core/rxjs-interop';
+import {MatIconButton} from '@angular/material/button';
 import {MatIcon} from '@angular/material/icon';
-import {MatTabNav, MatTabLink, MatTabNavPanel} from '@angular/material/tabs';
 import {MatTooltip} from '@angular/material/tooltip';
-import {Observable, Subscription} from 'rxjs';
-import {map} from 'rxjs/operators';
-import {FxFlexDirective} from '@geoengine/common';
-import {CoreConfig} from '../config.service';
 import {LayoutService} from '../layout.service';
 import {TabContent, TabsService} from './tabs.service';
-import {clamp} from '../util/math';
 
-const TAB_WIDTH_PCT_MIN = 10;
-const TAB_WIDTH_PCT_MAX = 20;
+/** How far the pointer moves before a press on the handle resizes instead of collapsing */
+const RESIZE_THRESHOLD_PX = 4;
 
+/**
+ * The percentage of the map height for a sheet of the given height, within the limits of the `LayoutService`.
+ */
+export function sheetHeightPercentage(height: number, mapHeight: number): number {
+    if (mapHeight <= 0) {
+        return 0;
+    }
+    const percentage = Math.min(Math.max(height / mapHeight, 0), 1);
+    return LayoutService.calculateLayerDetailViewHeight(percentage, mapHeight) / mapHeight;
+}
+
+interface Resize {
+    readonly pointerId: number;
+    readonly startY: number;
+    readonly startHeight: number;
+    moved: boolean;
+}
+
+/**
+ * The sheet below the map that shows the content of the `TabsService`, e.g., the data table of a layer.
+ * It is visible if it is expanded and has a content. Collapsed, the `TabBarComponent` stands in for it.
+ */
 @Component({
     selector: 'geoengine-tab-panel',
     templateUrl: './tabs.component.html',
     styleUrls: ['./tabs.component.scss'],
     changeDetection: ChangeDetectionStrategy.OnPush,
-    imports: [MatButton, MatTooltip, MatIcon, MatTabNav, MatTabLink, FxFlexDirective, MatTabNavPanel, CdkPortalOutlet, AsyncPipe],
+    imports: [MatIconButton, MatTooltip, MatIcon, CdkPortalOutlet, AsyncPipe],
 })
-export class TabsComponent implements OnChanges, OnDestroy {
+export class TabsComponent {
     readonly tabsService = inject(TabsService);
     protected readonly layoutService = inject(LayoutService);
-    protected readonly config = inject(CoreConfig);
-    protected readonly injector = inject(Injector);
-    protected readonly changeDetectorRef = inject(ChangeDetectorRef);
 
-    @HostBinding('class.mat-elevation-z4') elevationStyle = true;
-    readonly portalOutlet = viewChild(CdkPortalOutlet);
+    /** Whether the sheet is expanded */
+    readonly expanded = input(true);
 
-    readonly maxHeight = input(0);
-    readonly visible = input(true);
+    /** The height of the sheet in pixels */
+    readonly height = input(0);
 
-    toggleTooltip: 'Show' | 'Hide' = this.visible() ? 'Hide' : 'Show';
-    readonly toggleTooltipDelay: number;
+    /** The height of the map in pixels, which the height of the sheet is a percentage of */
+    readonly mapHeight = input(0);
 
-    readonly tabWidthPct: Observable<number>;
+    readonly keyboardResizeStepPx = 32;
 
-    contentHeight = 0;
+    private currentResize?: Resize;
+    /** A press on the handle that resized the sheet ends with a click, which must not collapse it */
+    private resizedSinceClick = false;
 
-    protected activeTabSubscription: Subscription;
+    readonly activeTab = toSignal(this.tabsService.getActiveTabChanges());
+
+    private readonly portalOutlet = viewChild(CdkPortalOutlet);
 
     constructor() {
-        this.toggleTooltipDelay = this.config.DELAYS.TOOLTIP;
+        // the outlet exists while the sheet is visible
+        effect(() => {
+            const portalOutlet = this.portalOutlet();
+            const tabContent = this.activeTab();
 
-        this.activeTabSubscription = this.tabsService.getActiveTabChanges().subscribe((tabContent) => {
-            if (tabContent) {
-                this.renderTabContent(tabContent);
-            } else {
-                this.removeRenderedTabContent();
+            if (portalOutlet && tabContent) {
+                untracked(() => this.renderTabContent(portalOutlet, tabContent));
             }
         });
-
-        this.tabWidthPct = this.tabsService.tabs.pipe(map((tabs) => clamp(100 / tabs.length, TAB_WIDTH_PCT_MIN, TAB_WIDTH_PCT_MAX)));
     }
 
-    ngOnChanges(changes: SimpleChanges): void {
-        const visible = this.visible();
-        if (changes.maxHeight || changes.visible) {
-            this.setContentHeight(this.maxHeight(), visible);
+    startResize(event: PointerEvent): void {
+        if (event.button !== 0) {
+            return;
+        }
+        (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
+        this.currentResize = {pointerId: event.pointerId, startY: event.clientY, startHeight: this.height(), moved: false};
+        this.resizedSinceClick = false;
+    }
+
+    resize(event: PointerEvent): void {
+        const resize = this.currentResize;
+        if (resize?.pointerId !== event.pointerId) {
+            return;
         }
 
-        if (changes.visible) {
-            this.toggleTooltip = visible ? 'Hide' : 'Show';
-
-            if (visible && this.tabsService.activeTab) {
-                this.renderTabContent(this.tabsService.activeTab);
-            } else if (!visible) {
-                this.removeRenderedTabContent();
-            }
+        const deltaY = event.clientY - resize.startY;
+        if (!resize.moved && Math.abs(deltaY) < RESIZE_THRESHOLD_PX) {
+            return;
         }
+        resize.moved = true;
+
+        // dragging up makes the sheet higher
+        this.resizeTo(resize.startHeight - deltaY);
     }
 
-    ngOnDestroy(): void {
-        this.activeTabSubscription.unsubscribe();
+    endResize(event: PointerEvent): void {
+        if (this.currentResize?.pointerId !== event.pointerId) {
+            return;
+        }
+        this.resizedSinceClick = this.currentResize.moved;
+        this.currentResize = undefined;
     }
 
-    toggleVisibility(): void {
-        this.layoutService.toggleLayerDetailViewVisibility();
+    resizeBy(event: Event, deltaPx: number): void {
+        event.preventDefault();
+        this.resizeTo(this.height() + deltaPx);
     }
 
-    setTab(tabContent: TabContent): void {
-        this.tabsService.activeTab = tabContent;
+    clickHandle(): void {
+        if (this.resizedSinceClick) {
+            this.resizedSinceClick = false;
+            return;
+        }
+        this.collapse();
     }
 
-    closeTab(tabContent: TabContent): void {
+    collapse(): void {
+        this.layoutService.setLayerDetailViewVisibility(false);
+    }
+
+    close(tabContent: TabContent): void {
         this.tabsService.removeComponent(tabContent);
     }
 
-    protected renderTabContent(tabContent: TabContent): void {
-        this.layoutService.setLayerDetailViewVisibility(true);
-
-        this.removeRenderedTabContent();
-
-        const portal = new ComponentPortal(tabContent.component);
-        const componentRef = this.portalOutlet()?.attach(portal);
-
-        // inject data
-        for (const property of Object.keys(tabContent.inputs)) {
-            componentRef?.setInput(property, tabContent.inputs[property]);
+    private resizeTo(height: number): void {
+        const mapHeight = this.mapHeight();
+        if (mapHeight > 0) {
+            this.layoutService.setLayerDetailViewHeightPercentage(sheetHeightPercentage(height, mapHeight));
         }
-
-        this.changeDetectorRef.markForCheck();
     }
 
-    protected removeRenderedTabContent(): void {
-        const portalOutlet = this.portalOutlet();
-        if (portalOutlet?.hasAttached()) {
+    protected renderTabContent(portalOutlet: CdkPortalOutlet, tabContent: TabContent): void {
+        if (portalOutlet.hasAttached()) {
             portalOutlet.detach();
         }
-    }
 
-    protected setContentHeight(maxHeight: number, visible: boolean): void {
-        let contentHeight = 0;
-        if (visible) {
-            contentHeight = maxHeight - LayoutService.getLayerDetailViewBarHeightPx();
+        const componentRef = portalOutlet.attach(new ComponentPortal(tabContent.component));
+
+        for (const property of Object.keys(tabContent.inputs)) {
+            componentRef.setInput(property, tabContent.inputs[property]);
         }
-
-        this.contentHeight = contentHeight;
     }
 }

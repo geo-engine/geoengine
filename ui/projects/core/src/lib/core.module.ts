@@ -67,6 +67,8 @@ import {VatLogoComponent} from './logo.component';
 import {MapContainerComponent} from './map/map-container/map-container.component';
 import {MapResolutionExtentOverlayComponent} from './map/map-info/map-resolution-extent-overlay.component';
 import {OlOgcApiMapTileLayerComponent, OlWmsLayerComponent, OlVectorLayerComponent} from './map/map-layer.component';
+import {MapOverlayComponent} from './map/map-overlay/map-overlay.component';
+import {MapScaleComponent} from './map/map-scale/map-scale.component';
 import {ZoomHandlesComponent} from './map/zoom-handles/zoom-handles.component';
 import {BandNeighborhoodAggregateComponent} from './operators/dialogs/band-neighborhood-aggregate/band-neighborhood-aggregate.component';
 import {BandwiseExpressionOperatorComponent} from './operators/dialogs/bandwise-expression-operator/bandwise-expression-operator.component';
@@ -115,6 +117,7 @@ import {NavigationComponent} from './sidenav/navigation/navigation.component';
 import {SidenavContainerComponent} from './sidenav/sidenav-container/sidenav-container.component';
 import {SidenavHeaderComponent} from './sidenav/sidenav-header/sidenav-header.component';
 import {SidenavSearchComponent, SidenavSearchRightDirective} from './sidenav/sidenav-search/sidenav-search.component';
+import {TabBarComponent} from './tabs/tab-bar.component';
 import {TabsComponent} from './tabs/tabs.component';
 import {TaskListComponent} from './tasks/task-list/task-list.component';
 import {SmallTimeInteractionComponent} from './time/small-time-interaction/small-time-interaction.component';
@@ -249,6 +252,7 @@ const CORE_COMPONENTS = [
     SymbologyCreatorComponent,
     SymbologyEditorComponent,
     TabsComponent,
+    TabBarComponent,
     TaskListComponent,
     TemporalRasterAggregationComponent,
     TimeConfigComponent,
@@ -262,6 +266,8 @@ const CORE_COMPONENTS = [
     VectorExpressionComponent,
     VectorLegendComponent,
     ZoomHandlesComponent,
+    MapOverlayComponent,
+    MapScaleComponent,
 ];
 
 const CORE_COMPONENT_IMPORTS = [

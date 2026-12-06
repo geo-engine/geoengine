@@ -1,0 +1,71 @@
+<ng-template #searchField>
+    <label class="search-field" #origin="matAutocompleteOrigin" matAutocompleteOrigin>
+        <mat-icon aria-hidden="true">search</mat-icon>
+        <input
+            #input
+            type="search"
+            placeholder="Search operators"
+            aria-label="Search operators"
+            [value]="query()"
+            (input)="query.set($any($event.target).value)"
+            (keydown.escape)="clearOrClose()"
+            [matAutocomplete]="auto"
+            [matAutocompleteConnectedTo]="origin"
+        />
+    </label>
+    <mat-autocomplete
+        #auto="matAutocomplete"
+        class="topbar-search-panel"
+        [autoActiveFirstOption]="true"
+        [displayWith]="displayNothing"
+        (optionSelected)="open($event)"
+    >
+        @for (result of results(); track result.operator) {
+            <mat-option [value]="result">
+                <span class="result">
+                    <img [src]="result.operator.type.ICON_URL" alt="" />
+                    <span class="text">
+                        <span class="name">{{ result.operator.type.NAME }}</span>
+                        <span class="description">{{ result.operator.description }}</span>
+                    </span>
+                    <span class="group">{{ result.group }}</span>
+                </span>
+            </mat-option>
+        } @empty {
+            @if (query().trim()) {
+                <mat-option disabled>No operator matches “{{ query().trim() }}”</mat-option>
+            }
+        }
+    </mat-autocomplete>
+</ng-template>
+
+@if (field()) {
+    <ng-container [ngTemplateOutlet]="searchField"></ng-container>
+} @else {
+    <button
+        mat-icon-button
+        cdkOverlayOrigin
+        #trigger="cdkOverlayOrigin"
+        aria-label="Search"
+        matTooltip="Search"
+        [attr.aria-expanded]="popupOpen()"
+        (click)="popupOpen.set(!popupOpen())"
+    >
+        <mat-icon>search</mat-icon>
+    </button>
+    <ng-template
+        cdkConnectedOverlay
+        [cdkConnectedOverlayOrigin]="trigger"
+        [cdkConnectedOverlayOpen]="popupOpen()"
+        [cdkConnectedOverlayPositions]="popupPositions"
+        [cdkConnectedOverlayHasBackdrop]="true"
+        cdkConnectedOverlayBackdropClass="cdk-overlay-transparent-backdrop"
+        (backdropClick)="popupOpen.set(false)"
+        (detach)="popupOpen.set(false)"
+        (attach)="focusInput()"
+    >
+        <div class="topbar-search-popup">
+            <ng-container [ngTemplateOutlet]="searchField"></ng-container>
+        </div>
+    </ng-template>
+}

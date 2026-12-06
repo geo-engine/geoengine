@@ -1,22 +1,56 @@
+.buttons {
+    display: flex;
+    align-items: center;
+    gap: 0.25rem;
+}
+
 button {
-    display: inline-block;
-    // padding: 0;
-    line-height: 100%;
+    flex: none;
+}
 
-    $width: 3rem;
-
-    min-width: $width;
-    width: $width;
-    min-height: $width;
-    height: $width;
-
-    margin-right: 0.5rem;
-
+button:not(.labelled-button) {
     mat-icon {
         margin: 0;
     }
 }
 
+.labelled-button {
+    // the color of a plain button is the primary color, but the navigation uses the text color unless a button is active
+    --mat-button-text-label-text-color: var(--mat-sys-on-surface-variant);
+
+    height: 44px;
+    padding: 0 0.75rem;
+    border-radius: 22px;
+
+    white-space: nowrap;
+
+    &.active {
+        --mat-button-text-label-text-color: var(--mat-sys-on-secondary-container);
+        background-color: var(--mat-sys-secondary-container);
+    }
+
+    mat-spinner {
+        display: inline-block;
+        margin-right: 0.5rem;
+        vertical-align: middle;
+    }
+}
+
 mat-spinner {
     margin: 0 auto;
+}
+
+// own SVG icons fill their whole box, unlike Material icons with their margin, and would look too large and too low
+mat-icon[data-mat-icon-type='svg'] {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 24px;
+    height: 24px;
+    vertical-align: top;
+
+    ::ng-deep svg {
+        width: 20px;
+        height: 20px;
+    }
 }

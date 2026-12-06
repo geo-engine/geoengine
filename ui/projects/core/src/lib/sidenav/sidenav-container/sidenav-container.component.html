@@ -1,19 +1,14 @@
-<mat-toolbar [fxLayout]="sidenavPosition === 'start' ? 'row-reverse' : 'row'">
-    <button mat-button (click)="close()" matTooltip="close sidenav" matTooltipPosition="after">
-        @if (sidenavPosition === 'end') {
-            <mat-icon>keyboard_arrow_right</mat-icon>
-        }
-        @if (sidenavPosition === 'start') {
-            <mat-icon>keyboard_arrow_left</mat-icon>
-        }
-    </button>
-    <h2 fxFlex>{{ sidenavRef.getTitleStream() | async }}</h2>
+<header class="header">
     @if (sidenavRef.getBackButtonComponentStream() | async) {
-        <button mat-button (click)="back()" matTooltip="back" matTooltipPosition="before">
-            <mat-icon>subdirectory_arrow_left</mat-icon>
+        <button mat-icon-button aria-label="Back" matTooltip="Back" (click)="back()">
+            <mat-icon>arrow_back</mat-icon>
         </button>
     }
-</mat-toolbar>
+    <h2>{{ sidenavRef.getTitleStream() | async }}</h2>
+    <button mat-icon-button aria-label="Close" matTooltip="Close" (click)="close()">
+        <mat-icon>close</mat-icon>
+    </button>
+</header>
 @if (sidenavRef.hasSearchComponentStream() | async) {
     <mat-toolbar>
         <mat-form-field class="search-form" subscriptSizing="dynamic">
@@ -24,6 +19,6 @@
         <span #searchElements></span>
     </mat-toolbar>
 }
-<div fxFlex>
+<div class="content">
     <ng-template #target></ng-template>
 </div>

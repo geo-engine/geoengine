@@ -1,0 +1,42 @@
+:host {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    min-height: 28px;
+    padding: 0.25rem 0.75rem;
+
+    border-radius: var(--mat-sys-corner-medium);
+    background-color: var(--mat-sys-surface);
+    box-shadow: var(--mat-sys-level1);
+    color: var(--mat-sys-on-surface-variant);
+
+    font: var(--mat-sys-body-small);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+
+// the controls of OpenLayers are positioned over the map by default
+.scale-line ::ng-deep .ol-scale-line {
+    position: static;
+    padding: 0;
+    background: none;
+    border-radius: 0;
+}
+
+.scale-line ::ng-deep .ol-scale-line-inner {
+    margin: 0;
+    border: 2px solid currentColor;
+    border-top: none;
+    color: inherit;
+    font-size: inherit;
+}
+
+// without a pointer over the map, there is no coordinate and no space for it
+.mouse-position:not(:has(.ol-mouse-position:not(:empty))) {
+    display: none;
+}
+
+.mouse-position ::ng-deep .ol-mouse-position {
+    position: static;
+    min-width: 12rem;
+}

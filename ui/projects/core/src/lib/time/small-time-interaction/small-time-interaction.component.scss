@@ -1,8 +1,9 @@
 .container {
-    padding: 2px 2px;
+    display: flex;
+    align-items: center;
 }
 
 .text-btn {
-    padding-top: calc(1rem / 3) !important;
-    vertical-align: super;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
 }

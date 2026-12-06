@@ -3,6 +3,7 @@ import {TestBed} from '@angular/core/testing';
 import {By} from '@angular/platform-browser';
 import {defaults as defaultInteractions, DoubleClickZoom} from 'ol/interaction';
 import OlMap from 'ol/Map';
+import OlView from 'ol/View';
 import {Observable, of} from 'rxjs';
 import {describe, expect, it, beforeAll, vi} from 'vitest';
 import {SpatialReference} from '@geoengine/common';
@@ -13,7 +14,7 @@ import {SpatialReferenceService} from '../../spatial-references/spatial-referenc
 import {MapLayerComponent} from '../map-layer.component';
 import {MapService} from '../map.service';
 import {MapContainerComponent} from './map-container.component';
-import {setMapDoubleClickZoom} from './map-utils';
+import {fullMapExtent, setMapDoubleClickZoom} from './map-utils';
 
 beforeAll(() => {
     globalThis.ResizeObserver = class ResizeObserver {
@@ -114,5 +115,17 @@ describe('MapContainerComponent', () => {
         await fixture.whenStable();
         expect(redraw).not.toHaveBeenCalled();
         redraw.mockRestore();
+    });
+});
+
+describe('fullMapExtent', () => {
+    it('covers the whole map, including the padding of the view', () => {
+        const view = new OlView({center: [0, 0], resolution: 1});
+        expect(fullMapExtent(view, [100, 50])).toEqual([-50, -25, 50, 25]);
+
+        // the setter of the padding keeps the rendered map in place
+        view.padding = [0, 40, 10, 0];
+        expect(fullMapExtent(view, [100, 50])).toEqual([-50, -25, 50, 25]);
+        expect(view.getCenter()).toEqual([-20, 5]);
     });
 });

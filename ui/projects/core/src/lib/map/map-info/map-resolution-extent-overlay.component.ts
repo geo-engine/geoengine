@@ -1,5 +1,5 @@
 import {AsyncPipe} from '@angular/common';
-import {ChangeDetectionStrategy, Component, inject, input} from '@angular/core';
+import {ChangeDetectionStrategy, Component, inject} from '@angular/core';
 import {BehaviorSubject, combineLatestWith, Observable} from 'rxjs';
 import {map} from 'rxjs/operators';
 import {ProjectService} from '../../project/project.service';
@@ -20,8 +20,6 @@ export class MapResolutionExtentOverlayComponent {
     private mapService = inject(MapService);
     private spatialReferenceService = inject(SpatialReferenceService);
     private projectService = inject(ProjectService);
-
-    public readonly bottom = input.required<number>();
 
     highPrecision = new BehaviorSubject<boolean>(false);
     private static readonly lowNumFractions = 2;

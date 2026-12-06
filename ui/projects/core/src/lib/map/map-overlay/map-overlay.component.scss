@@ -1,0 +1,98 @@
+:host {
+    --overlay-transition: 0.2s ease;
+
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+
+    // the map stays interactive between the panels
+    pointer-events: none;
+}
+
+:host ::ng-deep .slot > * {
+    pointer-events: auto;
+}
+
+.start {
+    position: absolute;
+    top: var(--overlay-gap);
+    left: var(--overlay-gap);
+    bottom: calc(var(--overlay-bottom-height) + var(--overlay-gap));
+    max-width: calc(100% - 2 * var(--overlay-gap));
+
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--overlay-gap);
+
+    transition: bottom var(--overlay-transition);
+}
+
+.top-start {
+    flex: 0 1 auto;
+    min-height: 0;
+    max-width: 100%;
+
+    display: flex;
+    flex-direction: column;
+
+    ::ng-deep > * {
+        min-height: 0;
+    }
+}
+
+.spacer {
+    flex: 1 1 0;
+}
+
+.bottom-start {
+    flex: none;
+
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: calc(var(--overlay-gap) / 2);
+}
+
+// it reaches down to the bottom panel: its content is as high as it likes, at most `height: 100%`
+.top-end {
+    position: absolute;
+    top: var(--overlay-gap);
+    right: var(--overlay-gap);
+    bottom: calc(var(--overlay-bottom-height) + var(--overlay-gap));
+    max-width: calc(100% - 2 * var(--overlay-gap));
+
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+
+    transition: bottom var(--overlay-transition);
+
+    ::ng-deep > * {
+        min-height: 0;
+        max-height: 100%;
+    }
+}
+
+.bottom-end {
+    position: absolute;
+    right: calc(var(--overlay-end-width) + var(--overlay-gap));
+    bottom: calc(var(--overlay-bottom-height) + var(--overlay-gap));
+
+    transition:
+        right var(--overlay-transition),
+        bottom var(--overlay-transition);
+}
+
+.bottom {
+    position: absolute;
+    left: var(--overlay-gap);
+    right: var(--overlay-gap);
+    bottom: var(--overlay-gap);
+}
+
+@media (prefers-reduced-motion: reduce) {
+    :host {
+        --overlay-transition: 0s;
+    }
+}

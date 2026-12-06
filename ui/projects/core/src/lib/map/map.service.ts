@@ -1,4 +1,5 @@
 import {Injectable, signal, Signal} from '@angular/core';
+import OlControl from 'ol/control/Control';
 import {containsExtent as olExtentContainsExtent, getIntersection as olExtentGetIntersection} from 'ol/extent';
 import OlFeature from 'ol/Feature';
 import OlGeometry from 'ol/geom/Geometry';
@@ -173,6 +174,17 @@ export class MapService {
      */
     getViewportSizeStream(): Observable<ViewportSize> {
         return this.viewportSize$.pipe(distinctUntilChanged(viewPortsSizesAreSame));
+    }
+
+    /**
+     * Adds a control to the registered map, e.g., a scale line, until `removeControl` removes it
+     */
+    addControl(control: OlControl): void {
+        this.mapComponent?.addControl(control);
+    }
+
+    removeControl(control: OlControl): void {
+        this.mapComponent?.removeControl(control);
     }
 
     /**

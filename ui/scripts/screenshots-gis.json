@@ -8,14 +8,14 @@
         "text=Data Catalog",
         "text=A test collection",
         "text=Natural Earth II – RGB",
-        "button:has-text(\"more_vert\")"
+        "geoengine-layer-list-element button:has-text(\"more_vert\")"
     ],
     "symbology": [
         "button:has-text(\"add a first layer\")",
         "text=Data Catalog",
         "text=A test collection",
         "text=Natural Earth II – RGB",
-        "button:has-text(\"more_vert\")",
+        "geoengine-layer-list-element button:has-text(\"more_vert\")",
         "text=Edit Symbology"
     ],
     "rename-dialog": [
@@ -23,7 +23,7 @@
         "text=Data Catalog",
         "text=A test collection",
         "text=Ports in Germany",
-        "button:has-text(\"more_vert\")",
+        "geoengine-layer-list-element button:has-text(\"more_vert\")",
         "text=Rename"
     ],
     "datatable": [
@@ -31,7 +31,7 @@
         "text=Data Catalog",
         "text=A test collection",
         "text=Ports in Germany",
-        "button:has-text(\"more_vert\")",
+        "geoengine-layer-list-element button:has-text(\"more_vert\")",
         "text=Show Datatable"
     ],
     "operators": ["button:has(mat-icon[data-mat-icon-name=\"cogs\"])"],
@@ -48,5 +48,21 @@
     "user": ["button:has-text(\"person_outline\")"],
     "time": ["button:has-text(\"access_time\")"],
     "workspace-settings": ["button:has-text(\"settings\")"],
-    "layer-list-menu": ["button:has-text(\"layers\") >> nth=0"]
+    "layer-list-menu": ["geoengine-layer-list-menu button"],
+    "datatable-bar": [
+        "button:has-text(\"add a first layer\")",
+        "text=Data Catalog",
+        "text=A test collection",
+        "text=Ports in Germany",
+        "geoengine-layer-list-element button:has-text(\"more_vert\")",
+        "text=Show Datatable",
+        "geoengine-tab-panel header button[aria-label=\"Collapse\"]"
+    ],
+    "map-mode": [
+        "button:has-text(\"add a first layer\")",
+        "text=Data Catalog",
+        "text=A test collection",
+        "text=Natural Earth II – RGB",
+        "button[aria-label=\"Map mode\"]"
+    ]
 }

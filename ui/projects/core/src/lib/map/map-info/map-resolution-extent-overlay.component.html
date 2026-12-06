@@ -1,5 +1,13 @@
 @if (info() | async; as info) {
-    <div class="map-info mat-elevation-z3" [style.bottom.px]="bottom()" (click)="togglePrecision()">
+    <div
+        class="map-info"
+        role="button"
+        tabindex="0"
+        title="Toggle the precision"
+        (click)="togglePrecision()"
+        (keydown.enter)="togglePrecision()"
+        (keydown.space)="togglePrecision(); $event.preventDefault()"
+    >
         <table>
             <tr>
                 <td colspan="3">Resolution: {{ info[0] }} {{ info[1] }}/px</td>

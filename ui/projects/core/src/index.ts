@@ -49,6 +49,9 @@ export * from './lib/layers/symbology/symbology-creator/symbology-creator.compon
 export * from './lib/layers/symbology/symbology-editor/symbology-editor.component';
 export * from './lib/logo.component';
 export * from './lib/map/map-container/map-container.component';
+export type {ViewPadding} from './lib/map/map-container/map-utils';
+export * from './lib/map/map-overlay/map-overlay.component';
+export * from './lib/map/map-scale/map-scale.component';
 export * from './lib/map/map-info/map-resolution-extent-overlay.component';
 export * from './lib/map/map-layer.component';
 export * from './lib/map/read-status.service';
@@ -100,6 +103,8 @@ export * from './lib/sidenav/sidenav-container/sidenav-container.component';
 export * from './lib/sidenav/sidenav-header/sidenav-header.component';
 export * from './lib/sidenav/sidenav-search/sidenav-search.component';
 export * from './lib/tabs/tabs.component';
+export * from './lib/datatable/layer-datatable';
+export * from './lib/tabs/tab-bar.component';
 export * from './lib/tasks/task-list/task-list.component';
 export * from './lib/time/small-time-interaction/small-time-interaction.component';
 export * from './lib/time/time-config/time-config.component';

@@ -1,38 +1,59 @@
-mat-sidenav-container {
-    top: 4rem !important;
-
-    z-index: 0; // put the map behind the toolbar
+:host {
+    display: flex;
+    flex-direction: column;
+    height: 100vh;
+    height: 100dvh;
+    overflow: hidden;
 }
 
-mat-toolbar.navbar {
-    padding: 0;
+mat-toolbar.topbar {
     position: relative;
-    z-index: 1;
+    z-index: 2; // above the panels on the map
+    flex: none;
 
-    height: 4rem;
+    height: 56px;
+    padding: 0 0.75rem 0 1rem;
+    gap: 0.75rem;
+    overflow: hidden;
+
+    border-bottom: 1px solid var(--mat-sys-outline-variant);
 
     img.logo {
-        height: 2rem;
+        flex: none;
+        height: 1.75rem;
         width: auto;
-        margin: 0 1rem;
-    }
-
-    geoengine-layer-list-menu {
-        width: 3rem;
-    }
-
-    .space {
-        flex: 1;
     }
 
     .divider {
-        height: 2rem;
+        flex: none;
+        height: 1.5rem;
         border-right: 1px solid var(--mat-sys-outline-variant);
+    }
+
+    geoengine-small-time-interaction {
+        flex: none;
+
+        // a touch target of 44px for the button of the time
+        --mat-button-text-container-height: 44px;
+    }
+
+    .search {
+        flex: 1 1 0;
+        min-width: 0;
+
+        &:has(.search-field) {
+            min-width: 12rem;
+            justify-content: center;
+        }
+    }
+
+    geoengine-navigation {
+        flex: none;
     }
 }
 
 .homepage-button {
-    margin: 0 1rem;
+    flex: none;
 
     mat-icon {
         color: inherit; // use color from button
@@ -44,32 +65,142 @@ mat-toolbar.navbar {
     }
 }
 
-geoengine-layer-list {
-    position: absolute;
-    z-index: 2;
-    left: 0.5rem;
-    top: 0.5rem;
-    border-bottom-right-radius: 2px;
+.map-area {
+    position: relative;
+    flex: 1 1 auto;
+    min-height: 0;
 
-    ::ng-deep svg {
-        border: none;
-        border-radius: unset;
+    geoengine-map-container {
+        position: absolute;
+        inset: 0;
     }
 }
 
-:host ::ng-deep .mat-sidenav-content {
+// a floating card over the map: all of them share the corners and the shadow
+%card {
+    border-radius: var(--mat-sys-corner-large);
+    background-color: var(--mat-sys-surface);
+    box-shadow: var(--mat-sys-level2);
     overflow: hidden;
 }
 
-.mat-sidenav {
-    border: none;
+.layer-card {
+    @extend %card;
+
+    display: flex;
+    flex-direction: column;
+    width: clamp(16rem, 20vw, 20rem);
+    max-width: 100%;
+
+    geoengine-layer-list {
+        flex: 0 1 auto;
+    }
 }
 
-.top-container {
-    z-index: 1;
+.card-header {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 0.25rem;
+    height: 56px;
+    padding: 0 0.5rem 0 1.25rem;
+
+    border-bottom: 1px solid var(--mat-sys-outline-variant);
+
+    h2 {
+        flex: 1;
+        margin: 0;
+        font: var(--mat-sys-title-medium);
+    }
 }
 
-.mid-container {
-    z-index: 0;
-    position: relative;
+.layer-chip {
+    @extend %card;
+
+    height: 44px;
+    padding: 0 1rem 0 0.75rem;
+    border-radius: 22px;
+}
+
+// as high as a sidenav, since its components fill the height, e.g., with lists that scroll
+.panel-card {
+    @extend %card;
+
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    width: clamp(20rem, 28vw, 26rem);
+    max-width: 100%;
+
+    // the lists of the panels are as dense as the layer list, instead of the large default of M3
+    --mat-list-list-item-label-text-size: var(--mat-sys-body-medium-size);
+    --mat-list-list-item-label-text-line-height: var(--mat-sys-body-medium-line-height);
+    --mat-list-list-item-label-text-tracking: var(--mat-sys-body-medium-tracking);
+    --mat-list-list-item-supporting-text-size: var(--mat-sys-body-small-size);
+    --mat-list-list-item-supporting-text-line-height: var(--mat-sys-body-small-line-height);
+    --mat-list-list-item-supporting-text-tracking: var(--mat-sys-body-small-tracking);
+    --mat-list-list-item-one-line-container-height: 44px;
+    --mat-list-list-item-two-line-container-height: 56px;
+    --mat-list-list-item-leading-icon-size: 20px;
+
+    ::ng-deep .mat-mdc-subheader {
+        margin: 1rem 1rem 0.25rem;
+        font: var(--mat-sys-title-small);
+        color: var(--mat-sys-on-surface-variant);
+    }
+
+    &[hidden] {
+        display: none;
+    }
+}
+
+.map-controls-column {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 0.5rem;
+}
+
+.map-controls {
+    @extend %card;
+
+    display: block;
+
+    // the main controls for touch, as large as their touch target
+    --mat-icon-button-state-layer-size: 44px;
+
+    mat-spinner {
+        margin: auto;
+    }
+}
+
+// the attribution of OpenLayers is positioned over the map by default, and it looks like the other controls instead
+.attribution ::ng-deep .ol-attribution {
+    position: static;
+    max-width: min(30rem, 60vw);
+    padding: 0;
+    border-radius: var(--mat-sys-corner-medium);
+    background-color: var(--mat-sys-surface);
+    box-shadow: var(--mat-sys-level1);
+    color: var(--mat-sys-on-surface-variant);
+    font: var(--mat-sys-body-small);
+
+    button {
+        width: 32px;
+        height: 32px;
+        margin: 0;
+        border-radius: var(--mat-sys-corner-medium);
+        background: none;
+        color: inherit;
+        font: inherit;
+        font-weight: 500;
+    }
+
+    ul {
+        padding: 0 0.5rem;
+    }
+
+    &.ol-collapsed {
+        background-color: var(--mat-sys-surface);
+    }
 }

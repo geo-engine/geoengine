@@ -16,7 +16,7 @@ import {
 } from '@angular/core';
 import {toObservable} from '@angular/core/rxjs-interop';
 import {FormsModule} from '@angular/forms';
-import {MatButton} from '@angular/material/button';
+import {MatIconButton} from '@angular/material/button';
 import {MatIcon} from '@angular/material/icon';
 import {MatFormField, MatPrefix, MatLabel, MatInput} from '@angular/material/input';
 import {MatSidenav} from '@angular/material/sidenav';
@@ -24,7 +24,6 @@ import {MatToolbar} from '@angular/material/toolbar';
 import {MatTooltip} from '@angular/material/tooltip';
 import {Subscription, combineLatest} from 'rxjs';
 import {map} from 'rxjs/operators';
-import {FxLayoutDirective, FxFlexDirective} from '@geoengine/common';
 import {LayoutService, SidenavConfig} from '../../layout.service';
 import {SidenavRef} from '../sidenav-ref.service';
 
@@ -40,20 +39,7 @@ import {SidenavRef} from '../sidenav-ref.service';
     templateUrl: './sidenav-container.component.html',
     styleUrls: ['./sidenav-container.component.scss'],
     changeDetection: ChangeDetectionStrategy.OnPush,
-    imports: [
-        MatToolbar,
-        FxLayoutDirective,
-        MatButton,
-        MatTooltip,
-        MatIcon,
-        FxFlexDirective,
-        MatFormField,
-        MatPrefix,
-        MatLabel,
-        MatInput,
-        FormsModule,
-        AsyncPipe,
-    ],
+    imports: [MatToolbar, MatIconButton, MatTooltip, MatIcon, MatFormField, MatPrefix, MatLabel, MatInput, FormsModule, AsyncPipe],
 })
 export class SidenavContainerComponent implements OnInit, AfterViewInit, OnDestroy {
     readonly sidenavRef = inject(SidenavRef);
@@ -82,9 +68,10 @@ export class SidenavContainerComponent implements OnInit, AfterViewInit, OnDestr
     constructor() {
         const parentInjector = inject(Injector, {skipSelf: true});
 
-        const sidenav: MatSidenav = parentInjector.get<MatSidenav>(MatSidenav);
+        // without a `MatSidenav`, e.g., in a panel over the map, the container is at the end
+        const sidenav = parentInjector.get<MatSidenav | null>(MatSidenav, null);
 
-        this.sidenavPosition = sidenav.position;
+        this.sidenavPosition = sidenav?.position ?? 'end';
     }
 
     ngOnInit(): void {

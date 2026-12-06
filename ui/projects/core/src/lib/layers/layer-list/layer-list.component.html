@@ -1,6 +1,6 @@
 <div class="container">
     @if (layerListVisibility$ | async) {
-        <div cdkDropList class="layer-list" [style.max-height.px]="maxHeight" (cdkDropListDropped)="drop($event)">
+        <div cdkDropList class="layer-list" (cdkDropListDropped)="drop($event)">
             @if ((projectService.getLayerStream() | async)?.length === 0) {
                 <div class="layer-list-box">
                     @if (addAFirstLayerSidenavConfig(); as addAFirstLayerSidenavConfig) {

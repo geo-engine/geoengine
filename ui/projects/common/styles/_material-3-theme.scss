@@ -38,7 +38,8 @@ $_corners: (
 /// @param {Map} $tertiary-palette - the generated tertiary palette, used for `color="accent"`
 /// @param {Map} $brand-colors - the system colors `primary`, `on-primary`, `tertiary` and `on-tertiary`
 /// @param {String} $font-family - the font of all texts
-@mixin theme($primary-palette, $tertiary-palette, $brand-colors, $font-family: 'Poppins') {
+/// @param {Number} $density - the density scale of the components, from 0 (default) to -5 (most compact)
+@mixin theme($primary-palette, $tertiary-palette, $brand-colors, $font-family: 'Poppins', $density: 0) {
     $config: (
         color: (
             theme-type: light,
@@ -49,7 +50,7 @@ $_corners: (
             plain-family: $font-family,
             brand-family: $font-family,
         ),
-        density: 0,
+        density: $density,
     );
 
     // Theme object for the mixins that take one. Its colors refer to the `--mat-sys-*` variables, so that they
@@ -64,7 +65,7 @@ $_corners: (
                 ),
             typography: map.get($config, typography),
             density: (
-                scale: 0,
+                scale: $density,
             ),
         )
     );

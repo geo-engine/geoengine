@@ -234,7 +234,13 @@ export class DataTableComponent implements OnInit, AfterViewInit, OnDestroy {
     }
 
     isSelected(feature: OlFeature<OlGeometry>): boolean {
-        return feature.getId() === this.projectService.getSelectedFeature().feature;
+        const selection = this.projectService.getSelectedFeature();
+        return this.isSelectionOfThisLayer(selection) && feature.getId() === selection.feature;
+    }
+
+    /** Whether the selection may belong to this table, since the ids of features are only unique within a layer */
+    protected isSelectionOfThisLayer(selection: FeatureSelection): boolean {
+        return selection.layerId === undefined || selection.layerId === this.layer()?.id;
     }
 
     coordinateFromGeometry(geometry: OlFeature): string {
@@ -313,7 +319,7 @@ export class DataTableComponent implements OnInit, AfterViewInit, OnDestroy {
 
     select(feature: OlFeature<OlGeometry>, select: boolean): void {
         if (select) {
-            this.projectService.setSelectedFeature(feature);
+            this.projectService.setSelectedFeature(feature, this.layer()?.id);
         } else {
             this.projectService.setSelectedFeature(undefined);
         }
@@ -340,7 +346,7 @@ export class DataTableComponent implements OnInit, AfterViewInit, OnDestroy {
 
     protected navigatePage(selection: FeatureSelection): void {
         const paginator = this.paginator();
-        if (!paginator) {
+        if (!paginator || !this.isSelectionOfThisLayer(selection)) {
             return;
         }
 

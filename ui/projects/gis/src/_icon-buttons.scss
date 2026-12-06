@@ -1,0 +1,5 @@
+// The icon of an icon button stands on a line of text. Firefox makes this line higher than Chrome does, and on its baseline the
+// icon would sit 2px too low. At the top of the line, the padding of the button centers it in all browsers.
+.mat-mdc-icon-button > .mat-icon {
+    vertical-align: top;
+}

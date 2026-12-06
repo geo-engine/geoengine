@@ -1,6 +1,6 @@
-import {AsyncPipe} from '@angular/common';
+import {AsyncPipe, NgTemplateOutlet} from '@angular/common';
 import {Component, OnInit, ChangeDetectionStrategy, OnDestroy, ChangeDetectorRef, inject, input} from '@angular/core';
-import {MatIconButton} from '@angular/material/button';
+import {MatButton, MatIconButton} from '@angular/material/button';
 import {MatIcon} from '@angular/material/icon';
 import {MatProgressSpinner} from '@angular/material/progress-spinner';
 import {MatTooltip} from '@angular/material/tooltip';
@@ -61,7 +61,7 @@ export interface NavigationButtonIconLoading extends NavigationButtonIcon {
     templateUrl: './navigation.component.html',
     styleUrls: ['./navigation.component.scss'],
     changeDetection: ChangeDetectionStrategy.OnPush,
-    imports: [MatIconButton, MatTooltip, MatIcon, MatProgressSpinner, AsyncPipe, AsyncStringSanitizer],
+    imports: [MatButton, MatIconButton, MatTooltip, MatIcon, MatProgressSpinner, AsyncPipe, AsyncStringSanitizer, NgTemplateOutlet],
 })
 export class NavigationComponent implements OnInit, OnDestroy {
     private layoutService = inject(LayoutService);
@@ -72,6 +72,11 @@ export class NavigationComponent implements OnInit, OnDestroy {
      * The navigation shows this array of buttons.
      */
     readonly buttons = input.required<Array<NavigationButton>>();
+
+    /**
+     * Whether the buttons show their tooltip as a label next to the icon, and mark the button of the open sidenav.
+     */
+    readonly labelled = input(false);
 
     private sidenavConfig?: SidenavConfig;
     private sidenavConfigSubscription?: Subscription;
@@ -90,27 +95,35 @@ export class NavigationComponent implements OnInit, OnDestroy {
     }
 
     /**
-     * Load a component into the sidenav
+     * Load a component into the sidenav, or close the sidenav if it already shows the component
      */
-    setComponent(sidenavConfig: SidenavConfig): void {
-        this.layoutService.setSidenavContentComponent(sidenavConfig);
+    toggleComponent(sidenavConfig: SidenavConfig): void {
+        this.layoutService.setSidenavContentComponent(this.isActive(sidenavConfig) ? undefined : sidenavConfig);
+    }
+
+    /**
+     * Whether the sidenav shows the component of `sidenavConfig`, or one that it opened
+     */
+    isActive(sidenavConfig?: SidenavConfig): boolean {
+        if (!sidenavConfig || !this.sidenavConfig) {
+            return false;
+        }
+
+        const currentComponent = this.sidenavConfig.component;
+        const parentComponent = this.sidenavRef.getBackButtonComponent()?.component;
+        return currentComponent === sidenavConfig.component || parentComponent === sidenavConfig.component;
     }
 
     /**
      * Map the sidenavConfig to a color role for the button
      */
     buttonColor(sidenavConfig?: SidenavConfig): NavigationButtonColor | undefined {
-        if (!sidenavConfig || !this.sidenavConfig) {
+        // the labelled buttons mark the active button with a background instead
+        if (this.labelled()) {
             return undefined;
         }
 
-        const currentComponent = this.sidenavConfig.component;
-        const parentComponent = this.sidenavRef.getBackButtonComponent()?.component;
-        if (currentComponent === sidenavConfig.component || parentComponent === sidenavConfig.component) {
-            return 'primary';
-        } else {
-            return undefined;
-        }
+        return this.isActive(sidenavConfig) ? 'primary' : undefined;
     }
 
     /**

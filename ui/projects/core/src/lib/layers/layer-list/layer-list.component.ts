@@ -1,8 +1,7 @@
 import {Clipboard} from '@angular/cdk/clipboard';
 import {CdkDragDrop, moveItemInArray, CdkDropList, CdkDrag, CdkDragPlaceholder} from '@angular/cdk/drag-drop';
 import {AsyncPipe} from '@angular/common';
-import {Component, OnDestroy, ChangeDetectionStrategy, ChangeDetectorRef, OnChanges, inject, input} from '@angular/core';
-import {SimpleChanges} from '@angular/core';
+import {Component, OnDestroy, ChangeDetectionStrategy, ChangeDetectorRef, inject, input} from '@angular/core';
 import {MatButton} from '@angular/material/button';
 import {MatDialog} from '@angular/material/dialog';
 import {MatIcon} from '@angular/material/icon';
@@ -38,7 +37,7 @@ import {TabsService} from '../../tabs/tabs.service';
         AsyncPipe,
     ],
 })
-export class LayerListComponent implements OnDestroy, OnChanges {
+export class LayerListComponent implements OnDestroy {
     dialog = inject(MatDialog);
     layoutService = inject(LayoutService);
     projectService = inject(ProjectService);
@@ -48,11 +47,6 @@ export class LayerListComponent implements OnDestroy, OnChanges {
     protected readonly tabsService = inject(TabsService);
     protected readonly clipboard = inject(Clipboard);
     protected readonly notificationService = inject(NotificationService);
-
-    /**
-     * The desired height of the list
-     */
-    readonly height = input<number>();
 
     /**
      * The empty list shows a button to trigger the generation of a first layer.
@@ -69,8 +63,6 @@ export class LayerListComponent implements OnDestroy, OnChanges {
      * sends if the map should be a grid (or else a single map)
      */
     readonly mapIsGrid$: Observable<boolean>;
-
-    maxHeight = 0;
 
     /**
      * The list of layers displayed in the layer list
@@ -96,13 +88,6 @@ export class LayerListComponent implements OnDestroy, OnChanges {
         );
 
         this.mapIsGrid$ = this.mapService.isGrid$;
-    }
-
-    ngOnChanges(changes: SimpleChanges): void {
-        const height = this.height();
-        if (changes.height && height) {
-            this.maxHeight = height - LayoutService.getToolbarHeightPx();
-        }
     }
 
     ngOnDestroy(): void {

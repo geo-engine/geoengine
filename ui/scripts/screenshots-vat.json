@@ -20,7 +20,7 @@
             "text=Data Catalog",
             "text=A test collection",
             "text=Natural Earth II – RGB",
-            "button:has-text(\"more_vert\")"
+            "geoengine-layer-list-element button:has-text(\"more_vert\")"
         ]
     },
     "symbology": {
@@ -32,7 +32,7 @@
             "text=Data Catalog",
             "text=A test collection",
             "text=Natural Earth II – RGB",
-            "button:has-text(\"more_vert\")",
+            "geoengine-layer-list-element button:has-text(\"more_vert\")",
             "text=Edit Symbology"
         ]
     },
@@ -45,7 +45,7 @@
             "text=Data Catalog",
             "text=A test collection",
             "text=Ports in Germany",
-            "button:has-text(\"more_vert\")",
+            "geoengine-layer-list-element button:has-text(\"more_vert\")",
             "text=Rename"
         ]
     },
@@ -58,7 +58,7 @@
             "text=Data Catalog",
             "text=A test collection",
             "text=Ports in Germany",
-            "button:has-text(\"more_vert\")",
+            "geoengine-layer-list-element button:has-text(\"more_vert\")",
             "text=Show Datatable"
         ]
     },
@@ -109,6 +109,6 @@
         "localStorage": {
             "_showStartupSplashScreen": "false"
         },
-        "steps": ["button:has-text(\"layers\") >> nth=0"]
+        "steps": ["geoengine-layer-list-menu button"]
     }
 }

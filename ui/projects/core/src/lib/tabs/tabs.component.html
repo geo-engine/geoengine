@@ -1,37 +1,37 @@
-<button
-    mat-button
-    class="toggle"
-    (click)="toggleVisibility()"
-    matTooltipPosition="above"
-    [matTooltip]="toggleTooltip"
-    [matTooltipShowDelay]="toggleTooltipDelay"
->
-    @switch (visible()) {
-        @case (false) {
-            <mat-icon>expand_less</mat-icon>
-        }
-        @case (true) {
-            <mat-icon>expand_more</mat-icon>
-        }
+@if (activeTab(); as tab) {
+    @if (expanded()) {
+        <section class="sheet" [style.height.px]="height()" [attr.aria-label]="tab.name | async">
+            <button
+                type="button"
+                class="handle"
+                aria-label="Resize with the arrow keys or by dragging, collapse with a click"
+                matTooltip="Drag to resize, click to collapse"
+                (pointerdown)="startResize($event)"
+                (pointermove)="resize($event)"
+                (pointerup)="endResize($event)"
+                (pointercancel)="endResize($event)"
+                (keydown.arrowup)="resizeBy($event, keyboardResizeStepPx)"
+                (keydown.arrowdown)="resizeBy($event, -keyboardResizeStepPx)"
+                (click)="clickHandle()"
+            >
+                <span aria-hidden="true"></span>
+            </button>
+            <header>
+                <span class="name">{{ tab.name | async }}</span>
+                @if (tab.subtitle) {
+                    <span class="subtitle">{{ tab.subtitle | async }}</span>
+                }
+                <span class="spacer"></span>
+                <button mat-icon-button aria-label="Collapse" matTooltip="Collapse" (click)="collapse()">
+                    <mat-icon>expand_more</mat-icon>
+                </button>
+                <button mat-icon-button aria-label="Close" matTooltip="Close" (click)="close(tab)">
+                    <mat-icon>close</mat-icon>
+                </button>
+            </header>
+            <div class="content">
+                <ng-template cdkPortalOutlet></ng-template>
+            </div>
+        </section>
     }
-</button>
-<nav mat-tab-nav-bar [tabPanel]="tabPanel" mat-stretch-tabs="false">
-    @for (tabContent of this.tabsService.tabs | async; track tabContent) {
-        <a
-            mat-tab-link
-            class="tab-link"
-            [style.width.%]="tabWidthPct | async"
-            (click)="setTab(tabContent)"
-            [active]="tabContent === tabsService.activeTab"
-        >
-            @if (tabContent.name | async; as tabContentName) {
-                <span fxFlex [matTooltip]="tabContentName">{{ tabContentName }}</span>
-            }
-            <mat-icon class="close-button" style="pointer-events: auto" (click)="closeTab(tabContent)">close</mat-icon>
-        </a>
-    }
-</nav>
-<mat-tab-nav-panel #tabPanel></mat-tab-nav-panel>
-<div [style.height.px]="contentHeight">
-    <ng-template cdkPortalOutlet></ng-template>
-</div>
+}

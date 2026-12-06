@@ -1,4 +1,10 @@
 <geoengine-sidenav-header>Workspace Settings</geoengine-sidenav-header>
+@if (projectName(); as projectName) {
+    <p class="current-project">
+        <span class="label">Current project</span>
+        <span class="name">{{ projectName }}</span>
+    </p>
+}
 <mat-nav-list>
     <h3 matSubheader>Storage</h3>
     <!-- AUTOSAVE -->

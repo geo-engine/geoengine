@@ -9,6 +9,8 @@ export interface TabContent {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     component: ComponentType<any>; // TODO: figure out how to type this
     name: Observable<string>;
+    /** A short description next to the name, e.g., the number of features */
+    subtitle?: Observable<string>;
     inputs: TabInputs;
     /**
      * It checks wether `TabContent`s are equal.
@@ -22,6 +24,10 @@ export interface TabContent {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export type TabInputs = Record<string, any>;
 
+/**
+ * The content of the panel below the map, e.g., the data table of a layer.
+ * The panel shows one content at a time: adding a content replaces the previous one.
+ */
 @Injectable({
     providedIn: 'root',
 })
@@ -35,16 +41,19 @@ export class TabsService {
     }
 
     /**
-     * Add a new component to the tab panel
+     * Show a component in the tab panel instead of the current one.
+     * If the panel already shows the same component with equal inputs, it keeps it.
      */
     addComponent<T>(config: {
         readonly name: string | Observable<string>;
+        readonly subtitle?: Observable<string>;
         readonly component: ComponentType<T>;
         readonly inputs?: TabInputs;
         readonly equals?: (a: TabInputs, b: TabInputs) => boolean;
         readonly removeTrigger?: Observable<void>;
     }): void {
         const name = this.observableName(config.name);
+        const subtitle = config.subtitle;
         const component = config.component;
         const inputs = config.inputs ?? {};
         const equals = config.equals ?? ((a, b): boolean => a === b);
@@ -58,13 +67,17 @@ export class TabsService {
             return;
         }
 
-        const tab: TabContent = {name, component, inputs, equals, removeTrigger, removeTriggerSubscription: Subscription.EMPTY};
-        tab.removeTriggerSubscription = removeTrigger.subscribe(() => this.removeComponent(tab));
+        for (const previousTab of this._tabs.getValue()) {
+            previousTab.removeTriggerSubscription.unsubscribe();
+        }
 
-        const tabs = [...this._tabs.getValue(), tab];
-        this._tabs.next(tabs);
+        const tab: TabContent = {name, subtitle, component, inputs, equals, removeTrigger, removeTriggerSubscription: Subscription.EMPTY};
 
+        this._tabs.next([tab]);
         this.activeTab = tab;
+
+        // subscribe last, since the trigger may fire at once
+        tab.removeTriggerSubscription = removeTrigger.subscribe(() => this.removeComponent(tab));
     }
 
     /**

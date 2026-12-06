@@ -15,12 +15,14 @@ import {
     viewChild,
     viewChildren,
     signal,
+    computed,
     untracked,
 } from '@angular/core';
 import {toObservable} from '@angular/core/rxjs-interop';
 import {MatGridList, MatGridListModule, MatGridTile} from '@angular/material/grid-list';
 import {ol as flatgeobuf} from 'flatgeobuf';
 import OlAttribution from 'ol/control/Attribution';
+import OlControl from 'ol/control/Control';
 import {containsCoordinate, getCenter} from 'ol/extent';
 import {FeatureLike as OlFeatureLike} from 'ol/Feature';
 import OlFeature from 'ol/Feature';
@@ -55,7 +57,7 @@ import {FeatureSelection, ProjectService} from '../../project/project.service';
 import {SpatialReferenceService, WGS_84} from '../../spatial-references/spatial-reference.service';
 import {MapLayerComponent} from '../map-layer.component';
 import {Extent, MapService} from '../map.service';
-import {setMapsDoubleClickZoom} from './map-utils';
+import {fullMapExtent, NO_VIEW_PADDING, setMapsDoubleClickZoom, ViewPadding} from './map-utils';
 import {allowedBasemapProjections, BasemapService} from '../../layers/basemap.service';
 import {AsyncSequencer} from '../../util/sequencer';
 
@@ -88,6 +90,23 @@ export class MapContainerComponent implements AfterContentInit, AfterViewInit, O
      * display a grid of maps or all layers on a single map
      */
     readonly grid = input(true); // TODO: false;
+
+    /**
+     * The padding of the view in pixels: top, right, bottom and left.
+     * Panels over the map cover this area, so that `zoomTo` and the center of the view refer to the rest of the map.
+     * The grid view ignores it, since all maps share the view.
+     */
+    readonly viewPadding = input<ViewPadding>(NO_VIEW_PADDING);
+
+    /**
+     * An element outside the map for the attribution of the map, e.g., next to other controls.
+     * By default, the attribution is in the bottom right corner of the map.
+     */
+    readonly attributionTarget = input<HTMLElement>();
+
+    private readonly effectiveViewPadding = computed<ViewPadding>(() => (this.grid() ? NO_VIEW_PADDING : this.viewPadding()), {
+        equal: (a, b) => a.every((value, index) => value === b[index]),
+    });
 
     readonly gridListElement = viewChild.required<MatGridList, ElementRef<HTMLElement>>(MatGridList, {read: ElementRef});
     readonly mapContainers = viewChildren<MatGridTile, ElementRef<HTMLElement>>(MatGridTile, {read: ElementRef});
@@ -134,9 +153,12 @@ export class MapContainerComponent implements AfterContentInit, AfterViewInit, O
 
     private subscriptions: Array<Subscription> = [];
 
-    private readonly attributions = new OlAttribution({
+    private attributions = new OlAttribution({
         collapsible: true,
     });
+
+    /** Controls that other components add to the map, e.g., a scale line */
+    private readonly additionalControls = new Set<OlControl>();
 
     private readonly basemapService = inject(BasemapService);
 
@@ -167,6 +189,11 @@ export class MapContainerComponent implements AfterContentInit, AfterViewInit, O
                     this.redrawLayers(projection);
                 }),
             );
+        });
+
+        effect(() => {
+            // keeps the rendered map in place, see the setter of `OlView.padding`
+            this.view.padding = [...this.effectiveViewPadding()];
         });
 
         effect(() => {
@@ -276,6 +303,19 @@ export class MapContainerComponent implements AfterContentInit, AfterViewInit, O
             nearest: true,
             maxZoom: MAX_ZOOM_LEVEL,
         });
+    }
+
+    /**
+     * Adds a control to the map, e.g., a scale line, until `removeControl` removes it.
+     */
+    addControl(control: OlControl): void {
+        this.additionalControls.add(control);
+        this.maps[0].addControl(control);
+    }
+
+    removeControl(control: OlControl): void {
+        this.additionalControls.delete(control);
+        this.maps[0].removeControl(control);
     }
 
     /**
@@ -427,9 +467,14 @@ export class MapContainerComponent implements AfterContentInit, AfterViewInit, O
     }
 
     private initOpenlayersMap(projection: SpatialReference): void {
+        const attributionTarget = this.attributionTarget();
+        if (attributionTarget) {
+            this.attributions = new OlAttribution({collapsible: true, target: attributionTarget});
+        }
+
         this.maps = [
             new OlMap({
-                controls: [this.attributions],
+                controls: [this.attributions, ...this.additionalControls],
             }),
         ];
         this.createAndSetView(projection);
@@ -445,7 +490,12 @@ export class MapContainerComponent implements AfterContentInit, AfterViewInit, O
             }
 
             if (selectEvent.selected.length > 0) {
-                this.projectService.setSelectedFeature(selectEvent.selected[0]);
+                const feature = selectEvent.selected[0];
+                const olLayer = this.userSelect?.getLayer(feature);
+                const layerId = this.mapLayersRaw()
+                    .find((layer) => layer.mapLayer === olLayer)
+                    ?.layerId();
+                this.projectService.setSelectedFeature(feature, layerId);
             } else {
                 this.projectService.setSelectedFeature(undefined);
             }
@@ -461,8 +511,9 @@ export class MapContainerComponent implements AfterContentInit, AfterViewInit, O
         if (!selection.feature) {
             return;
         }
-        // TODO: avoid going through all layers
-        for (const layer of this.mapLayersRaw()) {
+        // the ids of features are only unique within a layer
+        const layers = this.mapLayersRaw().filter((layer) => selection.layerId === undefined || layer.layerId() === selection.layerId);
+        for (const layer of layers) {
             const source = layer.mapLayer.getSource();
             if (source instanceof OlSourceVector) {
                 for (const feature of source.getFeatures() as Array<OlFeature<OlGeometry>>) {
@@ -636,6 +687,7 @@ export class MapContainerComponent implements AfterContentInit, AfterViewInit, O
             enableRotation: false,
             constrainResolution: true, // no intermediate zoom levels
             multiWorld: true,
+            padding: [...untracked(this.effectiveViewPadding)],
         });
         this.mapService.setView(this.view);
         this.maps.forEach((map) => map.setView(this.view));
@@ -676,7 +728,9 @@ export class MapContainerComponent implements AfterContentInit, AfterViewInit, O
             return;
         }
 
-        const extent = this.view.calculateExtent(this.maps[0].getSize());
+        // the whole map, since layers load and show their data under the panels as well
+        const size = this.maps[0].getSize();
+        const extent = size ? fullMapExtent(this.view, size) : this.view.calculateExtent();
         const maxExtent = this.view.getProjection().getExtent();
 
         if (!extent || !maxExtent) {

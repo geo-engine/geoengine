@@ -29,6 +29,19 @@ import {ProvenanceDict} from '../../backend/backend.model';
 import {LayoutService} from '../../layout.service';
 import {ProjectService} from '../../project/project.service';
 
+/** Whether the URI of a provenance entry is a web page that a link can open */
+export function isWebLink(uri: string | undefined): boolean {
+    if (!uri) {
+        return false;
+    }
+    try {
+        const protocol = new URL(uri).protocol;
+        return protocol === 'http:' || protocol === 'https:';
+    } catch {
+        return false;
+    }
+}
+
 @Component({
     selector: 'geoengine-provenance-table',
     templateUrl: './provenance-table.component.html',
@@ -58,6 +71,8 @@ export class ProvenanceTableComponent implements OnInit, OnChanges {
     readonly layer = input<Layer>();
 
     displayedColumns: Array<string> = ['citation', 'license', 'uri'];
+
+    readonly isWebLink = isWebLink;
 
     dataSource: Array<ProvenanceDict> = [];
 

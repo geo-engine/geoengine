@@ -29,7 +29,7 @@ import {
     FxFlexDirective,
 } from '@geoengine/common';
 import {CoreConfig} from '../../../config.service';
-import {DataTableComponent} from '../../../datatable/table/table.component';
+import {openLayerDatatable} from '../../../datatable/layer-datatable';
 import {DownloadLayerComponent} from '../../../download-layer/download-layer.component';
 import {LayoutService} from '../../../layout.service';
 import {MapService} from '../../../map/map.service';
@@ -165,21 +165,12 @@ export class LayerListElementComponent {
             equals: (a, b): boolean => (a.layer as Layer).id === (b.layer as Layer).id,
             removeTrigger,
         });
+        this.layoutService.setLayerDetailViewVisibility(true);
     }
 
     showDatatable(layer: Layer): void {
-        const name = this.projectService.getLayerChangesStream(layer).pipe(map((l) => l.name));
-        const removeTrigger = this.projectService.getLayerChangesStream(layer).pipe(
-            last(),
-            map(() => undefined),
-        );
-        this.tabsService.addComponent({
-            name,
-            component: DataTableComponent,
-            inputs: {layer},
-            equals: (a, b): boolean => (a.layer as Layer).id === (b.layer as Layer).id,
-            removeTrigger,
-        });
+        openLayerDatatable(this.tabsService, this.projectService, layer);
+        this.layoutService.setLayerDetailViewVisibility(true);
     }
 
     showSymbologyEditor(layer: Layer): void {

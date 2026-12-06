@@ -5,7 +5,6 @@ import {MatIcon} from '@angular/material/icon';
 import {MatMenuTrigger, MatMenu, MatMenuItem} from '@angular/material/menu';
 import {MatTooltip} from '@angular/material/tooltip';
 import {CoreConfig} from '../../../config.service';
-import {LayoutService} from '../../../layout.service';
 import {MapService} from '../../../map/map.service';
 import {ProjectService} from '../../../project/project.service';
 
@@ -17,17 +16,9 @@ import {ProjectService} from '../../../project/project.service';
     imports: [MatIconButton, MatTooltip, MatMenuTrigger, MatIcon, MatMenu, MatMenuItem],
 })
 export class LayerListMenuComponent {
-    layoutService = inject(LayoutService);
     mapService = inject(MapService);
     projectService = inject(ProjectService);
     config = inject(CoreConfig);
-
-    /**
-     * sends if the layerlist should be visible
-     */
-    readonly layerListIsVisibile = toSignal(this.layoutService.getLayerListVisibilityStream(), {
-        initialValue: true,
-    });
 
     /**
      * sends if the map should be a grid (or else a single map)

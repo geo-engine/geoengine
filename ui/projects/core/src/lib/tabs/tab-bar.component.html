@@ -1,0 +1,15 @@
+@if (activeTab(); as tab) {
+    <div class="bar">
+        <button type="button" class="expand" aria-expanded="false" matTooltip="Expand" (click)="expand()">
+            <mat-icon class="leading">table_chart</mat-icon>
+            <span class="name">{{ tab.name | async }}</span>
+            @if (tab.subtitle) {
+                <span class="subtitle">{{ tab.subtitle | async }}</span>
+            }
+            <mat-icon class="trailing">expand_less</mat-icon>
+        </button>
+        <button mat-icon-button aria-label="Close" matTooltip="Close" (click)="close(tab)">
+            <mat-icon>close</mat-icon>
+        </button>
+    </div>
+}

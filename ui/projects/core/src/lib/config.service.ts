@@ -125,7 +125,7 @@ export const DEFAULT_CORE_CONFIG: CoreConfigStructure = {
     DEFAULTS: {
         PROJECT: {
             NAME: 'Default',
-            TIME: '2014-04-01T12:00:00.000Z',
+            TIME: '2014-04-01T00:00:00.000Z',
             TIMESTEP: '1 month',
             PROJECTION: 'EPSG:4326', // TODO: change back to 'EPSG:3857'
         },

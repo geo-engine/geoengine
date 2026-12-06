@@ -4,9 +4,9 @@ import {MatIconButton, MatButton} from '@angular/material/button';
 import {MatIcon} from '@angular/material/icon';
 import {MatTooltip} from '@angular/material/tooltip';
 import {Time, TimeStepDuration} from '@geoengine/common';
+import {compactTimeString} from './compact-time';
 import {LayoutService} from '../../layout.service';
 import {ProjectService} from '../../project/project.service';
-import {SafeHtmlPipe} from '../../util/pipes/safe-html.pipe';
 import {TimeConfigComponent} from '../time-config/time-config.component';
 
 @Component({
@@ -14,7 +14,7 @@ import {TimeConfigComponent} from '../time-config/time-config.component';
     templateUrl: './small-time-interaction.component.html',
     styleUrls: ['./small-time-interaction.component.scss'],
     changeDetection: ChangeDetectionStrategy.OnPush,
-    imports: [MatIconButton, MatTooltip, MatIcon, MatButton, SafeHtmlPipe],
+    imports: [MatIconButton, MatTooltip, MatIcon, MatButton],
 })
 export class SmallTimeInteractionComponent {
     private readonly projectService = inject(ProjectService);
@@ -22,14 +22,13 @@ export class SmallTimeInteractionComponent {
 
     private readonly time: Signal<Time | undefined> = toSignal(this.projectService.getTimeStream());
 
+    /** The time as short as possible, in the format of the browser's locale */
     readonly timeRepresentation: Signal<string> = computed(() => {
         const time = this.time();
-        if (time === undefined) {
-            return '';
-        }
-        return time.toString();
+        return time ? compactTimeString(time) : '';
     });
-    readonly hasTimeRepresentation: Signal<boolean> = computed(() => !!this.timeRepresentation());
+    /** The exact time */
+    readonly timeTooltip: Signal<string> = computed(() => this.time()?.toString() ?? '');
 
     readonly timeStepDuration: Signal<TimeStepDuration> = toSignal(this.projectService.getTimeStepDurationStream(), {
         initialValue: {durationAmount: 1, durationUnit: 'months'}, // TODO: get from DEFAULTS?
