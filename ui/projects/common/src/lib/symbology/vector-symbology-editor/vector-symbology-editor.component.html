@@ -67,12 +67,12 @@
         <mat-card-title>Stroke</mat-card-title>
     </mat-card-header>
     <mat-card-content>
-        <h3 class="mat-subtitle-1">Color</h3>
+        <h3 class="mat-body-large">Color</h3>
         <geoengine-color-param-editor
             [(ngModel)]="strokeColor"
             [attributes]="numericAttributes | async | valueDefault: []"
         ></geoengine-color-param-editor>
-        <h3 class="mat-subtitle-1">Width</h3>
+        <h3 class="mat-body-large">Width</h3>
         <geoengine-number-param-editor
             [(ngModel)]="strokeWidth"
             [min]="1"
@@ -120,17 +120,17 @@
                 </mat-select>
             </mat-form-field>
             @if (hasText) {
-                <h3 class="mat-subtitle-1">Fill Color</h3>
+                <h3 class="mat-body-large">Fill Color</h3>
                 <geoengine-color-param-editor
                     [(ngModel)]="textFillColor"
                     [attributes]="numericAttributes | async | valueDefault: []"
                 ></geoengine-color-param-editor>
-                <h3 class="mat-subtitle-1">Stroke Color</h3>
+                <h3 class="mat-body-large">Stroke Color</h3>
                 <geoengine-color-param-editor
                     [(ngModel)]="textStrokeColor"
                     [attributes]="numericAttributes | async | valueDefault: []"
                 ></geoengine-color-param-editor>
-                <h3 class="mat-subtitle-1">Stroke Width</h3>
+                <h3 class="mat-body-large">Stroke Width</h3>
                 <geoengine-number-param-editor
                     [(ngModel)]="textStrokeWidth"
                     [min]="1"

@@ -31,17 +31,6 @@ $_corners: (
     corner-extra-large: 16px,
 );
 
-// The Material 2 typography classes, the Material 3 type scale of the same size, and whether they have the bottom margin of headings
-$_m2-typography-classes: (
-    ('.mat-h1, .mat-headline-5', headline-small, true),
-    ('.mat-h2, .mat-headline-6', title-large, true),
-    ('.mat-h3, .mat-subtitle-1', body-large, true),
-    ('.mat-h4, .mat-subtitle-2', title-small, true),
-    ('.mat-body-1', body-large, false),
-    ('.mat-body, .mat-body-2', body-medium, false),
-    ('.mat-small, .mat-caption', body-small, false)
-);
-
 /// Emits the Material theme, its overrides and the `--geoengine-*` variables of the shared libraries.
 /// @param {Map} $primary-palette - the generated primary palette, including the secondary, neutral and error palettes
 /// @param {Map} $tertiary-palette - the generated tertiary palette, used for `color="accent"`
@@ -247,17 +236,8 @@ $_m2-typography-classes: (
         );
     }
 
-    // Typography classes of Material 2 that the templates use, in the sizes of Material 2.
-    // `mat.typography-hierarchy` with `$back-compat` would make them bigger, e.g. `mat-subtitle-1` 22px instead of 16px.
-    @each $selectors, $scale, $margin in $_m2-typography-classes {
-        #{$selectors} {
-            font: var(--mat-sys-#{$scale});
-            letter-spacing: var(--mat-sys-#{$scale}-tracking);
-            @if $margin {
-                margin: 0 0 16px;
-            }
-        }
-    }
+    // Typography classes of the type scale, like `mat-body-medium` or `mat-title-large`
+    @include mat.typography-hierarchy($theme);
 
     // Material 3 only colors the label of these, while Material 2 fills them with the color
     @each $variant, $role in (primary: primary, accent: tertiary, warn: error) {

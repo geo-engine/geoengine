@@ -5,62 +5,62 @@
             @if (layer().isVisible) {
                 <button mat-menu-item (click)="projectService.changeLayer(layer(), {isVisible: false})">
                     <mat-icon>visibility_off</mat-icon>
-                    <span class="mat-body-2">Hide Layer</span>
+                    <span class="mat-body-medium">Hide Layer</span>
                 </button>
             } @else {
                 <button mat-menu-item (click)="projectService.changeLayer(layer(), {isVisible: true})">
                     <mat-icon>visibility</mat-icon>
-                    <span class="mat-body-2">Show Layer</span>
+                    <span class="mat-body-medium">Show Layer</span>
                 </button>
             }
 
             @if (layer().isLegendVisible) {
                 <button mat-menu-item (click)="toggleLegend(layer())">
                     <mat-icon>expand_less</mat-icon>
-                    <span class="mat-body-2">Hide Legend</span>
+                    <span class="mat-body-medium">Hide Legend</span>
                 </button>
             } @else {
                 <button mat-menu-item (click)="toggleLegend(layer())">
                     <mat-icon>expand_more</mat-icon>
-                    <span class="mat-body-2">Show Legend</span>
+                    <span class="mat-body-medium">Show Legend</span>
                 </button>
             }
 
             <button mat-menu-item (click)="dialog.open(LineageGraphComponent, {data: {layer: layer()}})">
                 <mat-icon>merge_type</mat-icon>
-                <span class="mat-body-2">Lineage</span>
+                <span class="mat-body-medium">Lineage</span>
             </button>
             <button mat-menu-item (click)="projectService.removeLayer(layer())">
                 <mat-icon>delete</mat-icon>
-                <span class="mat-body-2">Remove</span>
+                <span class="mat-body-medium">Remove</span>
             </button>
             <button mat-menu-item (click)="dialog.open(RenameLayerComponent, {data: {layer: layer()}})">
                 <mat-icon>mode_edit</mat-icon>
-                <span class="mat-body-2">Rename</span>
+                <span class="mat-body-medium">Rename</span>
             </button>
             <button mat-menu-item (click)="showSymbologyEditor(layer())">
                 <mat-icon>color_lens</mat-icon>
-                <span class="mat-body-2">Edit Symbology</span>
+                <span class="mat-body-medium">Edit Symbology</span>
             </button>
             <button mat-menu-item (click)="showProvenance(layer())">
                 <mat-icon>description</mat-icon>
-                <span class="mat-body-2">Show Provenance</span>
+                <span class="mat-body-medium">Show Provenance</span>
             </button>
             <button mat-menu-item (click)="showDatatable(layer())">
                 <mat-icon>table</mat-icon>
-                <span class="mat-body-2">Show Datatable</span>
+                <span class="mat-body-medium">Show Datatable</span>
             </button>
             <button mat-menu-item (click)="copyWorkflowIdToClipboard(layer())">
                 <mat-icon>content_copy</mat-icon>
-                <span class="mat-body-2">Copy Processing Graph Id to Clipboard</span>
+                <span class="mat-body-medium">Copy Processing Graph Id to Clipboard</span>
             </button>
             <button mat-menu-item (click)="downloadMetadata(layer())">
                 <mat-icon>file_download</mat-icon>
-                <span class="mat-body-2">Download Metadata</span>
+                <span class="mat-body-medium">Download Metadata</span>
             </button>
             <button mat-menu-item (click)="showDownload(layer())">
                 <mat-icon>file_download</mat-icon>
-                <span class="mat-body-2">Download Layer</span>
+                <span class="mat-body-medium">Download Layer</span>
             </button>
         </mat-menu>
 

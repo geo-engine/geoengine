@@ -18,23 +18,23 @@
             <mat-icon>expand_more</mat-icon>
         }
 
-        <span class="mat-body-2">Show/Hide Layer List</span>
+        <span class="mat-body-medium">Show/Hide Layer List</span>
     </button>
     @if (mapIsGrid()) {
         <button mat-menu-item (click)="mapService.setGrid(false)">
             <mat-icon>aspect_ratio</mat-icon>
-            <span class="mat-body-2">Switch to Mono Map View</span>
+            <span class="mat-body-medium">Switch to Mono Map View</span>
         </button>
     } @else {
         <button mat-menu-item (click)="mapService.setGrid(true)">
             <mat-icon>view_module</mat-icon>
-            <span class="mat-body-2">Switch to Grid View</span>
+            <span class="mat-body-medium">Switch to Grid View</span>
         </button>
     }
 
     <button mat-menu-item (click)="projectService.clearLayers()">
         <mat-icon>delete_sweep</mat-icon>
-        <span class="mat-body-2">Remove All Layers</span>
+        <span class="mat-body-medium">Remove All Layers</span>
     </button>
     <ng-content select=".menu-buttons"></ng-content>
 </mat-menu>

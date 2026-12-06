@@ -13,16 +13,16 @@
         <mat-hint>
             @switch (value.value) {
                 @case (AS_INPUT) {
-                    <span class="mat-caption">Use the symbology of the input for the new layer.</span>
+                    <span class="mat-body-small">Use the symbology of the input for the new layer.</span>
                 }
                 @case (COMPUTE_LINEAR_GRADIENT) {
-                    <span class="mat-caption">
+                    <span class="mat-body-small">
                         Compute a linear gradient by calculating min/max for a sample of the output. Uses the currently selected point in
                         time.
                     </span>
                 }
                 @case (LINEAR_GRADIENT_FROM_MIN_MAX) {
-                    <span class="mat-caption"> Create a linear gradient between the given minimum and maximum values. </span>
+                    <span class="mat-body-small"> Create a linear gradient between the given minimum and maximum values. </span>
                 }
             }
         </mat-hint>
