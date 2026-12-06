@@ -227,6 +227,8 @@ impl LevelSource for NativeRasterReader {
             blocks = Empty,
             requests = Empty,
             bytes = Empty,
+            joined_requests = Empty,
+            joined_bytes = Empty,
             cached_chunks = Empty,
             shared_chunks = Empty,
         );
@@ -315,6 +317,8 @@ impl NativeRasterReader {
                 .record("blocks", blocks)
                 .record("requests", stats.requests)
                 .record("bytes", stats.bytes)
+                .record("joined_requests", stats.joined_requests)
+                .record("joined_bytes", stats.joined_bytes)
                 .record("cached_chunks", stats.cached_chunks)
                 .record("shared_chunks", stats.shared_chunks);
             tracing::debug!(
@@ -324,6 +328,8 @@ impl NativeRasterReader {
                 blocks,
                 requests = stats.requests,
                 bytes = stats.bytes,
+                joined_requests = stats.joined_requests,
+                joined_bytes = stats.joined_bytes,
                 cached_chunks = stats.cached_chunks,
                 shared_chunks = stats.shared_chunks,
                 ms = started.elapsed().as_secs_f64() * 1000.,

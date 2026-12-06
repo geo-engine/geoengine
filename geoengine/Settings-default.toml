@@ -51,8 +51,9 @@ tile_shape_pixels_y = 512
 # Files with features this reader does not support are read with GDAL as before.
 [raster.native_reader]
 # Tracing: each native read is a span (native_raster_read, native_raster_read_header) with what it
-# cost: requests, bytes, chunks from the cache. They go to the log and to OpenTelemetry like the
-# spans of the GDAL reads. With `geoengine_raster_reader=debug` in the log spec, every request
+# cost: requests, bytes, chunks from the cache; a read whose chunks another read's waiting request
+# took along has them as joined_requests and joined_bytes, not as its own. They go to the log and
+# to OpenTelemetry like the spans of the GDAL reads. With `geoengine_raster_reader=debug` in the log spec, every request
 # (raster_reader_request) and decode (raster_reader_decode) is a span below its read, with the
 # time it waited for a connection or for a decode thread; `native_raster_read=debug` logs a line
 # per read.
