@@ -322,7 +322,7 @@ impl NativeRasterReader {
                 x0 / level_info.block_width..(x0 + width - 1) / level_info.block_width + 1;
             let rows =
                 y0 / level_info.block_height..(y0 + height - 1) / level_info.block_height + 1;
-            let (block, stats) = match self
+            let (mut block, stats) = match self
                 .read_blocks(&file, level, columns.clone(), rows.clone())
                 .await
             {
@@ -364,7 +364,7 @@ impl NativeRasterReader {
                 height: to_usize(height),
                 stride: block.width,
             };
-            let data: Vec<T> = crop_pixels(&block.pixels, &crop);
+            let data: Vec<T> = crop_pixels(&mut block.pixels, &crop);
             return Ok(Some(GridAndProperties {
                 grid: grid(window, header, params, &block, &crop, data)?,
                 properties: properties(header, params),
@@ -742,13 +742,19 @@ impl Crop {
 
 /// The cropped samples in the read's type, which equals the block's type: the conversion is the
 /// identity.
-fn crop_pixels<T: Pixel>(pixels: &Pixels, crop: &Crop) -> Vec<T> {
+fn crop_pixels<T: Pixel>(pixels: &mut Pixels, crop: &Crop) -> Vec<T> {
     macro_rules! crop {
         ($($variant:ident),*) => {
             match pixels {
                 $(Pixels::$variant(values) => {
                     // the same type: rows are copied as they are
-                    if let Some(values) = (values as &dyn std::any::Any).downcast_ref::<Vec<T>>() {
+                    if let Some(values) = (values as &mut dyn std::any::Any).downcast_mut::<Vec<T>>() {
+                        // a crop that is the whole read takes its pixels
+                        if (crop.x, crop.y, crop.width) == (0, 0, crop.stride)
+                            && crop.width * crop.height == values.len()
+                        {
+                            return std::mem::take(values);
+                        }
                         let mut cropped = Vec::with_capacity(crop.width * crop.height);
                         for row in crop.rows(values) {
                             cropped.extend_from_slice(row);
