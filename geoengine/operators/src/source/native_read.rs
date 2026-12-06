@@ -695,10 +695,19 @@ fn crop_pixels<T: Pixel>(pixels: &Pixels, crop: &Crop) -> Vec<T> {
     macro_rules! crop {
         ($($variant:ident),*) => {
             match pixels {
-                $(Pixels::$variant(values) => crop
-                    .rows(values)
-                    .flat_map(|row| row.iter().map(|&v| T::from_(v)))
-                    .collect(),)*
+                $(Pixels::$variant(values) => {
+                    // the same type: rows are copied as they are
+                    if let Some(values) = (values as &dyn std::any::Any).downcast_ref::<Vec<T>>() {
+                        let mut cropped = Vec::with_capacity(crop.width * crop.height);
+                        for row in crop.rows(values) {
+                            cropped.extend_from_slice(row);
+                        }
+                        return cropped;
+                    }
+                    crop.rows(values)
+                        .flat_map(|row| row.iter().map(|&v| T::from_(v)))
+                        .collect()
+                })*
             }
         };
     }
