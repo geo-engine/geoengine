@@ -18,7 +18,8 @@ pub struct Retries {
     /// How long a request that the host rate limits (HTTP 429 or 503) is sent again, from its
     /// first attempt on. Rate limits do not count against `max`.
     pub rate_limit_timeout: Duration,
-    /// the first pause of a rate limited request; its pauses double
+    /// The time between two requests to a host once it rate limits; each further rate limit
+    /// doubles it, each answered request shortens it.
     pub rate_limit_pause: Duration,
 }
 
