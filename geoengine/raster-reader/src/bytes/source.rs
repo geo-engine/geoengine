@@ -293,11 +293,12 @@ impl ByteSource {
         );
         let (version, bytes) = async {
             let waiting = Instant::now();
-            let _budget = self.budget(open_bytes).await;
             let host = self.host(location);
             let connection = host.connection().await;
-            tracing::Span::current().record("wait_ms", millis(waiting));
             let request = || async {
+                // with the connection, as a download takes it
+                let budget = self.budget(open_bytes).await;
+                tracing::Span::current().record("wait_ms", millis(waiting));
                 let options = GetOptions {
                     range: Some(GetRange::Bounded(0..open_bytes)),
                     ..GetOptions::default()
@@ -308,6 +309,7 @@ impl ByteSource {
                     .map_err(store_error)?;
                 let version = Arc::new(version_of(&result.meta));
                 let bytes = result.bytes().await.map_err(store_error)?;
+                drop(budget);
                 Ok::<_, Error>((version, bytes))
             };
             host.send(connection, request).await

@@ -434,6 +434,52 @@ async fn it_waits_out_a_rate_limit() {
     assert_eq!(last.http_status, 429);
 }
 
+/// A request that waits for its turn at a rate limited host holds no byte budget: else it would
+/// wait for a connection that requests hold which wait for the budget.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn it_holds_no_byte_budget_while_it_waits_for_a_connection() {
+    use crate::test_server::RateLimit;
+    use std::num::NonZeroU32;
+    let dir = tempfile::tempdir().unwrap();
+    let bytes = content(64 * 1024, 0);
+    std::fs::write(dir.path().join("a.bin"), &bytes).unwrap();
+    let limit = RateLimit {
+        requests: NonZeroU32::new(20).unwrap(),
+        per: Duration::from_secs(1),
+        burst: NonZeroU32::new(2).unwrap(),
+    };
+    let server = RangeServer::start_rate_limited(dir.path().into(), Duration::ZERO, limit);
+    // the budget of one request, and fewer connections than requests
+    let source = Arc::new(ByteSource::new(ByteSourceConfig {
+        max_bytes_in_flight: KIB,
+        connections_per_host: NonZeroUsize::new(2).unwrap(),
+        // no retries in the store: each rate limit is paced
+        retries: Retries {
+            max: 0,
+            ..config().retries
+        },
+        ..config()
+    }));
+    let file = source
+        .open(&location(&server, "a.bin"), FETCH)
+        .await
+        .unwrap();
+
+    let reads = (0..12_u64).map(|i| {
+        let (source, file) = (source.clone(), file.clone());
+        let range = (4 * i + 2) * KIB..(4 * i + 3) * KIB;
+        tokio::spawn(async move { source.read(&file, &[range]).await.map(|(read, _)| read) })
+    });
+    let all = tokio::time::timeout(Duration::from_secs(8), futures::future::join_all(reads))
+        .await
+        .expect("the reads end");
+    for (i, read) in all.into_iter().enumerate() {
+        let from = (4 * i + 2) * 1024;
+        assert_eq!(read.unwrap().unwrap()[0], bytes[from..from + 1024]);
+    }
+    assert!(server.requests_answered_with_429() > 0);
+}
+
 /// Once a host rate limits, its requests are paced: sent one after the other with a pause
 /// between, not all again at once. The host then rejects few of them.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
