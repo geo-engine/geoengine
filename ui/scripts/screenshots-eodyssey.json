@@ -1,14 +1,6 @@
 {
-    "compute": [
-        "text=Compute"
-    ],
-    "about": [
-        "text=About"
-    ],
-    "user-menu": [
-        "button:has-text(\"person\")"
-    ],
-    "datepicker": [
-        "button:has-text(\"01.04.2026\")"
-    ]
+    "compute": ["text=Compute"],
+    "about": ["text=About"],
+    "user-menu": ["button:has-text(\"person\")"],
+    "datepicker": ["button:has-text(\"01.04.2026\")"]
 }

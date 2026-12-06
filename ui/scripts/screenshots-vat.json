@@ -3,19 +3,13 @@
         "localStorage": {
             "_showStartupSplashScreen": "false"
         },
-        "steps": [
-            "button:has-text(\"add a first layer\")"
-        ]
+        "steps": ["button:has-text(\"add a first layer\")"]
     },
     "data-catalog": {
         "localStorage": {
             "_showStartupSplashScreen": "false"
         },
-        "steps": [
-            "button:has-text(\"add a first layer\")",
-            "text=Data Catalog",
-            "text=A test collection"
-        ]
+        "steps": ["button:has-text(\"add a first layer\")", "text=Data Catalog", "text=A test collection"]
     },
     "layer-menu": {
         "localStorage": {
@@ -72,9 +66,7 @@
         "localStorage": {
             "_showStartupSplashScreen": "false"
         },
-        "steps": [
-            "button:has(mat-icon[data-mat-icon-name=\"cogs\"])"
-        ]
+        "steps": ["button:has(mat-icon[data-mat-icon-name=\"cogs\"])"]
     },
     "operator-dialog": {
         "localStorage": {
@@ -93,40 +85,30 @@
         "localStorage": {
             "_showStartupSplashScreen": "false"
         },
-        "steps": [
-            "button:has-text(\"equalizer\")"
-        ]
+        "steps": ["button:has-text(\"equalizer\")"]
     },
     "user": {
         "localStorage": {
             "_showStartupSplashScreen": "false"
         },
-        "steps": [
-            "button:has-text(\"person_outline\")"
-        ]
+        "steps": ["button:has-text(\"person_outline\")"]
     },
     "time": {
         "localStorage": {
             "_showStartupSplashScreen": "false"
         },
-        "steps": [
-            "button:has-text(\"access_time\")"
-        ]
+        "steps": ["button:has-text(\"access_time\")"]
     },
     "workspace-settings": {
         "localStorage": {
             "_showStartupSplashScreen": "false"
         },
-        "steps": [
-            "button:has-text(\"settings\")"
-        ]
+        "steps": ["button:has-text(\"settings\")"]
     },
     "layer-list-menu": {
         "localStorage": {
             "_showStartupSplashScreen": "false"
         },
-        "steps": [
-            "button:has-text(\"layers\") >> nth=0"
-        ]
+        "steps": ["button:has-text(\"layers\") >> nth=0"]
     }
 }
