@@ -198,8 +198,10 @@ impl Jp2 {
                 slot.get_or_init(|| of_tile[0]);
             }
         } else {
-            // the first tile-part's marker usually came with the header
-            jp2.scan(&location, &have, 0)?;
+            // the first tile-part's marker usually came with the header; the header itself is not
+            // searched, as its segments may hold any bytes
+            let parts = have.get(main_end..).unwrap_or_default();
+            jp2.scan(&location, parts, jp2.main.first_tile_part)?;
         }
         Ok(jp2)
     }

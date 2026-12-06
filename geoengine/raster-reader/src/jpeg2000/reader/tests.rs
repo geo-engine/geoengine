@@ -268,6 +268,87 @@ async fn it_refuses_tiles_whose_parts_it_cannot_find() {
     }
 }
 
+/// Adds a comment segment (COM) to the main header of the file at `path`, which has no tile
+/// index, holding what looks like the start of a tile-part of `tile` that ends beyond the bytes an
+/// open fetches.
+fn add_false_tile_part(path: &Path, tile: u16) {
+    let file = std::fs::read(path).unwrap();
+    let (header, _) = tile_parts_of(&file);
+    assert!(header.tile_parts.is_none(), "a file without a tile index");
+    let first = usize::try_from(header.first_tile_part).unwrap();
+    let mut sot = vec![0xFF, 0x90, 0x00, 0x0A];
+    sot.extend_from_slice(&tile.to_be_bytes());
+    sot.extend_from_slice(&(512 * 1024_u32).to_be_bytes());
+    sot.extend_from_slice(&[0, 1]);
+    // Lcom, then Rcom 0: binary
+    let mut com = vec![0xFF, 0x64];
+    com.extend_from_slice(&u16::try_from(4 + sot.len()).unwrap().to_be_bytes());
+    com.extend_from_slice(&[0, 0]);
+    com.extend_from_slice(&sot);
+    let mut out = [&file[..first], &com, &file[first..]].concat();
+    // the box of the codestream (jp2c) grows with it, unless it states no length
+    let start = match index::codestream_start("file", &file).unwrap() {
+        Parse::Done(start) => usize::try_from(start).unwrap(),
+        Parse::Need(_) => unreachable!("the whole file"),
+    };
+    assert_eq!(&out[start - 4..start], b"jp2c", "a box of 8 bytes before the codestream");
+    let length = u32::from_be_bytes(out[start - 8..start - 4].try_into().unwrap());
+    if length != 0 {
+        let grown = length + u32::try_from(com.len()).unwrap();
+        out[start - 8..start - 4].copy_from_slice(&grown.to_be_bytes());
+    }
+    std::fs::write(path, out).unwrap();
+}
+
+/// Rewrites the file at `path`, which has no tile index, so that its tile `moved` is at the end.
+fn move_tile_to_end(path: &Path, moved: u16) {
+    let file = std::fs::read(path).unwrap();
+    let (header, parts) = tile_parts_of(&file);
+    assert!(header.tile_parts.is_none(), "a file without a tile index");
+    let first = usize::try_from(header.first_tile_part).unwrap();
+    let end = parts.last().unwrap().2.end;
+    let mut out = file[..first].to_vec();
+    let (others, last): (Vec<_>, Vec<_>) = parts.iter().partition(|(tile, _, _)| *tile != moved);
+    for (_, _, range) in others.into_iter().chain(last) {
+        out.extend_from_slice(&file[range.clone()]);
+    }
+    out.extend_from_slice(&file[end..]);
+    std::fs::write(path, out).unwrap();
+}
+
+/// Without a tile index, the tiles must be in order. A search for a tile out of order gives up
+/// after a few windows of the file, and does not read through it.
+#[tokio::test]
+async fn it_gives_up_on_a_tile_out_of_order_after_a_few_windows() {
+    let dir = tempfile::tempdir().unwrap();
+    let value = |x: usize, y: usize| ((y * 1000 + x) * 997 % 4096) as u16;
+    let path = write_jpeg2000(
+        dir.path(),
+        "moved.jp2",
+        (1000, 900),
+        1,
+        value,
+        &["BLOCKXSIZE=128", "BLOCKYSIZE=128"],
+    );
+    // tile 35 of 8 by 8: column 3, row 4
+    move_tile_to_end(&path, 35);
+    let size = std::fs::metadata(&path).unwrap().len();
+    let (_served, server) = serve(&[&path]);
+    let store = store(Arc::new(NoDecoder));
+    let jp2 = store
+        .open_jp2(&location(&server, "moved.jp2"))
+        .await
+        .unwrap();
+    let error = store
+        .read_jp2_blocks(&jp2, 0, 3..4, 4..5)
+        .await
+        .unwrap_err();
+    assert!(matches!(error, Error::Unsupported { .. }), "{error}");
+    let read = server.totals().1;
+    // 475 KB of 1.45 MB when this was written
+    assert!(read < size / 2, "{read} of {size} bytes read");
+}
+
 mod decoded {
     use super::*;
     use crate::OpenJpeg;
@@ -376,6 +457,23 @@ mod decoded {
             1,
             &["BLOCKXSIZE=128", "BLOCKYSIZE=128", "RESOLUTIONS=3"],
         );
+        let (_served, server) = serve(&[&path]);
+        let store = store(Arc::new(OpenJpeg::default()));
+        assert_tiles_equal_gdal(&store, &server, &path, 1000).await;
+    }
+
+    /// Bytes of the main header that look like a tile-part are not taken for one.
+    #[tokio::test]
+    async fn it_finds_no_tile_parts_in_the_main_header() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = write(
+            dir.path(),
+            "comment.jp2",
+            (1000, 900),
+            1,
+            &["BLOCKXSIZE=128", "BLOCKYSIZE=128", "RESOLUTIONS=3"],
+        );
+        add_false_tile_part(&path, 0);
         let (_served, server) = serve(&[&path]);
         let store = store(Arc::new(OpenJpeg::default()));
         assert_tiles_equal_gdal(&store, &server, &path, 1000).await;

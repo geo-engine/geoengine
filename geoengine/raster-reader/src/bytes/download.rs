@@ -113,18 +113,9 @@ impl DownloadJob {
         };
         let range =
             chunks.start * self.chunk_size..(chunks.end * self.chunk_size).min(self.file_size);
-        // after the connection, so that a waiting request holds no budget
-        let _budget = self
-            .budget
-            .clone()
-            .acquire_many_owned(kib(range.end - range.start).min(self.budget_kib))
-            .await
-            .ok();
         let span = tracing::Span::current();
         span.record("offset", range.start);
         span.record("bytes", range.end - range.start);
-        // the time it waited for a connection to the host and for the byte budget
-        span.record("wait_ms", millis(waiting));
 
         let store_error = |e: object_store::Error| Error::from_store(&self.location, e);
         let request = || {
@@ -133,15 +124,27 @@ impl DownloadJob {
                 ..(*self.unchanged).clone()
             };
             async {
+                // The budget is taken with a connection and given back with it: a request that
+                // waits for a connection (again, at a host that rate limits) holds none, so it
+                // never waits for requests that wait for the budget.
+                let budget = self
+                    .budget
+                    .clone()
+                    .acquire_many_owned(kib(range.end - range.start).min(self.budget_kib))
+                    .await
+                    .ok();
+                // the time it waited for a connection to the host and for the byte budget
+                tracing::Span::current().record("wait_ms", millis(waiting));
                 let answer = store.get_opts(&self.path, options).await;
-                answer
+                let bytes = answer
                     .map_err(store_error)?
                     .bytes()
                     .await
-                    .map_err(store_error)
+                    .map_err(store_error)?;
+                Ok((budget, bytes))
             }
         };
-        let bytes = self.host.send(connection, request).await?;
+        let (_budget, bytes) = self.host.send(connection, request).await?;
 
         for index in keys {
             let from = to_usize(index * self.chunk_size - range.start).min(bytes.len());
