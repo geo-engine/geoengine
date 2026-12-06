@@ -9,5 +9,5 @@
     @if (invalidCredentials$ | async) {
         <p class="error">Invalid Credentials</p>
     }
-    <button mat-raised-button type="submit" [disabled]="(loginForm.statusChanges | async) !== 'VALID'" color="primary">Login</button>
+    <button mat-flat-button type="submit" [disabled]="(loginForm.statusChanges | async) !== 'VALID'">Login</button>
 </form>

@@ -1,3 +1,23 @@
+@use '@angular/material' as mat;
+
+// a header in the primary color, as the toolbars with `color="primary"` of Material 2
+mat-toolbar {
+    @include mat.toolbar-overrides(
+        (
+            container-background-color: var(--mat-sys-primary),
+            container-text-color: var(--mat-sys-on-primary),
+        )
+    );
+    // The toolbar passes its text color to the label of the close button, but not to its state layer and ripple,
+    // which would be in the primary color and invisible on it.
+    @include mat.button-overrides(
+        (
+            text-state-layer-color: var(--mat-sys-on-primary),
+            text-ripple-color: color-mix(in srgb, var(--mat-sys-on-primary) 12%, transparent),
+        )
+    );
+}
+
 mat-toolbar button {
     padding: 0;
     min-width: 2.25rem;

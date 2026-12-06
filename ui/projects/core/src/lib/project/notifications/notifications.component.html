@@ -8,7 +8,7 @@
             @for (notification of notifications; track notification; let isLast = $last) {
                 <mat-list-item>
                     @if (notification.type) {
-                        <mat-icon matListItemIcon color="warn">error</mat-icon>
+                        <mat-icon class="geoengine-error" matListItemIcon>error</mat-icon>
                     }
                     @if (!notification.type) {
                         <mat-icon matListItemIcon>notifications</mat-icon>

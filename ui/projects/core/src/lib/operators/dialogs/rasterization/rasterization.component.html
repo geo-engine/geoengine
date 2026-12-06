@@ -16,12 +16,7 @@
 
         <ng-container operatorParameters>
             <div formGroupName="rasterization">
-                <mat-tab-group
-                    color="primary"
-                    disablePagination
-                    [selectedIndex]="selected.value"
-                    (selectedIndexChange)="selected.setValue($event)"
-                >
+                <mat-tab-group disablePagination [selectedIndex]="selected.value" (selectedIndexChange)="selected.setValue($event)">
                     <mat-tab label="Grid">
                         <ng-container *ngTemplateOutlet="gridTemplate"></ng-container>
                     </mat-tab>
@@ -32,7 +27,7 @@
 
                 <ng-template #gridTemplate>
                     <label id="radio-group-label" class="labelRadioGroup">Size mode:</label>
-                    <mat-radio-group color="primary" formControlName="gridSizeMode" aria-labelledby="radio-group-label">
+                    <mat-radio-group formControlName="gridSizeMode" aria-labelledby="radio-group-label">
                         <mat-radio-button value="fixed">Fixed</mat-radio-button>
                         <mat-radio-button value="relative">Relative</mat-radio-button>
                     </mat-radio-group>
@@ -99,12 +94,7 @@
             ></geoengine-symbology-creator>
         </ng-container>
         <ng-container actions>
-            <button
-                type="submit"
-                mat-raised-button
-                color="primary"
-                [disabled]="form.invalid || symbologyCreator.form.invalid || (loading$ | async)"
-            >
+            <button type="submit" mat-flat-button [disabled]="form.invalid || symbologyCreator.form.invalid || (loading$ | async)">
                 Create
             </button>
         </ng-container>

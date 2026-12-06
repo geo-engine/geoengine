@@ -1,8 +1,10 @@
 // The Material 3 theme of the Geo Engine apps.
 //
 // It keeps the look of the former Material 2 themes where Material 3 would change the layout or the branding:
-// the brand colors instead of the tones that Material 3 derives from them, white surfaces, small corner radii,
-// and the filled `color="primary|accent|warn"` variants of toolbars and raised buttons.
+// the brand colors instead of the tones that Material 3 derives from them, white surfaces and small corner radii.
+//
+// Material 3 has no `color` input. To give a component another color role, put one of the classes `geoengine-primary`,
+// `geoengine-tertiary` or `geoengine-error` on it, e.g. `<button mat-flat-button class="geoengine-error">`.
 //
 // Use it once in the global styles of an app:
 //
@@ -93,7 +95,7 @@ $_corners: (
         );
 
         // Rectangular buttons and toggles instead of pills, so that they fit into toolbars and button rows.
-        // Text, outlined and raised buttons without a `color` have the text color, as in Material 2, not the primary color.
+        // Outlined and raised buttons have the text color, as in Material 2, not the primary color.
         @include mat.button-overrides(
             (
                 filled-container-shape: var(--mat-sys-corner-extra-small),
@@ -101,9 +103,6 @@ $_corners: (
                 protected-container-shape: var(--mat-sys-corner-extra-small),
                 text-container-shape: var(--mat-sys-corner-extra-small),
                 tonal-container-shape: var(--mat-sys-corner-extra-small),
-                text-label-text-color: var(--mat-sys-on-surface),
-                text-state-layer-color: var(--mat-sys-on-surface),
-                text-ripple-color: color-mix(in srgb, var(--mat-sys-on-surface) 12%, transparent),
                 outlined-label-text-color: var(--mat-sys-on-surface),
                 outlined-state-layer-color: var(--mat-sys-on-surface),
                 outlined-ripple-color: color-mix(in srgb, var(--mat-sys-on-surface) 12%, transparent),
@@ -189,28 +188,11 @@ $_corners: (
         );
     }
 
-    // Keep `color="primary|accent|warn"` of the shared libraries working: accent maps to tertiary, warn to error
-    @include mat.color-variants-backwards-compatibility($theme);
-
-    // The backwards compatibility above leaves `color="primary"` of buttons to their default color, which is the text color here
-    .mat-mdc-button-base.mat-primary {
-        @include mat.button-overrides(
-            (
-                text-label-text-color: var(--mat-sys-primary),
-                text-state-layer-color: var(--mat-sys-primary),
-                text-ripple-color: color-mix(in srgb, var(--mat-sys-primary) 12%, transparent),
-                outlined-label-text-color: var(--mat-sys-primary),
-                outlined-state-layer-color: var(--mat-sys-primary),
-                outlined-ripple-color: color-mix(in srgb, var(--mat-sys-primary) 12%, transparent),
-            )
-        );
-    }
-
     // Typography classes of the type scale, like `mat-body-medium` or `mat-title-large`
     @include mat.typography-hierarchy($theme);
 
     // The active tab in the primary color and the others in the secondary text color; Material 3 makes both black.
-    // Tabs get `mat-primary` unless they are `accent` or `warn`, which no template uses.
+    // Tabs always get `mat-primary`.
     .mat-mdc-tab-group.mat-primary,
     .mat-mdc-tab-nav-bar.mat-primary {
         @include mat.tabs-overrides(
@@ -225,36 +207,42 @@ $_corners: (
         );
     }
 
-    // Material 3 only colors the label of these, while Material 2 fills them with the color.
-    // The state layer and the ripple take the label color, since by default they have the fill color and would be invisible.
-    .mat-toolbar.mat-primary {
-        @include mat.toolbar-overrides(
-            (
-                container-background-color: var(--mat-sys-primary),
-                container-text-color: var(--mat-sys-on-primary),
-            )
-        );
-    }
-
-    .mat-mdc-mini-fab.mat-primary {
-        @include mat.fab-overrides(
-            (
-                small-container-color: var(--mat-sys-primary),
-                small-foreground-color: var(--mat-sys-on-primary),
-                small-state-layer-color: var(--mat-sys-on-primary),
-                small-ripple-color: color-mix(in srgb, var(--mat-sys-on-primary) 12%, transparent),
-            )
-        );
-    }
-
-    @each $variant, $role in (primary: primary, accent: tertiary, warn: error) {
-        .mat-mdc-raised-button.mat-#{$variant} {
-            @include mat.button-overrides(
+    // Color roles for single components, instead of the `color` input of Material 2.
+    // Components that use the primary color, like filled buttons or checkboxes, take the role instead.
+    // Icons, icon buttons and the white floating action buttons, which have no color of their own, are colored with it.
+    @each $role in (primary, tertiary, error) {
+        .geoengine-#{$role} {
+            @if $role != primary {
+                @include mat.theme-overrides(
+                    (
+                        primary: var(--mat-sys-#{$role}),
+                        on-primary: var(--mat-sys-on-#{$role}),
+                        primary-container: var(--mat-sys-#{$role}-container),
+                        on-primary-container: var(--mat-sys-on-#{$role}-container),
+                    )
+                );
+            }
+            @include mat.icon-overrides(
                 (
-                    protected-container-color: var(--mat-sys-#{$role}),
-                    protected-label-text-color: var(--mat-sys-on-#{$role}),
-                    protected-state-layer-color: var(--mat-sys-on-#{$role}),
-                    protected-ripple-color: color-mix(in srgb, var(--mat-sys-on-#{$role}) 12%, transparent),
+                    color: var(--mat-sys-#{$role}),
+                )
+            );
+            @include mat.icon-button-overrides(
+                (
+                    icon-color: var(--mat-sys-#{$role}),
+                )
+            );
+            // the state layer and the ripple take the icon color, since by default they have the fill color and would be invisible
+            @include mat.fab-overrides(
+                (
+                    container-color: var(--mat-sys-#{$role}),
+                    foreground-color: var(--mat-sys-on-#{$role}),
+                    state-layer-color: var(--mat-sys-on-#{$role}),
+                    ripple-color: color-mix(in srgb, var(--mat-sys-on-#{$role}) 12%, transparent),
+                    small-container-color: var(--mat-sys-#{$role}),
+                    small-foreground-color: var(--mat-sys-on-#{$role}),
+                    small-state-layer-color: var(--mat-sys-on-#{$role}),
+                    small-ripple-color: color-mix(in srgb, var(--mat-sys-on-#{$role}) 12%, transparent),
                 )
             );
         }

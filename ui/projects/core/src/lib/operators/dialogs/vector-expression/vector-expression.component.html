@@ -35,7 +35,7 @@
                         subtitle="Please select the attributes."
                     ></geoengine-dialog-section-heading>
                     <div fxFlex fxLayout="row" fxLayoutAlign="end">
-                        <button type="button" (click)="addColumn()" mat-button color="primary" [disabled]="addColumnDisabled">
+                        <button type="button" (click)="addColumn()" mat-button [disabled]="addColumnDisabled">
                             <mat-icon>add_circle_outline</mat-icon>
                         </button>
                     </div>
@@ -61,7 +61,7 @@
                                     <mat-hint>Type: {{ typeOfColumn(column.value) | async }}</mat-hint>
                                 }
                             </mat-form-field>
-                            <button type="button" (click)="removeColumn(i)" mat-button color="primary">
+                            <button type="button" (click)="removeColumn(i)" mat-button>
                                 <mat-icon>remove_circle_outline</mat-icon>
                             </button>
                         </div>
@@ -132,12 +132,7 @@
         </ng-container>
 
         <ng-container actions>
-            <button
-                type="submit"
-                mat-raised-button
-                color="primary"
-                [disabled]="(form.statusChanges | async) !== 'VALID' || (loading$ | async)"
-            >
+            <button type="submit" mat-flat-button [disabled]="(form.statusChanges | async) !== 'VALID' || (loading$ | async)">
                 Create
             </button>
         </ng-container>

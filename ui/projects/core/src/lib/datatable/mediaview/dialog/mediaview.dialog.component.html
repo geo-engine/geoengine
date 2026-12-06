@@ -9,9 +9,9 @@
                     <h4 matTooltip="{{ mediaURLs[currentMedia] }}">{{ mediaNames[currentMedia] }}</h4>
                     @if (mediaTypes[currentMedia] === 'image') {
                         <a
+                            class="geoengine-primary"
                             mat-mini-fab
                             disableRipple
-                            color="primary"
                             [href]="mediaURLs[currentMedia]"
                             target="_blank"
                             rel="noopener"
@@ -42,14 +42,14 @@
     </div>
     <div class="acleft">
         @if (mediaURLs.length > 1) {
-            <button mat-mini-fab color="primary" matTooltip="Previous" (click)="previousMedia()" [title]="'previous'">
+            <button class="geoengine-primary" mat-mini-fab matTooltip="Previous" (click)="previousMedia()" [title]="'previous'">
                 <mat-icon>chevron_left</mat-icon>
             </button>
         }
     </div>
     <div class="acright">
         @if (mediaURLs.length > 1) {
-            <button mat-mini-fab color="primary" matTooltip="Next" (click)="nextMedia()" [title]="'next'">
+            <button class="geoengine-primary" mat-mini-fab matTooltip="Next" (click)="nextMedia()" [title]="'next'">
                 <mat-icon>chevron_right</mat-icon>
             </button>
         }

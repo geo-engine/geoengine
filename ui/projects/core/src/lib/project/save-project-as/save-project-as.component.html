@@ -13,7 +13,7 @@
                 }
             </mat-form-field>
         </div>
-        <button mat-raised-button color="primary" type="submit" [disabled]="(form.statusChanges | async) !== 'VALID'">Save</button>
+        <button mat-flat-button type="submit" [disabled]="(form.statusChanges | async) !== 'VALID'">Save</button>
     </form>
 }
 @if (created$ | async) {

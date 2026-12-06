@@ -10,7 +10,7 @@
             }
         </mat-radio-group>
     }
-    <button mat-raised-button color="primary" type="submit" [disabled]="(form.statusChanges | async) !== 'VALID'">Load</button>
+    <button mat-flat-button type="submit" [disabled]="(form.statusChanges | async) !== 'VALID'">Load</button>
 </form>
 @if (loading$ | async) {
     <mat-progress-spinner mode="indeterminate"></mat-progress-spinner>

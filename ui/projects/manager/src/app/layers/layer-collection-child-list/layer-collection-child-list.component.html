@@ -10,8 +10,8 @@
     ></geoengine-layer-collection-list>
 </div>
 <div>
-    <button mat-button color="warn" type="button" (click)="removeChild()" [disabled]="!(selectedCollection || selectedLayer)">
+    <button class="geoengine-error" mat-button type="button" (click)="removeChild()" [disabled]="!(selectedCollection || selectedLayer)">
         <mat-icon>remove_circle_outline</mat-icon> Remove Selected
     </button>
-    <button mat-button color="primary" type="button" (click)="createChild()"><mat-icon>add_circle_outline</mat-icon> Add Child</button>
+    <button mat-button type="button" (click)="createChild()"><mat-icon>add_circle_outline</mat-icon> Add Child</button>
 </div>

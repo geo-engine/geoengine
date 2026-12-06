@@ -39,7 +39,7 @@
         </ng-container>
 
         <ng-container actions>
-            <button type="submit" mat-raised-button color="primary" [disabled]="(form.statusChanges | async) !== 'VALID'">Create</button>
+            <button type="submit" mat-flat-button [disabled]="(form.statusChanges | async) !== 'VALID'">Create</button>
         </ng-container>
     </geoengine-operator-dialog-container>
 </form>

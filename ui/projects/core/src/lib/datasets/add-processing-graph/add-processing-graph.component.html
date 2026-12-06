@@ -25,8 +25,6 @@
     </mat-form-field>
 
     <div class="actions">
-        <button type="button" mat-raised-button color="primary" [disabled]="(form.statusChanges | async) !== 'VALID'" (click)="add()">
-            Add Layer
-        </button>
+        <button type="button" mat-flat-button [disabled]="(form.statusChanges | async) !== 'VALID'" (click)="add()">Add Layer</button>
     </div>
 </form>

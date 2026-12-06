@@ -22,7 +22,7 @@
                     }
                 </mat-select>
             </mat-form-field>
-            <mat-checkbox color="primary" formControlName="area">Fill area under curve</mat-checkbox>
+            <mat-checkbox formControlName="area">Fill area under curve</mat-checkbox>
         </ng-container>
 
         <ng-container layerSpecification>
@@ -37,7 +37,7 @@
         </ng-container>
 
         <ng-container actions>
-            <button type="submit" mat-raised-button color="primary" [disabled]="disallowSubmit | async">Create</button>
+            <button type="submit" mat-flat-button [disabled]="disallowSubmit | async">Create</button>
         </ng-container>
     </geoengine-operator-dialog-container>
 </form>

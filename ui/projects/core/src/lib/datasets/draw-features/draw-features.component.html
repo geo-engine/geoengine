@@ -28,7 +28,7 @@
                 </mat-select>
             </mat-form-field>
             <div class="actions">
-                <button mat-raised-button color="accent" (click)="resetDrawing()" [disabled]="state === State.Finished">
+                <button class="geoengine-tertiary" mat-flat-button (click)="resetDrawing()" [disabled]="state === State.Finished">
                     Reset Drawing
                 </button>
             </div>
@@ -65,7 +65,7 @@
                     </mat-form-field>
                 </p>
                 <div class="actions">
-                    <button type="submit" mat-raised-button color="primary" [disabled]="!drawForm.form.valid || state === State.Finished">
+                    <button type="submit" mat-flat-button [disabled]="!drawForm.form.valid || state === State.Finished">
                         Create dataset and add to map
                     </button>
                 </div>

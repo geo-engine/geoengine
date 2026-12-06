@@ -87,7 +87,7 @@
                 <th mat-header-cell *matHeaderCellDef>Actions</th>
                 <td mat-cell *matCellDef="let row">
                     @if (row.status === 'running') {
-                        <button mat-flat-button color="accent" (click)="abortTask(row.taskId)">
+                        <button class="geoengine-tertiary" mat-flat-button (click)="abortTask(row.taskId)">
                             <mat-icon>block</mat-icon>
                             abort
                         </button>

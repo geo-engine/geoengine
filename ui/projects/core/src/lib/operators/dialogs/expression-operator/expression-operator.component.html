@@ -50,12 +50,7 @@
                 <geoengine-symbology-creator #symbologyCreator></geoengine-symbology-creator>
             </ng-container>
             <ng-container actions>
-                <button
-                    type="submit"
-                    mat-raised-button
-                    color="primary"
-                    [disabled]="form.invalid || symbologyCreator.form.invalid || loading()"
-                >
+                <button type="submit" mat-flat-button [disabled]="form.invalid || symbologyCreator.form.invalid || loading()">
                     Create
                 </button>
             </ng-container>

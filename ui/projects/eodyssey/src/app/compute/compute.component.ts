@@ -50,7 +50,7 @@ import {LayerIdPair} from '../main/main.component';
                 </mat-select>
             </mat-form-field>
 
-            <button type="button" mat-raised-button color="primary" [disabled]="cannotComputeHistogram()" (click)="computeHistogram()">
+            <button type="button" mat-flat-button [disabled]="cannotComputeHistogram()" (click)="computeHistogram()">
                 Compute histogram
             </button>
 

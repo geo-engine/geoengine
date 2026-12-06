@@ -19,7 +19,6 @@ import {EOdysseyLayerService} from './layers.service';
                         <mat-panel-title>{{ category.name }}</mat-panel-title>
                     </mat-expansion-panel-header>
                     <mat-selection-list
-                        color="primary"
                         [multiple]="false"
                         [attr.aria-label]="category.name + ' data sources'"
                         (selectionChange)="selectSource($event.options)"

@@ -60,18 +60,12 @@
     <div class="actions">
         <button
             [disabled]="(projectHasLayers$ | async) === false || (okLayersInCollection$ | async) === false || (addingLayers$ | async)"
-            mat-raised-button
-            color="primary"
+            mat-flat-button
             (click)="replaceLayers()"
         >
             Replace Layers
         </button>
-        <button
-            mat-raised-button
-            color="primary"
-            [disabled]="(okLayersInCollection$ | async) === false || (addingLayers$ | async)"
-            (click)="appendLayers()"
-        >
+        <button mat-flat-button [disabled]="(okLayersInCollection$ | async) === false || (addingLayers$ | async)" (click)="appendLayers()">
             Add Layers
         </button>
     </div>

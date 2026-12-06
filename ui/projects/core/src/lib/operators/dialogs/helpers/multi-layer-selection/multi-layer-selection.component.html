@@ -2,10 +2,10 @@
     <h4>Select input {{ title() }}</h4>
     <div fxFlex fxLayout="row" fxLayoutAlign="end">
         @if (minNotEqualMax()) {
-            <button mat-icon-button color="primary" type="button" (click)="add()" [disabled]="layersAtMax()">
+            <button class="geoengine-primary" mat-icon-button type="button" (click)="add()" [disabled]="layersAtMax()">
                 <mat-icon>add_circle_outline</mat-icon>
             </button>
-            <button mat-icon-button color="primary" type="button" (click)="remove()" [disabled]="layersAtMin()">
+            <button class="geoengine-primary" mat-icon-button type="button" (click)="remove()" [disabled]="layersAtMin()">
                 <mat-icon>remove_circle_outline</mat-icon>
             </button>
         }

@@ -21,7 +21,7 @@
                 </mat-select>
             </mat-form-field>
         </div>
-        <button mat-raised-button color="primary" type="submit" [disabled]="(form.statusChanges | async) !== 'VALID'">Create</button>
+        <button mat-flat-button type="submit" [disabled]="(form.statusChanges | async) !== 'VALID'">Create</button>
     </form>
 }
 @if (created$ | async) {

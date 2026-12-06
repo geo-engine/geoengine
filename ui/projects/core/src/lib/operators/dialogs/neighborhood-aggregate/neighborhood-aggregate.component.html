@@ -25,16 +25,16 @@
                         @case ('weightsMatrix') {
                             <div>
                                 <div class="matrix-controls">
-                                    <button mat-button color="primary" type="button" (click)="enlargeMatrix()">
+                                    <button mat-button type="button" (click)="enlargeMatrix()">
                                         <mat-icon>add_circle_outline</mat-icon>
                                     </button>
-                                    <button mat-button color="primary" type="button" (click)="smallenMatrix()">
+                                    <button mat-button type="button" (click)="smallenMatrix()">
                                         <mat-icon>remove_circle_outline</mat-icon>
                                     </button>
-                                    <button mat-button color="primary" type="button" (click)="rotate90()">
+                                    <button mat-button type="button" (click)="rotate90()">
                                         <mat-icon>rotate_right</mat-icon>
                                     </button>
-                                    <button mat-button color="primary" type="button" [matMenuTriggerFor]="matrixMenu">
+                                    <button mat-button type="button" [matMenuTriggerFor]="matrixMenu">
                                         <mat-icon>folder</mat-icon>
                                     </button>
                                     <mat-menu #matrixMenu="matMenu">
@@ -117,9 +117,7 @@
                 }
             </ng-container>
             <ng-container actions>
-                <button type="submit" mat-raised-button color="primary" [disabled]="form.invalid || symbologyCreator.form.invalid">
-                    Create
-                </button>
+                <button type="submit" mat-flat-button [disabled]="form.invalid || symbologyCreator.form.invalid">Create</button>
             </ng-container>
         </geoengine-operator-dialog-container>
     </form>

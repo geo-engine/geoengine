@@ -1,7 +1,6 @@
 import {AsyncPipe} from '@angular/common';
 import {Component, OnInit, ChangeDetectionStrategy, OnDestroy, ChangeDetectorRef, inject, input} from '@angular/core';
 import {MatIconButton} from '@angular/material/button';
-import {ThemePalette} from '@angular/material/core';
 import {MatIcon} from '@angular/material/icon';
 import {MatProgressSpinner} from '@angular/material/progress-spinner';
 import {MatTooltip} from '@angular/material/tooltip';
@@ -20,11 +19,14 @@ import {SidenavRef} from '../sidenav-ref.service';
  * Furthermore, there is the option to define observables that specify icon as well as color
  * upon user-defined events.
  */
+/** The color role of a navigation button, set as the class `geoengine-<role>` */
+export type NavigationButtonColor = 'primary' | 'tertiary' | 'error';
+
 export interface NavigationButton {
     sidenavConfig?: SidenavConfig;
     icon: NavigationButtonIconName | NavigationButtonIconNameObservable | NavigationButtonIconSvg | NavigationButtonIconLoading;
     tooltip: string;
-    colorObservable?: Observable<ThemePalette>;
+    colorObservable?: Observable<NavigationButtonColor | undefined>;
     tooltipObservable?: Observable<string>;
 }
 
@@ -95,9 +97,9 @@ export class NavigationComponent implements OnInit, OnDestroy {
     }
 
     /**
-     * Map the sidenavConfig to a theme palette color for the button
+     * Map the sidenavConfig to a color role for the button
      */
-    buttonColor(sidenavConfig?: SidenavConfig): ThemePalette {
+    buttonColor(sidenavConfig?: SidenavConfig): NavigationButtonColor | undefined {
         if (!sidenavConfig || !this.sidenavConfig) {
             return undefined;
         }
@@ -131,15 +133,15 @@ export class NavigationComponent implements OnInit, OnDestroy {
             tooltipObservable: userService.isGuestUserStream().pipe(map((isGuest) => (isGuest ? 'Login' : 'User Account'))),
             colorObservable: combineLatest([userService.isGuestUserStream(), layoutService.getSidenavContentComponentStream()]).pipe(
                 distinctUntilChanged(),
-                mergeScan<[boolean, SidenavConfig | undefined], [boolean, string | undefined]>(
+                mergeScan<[boolean, SidenavConfig | undefined], [boolean, NavigationButtonColor | undefined]>(
                     // abort inner observable when new source event arises
                     ([wasGuest, _state], [isGuest, sidenavConfig], _index) => {
                         if (sidenavConfig?.component === loginSidenavConfig?.component) {
                             return observableOf([isGuest, 'primary']);
                         } else if (!wasGuest && isGuest) {
-                            // show 'accent' color for some time
+                            // show the tertiary color for some time
                             return new Observable((observer) => {
-                                observer.next([isGuest, 'accent']);
+                                observer.next([isGuest, 'tertiary']);
                                 setTimeout(() => {
                                     observer.next([isGuest, undefined]);
                                     observer.complete();
@@ -149,9 +151,9 @@ export class NavigationComponent implements OnInit, OnDestroy {
                             return observableOf([isGuest, undefined]);
                         }
                     },
-                    [true, 'accent'],
+                    [true, 'tertiary'],
                 ),
-                map(([_wasGuest, state]) => state as ThemePalette),
+                map(([_wasGuest, state]) => state),
             ),
         };
     }
