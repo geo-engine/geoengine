@@ -191,18 +191,6 @@ $_corners: (
                 active-indicator-shape: 0,
             )
         );
-
-        // Card subtitles are secondary text, as in Material 2, instead of a second, bold title
-        @include mat.card-overrides(
-            (
-                subtitle-text-color: var(--mat-sys-on-surface-variant),
-                subtitle-text-font: var(--mat-sys-body-medium-font),
-                subtitle-text-line-height: var(--mat-sys-body-medium-line-height),
-                subtitle-text-size: var(--mat-sys-body-medium-size),
-                subtitle-text-tracking: var(--mat-sys-body-medium-tracking),
-                subtitle-text-weight: var(--mat-sys-body-medium-weight),
-            )
-        );
     }
 
     // Keep `color="primary|accent|warn"` of the shared libraries working: accent maps to tertiary, warn to error
