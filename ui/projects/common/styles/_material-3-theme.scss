@@ -134,13 +134,9 @@ $_corners: (
                 container-shape: var(--mat-sys-corner-full),
                 container-color: var(--mat-sys-surface),
                 foreground-color: var(--mat-sys-on-surface),
-                state-layer-color: var(--mat-sys-on-surface),
-                ripple-color: color-mix(in srgb, var(--mat-sys-on-surface) 12%, transparent),
                 small-container-shape: var(--mat-sys-corner-full),
                 small-container-color: var(--mat-sys-surface),
                 small-foreground-color: var(--mat-sys-on-surface),
-                small-state-layer-color: var(--mat-sys-on-surface),
-                small-ripple-color: color-mix(in srgb, var(--mat-sys-on-surface) 12%, transparent),
             )
         );
 
@@ -213,32 +209,45 @@ $_corners: (
     // Typography classes of the type scale, like `mat-body-medium` or `mat-title-large`
     @include mat.typography-hierarchy($theme);
 
-    // Material 3 only colors the label of these, while Material 2 fills them with the color
+    // The active tab in the primary color and the others in the secondary text color; Material 3 makes both black.
+    // Tabs get `mat-primary` unless they are `accent` or `warn`, which no template uses.
+    .mat-mdc-tab-group.mat-primary,
+    .mat-mdc-tab-nav-bar.mat-primary {
+        @include mat.tabs-overrides(
+            (
+                active-label-text-color: var(--mat-sys-primary),
+                active-focus-label-text-color: var(--mat-sys-primary),
+                active-hover-label-text-color: var(--mat-sys-primary),
+                inactive-label-text-color: var(--mat-sys-on-surface-variant),
+                inactive-focus-label-text-color: var(--mat-sys-on-surface-variant),
+                inactive-hover-label-text-color: var(--mat-sys-on-surface-variant),
+            )
+        );
+    }
+
+    // Material 3 only colors the label of these, while Material 2 fills them with the color.
+    // The state layer and the ripple take the label color, since by default they have the fill color and would be invisible.
+    .mat-toolbar.mat-primary {
+        @include mat.toolbar-overrides(
+            (
+                container-background-color: var(--mat-sys-primary),
+                container-text-color: var(--mat-sys-on-primary),
+            )
+        );
+    }
+
+    .mat-mdc-mini-fab.mat-primary {
+        @include mat.fab-overrides(
+            (
+                small-container-color: var(--mat-sys-primary),
+                small-foreground-color: var(--mat-sys-on-primary),
+                small-state-layer-color: var(--mat-sys-on-primary),
+                small-ripple-color: color-mix(in srgb, var(--mat-sys-on-primary) 12%, transparent),
+            )
+        );
+    }
+
     @each $variant, $role in (primary: primary, accent: tertiary, warn: error) {
-        // the active tab in the color and the others in the secondary text color; Material 3 makes both black
-        .mat-mdc-tab-group.mat-#{$variant},
-        .mat-mdc-tab-nav-bar.mat-#{$variant} {
-            @include mat.tabs-overrides(
-                (
-                    active-label-text-color: var(--mat-sys-#{$role}),
-                    active-focus-label-text-color: var(--mat-sys-#{$role}),
-                    active-hover-label-text-color: var(--mat-sys-#{$role}),
-                    inactive-label-text-color: var(--mat-sys-on-surface-variant),
-                    inactive-focus-label-text-color: var(--mat-sys-on-surface-variant),
-                    inactive-hover-label-text-color: var(--mat-sys-on-surface-variant),
-                )
-            );
-        }
-
-        .mat-toolbar.mat-#{$variant} {
-            @include mat.toolbar-overrides(
-                (
-                    container-background-color: var(--mat-sys-#{$role}),
-                    container-text-color: var(--mat-sys-on-#{$role}),
-                )
-            );
-        }
-
         .mat-mdc-raised-button.mat-#{$variant} {
             @include mat.button-overrides(
                 (
@@ -246,22 +255,6 @@ $_corners: (
                     protected-label-text-color: var(--mat-sys-on-#{$role}),
                     protected-state-layer-color: var(--mat-sys-on-#{$role}),
                     protected-ripple-color: color-mix(in srgb, var(--mat-sys-on-#{$role}) 12%, transparent),
-                )
-            );
-        }
-
-        .mat-mdc-fab.mat-#{$variant},
-        .mat-mdc-mini-fab.mat-#{$variant} {
-            @include mat.fab-overrides(
-                (
-                    container-color: var(--mat-sys-#{$role}),
-                    foreground-color: var(--mat-sys-on-#{$role}),
-                    state-layer-color: var(--mat-sys-on-#{$role}),
-                    ripple-color: color-mix(in srgb, var(--mat-sys-on-#{$role}) 12%, transparent),
-                    small-container-color: var(--mat-sys-#{$role}),
-                    small-foreground-color: var(--mat-sys-on-#{$role}),
-                    small-state-layer-color: var(--mat-sys-on-#{$role}),
-                    small-ripple-color: color-mix(in srgb, var(--mat-sys-on-#{$role}) 12%, transparent),
                 )
             );
         }
