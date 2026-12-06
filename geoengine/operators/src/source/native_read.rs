@@ -196,8 +196,21 @@ impl NativeRasterReader {
     /// Whether it reads the file of `params`: a remote file with a listed extension and options
     /// it understands, which it has not turned down lately.
     pub fn reads(&self, params: &GdalDatasetParameters) -> bool {
-        self.location(params)
-            .is_some_and(|location| !self.turned_down.contains_key(&location))
+        match self.location_or_reason(params) {
+            Ok(location) => !self.turned_down.contains_key(&location),
+            Err(left) => {
+                if left.candidate {
+                    // how often and why remote files of its formats are read without it
+                    tracing::debug!(
+                        target: "native_raster_read",
+                        dataset = %params.file_path.display(),
+                        reason = left.reason,
+                        "left to GDAL"
+                    );
+                }
+                false
+            }
+        }
     }
 
     fn location_or_not_read(
@@ -407,12 +420,19 @@ impl NativeRasterReader {
     /// The location of the file of `params`, if this reader reads it: a remote file with a listed
     /// extension, band 1, no open options, and config options it understands.
     fn location(&self, params: &GdalDatasetParameters) -> Option<Location> {
-        // the only open option it knows makes GDAL take a JPEG 2000 tile as a block, as it does
-        let known = |option: &String| option.eq_ignore_ascii_case("USE_TILE_AS_BLOCK=YES");
-        if params.rasterband_channel != 1 || !params.gdal_open_options.iter().flatten().all(known) {
-            return None;
-        }
-        let path = params.file_path.to_str()?;
+        self.location_or_reason(params).ok()
+    }
+
+    /// [`Self::location`], or why this reader leaves the file to GDAL.
+    fn location_or_reason(&self, params: &GdalDatasetParameters) -> Result<Location, LeftToGdal> {
+        let other_file = |reason| LeftToGdal {
+            reason,
+            candidate: false,
+        };
+        let path = params
+            .file_path
+            .to_str()
+            .ok_or(other_file("a path that is not UTF-8"))?;
         let url = if let Some(rest) = path.strip_prefix("/vsis3/") {
             // a key is taken as it is, and the URL's path is percent-decoded
             format!("s3://{}", rest.replace('%', "%25"))
@@ -423,27 +443,45 @@ impl NativeRasterReader {
         };
         if !(url.starts_with("s3://") || url.starts_with("http://") || url.starts_with("https://"))
         {
-            return None;
+            return Err(other_file("not a remote file"));
         }
-        let name = url.split(['?', '#']).next()?.rsplit('/').next()?;
-        let (_, extension) = name.rsplit_once('.')?;
-        let format = NativeFormat::of_extension(extension)?;
-        if !self.formats.contains(&format) {
-            return None;
+        let format = url
+            .split(['?', '#'])
+            .next()
+            .and_then(|path| path.rsplit('/').next())
+            .and_then(|name| name.rsplit_once('.'))
+            .and_then(|(_, extension)| NativeFormat::of_extension(extension));
+        if !format.is_some_and(|format| self.formats.contains(&format)) {
+            return Err(other_file("not a listed format"));
+        }
+
+        // from here on, a file this reader is meant for
+        let left = |reason| LeftToGdal {
+            reason,
+            candidate: true,
+        };
+        if params.rasterband_channel != 1 {
+            return Err(left("another band than the first"));
+        }
+        // the only open option it knows makes GDAL take a JPEG 2000 tile as a block, as it does
+        let known = |option: &String| option.eq_ignore_ascii_case("USE_TILE_AS_BLOCK=YES");
+        if !params.gdal_open_options.iter().flatten().all(known) {
+            return Err(left("open options"));
         }
         let mut options = self.base.clone();
         for (key, value) in params.gdal_config_options.iter().flatten() {
             if !options.apply(key, value) && !harmless(key, value) {
                 // an option that may change what or how GDAL reads, e.g. extra HTTP headers
-                return None;
+                return Err(left("a GDAL config option it does not know"));
             }
         }
         // GDAL would look for credentials in its environment, in files or at the machine's
         // metadata service. This reader uses only what the options say.
         if url.starts_with("s3://") && !options.states_credentials() {
-            return None;
+            return Err(left("S3 credentials that the options do not state"));
         }
-        let location = Location::parse(&url, options.store_options()).ok()?;
+        let location = Location::parse(&url, options.store_options())
+            .map_err(|_| left("a URL it does not read, e.g. one with a query"))?;
         let jp2 = is_jp2(&location);
         let mappings = params.properties_mapping.iter().flatten();
         let serves = |mapping: &GdalMetadataMapping| {
@@ -460,7 +498,13 @@ impl NativeRasterReader {
                     .to_ascii_uppercase()
                     .starts_with("TIFFTAG_")
         };
-        (mappings.clone().all(serves) && (!jp2 || self.trusts(&location))).then_some(location)
+        if !mappings.clone().all(serves) {
+            return Err(left("mapped metadata it does not read"));
+        }
+        if jp2 && !self.trusts(&location) {
+            return Err(left("a JPEG 2000 file of a host that is not trusted"));
+        }
+        Ok(location)
     }
 
     /// Whether JPEG 2000 files of the location's host are decoded in the server.
@@ -668,6 +712,13 @@ fn data_type(data_type: DataType) -> RasterDataType {
         DataType::F32 => RasterDataType::F32,
         DataType::F64 => RasterDataType::F64,
     }
+}
+
+/// Why the native reader leaves a file to GDAL.
+struct LeftToGdal {
+    reason: &'static str,
+    /// whether it is a remote file of a listed format, i.e. one the reader is meant for
+    candidate: bool,
 }
 
 /// The part of a read block that the window covers.
@@ -1451,6 +1502,55 @@ mod tests {
             "s3://bucket/a%20b.tif",
             "the key as it is"
         );
+    }
+
+    /// A remote file of a listed format that is left to GDAL has a reason; other files are not
+    /// the reader's.
+    #[test]
+    fn it_says_why_it_leaves_a_file_to_gdal() {
+        let native = native();
+        let why = |params: &GdalDatasetParameters| {
+            let left = native.location_or_reason(params).err().unwrap();
+            (left.candidate, left.reason)
+        };
+        let remote = || GdalDatasetParameters {
+            properties_mapping: None,
+            ..at("https://h.example/a.tif", (1, 1))
+        };
+        assert!(native.location_or_reason(&remote()).is_ok());
+
+        let mut band_two = remote();
+        band_two.rasterband_channel = 2;
+        assert_eq!(why(&band_two), (true, "another band than the first"));
+        let mut options = remote();
+        options.gdal_open_options = Some(vec!["NUM_THREADS=2".to_string()]);
+        assert_eq!(why(&options), (true, "open options"));
+        let mut headers = remote();
+        headers.gdal_config_options =
+            Some(vec![("GDAL_HTTP_HEADERS".to_string(), "X: y".to_string())]);
+        assert_eq!(
+            why(&headers),
+            (true, "a GDAL config option it does not know")
+        );
+        let s3 = GdalDatasetParameters {
+            properties_mapping: None,
+            ..at("/vsis3/bucket/a.tif", (1, 1))
+        };
+        assert_eq!(
+            why(&s3),
+            (true, "S3 credentials that the options do not state")
+        );
+
+        let local = GdalDatasetParameters {
+            properties_mapping: None,
+            ..at("/data/a.tif", (1, 1))
+        };
+        assert_eq!(why(&local), (false, "not a remote file"));
+        let other = GdalDatasetParameters {
+            properties_mapping: None,
+            ..at("https://h.example/a.nc", (1, 1))
+        };
+        assert_eq!(why(&other), (false, "not a listed format"));
     }
 
     /// The server's settings name the workers' GDAL options in lower case.
