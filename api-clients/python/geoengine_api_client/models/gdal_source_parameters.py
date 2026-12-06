@@ -18,8 +18,7 @@ import re  # noqa: F401
 import json
 
 from pydantic import BaseModel, ConfigDict, Field, StrictStr
-from typing import Any, ClassVar, Dict, List, Optional
-from typing_extensions import Annotated
+from typing import Any, ClassVar, Dict, List
 from typing import Optional, Set
 from typing_extensions import Self
 from pydantic_core import to_jsonable_python
@@ -29,8 +28,7 @@ class GdalSourceParameters(BaseModel):
     Parameters for the [`GdalSource`] operator.
     """ # noqa: E501
     data: StrictStr = Field(description="Dataset name or identifier to be loaded.")
-    overview_level: Optional[Annotated[int, Field(strict=True, ge=1)]] = Field(default=None, description="*Optional*: overview level to use, i.e., how many times coarser than the native resolution the data is read. `1` is the native resolution.  If not provided, the data source will determine the resolution, i.e., uses its native resolution.", alias="overviewLevel")
-    __properties: ClassVar[List[str]] = ["data", "overviewLevel"]
+    __properties: ClassVar[List[str]] = ["data"]
 
     model_config = ConfigDict(
         validate_by_name=True,
@@ -71,11 +69,6 @@ class GdalSourceParameters(BaseModel):
             exclude=excluded_fields,
             exclude_none=True,
         )
-        # set to None if overview_level (nullable) is None
-        # and model_fields_set contains the field
-        if self.overview_level is None and "overview_level" in self.model_fields_set:
-            _dict['overviewLevel'] = None
-
         return _dict
 
     @classmethod
@@ -88,8 +81,7 @@ class GdalSourceParameters(BaseModel):
             return cls.model_validate(obj)
 
         _obj = cls.model_validate({
-            "data": obj.get("data"),
-            "overviewLevel": obj.get("overviewLevel")
+            "data": obj.get("data")
         })
         return _obj
 

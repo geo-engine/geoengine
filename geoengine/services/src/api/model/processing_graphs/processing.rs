@@ -3560,7 +3560,6 @@ mod tests {
                     r#type: Default::default(),
                     params: GdalSourceParameters {
                         data: NamedData::with_system_name("example_data"),
-                        overview_level: None,
                     },
                 }),
             }),
@@ -3602,7 +3601,6 @@ mod tests {
                     r#type: Default::default(),
                     params: GdalSourceParameters {
                         data: NamedData::with_system_name("example_data"),
-                        overview_level: None,
                     },
                 })],
             }),
@@ -3680,7 +3678,6 @@ mod tests {
                     r#type: Default::default(),
                     params: GdalSourceParameters {
                         data: NamedData::with_system_name("example_data"),
-                        overview_level: None,
                     },
                 }),
             }),
@@ -3748,14 +3745,12 @@ mod tests {
                         r#type: Default::default(),
                         params: GdalSourceParameters {
                             data: NamedData::with_system_name("example_data_a"),
-                            overview_level: None,
                         },
                     }),
                     RasterOperator::GdalSource(GdalSource {
                         r#type: Default::default(),
                         params: GdalSourceParameters {
                             data: NamedData::with_system_name("example_data_b"),
-                            overview_level: None,
                         },
                     }),
                 ],
@@ -3786,7 +3781,6 @@ mod tests {
                     r#type: Default::default(),
                     params: GdalSourceParameters {
                         data: NamedData::with_system_name("example_data"),
-                        overview_level: None,
                     },
                 }),
             }),
@@ -3820,7 +3814,6 @@ mod tests {
                     r#type: Default::default(),
                     params: GdalSourceParameters {
                         data: NamedData::with_system_name("example_data"),
-                        overview_level: None,
                     },
                 }),
             }),
@@ -3865,7 +3858,6 @@ mod tests {
                     r#type: Default::default(),
                     params: GdalSourceParameters {
                         data: NamedData::with_system_name("example_data"),
-                        overview_level: None,
                     },
                 }),
             }),
@@ -3956,7 +3948,6 @@ mod tests {
                     r#type: Default::default(),
                     params: GdalSourceParameters {
                         data: NamedData::with_system_name("example_data"),
-                        overview_level: None,
                     },
                 }),
             }),
@@ -3989,7 +3980,6 @@ mod tests {
                     r#type: Default::default(),
                     params: GdalSourceParameters {
                         data: NamedData::with_system_name("example_data"),
-                        overview_level: None,
                     },
                 }),
             }),
@@ -4153,7 +4143,6 @@ mod tests {
                     r#type: Default::default(),
                     params: GdalSourceParameters {
                         data: NamedData::with_system_name("example_data"),
-                        overview_level: None,
                     },
                 }),
             }),
@@ -4178,7 +4167,6 @@ mod tests {
                     r#type: Default::default(),
                     params: GdalSourceParameters {
                         data: NamedData::with_system_name("example_data"),
-                        overview_level: None,
                     },
                 }),
             }),
@@ -4232,7 +4220,6 @@ mod tests {
                         r#type: Default::default(),
                         params: GdalSourceParameters {
                             data: NamedData::with_system_name("example_data"),
-                            overview_level: None,
                         },
                     },
                 )),

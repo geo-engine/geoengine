@@ -61,12 +61,12 @@ use geoengine_operators::{
     },
     processing::{BandFilter, BandFilterParams, BandsByNameOrIndex},
     source::{
-        GdalMetaDataStatic, GdalSource, GdalSourceParameters, MultiBandGdalLoadingInfo,
+        GdalMetaDataStatic, GdalSource, GdalSourceParameters, MultiBandGdalLoadingInfoPart,
         MultiBandGdalLoadingInfoQueryRectangle, MultiBandGdalSource, MultiBandGdalSourceParameters,
         TileFile,
     },
     util::{
-        WarpMethods, WrapWithProjectionAndResample,
+        AdaptToGrid, TargetGrid, WarpMethods,
         gdal::{gdal_open_dataset, gdal_parameters_from_dataset, raster_descriptor_from_dataset},
         raster_stream_to_png::{default_colorizer_gradient, raster_stream_to_png_bytes},
     },
@@ -219,11 +219,11 @@ fn multi_band_scene(env: &mut Env, format: Format) -> NamedData {
         Format::Cog => "scene_cog",
         Format::Jp2 => "scene_jp2",
     };
-    env.add_data(
+    env.add_multi_band_gdal_data(
         name,
         Box::new(
             StaticMetaData::<_, _, MultiBandGdalLoadingInfoQueryRectangle> {
-                loading_info: MultiBandGdalLoadingInfo::new(
+                loading_info: MultiBandGdalLoadingInfoPart::new(
                     vec![TimeInterval::default()],
                     files,
                     None,
@@ -385,8 +385,16 @@ async fn render_tile(
             .initialize(ProcessingGraphOperatorPath::initialize_root(), exec_ctx)
             .await
             .unwrap();
-        WrapWithProjectionAndResample::new_create_result_descriptor(source, initialized)
-            .wrap_with_projection_and_resample(None, Some(resolution), crs, methods, exec_ctx)
+        AdaptToGrid::new_create_result_descriptor(source, initialized)
+            .adapt_to_grid(
+                TargetGrid {
+                    spatial_reference: crs,
+                    resolution: Some(resolution),
+                    origin: None,
+                },
+                methods,
+                exec_ctx,
+            )
             .await
             .unwrap()
     }

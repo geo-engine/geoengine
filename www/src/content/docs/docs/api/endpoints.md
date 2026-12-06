@@ -124,9 +124,10 @@ The request and response bodies are described in the OpenAPI specification and t
 
 ## Plots
 
-| Method | Path         | Session | Description       |
-| ------ | ------------ | ------- | ----------------- |
-| `GET`  | `/plot/{id}` | yes     | Generates a plot. |
+| Method | Path                       | Session | Description                                                 |
+| ------ | -------------------------- | ------- | ----------------------------------------------------------- |
+| `GET`  | `/plot/{id}`               | yes     | Generates a plot.                                           |
+| `GET`  | `/plot/{provider}/{layer}` | yes     | Generates the plot of a layer, e.g. of a plot in a project. |
 
 ## Processing Graphs
 
@@ -136,6 +137,7 @@ The request and response bodies are described in the OpenAPI specification and t
 | `POST` | `/processingGraphs`                      | yes     | Registers a new processing graph.                                                                                                                                                     |
 | `GET`  | `/processingGraphs/{id}`                 | yes     | Retrieves an existing processing graph.                                                                                                                                               |
 | `GET`  | `/processingGraphs/{id}/allMetadata/zip` | yes     | Gets a ZIP archive of the processing graph, its provenance and the output metadata.                                                                                                   |
+| `GET`  | `/processingGraphs/{id}/footprints`      | yes     | Gets when and where the data of a raster processing graph may exist.                                                                                                                  |
 | `GET`  | `/processingGraphs/{id}/metadata`        | yes     | Gets the result metadata of a processing graph                                                                                                                                        |
 | `GET`  | `/processingGraphs/{id}/provenance`      | yes     | Gets the provenance of all datasets used in a processing graph.                                                                                                                       |
 | `GET`  | `/processingGraphs/{id}/rasterStream`    | yes     | Query a processing graph raster result as a stream of tiles via a websocket connection.                                                                                               |
@@ -154,17 +156,18 @@ The request and response bodies are described in the OpenAPI specification and t
 
 ## Session
 
-| Method | Path                         | Session | Description                                                                                                                                            |
-| ------ | ---------------------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `POST` | `/anonymous`                 | no      | Creates session for anonymous user. The session's id serves as a Bearer token for requests.                                                            |
-| `POST` | `/login`                     | no      | Creates a session by providing user credentials. The session's id serves as a Bearer token for requests.                                               |
-| `POST` | `/logout`                    | yes     | Ends a session.                                                                                                                                        |
-| `POST` | `/oidcInit`                  | no      | Initializes the Open Id Connect login procedure by requesting a parametrized url to the configured Id Provider.                                        |
-| `POST` | `/oidcLogin`                 | no      | Creates a session for a user via a login with Open Id Connect. This call must be preceded by a call to oidcInit and match the parameters of that call. |
-| `GET`  | `/session`                   | yes     | Retrieves details about the current session.                                                                                                           |
-| `POST` | `/session/project/{project}` | yes     | Sets the active project of the session.                                                                                                                |
-| `POST` | `/session/view`              | yes     | Sets the view (spatial and temporal extent) of the current session.                                                                                    |
-| `POST` | `/user`                      | no      | Registers a user.                                                                                                                                      |
+| Method | Path                         | Session | Description                                                                                                                                                                                                                                                                                                                                                               |
+| ------ | ---------------------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `POST` | `/anonymous`                 | no      | Creates session for anonymous user. The session's id serves as a Bearer token for requests.                                                                                                                                                                                                                                                                               |
+| `POST` | `/login`                     | no      | Creates a session by providing user credentials. The session's id serves as a Bearer token for requests.                                                                                                                                                                                                                                                                  |
+| `POST` | `/logout`                    | yes     | Ends a session.                                                                                                                                                                                                                                                                                                                                                           |
+| `POST` | `/oidcInit`                  | no      | Initializes the Open Id Connect login procedure by requesting a parametrized url to the configured Id Provider.                                                                                                                                                                                                                                                           |
+| `POST` | `/oidcLogin`                 | no      | Creates a session for a user via a login with Open Id Connect. This call must be preceded by a call to oidcInit and match the parameters of that call.                                                                                                                                                                                                                    |
+| `GET`  | `/session`                   | yes     | Retrieves details about the current session.                                                                                                                                                                                                                                                                                                                              |
+| `POST` | `/session/project/{project}` | yes     | Sets the active project of the session.                                                                                                                                                                                                                                                                                                                                   |
+| `GET`  | `/session/readStatus`        | yes     | Lists the processing graphs whose queries in the current session wait for reads that their data source rate limits, e.g. with HTTP 429. This includes reads that wait for a free worker while all workers retry rate limited reads, also those of other sessions, and the requests to the search API of a data connector, e.g. STAC. Empty while nothing is rate limited. |
+| `POST` | `/session/view`              | yes     | Sets the view (spatial and temporal extent) of the current session.                                                                                                                                                                                                                                                                                                       |
+| `POST` | `/user`                      | no      | Registers a user.                                                                                                                                                                                                                                                                                                                                                         |
 
 ## Spatial References
 

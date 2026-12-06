@@ -94,7 +94,13 @@ class TestStacDataProviderDefinition(unittest.TestCase):
                 cache_ttl_secs = 0,
                 stac_grid = geoengine_api_client.models.stac_grid.StacGrid(
                     target_number_of_cells = 1, ),
-                max_concurrent_cell_searches = 56
+                max_concurrent_cell_searches = 56,
+                datetime_frequency_aggregation = True,
+                time_bounds = geoengine_api_client.models.time_interval.TimeInterval(
+                    start = 56, 
+                    end = 56, ),
+                item_time = 'datetime',
+                max_concurrent_asset_probes = 1
             )
         else:
             return StacDataProviderDefinition(

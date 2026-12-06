@@ -17,14 +17,39 @@ use serde::Deserialize;
 
 use super::StacProviderS3Config;
 
+/// The end of a time interval for the closed end `end_millis` of a STAC time range, like the
+/// temporal extent of a collection or `end_datetime` of an item. STAC ends are closed and those of
+/// time intervals are half-open, so it is one millisecond later: an item on the end lies within,
+/// and a range of one instant is not empty.
+pub fn half_open_end(end_millis: i64) -> Option<TimeInstance> {
+    TimeInstance::from_millis(end_millis.checked_add(1)?).ok()
+}
+
+/// The closed end of a STAC search for `interval`, as RFC 3339 text: one microsecond before its
+/// half-open end, the inverse of [`half_open_end`]. An item on the end, which belongs to the next
+/// interval, is not found; one within the last millisecond, which STAC times may carry, still is.
+/// An instant is searched as itself.
+pub fn closed_end(interval: TimeInterval) -> Option<String> {
+    let end = chrono::DateTime::from_timestamp_millis(interval.end().inner())?;
+    let end = if interval.is_instant() {
+        end
+    } else {
+        end - chrono::TimeDelta::microseconds(1)
+    };
+    Some(end.format("%Y-%m-%dT%H:%M:%S%.6fZ").to_string())
+}
+
 /// STAC `fields` query parameter used to keep item responses small while including all
 /// metadata needed by the provider (loading info) and the harvester (discovery/mapping).
+///
+/// Includes the item's time range (`start_datetime`/`end_datetime`) and the asset media type
+/// (`assets.*.type`), which select `NetCDF` assets and JPEG 2000 open options.
 ///
 /// Includes both the STAC 1.1.0 metadata (`assets.*.data_type`, `assets.*.bands`,
 /// `assets.*.proj:code`) and the STAC 1.0.0 metadata (`assets.*.raster:bands`,
 /// item-level projection fields, and `assets.*.proj:epsg`) so that items of either version
 /// survive the field filter.
-pub const STAC_ITEM_FIELDS: &str = "stac_version,properties.datetime,properties.updated,properties.gsd,properties.proj:code,properties.proj:epsg,properties.proj:shape,properties.proj:transform,assets.*.title,assets.*.href,assets.*.data_type,assets.*.nodata,assets.*.bands,assets.*.raster:bands,assets.*.proj:code,assets.*.proj:epsg,assets.*.proj:shape,assets.*.proj:transform";
+pub const STAC_ITEM_FIELDS: &str = "stac_version,properties.datetime,properties.start_datetime,properties.end_datetime,properties.updated,properties.gsd,properties.proj:code,properties.proj:epsg,properties.proj:shape,properties.proj:transform,assets.*.title,assets.*.href,assets.*.type,assets.*.data_type,assets.*.nodata,assets.*.bands,assets.*.raster:bands,assets.*.proj:code,assets.*.proj:epsg,assets.*.proj:shape,assets.*.proj:transform";
 
 // ---------------------------------------------------------------------------
 // STAC extension version types
@@ -633,6 +658,68 @@ pub fn is_jp2_media_type(media_type: Option<&str>) -> bool {
     media_type == Some("image/jp2")
 }
 
+/// Check if a media type is `NetCDF` (`application/netcdf` or the older `application/x-netcdf`).
+///
+/// STAC catalogs usually omit the projection and raster metadata of `NetCDF` assets, so their
+/// grid, data type and CRS are read from the file header instead.
+pub fn is_netcdf_media_type(media_type: Option<&str>) -> bool {
+    matches!(
+        media_type,
+        Some("application/netcdf" | "application/x-netcdf")
+    )
+}
+
+// ---------------------------------------------------------------------------
+// Grid metadata helpers
+// ---------------------------------------------------------------------------
+
+/// Extract the data type of an asset of any STAC version: the STAC 1.1.0 `data_type`, typed or
+/// raw, then the STAC 1.0.0 `raster:bands[0].data_type`.
+pub fn data_type_from_asset(asset: &stac::Asset) -> Option<RasterDataType> {
+    data_type_from_asset_v1_1_0_fallback(asset)
+        .or_else(|| data_type_from_asset_v1_0_0_fallback(asset))
+}
+
+/// The grid metadata of an asset as its STAC metadata declares it, each part from the asset or
+/// its item.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct AssetGridMetadata {
+    pub data_type: Option<RasterDataType>,
+    pub epsg: Option<u32>,
+    pub geo_transform: Option<GeoTransform>,
+    /// `(height, width)`
+    pub shape: Option<(usize, usize)>,
+}
+
+impl AssetGridMetadata {
+    /// The grid metadata of `asset` of `item`, where `item_epsg` is the CRS the item declares.
+    pub fn from_asset_or_item(
+        asset: &stac::Asset,
+        item: &stac::Item,
+        item_epsg: Option<u32>,
+    ) -> Self {
+        Self {
+            data_type: data_type_from_asset(asset),
+            epsg: epsg_code_from_asset_or_item(asset, item_epsg, StacExtensionMajorVersion::V2),
+            geo_transform: geo_transform_from_asset_or_item(asset, item),
+            shape: proj_shape_from_asset_or_item(asset, item),
+        }
+    }
+
+    /// Whether the missing metadata of `asset` must be read from its file header: only
+    /// `NetCDF` assets are probed, as STAC catalogs usually omit their grid metadata.
+    ///
+    /// Discovery and provider both decide with this, so discovery never writes a mapping for
+    /// assets the provider does not probe.
+    pub fn needs_header_probe(&self, asset: &stac::Asset) -> bool {
+        is_netcdf_media_type(asset.r#type.as_deref())
+            && (self.data_type.is_none()
+                || self.epsg.is_none()
+                || self.geo_transform.is_none()
+                || self.shape.is_none())
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Time helpers
 // ---------------------------------------------------------------------------
@@ -710,7 +797,7 @@ pub fn gdal_config_options_for_file_path(
         ),
         (
             "CPL_VSIL_CURL_ALLOWED_EXTENSIONS".to_owned(),
-            ".tif,.tiff,.jp2".to_owned(),
+            ".tif,.tiff,.jp2,.nc".to_owned(),
         ),
     ];
 
@@ -730,6 +817,24 @@ pub fn gdal_config_options_for_file_path(
 mod tests {
     use super::*;
     use geoengine_datatypes::spatial_reference::{SpatialReference, SpatialReferenceAuthority};
+
+    #[test]
+    fn it_searches_up_to_one_microsecond_before_the_end_and_an_instant_as_itself() {
+        let day = TimeInterval::new(
+            TimeInstance::from_millis_unchecked(86_400_000),
+            TimeInstance::from_millis_unchecked(2 * 86_400_000),
+        )
+        .unwrap();
+        assert_eq!(
+            closed_end(day).as_deref(),
+            Some("1970-01-02T23:59:59.999999Z")
+        );
+        let instant = TimeInterval::new_instant(TimeInstance::from_millis_unchecked(5)).unwrap();
+        assert_eq!(
+            closed_end(instant).as_deref(),
+            Some("1970-01-01T00:00:00.005000Z")
+        );
+    }
 
     #[test]
     fn it_reads_stac_no_data_for_the_selected_rasterband() {
@@ -1444,5 +1549,79 @@ mod tests {
         });
         let asset: stac::Asset = serde_json::from_value(json).unwrap();
         assert_eq!(data_type_from_asset_v1_1_0(&asset), None);
+    }
+
+    // -----------------------------------------------------------------------
+    // AssetGridMetadata
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn it_reads_the_data_type_of_any_stac_version() {
+        for (asset, expected) in [
+            (
+                serde_json::json!({"data_type": "uint16"}),
+                Some(RasterDataType::U16),
+            ),
+            (
+                serde_json::json!({"raster:bands": [{"data_type": "int16"}]}),
+                Some(RasterDataType::I16),
+            ),
+            (serde_json::json!({}), None),
+        ] {
+            let mut asset = asset;
+            asset["href"] = serde_json::json!("https://example.com/file.nc");
+            let asset: stac::Asset = serde_json::from_value(asset).unwrap();
+            assert_eq!(data_type_from_asset(&asset), expected);
+        }
+    }
+
+    #[test]
+    fn it_probes_only_netcdf_assets_with_missing_grid_metadata() {
+        let complete = serde_json::json!({
+            "href": "https://example.com/file.nc",
+            "type": "application/netcdf",
+            "raster:bands": [{"data_type": "uint8"}]
+        });
+        let item = item_with_projection_properties(&complete);
+        let metadata = AssetGridMetadata::from_asset_or_item(
+            &item.assets["WCD"],
+            &item,
+            epsg_code_from_item(&item, StacExtensionMajorVersion::V2),
+        );
+        assert_eq!(metadata.data_type, Some(RasterDataType::U8));
+        assert_eq!(metadata.epsg, Some(3035));
+        assert!(!metadata.needs_header_probe(&item.assets["WCD"]));
+
+        for incomplete in [
+            AssetGridMetadata {
+                data_type: None,
+                ..metadata
+            },
+            AssetGridMetadata {
+                epsg: None,
+                ..metadata
+            },
+            AssetGridMetadata {
+                geo_transform: None,
+                ..metadata
+            },
+            AssetGridMetadata {
+                shape: None,
+                ..metadata
+            },
+        ] {
+            assert!(incomplete.needs_header_probe(&item.assets["WCD"]));
+        }
+
+        let mut cog = complete;
+        cog["type"] = serde_json::json!("image/tiff; application=geotiff; profile=cloud-optimized");
+        let cog: stac::Asset = serde_json::from_value(cog).unwrap();
+        let empty = AssetGridMetadata {
+            data_type: None,
+            epsg: None,
+            geo_transform: None,
+            shape: None,
+        };
+        assert!(!empty.needs_header_probe(&cog));
     }
 }

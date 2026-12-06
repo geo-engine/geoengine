@@ -19,6 +19,9 @@ list_limit = 20
 [dataset_service]
 list_limit = 20
 json_size_limit = 10240000 # 10MB
+# Time steps of one part of a dataset's answer. A raster source reads a longer time range in parts
+# of this many steps and reads the next part while it loads the tiles of the current one.
+loading_info_part_steps = 32
 
 [layer_service]
 list_limit = 20
@@ -54,6 +57,21 @@ multi_band_gdal_source_read_ahead = 16
 # Sub-queries of one query that may run at once. 1 = sequential (default); e.g. 4 runs the
 # sub-queries of reprojection, downsampling etc. in parallel. A query always gets at least one.
 available_parallelism_per_query = 1
+# A footprint tells for one time step of a raster (one interval of its time dimension) where it may
+# have data, as rectangles ("boxes") in its pixel space; outside of them there is none. The term is
+# the one of remote sensing for the outline of a scene. See `/processingGraphs/{id}/footprints`.
+# This is the most boxes a footprint keeps for one time step. If a step has more, the boxes whose
+# merge adds the least empty area are merged. Combining footprints, e.g. in an expression, takes
+# time in the product of the numbers of boxes.
+# The number of time steps has no limit here, because footprints are produced step by step. The
+# endpoint returns at most 100 time steps per request.
+footprint_boxes_per_step_limit = 64
+# Operators that read their source once per output tile (Warp, reprojection, neighborhood aggregate,
+# downsampling, interpolation) find the area of the source a footprint query covers by visiting each
+# of its output tiles within their data. Above this many tiles, they answer that each time step may
+# have data anywhere instead, so a footprint query over a large area at a fine resolution does not
+# block the server. A whole screen is some 40 tiles.
+footprint_tiles_limit = 10000
 # Upper limit in MB for the memory that a Warp with the downsampling method `mode` keeps per output
 # tile. It keeps the sums of the weights per distinct value of each output pixel whose input pixels
 # it is still reading. Warp estimates the worst case when it is initialized and rejects the
@@ -74,9 +92,17 @@ library_idle_ttl_seconds = 900
 library_sweep_interval_seconds = 30
 # cache size for compiled expressions in MB, each takes about 4.4 MB in the workspace directory
 library_cache_size_in_mb = 1_024
-# directory for the build of the dependencies and the compiled expressions, about 90 MB + cache size;
+# directory for the compiled expressions, about the cache size;
 # avoid the system's temp directory: its cleanup can delete files of a running server
 workspace_path = "expression_workspace"
+# directory with the dependencies of the expressions (about 50 MB), which the build of this binary
+# produced; they are linked into the server, so only its owner may write to this directory.
+# Empty uses the directory in the build directory (`target/…/build/geoengine-expression-*/out`),
+# which suffices for `cargo run` and tests. A deployment copies it next to the binary and sets it, e.g.:
+#   just backend export-expression-deps /usr/lib/geoengine/expression-deps --release
+#   dependencies_path = "/usr/lib/geoengine/expression-deps"
+# The server refuses a directory of another build or one built with another `rustc`.
+dependencies_path = ""
 # max. expressions to compile at the same time, further requests wait; each runs one `rustc` process
 max_concurrent_compilations = 8
 
@@ -276,6 +302,17 @@ endpoint = "http://127.0.0.1:4317"
 GDAL_DISABLE_READDIR_ON_OPEN = "EMPTY_DIR"
 CPL_VSIL_CURL_ALLOWED_EXTENSIONS = ".tif,.tiff,.TIF,.jp2,.ovr"
 CPL_VSIL_CURL_CHUNK_SIZE = "1048576" # 1mb TODO: need to tune this!
+# With the patched OpenJPEG (see `environment` below), use 64 KB: it then fetches only the packets
+# a resolution needs, which 1 MB chunks would round up to whole tile-parts again. 256 KB was not
+# faster and downloaded about 45% more (Sentinel-2 bench). Stock OpenJPEG reads whole tile-parts,
+# so keep 1 MB with it.
+# Read 1 MB at once when a file is opened, so that 64 KB chunks do not slow down COGs: they keep
+# their header and smallest overviews at the start, which 1 MB chunks fetch in one request and
+# 64 KB chunks in several. With both, COG overviews were as fast as with 1 MB chunks and zooming
+# about 15% faster; JPEG 2000 files only download about 1 MB more per open (local bench, 100 ms per
+# request). Both options can also be set per dataset in its GDAL config options instead.
+# CPL_VSIL_CURL_CHUNK_SIZE = "65536"
+# GDAL_INGESTED_BYTES_AT_OPEN = "1048576"
 VSI_CACHE = "TRUE"
 VSI_CACHE_SIZE = "67108864" # 64mb per open file; a worker keeps one file open
 # block cache in mb per worker; without it, GDAL uses 5% of the RAM per worker process. With
@@ -288,8 +325,14 @@ GDAL_CACHEMAX = "256"
 GDAL_HTTP_LOW_SPEED_LIMIT = "1024"
 GDAL_HTTP_LOW_SPEED_TIME = "30"
 GDAL_HTTP_CONNECTTIMEOUT = "10"
-# Retry requests that fail with HTTP 429 or 5xx, which object stores answer under load (GDAL's
-# default is no retry, so a single failed request fails the tile).
+# Retry requests that fail with HTTP 5xx, which object stores answer under load (GDAL's
+# default is no retry, so a single failed request fails the tile). GDAL does not retry rate
+# limits (429, 503): a worker sets `GDAL_HTTP_RETRY_CODES = "500,502,504"` unless it is set
+# here, and waits for rate limits itself, see `[gdal_process_pool.worker.retry]`. To learn of
+# rate limited block reads, which GDAL only tells in debug messages, a worker also sets
+# `CPL_DEBUG = "VSICURL,S3,GS,AZURE,ADLS,OSS,SWIFT,WEBHDFS"`, or adds these to a `CPL_DEBUG` set
+# here or in a dataset. Workers log these messages only with `GDAL=debug` in the `log_spec` of
+# `[gdal_process_pool.worker.logging]`.
 GDAL_HTTP_MAX_RETRY = "5"
 GDAL_HTTP_RETRY_DELAY = "0.5"
 # Threads per worker for decoding (`ALL_CPUS` would start a thread per CPU in every worker). With
@@ -303,8 +346,20 @@ GDAL_NUM_THREADS = "4"
 # server. For what GDAL reads as a config option, use `gdal_config_options` above instead; this is
 # for the dynamic loader and for libraries that read variables themselves, e.g. a different
 # OpenJPEG and its options:
-# LD_LIBRARY_PATH = "/opt/openjpeg/lib"
-# OPJ_PLT_MIN_GAP = "131072"
+# LD_LIBRARY_PATH = "/opt/openjpeg-plt/lib"
+#
+# The patched OpenJPEG of geoengine-container can search for tiles speculatively: for files
+# without a TLM index it guesses where a tile starts and scans for its marker, instead of reading
+# every tile header before it. A crafted file can fool it into decoding other data, so it is off
+# unless set. Set "YES" only if every file this deployment will ever read is trusted (e.g. only
+# Sentinel-2 from CODE-DE or CREODIAS): OpenJPEG reads the variable from the worker's environment,
+# so it applies to all reads and cannot be set per dataset. Use it with the 64 KB chunks above.
+# Stock OpenJPEG ignores it.
+# OPJ_TILE_SEARCH = "YES"
+# Searches in the same part of a file wait for each other (default). "NO" lets them read in
+# parallel: faster on files with many nearly empty tiles (sea, no-data), but about 20% more
+# downloads, so keep the default.
+# OPJ_TILE_SEARCH_WAIT = "NO"
 #
 # One thread for the OpenBLAS and OpenMP pools: GDAL links them via Armadillo, and a threaded
 # OpenBLAS starts one idle thread per core in every worker as soon as it is loaded, before any GDAL
@@ -324,6 +379,37 @@ filename_prefix = "geo_engine_worker"
 [gdal_process_pool.worker.open_telemetry]
 enabled = false
 endpoint = "http://127.0.0.1:4317"
+
+[gdal_process_pool.worker.retry]
+# Limits for retrying a failed open or read of a file in a GDAL worker. A dataset sets how often
+# its files are retried (STAC: 99 times); pauses start at 1 s and double. A rate limit (HTTP 429
+# or 503) does not count against these retries: it is retried within `max_duration_seconds`,
+# also for datasets without retries. A missing file or a denied access is never retried. A worker that retries holds one of `max_active_processes`, also
+# after the request was cancelled, so retries are capped in time.
+# A worker waits out the rate limit (HTTP 429 or 503) of a read itself for up to
+# `rate_limit_wait_in_worker_seconds`, then hands the read to the pool. The pool retries it after
+# its pause and gives the worker to other reads meanwhile; the other reads of the same host or
+# bucket with the same credentials wait until then.
+# Longest pause between two attempts.
+max_backoff_seconds = 8
+# No retry starts after this time from the first attempt. A tile waiting for its files longer
+# than a reverse proxy's timeout (e.g. nginx's `proxy_read_timeout`) fails anyway, so keep it
+# at most that timeout.
+max_duration_seconds = 180
+# How long a worker waits out a rate limited read itself, as the sum of its pauses, before it
+# hands the read to the pool. Waiting in the worker spares the pool and the other reads of the
+# data source a short rate limit; the pool keeps the workers free for other data sources during a
+# long one. 0 hands every rate limited read to the pool.
+rate_limit_wait_in_worker_seconds = 2
+
+[gdal_process_pool.throttling]
+# How the server tells users that a data source rate limits the reads of their queries (HTTP 429,
+# or 503 like S3's `SlowDown`). Rate limited reads are retried and never aborted, see
+# `GDAL_HTTP_MAX_RETRY` and `[gdal_process_pool.worker.retry]`; the UI polls
+# `GET /session/readStatus` and shows a hint while a layer waits for them.
+# After this many seconds without a new rate limit, counted from when the last of the pauses that
+# its rate limits announced ends, a layer is not reported anymore, even if its reads still run.
+status_expiry_seconds = 30
 
 [data]
 volumes = { test_data = "test_data/" }
@@ -364,6 +450,32 @@ min_block_ttl_seconds = 60
 size_in_mb = 100
 # TTL in seconds for STAC query cache entries
 ttl_secs = 3600
+# A query over several time steps is answered in parts of this many time steps (chunks). For footprints,
+# e.g. of a calendar, one search asks the STAC server for the steps of a chunk of one grid cell at once
+# and stores the result per step. The chunks start at the origin of the dataset's time axis, so they do
+# not follow the months. More steps mean fewer requests for a long window, but each one returns more
+# items (up to the pages of a whole chunk) even if only a few days are looked at. Must not be 0.
+search_chunk_steps = 30
+# A footprint request needing more STAC searches than this for one chunk of `search_chunk_steps` time steps
+# fails as too large (`FootprintQueryTooLarge`). The limit counts per chunk, because the provider answers
+# chunk by chunk. A request covers at most 100 time steps, so with the defaults
+# it needs at most five chunks of 50 searches. A request of one time step (the coverage of a date on the map)
+# runs the searches the map tiles of that date run. It counts only the ones that are not cached yet, so it costs
+# nothing where the map was loaded, and it is refused for a large area that nobody has looked at.
+# It also bounds the grid cells for which the days without items of an aggregation are stored in the cache.
+max_footprint_searches = 50
+# Number of aggregations kept for the calendars of providers with `datetimeFrequencyAggregation`, one per view
+# box and chunk of `search_chunk_steps` steps, for `ttl_secs`. A kept one answers a moved window of dates in the
+# same view without a request. An entry holds the steps with items of one chunk, a few hundred bytes.
+max_aggregations = 10000
+# The temporal extent of a collection, the time of its datasets, is asked for when a source is initialized, so for
+# every map tile. It is kept this many seconds, also with `size_in_mb` or `ttl_secs` set to 0. Only the first
+# initializations wait for the request; after that, an expired extent is asked again in the background while
+# sources keep the last one.
+collection_time_ttl_secs = 3600
+# A failed request for the temporal extent is asked again after this many seconds, in the background. Until an
+# answer comes, the datasets have no time bounds.
+collection_time_failure_ttl_secs = 60
 
 [provider_cache]
 # maximum number of provider instances in the provider registry

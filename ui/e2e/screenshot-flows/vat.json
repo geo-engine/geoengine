@@ -1,0 +1,19 @@
+{
+    "loading": {"block": ["**/main*.js"]},
+    "splash": [],
+    "start": {"localStorage": {"_showStartupSplashScreen": "false"}},
+    "layer-added": {
+        "localStorage": {"_showStartupSplashScreen": "false"},
+        "steps": [
+            "button:has-text(\"add a first layer\")",
+            "text=Data Catalog",
+            "text=A test collection",
+            "text=Natural Earth II – RGB",
+            {"wait": 15000}
+        ]
+    },
+    "help": {
+        "localStorage": {"_showStartupSplashScreen": "false"},
+        "steps": ["button:has-text(\"help\")"]
+    }
+}

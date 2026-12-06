@@ -26,6 +26,13 @@ import {
     StacProviderDatasetToJSON,
     StacProviderDatasetToJSONTyped,
 } from './StacProviderDataset';
+import type { TimeInterval } from './TimeInterval';
+import {
+    TimeIntervalFromJSON,
+    TimeIntervalFromJSONTyped,
+    TimeIntervalToJSON,
+    TimeIntervalToJSONTyped,
+} from './TimeInterval';
 import type { StacGrid } from './StacGrid';
 import {
     StacGridFromJSON,
@@ -47,6 +54,13 @@ import {
     TimeDimensionToJSON,
     TimeDimensionToJSONTyped,
 } from './TimeDimension';
+import type { StacItemTime } from './StacItemTime';
+import {
+    StacItemTimeFromJSON,
+    StacItemTimeFromJSONTyped,
+    StacItemTimeToJSON,
+    StacItemTimeToJSONTyped,
+} from './StacItemTime';
 
 /**
  * 
@@ -118,6 +132,40 @@ export interface StacDataProviderDefinition {
      * STAC searches one loading info request runs in parallel; omitted values use 8.
      */
     maxConcurrentCellSearches?: number | null;
+    /**
+     * Whether the STAC server has the `datetime_frequency` aggregation and answers in the bucket
+     * size it is asked for with `datetime_frequency_interval` (e.g. CODE-DE; Earth Search and the
+     * Copernicus Data Space cannot).
+     * 
+     * If set, the availability of a calendar comes from one aggregation over the view per chunk
+     * of time steps, at any zoom, instead of one search per grid cell and page, which is much
+     * faster. Days without items are stored as empty for the grid cells inside the view, so
+     * their map tiles need no search. Map tiles and the boxes of a date on the map still search.
+     * Omitted values do not use it.
+     * 
+     * The aggregation counts an item only in the time step of its start. Do not set it for a
+     * source whose items are longer than a time step, like composites of ten days on daily steps:
+     * their later steps would read as empty, so such an item is answered with an error. A shorter
+     * item that crosses the border of a step, like an orbit pass over midnight, is not rejected:
+     * its part in the later step can read as empty.
+     */
+    datetimeFrequencyAggregation?: boolean | null;
+    /**
+     * The time of the datasets. Omitted values come from the temporal extent of the collection,
+     * so this is only needed where that is missing or wrong. Apps use it to ask no dates before
+     * the data starts.
+     */
+    timeBounds?: TimeInterval | null;
+    /**
+     * Which item time decides the layer time steps an item belongs to; omitted values use
+     * `datetime`.
+     */
+    itemTime?: StacItemTime | null;
+    /**
+     * Asset file headers one STAC search reads in parallel to complete grid metadata the STAC
+     * items lack, as for `NetCDF` assets; omitted values use 8.
+     */
+    maxConcurrentAssetProbes?: number | null;
 }
 
 
@@ -173,6 +221,10 @@ export function StacDataProviderDefinitionFromJSONTyped(json: any, ignoreDiscrim
         'cacheTtlSecs': json['cacheTtlSecs'] === undefined ? undefined : json['cacheTtlSecs'] === null ? null : json['cacheTtlSecs'],
         'stacGrid': json['stacGrid'] === undefined ? undefined : json['stacGrid'] === null ? null : StacGridFromJSON(json['stacGrid']),
         'maxConcurrentCellSearches': json['maxConcurrentCellSearches'] === undefined ? undefined : json['maxConcurrentCellSearches'] === null ? null : json['maxConcurrentCellSearches'],
+        'datetimeFrequencyAggregation': json['datetimeFrequencyAggregation'] === undefined ? undefined : json['datetimeFrequencyAggregation'] === null ? null : json['datetimeFrequencyAggregation'],
+        'timeBounds': json['timeBounds'] === undefined ? undefined : json['timeBounds'] === null ? null : TimeIntervalFromJSON(json['timeBounds']),
+        'itemTime': json['itemTime'] === undefined ? undefined : json['itemTime'] === null ? null : StacItemTimeFromJSON(json['itemTime']),
+        'maxConcurrentAssetProbes': json['maxConcurrentAssetProbes'] === undefined ? undefined : json['maxConcurrentAssetProbes'] === null ? null : json['maxConcurrentAssetProbes'],
     };
 }
 
@@ -203,6 +255,10 @@ export function StacDataProviderDefinitionToJSONTyped(value?: StacDataProviderDe
         'cacheTtlSecs': value['cacheTtlSecs'],
         'stacGrid': StacGridToJSON(value['stacGrid']),
         'maxConcurrentCellSearches': value['maxConcurrentCellSearches'],
+        'datetimeFrequencyAggregation': value['datetimeFrequencyAggregation'],
+        'timeBounds': TimeIntervalToJSON(value['timeBounds']),
+        'itemTime': StacItemTimeToJSON(value['itemTime']),
+        'maxConcurrentAssetProbes': value['maxConcurrentAssetProbes'],
     };
 }
 

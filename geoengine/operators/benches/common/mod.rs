@@ -71,10 +71,11 @@ use geoengine_operators::{
     },
     source::{
         GdalMetaDataRegular, GdalProcessPool, GdalSource, GdalSourceParameters,
-        gdal_worker_process::{DEFAULT_HEADER_CACHE_ENTRIES, WorkerConfig},
+        MultiBandGdalMetaData,
+        gdal_worker_process::{DEFAULT_HEADER_CACHE_ENTRIES, WorkerConfig, WorkerRetryConfig},
     },
     util::{
-        WarpMethods, WrapWithProjectionAndResample, create_rayon_thread_pool,
+        AdaptToGrid, TargetGrid, WarpMethods, create_rayon_thread_pool,
         gdal::create_ndvi_meta_data_with_cache_ttl,
     },
 };
@@ -269,6 +270,7 @@ pub struct Env {
 
 impl Env {
     /// 512 px tiles, like the OGC API tiles, and the pools of the server settings.
+    #[allow(clippy::too_many_lines)]
     pub fn new() -> Self {
         if metrics_enabled() {
             metrics::install();
@@ -324,6 +326,11 @@ impl Env {
                 .into_iter()
                 .map(|(name, value)| (name.to_ascii_uppercase(), value))
                 .collect(),
+                retry: setting(
+                    &settings,
+                    "gdal_process_pool.worker.retry",
+                    WorkerRetryConfig::default(),
+                ),
                 ..WorkerConfig::default()
             },
         );
@@ -392,7 +399,7 @@ impl Env {
         meta_data: Box<dyn MetaData<L, R, Q>>,
     ) -> NamedData
     where
-        L: Send + Sync + 'static,
+        L: 'static,
         R: Send + Sync + 'static + ResultDescriptor,
         Q: Send + Sync + 'static,
     {
@@ -400,6 +407,20 @@ impl Env {
         self.exe_ctx
             .inner
             .add_meta_data(DataId::from(DatasetId::new()), data.clone(), meta_data);
+        data
+    }
+
+    pub fn add_multi_band_gdal_data(
+        &mut self,
+        name: &str,
+        meta_data: Box<dyn MultiBandGdalMetaData>,
+    ) -> NamedData {
+        let data = NamedData::with_system_name(name);
+        self.exe_ctx.inner.add_multi_band_gdal_meta_data(
+            DataId::from(DatasetId::new()),
+            data.clone(),
+            meta_data,
+        );
         data
     }
 
@@ -436,7 +457,7 @@ impl Env {
     }
 
     /// The operator as the server wraps it for a query in `srs` with `resolution`, e.g. for a WMS
-    /// `GetMap` request (`WrapWithProjectionAndResample`, as in `services::queries::raster_grid`).
+    /// `GetMap` request (`AdaptToGrid`, as in `services::queries::raster_grid`).
     pub fn resample(
         &self,
         operator: TypedRasterOperator,
@@ -452,11 +473,13 @@ impl Env {
                 )
                 .await
                 .unwrap();
-            WrapWithProjectionAndResample::new_create_result_descriptor(operator, initialized)
-                .wrap_with_projection_and_resample(
-                    None,
-                    Some(resolution),
-                    srs,
+            AdaptToGrid::new_create_result_descriptor(operator, initialized)
+                .adapt_to_grid(
+                    TargetGrid {
+                        spatial_reference: srs,
+                        resolution: Some(resolution),
+                        origin: None,
+                    },
                     WarpMethods::NEAREST,
                     &self.exe_ctx,
                 )

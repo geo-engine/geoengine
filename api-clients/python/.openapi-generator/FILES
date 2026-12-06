@@ -244,11 +244,9 @@ docs/PermissionsApi.md
 docs/PieChart.md
 docs/PieChartCountType.md
 docs/PieChartParameters.md
-docs/Plot.md
 docs/PlotOperator.md
 docs/PlotOutputFormat.md
 docs/PlotResultDescriptor.md
-docs/PlotUpdate.md
 docs/PlotsApi.md
 docs/PointInPolygonFilter.md
 docs/PointInPolygonFilterSource.md
@@ -266,10 +264,13 @@ docs/PolygonRasterizationValueConstant.md
 docs/PolygonRasterizationValueCount.md
 docs/PolygonSymbology.md
 docs/ProcessingGraph.md
+docs/ProcessingGraphReadStatus.md
 docs/ProcessingGraphsApi.md
 docs/Project.md
 docs/ProjectLayer.md
+docs/ProjectLayerUpdate.md
 docs/ProjectListing.md
+docs/ProjectOrderBy.md
 docs/ProjectResource.md
 docs/ProjectUpdateToken.md
 docs/ProjectVersion.md
@@ -286,6 +287,7 @@ docs/RasterBandDescriptor.md
 docs/RasterColorizer.md
 docs/RasterDataType.md
 docs/RasterDatasetFromProcessingGraph.md
+docs/RasterFootprints.md
 docs/RasterOperator.md
 docs/RasterPropertiesEntryType.md
 docs/RasterPropertiesKey.md
@@ -355,6 +357,7 @@ docs/StacAssetBand.md
 docs/StacCoarserAsset.md
 docs/StacDataProviderDefinition.md
 docs/StacGrid.md
+docs/StacItemTime.md
 docs/StacProviderAuthentication.md
 docs/StacProviderDataset.md
 docs/StacProviderDatasetBand.md
@@ -414,6 +417,8 @@ docs/TimeShiftParameters.md
 docs/TimeShiftParametersAbsolute.md
 docs/TimeShiftParametersRelative.md
 docs/TimeStep.md
+docs/TimeStepFootprint.md
+docs/TimeStepFootprintStatus.md
 docs/TypedDataProviderDefinition.md
 docs/TypedGeometry.md
 docs/TypedGeometryMultiLineString.md
@@ -731,11 +736,9 @@ geoengine_api_client/models/permission_request.py
 geoengine_api_client/models/pie_chart.py
 geoengine_api_client/models/pie_chart_count_type.py
 geoengine_api_client/models/pie_chart_parameters.py
-geoengine_api_client/models/plot.py
 geoengine_api_client/models/plot_operator.py
 geoengine_api_client/models/plot_output_format.py
 geoengine_api_client/models/plot_result_descriptor.py
-geoengine_api_client/models/plot_update.py
 geoengine_api_client/models/point_in_polygon_filter.py
 geoengine_api_client/models/point_in_polygon_filter_source.py
 geoengine_api_client/models/point_symbology.py
@@ -752,9 +755,12 @@ geoengine_api_client/models/polygon_rasterization_value_constant.py
 geoengine_api_client/models/polygon_rasterization_value_count.py
 geoengine_api_client/models/polygon_symbology.py
 geoengine_api_client/models/processing_graph.py
+geoengine_api_client/models/processing_graph_read_status.py
 geoengine_api_client/models/project.py
 geoengine_api_client/models/project_layer.py
+geoengine_api_client/models/project_layer_update.py
 geoengine_api_client/models/project_listing.py
+geoengine_api_client/models/project_order_by.py
 geoengine_api_client/models/project_resource.py
 geoengine_api_client/models/project_update_token.py
 geoengine_api_client/models/project_version.py
@@ -770,6 +776,7 @@ geoengine_api_client/models/raster_band_descriptor.py
 geoengine_api_client/models/raster_colorizer.py
 geoengine_api_client/models/raster_data_type.py
 geoengine_api_client/models/raster_dataset_from_processing_graph.py
+geoengine_api_client/models/raster_footprints.py
 geoengine_api_client/models/raster_operator.py
 geoengine_api_client/models/raster_properties_entry_type.py
 geoengine_api_client/models/raster_properties_key.py
@@ -837,6 +844,7 @@ geoengine_api_client/models/stac_asset_band.py
 geoengine_api_client/models/stac_coarser_asset.py
 geoengine_api_client/models/stac_data_provider_definition.py
 geoengine_api_client/models/stac_grid.py
+geoengine_api_client/models/stac_item_time.py
 geoengine_api_client/models/stac_provider_authentication.py
 geoengine_api_client/models/stac_provider_dataset.py
 geoengine_api_client/models/stac_provider_dataset_band.py
@@ -895,6 +903,8 @@ geoengine_api_client/models/time_shift_parameters.py
 geoengine_api_client/models/time_shift_parameters_absolute.py
 geoengine_api_client/models/time_shift_parameters_relative.py
 geoengine_api_client/models/time_step.py
+geoengine_api_client/models/time_step_footprint.py
+geoengine_api_client/models/time_step_footprint_status.py
 geoengine_api_client/models/typed_data_provider_definition.py
 geoengine_api_client/models/typed_geometry.py
 geoengine_api_client/models/typed_geometry_multi_line_string.py
@@ -1204,11 +1214,9 @@ test/test_permissions_api.py
 test/test_pie_chart.py
 test/test_pie_chart_count_type.py
 test/test_pie_chart_parameters.py
-test/test_plot.py
 test/test_plot_operator.py
 test/test_plot_output_format.py
 test/test_plot_result_descriptor.py
-test/test_plot_update.py
 test/test_plots_api.py
 test/test_point_in_polygon_filter.py
 test/test_point_in_polygon_filter_source.py
@@ -1226,10 +1234,13 @@ test/test_polygon_rasterization_value_constant.py
 test/test_polygon_rasterization_value_count.py
 test/test_polygon_symbology.py
 test/test_processing_graph.py
+test/test_processing_graph_read_status.py
 test/test_processing_graphs_api.py
 test/test_project.py
 test/test_project_layer.py
+test/test_project_layer_update.py
 test/test_project_listing.py
+test/test_project_order_by.py
 test/test_project_resource.py
 test/test_project_update_token.py
 test/test_project_version.py
@@ -1246,6 +1257,7 @@ test/test_raster_band_descriptor.py
 test/test_raster_colorizer.py
 test/test_raster_data_type.py
 test/test_raster_dataset_from_processing_graph.py
+test/test_raster_footprints.py
 test/test_raster_operator.py
 test/test_raster_properties_entry_type.py
 test/test_raster_properties_key.py
@@ -1315,6 +1327,7 @@ test/test_stac_asset_band.py
 test/test_stac_coarser_asset.py
 test/test_stac_data_provider_definition.py
 test/test_stac_grid.py
+test/test_stac_item_time.py
 test/test_stac_provider_authentication.py
 test/test_stac_provider_dataset.py
 test/test_stac_provider_dataset_band.py
@@ -1374,6 +1387,8 @@ test/test_time_shift_parameters.py
 test/test_time_shift_parameters_absolute.py
 test/test_time_shift_parameters_relative.py
 test/test_time_step.py
+test/test_time_step_footprint.py
+test/test_time_step_footprint_status.py
 test/test_typed_data_provider_definition.py
 test/test_typed_geometry.py
 test/test_typed_geometry_multi_line_string.py

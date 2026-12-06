@@ -1,16 +1,26 @@
-import {NO_ERRORS_SCHEMA} from '@angular/core';
+import {ESCAPE} from '@angular/cdk/keycodes';
+import {NO_ERRORS_SCHEMA, WritableSignal, signal} from '@angular/core';
 import {ComponentFixture, TestBed} from '@angular/core/testing';
 import {MatButtonToggleModule} from '@angular/material/button-toggle';
 import {MatIconRegistry} from '@angular/material/icon';
 import {MatListModule} from '@angular/material/list';
 import {MatMenuModule} from '@angular/material/menu';
 import {MatProgressBarModule} from '@angular/material/progress-bar';
+import {MatDrawer} from '@angular/material/sidenav';
 import {By, DomSanitizer} from '@angular/platform-browser';
 import {provideRouter} from '@angular/router';
 import {of} from 'rxjs';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
-import {SpatialReference, Time, UserService} from '@geoengine/common';
-import {CoreModule, DEFAULT_CORE_CONFIG, MapContainerComponent, MapService, ProjectService, SpatialReferenceService} from '@geoengine/core';
+import {LayersService, SpatialReference, Time, UserService} from '@geoengine/common';
+import {
+    CoreModule,
+    DEFAULT_CORE_CONFIG,
+    MapContainerComponent,
+    MapService,
+    ProjectService,
+    ReadStatusService,
+    SpatialReferenceService,
+} from '@geoengine/core';
 import {AppConfig} from '../app-config.service';
 import {MainComponent} from './main.component';
 import {EOdysseyLayerService} from '../layers/layers.service';
@@ -18,8 +28,10 @@ import {EOdysseyLayerService} from '../layers/layers.service';
 // Keep the real toolbar and bindings; the map and its HTTP requests are tested in core.
 describe('EOdyssey debug reprojection', () => {
     let fixture: ComponentFixture<MainComponent>;
+    let rateLimited: WritableSignal<boolean>;
 
     beforeEach(async () => {
+        rateLimited = signal(false);
         vi.stubGlobal(
             'ResizeObserver',
             class {
@@ -53,6 +65,8 @@ describe('EOdyssey debug reprojection', () => {
                     },
                 },
                 {provide: SpatialReferenceService, useValue: {reprojectExtent: vi.fn()}},
+                {provide: LayersService, useValue: {registerAndGetLayerProcessingGraphId: vi.fn().mockResolvedValue('graph')}},
+                {provide: ReadStatusService, useValue: {throttled: vi.fn(() => rateLimited)}},
                 {
                     provide: EOdysseyLayerService,
                     useValue: {
@@ -93,6 +107,21 @@ describe('EOdyssey debug reprojection', () => {
         fixture.detectChanges();
     }
 
+    it('tells the user while the data source rate limits the tiles', () => {
+        const hint = (): Element | null => (fixture.nativeElement as HTMLElement).querySelector('.rate-limit-prompt');
+        fixture.detectChanges();
+        expect(hint()).toBeNull();
+
+        rateLimited.set(true);
+        fixture.detectChanges();
+        expect(hint()?.getAttribute('role')).toBe('status');
+        expect(hint()?.textContent).toContain('limiting requests');
+
+        rateLimited.set(false);
+        fixture.detectChanges();
+        expect(hint()).toBeNull();
+    });
+
     it('keeps backend reprojection and hides the controls without debug', () => {
         fixture.detectChanges();
         expect((fixture.nativeElement as HTMLElement).querySelector('mat-button-toggle-group')).toBeNull();
@@ -132,5 +161,16 @@ describe('EOdyssey debug reprojection', () => {
         fixture.componentRef.setInput('debug', 'false');
         fixture.detectChanges();
         expect(tms()).toBe('CustomWebMercator');
+    });
+
+    it('keeps the sidebar open when Escape is pressed inside it', () => {
+        fixture.detectChanges();
+        const drawer = fixture.debugElement.query(By.directive(MatDrawer));
+        // An open select keeps focus on its trigger in the drawer, so its Escape bubbles up to the drawer.
+        (drawer.nativeElement as HTMLElement)
+            .querySelector('.drawer-main')!
+            .dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', keyCode: ESCAPE, bubbles: true}));
+        fixture.detectChanges();
+        expect(drawer.injector.get(MatDrawer).opened).toBe(true);
     });
 });

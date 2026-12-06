@@ -22,6 +22,10 @@ Name | Type
 `cacheTtlSecs` | number
 `stacGrid` | [StacGrid](StacGrid.md)
 `maxConcurrentCellSearches` | number
+`datetimeFrequencyAggregation` | boolean
+`timeBounds` | [TimeInterval](TimeInterval.md)
+`itemTime` | [StacItemTime](StacItemTime.md)
+`maxConcurrentAssetProbes` | number
 
 ## Example
 
@@ -46,6 +50,10 @@ const example = {
   "cacheTtlSecs": null,
   "stacGrid": null,
   "maxConcurrentCellSearches": null,
+  "datetimeFrequencyAggregation": null,
+  "timeBounds": null,
+  "itemTime": null,
+  "maxConcurrentAssetProbes": null,
 } satisfies StacDataProviderDefinition
 
 console.log(example)

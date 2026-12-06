@@ -276,11 +276,9 @@ __all__ = [
     "PieChart",
     "PieChartCountType",
     "PieChartParameters",
-    "Plot",
     "PlotOperator",
     "PlotOutputFormat",
     "PlotResultDescriptor",
-    "PlotUpdate",
     "PointInPolygonFilter",
     "PointInPolygonFilterSource",
     "PointSymbology",
@@ -297,9 +295,12 @@ __all__ = [
     "PolygonRasterizationValueCount",
     "PolygonSymbology",
     "ProcessingGraph",
+    "ProcessingGraphReadStatus",
     "Project",
     "ProjectLayer",
+    "ProjectLayerUpdate",
     "ProjectListing",
+    "ProjectOrderBy",
     "ProjectResource",
     "ProjectUpdateToken",
     "ProjectVersion",
@@ -315,6 +316,7 @@ __all__ = [
     "RasterColorizer",
     "RasterDataType",
     "RasterDatasetFromProcessingGraph",
+    "RasterFootprints",
     "RasterOperator",
     "RasterPropertiesEntryType",
     "RasterPropertiesKey",
@@ -382,6 +384,7 @@ __all__ = [
     "StacCoarserAsset",
     "StacDataProviderDefinition",
     "StacGrid",
+    "StacItemTime",
     "StacProviderAuthentication",
     "StacProviderDataset",
     "StacProviderDatasetBand",
@@ -440,6 +443,8 @@ __all__ = [
     "TimeShiftParametersAbsolute",
     "TimeShiftParametersRelative",
     "TimeStep",
+    "TimeStepFootprint",
+    "TimeStepFootprintStatus",
     "TypedDataProviderDefinition",
     "TypedGeometry",
     "TypedGeometryMultiLineString",
@@ -764,11 +769,9 @@ from geoengine_api_client.models.permission_request import PermissionRequest as 
 from geoengine_api_client.models.pie_chart import PieChart as PieChart
 from geoengine_api_client.models.pie_chart_count_type import PieChartCountType as PieChartCountType
 from geoengine_api_client.models.pie_chart_parameters import PieChartParameters as PieChartParameters
-from geoengine_api_client.models.plot import Plot as Plot
 from geoengine_api_client.models.plot_operator import PlotOperator as PlotOperator
 from geoengine_api_client.models.plot_output_format import PlotOutputFormat as PlotOutputFormat
 from geoengine_api_client.models.plot_result_descriptor import PlotResultDescriptor as PlotResultDescriptor
-from geoengine_api_client.models.plot_update import PlotUpdate as PlotUpdate
 from geoengine_api_client.models.point_in_polygon_filter import PointInPolygonFilter as PointInPolygonFilter
 from geoengine_api_client.models.point_in_polygon_filter_source import PointInPolygonFilterSource as PointInPolygonFilterSource
 from geoengine_api_client.models.point_symbology import PointSymbology as PointSymbology
@@ -785,9 +788,12 @@ from geoengine_api_client.models.polygon_rasterization_value_constant import Pol
 from geoengine_api_client.models.polygon_rasterization_value_count import PolygonRasterizationValueCount as PolygonRasterizationValueCount
 from geoengine_api_client.models.polygon_symbology import PolygonSymbology as PolygonSymbology
 from geoengine_api_client.models.processing_graph import ProcessingGraph as ProcessingGraph
+from geoengine_api_client.models.processing_graph_read_status import ProcessingGraphReadStatus as ProcessingGraphReadStatus
 from geoengine_api_client.models.project import Project as Project
 from geoengine_api_client.models.project_layer import ProjectLayer as ProjectLayer
+from geoengine_api_client.models.project_layer_update import ProjectLayerUpdate as ProjectLayerUpdate
 from geoengine_api_client.models.project_listing import ProjectListing as ProjectListing
+from geoengine_api_client.models.project_order_by import ProjectOrderBy as ProjectOrderBy
 from geoengine_api_client.models.project_resource import ProjectResource as ProjectResource
 from geoengine_api_client.models.project_update_token import ProjectUpdateToken as ProjectUpdateToken
 from geoengine_api_client.models.project_version import ProjectVersion as ProjectVersion
@@ -803,6 +809,7 @@ from geoengine_api_client.models.raster_band_descriptor import RasterBandDescrip
 from geoengine_api_client.models.raster_colorizer import RasterColorizer as RasterColorizer
 from geoengine_api_client.models.raster_data_type import RasterDataType as RasterDataType
 from geoengine_api_client.models.raster_dataset_from_processing_graph import RasterDatasetFromProcessingGraph as RasterDatasetFromProcessingGraph
+from geoengine_api_client.models.raster_footprints import RasterFootprints as RasterFootprints
 from geoengine_api_client.models.raster_operator import RasterOperator as RasterOperator
 from geoengine_api_client.models.raster_properties_entry_type import RasterPropertiesEntryType as RasterPropertiesEntryType
 from geoengine_api_client.models.raster_properties_key import RasterPropertiesKey as RasterPropertiesKey
@@ -870,6 +877,7 @@ from geoengine_api_client.models.stac_asset_band import StacAssetBand as StacAss
 from geoengine_api_client.models.stac_coarser_asset import StacCoarserAsset as StacCoarserAsset
 from geoengine_api_client.models.stac_data_provider_definition import StacDataProviderDefinition as StacDataProviderDefinition
 from geoengine_api_client.models.stac_grid import StacGrid as StacGrid
+from geoengine_api_client.models.stac_item_time import StacItemTime as StacItemTime
 from geoengine_api_client.models.stac_provider_authentication import StacProviderAuthentication as StacProviderAuthentication
 from geoengine_api_client.models.stac_provider_dataset import StacProviderDataset as StacProviderDataset
 from geoengine_api_client.models.stac_provider_dataset_band import StacProviderDatasetBand as StacProviderDatasetBand
@@ -928,6 +936,8 @@ from geoengine_api_client.models.time_shift_parameters import TimeShiftParameter
 from geoengine_api_client.models.time_shift_parameters_absolute import TimeShiftParametersAbsolute as TimeShiftParametersAbsolute
 from geoengine_api_client.models.time_shift_parameters_relative import TimeShiftParametersRelative as TimeShiftParametersRelative
 from geoengine_api_client.models.time_step import TimeStep as TimeStep
+from geoengine_api_client.models.time_step_footprint import TimeStepFootprint as TimeStepFootprint
+from geoengine_api_client.models.time_step_footprint_status import TimeStepFootprintStatus as TimeStepFootprintStatus
 from geoengine_api_client.models.typed_data_provider_definition import TypedDataProviderDefinition as TypedDataProviderDefinition
 from geoengine_api_client.models.typed_geometry import TypedGeometry as TypedGeometry
 from geoengine_api_client.models.typed_geometry_multi_line_string import TypedGeometryMultiLineString as TypedGeometryMultiLineString

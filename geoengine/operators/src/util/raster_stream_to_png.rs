@@ -561,6 +561,17 @@ mod tests {
         ) -> Result<BoxStream<'a, Result<TimeInterval>>> {
             self.inner.time_query(query, ctx).await
         }
+
+        async fn _footprint_query<'a>(
+            &'a self,
+            query: RasterQueryRectangle,
+            _detail: crate::engine::FootprintDetail,
+            ctx: &'a dyn crate::engine::QueryContext,
+        ) -> Result<futures::stream::BoxStream<'a, Result<crate::engine::Footprint>>> {
+            Ok(crate::engine::unknown_footprints(
+                self.time_query(query.time_interval(), ctx).await?,
+            ))
+        }
     }
 
     #[tokio::test]

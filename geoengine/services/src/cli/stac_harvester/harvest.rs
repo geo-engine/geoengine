@@ -8,6 +8,7 @@ use geoengine_datatypes::{
     raster::{GeoTransform, GridBoundingBox2D, GridIdx2D},
     spatial_reference::{SpatialReference, SpatialReferenceAuthority, SpatialReferenceOption},
 };
+use geoengine_operators::source::gdal_worker_process::NoopReadStatusListener;
 use geoengine_operators::{
     engine::{RasterOperator, TypedOperator},
     source::{MultiBandGdalSource, MultiBandGdalSourceParameters},
@@ -935,8 +936,9 @@ async fn query_item_collection_internal(
             query_params,
         } => {
             let request = client.get(query_url).query(&query_params);
-            let item_collection: stac::ItemCollection =
-                client.execute_json(request, &RetryPolicy::new()).await?;
+            let item_collection: stac::ItemCollection = client
+                .execute_json(request, &RetryPolicy::new(), &NoopReadStatusListener)
+                .await?;
 
             let new_state = item_collection
                 .links
@@ -950,8 +952,9 @@ async fn query_item_collection_internal(
         }
         QueryState::NextPage { next_url } => {
             let request = client.get(next_url);
-            let item_collection: stac::ItemCollection =
-                client.execute_json(request, &RetryPolicy::new()).await?;
+            let item_collection: stac::ItemCollection = client
+                .execute_json(request, &RetryPolicy::new(), &NoopReadStatusListener)
+                .await?;
 
             let new_state = item_collection
                 .links
@@ -1715,6 +1718,7 @@ mod tests {
     /// code on the item properties (`proj:epsg`), so this exercises the version-aware
     /// parsing in `try_create_tile_for_band`. The item fixture is a recorded response
     /// from the element84 STAC API and contains no external dependencies.
+    #[allow(clippy::too_many_lines)]
     #[test]
     fn test_process_harvest_item_recovers_v1_0_0_item() {
         use geoengine_datatypes::{dataset::DataProviderId, util::Identifier};
@@ -1756,6 +1760,10 @@ mod tests {
             cache_ttl_secs: None,
             stac_grid: None,
             max_concurrent_cell_searches: None,
+            datetime_frequency_aggregation: None,
+            time_bounds: None,
+            item_time: None,
+            max_concurrent_asset_probes: None,
         };
 
         let items: stac::ItemCollection = serde_json::from_str(include_str!(

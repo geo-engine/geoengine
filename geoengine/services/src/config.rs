@@ -5,6 +5,7 @@ use config::{Config, ConfigError, Environment, File, Map, Source, Value, ValueKi
 use geoengine_datatypes::operations::image::RasterColorizer;
 use geoengine_datatypes::primitives::{CacheTtlSeconds, MAX_CACHE_TTL_SECONDS, TimeInterval};
 use geoengine_datatypes::util::test::TestDefault;
+use geoengine_expression::ExpressionDependencies;
 use geoengine_operators::cache::new_raster_cache::{
     BlockReadMode, DEFAULT_MIN_BLOCK_TTL_SECONDS, NewRasterCacheEnum,
 };
@@ -253,6 +254,10 @@ pub struct QueryContext {
     pub multi_band_gdal_source_read_ahead: NonZeroUsize,
     /// Sub-queries of one query that may run at once, see `QueryParallelism`
     pub available_parallelism_per_query: usize,
+    /// The most boxes a footprint keeps for one time step. Footprints with more boxes are merged.
+    pub footprint_boxes_per_step_limit: usize,
+    /// The most output tiles whose source an operator visits for a footprint query, see `Settings-default.toml`.
+    pub footprint_tiles_limit: usize,
     /// Upper limit in MB for the memory that a `Warp` with the downsampling method `mode` keeps per
     /// output tile
     pub warp_mode_max_memory_per_tile_mb: NonZeroUsize,
@@ -291,8 +296,11 @@ pub struct Expression {
     pub library_sweep_interval_seconds: NonZeroU64,
     /// Cache size for libraries in MB
     pub library_cache_size_in_mb: u64,
-    /// Directory for the build of the dependencies and the libraries
+    /// Directory for the libraries
     pub workspace_path: PathBuf,
+    /// Directory with the dependencies built with this binary, empty or missing for the build directory
+    #[serde(default)]
+    pub dependencies_path: Option<PathBuf>,
     /// Max. number of compilers running at the same time
     pub max_concurrent_compilations: NonZeroUsize,
 }
@@ -309,6 +317,12 @@ impl From<Expression> for ExpressionCacheConfig {
             max_cache_size_in_bytes: config.library_cache_size_in_mb.saturating_mul(1024 * 1024),
             max_concurrent_compilations: config.max_concurrent_compilations,
             workspace_path: config.workspace_path,
+            dependencies_path: config
+                .dependencies_path
+                .filter(|path| !path.as_os_str().is_empty())
+                .unwrap_or_else(|| {
+                    ExpressionDependencies::default_dependencies_dir().to_path_buf()
+                }),
         }
     }
 }
@@ -329,6 +343,7 @@ impl ConfigElement for ProcessingRuntime {
 pub struct DatasetService {
     pub list_limit: u32,
     pub json_size_limit: usize,
+    pub loading_info_part_steps: usize,
 }
 
 impl ConfigElement for DatasetService {
@@ -597,6 +612,19 @@ pub struct GdalProcessPool {
     pub header_cache_entries: NonZeroUsize,
     #[serde(default)]
     pub worker: GdalProcessPoolWorkerConfig,
+    pub throttling: GdalProcessPoolThrottling,
+}
+
+/// How rate limits of data sources that GDAL workers read from are handled.
+#[serde_with::serde_as]
+#[derive(Debug, Clone, Copy, Deserialize)]
+pub struct GdalProcessPoolThrottling {
+    /// Without a new rate limit for this long after the last of the pauses that its rate limits
+    /// announced ends, a processing graph is not reported as waiting for rate limited reads
+    /// anymore. Whole seconds in the settings.
+    #[serde(rename = "status_expiry_seconds")]
+    #[serde_as(as = "serde_with::DurationSeconds<u64>")]
+    pub status_expiry: Duration,
 }
 
 impl GdalProcessPool {
@@ -631,6 +659,8 @@ pub struct GdalProcessPoolWorkerConfig {
     pub logging: WorkerLoggingConfig,
     #[serde(default)]
     pub open_telemetry: OpenTelemetryConfig,
+    #[serde(default)]
+    pub retry: geoengine_operators::source::gdal_worker_process::WorkerRetryConfig,
 }
 
 #[derive(Debug, Deserialize)]
@@ -709,6 +739,7 @@ impl From<GdalProcessPoolWorkerConfig>
                 enabled: config.open_telemetry.enabled,
                 endpoint: config.open_telemetry.endpoint,
             },
+            retry: config.retry,
         }
     }
 }
@@ -938,6 +969,19 @@ pub struct StacCache {
     pub size_in_mb: usize,
     /// TTL in seconds for STAC query cache entries.
     pub ttl_secs: u64,
+    /// Number of time steps of one part (chunk) of an answer, and of one footprint search per grid
+    /// cell. The result is stored per step. Chunks start at the origin of the time axis, not at months.
+    pub search_chunk_steps: std::num::NonZeroU32,
+    /// Footprint queries needing more searches than this, for one chunk of time steps or for the
+    /// cells of one time step that are not cached, are rejected as too large, see
+    /// `Settings-default.toml`.
+    pub max_footprint_searches: usize,
+    /// Number of aggregations of a calendar kept, one per view box and chunk.
+    pub max_aggregations: u64,
+    /// TTL in seconds of the temporal extent of a collection, kept also without a query cache.
+    pub collection_time_ttl_secs: u64,
+    /// TTL in seconds of a failed request for the temporal extent of a collection.
+    pub collection_time_failure_ttl_secs: u64,
 }
 
 impl TestDefault for StacCache {
@@ -945,6 +989,11 @@ impl TestDefault for StacCache {
         Self {
             size_in_mb: 1_000, // 1 GB
             ttl_secs: 3_600,
+            search_chunk_steps: std::num::NonZeroU32::new(30).expect("is not zero"),
+            max_footprint_searches: 50,
+            max_aggregations: 1_000,
+            collection_time_ttl_secs: 3_600,
+            collection_time_failure_ttl_secs: 60,
         }
     }
 }
@@ -1007,6 +1056,10 @@ mod tests {
 
         assert_eq!(config.max_cache_size_in_bytes, 1024 * 1024 * 1024);
         assert_eq!(config.workspace_path, PathBuf::from("expression_workspace"));
+        assert_eq!(
+            config.dependencies_path,
+            ExpressionDependencies::default_dependencies_dir()
+        );
     }
 
     #[test]
@@ -1068,6 +1121,9 @@ mod tests {
             header_cache_entries:
                 geoengine_operators::source::gdal_worker_process::DEFAULT_HEADER_CACHE_ENTRIES,
             worker: GdalProcessPoolWorkerConfig::default(),
+            throttling: GdalProcessPoolThrottling {
+                status_expiry: Duration::from_secs(30),
+            },
         }
     }
 
@@ -1133,23 +1189,89 @@ mod tests {
     }
 
     #[test]
+    fn it_reads_the_worker_retry_limits() {
+        use geoengine_operators::source::gdal_worker_process::WorkerRetryConfig;
+
+        let retry = |local: Option<&str>, env: Option<&str>| {
+            worker_config(local, "RETRY__MAX_DURATION_SECONDS", env).retry
+        };
+
+        assert_eq!(retry(None, None), WorkerRetryConfig::default());
+        assert_eq!(
+            retry(None, None),
+            WorkerRetryConfig {
+                max_backoff: Duration::from_secs(8),
+                max_duration: Duration::from_secs(180),
+                rate_limit_wait_in_worker: Duration::from_secs(2),
+            }
+        );
+        // a local file may set one limit and keeps the other; the environment wins
+        let local = "[gdal_process_pool.worker.retry]\nmax_backoff_seconds = 2\n";
+        assert_eq!(
+            retry(Some(local), None),
+            WorkerRetryConfig {
+                max_backoff: Duration::from_secs(2),
+                ..WorkerRetryConfig::default()
+            }
+        );
+        assert_eq!(
+            retry(Some(local), Some("20")),
+            WorkerRetryConfig {
+                max_backoff: Duration::from_secs(2),
+                max_duration: Duration::from_secs(20),
+                ..WorkerRetryConfig::default()
+            }
+        );
+    }
+
+    #[test]
+    fn it_reads_the_status_expiry_of_rate_limits_in_seconds() {
+        let expiry = |env: Option<&str>| {
+            let config = Config::builder()
+                .add_source(default_settings())
+                .add_source(
+                    Environment::with_prefix("geoengine")
+                        .separator("__")
+                        .source(Some(
+                            env.map(|env| {
+                                (
+                                "GEOENGINE__GDAL_PROCESS_POOL__THROTTLING__STATUS_EXPIRY_SECONDS"
+                                    .to_string(),
+                                env.to_string(),
+                            )
+                            })
+                            .into_iter()
+                            .collect(),
+                        )),
+                )
+                .build()
+                .unwrap();
+            let pool: GdalProcessPool = config.get(GdalProcessPool::KEY).unwrap();
+            pool.throttling.status_expiry
+        };
+
+        assert_eq!(expiry(None), Duration::from_secs(30));
+        assert_eq!(expiry(Some("5")), Duration::from_secs(5));
+    }
+
+    #[test]
     fn it_lets_the_order_of_the_settings_decide_a_worker_environment_variable() {
-        let gaps = |local: Option<&str>, env: Option<&str>| {
-            worker_config(local, "ENVIRONMENT__OPJ_PLT_MIN_GAP", env)
+        let searches = |local: Option<&str>, env: Option<&str>| {
+            worker_config(local, "ENVIRONMENT__OPJ_TILE_SEARCH", env)
                 .environment
                 .into_iter()
-                .filter(|(name, _)| name.eq_ignore_ascii_case("OPJ_PLT_MIN_GAP"))
+                .filter(|(name, _)| name.eq_ignore_ascii_case("OPJ_TILE_SEARCH"))
                 .collect::<Vec<_>>()
         };
-        let gap = |size: &str| vec![("OPJ_PLT_MIN_GAP".to_string(), size.to_string())];
+        let search = |value: &str| vec![("OPJ_TILE_SEARCH".to_string(), value.to_string())];
         let local =
-            |name: &str| format!("[gdal_process_pool.worker.environment]\n{name} = \"131072\"\n");
+            |name: &str| format!("[gdal_process_pool.worker.environment]\n{name} = \"YES\"\n");
 
-        // the default sets no such variable, but one BLAS thread; a local table keeps those
-        assert_eq!(gaps(None, None), vec![]);
-        for local in [None, Some(local("OPJ_PLT_MIN_GAP"))] {
+        // the default leaves the search unset and sets one BLAS thread; a local table keeps those
+        assert_eq!(searches(None, None), vec![]);
+        for local in [None, Some(local("OPJ_TILE_SEARCH"))] {
             let mut environment =
-                worker_config(local.as_deref(), "ENVIRONMENT__OPJ_PLT_MIN_GAP", None).environment;
+                worker_config(local.as_deref(), "ENVIRONMENT__OPJ_TILE_SEARCH", None).environment;
             environment.retain(|(name, _)| name.ends_with("_NUM_THREADS"));
             environment.sort();
             assert_eq!(
@@ -1158,13 +1280,13 @@ mod tests {
                     .map(|(name, value)| (name.to_string(), value.to_string()))
             );
         }
-        assert_eq!(gaps(None, Some("65536")), gap("65536"));
+        assert_eq!(searches(None, Some("YES")), search("YES"));
         // a local file sets it in any spelling, as one upper-case name; the environment wins
-        for name in ["OPJ_PLT_MIN_GAP", "opj_plt_min_gap", "Opj_Plt_Min_Gap"] {
-            assert_eq!(gaps(Some(&local(name)), None), gap("131072"), "{name}");
+        for name in ["OPJ_TILE_SEARCH", "opj_tile_search", "Opj_Tile_Search"] {
+            assert_eq!(searches(Some(&local(name)), None), search("YES"), "{name}");
             assert_eq!(
-                gaps(Some(&local(name)), Some("65536")),
-                gap("65536"),
+                searches(Some(&local(name)), Some("NO")),
+                search("NO"),
                 "{name}"
             );
         }
