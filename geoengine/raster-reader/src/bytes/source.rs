@@ -84,17 +84,47 @@ pub struct Fetch {
     pub miss_bytes: u64,
 }
 
-/// What one read cost, for logging.
+/// What one read cost, for logging. Over all reads, `bytes + joined_bytes` are the bytes downloaded
+/// and `requests` the requests sent.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ReadStats {
     /// requests this read sent
     pub requests: u64,
     /// bytes its requests downloaded
     pub bytes: u64,
+    /// requests of other reads that still waited for a connection and took chunks of this read
+    /// along: no request of its own
+    pub joined_requests: u64,
+    /// bytes it added to those requests
+    pub joined_bytes: u64,
     /// chunks served from the cache
     pub cached_chunks: u64,
     /// chunks another read was downloading, which this one awaited
     pub shared_chunks: u64,
+}
+
+impl ReadStats {
+    /// Counts `bytes` of a request of this read (`new`) or of one it joined.
+    fn count_request(&mut self, new: bool, bytes: u64) {
+        if new {
+            self.requests += 1;
+            self.bytes += bytes;
+        } else {
+            self.joined_requests += 1;
+            self.joined_bytes += bytes;
+        }
+    }
+}
+
+impl std::ops::AddAssign for ReadStats {
+    fn add_assign(&mut self, other: Self) {
+        self.requests += other.requests;
+        self.bytes += other.bytes;
+        self.joined_requests += other.joined_requests;
+        self.joined_bytes += other.joined_bytes;
+        self.cached_chunks += other.cached_chunks;
+        self.shared_chunks += other.shared_chunks;
+    }
 }
 
 /// A version of a remote file: its `ETag`, or its size and modification time.
@@ -377,8 +407,7 @@ impl ByteSource {
                         .collect();
                     let bytes = (request.end * cs).min(file.size) - request.start * cs;
                     let (download, new) = self.start_download(file, &mut downloads, request);
-                    stats.requests += u64::from(new);
-                    stats.bytes += bytes;
+                    stats.count_request(new, bytes);
                     pending.push((download, taken));
                 }
             }

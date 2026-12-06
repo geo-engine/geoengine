@@ -38,6 +38,8 @@ pub(super) struct TiffReader {
 struct Counters {
     requests: AtomicU64,
     bytes: AtomicU64,
+    joined_requests: AtomicU64,
+    joined_bytes: AtomicU64,
     cached_chunks: AtomicU64,
     shared_chunks: AtomicU64,
 }
@@ -64,6 +66,8 @@ impl TiffReader {
         ReadStats {
             requests: get(&self.stats.requests),
             bytes: get(&self.stats.bytes),
+            joined_requests: get(&self.stats.joined_requests),
+            joined_bytes: get(&self.stats.joined_bytes),
             cached_chunks: get(&self.stats.cached_chunks),
             shared_chunks: get(&self.stats.shared_chunks),
         }
@@ -86,6 +90,8 @@ impl AsyncFileReader for TiffReader {
         let add = |counter: &AtomicU64, n: u64| counter.fetch_add(n, Ordering::Relaxed);
         add(&self.stats.requests, stats.requests);
         add(&self.stats.bytes, stats.bytes);
+        add(&self.stats.joined_requests, stats.joined_requests);
+        add(&self.stats.joined_bytes, stats.joined_bytes);
         add(&self.stats.cached_chunks, stats.cached_chunks);
         add(&self.stats.shared_chunks, stats.shared_chunks);
         Ok(bytes)

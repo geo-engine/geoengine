@@ -713,10 +713,7 @@ async fn read(
     stats: &mut ReadStats,
 ) -> Result<Vec<Bytes>> {
     let (bytes, cost) = source.read(file, ranges).await?;
-    stats.requests += cost.requests;
-    stats.bytes += cost.bytes;
-    stats.cached_chunks += cost.cached_chunks;
-    stats.shared_chunks += cost.shared_chunks;
+    *stats += cost;
     Ok(bytes)
 }
 
