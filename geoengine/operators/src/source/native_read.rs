@@ -244,13 +244,20 @@ impl NativeRasterReader {
         params: &GdalDatasetParameters,
     ) -> Result<Option<RasterInfo>, LevelReadError> {
         let location = self.location_or_not_read(params)?;
-        match self.store.open_cog(&location).await {
-            Ok(file) => Ok(Some(raster_info(file.header()))),
-            Err(error) => self
-                .missing_or_error(error, params, &location)
-                .await
-                .map(|()| None),
+        // a file replaced while it is opened is opened once more
+        for _ in 0..2 {
+            match self.store.open_cog(&location).await {
+                Ok(file) => return Ok(Some(raster_info(file.header()))),
+                Err(ReaderError::Changed { .. }) => {}
+                Err(error) => {
+                    return self
+                        .missing_or_error(error, params, &location)
+                        .await
+                        .map(|()| None);
+                }
+            }
         }
+        Err(self.kept_changing(location, params).await)
     }
 
     async fn read_window<T: Pixel + GdalType + FromPrimitive>(
@@ -261,10 +268,11 @@ impl NativeRasterReader {
     ) -> Result<LevelRead<T>, LevelReadError> {
         let location = self.location_or_not_read(params)?;
         // a file replaced since it was opened is opened once more
-        for attempt in 0..2 {
+        for _ in 0..2 {
             let started = Instant::now();
             let file = match self.store.open_cog(&location).await {
                 Ok(file) => file,
+                Err(ReaderError::Changed { .. }) => continue,
                 Err(error) => {
                     return self
                         .missing_or_error(error, params, &location)
@@ -302,7 +310,11 @@ impl NativeRasterReader {
                 .await
             {
                 Ok(read) => read,
-                Err(ReaderError::Changed { .. }) if attempt == 0 => continue,
+                Err(ReaderError::Changed { .. }) => continue,
+                // too much for this read, not for the file: GDAL reads this one, the reader the next
+                Err(error @ ReaderError::LimitExceeded { .. }) => {
+                    return Err(LevelReadError::not_read(file_name(params), error));
+                }
                 Err(error) => {
                     return self
                         .missing_or_error(error, params, &location)
@@ -349,12 +361,18 @@ impl NativeRasterReader {
                 properties: properties(header, params),
             }));
         }
-        // e.g. a server whose nodes answer with different versions: leave it to another source
+        Err(self.kept_changing(location, params).await)
+    }
+
+    /// A file that changed twice while it was read, e.g. on a server whose nodes answer with
+    /// different versions: left to another source.
+    async fn kept_changing(
+        &self,
+        location: Location,
+        params: &GdalDatasetParameters,
+    ) -> LevelReadError {
         self.turned_down.insert(location, ()).await;
-        Err(LevelReadError::not_read(
-            file_name(params),
-            "it kept changing while it was read",
-        ))
+        LevelReadError::not_read(file_name(params), "it kept changing while it was read")
     }
 }
 
@@ -1132,6 +1150,72 @@ mod tests {
 
         assert_eq!(natively.grid_array, with_gdal.grid_array);
         assert!(!native.reads(&params), "turned down, and remembered");
+    }
+
+    /// A file that changes again while it is read once more is left to GDAL, and remembered.
+    #[tokio::test]
+    async fn it_leaves_a_file_that_keeps_changing_to_gdal() {
+        let file = "cloud_optimized_geotiff_from_stream_compressed.tiff";
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::copy(test_data!("raster").join(file), dir.path().join(file)).unwrap();
+        let server = RangeServer::start(dir.path().into(), Duration::from_millis(20));
+        // a new version (ETag) every few milliseconds
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let touch = {
+            let (stop, path) = (stop.clone(), dir.path().join(file));
+            std::thread::spawn(move || {
+                let mut at = std::time::SystemTime::now();
+                while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                    at += Duration::from_secs(1);
+                    let handle = std::fs::File::options().write(true).open(&path).unwrap();
+                    handle.set_modified(at).unwrap();
+                    std::thread::sleep(Duration::from_millis(2));
+                }
+            })
+        };
+        let params = remote(&server, file, (600, 600));
+        let native = native();
+        let window = GridBoundingBox2D::new([0, 0], [255, 255]).unwrap();
+        let read = native
+            .read_window::<u8>(&params, NonZeroUsize::MIN, window)
+            .await;
+        stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        touch.join().unwrap();
+
+        assert!(
+            matches!(read, Err(LevelReadError::NotRead { .. })),
+            "{:?}",
+            read.err()
+        );
+        assert!(!native.reads(&params), "turned down, and remembered");
+    }
+
+    /// A read beyond a limit per read is left to GDAL, but the reader keeps reading the file.
+    #[tokio::test]
+    async fn it_leaves_only_the_read_beyond_a_limit_to_gdal() {
+        let server = RangeServer::start(test_data!("raster").into(), Duration::ZERO);
+        let params = remote(
+            &server,
+            "cloud_optimized_geotiff_from_stream_compressed.tiff",
+            (600, 600),
+        );
+        let mut config = config();
+        // one block of 512 by 512 bytes, not the four of the whole file
+        config.store.limits.max_decoded_bytes_per_read = 300_000;
+        let native = NativeRasterReader::new(&config, std::iter::empty());
+        let read = |side: isize| {
+            let window = GridBoundingBox2D::new([0, 0], [side - 1, side - 1]).unwrap();
+            native.read_window::<u8>(&params, NonZeroUsize::MIN, window)
+        };
+
+        let large = read(600).await;
+        assert!(
+            matches!(large, Err(LevelReadError::NotRead { .. })),
+            "{:?}",
+            large.err()
+        );
+        assert!(native.reads(&params), "not turned down");
+        assert!(read(100).await.unwrap().is_some(), "a small read");
     }
 
     #[tokio::test]
