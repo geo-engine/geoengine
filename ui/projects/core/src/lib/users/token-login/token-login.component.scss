@@ -5,10 +5,10 @@
     width: 100vw;
     height: 100vh;
 
-    background: var(--geoengine-primary-color);
+    background: var(--mat-sys-primary);
 
     &.accent-color {
-        background: var(--geoengine-accent-color);
+        background: var(--mat-sys-tertiary);
     }
 }
 
@@ -37,7 +37,7 @@ mat-card-actions button {
 }
 
 .error {
-    color: var(--geoengine-warn-color, red);
+    color: var(--mat-sys-error, red);
 }
 
 mat-spinner {

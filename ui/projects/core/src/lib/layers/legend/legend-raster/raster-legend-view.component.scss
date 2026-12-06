@@ -22,7 +22,7 @@
     padding-bottom: 0.5rem;
     padding-right: var(--geoengine-legend-header-end-inset, 0);
     font-size: 0.75rem;
-    color: var(--geoengine-foreground-secondary-text-color);
+    color: var(--mat-sys-on-surface-variant);
     overflow-wrap: anywhere;
 }
 
@@ -48,7 +48,7 @@
     .value {
         text-align: right;
         font-variant-numeric: tabular-nums;
-        color: var(--geoengine-foreground-secondary-text-color);
+        color: var(--mat-sys-on-surface-variant);
     }
 
     .label {
@@ -67,7 +67,7 @@
         grid-column: 1 / -1;
         padding-right: var(--geoengine-legend-header-end-inset, 0);
         padding-bottom: 0.25rem;
-        color: var(--geoengine-foreground-secondary-text-color);
+        color: var(--mat-sys-on-surface-variant);
     }
 
     .channel-swatch {
@@ -87,7 +87,7 @@
     }
 
     .channel-details {
-        color: var(--geoengine-foreground-secondary-text-color);
+        color: var(--mat-sys-on-surface-variant);
         padding-bottom: 0.25rem;
 
         .range {

@@ -47,7 +47,7 @@ mat-list-item {
         overflow: hidden;
 
         &:hover {
-            background-color: var(--geoengine-background-hover-color);
+            background-color: color-mix(in srgb, var(--mat-sys-on-surface) 8%, transparent);
         }
     }
 
@@ -90,10 +90,10 @@ mat-list-item {
     }
 
     .secondary-text {
-        color: var(--geoengine-foreground-secondary-text-color);
+        color: var(--mat-sys-on-surface-variant);
     }
 }
 
 .selected {
-    background-color: var(--geoengine-primary-color);
+    background-color: var(--mat-sys-primary);
 }

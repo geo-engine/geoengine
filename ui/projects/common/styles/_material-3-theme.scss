@@ -31,7 +31,7 @@ $_corners: (
     corner-extra-large: 16px,
 );
 
-/// Emits the Material theme, its overrides and the `--geoengine-*` variables of the shared libraries.
+/// Emits the Material theme and its overrides. Styles use the system variables of Material 3, e.g. `--mat-sys-primary`.
 /// @param {Map} $primary-palette - the generated primary palette, including the secondary, neutral and error palettes
 /// @param {Map} $tertiary-palette - the generated tertiary palette, used for `color="accent"`
 /// @param {Map} $brand-colors - the system colors `primary`, `on-primary`, `tertiary` and `on-tertiary`
@@ -261,21 +261,6 @@ $_corners: (
     }
 
     :root {
-        --geoengine-primary-color: var(--mat-sys-primary);
-        --geoengine-accent-color: var(--mat-sys-tertiary);
-        --geoengine-warn-color: var(--mat-sys-error);
-
-        --geoengine-faded-accent-color: color-mix(in srgb, var(--mat-sys-tertiary) 32%, transparent);
-
-        --geoengine-foreground-text-color: var(--mat-sys-on-surface);
-        --geoengine-foreground-secondary-text-color: var(--mat-sys-on-surface-variant);
-
-        --geoengine-background-color: var(--mat-sys-surface);
-        --geoengine-background-hover-color: color-mix(in srgb, var(--mat-sys-on-surface) 8%, transparent);
-        --geoengine-card-background-color: var(--mat-sys-surface);
-
-        --geoengine-divider-color: var(--mat-sys-outline-variant);
-
         font-family: $font-family, sans-serif;
         font-size: 16px;
     }

@@ -288,7 +288,7 @@ const STRIP_DATES = 15;
                 display: block;
                 min-width: 0;
                 padding: 1rem 0.5rem;
-                color: var(--geoengine-foreground-text-color);
+                color: var(--mat-sys-on-surface);
 
                 --mat-button-outlined-label-text-tracking: normal;
             }
@@ -327,18 +327,18 @@ const STRIP_DATES = 15;
                 margin: 0;
                 font-size: $text2;
                 line-height: 1.5;
-                color: var(--geoengine-foreground-secondary-text-color);
+                color: var(--mat-sys-on-surface-variant);
             }
 
             .stripe-swatch {
                 flex: none;
                 width: 0.9rem;
                 height: 0.9rem;
-                border: 1px solid var(--geoengine-accent-color);
+                border: 1px solid var(--mat-sys-tertiary);
                 background: repeating-linear-gradient(
                     45deg,
-                    var(--geoengine-accent-color) 0 2px,
-                    var(--geoengine-faded-accent-color) 2px 5px
+                    var(--mat-sys-tertiary) 0 2px,
+                    color-mix(in srgb, var(--mat-sys-tertiary) 32%, transparent) 2px 5px
                 );
             }
 
@@ -346,7 +346,7 @@ const STRIP_DATES = 15;
             .stripe-swatch.light-swatch {
                 background: repeating-linear-gradient(
                     45deg,
-                    color-mix(in srgb, var(--geoengine-accent-color) 85%, transparent) 0 2px,
+                    color-mix(in srgb, var(--mat-sys-tertiary) 85%, transparent) 0 2px,
                     transparent 2px 5px
                 );
             }
@@ -382,17 +382,17 @@ const STRIP_DATES = 15;
                 box-sizing: border-box;
                 width: 0.8rem;
                 height: 0.8rem;
-                border: 2px solid var(--geoengine-foreground-secondary-text-color);
+                border: 2px solid var(--mat-sys-on-surface-variant);
                 border-radius: 50%;
 
                 &.status-full {
-                    border-color: var(--geoengine-primary-color);
-                    background: var(--geoengine-primary-color);
+                    border-color: var(--mat-sys-primary);
+                    background: var(--mat-sys-primary);
                 }
 
                 &.status-part {
-                    border-color: var(--geoengine-primary-color);
-                    background: linear-gradient(90deg, var(--geoengine-primary-color) 50%, transparent 50%);
+                    border-color: var(--mat-sys-primary);
+                    background: linear-gradient(90deg, var(--mat-sys-primary) 50%, transparent 50%);
                 }
 
                 &.status-unknown {
@@ -412,7 +412,7 @@ const STRIP_DATES = 15;
                 height: 2.75rem;
                 padding: 0.5rem;
                 border-radius: 0.5rem;
-                background: color-mix(in srgb, var(--geoengine-primary-color) 7%, var(--geoengine-card-background-color));
+                background: color-mix(in srgb, var(--mat-sys-primary) 7%, var(--mat-sys-surface));
             }
 
             // the bar of a date: tall with scenes, short without, faint where the layer cannot tell
@@ -433,30 +433,30 @@ const STRIP_DATES = 15;
                     height: 25%;
                     min-height: 0.25rem;
                     border-radius: 0.25rem;
-                    background: color-mix(in srgb, var(--geoengine-primary-color) 30%, transparent);
+                    background: color-mix(in srgb, var(--mat-sys-primary) 30%, transparent);
                 }
 
                 &.tick-data::after {
                     height: 100%;
-                    background: var(--geoengine-primary-color);
+                    background: var(--mat-sys-primary);
                 }
 
                 &.tick-unknown::after {
-                    background: color-mix(in srgb, var(--geoengine-primary-color) 12%, transparent);
+                    background: color-mix(in srgb, var(--mat-sys-primary) 12%, transparent);
                 }
 
                 // rings around the bar that take no space, so they lie evenly around it
                 &:hover {
-                    outline: 2px solid color-mix(in srgb, var(--geoengine-primary-color) 35%, transparent);
+                    outline: 2px solid color-mix(in srgb, var(--mat-sys-primary) 35%, transparent);
                     outline-offset: 2px;
                 }
 
                 // the selected date: a white box with a dark ring, clear also among tall bars
                 &.tick-selected {
-                    background: var(--geoengine-card-background-color);
-                    outline: 2px solid var(--geoengine-foreground-text-color);
+                    background: var(--mat-sys-surface);
+                    outline: 2px solid var(--mat-sys-on-surface);
                     outline-offset: 2px;
-                    box-shadow: 0 0 0 2px var(--geoengine-card-background-color);
+                    box-shadow: 0 0 0 2px var(--mat-sys-surface);
                 }
             }
 
@@ -476,7 +476,7 @@ const STRIP_DATES = 15;
             }
 
             .catalogue-error {
-                color: var(--geoengine-warn-color);
+                color: var(--mat-sys-error);
             }
 
             .catalogue-loading {
@@ -485,7 +485,7 @@ const STRIP_DATES = 15;
                 gap: 0.75rem;
                 padding: 0.25rem 0;
                 font-size: $text2;
-                color: var(--geoengine-foreground-secondary-text-color);
+                color: var(--mat-sys-on-surface-variant);
             }
 
             // one row where the panel is wide enough for both, else the button below the select
@@ -516,9 +516,9 @@ const STRIP_DATES = 15;
                 white-space: nowrap;
 
                 &:not(:disabled) {
-                    color: var(--geoengine-primary-color);
-                    border-color: var(--geoengine-primary-color);
-                    background-color: color-mix(in srgb, var(--geoengine-primary-color) 6%, var(--geoengine-card-background-color));
+                    color: var(--mat-sys-primary);
+                    border-color: var(--mat-sys-primary);
+                    background-color: color-mix(in srgb, var(--mat-sys-primary) 6%, var(--mat-sys-surface));
                 }
             }
 
@@ -613,14 +613,14 @@ const STRIP_DATES = 15;
 
                     // no image: nothing on the map
                     &.preset-none {
-                        border: 1px dashed var(--geoengine-foreground-secondary-text-color);
+                        border: 1px dashed var(--mat-sys-on-surface-variant);
 
                         ::ng-deep .mdc-list-item__content {
                             align-self: center;
                         }
 
                         [matListItemTitle] {
-                            color: var(--geoengine-foreground-text-color);
+                            color: var(--mat-sys-on-surface);
                             text-shadow: none;
                         }
                     }
@@ -629,7 +629,7 @@ const STRIP_DATES = 15;
                     &.preset-active {
                         border-style: solid;
                         border-color: white;
-                        box-shadow: 0 0 0 3px var(--geoengine-primary-color);
+                        box-shadow: 0 0 0 3px var(--mat-sys-primary);
 
                         [matListItemTitle] {
                             font-weight: 600;
@@ -651,7 +651,7 @@ const STRIP_DATES = 15;
                 margin: 0;
                 border: 2px solid white;
                 border-radius: 50%;
-                background-color: var(--geoengine-primary-color);
+                background-color: var(--mat-sys-primary);
                 color: white;
                 pointer-events: none;
 
@@ -669,7 +669,7 @@ const STRIP_DATES = 15;
                     display: block;
                     line-height: 1.5;
                     font-size: $text2;
-                    color: var(--geoengine-foreground-secondary-text-color);
+                    color: var(--mat-sys-on-surface-variant);
                     white-space: nowrap;
                     overflow: hidden;
                     text-overflow: ellipsis;
@@ -677,7 +677,7 @@ const STRIP_DATES = 15;
 
                 .legend-error {
                     font-size: $text2;
-                    color: var(--geoengine-warn-color);
+                    color: var(--mat-sys-error);
                 }
 
                 mat-progress-spinner {

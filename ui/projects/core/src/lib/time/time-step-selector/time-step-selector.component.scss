@@ -22,18 +22,18 @@ mat-slider {
         .mat-slider-thumb-label {
             transform: translate(0, 48px) rotate(225deg) !important;
             border-radius: 50% 50% 0 !important;
-            background-color: var(--geoengine-accent-color) !important;
+            background-color: var(--mat-sys-tertiary) !important;
         }
         /* TODO(mdc-migration): The following rule targets internal classes of slider that may no longer apply for the MDC version. */
         .mat-slider-thumb {
             transform: scale(0) !important;
-            background-color: var(--geoengine-accent-color) !important;
+            background-color: var(--mat-sys-tertiary) !important;
         }
         /* TODO(mdc-migration): The following rule targets internal classes of slider that may no longer apply for the MDC version. */
         .mat-slider-thumb-label-text {
             opacity: 1 !important;
             transform: rotate(135deg) !important;
-            background-color: var(--geoengine-accent-color);
+            background-color: var(--mat-sys-tertiary);
             border-radius: 20%;
         }
     }

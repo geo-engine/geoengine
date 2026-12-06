@@ -11,7 +11,7 @@ mat-toolbar {
         flex: 1;
     }
 
-    border-bottom: 1px solid var(--geoengine-divider-color);
+    border-bottom: 1px solid var(--mat-sys-outline-variant);
 
     button[matIconButton],
     a[matIconButton] {
@@ -40,14 +40,14 @@ mat-toolbar {
     width: min(36rem, calc(100% - 10rem));
     padding: 0.5rem 0.5rem 0.5rem 1rem;
     border-radius: 0.5rem;
-    background: var(--geoengine-card-background-color);
-    color: var(--geoengine-foreground-text-color);
+    background: var(--mat-sys-surface);
+    color: var(--mat-sys-on-surface);
     @include mat.elevation(1);
     pointer-events: none;
 
     mat-icon {
         flex-shrink: 0;
-        color: var(--geoengine-foreground-secondary-text-color);
+        color: var(--mat-sys-on-surface-variant);
     }
 
     .notice-text {
@@ -63,7 +63,7 @@ mat-toolbar {
 
     .notice-detail {
         font-size: 0.85rem;
-        color: var(--geoengine-foreground-secondary-text-color);
+        color: var(--mat-sys-on-surface-variant);
     }
 
     .notice-action,
@@ -90,7 +90,7 @@ mat-drawer {
         mat-nav-list {
             display: flex;
             flex-direction: column;
-            border-right: 1px solid var(--geoengine-divider-color);
+            border-right: 1px solid var(--mat-sys-outline-variant);
 
             mat-list-item span {
                 text-align: center;

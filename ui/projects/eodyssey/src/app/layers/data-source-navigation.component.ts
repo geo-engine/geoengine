@@ -50,49 +50,41 @@ import {EOdysseyLayerService} from './layers.service';
         mat-accordion {
             display: block;
             overflow: hidden;
-            border: 1px solid var(--geoengine-divider-color);
+            border: 1px solid var(--mat-sys-outline-variant);
             border-radius: 0.5rem;
 
             --mat-expansion-container-shape: 0;
             --mat-expansion-container-elevation-shadow: none;
             --mat-expansion-header-collapsed-state-height: 48px;
             --mat-expansion-header-expanded-state-height: 48px;
-            --mat-expansion-header-hover-state-layer-color: color-mix(
-                in srgb,
-                var(--geoengine-primary-color) 8%,
-                var(--geoengine-card-background-color)
-            );
-            --mat-expansion-header-focus-state-layer-color: color-mix(
-                in srgb,
-                var(--geoengine-primary-color) 10%,
-                var(--geoengine-card-background-color)
-            );
+            --mat-expansion-header-hover-state-layer-color: color-mix(in srgb, var(--mat-sys-primary) 8%, var(--mat-sys-surface));
+            --mat-expansion-header-focus-state-layer-color: color-mix(in srgb, var(--mat-sys-primary) 10%, var(--mat-sys-surface));
         }
 
         mat-expansion-panel + mat-expansion-panel {
-            border-top: 1px solid var(--geoengine-divider-color);
+            border-top: 1px solid var(--mat-sys-outline-variant);
         }
 
         mat-expansion-panel-header {
             padding: 0 0.75rem;
-            background: color-mix(in srgb, var(--geoengine-primary-color) 4%, var(--geoengine-card-background-color));
+            background: color-mix(in srgb, var(--mat-sys-primary) 4%, var(--mat-sys-surface));
 
             &.mat-expanded {
-                border-bottom: 1px solid var(--geoengine-divider-color);
-                box-shadow: inset 3px 0 var(--geoengine-primary-color);
+                border-bottom: 1px solid var(--mat-sys-outline-variant);
+                box-shadow: inset 3px 0 var(--mat-sys-primary);
 
-                --mat-expansion-header-text-color: var(--geoengine-primary-color);
-                --mat-expansion-header-indicator-color: var(--geoengine-primary-color);
+                --mat-expansion-header-text-color: var(--mat-sys-primary);
+                --mat-expansion-header-indicator-color: var(--mat-sys-primary);
             }
 
             &.mat-expanded,
             &.mat-expanded:hover,
             &.mat-expanded:focus {
-                background: color-mix(in srgb, var(--geoengine-primary-color) 12%, var(--geoengine-card-background-color));
+                background: color-mix(in srgb, var(--mat-sys-primary) 12%, var(--mat-sys-surface));
             }
 
             &:focus-visible {
-                outline: 2px solid var(--geoengine-primary-color);
+                outline: 2px solid var(--mat-sys-primary);
                 outline-offset: -3px;
             }
         }
@@ -115,11 +107,11 @@ import {EOdysseyLayerService} from './layers.service';
             --mat-list-list-item-label-text-line-height: 1.5;
 
             &[aria-selected='true'] {
-                background: color-mix(in srgb, var(--geoengine-primary-color) 7%, var(--geoengine-card-background-color));
+                background: color-mix(in srgb, var(--mat-sys-primary) 7%, var(--mat-sys-surface));
             }
 
             &:focus-visible {
-                outline: 2px solid var(--geoengine-primary-color);
+                outline: 2px solid var(--mat-sys-primary);
                 outline-offset: -2px;
             }
 
@@ -136,7 +128,7 @@ import {EOdysseyLayerService} from './layers.service';
             margin: 0;
             padding: 0.5rem;
             font-size: 0.85rem;
-            color: var(--geoengine-foreground-secondary-text-color);
+            color: var(--mat-sys-on-surface-variant);
         }
 
         :host ::ng-deep .mat-expansion-panel-body {

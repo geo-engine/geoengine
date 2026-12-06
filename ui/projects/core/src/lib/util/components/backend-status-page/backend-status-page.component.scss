@@ -4,11 +4,11 @@
     padding: 0;
     width: 100vw;
     height: 100vh;
-    background: var(--geoengine-primary-color);
+    background: var(--mat-sys-primary);
 }
 
 .error {
-    color: var(--geoengine-warn-color);
+    color: var(--mat-sys-error);
 }
 
 mat-card-actions button:not(:last-child) {

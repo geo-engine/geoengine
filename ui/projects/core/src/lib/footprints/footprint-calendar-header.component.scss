@@ -2,8 +2,8 @@
 // over the days it goes on. The band is the `::before` of the cell, as Material draws its ranges.
 .mat-calendar:has(geoengine-footprint-calendar-header) {
     // Opaque, because the band and the discs overlap, and see-through colors would add up to a visible edge.
-    --footprint-disc-color: color-mix(in srgb, var(--geoengine-accent-color) 60%, var(--geoengine-card-background-color));
-    --footprint-band-color: color-mix(in srgb, var(--geoengine-accent-color) 22%, var(--geoengine-card-background-color));
+    --footprint-disc-color: color-mix(in srgb, var(--mat-sys-tertiary) 60%, var(--mat-sys-surface));
+    --footprint-band-color: color-mix(in srgb, var(--mat-sys-tertiary) 22%, var(--mat-sys-surface));
 
     // the color of the day itself, which the rules for focus below keep
     .geoengine-calendar-cell-with-data {
@@ -44,8 +44,8 @@
     // The selected day is a solid disc with a ring, so it stands out from days with and without data.
     .mat-calendar-body-cell-content.mat-calendar-body-selected {
         box-shadow:
-            0 0 0 2px var(--geoengine-card-background-color),
-            0 0 0 4px var(--geoengine-primary-color);
+            0 0 0 2px var(--mat-sys-surface),
+            0 0 0 4px var(--mat-sys-primary);
         font-weight: 600;
     }
 
@@ -54,7 +54,7 @@
     .cdk-keyboard-focused .mat-calendar-body-active > .mat-calendar-body-cell-content:not(.mat-calendar-body-selected),
     .cdk-program-focused .mat-calendar-body-active > .mat-calendar-body-cell-content:not(.mat-calendar-body-selected) {
         background-color: var(--footprint-cell-color, transparent);
-        outline: 1px dashed var(--geoengine-foreground-secondary-text-color);
+        outline: 1px dashed var(--mat-sys-on-surface-variant);
         outline-offset: -1px;
     }
 
@@ -83,5 +83,5 @@
     margin: 0;
     padding: 0 16px 8px;
     font-size: 12px;
-    color: var(--geoengine-foreground-secondary-text-color);
+    color: var(--mat-sys-on-surface-variant);
 }

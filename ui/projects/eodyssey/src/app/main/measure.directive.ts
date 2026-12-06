@@ -26,9 +26,9 @@ enum State {
 }
 
 const TOOLTIP_COLORS = {
-    background: 'var(--geoengine-background-color)',
-    border: 'var(--geoengine-divider-color)',
-    color: 'var(--geoengine-foreground-text-color)',
+    background: 'var(--mat-sys-surface)',
+    border: 'var(--mat-sys-outline-variant)',
+    color: 'var(--mat-sys-on-surface)',
 } as const;
 
 @Directive({
