@@ -4,7 +4,7 @@
 @use 'sass:map';
 @use '@angular/material' as mat;
 
-// Note: Color palettes are generated from primary: #3fab39, tertiary: #0087bc, neutral: #808080, neutral variant: #808080
+// Note: Color palettes are generated from primary: #3fab39, tertiary: #0088bc, neutral: #808080, neutral variant: #808080
 $_palettes: (
     primary: (
         0: #000000,
@@ -44,19 +44,19 @@ $_palettes: (
     ),
     tertiary: (
         0: #000000,
-        10: #001e2e,
-        20: #00344c,
+        10: #001e2d,
+        20: #00344b,
         25: #00405b,
-        30: #004c6c,
-        35: #00587d,
-        40: #00658e,
-        50: #007fb1,
-        60: #2f9ad0,
-        70: #52b5ec,
-        80: #84cfff,
-        90: #c7e7ff,
+        30: #004c6b,
+        35: #00587c,
+        40: #00658d,
+        50: #007fb0,
+        60: #2d9acf,
+        70: #52b5eb,
+        80: #82cfff,
+        90: #c6e7ff,
         95: #e4f3ff,
-        98: #f6faff,
+        98: #f5faff,
         99: #fbfcff,
         100: #ffffff,
     ),
