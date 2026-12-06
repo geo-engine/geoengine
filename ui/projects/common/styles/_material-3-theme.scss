@@ -139,6 +139,14 @@ $_m2-typography-classes: (
             )
         );
 
+        // Icon buttons as large as in Material 2, since layouts rely on it, e.g. the height of the layer list entries
+        // or the spacing of the toolbar. Material 3 would make them 40px instead of 48px.
+        @include mat.icon-button-overrides(
+            (
+                state-layer-size: 48px,
+            )
+        );
+
         // round, white floating action buttons, as in Material 2, instead of rounded squares in the primary container color
         @include mat.fab-overrides(
             (
@@ -152,18 +160,6 @@ $_m2-typography-classes: (
                 small-foreground-color: var(--mat-sys-on-surface),
                 small-state-layer-color: var(--mat-sys-on-surface),
                 small-ripple-color: color-mix(in srgb, var(--mat-sys-on-surface) 12%, transparent),
-            )
-        );
-
-        // the active tab in the primary color and the others in the secondary text color, as in Material 2
-        @include mat.tabs-overrides(
-            (
-                active-label-text-color: var(--mat-sys-primary),
-                active-focus-label-text-color: var(--mat-sys-primary),
-                active-hover-label-text-color: var(--mat-sys-primary),
-                inactive-label-text-color: var(--mat-sys-on-surface-variant),
-                inactive-focus-label-text-color: var(--mat-sys-on-surface-variant),
-                inactive-hover-label-text-color: var(--mat-sys-on-surface-variant),
             )
         );
 
@@ -264,6 +260,21 @@ $_m2-typography-classes: (
 
     // Material 3 only colors the label of these, while Material 2 fills them with the color
     @each $variant, $role in (primary: primary, accent: tertiary, warn: error) {
+        // the active tab in the color and the others in the secondary text color; Material 3 makes both black
+        .mat-mdc-tab-group.mat-#{$variant},
+        .mat-mdc-tab-nav-bar.mat-#{$variant} {
+            @include mat.tabs-overrides(
+                (
+                    active-label-text-color: var(--mat-sys-#{$role}),
+                    active-focus-label-text-color: var(--mat-sys-#{$role}),
+                    active-hover-label-text-color: var(--mat-sys-#{$role}),
+                    inactive-label-text-color: var(--mat-sys-on-surface-variant),
+                    inactive-focus-label-text-color: var(--mat-sys-on-surface-variant),
+                    inactive-hover-label-text-color: var(--mat-sys-on-surface-variant),
+                )
+            );
+        }
+
         .mat-toolbar.mat-#{$variant} {
             @include mat.toolbar-overrides(
                 (
