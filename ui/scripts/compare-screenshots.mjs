@@ -1,13 +1,15 @@
-// Compares screenshots of an app between the working tree and a git ref, e.g. to show a visual change in the description of a PR.
-// Needs the backend of `just ui screenshot-backend`. Usually started with `just ui compare-screenshots <app> [--base=<ref>]`.
+// Compares screenshots of apps between the working tree and a git ref, e.g. to show a visual change in the description of a PR.
+// Needs the backend of `just ui screenshot-backend`. Usually started with `just ui compare-screenshots <app>... [--base=<ref>]`.
 //
-//     node scripts/compare-screenshots.mjs [--base main] [--out screenshot-comparison] [--only name1,name2] <app>
+//     node scripts/compare-screenshots.mjs [--base main] [--out screenshot-comparison] [--only name1,name2] <app>...
 //
-// The ref is checked out into a temporary git worktree, and both trees are served at the same time.
+// The ref is checked out into one temporary git worktree. Both trees of all apps are served at the same time, so that they
+// compile in parallel.
 // Both run the flows of the working tree: those of the docs screenshots (`e2e/screenshot-flows/<app>.json`) and,
 // if there is one, the longer list of `scripts/screenshots-<app>.json`, which are not checked in CI.
 // The pages are isolated from external servers like the docs screenshots.
 //
+// `--only` takes the named screenshots of every app that has them.
 // Writes `<out>/<app>/<name>.png` with the ref on the left and the working tree on the right, the single images in
 // `<out>/<app>/base` and `<out>/<app>/current`, and an `index.html` that shows all pairs.
 
@@ -37,24 +39,23 @@ const {values, positionals} = parseArgs({
     },
 });
 
-const appName = positionals[0];
-const app = SCREENSHOT_APPS[appName];
-if (positionals.length !== 1 || !app) {
-    console.error(`Usage: node scripts/compare-screenshots.mjs [--base REF] [--out DIR] [--only a,b] <${Object.keys(SCREENSHOT_APPS).join('|')}>`);
+const appNames = [...new Set(positionals)];
+if (appNames.length === 0 || appNames.some((name) => !SCREENSHOT_APPS[name])) {
+    console.error(`Usage: node scripts/compare-screenshots.mjs [--base REF] [--out DIR] [--only a,b] <${Object.keys(SCREENSHOT_APPS).join('|')}>...`);
     process.exit(2);
 }
 
 const uiDir = resolve(import.meta.dirname, '..');
-const outDir = resolve(values.out, appName);
-const flows = await readFlows();
 const only = values.only ? new Set(values.only.split(',')) : undefined;
-const names = Object.keys(flows).filter((name) => !only || only.has(name));
 
 // a server that already runs on one of the ports would be compared instead of the tree
-for (const port of [app.port + BASE_PORT_OFFSET, app.port + CURRENT_PORT_OFFSET]) {
-    if (await isServing(`http://localhost:${port}/`)) {
-        console.error(`Port ${port} is in use. Stop the server that runs on it first.`);
-        process.exit(1);
+for (const name of appNames) {
+    const {port} = SCREENSHOT_APPS[name];
+    for (const serverPort of [port + BASE_PORT_OFFSET, port + CURRENT_PORT_OFFSET]) {
+        if (await isServing(`http://localhost:${serverPort}/`)) {
+            console.error(`Port ${serverPort} is in use. Stop the server that runs on it first.`);
+            process.exit(1);
+        }
     }
 }
 
@@ -62,22 +63,20 @@ const worktree = addWorktree(values.base);
 const servers = [];
 let browser;
 try {
-    const baseUrl = startServer(join(worktree, 'ui'), app.port + BASE_PORT_OFFSET);
-    const currentUrl = startServer(uiDir, app.port + CURRENT_PORT_OFFSET);
-    await Promise.all([waitForServer(baseUrl), waitForServer(currentUrl)]);
-
-    await mkdir(join(outDir, 'base'), {recursive: true});
-    await mkdir(join(outDir, 'current'), {recursive: true});
+    const comparisons = appNames.map((name) => {
+        const app = SCREENSHOT_APPS[name];
+        return {
+            name,
+            baseUrl: startServer(app, join(worktree, 'ui'), app.port + BASE_PORT_OFFSET),
+            currentUrl: startServer(app, uiDir, app.port + CURRENT_PORT_OFFSET),
+        };
+    });
+    await Promise.all(comparisons.flatMap(({baseUrl, currentUrl}) => [waitForServer(baseUrl), waitForServer(currentUrl)]));
     browser = await chromium.launch();
 
-    for (const name of names) {
-        await screenshot(baseUrl, name, join(outDir, 'base', `${name}.png`));
-        await screenshot(currentUrl, name, join(outDir, 'current', `${name}.png`));
-        await composePair(name);
-        console.log(join(outDir, `${name}.png`));
+    for (const comparison of comparisons) {
+        await compareApp(comparison);
     }
-    await writeIndex();
-    console.log(`Open ${join(outDir, 'index.html')} to see all pairs.`);
 } finally {
     await browser?.close();
     for (const server of servers) {
@@ -91,8 +90,26 @@ try {
     spawnSync('git', ['worktree', 'remove', '--force', worktree], {cwd: uiDir, stdio: 'inherit'});
 }
 
+/** Takes the screenshots of one app with both trees and writes the pairs and their `index.html`. */
+async function compareApp({name: appName, baseUrl, currentUrl}) {
+    const outDir = resolve(values.out, appName);
+    const flows = await readFlows(appName);
+    const names = Object.keys(flows).filter((name) => !only || only.has(name));
+    await mkdir(join(outDir, 'base'), {recursive: true});
+    await mkdir(join(outDir, 'current'), {recursive: true});
+
+    for (const name of names) {
+        await screenshot(baseUrl, flows[name], name, join(outDir, 'base', `${name}.png`));
+        await screenshot(currentUrl, flows[name], name, join(outDir, 'current', `${name}.png`));
+        await composePair(outDir, name);
+        console.log(join(outDir, `${name}.png`));
+    }
+    await writeIndex(outDir, appName, names);
+    console.log(`Open ${join(outDir, 'index.html')} to see all pairs.`);
+}
+
 /** The flows of the docs screenshots, extended and overridden by those of `scripts/screenshots-<app>.json`. */
-async function readFlows() {
+async function readFlows(appName) {
     const docsFlows = JSON.parse(await readFile(join(uiDir, 'e2e', 'screenshot-flows', `${appName}.json`), 'utf8'));
     const extraFile = join(uiDir, 'scripts', `screenshots-${appName}.json`);
     const extraFlows = existsSync(extraFile) ? JSON.parse(await readFile(extraFile, 'utf8')) : {};
@@ -110,7 +127,7 @@ function addWorktree(ref) {
     return dir;
 }
 
-function startServer(dir, port) {
+function startServer(app, dir, port) {
     const server = spawn(serveCommand(app, port), {cwd: dir, shell: true, detached: true, stdio: 'ignore'});
     servers.push(server);
     return `http://localhost:${port}/`;
@@ -138,11 +155,11 @@ async function waitForServer(url) {
     throw new Error(`${url} did not start within ${SERVER_TIMEOUT_MS / 1000} s`);
 }
 
-async function screenshot(url, name, path) {
+async function screenshot(url, flow, name, path) {
     const page = await browser.newPage(SCREENSHOT_BROWSER);
     try {
         const blockedRequests = await isolatePage(page, url);
-        const {failures, mask} = await runFlow(page, url, flows[name]);
+        const {failures, mask} = await runFlow(page, url, flow);
         for (const problem of [...failures, ...blockedRequests.map((request) => `blocked request to ${request}`)]) {
             console.warn(`${name} (${url}): ${problem}`);
         }
@@ -156,7 +173,7 @@ async function screenshot(url, name, path) {
 }
 
 /** Puts both screenshots side by side, each with a caption, with the browser instead of an image library. */
-async function composePair(name) {
+async function composePair(outDir, name) {
     const {width, height} = SCREENSHOT_BROWSER.viewport;
     const captionHeight = 32;
     const image = async (side) => `data:image/png;base64,${(await readFile(join(outDir, side, `${name}.png`))).toString('base64')}`;
@@ -178,7 +195,7 @@ async function composePair(name) {
     }
 }
 
-async function writeIndex() {
+async function writeIndex(outDir, appName, names) {
     const sections = names.map((name) => `<h2>${name}</h2><img src="${name}.png" alt="${name}">`).join('\n');
     await writeFile(
         join(outDir, 'index.html'),
