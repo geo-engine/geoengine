@@ -114,6 +114,7 @@ All URIs are relative to *https://geoengine.io/api*
 *PlotsApi* | [**getPlotHandler**](docs/PlotsApi.md#getplothandler) | **GET** /plot/{id} | Generates a plot.
 *ProcessingGraphsApi* | [**datasetFromProcessingGraphHandler**](docs/ProcessingGraphsApi.md#datasetfromprocessinggraphhandler) | **POST** /datasetFromProcessingGraph/{id} | Create a task for creating a new dataset from the result of the processing graph given by its &#x60;id&#x60; and the dataset parameters in the request body. Returns the id of the created task
 *ProcessingGraphsApi* | [**getProcessingGraphAllMetadataZipHandler**](docs/ProcessingGraphsApi.md#getprocessinggraphallmetadataziphandler) | **GET** /processingGraphs/{id}/allMetadata/zip | Gets a ZIP archive of the processing graph, its provenance and the output metadata.
+*ProcessingGraphsApi* | [**getProcessingGraphFootprintsHandler**](docs/ProcessingGraphsApi.md#getprocessinggraphfootprintshandler) | **GET** /processingGraphs/{id}/footprints | Gets when and where the data of a raster processing graph may exist.
 *ProcessingGraphsApi* | [**getProcessingGraphMetadataHandler**](docs/ProcessingGraphsApi.md#getprocessinggraphmetadatahandler) | **GET** /processingGraphs/{id}/metadata | Gets the result metadata of a processing graph
 *ProcessingGraphsApi* | [**getProcessingGraphProvenanceHandler**](docs/ProcessingGraphsApi.md#getprocessinggraphprovenancehandler) | **GET** /processingGraphs/{id}/provenance | Gets the provenance of all datasets used in a processing graph.
 *ProcessingGraphsApi* | [**loadProcessingGraphHandler**](docs/ProcessingGraphsApi.md#loadprocessinggraphhandler) | **GET** /processingGraphs/{id} | Retrieves an existing processing graph.
@@ -131,6 +132,7 @@ All URIs are relative to *https://geoengine.io/api*
 *SessionApi* | [**logoutHandler**](docs/SessionApi.md#logouthandler) | **POST** /logout | Ends a session.
 *SessionApi* | [**oidcInit**](docs/SessionApi.md#oidcinit) | **POST** /oidcInit | Initializes the Open Id Connect login procedure by requesting a parametrized url to the configured Id Provider.
 *SessionApi* | [**oidcLogin**](docs/SessionApi.md#oidclogin) | **POST** /oidcLogin | Creates a session for a user via a login with Open Id Connect. This call must be preceded by a call to oidcInit and match the parameters of that call.
+*SessionApi* | [**readStatusHandler**](docs/SessionApi.md#readstatushandler) | **GET** /session/readStatus | Lists the processing graphs whose queries in the current session wait for reads that their data source rate limits, e.g. with HTTP 429. This includes reads that wait for a free worker while all workers retry rate limited reads, also those of other sessions, and the requests to the search API of a data connector, e.g. STAC. Empty while nothing is rate limited.
 *SessionApi* | [**registerUserHandler**](docs/SessionApi.md#registeruserhandler) | **POST** /user | Registers a user.
 *SessionApi* | [**sessionHandler**](docs/SessionApi.md#sessionhandler) | **GET** /session | Retrieves details about the current session.
 *SessionApi* | [**sessionProjectHandler**](docs/SessionApi.md#sessionprojecthandler) | **POST** /session/project/{project} | Sets the active project of the session.
@@ -409,6 +411,7 @@ All URIs are relative to *https://geoengine.io/api*
 - [PolygonRasterizationValueCount](docs/PolygonRasterizationValueCount.md)
 - [PolygonSymbology](docs/PolygonSymbology.md)
 - [ProcessingGraph](docs/ProcessingGraph.md)
+- [ProcessingGraphReadStatus](docs/ProcessingGraphReadStatus.md)
 - [Project](docs/Project.md)
 - [ProjectLayer](docs/ProjectLayer.md)
 - [ProjectLayerUpdate](docs/ProjectLayerUpdate.md)
@@ -429,6 +432,7 @@ All URIs are relative to *https://geoengine.io/api*
 - [RasterColorizer](docs/RasterColorizer.md)
 - [RasterDataType](docs/RasterDataType.md)
 - [RasterDatasetFromProcessingGraph](docs/RasterDatasetFromProcessingGraph.md)
+- [RasterFootprints](docs/RasterFootprints.md)
 - [RasterOperator](docs/RasterOperator.md)
 - [RasterPropertiesEntryType](docs/RasterPropertiesEntryType.md)
 - [RasterPropertiesKey](docs/RasterPropertiesKey.md)
@@ -555,6 +559,8 @@ All URIs are relative to *https://geoengine.io/api*
 - [TimeShiftParametersAbsolute](docs/TimeShiftParametersAbsolute.md)
 - [TimeShiftParametersRelative](docs/TimeShiftParametersRelative.md)
 - [TimeStep](docs/TimeStep.md)
+- [TimeStepFootprint](docs/TimeStepFootprint.md)
+- [TimeStepFootprintStatus](docs/TimeStepFootprintStatus.md)
 - [TypedDataProviderDefinition](docs/TypedDataProviderDefinition.md)
 - [TypedGeometry](docs/TypedGeometry.md)
 - [TypedGeometryMultiLineString](docs/TypedGeometryMultiLineString.md)

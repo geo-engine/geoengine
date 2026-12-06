@@ -1,0 +1,5 @@
+{
+    "loading": {"block": ["**/main*.js"]},
+    "start": [],
+    "preset-applied": ["button:has-text(\"Apply visualization\")", {"wait": 15000}]
+}

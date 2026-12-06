@@ -252,6 +252,10 @@ pub struct QueryContext {
     pub gdal_source_read_ahead: NonZeroUsize,
     /// GDAL tile reads a `MultiBandGdalSource` query keeps in flight
     pub multi_band_gdal_source_read_ahead: NonZeroUsize,
+    /// The most boxes a footprint keeps for one time step. Footprints with more boxes are merged.
+    pub footprint_boxes_per_step_limit: usize,
+    /// The most output tiles whose source an operator visits for a footprint query, see `Settings-default.toml`.
+    pub footprint_tiles_limit: usize,
     /// Upper limit in MB for the memory that a `Warp` with the downsampling method `mode` keeps per
     /// output tile
     pub warp_mode_max_memory_per_tile_mb: NonZeroUsize,
@@ -337,6 +341,7 @@ impl ConfigElement for ProcessingRuntime {
 pub struct DatasetService {
     pub list_limit: u32,
     pub json_size_limit: usize,
+    pub loading_info_part_steps: usize,
 }
 
 impl ConfigElement for DatasetService {
@@ -605,6 +610,19 @@ pub struct GdalProcessPool {
     pub header_cache_entries: NonZeroUsize,
     #[serde(default)]
     pub worker: GdalProcessPoolWorkerConfig,
+    pub throttling: GdalProcessPoolThrottling,
+}
+
+/// How rate limits of data sources that GDAL workers read from are handled.
+#[serde_with::serde_as]
+#[derive(Debug, Clone, Copy, Deserialize)]
+pub struct GdalProcessPoolThrottling {
+    /// Without a new rate limit for this long after the last of the pauses that its rate limits
+    /// announced ends, a processing graph is not reported as waiting for rate limited reads
+    /// anymore. Whole seconds in the settings.
+    #[serde(rename = "status_expiry_seconds")]
+    #[serde_as(as = "serde_with::DurationSeconds<u64>")]
+    pub status_expiry: Duration,
 }
 
 impl GdalProcessPool {
@@ -949,6 +967,19 @@ pub struct StacCache {
     pub size_in_mb: usize,
     /// TTL in seconds for STAC query cache entries.
     pub ttl_secs: u64,
+    /// Number of time steps of one part (chunk) of an answer, and of one footprint search per grid
+    /// cell. The result is stored per step. Chunks start at the origin of the time axis, not at months.
+    pub search_chunk_steps: std::num::NonZeroU32,
+    /// Footprint queries needing more searches than this, for one chunk of time steps or for the
+    /// cells of one time step that are not cached, are rejected as too large, see
+    /// `Settings-default.toml`.
+    pub max_footprint_searches: usize,
+    /// Number of aggregations of a calendar kept, one per view box and chunk.
+    pub max_aggregations: u64,
+    /// TTL in seconds of the temporal extent of a collection, kept also without a query cache.
+    pub collection_time_ttl_secs: u64,
+    /// TTL in seconds of a failed request for the temporal extent of a collection.
+    pub collection_time_failure_ttl_secs: u64,
 }
 
 impl TestDefault for StacCache {
@@ -956,6 +987,11 @@ impl TestDefault for StacCache {
         Self {
             size_in_mb: 1_000, // 1 GB
             ttl_secs: 3_600,
+            search_chunk_steps: std::num::NonZeroU32::new(30).expect("is not zero"),
+            max_footprint_searches: 50,
+            max_aggregations: 1_000,
+            collection_time_ttl_secs: 3_600,
+            collection_time_failure_ttl_secs: 60,
         }
     }
 }
@@ -1083,6 +1119,9 @@ mod tests {
             header_cache_entries:
                 geoengine_operators::source::gdal_worker_process::DEFAULT_HEADER_CACHE_ENTRIES,
             worker: GdalProcessPoolWorkerConfig::default(),
+            throttling: GdalProcessPoolThrottling {
+                status_expiry: Duration::from_secs(30),
+            },
         }
     }
 
@@ -1159,8 +1198,9 @@ mod tests {
         assert_eq!(
             retry(None, None),
             WorkerRetryConfig {
-                max_backoff_seconds: 8,
-                max_duration_seconds: 180,
+                max_backoff: Duration::from_secs(8),
+                max_duration: Duration::from_secs(180),
+                rate_limit_wait_in_worker: Duration::from_secs(2),
             }
         );
         // a local file may set one limit and keeps the other; the environment wins
@@ -1168,17 +1208,48 @@ mod tests {
         assert_eq!(
             retry(Some(local), None),
             WorkerRetryConfig {
-                max_backoff_seconds: 2,
-                max_duration_seconds: 180,
+                max_backoff: Duration::from_secs(2),
+                ..WorkerRetryConfig::default()
             }
         );
         assert_eq!(
             retry(Some(local), Some("20")),
             WorkerRetryConfig {
-                max_backoff_seconds: 2,
-                max_duration_seconds: 20,
+                max_backoff: Duration::from_secs(2),
+                max_duration: Duration::from_secs(20),
+                ..WorkerRetryConfig::default()
             }
         );
+    }
+
+    #[test]
+    fn it_reads_the_status_expiry_of_rate_limits_in_seconds() {
+        let expiry = |env: Option<&str>| {
+            let config = Config::builder()
+                .add_source(default_settings())
+                .add_source(
+                    Environment::with_prefix("geoengine")
+                        .separator("__")
+                        .source(Some(
+                            env.map(|env| {
+                                (
+                                "GEOENGINE__GDAL_PROCESS_POOL__THROTTLING__STATUS_EXPIRY_SECONDS"
+                                    .to_string(),
+                                env.to_string(),
+                            )
+                            })
+                            .into_iter()
+                            .collect(),
+                        )),
+                )
+                .build()
+                .unwrap();
+            let pool: GdalProcessPool = config.get(GdalProcessPool::KEY).unwrap();
+            pool.throttling.status_expiry
+        };
+
+        assert_eq!(expiry(None), Duration::from_secs(30));
+        assert_eq!(expiry(Some("5")), Duration::from_secs(5));
     }
 
     #[test]

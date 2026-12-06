@@ -1,26 +1,10 @@
 import {Injectable} from '@angular/core';
 import {mergeDeepOverrideLists} from '@geoengine/common';
-import {CoreConfig, CoreConfigStructure, DEFAULT_CORE_CONFIG} from '@geoengine/core';
+import {CoreConfig, DEFAULT_CORE_CONFIG} from '@geoengine/core';
+import {AppConfigStructure, Components, Routes} from './app-config-structure';
+import {APP_FLAVOR} from './flavor';
 
-interface Components {
-    readonly PLAYBACK: {
-        readonly AVAILABLE: boolean;
-    };
-    readonly MAP_RESOLUTION_EXTENT_OVERLAY: {
-        readonly AVAILABLE: boolean;
-    };
-}
-
-interface Routes {
-    readonly MANAGER: boolean;
-}
-
-interface AppConfigStructure extends CoreConfigStructure {
-    readonly COMPONENTS: Components;
-    readonly ROUTES: Routes;
-}
-
-const APP_CONFIG_DEFAULTS = mergeDeepOverrideLists(DEFAULT_CORE_CONFIG, {
+const GIS_CONFIG_DEFAULTS = mergeDeepOverrideLists(DEFAULT_CORE_CONFIG, {
     COMPONENTS: {
         PLAYBACK: {
             AVAILABLE: false,
@@ -30,6 +14,9 @@ const APP_CONFIG_DEFAULTS = mergeDeepOverrideLists(DEFAULT_CORE_CONFIG, {
         },
         MAP_RESOLUTION_EXTENT_OVERLAY: {
             AVAILABLE: false,
+        },
+        TASKS: {
+            AVAILABLE: true,
         },
     },
     BRANDING: {
@@ -43,9 +30,17 @@ const APP_CONFIG_DEFAULTS = mergeDeepOverrideLists(DEFAULT_CORE_CONFIG, {
     },
 }) as AppConfigStructure;
 
+/** The configuration that only the flavor of this build uses, see {@link AppFlavor.flavorConfigDefaults}. */
+export type FlavorConfig = (typeof APP_FLAVOR)['flavorConfigDefaults'];
+
+const APP_CONFIG_DEFAULTS = {
+    ...mergeDeepOverrideLists(GIS_CONFIG_DEFAULTS, APP_FLAVOR.configDefaults),
+    FLAVOR: APP_FLAVOR.flavorConfigDefaults,
+};
+
 @Injectable()
 export class AppConfig extends CoreConfig {
-    protected override config!: AppConfigStructure;
+    protected override config!: AppConfigStructure & {readonly FLAVOR: FlavorConfig};
 
     get COMPONENTS(): Components {
         return this.config.COMPONENTS;
@@ -53,6 +48,10 @@ export class AppConfig extends CoreConfig {
 
     get ROUTES(): Routes {
         return this.config.ROUTES;
+    }
+
+    get FLAVOR(): FlavorConfig {
+        return this.config.FLAVOR;
     }
 
     override load(): Promise<void> {

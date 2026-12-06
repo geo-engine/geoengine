@@ -1,8 +1,8 @@
 use super::RasterExpressionError;
 use crate::{
     engine::{
-        BoxRasterQueryProcessor, QueryContext, QueryProcessor, RasterQueryProcessor,
-        RasterResultDescriptor,
+        BoxRasterQueryProcessor, Footprint, FootprintCombine, QueryContext, QueryProcessor,
+        RasterQueryProcessor, RasterResultDescriptor, unknown_footprints, zip_footprints,
     },
     util::Result,
 };
@@ -74,6 +74,12 @@ where
     ) -> Result<BoxStream<'b, Result<Self::Output>>> {
         // rewrite query to request all input bands from the source. They are all combined in the single output band by means of the expression.
         let source_query = query.select_attributes(BandSelection::first_n(Tuple::num_bands()));
+        // the result of a pixel whose inputs are all no data, the same for every tile
+        let empty_result = if self.map_no_data {
+            Tuple::no_data_result(&self.program)?
+        } else {
+            None
+        };
 
         let stream =
             self.sources
@@ -97,7 +103,9 @@ where
 
                     let out = crate::util::spawn_blocking_with_thread_pool(
                         ctx.thread_pool().clone(),
-                        move || Tuple::compute_expression(rasters, &program, map_no_data),
+                        move || {
+                            Tuple::compute_expression(rasters, &program, map_no_data, empty_result)
+                        },
                     )
                     .await??;
 
@@ -134,6 +142,51 @@ where
     ) -> Result<BoxStream<'a, Result<geoengine_datatypes::primitives::TimeInterval>>> {
         self.sources.time_query(query, ctx).await
     }
+
+    async fn _footprint_query<'a>(
+        &'a self,
+        query: RasterQueryRectangle,
+        detail: crate::engine::FootprintDetail,
+        ctx: &'a dyn QueryContext,
+    ) -> Result<BoxStream<'a, Result<Footprint>>> {
+        // A footprint is a superset, so an expression that turns data into no-data, like
+        // `fn(A) -> NODATA`, needs no care. Only turning no-data into data matters:
+        // - Without `map_no_data`, a pixel is no-data if any input is, without evaluating the
+        //   expression. So there is data only where all inputs have data.
+        // - With it, the expression gets the no-data inputs. Evaluated once with all inputs no-data,
+        //   it tells whether a pixel without data in any input stays without data. If it does, as
+        //   `A + B` or `fn(A) -> NODATA`, there is data only where an input has data. If not, as
+        //   `fn(A) -> 1`, any pixel can have data.
+        let combine = if !self.map_no_data {
+            FootprintCombine::Intersection
+        } else if Tuple::no_data_result(&self.program)?.is_none() {
+            FootprintCombine::Union
+        } else {
+            // the expression can turn no-data into data anywhere
+            let time_steps = self.time_query(query.time_interval(), ctx).await?;
+            return Ok(unknown_footprints(time_steps));
+        };
+
+        // Each input band is asked for itself and the streams are zipped.
+        let mut streams = Vec::with_capacity(Tuple::num_bands() as usize);
+        for band in 0..Tuple::num_bands() {
+            streams.push(
+                self.sources
+                    .footprint_query(
+                        query.select_attributes(BandSelection::new(vec![band])?),
+                        detail,
+                        ctx,
+                    )
+                    .await?,
+            );
+        }
+
+        Ok(zip_footprints(
+            streams,
+            combine,
+            ctx.footprint_boxes_per_step_limit(),
+        ))
+    }
 }
 
 #[async_trait]
@@ -160,19 +213,34 @@ trait ExpressionTupleProcessor<TO: Pixel>: Send + Sync {
         CacheHint,
     );
 
+    /// Computes the expression for each pixel. `empty_result` is the result of a pixel whose
+    /// inputs are all no data, see [`Self::no_data_result`], and `None` without `map_no_data`.
     fn compute_expression(
         tuple: Self::Tuple,
         program: &LinkedExpression,
         map_no_data: bool,
+        empty_result: Option<f64>,
     ) -> Result<GridOrEmpty2D<TO>>;
 
     fn num_bands() -> u32;
+
+    /// The result of the expression if all of its inputs are no data, `None` for no data.
+    fn no_data_result(program: &LinkedExpression) -> Result<Option<f64>>;
 
     async fn time_query<'a>(
         &'a self,
         query: geoengine_datatypes::primitives::TimeInterval,
         ctx: &'a dyn QueryContext,
     ) -> Result<BoxStream<'a, Result<geoengine_datatypes::primitives::TimeInterval>>>;
+
+    /// The footprints of the input rasters, without the expression. The rule of the expression
+    /// is applied to them in `ExpressionQueryProcessor::_footprint_query`.
+    async fn footprint_query<'a>(
+        &'a self,
+        query: RasterQueryRectangle,
+        detail: crate::engine::FootprintDetail,
+        ctx: &'a dyn QueryContext,
+    ) -> Result<BoxStream<'a, Result<Footprint>>>;
 }
 
 #[async_trait]
@@ -227,7 +295,8 @@ where
     fn compute_expression(
         raster: Self::Tuple,
         program: &LinkedExpression,
-        map_no_data: bool,
+        _map_no_data: bool,
+        empty_result: Option<f64>,
     ) -> Result<GridOrEmpty2D<TO>> {
         let expression = unsafe {
             // we have to "trust" that the function has the signature we expect
@@ -235,16 +304,7 @@ where
                 .function_1::<Option<f64>>()
                 .map_err(RasterExpressionError::from)?
         };
-
-        if raster.is_empty() && !map_no_data {
-            return Ok(GridOrEmpty::new_empty_shape(raster.grid_shape()));
-        }
-
-        let empty_result = if map_no_data {
-            expression(None).map(TO::from_)
-        } else {
-            None
-        };
+        let empty_result = empty_result.map(TO::from_);
 
         if raster.is_empty() {
             return match empty_result {
@@ -276,12 +336,31 @@ where
         1
     }
 
+    fn no_data_result(program: &LinkedExpression) -> Result<Option<f64>> {
+        let expression = unsafe {
+            // we have to "trust" that the function has the signature we expect
+            program
+                .function_1::<Option<f64>>()
+                .map_err(RasterExpressionError::from)?
+        };
+        Ok(expression(None))
+    }
+
     async fn time_query<'a>(
         &'a self,
         query: geoengine_datatypes::primitives::TimeInterval,
         ctx: &'a dyn QueryContext,
     ) -> Result<BoxStream<'a, Result<geoengine_datatypes::primitives::TimeInterval>>> {
         self.raster.time_query(query, ctx).await
+    }
+
+    async fn footprint_query<'a>(
+        &'a self,
+        query: RasterQueryRectangle,
+        detail: crate::engine::FootprintDetail,
+        ctx: &'a dyn QueryContext,
+    ) -> Result<BoxStream<'a, Result<Footprint>>> {
+        self.raster.footprint_query(query, detail, ctx).await
     }
 }
 
@@ -361,6 +440,7 @@ where
         rasters: Self::Tuple,
         program: &LinkedExpression,
         map_no_data: bool,
+        empty_result: Option<f64>,
     ) -> Result<GridOrEmpty2D<TO>> {
         let expression = unsafe {
             // we have to "trust" that the function has the signature we expect
@@ -369,17 +449,8 @@ where
                 .map_err(RasterExpressionError::from)?
         };
 
-        if !map_no_data && rasters.0.is_empty() && rasters.1.is_empty() {
-            return Ok(GridOrEmpty::new_empty_shape(rasters.0.grid_shape()));
-        }
-
-        let empty_result = if map_no_data {
-            expression(None, None).map(TO::from_)
-        } else {
-            None
-        };
-
         if rasters.0.is_empty() && rasters.1.is_empty() {
+            let empty_result = empty_result.map(TO::from_);
             return match empty_result {
                 Some(value) => Ok(GridOrEmpty::new_grid(MaskedGrid2D::new_filled(
                     rasters.0.grid_shape(),
@@ -424,12 +495,31 @@ where
         2
     }
 
+    fn no_data_result(program: &LinkedExpression) -> Result<Option<f64>> {
+        let expression = unsafe {
+            // we have to "trust" that the function has the signature we expect
+            program
+                .function_2::<Option<f64>, Option<f64>>()
+                .map_err(RasterExpressionError::from)?
+        };
+        Ok(expression(None, None))
+    }
+
     async fn time_query<'a>(
         &'a self,
         query: geoengine_datatypes::primitives::TimeInterval,
         ctx: &'a dyn QueryContext,
     ) -> Result<BoxStream<'a, Result<geoengine_datatypes::primitives::TimeInterval>>> {
         self.raster.time_query(query, ctx).await
+    }
+
+    async fn footprint_query<'a>(
+        &'a self,
+        query: RasterQueryRectangle,
+        detail: crate::engine::FootprintDetail,
+        ctx: &'a dyn QueryContext,
+    ) -> Result<BoxStream<'a, Result<Footprint>>> {
+        self.raster.footprint_query(query, detail, ctx).await
     }
 }
 
@@ -551,31 +641,15 @@ macro_rules! impl_expression_tuple_processor {
                 rasters: Self::Tuple,
                 program: &LinkedExpression,
                 map_no_data: bool,
+                empty_result: Option<f64>,
             ) -> Result<GridOrEmpty2D<TO>> {
                 let expression: Symbol<$FN_T> = unsafe {
                     // we have to "trust" that the function has the signature we expect
                     program.function_nary().map_err(RasterExpressionError::from)?
                 };
 
-                let all_empty = rasters.iter().all(|r| r.grid_array.is_empty());
-
-                if all_empty && !map_no_data {
-                    return Ok(GridOrEmpty::new_empty_shape(rasters[0].grid_shape()));
-                };
-
-                // call expression with $N None values correctly:
-                let empty_result = if map_no_data {
-                    expression(
-                        $(
-                            { let _ = $I; None } // this is a nice trick to get the correct number of None values for the function call
-                        ),+
-                    ).map(TO::from_)
-                } else {
-                    None
-                };
-
-                if all_empty {
-                    return match empty_result {
+                if rasters.iter().all(|r| r.grid_array.is_empty()) {
+                    return match empty_result.map(TO::from_) {
                         Some(value) => Ok(GridOrEmpty::new_grid(MaskedGrid2D::new_filled(
                             rasters[0].grid_shape(),
                             value,
@@ -613,6 +687,19 @@ macro_rules! impl_expression_tuple_processor {
                 $N
             }
 
+            fn no_data_result(program: &LinkedExpression) -> Result<Option<f64>> {
+                let expression: Symbol<$FN_T> = unsafe {
+                    // we have to "trust" that the function has the signature we expect
+                    program.function_nary().map_err(RasterExpressionError::from)?
+                };
+                // call expression with $N None values correctly:
+                Ok(expression(
+                    $(
+                        { let _ = $I; None } // this is a nice trick to get the correct number of None values for the function call
+                    ),+
+                ))
+            }
+
             async fn time_query<'a>(
                 &'a self,
                 query: geoengine_datatypes::primitives::TimeInterval,
@@ -620,6 +707,15 @@ macro_rules! impl_expression_tuple_processor {
                 ) -> Result<BoxStream<'a, Result<geoengine_datatypes::primitives::TimeInterval>>> {
                     self.raster.time_query(query, ctx).await
                 }
+
+            async fn footprint_query<'a>(
+                &'a self,
+                query: RasterQueryRectangle,
+                detail: crate::engine::FootprintDetail,
+                ctx: &'a dyn QueryContext,
+            ) -> Result<BoxStream<'a, Result<Footprint>>> {
+                self.raster.footprint_query(query, detail, ctx).await
+            }
         }
 
 
@@ -637,3 +733,101 @@ impl_expression_tuple_processor!(5 => 0, 1, 2, 3, 4);
 impl_expression_tuple_processor!(6 => 0, 1, 2, 3, 4, 5);
 impl_expression_tuple_processor!(7 => 0, 1, 2, 3, 4, 5, 6);
 impl_expression_tuple_processor!(8 => 0, 1, 2, 3, 4, 5, 6, 7);
+
+#[cfg(test)]
+mod footprint_tests {
+    use crate::engine::footprint_test_util::*;
+    use crate::engine::{FootprintBounds, RasterOperator, SingleRasterSource, TypedRasterOperator};
+    use crate::processing::{Expression, ExpressionParams};
+    use geoengine_datatypes::raster::RasterDataType;
+
+    fn expression_of(expression: &str, map_no_data: bool) -> TypedRasterOperator {
+        Expression {
+            params: ExpressionParams {
+                expression: expression.to_string(),
+                output_type: RasterDataType::U8,
+                output_band: None,
+                map_no_data,
+            },
+            sources: SingleRasterSource {
+                raster: stack(stack_inputs()),
+            },
+        }
+        .typed()
+    }
+
+    fn expression(map_no_data: bool) -> TypedRasterOperator {
+        expression_of("A + B", map_no_data)
+    }
+
+    #[tokio::test]
+    async fn it_expression_has_data_only_where_all_inputs_have() {
+        // the inputs have data in different tiles, so no pixel has data in both
+        let footprints = checked_footprints(expression(false), &[0]).await;
+        assert_eq!(step_boxes(&footprints), [[].as_slice(), [].as_slice()]);
+
+        // here both have data in tile 1, and only the first in tile 0
+        let overlapping = Expression {
+            params: ExpressionParams {
+                expression: "A + B".to_string(),
+                output_type: RasterDataType::U8,
+                output_band: None,
+                map_no_data: false,
+            },
+            sources: SingleRasterSource {
+                raster: stack(vec![
+                    source(
+                        vec![
+                            tile(0, 0, 0, true),
+                            tile(0, 1, 0, true),
+                            tile(5, 0, 0, false),
+                            tile(5, 1, 0, false),
+                        ],
+                        1,
+                        regular_time(),
+                    ),
+                    source(
+                        vec![
+                            tile(0, 0, 0, false),
+                            tile(0, 1, 0, true),
+                            tile(5, 0, 0, false),
+                            tile(5, 1, 0, false),
+                        ],
+                        1,
+                        regular_time(),
+                    ),
+                ]),
+            },
+        }
+        .typed();
+        let footprints = checked_footprints(overlapping, &[0]).await;
+        assert_eq!(
+            step_boxes(&footprints),
+            [[tile_box(1)].as_slice(), [].as_slice()]
+        );
+    }
+
+    #[tokio::test]
+    async fn it_expression_with_map_no_data_has_data_where_any_input_has() {
+        // `A + B` gives no data for inputs without data, so there is data where an input has some
+        let footprints = checked_footprints(expression(true), &[0]).await;
+
+        assert_eq!(
+            step_boxes(&footprints),
+            [[tile_box(0), tile_box(1)].as_slice(), [].as_slice()]
+        );
+    }
+
+    #[tokio::test]
+    async fn it_expression_that_makes_data_of_no_data_cannot_tell() {
+        let footprints =
+            checked_footprints(expression_of("if A IS NODATA { 1 } else { A }", true), &[0]).await;
+
+        assert_eq!(footprints.len(), 2);
+        assert!(
+            footprints
+                .iter()
+                .all(|step| step.bounds == FootprintBounds::Unknown)
+        );
+    }
+}
