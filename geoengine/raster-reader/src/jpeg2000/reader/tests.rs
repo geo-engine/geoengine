@@ -291,7 +291,11 @@ fn add_false_tile_part(path: &Path, tile: u16) {
         Parse::Done(start) => usize::try_from(start).unwrap(),
         Parse::Need(_) => unreachable!("the whole file"),
     };
-    assert_eq!(&out[start - 4..start], b"jp2c", "a box of 8 bytes before the codestream");
+    assert_eq!(
+        &out[start - 4..start],
+        b"jp2c",
+        "a box of 8 bytes before the codestream"
+    );
     let length = u32::from_be_bytes(out[start - 8..start - 4].try_into().unwrap());
     if length != 0 {
         let grown = length + u32::try_from(com.len()).unwrap();
