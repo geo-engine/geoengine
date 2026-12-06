@@ -570,15 +570,18 @@ async fn it_joins_neighbouring_reads_while_they_wait_for_a_connection() {
         reads.push(read(chunk));
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
-    let mut own_requests = 0;
+    let mut all = ReadStats::default();
     for read in reads {
         let (range, result) = read.await.unwrap();
         let (read, stats) = result.unwrap();
         assert_eq!(read[0], bytes[to_usize(range.start)..to_usize(range.end)]);
-        own_requests += stats.requests;
+        all += stats;
     }
     assert_eq!(requests(&server) - before, 3);
-    assert_eq!(own_requests, 3);
+    assert_eq!(all.requests, 3);
+    // 21 and 19 joined the request of 20: their bytes are not bytes of a request of their own
+    assert_eq!((all.joined_requests, all.joined_bytes), (2, 2 * KIB));
+    assert_eq!(all.bytes, 3 * KIB);
     assert_eq!(
         server.totals().1,
         (1 + 1 + 3 + 1) * KIB,
