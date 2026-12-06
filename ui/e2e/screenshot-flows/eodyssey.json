@@ -1,5 +1,4 @@
 {
     "loading": {"block": ["**/main*.js"]},
-    "start": [],
-    "preset-applied": ["button:has-text(\"Apply visualization\")", {"wait": 15000}]
+    "start": {"mask": [".calendar-open", ".date-strip", ".coverage-status"]}
 }
