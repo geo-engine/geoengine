@@ -1,34 +1,17 @@
-@use 'app-theme';
+@use '../../common/styles/geoengine-theme-colors';
+@use '../../common/styles/material-3-theme';
 @use 'loader';
 
-:root {
-    --geoengine-primary-color: var(--mat-sys-primary);
-    --geoengine-accent-color: var(--mat-sys-tertiary);
-    --geoengine-warn-color: var(--mat-sys-error);
-
-    --geoengine-faded-accent-color: color-mix(in srgb, var(--mat-sys-tertiary) 32%, transparent);
-
-    --geoengine-foreground-text-color: var(--mat-sys-on-surface);
-    --geoengine-foreground-secondary-text-color: var(--mat-sys-on-surface-variant);
-
-    --geoengine-background-color: var(--mat-sys-surface);
-    --geoengine-background-hover-color: color-mix(in srgb, var(--mat-sys-on-surface) 8%, transparent);
-    --geoengine-card-background-color: var(--mat-sys-surface);
-
-    --geoengine-divider-color: var(--mat-sys-outline-variant);
-
-    font-family: Poppins, sans-serif;
-    font-size: 16px;
-}
-
-body {
-    margin: 0;
-    padding: 0;
-}
-
-a {
-    color: var(--mat-sys-on-surface-variant);
-}
+@include material-3-theme.theme(
+    $primary-palette: geoengine-theme-colors.$primary-palette,
+    $tertiary-palette: geoengine-theme-colors.$tertiary-palette,
+    $brand-colors: (
+        primary: #3fab39,
+        on-primary: #000000,
+        tertiary: #0087bc,
+        on-tertiary: #000000,
+    )
+);
 
 @include loader.loader(
     $logo: url('../../common/assets/geoengine-favicon-white.svg'),

@@ -1,0 +1,332 @@
+// The Material 3 theme of the Geo Engine apps.
+//
+// It keeps the look of the former Material 2 themes where Material 3 would change the layout or the branding:
+// the brand colors instead of the tones that Material 3 derives from them, white surfaces, small corner radii,
+// and the filled `color="primary|accent|warn"` variants of toolbars and raised buttons.
+//
+// Use it once in the global styles of an app:
+//
+//     @use '../../common/styles/material-3-theme';
+//     @use 'theme-colors';
+//
+//     @include material-3-theme.theme(
+//         $primary-palette: theme-colors.$primary-palette,
+//         $tertiary-palette: theme-colors.$tertiary-palette,
+//         $brand-colors: (primary: #3fab39, on-primary: #000000, tertiary: #0087bc, on-tertiary: #000000),
+//     );
+//
+// Generate the palettes with `ng generate @angular/material:theme-color` from the brand colors.
+
+@use 'sass:map';
+@use '@angular/material' as mat;
+
+// Corner radii, so that buttons, dialogs and cards are not much rounder than with Material 2.
+// Elements that are round in Material 2 as well, like icon buttons, checkboxes or sliders, keep `corner-full`.
+$_corners: (
+    corner-extra-small: 4px,
+    corner-small: 4px,
+    corner-medium: 8px,
+    corner-large: 8px,
+    corner-extra-large: 8px,
+);
+
+// The Material 2 typography classes, the Material 3 type scale of the same size, and whether they have the bottom margin of headings
+$_m2-typography-classes: (
+    ('.mat-h1, .mat-headline-5', headline-small, true),
+    ('.mat-h2, .mat-headline-6', title-large, true),
+    ('.mat-h3, .mat-subtitle-1', body-large, true),
+    ('.mat-h4, .mat-subtitle-2', title-small, true),
+    ('.mat-body-1', body-large, false),
+    ('.mat-body, .mat-body-2', body-medium, false),
+    ('.mat-small, .mat-caption', body-small, false)
+);
+
+/// Emits the Material theme, its overrides and the `--geoengine-*` variables of the shared libraries.
+/// @param {Map} $primary-palette - the generated primary palette, including the secondary, neutral and error palettes
+/// @param {Map} $tertiary-palette - the generated tertiary palette, used for `color="accent"`
+/// @param {Map} $brand-colors - the system colors `primary`, `on-primary`, `tertiary` and `on-tertiary`
+/// @param {String} $font-family - the font of all texts
+@mixin theme($primary-palette, $tertiary-palette, $brand-colors, $font-family: 'Poppins') {
+    $config: (
+        color: (
+            theme-type: light,
+            primary: $primary-palette,
+            tertiary: $tertiary-palette,
+        ),
+        typography: (
+            plain-family: $font-family,
+            brand-family: $font-family,
+        ),
+        density: 0,
+    );
+
+    // Theme object for the mixins that take one. Its colors refer to the `--mat-sys-*` variables, so that they
+    // follow the overrides below, e.g. the brand colors.
+    $theme: mat.define-theme(
+        (
+            color: map.merge(
+                    map.get($config, color),
+                    (
+                        use-system-variables: true,
+                    )
+                ),
+            typography: map.get($config, typography),
+            density: (
+                scale: 0,
+            ),
+        )
+    );
+
+    @include mat.elevation-classes();
+    @include mat.app-background();
+
+    html {
+        color-scheme: light;
+
+        // Emits the `--mat-sys-*` system variables and the component styles
+        @include mat.theme($config);
+
+        // `mat.theme` leaves out the shadows of the `mat-elevation-z*` classes, which then have none
+        @include mat.core-color($theme);
+
+        @include mat.theme-overrides(
+            map.merge(
+                map.merge($brand-colors, $_corners),
+                (
+                    // white instead of the tinted surfaces of top bars, side navigations, cards and menus
+                    surface: #ffffff,
+                    surface-container-lowest: #ffffff,
+                    surface-container-low: #ffffff,
+                    surface-container: #ffffff
+                )
+            )
+        );
+
+        // Rectangular buttons and toggles instead of pills, so that they fit into toolbars and button rows.
+        // Text, outlined and raised buttons without a `color` have the text color, as in Material 2, not the primary color.
+        @include mat.button-overrides(
+            (
+                filled-container-shape: var(--mat-sys-corner-extra-small),
+                outlined-container-shape: var(--mat-sys-corner-extra-small),
+                protected-container-shape: var(--mat-sys-corner-extra-small),
+                text-container-shape: var(--mat-sys-corner-extra-small),
+                tonal-container-shape: var(--mat-sys-corner-extra-small),
+                text-label-text-color: var(--mat-sys-on-surface),
+                text-state-layer-color: var(--mat-sys-on-surface),
+                text-ripple-color: color-mix(in srgb, var(--mat-sys-on-surface) 12%, transparent),
+                outlined-label-text-color: var(--mat-sys-on-surface),
+                outlined-state-layer-color: var(--mat-sys-on-surface),
+                outlined-ripple-color: color-mix(in srgb, var(--mat-sys-on-surface) 12%, transparent),
+                protected-label-text-color: var(--mat-sys-on-surface),
+                protected-state-layer-color: var(--mat-sys-on-surface),
+                protected-ripple-color: color-mix(in srgb, var(--mat-sys-on-surface) 12%, transparent),
+            )
+        );
+
+        // filled form fields on the faint grey of Material 2 instead of the darker surface container
+        @include mat.form-field-overrides(
+            (
+                filled-container-color: color-mix(in srgb, var(--mat-sys-on-surface) 4%, transparent),
+            )
+        );
+        // toggles as high as in Material 2, with the selected one in grey instead of the secondary container color
+        @include mat.button-toggle-overrides(
+            (
+                shape: var(--mat-sys-corner-extra-small),
+                height: 48px,
+                selected-state-background-color: color-mix(in srgb, var(--mat-sys-on-surface) 12%, transparent),
+                selected-state-text-color: var(--mat-sys-on-surface),
+            )
+        );
+
+        // round, white floating action buttons, as in Material 2, instead of rounded squares in the primary container color
+        @include mat.fab-overrides(
+            (
+                container-shape: var(--mat-sys-corner-full),
+                container-color: var(--mat-sys-surface),
+                foreground-color: var(--mat-sys-on-surface),
+                state-layer-color: var(--mat-sys-on-surface),
+                ripple-color: color-mix(in srgb, var(--mat-sys-on-surface) 12%, transparent),
+                small-container-shape: var(--mat-sys-corner-full),
+                small-container-color: var(--mat-sys-surface),
+                small-foreground-color: var(--mat-sys-on-surface),
+                small-state-layer-color: var(--mat-sys-on-surface),
+                small-ripple-color: color-mix(in srgb, var(--mat-sys-on-surface) 12%, transparent),
+            )
+        );
+
+        // the active tab in the primary color and the others in the secondary text color, as in Material 2
+        @include mat.tabs-overrides(
+            (
+                active-label-text-color: var(--mat-sys-primary),
+                active-focus-label-text-color: var(--mat-sys-primary),
+                active-hover-label-text-color: var(--mat-sys-primary),
+                inactive-label-text-color: var(--mat-sys-on-surface-variant),
+                inactive-focus-label-text-color: var(--mat-sys-on-surface-variant),
+                inactive-hover-label-text-color: var(--mat-sys-on-surface-variant),
+            )
+        );
+
+        // Dialogs as wide as their content up to 80% of the window, as in Material 2. Material 3 would cut them at 560px,
+        // e.g. the splash dialog of VAT.
+        @include mat.dialog-overrides(
+            (
+                container-max-width: 80vw,
+                container-small-max-width: 80vw,
+                container-min-width: 0,
+                actions-padding: 8px,
+                with-actions-content-padding: 20px 24px,
+                supporting-text-font: var(--mat-sys-body-large-font),
+                supporting-text-line-height: var(--mat-sys-body-large-line-height),
+                supporting-text-size: var(--mat-sys-body-large-size),
+                supporting-text-tracking: var(--mat-sys-body-large-tracking),
+                supporting-text-weight: var(--mat-sys-body-large-weight),
+            )
+        );
+
+        // a white calendar with a shadow, as in Material 2, instead of a flat grey one
+        @include mat.datepicker-overrides(
+            (
+                calendar-container-background-color: var(--mat-sys-surface),
+                calendar-container-elevation-shadow: var(--mat-sys-level2),
+            )
+        );
+
+        @include mat.expansion-overrides(
+            (
+                container-shape: var(--mat-sys-corner-extra-small),
+            )
+        );
+        @include mat.bottom-sheet-overrides(
+            (
+                container-shape: var(--mat-sys-corner-large),
+            )
+        );
+
+        // The side navigation sets its own width and lies flush with the toolbar and the window.
+        // Material 3 would fix its width to 360px, cut off its content and round its corners.
+        @include mat.sidenav-overrides(
+            (
+                container-width: auto,
+                container-shape: 0,
+            )
+        );
+
+        // List items are rectangles, as in Material 2. Disabled ones are only faded, without a grey state layer.
+        @include mat.list-overrides(
+            (
+                active-indicator-shape: 0,
+                list-item-disabled-state-layer-opacity: 0,
+            )
+        );
+
+        // Card subtitles are secondary text, as in Material 2, instead of a second, bold title
+        @include mat.card-overrides(
+            (
+                subtitle-text-color: var(--mat-sys-on-surface-variant),
+                subtitle-text-font: var(--mat-sys-body-medium-font),
+                subtitle-text-line-height: var(--mat-sys-body-medium-line-height),
+                subtitle-text-size: var(--mat-sys-body-medium-size),
+                subtitle-text-tracking: var(--mat-sys-body-medium-tracking),
+                subtitle-text-weight: var(--mat-sys-body-medium-weight),
+            )
+        );
+    }
+
+    // Keep `color="primary|accent|warn"` of the shared libraries working: accent maps to tertiary, warn to error
+    @include mat.color-variants-backwards-compatibility($theme);
+
+    // The backwards compatibility above leaves `color="primary"` of buttons to their default color, which is the text color here
+    .mat-mdc-button-base.mat-primary {
+        @include mat.button-overrides(
+            (
+                text-label-text-color: var(--mat-sys-primary),
+                text-state-layer-color: var(--mat-sys-primary),
+                text-ripple-color: color-mix(in srgb, var(--mat-sys-primary) 12%, transparent),
+                outlined-label-text-color: var(--mat-sys-primary),
+                outlined-state-layer-color: var(--mat-sys-primary),
+                outlined-ripple-color: color-mix(in srgb, var(--mat-sys-primary) 12%, transparent),
+            )
+        );
+    }
+
+    // Typography classes of Material 2 that the templates use, in the sizes of Material 2.
+    // `mat.typography-hierarchy` with `$back-compat` would make them bigger, e.g. `mat-subtitle-1` 22px instead of 16px.
+    @each $selectors, $scale, $margin in $_m2-typography-classes {
+        #{$selectors} {
+            font: var(--mat-sys-#{$scale});
+            letter-spacing: var(--mat-sys-#{$scale}-tracking);
+            @if $margin {
+                margin: 0 0 16px;
+            }
+        }
+    }
+
+    // Material 3 only colors the label of these, while Material 2 fills them with the color
+    @each $variant, $role in (primary: primary, accent: tertiary, warn: error) {
+        .mat-toolbar.mat-#{$variant} {
+            @include mat.toolbar-overrides(
+                (
+                    container-background-color: var(--mat-sys-#{$role}),
+                    container-text-color: var(--mat-sys-on-#{$role}),
+                )
+            );
+        }
+
+        .mat-mdc-raised-button.mat-#{$variant} {
+            @include mat.button-overrides(
+                (
+                    protected-container-color: var(--mat-sys-#{$role}),
+                    protected-label-text-color: var(--mat-sys-on-#{$role}),
+                    protected-state-layer-color: var(--mat-sys-on-#{$role}),
+                    protected-ripple-color: color-mix(in srgb, var(--mat-sys-on-#{$role}) 12%, transparent),
+                )
+            );
+        }
+
+        .mat-mdc-fab.mat-#{$variant},
+        .mat-mdc-mini-fab.mat-#{$variant} {
+            @include mat.fab-overrides(
+                (
+                    container-color: var(--mat-sys-#{$role}),
+                    foreground-color: var(--mat-sys-on-#{$role}),
+                    state-layer-color: var(--mat-sys-on-#{$role}),
+                    ripple-color: color-mix(in srgb, var(--mat-sys-on-#{$role}) 12%, transparent),
+                    small-container-color: var(--mat-sys-#{$role}),
+                    small-foreground-color: var(--mat-sys-on-#{$role}),
+                    small-state-layer-color: var(--mat-sys-on-#{$role}),
+                    small-ripple-color: color-mix(in srgb, var(--mat-sys-on-#{$role}) 12%, transparent),
+                )
+            );
+        }
+    }
+
+    :root {
+        --geoengine-primary-color: var(--mat-sys-primary);
+        --geoengine-accent-color: var(--mat-sys-tertiary);
+        --geoengine-warn-color: var(--mat-sys-error);
+
+        --geoengine-faded-accent-color: color-mix(in srgb, var(--mat-sys-tertiary) 32%, transparent);
+
+        --geoengine-foreground-text-color: var(--mat-sys-on-surface);
+        --geoengine-foreground-secondary-text-color: var(--mat-sys-on-surface-variant);
+
+        --geoengine-background-color: var(--mat-sys-surface);
+        --geoengine-background-hover-color: color-mix(in srgb, var(--mat-sys-on-surface) 8%, transparent);
+        --geoengine-card-background-color: var(--mat-sys-surface);
+
+        --geoengine-divider-color: var(--mat-sys-outline-variant);
+
+        font-family: $font-family, sans-serif;
+        font-size: 16px;
+    }
+
+    body {
+        margin: 0;
+        padding: 0;
+    }
+
+    a {
+        color: var(--mat-sys-on-surface-variant);
+    }
+}

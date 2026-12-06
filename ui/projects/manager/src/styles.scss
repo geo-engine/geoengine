@@ -1,36 +1,16 @@
-@use 'sass:map';
-@use '@angular/material' as mat;
-@use 'app-theme' as theme;
+@use '../../common/styles/geoengine-theme-colors';
+@use '../../common/styles/material-3-theme';
 
-:root {
-    --geoengine-primary-color: #{mat.m2-get-color-from-palette(theme.$geoengine-primary)};
-    --geoengine-accent-color: #{mat.m2-get-color-from-palette(theme.$geoengine-accent)};
-    --geoengine-warn-color: #{mat.m2-get-color-from-palette(theme.$geoengine-warn)};
-
-    --geoengine-faded-accent-color: #{mat.m2-get-color-from-palette(theme.$geoengine-accent, 0.32)};
-
-    --geoengine-foreground-text-color: #{mat.m2-get-color-from-palette(map.get(theme.$geoengine-theme, foreground), text)};
-    --geoengine-foreground-secondary-text-color: #{mat.m2-get-color-from-palette(
-            map.get(theme.$geoengine-theme, foreground),
-            secondary-text
-        )};
-
-    --geoengine-background-color: #{map.get(map.get(theme.$geoengine-theme, background), background)};
-    --geoengine-background-hover-color: #{mat.m2-get-color-from-palette(map.get(theme.$geoengine-theme, background), hover)};
-    --geoengine-card-background-color: #{map.get(map.get(theme.$geoengine-theme, background), card)};
-
-    font-family: Roboto, 'Helvetica Neue', sans-serif;
-    font-size: 16px;
-}
-
-body {
-    padding: 0;
-    margin: 0;
-}
-
-a {
-    color: mat.m2-get-color-from-palette(map.get(theme.$geoengine-theme, foreground), secondary-text);
-}
+@include material-3-theme.theme(
+    $primary-palette: geoengine-theme-colors.$primary-palette,
+    $tertiary-palette: geoengine-theme-colors.$tertiary-palette,
+    $brand-colors: (
+        primary: #3fab39,
+        on-primary: #000000,
+        tertiary: #0087bc,
+        on-tertiary: #000000,
+    )
+);
 
 .mat-mdc-snack-bar-container {
     &.error-snackbar {
