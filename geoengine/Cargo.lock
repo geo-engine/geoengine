@@ -2922,6 +2922,7 @@ dependencies = [
  "async-trait",
  "bytes",
  "dashmap",
+ "flate2",
  "futures",
  "gdal",
  "httptest",

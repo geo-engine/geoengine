@@ -14,6 +14,7 @@ async-tiff = { workspace = true }
 async-trait = { workspace = true }
 bytes = { workspace = true }
 dashmap = { workspace = true }
+flate2 = { workspace = true }
 futures = { workspace = true }
 moka = { workspace = true }
 object_store = { workspace = true }
