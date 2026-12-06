@@ -119,11 +119,10 @@ $_corners: (
                 filled-container-color: color-mix(in srgb, var(--mat-sys-on-surface) 4%, transparent),
             )
         );
-        // toggles as high as in Material 2, with the selected one in grey instead of the secondary container color
+        // toggles with small corners instead of pills, and the selected one in grey instead of the secondary container color
         @include mat.button-toggle-overrides(
             (
                 shape: var(--mat-sys-corner-extra-small),
-                height: 48px,
                 selected-state-background-color: color-mix(in srgb, var(--mat-sys-on-surface) 12%, transparent),
                 selected-state-text-color: var(--mat-sys-on-surface),
             )
