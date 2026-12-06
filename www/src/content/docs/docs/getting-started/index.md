@@ -16,7 +16,7 @@ All clients talk to the same server through its [REST API](/docs/api/rest-api).
 | Who                          | Interface                                                                                    | Typical tasks                                                                   |
 | ---------------------------- | -------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
 | Data scientists              | [`geoengine` Python library](/docs/python/), often in Jupyter                                | Build processing graphs, load results into GeoPandas or xarray, train ML models |
-| Domain users                 | Web apps: `gis` for exploring and analysing data, `eodyssey`, and domain-specific dashboards | Browse layers, combine data with operators, view time series on a map           |
+| Domain users                 | Web apps: `gis` for exploring and analysing data, and the domain-specific VAT and `eodyssey` | Browse layers, combine data with operators, view time series on a map           |
 | Administrators               | `manager` web app                                                                            | Manage datasets, layers, data connectors, users, roles and permissions          |
 | GIS software (e.g., QGIS)    | [OGC services](/docs/api/ogc): WMS, WFS, WCS, OGC API Tiles                                  | Display and download Geo Engine results in existing tools                       |
 | Developers of other software | [REST API](/docs/api/rest-api) with generated clients for Python, Rust and TypeScript        | Integrate Geo Engine into their own applications                                |

@@ -17,8 +17,7 @@ use crate::source::gdal_worker_process::{
     DEFAULT_HEADER_CACHE_ENTRIES, GdalProcessPool, GdalProcessPoolAccess, WorkerConfig,
 };
 use crate::source::{
-    GdalLoadingInfo, MultiBandGdalLoadingInfo, MultiBandGdalLoadingInfoQueryRectangle,
-    OgrSourceDataset,
+    GdalLoadingInfo, MultiBandGdalMetaData, MultiBandGdalMetaDataProvider, OgrSourceDataset,
 };
 use crate::util::test::{test_expression_environment, test_ort_environment};
 use crate::util::{Result, create_rayon_thread_pool};
@@ -45,11 +44,8 @@ pub trait ExecutionContext: Send
     + MetaDataProvider<MockDatasetDataSourceLoadingInfo, VectorResultDescriptor, VectorQueryRectangle>
     + MetaDataProvider<OgrSourceDataset, VectorResultDescriptor, VectorQueryRectangle>
     + MetaDataProvider<GdalLoadingInfo, RasterResultDescriptor, RasterQueryRectangle>
-    + MetaDataProvider<
-        MultiBandGdalLoadingInfo,
-        RasterResultDescriptor,
-        MultiBandGdalLoadingInfoQueryRectangle,
-    > + GdalProcessPoolAccess
+    + MultiBandGdalMetaDataProvider
+    + GdalProcessPoolAccess
 {
     fn thread_pool(&self) -> &Arc<ThreadPool>;
     fn tiling_specification(&self) -> TilingSpecification;
@@ -256,7 +252,8 @@ impl MockExecutionContext {
         named_data: NamedData,
         meta_data: Box<dyn MetaData<L, R, Q>>,
     ) where
-        L: Send + Sync + 'static,
+        // a loading info can be a stream, which is not `Sync`; the boxed metadata is anyway
+        L: 'static,
         R: Send + Sync + 'static + ResultDescriptor,
         Q: Send + Sync + 'static,
     {
@@ -264,6 +261,19 @@ impl MockExecutionContext {
             data.clone(),
             Box::new(meta_data) as Box<dyn Any + Send + Sync>,
         );
+
+        self.named_data.insert(named_data, data);
+    }
+
+    /// Adds the meta data of a multi band GDAL dataset. The multi band GDAL source reads only meta
+    /// data added with this, not with [`Self::add_meta_data`].
+    pub fn add_multi_band_gdal_meta_data(
+        &mut self,
+        data: DataId,
+        named_data: NamedData,
+        meta_data: Box<dyn MultiBandGdalMetaData>,
+    ) {
+        self.meta_data.insert(data.clone(), Box::new(meta_data));
 
         self.named_data.insert(named_data, data);
     }
@@ -331,6 +341,12 @@ impl MockExecutionContext {
 impl GdalProcessPoolAccess for MockExecutionContext {
     fn get_gdal_pool(&self) -> &Arc<GdalProcessPool> {
         &self.gdal_process_pool
+    }
+
+    fn read_status_listener(
+        &self,
+    ) -> Arc<dyn crate::source::gdal_worker_process::ReadStatusListener> {
+        crate::source::gdal_worker_process::noop_read_status_listener()
     }
 }
 
@@ -416,6 +432,23 @@ where
             .get(id)
             .ok_or(Error::UnknownDataId)?
             .downcast_ref::<Box<dyn MetaData<L, R, Q>>>()
+            .ok_or(Error::InvalidMetaDataType)?;
+
+        Ok(meta_data.clone())
+    }
+}
+
+#[async_trait]
+impl MultiBandGdalMetaDataProvider for MockExecutionContext {
+    async fn multi_band_gdal_meta_data(
+        &self,
+        id: &DataId,
+    ) -> Result<Box<dyn MultiBandGdalMetaData>> {
+        let meta_data = self
+            .meta_data
+            .get(id)
+            .ok_or(Error::UnknownDataId)?
+            .downcast_ref::<Box<dyn MultiBandGdalMetaData>>()
             .ok_or(Error::InvalidMetaDataType)?;
 
         Ok(meta_data.clone())
@@ -640,6 +673,12 @@ impl GdalProcessPoolAccess for StatisticsWrappingMockExecutionContext {
     fn get_gdal_pool(&self) -> &Arc<GdalProcessPool> {
         self.inner.get_gdal_pool()
     }
+
+    fn read_status_listener(
+        &self,
+    ) -> Arc<dyn crate::source::gdal_worker_process::ReadStatusListener> {
+        self.inner.read_status_listener()
+    }
 }
 
 #[async_trait]
@@ -651,6 +690,16 @@ where
 {
     async fn meta_data(&self, id: &DataId) -> Result<Box<dyn MetaData<L, R, Q>>> {
         self.inner.meta_data(id).await
+    }
+}
+
+#[async_trait]
+impl MultiBandGdalMetaDataProvider for StatisticsWrappingMockExecutionContext {
+    async fn multi_band_gdal_meta_data(
+        &self,
+        id: &DataId,
+    ) -> Result<Box<dyn MultiBandGdalMetaData>> {
+        self.inner.multi_band_gdal_meta_data(id).await
     }
 }
 

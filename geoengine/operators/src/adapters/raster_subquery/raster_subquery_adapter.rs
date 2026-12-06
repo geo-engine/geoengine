@@ -1,22 +1,34 @@
-use crate::engine::{QueryContext, RasterQueryProcessor};
+use super::ApproxProjection;
+use super::raster_subquery_reprojection::with_projector;
+use crate::engine::{
+    Footprint, FootprintBounds, FootprintDetail, QueryContext, RasterQueryProcessor,
+    RasterResultDescriptor,
+};
 use crate::error;
 use crate::util::Result;
 use async_trait::async_trait;
-use futures::Stream;
 use futures::future::BoxFuture;
 use futures::{Future, stream::FusedStream};
 use futures::{
     FutureExt, TryFuture, TryStreamExt, ready,
     stream::{BoxStream, TryFold},
 };
-use geoengine_datatypes::primitives::RasterQueryRectangle;
+use futures::{Stream, StreamExt};
 use geoengine_datatypes::primitives::TimeInterval;
+use geoengine_datatypes::primitives::{
+    AxisAlignedRectangle, Coordinate2D, RasterQueryRectangle, SpatialPartition2D,
+};
 use geoengine_datatypes::primitives::{BandSelectionIter, CacheHint};
 use geoengine_datatypes::raster::{
-    GridBoundingBox2D, GridIntersection, GridOrEmpty, TileInformationBandCrossProductIter,
-    TilingSpecification, TilingStrategy,
+    GeoTransform, GridBoundingBox2D, GridIntersection, GridOrEmpty,
+    TileInformationBandCrossProductIter, TilingSpecification, TilingStrategy,
 };
 use geoengine_datatypes::raster::{Pixel, RasterTile2D, TileInformation};
+use geoengine_datatypes::spatial_reference::{
+    CoordinateProjection, DefaultCoordinateProjector, SpatialReference,
+};
+use geoengine_datatypes::util::NonNegativeFiniteF64;
+use itertools::Itertools;
 use rayon::ThreadPool;
 use std::pin::Pin;
 
@@ -161,12 +173,7 @@ where
             .tile_information_iterator_from_pixel_bounds(query_rect_to_answer.spatial_bounds());
         let band_iter = BandSelectionIter::new(query_rect_to_answer.attributes().clone());
         let band_tile_iter = TileInformationBandCrossProductIter::new(tile_iter, band_iter);
-        let source_data_bounds = source_processor
-            .raster_result_descriptor()
-            .spatial_grid_descriptor()
-            .tiling_grid_definition(TilingSpecification::new(tiling_strategy.tile_size))
-            .tiling_spatial_grid_definition()
-            .grid_bounds();
+        let source_data_bounds = source_data_bounds(source_processor, tiling_strategy);
 
         Self {
             current_time: TimeInterval::default(), // This is overwritten in the first poll_next call!
@@ -187,6 +194,302 @@ where
         TimeStream: Send + 'a,
     {
         Box::pin(self)
+    }
+}
+
+/// The tiles of `query` that read the source, each with the area of the source it reads.
+fn tile_source_bounds<'a, PixelType, SubQuery>(
+    sub_query: &SubQuery,
+    tiling_strategy: TilingStrategy,
+    query: &RasterQueryRectangle,
+) -> Result<Vec<(TileInformation, GridBoundingBox2D)>>
+where
+    PixelType: Pixel,
+    SubQuery: SubQueryTileAggregator<'a, PixelType>,
+{
+    let Some(band) = query.attributes().as_slice().first().copied() else {
+        return Ok(Vec::new());
+    };
+    let mut tiles = Vec::new();
+    for tile in tiling_strategy.tile_information_iterator_from_pixel_bounds(query.spatial_bounds())
+    {
+        // the sub-queries of a tile differ in time and band, not in space
+        if let Some(tile_query) =
+            sub_query.tile_query_rectangle(tile, query.clone(), query.time_interval(), band)?
+        {
+            tiles.push((tile, tile_query.spatial_bounds()));
+        }
+    }
+    Ok(tiles)
+}
+
+fn hull(boxes: impl IntoIterator<Item = GridBoundingBox2D>) -> Option<GridBoundingBox2D> {
+    boxes.into_iter().reduce(|hull, bounds| {
+        GridBoundingBox2D::new_unchecked(
+            [
+                hull.y_min().min(bounds.y_min()),
+                hull.x_min().min(bounds.x_min()),
+            ],
+            [
+                hull.y_max().max(bounds.y_max()),
+                hull.x_max().max(bounds.x_max()),
+            ],
+        )
+    })
+}
+
+/// The pixel bounds of the data of `source`, on its tiling grid.
+fn source_data_bounds<P: RasterQueryProcessor>(
+    source: &P,
+    tiling_strategy: TilingStrategy,
+) -> GridBoundingBox2D {
+    descriptor_data_bounds(source.raster_result_descriptor(), tiling_strategy)
+}
+
+/// The pixel bounds of the data a raster of `descriptor` describes, on its tiling grid.
+fn descriptor_data_bounds(
+    descriptor: &RasterResultDescriptor,
+    tiling_strategy: TilingStrategy,
+) -> GridBoundingBox2D {
+    descriptor
+        .spatial_grid_descriptor()
+        .tiling_grid_definition(TilingSpecification::new(tiling_strategy.tile_size))
+        .tiling_spatial_grid_definition()
+        .grid_bounds()
+}
+
+/// The footprints of a processor that builds its tiles with a [`RasterSubQueryAdapter`] over the
+/// time steps of `source`.
+///
+/// The source is asked where it has data in the area the tiles of `query` read, which are those of
+/// the data of `output`, the result of the processor. Above `footprint_tiles_limit` of these tiles,
+/// each time step of the source may have data anywhere. `output_bounds` tells for the boxes of the
+/// source of one time step in which pixels of the processor their data can end up (see
+/// [`source_box_mapping`]), or `None` if it cannot tell; then data can be anywhere in the query.
+#[allow(clippy::too_many_arguments)]
+pub async fn subquery_footprints<'a, PixelType, RasterProcessor, SubQuery>(
+    source: &'a RasterProcessor,
+    output: &RasterResultDescriptor,
+    query: RasterQueryRectangle,
+    tiling_strategy: TilingStrategy,
+    sub_query: SubQuery,
+    detail: FootprintDetail,
+    query_ctx: &'a dyn QueryContext,
+    output_bounds: impl Fn(&[GridBoundingBox2D]) -> Option<Vec<GridBoundingBox2D>>
+    + Send
+    + Sync
+    + 'static,
+) -> Result<BoxStream<'a, Result<Footprint>>>
+where
+    PixelType: Pixel,
+    RasterProcessor: RasterQueryProcessor<RasterType = PixelType>,
+    SubQuery: SubQueryTileAggregator<'a, PixelType> + 'static,
+{
+    let query_bounds = query.spatial_bounds();
+    let data_bounds = source_data_bounds(source, tiling_strategy);
+    // a tile outside the data of the output reads nothing, so only those within are visited
+    let visited = query_bounds.intersection(&descriptor_data_bounds(output, tiling_strategy));
+    if visited.is_some_and(|visited| {
+        tiling_strategy.num_tiles_intersecting_grid_bounds(visited)
+            > query_ctx.footprint_tiles_limit()
+    }) {
+        // too many tiles to visit: the data may be anywhere in each time step
+        let time_steps = source.time_query(query.time_interval(), query_ctx).await?;
+        return Ok(crate::engine::unknown_footprints(time_steps));
+    }
+    let source_bounds = match visited {
+        Some(visited) => {
+            let visited_query = RasterQueryRectangle::new(
+                visited,
+                query.time_interval(),
+                query.attributes().clone(),
+            );
+            // up to `footprint_tiles_limit` sub-queries, each projected for a reprojection: CPU work,
+            // which does not run on the async runtime
+            let tiles = crate::util::spawn_blocking(move || {
+                tile_source_bounds(&sub_query, tiling_strategy, &visited_query)
+            })
+            .await??;
+            hull(tiles.into_iter().map(|(_, source_bounds)| source_bounds))
+        }
+        None => None,
+    }
+    .and_then(|source_bounds| source_bounds.intersection(&data_bounds));
+
+    let Some(source_bounds) = source_bounds else {
+        // no tile reads data of the source, so no time step has data
+        let time_steps = source.time_query(query.time_interval(), query_ctx).await?;
+        return Ok(time_steps
+            .map_ok(|time| Footprint {
+                time,
+                bounds: FootprintBounds::empty(),
+            })
+            .boxed());
+    };
+
+    let footprints = source
+        .footprint_query(
+            RasterQueryRectangle::new(
+                source_bounds,
+                query.time_interval(),
+                query.attributes().clone(),
+            ),
+            detail,
+            query_ctx,
+        )
+        .await?;
+    let max_boxes = query_ctx.footprint_boxes_per_step_limit();
+    let output_bounds = Arc::new(output_bounds);
+
+    Ok(footprints
+        .and_then(move |Footprint { time, bounds }| {
+            let output_bounds = output_bounds.clone();
+            async move {
+                let bounds = match bounds {
+                    FootprintBounds::Unknown => FootprintBounds::Unknown,
+                    // projecting the edges of the boxes is CPU work, see above
+                    FootprintBounds::Boxes(source_boxes) => {
+                        crate::util::spawn_blocking(move || match output_bounds(&source_boxes) {
+                            Some(boxes) => FootprintBounds::from_boxes(
+                                boxes
+                                    .iter()
+                                    .filter_map(|bounds| bounds.intersection(&query_bounds)),
+                                max_boxes,
+                            ),
+                            None => FootprintBounds::from_boxes([query_bounds], max_boxes),
+                        })
+                        .await?
+                    }
+                };
+                Ok(Footprint { time, bounds })
+            }
+        })
+        .boxed())
+}
+
+/// The pixels of a processor in which the data of `source_box`, a box of pixels of its source,
+/// can end up, or `None` if a corner or edge of the box cannot be projected.
+///
+/// `source_margin` is how many pixels of the source an output pixel reads beyond the one under
+/// it, in y and x, e.g. one for a bilinear interpolation. With another spatial reference,
+/// `projection` projects from the source into the grid of `geo_transform`; the edges of the box
+/// bend there, so their bounds are found with [`ApproxProjection::line_bounds`] and grown by its
+/// error. The result is rounded outwards by one pixel.
+fn output_bounds_of_source_box<P: CoordinateProjection>(
+    source_box: &GridBoundingBox2D,
+    source_margin: [isize; 2],
+    source_geo_transform: &GeoTransform,
+    geo_transform: &GeoTransform,
+    projection: Option<&ApproxProjection<'_, P>>,
+    source_poles: &[Coordinate2D],
+) -> Option<GridBoundingBox2D> {
+    let [margin_y, margin_x] = source_margin;
+    let area = source_geo_transform.grid_to_spatial_bounds(&GridBoundingBox2D::new_unchecked(
+        [source_box.y_min() - margin_y, source_box.x_min() - margin_x],
+        [source_box.y_max() + margin_y, source_box.x_max() + margin_x],
+    ));
+
+    let (area, error_px) = match projection {
+        None => (area, 0),
+        Some(projection) => {
+            // around a pole the edges do not bound the interior: a box around the South Pole in a polar
+            // projection reaches -90° only inside, not on its edges
+            let contains = |pole: &Coordinate2D| {
+                (area.upper_left().x..=area.lower_right().x).contains(&pole.x)
+                    && (area.lower_right().y..=area.upper_left().y).contains(&pole.y)
+            };
+            if source_poles.iter().any(contains) {
+                return None;
+            }
+            let corners = [
+                area.upper_left(),
+                area.upper_right(),
+                area.lower_right(),
+                area.lower_left(),
+            ];
+            let mut bounds: Option<(Coordinate2D, Coordinate2D)> = None;
+            for (start, end) in corners.into_iter().circular_tuple_windows() {
+                let (edge_min, edge_max) = projection.line_bounds(start, end)?;
+                bounds = Some(match bounds {
+                    None => (edge_min, edge_max),
+                    Some((min, max)) => (
+                        Coordinate2D::new(min.x.min(edge_min.x), min.y.min(edge_min.y)),
+                        Coordinate2D::new(max.x.max(edge_max.x), max.y.max(edge_max.y)),
+                    ),
+                });
+            }
+            let (min, max) = bounds?;
+            (
+                SpatialPartition2D::new((min.x, max.y).into(), (max.x, min.y).into()).ok()?,
+                projection.line_bounds_error_px().ceil() as isize,
+            )
+        }
+    };
+
+    let bounds = geo_transform.spatial_to_grid_bounds(&area);
+    let grow = error_px + 1;
+    Some(GridBoundingBox2D::new_unchecked(
+        [bounds.y_min() - grow, bounds.x_min() - grow],
+        [bounds.y_max() + grow, bounds.x_max() + grow],
+    ))
+}
+
+/// The North and South Pole in `srs`, as far as it can show them; a Mercator projection cannot.
+fn poles_in(srs: SpatialReference) -> Vec<Coordinate2D> {
+    with_projector(SpatialReference::epsg_4326(), srs, |projector| {
+        [Coordinate2D::new(0., 90.), Coordinate2D::new(0., -90.)]
+            .into_iter()
+            .filter_map(|pole| projector.project_coordinate(pole).ok())
+            .filter(|pole| pole.x.is_finite() && pole.y.is_finite())
+            .collect()
+    })
+    .unwrap_or_default()
+}
+
+/// [`output_bounds_of_source_box`] for the boxes of one time step, as [`subquery_footprints`]
+/// takes it. `projection` is the spatial reference of the source, the one of the processor and
+/// the largest error of the projection in pixels (see [`ApproxProjection`]), if they differ.
+pub fn source_box_mapping(
+    source_margin: [isize; 2],
+    source_geo_transform: GeoTransform,
+    geo_transform: GeoTransform,
+    projection: Option<(SpatialReference, SpatialReference, NonNegativeFiniteF64)>,
+) -> impl Fn(&[GridBoundingBox2D]) -> Option<Vec<GridBoundingBox2D>> + Send {
+    move |source_boxes: &[GridBoundingBox2D]| {
+        let map = |projection: Option<&ApproxProjection<'_, DefaultCoordinateProjector>>,
+                   source_poles: &[Coordinate2D]| {
+            source_boxes
+                .iter()
+                .map(|source_box| {
+                    output_bounds_of_source_box(
+                        source_box,
+                        source_margin,
+                        &source_geo_transform,
+                        &geo_transform,
+                        projection,
+                        source_poles,
+                    )
+                })
+                .collect()
+        };
+        match projection {
+            None => map(None, &[]),
+            // a projector cannot move between threads, so the thread's own one is used
+            Some((source_srs, srs, max_error_px)) => {
+                let source_poles = poles_in(source_srs);
+                with_projector(source_srs, srs, |projector| {
+                    map(
+                        Some(&ApproxProjection::new(
+                            projector,
+                            &geo_transform,
+                            max_error_px,
+                        )),
+                        &source_poles,
+                    )
+                })
+                .ok()?
+            }
+        }
     }
 }
 
@@ -542,5 +845,35 @@ where
             self,
             time_stream,
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use geoengine_datatypes::spatial_reference::SpatialReferenceAuthority;
+
+    #[test]
+    fn it_maps_a_source_box_around_a_pole_to_the_whole_query() {
+        let south_polar = SpatialReference::new(SpatialReferenceAuthority::Epsg, 3031);
+        // 1 km pixels from -2000 km to 2000 km around the South Pole, into a grid of 0.1°
+        let mapping = source_box_mapping(
+            [0, 0],
+            GeoTransform::new_unchecked((-2_000_000., 2_000_000.).into(), 1000., -1000.),
+            GeoTransform::new_unchecked((-180., 90.).into(), 0.1, -0.1),
+            Some((
+                south_polar,
+                SpatialReference::epsg_4326(),
+                NonNegativeFiniteF64::new(0.5).unwrap(),
+            )),
+        );
+
+        // the pole lies inside: its edges reach -77° to -81° only, the data reaches -90°
+        let around_the_pole = GridBoundingBox2D::new([1000, 1000], [2999, 2999]).unwrap();
+        assert_eq!(mapping(&[around_the_pole]), None);
+
+        // a box away from the pole keeps its bounds
+        let away = GridBoundingBox2D::new([0, 0], [99, 99]).unwrap();
+        assert!(mapping(&[away]).is_some());
     }
 }
