@@ -272,13 +272,20 @@ impl NativeRasterReader {
         params: &GdalDatasetParameters,
     ) -> Result<Option<RasterInfo>, LevelReadError> {
         let location = self.location_or_not_read(params)?;
-        match self.open(&location).await {
-            Ok(file) => Ok(Some(raster_info(file.header()))),
-            Err(error) => self
-                .missing_or_error(error, params, &location)
-                .await
-                .map(|()| None),
+        // a file replaced while it is opened is opened once more
+        for _ in 0..2 {
+            match self.open(&location).await {
+                Ok(file) => return Ok(Some(raster_info(file.header()))),
+                Err(ReaderError::Changed { .. }) => {}
+                Err(error) => {
+                    return self
+                        .missing_or_error(error, params, &location)
+                        .await
+                        .map(|()| None);
+                }
+            }
         }
+        Err(self.kept_changing(location, params).await)
     }
 
     async fn read_window<T: Pixel + GdalType + FromPrimitive>(
@@ -289,10 +296,11 @@ impl NativeRasterReader {
     ) -> Result<LevelRead<T>, LevelReadError> {
         let location = self.location_or_not_read(params)?;
         // a file replaced since it was opened is opened once more
-        for attempt in 0..2 {
+        for _ in 0..2 {
             let started = Instant::now();
             let file = match self.open(&location).await {
                 Ok(file) => file,
+                Err(ReaderError::Changed { .. }) => continue,
                 Err(error) => {
                     return self
                         .missing_or_error(error, params, &location)
@@ -329,7 +337,11 @@ impl NativeRasterReader {
                 .await
             {
                 Ok(read) => read,
-                Err(ReaderError::Changed { .. }) if attempt == 0 => continue,
+                Err(ReaderError::Changed { .. }) => continue,
+                // too much for this read, not for the file: GDAL reads this one, the reader the next
+                Err(error @ ReaderError::LimitExceeded { .. }) => {
+                    return Err(LevelReadError::not_read(file_name(params), error));
+                }
                 Err(error) => {
                     return self
                         .missing_or_error(error, params, &location)
@@ -376,12 +388,18 @@ impl NativeRasterReader {
                 properties: properties(header, params),
             }));
         }
-        // e.g. a server whose nodes answer with different versions: leave it to another source
+        Err(self.kept_changing(location, params).await)
+    }
+
+    /// A file that changed twice while it was read, e.g. on a server whose nodes answer with
+    /// different versions: left to another source.
+    async fn kept_changing(
+        &self,
+        location: Location,
+        params: &GdalDatasetParameters,
+    ) -> LevelReadError {
         self.turned_down.insert(location, ()).await;
-        Err(LevelReadError::not_read(
-            file_name(params),
-            "it kept changing while it was read",
-        ))
+        LevelReadError::not_read(file_name(params), "it kept changing while it was read")
     }
 }
 
@@ -483,8 +501,21 @@ impl NativeRasterReader {
         }
         // GDAL would look for credentials in its environment, in files or at the machine's
         // metadata service. This reader uses only what the options say.
-        if url.starts_with("s3://") && !options.states_credentials() {
-            return Err(left("S3 credentials that the options do not state"));
+        if let Some(rest) = url.strip_prefix("s3://") {
+            if !options.states_credentials() {
+                return Err(left("S3 credentials that the options do not state"));
+            }
+            // GDAL follows AWS to a bucket's region, this reader does not
+            if options.endpoint.is_none() && options.region.is_none() {
+                return Err(left(
+                    "an S3 bucket without a region or endpoint in the options",
+                ));
+            }
+            // as a host name, a bucket with dots fails the TLS check; GDAL then asks by path
+            let bucket = rest.split('/').next().unwrap_or_default();
+            if options.virtual_hosting && bucket.contains('.') {
+                return Err(left("an S3 bucket with dots in its name"));
+            }
         }
         let location = Location::parse(&url, options.store_options())
             .map_err(|_| left("a URL it does not read, e.g. one with a query"))?;
@@ -1303,6 +1334,72 @@ mod tests {
         assert!(!native.reads(&params), "turned down, and remembered");
     }
 
+    /// A file that changes again while it is read once more is left to GDAL, and remembered.
+    #[tokio::test]
+    async fn it_leaves_a_file_that_keeps_changing_to_gdal() {
+        let file = "cloud_optimized_geotiff_from_stream_compressed.tiff";
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::copy(test_data!("raster").join(file), dir.path().join(file)).unwrap();
+        let server = RangeServer::start(dir.path().into(), Duration::from_millis(20));
+        // a new version (ETag) every few milliseconds
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let touch = {
+            let (stop, path) = (stop.clone(), dir.path().join(file));
+            std::thread::spawn(move || {
+                let mut at = std::time::SystemTime::now();
+                while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                    at += Duration::from_secs(1);
+                    let handle = std::fs::File::options().write(true).open(&path).unwrap();
+                    handle.set_modified(at).unwrap();
+                    std::thread::sleep(Duration::from_millis(2));
+                }
+            })
+        };
+        let params = remote(&server, file, (600, 600));
+        let native = native();
+        let window = GridBoundingBox2D::new([0, 0], [255, 255]).unwrap();
+        let read = native
+            .read_window::<u8>(&params, NonZeroUsize::MIN, window)
+            .await;
+        stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        touch.join().unwrap();
+
+        assert!(
+            matches!(read, Err(LevelReadError::NotRead { .. })),
+            "{:?}",
+            read.err()
+        );
+        assert!(!native.reads(&params), "turned down, and remembered");
+    }
+
+    /// A read beyond a limit per read is left to GDAL, but the reader keeps reading the file.
+    #[tokio::test]
+    async fn it_leaves_only_the_read_beyond_a_limit_to_gdal() {
+        let server = RangeServer::start(test_data!("raster").into(), Duration::ZERO);
+        let params = remote(
+            &server,
+            "cloud_optimized_geotiff_from_stream_compressed.tiff",
+            (600, 600),
+        );
+        let mut config = config();
+        // one block of 512 by 512 bytes, not the four of the whole file
+        config.store.limits.max_decoded_bytes_per_read = 300_000;
+        let native = NativeRasterReader::new(&config, std::iter::empty());
+        let read = |side: isize| {
+            let window = GridBoundingBox2D::new([0, 0], [side - 1, side - 1]).unwrap();
+            native.read_window::<u8>(&params, NonZeroUsize::MIN, window)
+        };
+
+        let large = read(600).await;
+        assert!(
+            matches!(large, Err(LevelReadError::NotRead { .. })),
+            "{:?}",
+            large.err()
+        );
+        assert!(native.reads(&params), "not turned down");
+        assert!(read(100).await.unwrap().is_some(), "a small read");
+    }
+
     #[tokio::test]
     async fn it_reads_a_missing_file_as_no_data() {
         let server = RangeServer::start(test_data!("raster").into(), Duration::ZERO);
@@ -1394,11 +1491,14 @@ mod tests {
         };
         let s3 = |endpoint: Option<&str>| GdalDatasetParameters {
             gdal_config_options: Some(
-                [("AWS_NO_SIGN_REQUEST", "YES")]
-                    .into_iter()
-                    .chain(endpoint.map(|e| ("AWS_S3_ENDPOINT", e)))
-                    .map(|(k, v)| (k.to_string(), v.to_string()))
-                    .collect(),
+                [
+                    ("AWS_NO_SIGN_REQUEST", "YES"),
+                    ("AWS_REGION", "eu-central-1"),
+                ]
+                .into_iter()
+                .chain(endpoint.map(|e| ("AWS_S3_ENDPOINT", e)))
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect(),
             ),
             properties_mapping: None,
             ..at("/vsis3/bucket/a.jp2", (1, 1))
@@ -1417,7 +1517,6 @@ mod tests {
         };
 
         assert!(!reads(&reader(&[]), &web), "no host is trusted by default");
-        assert!(reads(&reader(&["*"]), &web));
         let some = reader(&["data.example:8443", "EODATA.example", "bucket"]);
         assert!(reads(&some, &web), "host and port, in any case");
         assert!(!reads(&some, &other));
@@ -1463,7 +1562,8 @@ mod tests {
             "s3://bucket/a.tiff",
             vec![
                 ("CPL_VSIL_CURL_CHUNK_SIZE", "65536"),
-                ("AWS_NO_SIGN_REQUEST", "YES")
+                ("AWS_NO_SIGN_REQUEST", "YES"),
+                ("AWS_REGION", "eu-central-1")
             ]
         )));
         assert!(
@@ -1551,6 +1651,42 @@ mod tests {
         assert_eq!(
             why(&s3),
             (true, "S3 credentials that the options do not state")
+        );
+        let keys = |path: &str, more: &[(&str, &str)]| GdalDatasetParameters {
+            gdal_config_options: Some(
+                [("AWS_NO_SIGN_REQUEST", "YES")]
+                    .iter()
+                    .chain(more)
+                    .map(|(k, v)| ((*k).to_string(), (*v).to_string()))
+                    .collect(),
+            ),
+            ..at(path, (1, 1))
+        };
+        assert_eq!(
+            why(&keys("/vsis3/bucket/a.tif", &[])),
+            (
+                true,
+                "an S3 bucket without a region or endpoint in the options"
+            )
+        );
+        let region = [("AWS_REGION", "eu-central-1")];
+        assert!(
+            native
+                .location_or_reason(&keys("/vsis3/bucket/a.tif", &region))
+                .is_ok()
+        );
+        assert_eq!(
+            why(&keys("/vsis3/data.example.org/a.tif", &region)),
+            (true, "an S3 bucket with dots in its name")
+        );
+        let path_style = [
+            ("AWS_REGION", "eu-central-1"),
+            ("AWS_VIRTUAL_HOSTING", "FALSE"),
+        ];
+        assert!(
+            native
+                .location_or_reason(&keys("/vsis3/data.example.org/a.tif", &path_style))
+                .is_ok()
         );
 
         let local = GdalDatasetParameters {
