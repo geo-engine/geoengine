@@ -26,7 +26,7 @@
                 </button>
             }
 
-            <button mat-menu-item (click)="dialog.open(LineageGraphComponent, {data: {layer: layer()}})">
+            <button mat-menu-item (click)="dialog.open(LineageGraphComponent, {data: {layer: layer()}, maxWidth: '80vw'})">
                 <mat-icon>merge_type</mat-icon>
                 <span class="mat-body-medium">Lineage</span>
             </button>

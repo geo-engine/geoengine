@@ -131,6 +131,7 @@ export class DatasetListComponent implements AfterContentInit {
     async addDataset(): Promise<void> {
         const dialogRef = this.dialog.open<AddDatasetComponent, unknown, string>(AddDatasetComponent, {
             width: '60%',
+            maxWidth: '80vw',
             height: 'calc(90%)',
             autoFocus: false,
             disableClose: true,

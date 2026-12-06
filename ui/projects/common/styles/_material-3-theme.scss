@@ -144,13 +144,9 @@ $_corners: (
             )
         );
 
-        // Dialogs as wide as their content up to 80% of the window, as in Material 2. Material 3 would cut them at 560px,
-        // e.g. the splash dialog of VAT.
+        // the spacing and the text size of dialogs in Material 2; wide dialogs set their `maxWidth` when they are opened
         @include mat.dialog-overrides(
             (
-                container-max-width: 80vw,
-                container-small-max-width: 80vw,
-                container-min-width: 0,
                 actions-padding: 8px,
                 with-actions-content-padding: 20px 24px,
                 supporting-text-font: var(--mat-sys-body-large-font),

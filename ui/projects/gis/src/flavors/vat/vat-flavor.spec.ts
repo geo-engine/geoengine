@@ -40,7 +40,7 @@ describe('VAT flavor', () => {
 
         await vi.waitFor(() => expect(open).toHaveBeenCalledOnce());
         expect(getLayerCollectionItems).toHaveBeenCalledWith('f64e2d5b-3b80-476a-83f5-c330956b2909', 'collections/abc');
-        expect(open).toHaveBeenCalledWith(GfBioCollectionDialogComponent, {data: {result: {items: []}}});
+        expect(open).toHaveBeenCalledWith(GfBioCollectionDialogComponent, {data: {result: {items: []}}, maxWidth: '80vw'});
     });
 
     it('opens the GFBio collection from the data connector of the configuration', async () => {
@@ -65,7 +65,7 @@ describe('VAT flavor', () => {
         const {open, getLayerCollectionItems} = initialize({}, null);
 
         await vi.waitFor(() => expect(open).toHaveBeenCalledOnce());
-        expect(open).toHaveBeenCalledWith(SplashDialogComponent, {});
+        expect(open).toHaveBeenCalledWith(SplashDialogComponent, {maxWidth: '80vw'});
         expect(getLayerCollectionItems).not.toHaveBeenCalled();
     });
 

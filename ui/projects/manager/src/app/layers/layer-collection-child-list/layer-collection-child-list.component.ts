@@ -73,6 +73,7 @@ export class LayerCollectionChildListComponent {
     async createChild(): Promise<void> {
         const dialogRef = this.dialog.open<AddLayerItemComponent, unknown, ItemId>(AddLayerItemComponent, {
             width: '50%',
+            maxWidth: '80vw',
             height: 'calc(60%)',
             autoFocus: false,
             disableClose: true,

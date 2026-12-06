@@ -91,6 +91,7 @@ export class LayersComponent {
         }
         const dialogRef = this.dialog.open<AddLayerItemComponent, unknown, ItemId>(AddLayerItemComponent, {
             width: '50%',
+            maxWidth: '80vw',
             height: 'calc(66%)',
             autoFocus: false,
             disableClose: true,
