@@ -194,6 +194,32 @@ where
     ) -> util::Result<BoxStream<'a, util::Result<TimeInterval>>> {
         self.source.time_query(query, ctx).await
     }
+
+    async fn _footprint_query<'a>(
+        &'a self,
+        query: RasterQueryRectangle,
+        detail: crate::engine::FootprintDetail,
+        ctx: &'a dyn QueryContext,
+    ) -> util::Result<BoxStream<'a, util::Result<crate::engine::Footprint>>> {
+        // the same pixels as the source: a padded tile has data where its sub-query reads some
+        let geo_transform = self
+            .source
+            .result_descriptor()
+            .spatial_grid_descriptor()
+            .tiling_grid_definition()
+            .geo_transform;
+        crate::adapters::subquery_footprints(
+            &self.source,
+            &self.out_result_descriptor,
+            query,
+            self.out_result_descriptor.tiling_strategy(),
+            OverlapAggregator,
+            detail,
+            ctx,
+            crate::adapters::source_box_mapping([0, 0], geo_transform, geo_transform, None),
+        )
+        .await
+    }
 }
 
 #[async_trait]
@@ -617,5 +643,21 @@ mod tests {
             err.to_string().contains("Invalid tile overlap"),
             "unexpected error: {err}"
         );
+    }
+
+    #[tokio::test]
+    async fn it_has_footprints_where_its_tiles_read_data() {
+        use crate::engine::footprint_test_util::{
+            assert_footprints_follow_the_data, one_of_four_tiles_source,
+        };
+
+        assert_footprints_follow_the_data(
+            AddTileOverlap {
+                params: AddTileOverlapParams::new(TileOverlap::new(1, 1)),
+                sources: one_of_four_tiles_source().into(),
+            }
+            .typed(),
+        )
+        .await;
     }
 }

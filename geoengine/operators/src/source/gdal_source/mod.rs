@@ -323,6 +323,19 @@ where
             })
             .boxed())
     }
+
+    async fn _footprint_query<'a>(
+        &'a self,
+        query: RasterQueryRectangle,
+        _detail: crate::engine::FootprintDetail,
+        ctx: &'a dyn crate::engine::QueryContext,
+    ) -> Result<futures::stream::BoxStream<'a, Result<crate::engine::Footprint>>> {
+        // shortcut: data anywhere, it could tell the bounds of the files of each step, as the multi
+        // band GDAL source does
+        Ok(crate::engine::unknown_footprints(
+            self.time_query(query.time_interval(), ctx).await?,
+        ))
+    }
 }
 
 pub type GdalSource = SourceOperator<GdalSourceParameters>;

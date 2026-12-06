@@ -1,0 +1,130 @@
+{
+    "nfdi-portal-demo": {
+        "projectType": "application",
+        "schematics": {
+            "@schematics/angular:component": {
+                "changeDetection": "OnPush",
+                "inlineStyle": false,
+                "inlineTemplate": false,
+                "prefix": "geoengine",
+                "style": "scss"
+            },
+            "@schematics/angular:directive": {
+                "prefix": "geoengine"
+            }
+        },
+        "root": "projects/dashboards/nfdi-portal-demo",
+        "sourceRoot": "projects/dashboards/nfdi-portal-demo/src",
+        "prefix": "geoengine",
+        "architect": {
+            "build": {
+                "builder": "@angular/build:application",
+                "options": {
+                    "allowedCommonJsDependencies": [
+                        "dagre-d3",
+                        "json-stringify-pretty-compact",
+                        "fast-json-stable-stringify",
+                        "lerc",
+                        "moment",
+                        "xml-utils"
+                    ],
+                    "outputPath": {
+                        "base": "dist/dashboards/nfdi-portal-demo"
+                    },
+                    "index": "projects/dashboards/nfdi-portal-demo/src/index.html",
+                    "polyfills": [],
+                    "tsConfig": "projects/dashboards/nfdi-portal-demo/tsconfig.app.json",
+                    "assets": [
+                        "projects/dashboards/nfdi-portal-demo/src/favicon.ico",
+                        "projects/dashboards/nfdi-portal-demo/src/assets",
+                        {
+                            "glob": "**/*",
+                            "input": "projects/common/assets",
+                            "output": "assets"
+                        }
+                    ],
+                    "styles": [
+                        "projects/dashboards/nfdi-portal-demo/src/styles.scss",
+                        "projects/common/assets/fonts/poppins/poppins.css",
+                        "projects/common/assets/fonts/pacifico/pacifico.css",
+                        "projects/common/assets/fonts/material-design-icons/material-icons.css",
+                        "node_modules/ol/ol.css"
+                    ],
+                    "scripts": [],
+                    "extractLicenses": false,
+                    "sourceMap": true,
+                    "optimization": false,
+                    "namedChunks": true,
+                    "browser": "projects/dashboards/nfdi-portal-demo/src/main.ts"
+                },
+                "configurations": {
+                    "production": {
+                        "optimization": true,
+                        "outputHashing": "all",
+                        "sourceMap": false,
+                        "namedChunks": false,
+                        "extractLicenses": true,
+                        "budgets": [
+                            {
+                                "type": "initial",
+                                "maximumWarning": "5mb",
+                                "maximumError": "10mb"
+                            },
+                            {
+                                "type": "anyComponentStyle",
+                                "maximumWarning": "6kb",
+                                "maximumError": "10kb"
+                            }
+                        ]
+                    },
+                    "development": {}
+                },
+                "defaultConfiguration": "production"
+            },
+            "serve": {
+                "builder": "@angular/build:dev-server:dev-server",
+                "options": {},
+                "configurations": {
+                    "production": {
+                        "buildTarget": "nfdi-portal-demo:build:production"
+                    },
+                    "development": {
+                        "buildTarget": "nfdi-portal-demo:build:development"
+                    }
+                },
+                "defaultConfiguration": "development"
+            },
+            "extract-i18n": {
+                "builder": "@angular/build:dev-server:extract-i18n",
+                "options": {
+                    "buildTarget": "nfdi-portal-demo:build"
+                }
+            },
+            "test": {
+                "builder": "@angular/build:unit-test",
+                "options": {
+                    "runnerConfig": "vitest.config.ts",
+                    "coverage": true,
+                    "coverageReporters": ["html", "lcovonly"]
+                }
+            },
+            "lint": {
+                "builder": "@angular-eslint/builder:lint",
+                "options": {
+                    "lintFilePatterns": ["projects/dashboards/nfdi-portal-demo/**/*.ts", "projects/dashboards/nfdi-portal-demo/**/*.html"]
+                }
+            },
+            "e2e": {
+                "builder": "playwright-ng-schematics:playwright",
+                "options": {
+                    "devServerTarget": "nfdi-portal-demo:serve"
+                },
+                "configurations": {
+                    "production": {
+                        "devServerTarget": "nfdi-portal-demo:serve:production"
+                    }
+                }
+            }
+        }
+    }
+}

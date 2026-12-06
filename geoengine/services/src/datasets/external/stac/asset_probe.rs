@@ -19,6 +19,7 @@ use geoengine_datatypes::util::NonZeroFiniteF64;
 use geoengine_operators::source::gdal_read::file_id;
 use geoengine_operators::source::gdal_worker_process::{
     GdalPoolDispatcher, GdalPoolReader, GdalProcessPool, GdalProcessPoolError, RasterInfo,
+    ReadStatusListener,
 };
 use geoengine_operators::source::{
     FileNotFoundHandling, GdalDatasetGeoTransform, GdalDatasetParameters,
@@ -97,7 +98,8 @@ impl AssetProber {
     }
 
     /// Reads the header of the asset at `file_path` (`http(s)://`, `s3://` or a local path) with
-    /// the S3 credentials of the provider.
+    /// the S3 credentials of the provider. Rate limits of the read are reported to `listener`,
+    /// e.g. the one of the query that needs the asset.
     ///
     /// The header stays in the pool's header cache for `cache_ttl`. Without a TTL, the file is
     /// read again on every call, like the search results that are not cached either.
@@ -110,9 +112,12 @@ impl AssetProber {
         file_path: PathBuf,
         s3_config: Option<&StacProviderS3Config>,
         cache_ttl: Option<CacheTtlSeconds>,
+        listener: Arc<dyn ReadStatusListener>,
     ) -> Result<AssetProbe, AssetProbeError> {
         let params = header_params(file_path.clone(), s3_config);
-        let reader = self.reader();
+        let reader = GdalPoolReader::from(
+            GdalPoolDispatcher::new(self.pool.clone()).with_read_status_listener(listener),
+        );
         // the placeholder grid is the same for every probe of the file, so the parameters
         // identify the file and its options
         let cache_key = file_id(&params);
@@ -235,6 +240,7 @@ mod tests {
     use super::*;
     use crate::util::tests::gdal_process_pool_with_workers;
     use float_cmp::assert_approx_eq;
+    use geoengine_operators::source::gdal_worker_process::noop_read_status_listener;
     use geoengine_operators::source::gdal_worker_process::process_common::{
         IpcProcessError, IpcProcessGdalErrorKind,
     };
@@ -246,7 +252,12 @@ mod tests {
         let file_path = crate::test_data!("raster/netcdf_stac/s3_syn_v10_ndvi.nc").to_path_buf();
 
         let probe = prober
-            .probe(file_path.clone(), None, Some(CacheTtlSeconds::new(60)))
+            .probe(
+                file_path.clone(),
+                None,
+                Some(CacheTtlSeconds::new(60)),
+                noop_read_status_listener(),
+            )
             .await
             .unwrap();
 
@@ -282,7 +293,12 @@ mod tests {
 
         // the second probe comes from the pool's header cache
         let cached = prober
-            .probe(file_path, None, Some(CacheTtlSeconds::new(60)))
+            .probe(
+                file_path,
+                None,
+                Some(CacheTtlSeconds::new(60)),
+                noop_read_status_listener(),
+            )
             .await
             .unwrap();
         assert_eq!(cached, probe);
@@ -295,10 +311,108 @@ mod tests {
         let prober = AssetProber::new(pool.clone());
         let file_path = crate::test_data!("raster/netcdf_stac/s3_syn_v10_ndvi.nc").to_path_buf();
 
-        prober.probe(file_path.clone(), None, None).await.unwrap();
-        prober.probe(file_path, None, None).await.unwrap();
+        prober
+            .probe(file_path.clone(), None, None, noop_read_status_listener())
+            .await
+            .unwrap();
+        prober
+            .probe(file_path, None, None, noop_read_status_listener())
+            .await
+            .unwrap();
 
         assert_eq!(pool.request_stats().headers, 2);
+    }
+
+    /// Records the rate limits that a [`ReadStatusListener`] hears of.
+    #[derive(Default)]
+    struct RecordingListener(std::sync::Mutex<Vec<u16>>);
+
+    impl ReadStatusListener for RecordingListener {
+        fn read_throttled(
+            &self,
+            _read: geoengine_operators::source::gdal_worker_process::ReadId,
+            throttle: geoengine_operators::source::gdal_worker_process::ObservedThrottle,
+            _first: bool,
+        ) {
+            self.0.lock().unwrap().push(throttle.event.http_status);
+        }
+
+        fn throttled_read_ended(
+            &self,
+            _read: geoengine_operators::source::gdal_worker_process::ReadId,
+        ) {
+        }
+    }
+
+    #[tokio::test]
+    async fn it_reports_the_rate_limits_of_a_probe_to_the_listener() {
+        use geoengine_operators::source::gdal_worker_process::{
+            DEFAULT_HEADER_CACHE_ENTRIES, WorkerConfig,
+        };
+        use httptest::{Expectation, Server, cycle, matchers::request, responders::status_code};
+
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("asset.tif");
+        {
+            let driver = gdal::DriverManager::get_driver_by_name("GTiff").unwrap();
+            let mut dataset = driver
+                .create_with_band_type::<u8, _>(&path, 1, 1, 1)
+                .unwrap();
+            dataset
+                .set_geo_transform(&[0., 1., 0., 0., 0., -1.])
+                .unwrap();
+            dataset.flush_cache().unwrap();
+        }
+        let bytes = std::fs::read(path).unwrap();
+        let server = Server::run();
+        let ok_head = || status_code(200).insert_header("Content-Length", bytes.len().to_string());
+        server.expect(
+            Expectation::matching(request::method_path("HEAD", "/asset.tif"))
+                .times(1..)
+                .respond_with(cycle![
+                    status_code(429),
+                    ok_head(),
+                    ok_head(),
+                    ok_head(),
+                    ok_head(),
+                    ok_head(),
+                ]),
+        );
+        server.expect(
+            Expectation::matching(request::method_path("GET", "/asset.tif"))
+                .times(0..)
+                .respond_with(status_code(200).body(bytes.clone())),
+        );
+        // GDAL retries the request, as with `GDAL_HTTP_MAX_RETRY` of `Settings-default.toml`
+        let prober = AssetProber::new(GdalProcessPool::new(
+            1,
+            1,
+            1,
+            DEFAULT_HEADER_CACHE_ENTRIES,
+            WorkerConfig {
+                gdal_config_options: Some(vec![
+                    ("GDAL_HTTP_MAX_RETRY".into(), "3".into()),
+                    ("GDAL_HTTP_RETRY_DELAY".into(), "0.01".into()),
+                ]),
+                ..WorkerConfig::default()
+            },
+        ));
+        let listener = Arc::new(RecordingListener::default());
+
+        let probe = prober
+            .probe(
+                PathBuf::from(server.url_str("/asset.tif")),
+                None,
+                None,
+                listener.clone(),
+            )
+            .await;
+
+        assert!(
+            probe.is_ok(),
+            "the probe waits for the rate limit: {probe:?}"
+        );
+        assert_eq!(listener.0.lock().unwrap().first(), Some(&429));
     }
 
     #[test]

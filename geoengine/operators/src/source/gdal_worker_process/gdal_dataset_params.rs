@@ -1,3 +1,4 @@
+use super::process_impl::cpl_debug_with_http_keys;
 use crate::error::Error; // TODO: figure out more scoped errors!
 use crate::util::Result; // TODO: use Result with more scoped errors.
 use crate::util::input::float_option_with_nan;
@@ -115,6 +116,42 @@ impl GdalDatasetParameters {
                 .any(|file_system| file_path_str.contains(file_system))
     }
 
+    /// The data source that rate limits the reads of this dataset together with those of other
+    /// datasets, see [`RateLimitDomain`]; `None` for local files.
+    pub fn rate_limit_domain(&self) -> Option<RateLimitDomain> {
+        let path = self.file_path_for_open();
+        let path = path.to_string_lossy();
+        // the outermost remote file system, as in `SENTINEL2_L2A:/vsis3/...`
+        let (start, file_system) = REMOTE_FILE_SYSTEM_PREFIXES
+            .iter()
+            .filter_map(|prefix| path.find(prefix).map(|start| (start, *prefix)))
+            .min_by_key(|(start, _)| *start)?;
+        let rest = &path[start + file_system.len()..];
+        let root = if file_system.starts_with("/vsicurl") {
+            let url = rest.split_once("://").map_or(rest, |(_scheme, url)| url);
+            url.split(['/', '?']).next().unwrap_or_default()
+        } else {
+            rest.split('/').next().unwrap_or_default()
+        };
+
+        let mut credentials: Vec<&(String, String)> = self
+            .gdal_config_options
+            .iter()
+            .flatten()
+            .filter(|(key, _)| is_credential_option(key))
+            .collect();
+        credentials.sort();
+
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        file_system
+            .trim_end_matches('/')
+            .trim_end_matches("_streaming")
+            .hash(&mut hasher);
+        root.to_ascii_lowercase().hash(&mut hasher);
+        credentials.hash(&mut hasher);
+        Some(RateLimitDomain(hasher.finish()))
+    }
+
     /// Returns the request-level GDAL config options supplied by the user.
     ///
     /// VSICURL process-global options that are frozen at first `/vsicurl/` use (cache size,
@@ -124,8 +161,17 @@ impl GdalDatasetParameters {
     ///
     /// Per-open options such as `GDAL_DISABLE_READDIR_ON_OPEN` or
     /// `CPL_VSIL_CURL_ALLOWED_EXTENSIONS` can be overridden per request here.
+    ///
+    /// A `CPL_DEBUG` keeps the debug messages that the worker detects rate limits in, see
+    /// [`cpl_debug_with_http_keys`].
     pub fn gdal_config_options_for_request(&self) -> Option<Vec<(String, String)>> {
-        self.gdal_config_options.clone()
+        let mut options = self.gdal_config_options.clone()?;
+        for (key, value) in &mut options {
+            if key == "CPL_DEBUG" {
+                *value = cpl_debug_with_http_keys(Some(value));
+            }
+        }
+        Some(options)
     }
 
     pub fn max_retries(&self) -> Option<usize> {
@@ -329,5 +375,190 @@ impl GdalMetadataMapping {
             target_key: key,
             target_type,
         }
+    }
+}
+
+/// A data source that rate limits the reads of all datasets it serves together: a remote file
+/// system with its host (`/vsicurl/`) or bucket or container (`/vsis3/`, `/vsigs/`, `/vsiaz/`,
+/// …), and the credentials and endpoint among the GDAL config options of a dataset, see
+/// [`is_credential_option`]. Datasets of another user with own credentials thus get another
+/// domain.
+///
+/// It is a hash of these values, never the values themselves, so that secrets do not end up in
+/// logs or in memory of the broker. Equal hashes of different data sources only make them wait
+/// for each other's rate limits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct RateLimitDomain(pub(super) u64);
+
+/// The GDAL virtual file systems that read over the network, in the form they take in a path.
+const REMOTE_FILE_SYSTEM_PREFIXES: [&str; 15] = [
+    "/vsicurl/",
+    "/vsicurl_streaming/",
+    "/vsis3/",
+    "/vsis3_streaming/",
+    "/vsigs/",
+    "/vsigs_streaming/",
+    "/vsiaz/",
+    "/vsiaz_streaming/",
+    "/vsiadls/",
+    "/vsioss/",
+    "/vsioss_streaming/",
+    "/vsiswift/",
+    "/vsiswift_streaming/",
+    "/vsiwebhdfs/",
+    "/vsihdfs/",
+];
+
+/// Whether a GDAL config option holds credentials or an endpoint of a remote file system, so
+/// that datasets that differ in it are rate limited separately.
+fn is_credential_option(key: &str) -> bool {
+    const PREFIXES: [&str; 6] = ["AWS_", "GS_", "GOOGLE_", "AZURE_", "OSS_", "SWIFT_"];
+    const KEYS: [&str; 5] = [
+        "GDAL_HTTP_HEADERS",
+        "GDAL_HTTP_HEADER_FILE",
+        "GDAL_HTTP_AUTH",
+        "GDAL_HTTP_USERPWD",
+        "GDAL_HTTP_BEARER",
+    ];
+    PREFIXES.iter().any(|prefix| key.starts_with(prefix)) || KEYS.contains(&key)
+}
+
+#[cfg(test)]
+mod rate_limit_domain_tests {
+    use super::*;
+
+    fn params(path: &str, options: &[(&str, &str)]) -> GdalDatasetParameters {
+        GdalDatasetParameters {
+            file_path: path.into(),
+            rasterband_channel: 1,
+            geo_transform: GdalDatasetGeoTransform {
+                origin_coordinate: Coordinate2D::new(0.0, 0.0),
+                x_pixel_size: NonZeroFiniteF64::new_unchecked(1.0),
+                y_pixel_size: NonZeroFiniteF64::new_unchecked(-1.0),
+            },
+            width: 1,
+            height: 1,
+            file_not_found_handling: FileNotFoundHandling::NoData,
+            no_data_value: None,
+            properties_mapping: None,
+            gdal_open_options: None,
+            tile_size: None,
+            gdal_config_options: (!options.is_empty()).then(|| {
+                options
+                    .iter()
+                    .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+                    .collect()
+            }),
+            allow_alphaband_as_mask: false,
+            retry: None,
+        }
+    }
+
+    fn domain(path: &str, options: &[(&str, &str)]) -> Option<RateLimitDomain> {
+        params(path, options).rate_limit_domain()
+    }
+
+    #[test]
+    fn it_keeps_the_http_debug_messages_in_the_config_options_of_a_request() {
+        let with_options = params(
+            "/vsis3/bucket/a.tif",
+            &[("CPL_DEBUG", "OFF"), ("GDAL_HTTP_MAX_RETRY", "3")],
+        );
+
+        assert_eq!(
+            with_options.gdal_config_options_for_request(),
+            Some(vec![
+                (
+                    "CPL_DEBUG".to_owned(),
+                    "OFF,VSICURL,S3,GS,AZURE,ADLS,OSS,SWIFT,WEBHDFS".to_owned()
+                ),
+                ("GDAL_HTTP_MAX_RETRY".to_owned(), "3".to_owned()),
+            ])
+        );
+        assert_eq!(
+            params("/vsis3/bucket/a.tif", &[]).gdal_config_options_for_request(),
+            None
+        );
+    }
+
+    #[test]
+    fn local_files_have_no_domain() {
+        assert_eq!(domain("/data/ndvi.tif", &[]), None);
+        assert_eq!(domain("/vsizip/data/ndvi.zip/ndvi.tif", &[]), None);
+    }
+
+    #[test]
+    fn files_of_a_bucket_share_a_domain() {
+        assert_eq!(
+            domain("s3://bucket/a/one.tif", &[]),
+            domain("/vsis3/bucket/b/two.tif", &[])
+        );
+        assert_eq!(
+            domain("/vsis3/bucket/one.tif", &[]),
+            domain("SENTINEL2_L2A:/vsis3_streaming/bucket/two.xml", &[])
+        );
+        assert_ne!(
+            domain("/vsis3/bucket/one.tif", &[]),
+            domain("/vsis3/other/one.tif", &[])
+        );
+        assert_ne!(
+            domain("/vsis3/bucket/one.tif", &[]),
+            domain("/vsigs/bucket/one.tif", &[])
+        );
+    }
+
+    #[test]
+    fn files_of_a_host_share_a_domain() {
+        assert_eq!(
+            domain("https://example.com/a/one.tif", &[]),
+            domain(
+                "/vsizip//vsicurl/https://EXAMPLE.com/b/two.zip/two.tif",
+                &[]
+            )
+        );
+        assert_ne!(
+            domain("https://example.com/one.tif", &[]),
+            domain("https://example.org/one.tif", &[])
+        );
+        assert!(domain("https://example.com/one.tif", &[]).is_some());
+    }
+
+    #[test]
+    fn credentials_and_endpoints_separate_domains() {
+        let key = [("AWS_ACCESS_KEY_ID", "a"), ("AWS_SECRET_ACCESS_KEY", "s")];
+        let other_key = [("AWS_ACCESS_KEY_ID", "b"), ("AWS_SECRET_ACCESS_KEY", "s")];
+        assert_ne!(
+            domain("/vsis3/bucket/one.tif", &key),
+            domain("/vsis3/bucket/one.tif", &other_key)
+        );
+        assert_ne!(
+            domain(
+                "/vsis3/bucket/one.tif",
+                &[("AWS_S3_ENDPOINT", "minio:9000")]
+            ),
+            domain(
+                "/vsis3/bucket/one.tif",
+                &[("AWS_S3_ENDPOINT", "eodata:443")]
+            )
+        );
+        // the order of the options does not matter
+        assert_eq!(
+            domain("/vsis3/bucket/one.tif", &key),
+            domain(
+                "/vsis3/bucket/two.tif",
+                &[("AWS_SECRET_ACCESS_KEY", "s"), ("AWS_ACCESS_KEY_ID", "a")]
+            )
+        );
+    }
+
+    #[test]
+    fn other_options_do_not_separate_domains() {
+        assert_eq!(
+            domain("/vsis3/bucket/one.tif", &[("GDAL_HTTP_MAX_RETRY", "3")]),
+            domain(
+                "/vsis3/bucket/two.tif",
+                &[("GDAL_DISABLE_READDIR_ON_OPEN", "EMPTY_DIR")]
+            )
+        );
     }
 }

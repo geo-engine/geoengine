@@ -1,11 +1,12 @@
 use crate::adapters::{
     FoldTileAccu, FoldTileAccuMut, RasterSubQueryAdapter, SubQueryTileAggregator,
+    source_box_mapping, subquery_footprints,
 };
 use crate::engine::{
-    CanonicOperatorName, InitializedRasterOperator, InitializedSources, Operator, OperatorName,
-    ProcessingGraphOperatorPath, QueryContext, QueryProcessor, RasterOperator,
-    RasterQueryProcessor, RasterResultDescriptor, SingleRasterSource, SpatialGridDescriptor,
-    TypedRasterOperator, TypedRasterQueryProcessor,
+    CanonicOperatorName, Footprint, FootprintDetail, InitializedRasterOperator, InitializedSources,
+    Operator, OperatorName, ProcessingGraphOperatorPath, QueryContext, QueryProcessor,
+    RasterOperator, RasterQueryProcessor, RasterResultDescriptor, SingleRasterSource,
+    SpatialGridDescriptor, TypedRasterOperator, TypedRasterQueryProcessor,
 };
 use crate::optimization::OptimizationError;
 use crate::util::Result;
@@ -196,6 +197,23 @@ where
             out_result_descriptor,
         }
     }
+
+    /// How an output tile reads the source: output pixel `p` is input pixel `p + shift`.
+    fn sub_query(&self) -> ReTileSubQuery<P> {
+        let in_spatial_grid = self.source.result_descriptor().spatial_grid_descriptor();
+        let out_spatial_grid = self.out_result_descriptor.spatial_grid_descriptor();
+        // The grids are pixel-aligned (checked on initialization), so output pixel `p` is
+        // input pixel `p + shift`. Integer math avoids float rounding at tile edges.
+        let shift = in_spatial_grid.geo_transform().coordinate_to_grid_idx_2d(
+            out_spatial_grid
+                .geo_transform()
+                .grid_idx_to_pixel_center_coordinate_2d(GridIdx2D::new([0, 0])),
+        );
+        ReTileSubQuery {
+            shift,
+            _phantom_pixel_type: PhantomData,
+        }
+    }
 }
 
 #[async_trait]
@@ -212,6 +230,39 @@ where
         ctx: &'a dyn QueryContext,
     ) -> Result<BoxStream<'a, Result<TimeInterval>>> {
         self.source.time_query(query, ctx).await
+    }
+
+    async fn _footprint_query<'a>(
+        &'a self,
+        query: RasterQueryRectangle,
+        detail: FootprintDetail,
+        ctx: &'a dyn QueryContext,
+    ) -> Result<BoxStream<'a, Result<Footprint>>> {
+        let in_spatial_grid = self.source.result_descriptor().spatial_grid_descriptor();
+        let out_spatial_grid = self.result_descriptor().spatial_grid_descriptor();
+        // the same tiling: the tiles are those of the source, as in `_query`
+        if in_spatial_grid.has_same_tiling(out_spatial_grid) {
+            return self.source.footprint_query(query, detail, ctx).await;
+        }
+        let tiling_grid = out_spatial_grid.tiling_grid_definition();
+        // an output pixel is exactly one input pixel
+        let output_bounds = source_box_mapping(
+            [0, 0],
+            in_spatial_grid.tiling_grid_definition().geo_transform,
+            tiling_grid.geo_transform,
+            None,
+        );
+        subquery_footprints(
+            &self.source,
+            self.result_descriptor(),
+            query,
+            tiling_grid.tiling_strategy(),
+            self.sub_query(),
+            detail,
+            ctx,
+            output_bounds,
+        )
+        .await
     }
 }
 
@@ -239,19 +290,7 @@ where
         }
 
         let tiling_strategy = out_spatial_grid.tiling_strategy();
-
-        // The grids are pixel-aligned (checked on initialization), so output pixel `p` is
-        // input pixel `p + shift`. Integer math avoids float rounding at tile edges.
-        let shift = in_spatial_grid.geo_transform().coordinate_to_grid_idx_2d(
-            out_spatial_grid
-                .geo_transform()
-                .grid_idx_to_pixel_center_coordinate_2d(GridIdx2D::new([0, 0])),
-        );
-
-        let sub_query = ReTileSubQuery {
-            shift,
-            _phantom_pixel_type: PhantomData,
-        };
+        let sub_query = self.sub_query();
 
         let time_stream = self.time_query(query.time_interval(), ctx).await?;
 
@@ -840,5 +879,25 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[tokio::test]
+    async fn it_has_footprints_where_its_tiles_read_data() {
+        use crate::engine::footprint_test_util::{
+            assert_footprints_follow_the_data, one_of_four_tiles_source,
+        };
+
+        // moved by one pixel, so that each output tile reads two input tiles
+        assert_footprints_follow_the_data(
+            ReTile {
+                params: ReTileParams {
+                    tile_size: Some(TileSize::new_unchecked(2, 2)),
+                    origin: Some(Coordinate2D::new(1., -1.)),
+                },
+                sources: one_of_four_tiles_source().into(),
+            }
+            .typed(),
+        )
+        .await;
     }
 }

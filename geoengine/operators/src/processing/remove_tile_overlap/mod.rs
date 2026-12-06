@@ -203,6 +203,16 @@ where
     ) -> util::Result<BoxStream<'a, util::Result<TimeInterval>>> {
         self.source.time_query(query, ctx).await
     }
+
+    async fn _footprint_query<'a>(
+        &'a self,
+        query: RasterQueryRectangle,
+        detail: crate::engine::FootprintDetail,
+        ctx: &'a dyn QueryContext,
+    ) -> util::Result<BoxStream<'a, util::Result<crate::engine::Footprint>>> {
+        // the tiles of the source without their overlap: the same pixels, so a superset
+        self.source.footprint_query(query, detail, ctx).await
+    }
 }
 
 #[async_trait]
@@ -443,5 +453,28 @@ mod tests {
             assert_eq!(tile.overlap, TileOverlap::zero());
             assert_eq!(tile.grid_array.shape_ref(), &GridShape2D::new_2d(2, 2));
         }
+    }
+
+    #[tokio::test]
+    async fn it_has_footprints_where_its_tiles_read_data() {
+        use crate::engine::footprint_test_util::{
+            assert_footprints_follow_the_data, one_of_four_tiles_source,
+        };
+
+        assert_footprints_follow_the_data(
+            RemoveTileOverlap {
+                params: RemoveTileOverlapParams::new(None),
+                sources: AddTileOverlap {
+                    params: AddTileOverlapParams::new(
+                        geoengine_datatypes::raster::TileOverlap::new(1, 1),
+                    ),
+                    sources: one_of_four_tiles_source().into(),
+                }
+                .typed()
+                .into(),
+            }
+            .typed(),
+        )
+        .await;
     }
 }

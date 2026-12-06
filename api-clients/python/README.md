@@ -161,6 +161,7 @@ Class | Method | HTTP request | Description
 *PlotsApi* | [**get_plot_handler**](docs/PlotsApi.md#get_plot_handler) | **GET** /plot/{id} | Generates a plot.
 *ProcessingGraphsApi* | [**dataset_from_processing_graph_handler**](docs/ProcessingGraphsApi.md#dataset_from_processing_graph_handler) | **POST** /datasetFromProcessingGraph/{id} | Create a task for creating a new dataset from the result of the processing graph given by its &#x60;id&#x60; and the dataset parameters in the request body. Returns the id of the created task
 *ProcessingGraphsApi* | [**get_processing_graph_all_metadata_zip_handler**](docs/ProcessingGraphsApi.md#get_processing_graph_all_metadata_zip_handler) | **GET** /processingGraphs/{id}/allMetadata/zip | Gets a ZIP archive of the processing graph, its provenance and the output metadata.
+*ProcessingGraphsApi* | [**get_processing_graph_footprints_handler**](docs/ProcessingGraphsApi.md#get_processing_graph_footprints_handler) | **GET** /processingGraphs/{id}/footprints | Gets when and where the data of a raster processing graph may exist.
 *ProcessingGraphsApi* | [**get_processing_graph_metadata_handler**](docs/ProcessingGraphsApi.md#get_processing_graph_metadata_handler) | **GET** /processingGraphs/{id}/metadata | Gets the result metadata of a processing graph
 *ProcessingGraphsApi* | [**get_processing_graph_provenance_handler**](docs/ProcessingGraphsApi.md#get_processing_graph_provenance_handler) | **GET** /processingGraphs/{id}/provenance | Gets the provenance of all datasets used in a processing graph.
 *ProcessingGraphsApi* | [**load_processing_graph_handler**](docs/ProcessingGraphsApi.md#load_processing_graph_handler) | **GET** /processingGraphs/{id} | Retrieves an existing processing graph.
@@ -178,6 +179,7 @@ Class | Method | HTTP request | Description
 *SessionApi* | [**logout_handler**](docs/SessionApi.md#logout_handler) | **POST** /logout | Ends a session.
 *SessionApi* | [**oidc_init**](docs/SessionApi.md#oidc_init) | **POST** /oidcInit | Initializes the Open Id Connect login procedure by requesting a parametrized url to the configured Id Provider.
 *SessionApi* | [**oidc_login**](docs/SessionApi.md#oidc_login) | **POST** /oidcLogin | Creates a session for a user via a login with Open Id Connect. This call must be preceded by a call to oidcInit and match the parameters of that call.
+*SessionApi* | [**read_status_handler**](docs/SessionApi.md#read_status_handler) | **GET** /session/readStatus | Lists the processing graphs whose queries in the current session wait for reads that their data source rate limits, e.g. with HTTP 429. This includes reads that wait for a free worker while all workers retry rate limited reads, also those of other sessions, and the requests to the search API of a data connector, e.g. STAC. Empty while nothing is rate limited.
 *SessionApi* | [**register_user_handler**](docs/SessionApi.md#register_user_handler) | **POST** /user | Registers a user.
 *SessionApi* | [**session_handler**](docs/SessionApi.md#session_handler) | **GET** /session | Retrieves details about the current session.
 *SessionApi* | [**session_project_handler**](docs/SessionApi.md#session_project_handler) | **POST** /session/project/{project} | Sets the active project of the session.
@@ -463,6 +465,7 @@ Class | Method | HTTP request | Description
  - [PolygonRasterizationValueCount](docs/PolygonRasterizationValueCount.md)
  - [PolygonSymbology](docs/PolygonSymbology.md)
  - [ProcessingGraph](docs/ProcessingGraph.md)
+ - [ProcessingGraphReadStatus](docs/ProcessingGraphReadStatus.md)
  - [Project](docs/Project.md)
  - [ProjectLayer](docs/ProjectLayer.md)
  - [ProjectLayerUpdate](docs/ProjectLayerUpdate.md)
@@ -483,6 +486,7 @@ Class | Method | HTTP request | Description
  - [RasterColorizer](docs/RasterColorizer.md)
  - [RasterDataType](docs/RasterDataType.md)
  - [RasterDatasetFromProcessingGraph](docs/RasterDatasetFromProcessingGraph.md)
+ - [RasterFootprints](docs/RasterFootprints.md)
  - [RasterOperator](docs/RasterOperator.md)
  - [RasterPropertiesEntryType](docs/RasterPropertiesEntryType.md)
  - [RasterPropertiesKey](docs/RasterPropertiesKey.md)
@@ -613,6 +617,8 @@ Class | Method | HTTP request | Description
  - [TimeShiftParametersAbsolute](docs/TimeShiftParametersAbsolute.md)
  - [TimeShiftParametersRelative](docs/TimeShiftParametersRelative.md)
  - [TimeStep](docs/TimeStep.md)
+ - [TimeStepFootprint](docs/TimeStepFootprint.md)
+ - [TimeStepFootprintStatus](docs/TimeStepFootprintStatus.md)
  - [TypedDataProviderDefinition](docs/TypedDataProviderDefinition.md)
  - [TypedGeometry](docs/TypedGeometry.md)
  - [TypedGeometryMultiLineString](docs/TypedGeometryMultiLineString.md)

@@ -448,6 +448,21 @@ impl RasterQueryProcessor for GridRasterizationQueryProcessor {
         );
         Ok(stream::iter(vec![Ok(query.time())]).boxed())
     }
+
+    async fn _footprint_query<'a>(
+        &'a self,
+        query: RasterQueryRectangle,
+        _detail: crate::engine::FootprintDetail,
+        ctx: &'a dyn crate::engine::QueryContext,
+    ) -> crate::util::Result<
+        futures::stream::BoxStream<'a, crate::util::Result<crate::engine::Footprint>>,
+    > {
+        // shortcut: data anywhere, it could tell the bounds of its points; do that with a footprint
+        // test
+        Ok(crate::engine::unknown_footprints(
+            self.time_query(query.time_interval(), ctx).await?,
+        ))
+    }
 }
 
 pub struct DensityRasterizationQueryProcessor {
@@ -591,6 +606,21 @@ impl RasterQueryProcessor for DensityRasterizationQueryProcessor {
             "Time query called on Rasterization operator. This operator does not comply with the time semantics and needs to be fixed."
         );
         Ok(stream::iter(vec![Ok(query.time())]).boxed())
+    }
+
+    async fn _footprint_query<'a>(
+        &'a self,
+        query: RasterQueryRectangle,
+        _detail: crate::engine::FootprintDetail,
+        ctx: &'a dyn crate::engine::QueryContext,
+    ) -> crate::util::Result<
+        futures::stream::BoxStream<'a, crate::util::Result<crate::engine::Footprint>>,
+    > {
+        // shortcut: data anywhere, it could tell the bounds of its points, grown by the radius; do
+        // that with a footprint test
+        Ok(crate::engine::unknown_footprints(
+            self.time_query(query.time_interval(), ctx).await?,
+        ))
     }
 }
 
