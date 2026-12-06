@@ -115,6 +115,18 @@ async fn assert_served_equal_to_gdal(server: &RangeServer, dir: &Path, path: &Pa
             .count();
         assert_eq!(differ, 0, "{name} level {level}: pixels that differ");
         assert_eq!(block.mask, mask, "{name} level {level}: mask");
+
+        // one block alone, which is the decoded block itself where it is a whole one
+        let (single, _) = store.read_blocks(&cog, level, 0..1, 0..1).await.unwrap();
+        let single_values = values(&single.pixels);
+        let same = (0..single.height).all(|row| {
+            let ours = &ours[row * block.width..row * block.width + single.width];
+            let alone = &single_values[row * single.width..(row + 1) * single.width];
+            ours.iter()
+                .zip(alone)
+                .all(|(a, b)| a == b || (a.is_nan() && b.is_nan()))
+        });
+        assert!(same, "{name} level {level}: the first block alone");
     }
 
     assert_eq!(
