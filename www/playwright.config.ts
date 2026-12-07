@@ -8,7 +8,8 @@ import {defineConfig, devices} from '@playwright/test';
  * Use `just test-screenshots` to compare and `just update-screenshots` to update changed images.
  */
 
-const PORT = 4321;
+// not Astro's default port 4321 of `just run`, so the dev server or an older preview can keep running
+const PORT = 4322;
 const baseURL = `http://localhost:${PORT}/`;
 
 export default defineConfig({
@@ -42,10 +43,11 @@ export default defineConfig({
             },
         },
     ],
+    // always start a fresh preview of the current build: reusing a server on the port could test another version of the site
     webServer: {
         // `--ignore-lock` keeps the server in the foreground, where Playwright can stop it; Astro moves it to the background when it detects an AI agent
         command: `npx astro preview --port ${PORT} --ignore-lock`,
         url: baseURL,
-        reuseExistingServer: !process.env['CI'],
+        reuseExistingServer: false,
     },
 });
