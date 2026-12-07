@@ -1,9 +1,10 @@
 -- one dataset per place that holds a spatial grid descriptor, each with
 -- max_overview_level 0, and one dataset with levels that must stay
-INSERT INTO datasets (
-    id, name, display_name, description, source_operator, result_descriptor,
-    meta_data
-)
+INSERT INTO
+    datasets (
+        id, name, display_name, description, source_operator, result_descriptor,
+        meta_data
+    )
 SELECT
     d.id::uuid AS id,
     ROW(NULL, d.display_name)::"DatasetName" AS name,
@@ -15,8 +16,8 @@ SELECT
         AS meta_data
 FROM (
     VALUES
-    ('00000000-0000-0000-0000-000000000001', 'zero'),
-    ('00000000-0000-0000-0000-000000000002', 'kept')
+        ('00000000-0000-0000-0000-000000000001', 'zero'),
+        ('00000000-0000-0000-0000-000000000002', 'kept')
 ) AS d (id, display_name);
 
 UPDATE datasets

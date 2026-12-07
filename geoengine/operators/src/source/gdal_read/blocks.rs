@@ -233,8 +233,7 @@ impl BlockIo {
         // A file without the level reads its coarsest finer one, at last the full resolution,
         // and resamples it, as GDAL does. Only a header without any level has none. The levels
         // of a coarser file are counted in its own pixels.
-        let own_factor =
-            NonZeroUsize::new(factor.get() / file_factor.get()).unwrap_or(NonZeroUsize::MIN);
+        let own_factor = NonZeroUsize::new(factor.get() / file_factor).unwrap_or(NonZeroUsize::MIN);
         let Some(file_level) = info
             .level_of_factor(own_factor)
             .map(|index| FileLevel {
@@ -405,9 +404,7 @@ impl BlockIo {
 
         Ok(GdalProcessReadResult::Grid(Box::new(GridAndProperties {
             grid,
-            properties: properties
-                .map(|(_, properties)| properties)
-                .unwrap_or_default(),
+            properties: properties.map_or_default(|(_, properties)| properties),
         })))
     }
 

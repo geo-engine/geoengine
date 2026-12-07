@@ -364,8 +364,7 @@ impl<C: SessionContext> Task<C::TaskContext> for EbvMultiOverviewTask<C> {
             .lock()
             .await
             .as_ref()
-            .map(|id| vec![*id])
-            .unwrap_or_default()
+            .map_or_default(|id| vec![*id])
     }
 }
 
@@ -413,7 +412,7 @@ async fn create_overview<C: ApplicationContext>(
     let task = EbvOverviewTask::<C::SessionContext> {
         ctx: ctx.clone(),
         file: path.into_inner().0,
-        params: params.map(web::Json::into_inner).unwrap_or_default(),
+        params: params.map_or_default(web::Json::into_inner),
     }
     .boxed();
 

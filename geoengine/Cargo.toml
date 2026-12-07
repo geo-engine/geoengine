@@ -94,19 +94,19 @@ multiple_crate_versions = { level = "allow", priority = 1 }
 
 [workspace.dependencies]
 actix-files = "0.7"
-actix-http = { version = "3.20", features = ["ws"] }
+actix-http = { version = "3.22", features = ["ws"] }
 actix-multipart = "0.8"
-actix-rt = "2.15"
-actix-web = "4.18"
+actix-rt = "2.16"
+actix-web = "4.21"
 actix-web-httpauth = "0.8"
 actix-ws = "0.4"
 aes-gcm = "0.11.1"
 anyhow = "1.0"
-approx = "0.5"
-arrow = { version = "60.0", default-features = false, features = ["ipc", "ipc_compression", "json"] }
-arrow-array = "60.0"
-arrow-ord = "60.0"
-arrow-schema = { version = "60.0", features = ["serde"] }
+approx = "0.7"
+arrow = { version = "60.2", default-features = false, features = ["ipc", "ipc_compression", "json"] }
+arrow-array = "60.2"
+arrow-ord = "60.2"
+arrow-schema = { version = "60.2", features = ["serde"] }
 assert_cmd = "2.2"
 async-stream = "0.3"
 async-trait = "0.1"
@@ -118,26 +118,25 @@ chrono = { version = "0.4", features = ["serde"] }
 clap = { version = "4.6", features = ["derive"] }
 config = "0.15"
 convert_case = "0.12"
-criterion = { package = "codspeed-criterion-compat", version = "6.0", features = ["async_tokio"], default-features = false }
+criterion = { package = "codspeed-criterion-compat", version = "6.1", features = ["async_tokio"], default-features = false }
 crs-definitions = { version = "0.6.0", features = ["proj4"] }
 csv = "1.4"
 dashmap = "6.2"
 erased-serde = "0.4"
 fallible-iterator = "=0.2.0" # only for postgres-protocol
-flexi_logger = { version = "0.31", features = ["trc"] }
+flexi_logger = { version = "0.32", features = ["trc"] }
 float-cmp = "0.10"
 futures = "0.3"
 futures-util = "0.3"
 gdal = "0.19"
 gdal-sys = "0.12"
-geo = "0.33.1" # when changing geo version also adapt the Cargo.toml in the expression "deps-workspace"!
-geo-types = "0.7.20" # important for compatibility when linking expressions
+geo = "0.34.0" # when changing geo version also adapt the Cargo.toml in the expression "deps-workspace"!
 geodesy = { version = "0.15" }
 geojson = { version = "1.0", features = ["geo-types"] }
 httptest = "0.16"
 image = { version = "0.25", default-features = false, features = ["png", "rayon", "tiff"] }
 indoc = "2.0"
-ipc-channel = "0.23.1"
+ipc-channel = "0.23.2"
 itertools = "0.15"
 libloading = "0.9"
 lru = "0.19"
@@ -148,8 +147,8 @@ ndarray = { version = "0.17", features = ["approx"] } # has to match with `ort`
 num = "0.4"
 num-traits = "0.2"
 oauth2 = "5.0"
-ogcapi-types = { git = "https://github.com/georust/ogcapi", branch = "main", features = ["common", "tiles"], default-features = false }
-openidconnect = "4.0"
+ogcapi-types = { git = "https://github.com/georust/ogcapi", branch = "main", features = ["common", "tiles", "utoipa"], default-features = false }
+openidconnect = "4.1"
 opentelemetry = { version = "0.33", default-features = false, features = ["trace"] } # version has to be compatible with `tracing-opentelemetry` & `opentelemetry-*`
 opentelemetry-otlp = { version = "0.33", default-features = false, features = ["grpc-tonic", "internal-logs", "trace"] } # internal-logs: export errors reach the log
 opentelemetry_sdk = { version = "0.33", default-features = false, features = ["rt-tokio", "trace"] }
@@ -159,7 +158,7 @@ paste = "1.0"
 pbkdf2 = "0.13.0"
 pest = "2.9"
 pest_derive = "2.9"
-pin-project = "1.1"
+pin-project = "1.2"
 postgres-protocol = "0.6"
 postgres-types = { version = "0.2", features = ["array-impls", "derive", "with-chrono-0_4", "with-uuid-1"] }
 pretty_assertions = "1.4"
@@ -178,7 +177,7 @@ serde = { version = "1.0", features = ["derive", "rc"] }
 serde_bytes = "0.11"
 serde_json = "1.0"
 serde_urlencoded = "0.7"
-serde_with = "3.24"
+serde_with = "3.25"
 serial_test = "4.0"
 sha2 = "0.11"
 snafu = "0.9"
@@ -192,7 +191,7 @@ tokio = { version = "1.54", features = ["fs", "io-std", "macros", "signal", "syn
 tokio-metrics = { version = "0.5", default-features = false, features = ["rt"] }
 tokio-postgres = "0.7"
 tokio-util = { version = "0.7", features = ["rt"] }
-toml = { version = "1.1", features = ["parse"] }
+toml = { version = "1.2", features = ["parse"] }
 tracing = { version = "0.1", features = ["release_max_level_debug"] }
 tracing-actix-web = "0.7"
 tracing-appender = "0.2"
@@ -204,9 +203,9 @@ utoipa = { version = "6.0", features = ["actix_extras", "chrono", "debug", "url"
 utoipa-swagger-ui = { version = "10", features = ["actix-web", "vendored"] }
 uuid = { version = "1.29", features = ["serde", "v4", "v5"] } # major version must match `tokio-postgres`' `with-uuid-1` feature
 validator = { version = "0.21", features = ["derive"] }
-vergen = "10.0"
-vergen-gitcl = "10.0"
+vergen = "10.1"
+vergen-gitcl = "10.1"
 walkdir = "2.5"
-wkt = "0.14"
+wkt = "0.15"
 xml = "1.4"
-zip = "9.1"
+zip = "9.9"

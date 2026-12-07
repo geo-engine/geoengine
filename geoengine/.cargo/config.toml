@@ -2,3 +2,8 @@
 linker = "clang"
 # x86-64-v3 (AVX2, FMA, BMI; CPUs since about 2015) speeds up single raster pipelines by 5-13 %; older CPUs crash with an illegal instruction
 rustflags = ["-C", "link-arg=-fuse-ld=lld", "-C", "target-cpu=x86-64-v3"]
+
+# Dependency cooldown against supply-chain attacks: resolve only versions published at least this long ago.
+# Override for a single update with `CARGO_RESOLVER_INCOMPATIBLE_PUBLISH_AGE=allow cargo update <crate> --precise <version>`.
+[registry]
+global-min-publish-age = "3 days"

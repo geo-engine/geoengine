@@ -477,7 +477,6 @@ async fn build_collection(
     };
 
     Ok(Collection {
-        id: collection_id.to_string(),
         title: Some(format!("Raster Layer [{collection_id}]")),
         description: Some(format!(
             "Raster collection generated from layer `{collection_id}`"
@@ -508,7 +507,7 @@ async fn build_collection(
         }),
         crs: crs.into_iter().collect(),
         attribution: attribution_from_provenance(&provenance),
-        ..Collection::default()
+        ..Collection::new(collection_id.to_string())
     })
 }
 

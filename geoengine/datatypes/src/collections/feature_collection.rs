@@ -45,9 +45,13 @@ use super::{GeometryCollection, geo_feature_collection::ReplaceRawArrayCoords};
 
 #[allow(clippy::unsafe_derive_deserialize)]
 #[derive(Debug, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(
+    rename_all = "camelCase",
+    try_from = "table_serde::SerializedFeatureCollection",
+    bound(deserialize = "CollectionType: Geometry + ArrowTyped")
+)]
 pub struct FeatureCollection<CollectionType> {
-    #[serde(with = "struct_serde")]
+    #[serde(serialize_with = "table_serde::serialize")]
     pub(super) table: StructArray,
 
     // TODO: make it a `CoW`?
@@ -1509,185 +1513,128 @@ where
     }
 }
 
-/// Custom serializer for Arrow's `StructArray`
-mod struct_serde {
-    use arrow::record_batch::RecordBatch;
-    use serde::de::{SeqAccess, Visitor};
-    use serde::ser::Error;
-    use serde::{Deserializer, Serializer};
-    use std::fmt::Formatter;
-    use std::io::Cursor;
-
+/// (De)serializes a `FeatureCollection` with its table as JSON rows, e.g.
+/// `{"__geometry": [[0.0, 0.1]], "__time": [0, 1], "foo": 1}`.
+///
+/// The Arrow schema is not serialized, since it follows from the `types` and the geometry type.
+/// Non-finite floats are written as the strings `"NaN"`, `"inf"` and `"-inf"`, since JSON has no numbers for them.
+mod table_serde {
     use super::*;
+    use arrow::datatypes::Schema;
+    use arrow::json::{ReaderBuilder, WriterBuilder, writer::JsonArray};
+    use arrow::record_batch::RecordBatch;
+    use serde::Serializer;
+    use serde::ser::Error as _;
+    use serde_json::Value;
 
-    pub fn serialize<S>(struct_array: &StructArray, serializer: S) -> Result<S::Ok, S::Error>
+    type Row = Map<String, Value>;
+
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    pub struct SerializedFeatureCollection {
+        table: Vec<Row>,
+        types: HashMap<String, FeatureDataType>,
+        cache_hint: CacheHint,
+    }
+
+    pub fn serialize<S>(table: &StructArray, serializer: S) -> Result<S::Ok, S::Error>
     where
         S: Serializer,
     {
-        let batch = RecordBatch::from(struct_array);
-
-        let mut serialized_struct = Vec::<u8>::new();
-
-        let mut writer = arrow::ipc::writer::FileWriter::try_new(
-            &mut serialized_struct,
-            batch.schema().as_ref(),
-        )
-        .map_err(|error| S::Error::custom(error.to_string()))?;
+        let mut writer = WriterBuilder::new()
+            .with_explicit_nulls(true)
+            .build::<_, JsonArray>(Vec::new());
         writer
-            .write(&batch)
-            .map_err(|error| S::Error::custom(error.to_string()))?;
-        writer
-            .finish()
-            .map_err(|error| S::Error::custom(error.to_string()))?;
+            .write(&RecordBatch::from(table))
+            .map_err(S::Error::custom)?;
+        writer.finish().map_err(S::Error::custom)?;
 
-        drop(writer);
+        let mut rows: Vec<Row> =
+            serde_json::from_slice(&writer.into_inner()).map_err(S::Error::custom)?;
 
-        serializer.serialize_bytes(&serialized_struct)
-    }
+        write_non_finite_floats_as_strings(table, &mut rows);
 
-    pub fn deserialize<'de, D>(deserializer: D) -> Result<StructArray, D::Error>
-    where
-        D: Deserializer<'de>,
-    {
-        deserializer.deserialize_bytes(StructArrayDeserializer)
-    }
-
-    struct StructArrayDeserializer;
-
-    impl<'de> Visitor<'de> for StructArrayDeserializer {
-        type Value = StructArray;
-
-        fn expecting(&self, formatter: &mut Formatter) -> std::fmt::Result {
-            formatter.write_str("an Arrow StructArray")
+        // the column order of the table depends on a `HashMap`
+        for row in &mut rows {
+            row.sort_keys();
         }
 
-        fn visit_bytes<E>(self, v: &[u8]) -> Result<Self::Value, E>
-        where
-            E: serde::de::Error,
-        {
-            let cursor = Cursor::new(v);
+        serializer.collect_seq(rows)
+    }
 
-            let mut reader = arrow::ipc::reader::FileReader::try_new(cursor, None)
-                .map_err(|error| E::custom(error.to_string()))?;
+    /// The JSON writer writes non-finite floats as `null`, but the reader parses these strings.
+    fn write_non_finite_floats_as_strings(table: &StructArray, rows: &mut [Row]) {
+        for (field, column) in table.fields().iter().zip(table.columns()) {
+            let Some(floats) = column.as_any().downcast_ref::<Float64Array>() else {
+                continue;
+            };
 
-            if reader.num_batches() != 1 {
-                return Err(E::custom(
-                    "there must be exactly one batch for deserializing this struct",
+            for (row, value) in rows.iter_mut().zip(floats) {
+                if let Some(value) = value.filter(|value| !value.is_finite()) {
+                    row.insert(field.name().clone(), Value::String(value.to_string()));
+                }
+            }
+        }
+    }
+
+    impl<CollectionType> TryFrom<SerializedFeatureCollection> for FeatureCollection<CollectionType>
+    where
+        CollectionType: Geometry + ArrowTyped,
+    {
+        type Error = crate::error::Error;
+
+        fn try_from(serialized: SerializedFeatureCollection) -> Result<Self, Self::Error> {
+            let SerializedFeatureCollection {
+                table,
+                types,
+                cache_hint,
+            } = serialized;
+
+            let mut fields = Vec::with_capacity(types.len() + 2);
+            if CollectionType::IS_GEOMETRY {
+                fields.push(Field::new(
+                    Self::GEOMETRY_COLUMN_NAME,
+                    CollectionType::arrow_data_type(),
+                    false,
                 ));
             }
+            fields.push(Field::new(
+                Self::TIME_COLUMN_NAME,
+                TimeInterval::arrow_data_type(),
+                false,
+            ));
+            for (name, data_type) in &types {
+                ensure!(
+                    !Self::is_reserved_name(name),
+                    error::CannotAccessReservedColumn { name: name.clone() }
+                );
+                fields.push(Field::new(
+                    name,
+                    data_type.arrow_data_type(),
+                    data_type.nullable(),
+                ));
+            }
+            let schema = Arc::new(Schema::new(fields));
 
-            let batch = reader
-                .next()
-                .expect("checked")
-                .map_err(|error| E::custom(error.to_string()))?;
-
-            Ok(batch.into())
-        }
-
-        // TODO: this is super stupid, but serde calls this function somehow
-        fn visit_seq<A>(self, mut seq: A) -> Result<Self::Value, A::Error>
-        where
-            A: SeqAccess<'de>,
-        {
-            let mut bytes = Vec::with_capacity(seq.size_hint().unwrap_or(0));
-
-            while let Some(byte) = seq.next_element()? {
-                bytes.push(byte);
+            let mut json_lines = Vec::new();
+            for row in &table {
+                serde_json::to_writer(&mut json_lines, row)
+                    .expect("writing a JSON object with string keys to a `Vec` should not fail");
+                json_lines.push(b'\n');
             }
 
-            self.visit_byte_buf(bytes)
+            let mut reader = ReaderBuilder::new(schema.clone())
+                .with_batch_size(table.len().max(1))
+                .with_strict_mode(true)
+                .build(json_lines.as_slice())?;
+
+            let batch = match reader.next() {
+                Some(batch) => batch?,
+                None => RecordBatch::new_empty(schema),
+            };
+
+            Ok(Self::new_from_internals(batch.into(), types, cache_hint))
         }
-    }
-
-    #[cfg(test)]
-    pub fn serialize_json<S>(struct_array: &StructArray, serializer: S) -> Result<S::Ok, S::Error>
-    where
-        S: Serializer,
-    {
-        use serde::ser::SerializeStruct;
-
-        let batch = RecordBatch::from(struct_array);
-
-        let mut json_writer = arrow::json::ArrayWriter::new(Vec::<u8>::new());
-        json_writer.write(&batch).map_err(S::Error::custom)?;
-        json_writer.finish().map_err(S::Error::custom)?;
-        let json: serde_json::Value =
-            serde_json::from_slice(&json_writer.into_inner()).map_err(S::Error::custom)?;
-
-        let mut struct_serializer = serializer.serialize_struct("FeatureCollection", 2)?;
-        struct_serializer.serialize_field("schema", batch.schema_ref())?;
-        struct_serializer.serialize_field("data", &json)?;
-        struct_serializer.end()
-    }
-
-    #[cfg(test)]
-    pub fn deserialize_json<'de, D>(deserializer: D) -> Result<StructArray, D::Error>
-    where
-        D: Deserializer<'de>,
-    {
-        use std::io::BufReader;
-
-        struct StructArrayJsonDeserializer;
-
-        impl<'de> Visitor<'de> for StructArrayJsonDeserializer {
-            type Value = StructArray;
-
-            fn expecting(&self, formatter: &mut Formatter) -> std::fmt::Result {
-                formatter.write_str("an Arrow StructArray")
-            }
-
-            fn visit_map<A>(self, mut map: A) -> Result<Self::Value, A::Error>
-            where
-                A: serde::de::MapAccess<'de>,
-            {
-                use serde::de::Error;
-
-                let (mut schema, mut data) = (None, None);
-
-                while let Some(key) = map.next_key()? {
-                    match key {
-                        "schema" => {
-                            schema = Some(map.next_value::<arrow_schema::Schema>()?);
-                        }
-                        "data" => {
-                            let value = map.next_value::<serde_json::Value>()?;
-                            data = Some(serde_json::to_vec(&value).map_err(A::Error::custom)?);
-                        }
-                        other => return Err(A::Error::custom(format!("Unexpected field {other}"))),
-                    }
-                }
-
-                let (Some(schema), Some(data)) = (schema, data) else {
-                    return Err(A::Error::custom("Missing fields `schema` & `data`"));
-                };
-
-                let mut reader = arrow::json::ReaderBuilder::new(Arc::new(schema))
-                    .build(BufReader::new(Cursor::new(&data)))
-                    .map_err(A::Error::custom)?;
-
-                let batch = reader
-                    .next()
-                    .ok_or_else(|| {
-                        A::Error::custom(
-                            "Must be one batch inside the serialized data. Found none.",
-                        )
-                    })?
-                    .map_err(A::Error::custom)?;
-                if reader.next().is_some() {
-                    return Err(A::Error::custom(
-                        "Must be one batch inside the serialized data. Found more.",
-                    ));
-                }
-
-                Ok(batch.into())
-            }
-        }
-
-        deserializer.deserialize_struct(
-            "FeatureCollection",
-            &["schema", "data"],
-            StructArrayJsonDeserializer,
-        )
     }
 }
 
@@ -1777,7 +1724,7 @@ mod tests {
     use super::*;
 
     use crate::collections::DataCollection;
-    use crate::primitives::{MultiPoint, NoGeometry};
+    use crate::primitives::{MultiPoint, MultiPolygon, NoGeometry};
 
     #[test]
     fn is_reserved_name() {
@@ -1858,32 +1805,205 @@ mod tests {
         );
     }
 
-    /// If this test fails, change serialization to JSON (cf. methods below) instead of IPC.
-    #[test]
-    fn it_does_not_json_serialize() {
-        let collection = FeatureCollection::<MultiPoint>::from_data(
-            vec![(0.0, 0.1).into()],
-            vec![TimeInterval::new(0, 1).unwrap(); 1],
+    fn collection_with_all_types() -> FeatureCollection<MultiPoint> {
+        FeatureCollection::<MultiPoint>::from_data(
+            MultiPoint::many(vec![vec![(0.0, 0.1)], vec![(1.0, 1.1), (2.0, 2.1)]]).unwrap(),
+            vec![TimeInterval::new(0, 1).unwrap(); 2],
             [
-                ("foo".to_string(), FeatureData::Int(vec![1])),
-                ("bar".to_string(), FeatureData::Int(vec![2])),
+                (
+                    "text".to_string(),
+                    FeatureData::NullableText(vec![Some("ä \"quoted\"".to_string()), None]),
+                ),
+                (
+                    "float".to_string(),
+                    FeatureData::NullableFloat(vec![Some(0.1), None]),
+                ),
+                (
+                    "nonFinite".to_string(),
+                    FeatureData::Float(vec![f64::NAN, f64::NEG_INFINITY]),
+                ),
+                ("int".to_string(), FeatureData::Int(vec![i64::MAX, -1])),
+                (
+                    "category".to_string(),
+                    FeatureData::NullableCategory(vec![None, Some(255)]),
+                ),
+                ("bool".to_string(), FeatureData::Bool(vec![true, false])),
+                (
+                    "date".to_string(),
+                    FeatureData::NullableDateTime(vec![
+                        Some(TimeInstance::from_millis_unchecked(1_700_000_000_123)),
+                        None,
+                    ]),
+                ),
             ]
-            .iter()
-            .cloned()
+            .into_iter()
             .collect(),
+            CacheHint::no_cache(),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn it_serializes_the_table_as_json_rows() {
+        let collection = collection_with_all_types();
+
+        let serialized = serde_json::to_value(&collection).unwrap();
+
+        assert_eq!(
+            serialized,
+            serde_json::json!({
+                "table": [
+                    {
+                        "__geometry": [[0.0, 0.1]],
+                        "__time": [0, 1],
+                        "bool": true,
+                        "category": null,
+                        "date": "2023-11-14T22:13:20.123",
+                        "float": 0.1,
+                        "int": i64::MAX,
+                        "nonFinite": "NaN",
+                        "text": "ä \"quoted\"",
+                    },
+                    {
+                        "__geometry": [[1.0, 1.1], [2.0, 2.1]],
+                        "__time": [0, 1],
+                        "bool": false,
+                        "category": 255,
+                        "date": null,
+                        "float": null,
+                        "int": -1,
+                        "nonFinite": "-inf",
+                        "text": null,
+                    },
+                ],
+                "types": {
+                    "bool": "bool",
+                    "category": "category",
+                    "date": "dateTime",
+                    "float": "float",
+                    "int": "int",
+                    "nonFinite": "float",
+                    "text": "text",
+                },
+                "cacheHint": collection.cache_hint,
+            })
+        );
+
+        let deserialized: FeatureCollection<MultiPoint> =
+            serde_json::from_value(serialized).unwrap();
+
+        assert!(deserialized.equals_ignoring_cache_hint(&collection));
+    }
+
+    #[test]
+    fn it_serializes_rows_in_a_stable_column_order() {
+        let collection = collection_with_all_types();
+
+        let serialized = serde_json::to_string(&collection).unwrap();
+
+        assert!(serialized.starts_with(
+            r#"{"table":[{"__geometry":[[0.0,0.1]],"__time":[0,1],"bool":true,"category":null,"date":"#
+        ));
+    }
+
+    #[test]
+    fn it_round_trips_polygons_and_collections_without_geometry() {
+        let polygons = FeatureCollection::<MultiPolygon>::from_data(
+            vec![
+                MultiPolygon::new(vec![vec![vec![
+                    (0.0, 0.0).into(),
+                    (1.0, 0.0).into(),
+                    (1.0, 1.0).into(),
+                    (0.0, 0.0).into(),
+                ]]])
+                .unwrap(),
+            ],
+            vec![TimeInterval::new(0, 1).unwrap()],
+            [("foo".to_string(), FeatureData::Int(vec![1]))]
+                .into_iter()
+                .collect(),
+            CacheHint::no_cache(),
+        )
+        .unwrap();
+        let serialized = serde_json::to_string(&polygons).unwrap();
+        assert!(
+            serde_json::from_str::<FeatureCollection<MultiPolygon>>(&serialized)
+                .unwrap()
+                .equals_ignoring_cache_hint(&polygons)
+        );
+
+        let data = FeatureCollection::<NoGeometry>::from_data(
+            vec![],
+            vec![TimeInterval::new(0, 1).unwrap()],
+            [("foo".to_string(), FeatureData::Int(vec![1]))]
+                .into_iter()
+                .collect(),
+            CacheHint::no_cache(),
+        )
+        .unwrap();
+        let serialized = serde_json::to_string(&data).unwrap();
+        assert!(
+            serde_json::from_str::<FeatureCollection<NoGeometry>>(&serialized)
+                .unwrap()
+                .equals_ignoring_cache_hint(&data)
+        );
+    }
+
+    #[test]
+    fn it_round_trips_an_empty_collection() {
+        let collection = FeatureCollection::<MultiPoint>::from_data(
+            vec![],
+            vec![],
+            [("foo".to_string(), FeatureData::Int(vec![]))]
+                .into_iter()
+                .collect(),
             CacheHint::no_cache(),
         )
         .unwrap();
 
-        let struct_array = collection.table;
+        let serialized = serde_json::to_value(&collection).unwrap();
+        assert_eq!(serialized["table"], serde_json::json!([]));
 
-        let serialized_struct_array =
-            struct_serde::serialize_json(&struct_array, serde_json::value::Serializer)
-                .unwrap()
-                .to_string();
+        let deserialized: FeatureCollection<MultiPoint> =
+            serde_json::from_value(serialized).unwrap();
+        assert!(deserialized.equals_ignoring_cache_hint(&collection));
+    }
 
-        let mut deserializer = serde_json::Deserializer::from_str(&serialized_struct_array);
+    #[test]
+    fn it_rejects_rows_that_do_not_match_the_types() {
+        let deserialize = |value: serde_json::Value| {
+            serde_json::from_value::<FeatureCollection<MultiPoint>>(value)
+        };
+        let cache_hint = CacheHint::no_cache();
 
-        assert!(struct_serde::deserialize_json(&mut deserializer).is_err());
+        // a column without a type
+        assert!(
+            deserialize(serde_json::json!({
+                "table": [{"__geometry": [[0.0, 0.1]], "__time": [0, 1], "foo": 1}],
+                "types": {},
+                "cacheHint": cache_hint,
+            }))
+            .is_err()
+        );
+
+        // a reserved column name
+        assert!(
+            deserialize(serde_json::json!({
+                "table": [{"__geometry": [[0.0, 0.1]], "__time": [0, 1]}],
+                "types": {"__time": "int"},
+                "cacheHint": cache_hint,
+            }))
+            .is_err()
+        );
+
+        // a missing geometry
+        assert!(
+            deserialize(serde_json::json!({
+                "table": [{"__time": [0, 1]}],
+                "types": {},
+                "cacheHint": cache_hint,
+            }))
+            .is_err()
+        );
     }
 }

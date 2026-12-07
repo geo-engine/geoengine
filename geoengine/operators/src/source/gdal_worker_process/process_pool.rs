@@ -1703,8 +1703,7 @@ impl BrokerState {
                 domain: req.domain,
                 retry: req
                     .deferred
-                    .map(|deferred| deferred.progress_at(now))
-                    .unwrap_or_default(),
+                    .map_or_default(|deferred| deferred.progress_at(now)),
             })));
         }
 
