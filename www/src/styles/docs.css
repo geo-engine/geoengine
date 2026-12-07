@@ -1,0 +1,16 @@
+/*
+ * The docs use fonts that come with the site instead of the system fonts of Starlight, so that they look the same on
+ * every system (and in the screenshot tests). Poppins is the font of the landing page; it has no monospace variant.
+ */
+@import '@fontsource/poppins/400.css';
+@import '@fontsource/poppins/400-italic.css';
+@import '@fontsource/poppins/500.css';
+@import '@fontsource/poppins/600.css';
+@import '@fontsource/poppins/700.css';
+@import '@fontsource/noto-sans-mono/400.css';
+@import '@fontsource/noto-sans-mono/700.css';
+
+:root {
+    --sl-font: 'Poppins', var(--sl-font-system);
+    --sl-font-mono: 'Noto Sans Mono', var(--sl-font-system-mono);
+}

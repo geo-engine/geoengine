@@ -9,6 +9,7 @@ Inside this directory, drop the module prefix from the `just` recipes below (`ju
   Format with `just www format --write`.
 - `just www test` compares screenshots of the landing page and two docs pages with `docs/screenshots/` (Playwright against `astro preview`, so run `just www build` first).
   Pages are taken in full length, as JPEG, with the footer year masked.
+  They only match across machines because every font comes from npm (Poppins, and Noto Sans Mono for code; see `src/styles/docs.css` and the Mermaid config), so do not rely on system fonts.
   After an intended visual change, update them with `just www update-screenshots` and check the new images.
   One of the pages is generated from the `FeatureAttributeValuesOverTime` plot, so a change of its doc comments also needs new screenshots.
 - Astro + Starlight.

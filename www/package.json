@@ -12,6 +12,7 @@
     },
     "dependencies": {
         "@astrojs/starlight": "^0.43.2",
+        "@fontsource/noto-sans-mono": "^5.3.0",
         "@fontsource/poppins": "^5.3.0",
         "@scalar/openapi-parser": "^0.29.32",
         "@tailwindcss/vite": "^4.3.5",
