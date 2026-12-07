@@ -258,7 +258,7 @@ async fn it_refuses_tiles_whose_parts_it_cannot_find() {
     for name in ["open.jp2", "interleaved.jp2"] {
         let jp2 = store.open_jp2(&location(&server, name)).await.unwrap();
         let error = store
-            .read_jp2_blocks(&jp2, 0, 0..1, 0..1)
+            .read_jp2_blocks(&jp2, 0, 0, 0..1, 0..1)
             .await
             .unwrap_err();
         assert!(
@@ -344,7 +344,7 @@ async fn it_gives_up_on_a_tile_out_of_order_after_a_few_windows() {
         .await
         .unwrap();
     let error = store
-        .read_jp2_blocks(&jp2, 0, 3..4, 4..5)
+        .read_jp2_blocks(&jp2, 0, 0, 3..4, 4..5)
         .await
         .unwrap_err();
     assert!(matches!(error, Error::Unsupported { .. }), "{error}");
@@ -387,7 +387,7 @@ mod decoded {
         for (level, info) in jp2.header().levels.iter().enumerate() {
             let (columns, rows) = info.blocks();
             let (block, _) = store
-                .read_jp2_blocks(&jp2, level, 0..columns, 0..rows)
+                .read_jp2_blocks(&jp2, 0, level, 0..columns, 0..rows)
                 .await
                 .unwrap();
             assert_eq!(
@@ -435,7 +435,7 @@ mod decoded {
         for ty in (0..rows).rev() {
             for tx in (0..columns).rev().step_by(3) {
                 let (block, _) = store
-                    .read_jp2_blocks(&jp2, 0, tx..tx + 1, ty..ty + 1)
+                    .read_jp2_blocks(&jp2, 0, 0, tx..tx + 1, ty..ty + 1)
                     .await
                     .unwrap();
                 let want: Vec<f64> = (0..block.height)
@@ -577,7 +577,7 @@ mod decoded {
                 let store = store(Arc::new(OpenJpeg::default()));
                 let jp2 = store.open_jp2(&location).await.unwrap();
                 let (_, stats) = store
-                    .read_jp2_blocks(&jp2, level, tile..tile + 1, tile..tile + 1)
+                    .read_jp2_blocks(&jp2, 0, level, tile..tile + 1, tile..tile + 1)
                     .await
                     .unwrap();
                 stats

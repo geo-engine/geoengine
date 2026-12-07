@@ -7,7 +7,7 @@ use crate::error::{Error, InvalidSnafu, Result};
 use crate::raster::Pixels;
 use crate::to_usize;
 use async_tiff::decoder::{Decoder, DecoderRegistry};
-use async_tiff::error::AsyncTiffResult;
+use async_tiff::error::{AsyncTiffError, AsyncTiffResult};
 use async_tiff::reader::{AsyncFileReader, Endianness};
 use async_tiff::tags::{Compression, PhotometricInterpretation, Predictor};
 use async_tiff::{DataType, ImageFileDirectory, TileByteRange, TypedArray};
@@ -147,19 +147,24 @@ pub(super) async fn fetch_and_decode_band(
     else {
         return Err(invalid("no block offsets"));
     };
-    // the blocks of band b follow those of band b - 1
-    let first = usize::from(band.index) * columns * rows;
+    // the blocks of band b follow those of band b - 1; sizes of a file may be anything, so a
+    // sum that overflows is a block the file does not have
+    let first = usize::from(band.index).checked_mul(columns.saturating_mul(rows));
     let mut present = Vec::new();
     let mut ranges = Vec::new();
     for &(x, y) in blocks {
-        let index = first + to_usize(y) * columns + to_usize(x);
-        let (Some(&offset), Some(&count)) = (offsets.get(index), counts.get(index)) else {
+        let range = to_usize(y)
+            .checked_mul(columns)
+            .and_then(|row| row.checked_add(to_usize(x))?.checked_add(first?))
+            .and_then(|index| Some((*offsets.get(index)?, *counts.get(index)?)))
+            .and_then(|(offset, count)| Some(offset..offset.checked_add(count)?));
+        let Some(range) = range else {
             return Err(invalid("fewer block offsets than blocks"));
         };
         // a block without bytes was never stored (a sparse file)
-        if count > 0 {
+        if !range.is_empty() {
             present.push((x, y));
-            ranges.push(offset..offset + count);
+            ranges.push(range);
         }
     }
     if ranges.is_empty() {
@@ -187,12 +192,16 @@ pub(super) async fn fetch_and_decode_band(
         async move {
             let decoded = decode
                 .run(1, move || {
-                    let decoder = (*decoders).as_ref().get(&compression)?;
-                    let mut raw = decoder
-                        .decode_tile(bytes, photometric, None, 1, bits, None)
-                        .ok()?;
+                    let unsupported =
+                        |what| AsyncTiffError::General(format!("a block of a band with {what}"));
+                    let decoder = (*decoders)
+                        .as_ref()
+                        .get(&compression)
+                        .ok_or_else(|| unsupported("a compression without a decoder"))?;
+                    let mut raw = decoder.decode_tile(bytes, photometric, None, 1, bits, None)?;
+                    // the predictors below work on whole rows of the block
                     if raw.len() != width * height * size {
-                        return None;
+                        return Err(unsupported("another size than its block's"));
                     }
                     match predictor {
                         Predictor::FloatingPoint => undo_float_predictor(&mut raw, width, size),
@@ -202,13 +211,13 @@ pub(super) async fn fetch_and_decode_band(
                         }
                         Predictor::None => to_native(&mut raw, big_endian, size),
                         // the header check lets no other predictor through
-                        _ => return None,
+                        _ => return Err(unsupported("a predictor it does not know")),
                     }
-                    TypedArray::try_new(raw, Some(data_type)).ok()
+                    TypedArray::try_new(raw, Some(data_type))
                 })
                 .await
-                .flatten()
-                .ok_or_else(|| invalid("a block that does not decode to its size"))?;
+                .ok_or_else(|| invalid("a decode panicked"))?
+                .map_err(|e| from_tiff(location, e))?;
             Ok::<_, Error>((block, decoded))
         }
     });

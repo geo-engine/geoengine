@@ -35,6 +35,13 @@ pub(super) fn check(
     };
     let sample_type = data_type(first).ok_or_else(|| unsupported(location, "its sample type"))?;
     let bands = first.samples_per_pixel();
+    if bands == 0 {
+        return InvalidSnafu {
+            location: location.to_string(),
+            message: "no samples per pixel".to_string(),
+        }
+        .fail();
+    }
 
     let mut levels: Vec<(Level, ImageFileDirectory)> = Vec::new();
     let mut masks: Vec<ImageFileDirectory> = Vec::new();

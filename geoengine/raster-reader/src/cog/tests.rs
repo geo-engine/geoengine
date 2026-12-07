@@ -46,7 +46,7 @@ fn test_data(path: &str) -> PathBuf {
 async fn read_level(store: &RasterStore, cog: &Cog, band: u16, level: usize) -> Block {
     let (columns, rows) = cog.header().levels[level].blocks();
     store
-        .read_blocks(cog, band, level, 0..columns, 0..rows)
+        .read_cog_blocks(cog, band, level, 0..columns, 0..rows)
         .await
         .unwrap()
         .0
@@ -154,7 +154,7 @@ async fn assert_band_equal_to_gdal(
 
         // one block alone, which is the decoded block itself where it is a whole one
         let (single, _) = store
-            .read_blocks(cog, band, level, 0..1, 0..1)
+            .read_cog_blocks(cog, band, level, 0..1, 0..1)
             .await
             .unwrap();
         let single_values = values(&single.pixels);
@@ -533,14 +533,14 @@ async fn it_downloads_only_the_blocks_of_the_band_it_reads() {
         .unwrap();
     assert_eq!(cog.header().bands, 4);
 
-    let (_, stats) = store.read_blocks(&cog, 2, 0, 0..4, 0..4).await.unwrap();
+    let (_, stats) = store.read_cog_blocks(&cog, 2, 0, 0..4, 0..4).await.unwrap();
     let downloaded = stats.bytes + stats.joined_bytes;
     // a quarter of the file, and the fetch size around it
     assert!(
         downloaded < file_size * 2 / 5,
         "{downloaded} of {file_size} bytes"
     );
-    let result = store.read_blocks(&cog, 4, 0, 0..1, 0..1).await;
+    let result = store.read_cog_blocks(&cog, 4, 0, 0..1, 0..1).await;
     assert!(matches!(result, Err(Error::Invalid { .. })), "{result:?}");
 }
 
@@ -596,7 +596,7 @@ async fn it_reads_the_header_with_one_request_and_a_unit_with_at_most_two() {
     assert_eq!(cog.header().levels.len(), 4);
 
     server.reset();
-    let (block, stats) = store.read_blocks(&cog, 0, 0, 2..4, 2..4).await.unwrap();
+    let (block, stats) = store.read_cog_blocks(&cog, 0, 0, 2..4, 2..4).await.unwrap();
     assert_eq!((block.width, block.height), (512, 512));
     assert!(server.totals().0 <= 2, "{} requests", server.totals().0);
     assert_eq!(stats.requests, server.totals().0);
@@ -696,7 +696,7 @@ async fn it_refuses_a_read_beyond_the_decoded_limit() {
         ))
         .await
         .unwrap();
-    let result = store.read_blocks(&cog, 0, 0, 0..1, 0..1).await;
+    let result = store.read_cog_blocks(&cog, 0, 0, 0..1, 0..1).await;
     assert!(
         matches!(result, Err(Error::LimitExceeded { .. })),
         "{result:?}"
