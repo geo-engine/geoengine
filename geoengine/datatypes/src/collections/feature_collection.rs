@@ -1519,6 +1519,8 @@ where
 /// The Arrow schema is not serialized, since it follows from the `types` and the geometry type.
 /// Non-finite floats are written as the strings `"NaN"`, `"inf"` and `"-inf"`, since JSON has no numbers for them.
 /// This also applies to the coordinates of the geometries.
+/// Dates are written as milliseconds since the Unix epoch, since the JSON reader cannot parse every date string,
+/// e.g., years with more than four digits.
 ///
 /// Floats survive the round trip bit for bit, since `serde_json` writes them in their shortest form
 /// and parses them correctly rounded (feature `float_roundtrip`).
@@ -1584,6 +1586,7 @@ mod table_serde {
         ) -> Result<Option<NullableEncoder<'a>>, ArrowError> {
             let encoder: Box<dyn Encoder + 'a> = match array.data_type() {
                 DataType::Float64 => Box::new(FloatEncoder(array.as_primitive::<Float64Type>())),
+                DataType::Date64 => Box::new(DateEncoder(array.as_primitive::<Date64Type>())),
                 _ => return Ok(None),
             };
 
@@ -1605,6 +1608,17 @@ mod table_serde {
             };
 
             result.expect("writing a float or a string to a `Vec` should not fail");
+        }
+    }
+
+    /// Writes dates as milliseconds, since the JSON writer would write them as strings, which fails for dates outside
+    /// of `chrono`'s range and yields strings that the JSON reader cannot parse for years with more than four digits.
+    struct DateEncoder<'a>(&'a Date64Array);
+
+    impl Encoder for DateEncoder<'_> {
+        fn encode(&mut self, idx: usize, out: &mut Vec<u8>) {
+            serde_json::to_writer(out, &self.0.value(idx))
+                .expect("writing an integer to a `Vec` should not fail");
         }
     }
 
@@ -1889,7 +1903,7 @@ mod tests {
                         "__time": [0, 1],
                         "bool": true,
                         "category": null,
-                        "date": "2023-11-14T22:13:20.123",
+                        "date": 1_700_000_000_123_i64,
                         "float": 0.1,
                         "int": i64::MAX,
                         "nonFinite": "NaN",
@@ -2013,6 +2027,42 @@ mod tests {
                 .map(|coordinate| -coordinate.y),
             &floats,
         );
+    }
+
+    #[test]
+    fn it_round_trips_dates_of_the_whole_time_range() {
+        let dates = vec![
+            TimeInstance::MIN,
+            TimeInstance::from_millis_unchecked(-1),
+            TimeInstance::from_millis_unchecked(0),
+            TimeInstance::MAX,
+        ];
+
+        let collection = FeatureCollection::<NoGeometry>::from_data(
+            vec![],
+            vec![TimeInterval::default(); dates.len()],
+            [("date".to_string(), FeatureData::DateTime(dates.clone()))]
+                .into_iter()
+                .collect(),
+            CacheHint::no_cache(),
+        )
+        .unwrap();
+
+        let serialized = serde_json::to_value(&collection).unwrap();
+        assert_eq!(
+            serialized["table"][0],
+            serde_json::json!({
+                "__time": [TimeInstance::MIN.inner(), TimeInstance::MAX.inner()],
+                "date": TimeInstance::MIN.inner(),
+            })
+        );
+
+        let deserialized = json_round_trip(&collection);
+
+        let FeatureDataRef::DateTime(column) = deserialized.data("date").unwrap() else {
+            panic!("the column should be a date column");
+        };
+        assert_eq!(column.as_ref(), dates.as_slice());
     }
 
     #[test]
