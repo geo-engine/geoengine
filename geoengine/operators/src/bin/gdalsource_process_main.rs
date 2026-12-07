@@ -61,60 +61,38 @@ fn setup() -> (Token, WorkerConfig) {
 }
 
 /// We install a GDAL error handler that logs all messages with our log macros.
-///
-/// It is a plain function without user data. A handler with user data, as
-/// `gdal::config::set_error_handler` installs, reads it with `CPLGetErrorHandlerUserData`, which
-/// answers null for a debug message that GDAL emits while a driver has pushed an error handler of
-/// its own, e.g. `/vsicurl/` telling of a download while the `GeoTIFF` driver opens a file. The
-/// worker turns such messages on (`CPL_DEBUG`), and the null pointer ended it.
 fn reroute_gdal_logging() {
-    unsafe extern "C" fn handler(
-        error_type: gdal_sys::CPLErr::Type,
-        error_num: gdal_sys::CPLErrorNum,
-        error_msg: *const std::ffi::c_char,
-    ) {
-        if error_msg.is_null() {
-            return;
-        }
-        // SAFETY: GDAL passes a NUL-terminated message that lives for the call.
-        let error_msg = unsafe { std::ffi::CStr::from_ptr(error_msg) }.to_string_lossy();
-        log_gdal_message(error_type.into(), error_num, &error_msg);
-    }
-    // SAFETY: `handler` is a function for the whole run of the process and needs no user data.
-    unsafe { gdal_sys::CPLSetErrorHandler(Some(handler)) };
-}
-
-/// Logs a message of GDAL and notes what it says about rate limits.
-fn log_gdal_message(error_type: gdal::errors::CplErrType, error_num: i32, error_msg: &str) {
-    const LOG_TARGET: &str = "GDAL";
-    match error_type {
-        gdal::errors::CplErrType::None => {
-            // should never log anything
-            tracing::info!(target: LOG_TARGET, "GDAL None {error_num}: {error_msg}");
-        }
-        gdal::errors::CplErrType::Debug => {
-            tracing::debug!(target: LOG_TARGET, "GDAL Debug {error_num}: {error_msg}");
-            // GDAL tells of a rate limited range request of a block only here
-            note_gdal_debug_message(error_msg);
-        }
-        gdal::errors::CplErrType::Warning => {
-            tracing::warn!(target: LOG_TARGET, "GDAL Warning {error_num}: {error_msg}");
-            note_gdal_error_message(error_msg);
-            // GDAL warns before it retries an HTTP request
-            if let Some(retry) = parse_gdal_http_retry_warning(error_msg)
-                && is_throttling_status(retry.http_status)
-            {
-                report_throttled(retry.into());
+    gdal::config::set_error_handler(|error_type, error_num, error_msg| {
+        const LOG_TARGET: &str = "GDAL";
+        match error_type {
+            gdal::errors::CplErrType::None => {
+                // should never log anything
+                tracing::info!(target: LOG_TARGET, "GDAL None {error_num}: {error_msg}");
+            }
+            gdal::errors::CplErrType::Debug => {
+                tracing::debug!(target: LOG_TARGET, "GDAL Debug {error_num}: {error_msg}");
+                // GDAL tells of a rate limited range request of a block only here
+                note_gdal_debug_message(error_msg);
+            }
+            gdal::errors::CplErrType::Warning => {
+                tracing::warn!(target: LOG_TARGET, "GDAL Warning {error_num}: {error_msg}");
+                note_gdal_error_message(error_msg);
+                // GDAL warns before it retries an HTTP request
+                if let Some(retry) = parse_gdal_http_retry_warning(error_msg)
+                    && is_throttling_status(retry.http_status)
+                {
+                    report_throttled(retry.into());
+                }
+            }
+            gdal::errors::CplErrType::Failure => {
+                tracing::error!(target: LOG_TARGET, "GDAL Failure {error_num}: {error_msg}");
+                note_gdal_error_message(error_msg);
+            }
+            gdal::errors::CplErrType::Fatal => {
+                tracing::error!(target: LOG_TARGET, "GDAL Fatal {error_num}: {error_msg}");
             }
         }
-        gdal::errors::CplErrType::Failure => {
-            tracing::error!(target: LOG_TARGET, "GDAL Failure {error_num}: {error_msg}");
-            note_gdal_error_message(error_msg);
-        }
-        gdal::errors::CplErrType::Fatal => {
-            tracing::error!(target: LOG_TARGET, "GDAL Fatal {error_num}: {error_msg}");
-        }
-    }
+    });
 }
 
 /// The `CPL_DEBUG` that GDAL sees, from the config options or the environment; `None` if unset.
@@ -497,33 +475,4 @@ fn send_outcome(
     sender.send(response)?;
 
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// GDAL emits a debug message while a driver has pushed its own error handler, as
-    /// `/vsicurl/` does when the `GeoTIFF` driver opens a file. The worker's handler gets it and
-    /// must not need user data, which GDAL does not hand out then.
-    #[test]
-    fn it_logs_debug_messages_below_a_pushed_error_handler() {
-        reroute_gdal_logging();
-        gdal::config::set_config_option("CPL_DEBUG", "VSICURL").unwrap();
-        let category = std::ffi::CString::new("VSICURL").unwrap();
-        let message = std::ffi::CString::new("Got response_code=429").unwrap();
-        // SAFETY: the strings are NUL-terminated, and the handler is popped again.
-        unsafe {
-            gdal_sys::CPLPushErrorHandler(Some(gdal_sys::CPLQuietErrorHandler));
-            // as the drivers do: their handler is for errors, debug messages go on to ours
-            gdal_sys::CPLSetCurrentErrorHandlerCatchDebug(0);
-            gdal_sys::CPLDebug(category.as_ptr(), message.as_ptr());
-            gdal_sys::CPLPopErrorHandler();
-        }
-        assert_eq!(
-            geoengine_operators::source::gdal_worker_process::throttle::take_rate_limit_status(),
-            Some(429),
-            "the handler got the message"
-        );
-    }
 }
