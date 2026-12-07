@@ -8,6 +8,12 @@
 //! sample type than the read's) it turns down with [`LevelReadError::NotRead`]; who routes the
 //! reads decides what reads it instead.
 //!
+//! A read is in three layers, so that little code is compiled per format and per pixel type, and
+//! none per pair of them. The format is picked once per file, by its extension, where a header or
+//! a window is read and where a dataset is checked. What opens a file and reads its blocks is
+//! generic over the format only ([`NativeFile`]). Only what builds the grid is generic over the
+//! pixel type.
+//!
 //! The file is named by its dataset's loading information ([`GdalDatasetParameters`]), which is
 //! the dataset's definition and not a GDAL type despite its name.
 
@@ -240,10 +246,6 @@ impl LevelSource for NativeRasterReader {
 }
 
 impl NativeRasterReader {
-    /// The reads below are in three layers, so that little code is compiled per format and per
-    /// pixel type, and none per pair of them: the format is picked once here and in
-    /// [`Self::read_any`]; `header_in` and `read_in` are generic over the format only; and only
-    /// [`Self::read_window`], which builds the grid, is generic over the pixel type.
     async fn header_of(
         &self,
         params: &GdalDatasetParameters,
@@ -305,13 +307,13 @@ impl NativeRasterReader {
         data_type: RasterDataType,
     ) -> Result<Option<WindowRead>, LevelReadError> {
         let (location, format) = self.target_or_not_read(params)?;
-        let wanted = Wanted {
+        let request = ReadRequest {
             factor,
             window,
             data_type,
         };
         match format {
-            NativeFormat::Tif => self.read_in::<Cog>(params, location, wanted).await,
+            NativeFormat::Tif => self.read_in::<Cog>(params, location, request).await,
         }
     }
 
@@ -319,7 +321,7 @@ impl NativeRasterReader {
         &self,
         params: &GdalDatasetParameters,
         location: Location,
-        wanted: Wanted,
+        request: ReadRequest,
     ) -> Result<Option<WindowRead>, LevelReadError> {
         // a file replaced since it was opened is opened once more
         for _ in 0..2 {
@@ -334,7 +336,7 @@ impl NativeRasterReader {
                         .map(|()| None);
                 }
             };
-            let plan = plan(file.header(), params, &wanted)?;
+            let plan = plan(file.header(), params, &request)?;
             let (columns, rows) = (plan.columns.clone(), plan.rows.clone());
             let read = file.read_blocks(&self.store, plan.band, plan.level, columns, rows);
             let (block, stats) = match read.await {
@@ -377,7 +379,7 @@ impl NativeRasterReader {
 }
 
 /// What a read asks for, whatever its pixel type.
-struct Wanted {
+struct ReadRequest {
     factor: NonZeroUsize,
     window: GridBoundingBox2D,
     /// the read's pixel type, which the file's must be
@@ -415,27 +417,27 @@ impl Plan {
 fn plan(
     header: &Header,
     params: &GdalDatasetParameters,
-    wanted: &Wanted,
+    request: &ReadRequest,
 ) -> Result<Plan, LevelReadError> {
     let band = band_of(header, params)?;
-    if data_type(header.data_type) != wanted.data_type {
+    if data_type(header.data_type) != request.data_type {
         return Err(LevelReadError::not_read(
             file_name(params),
             "its sample type is not the dataset's, which needs a conversion",
         ));
     }
-    let Some(level) = raster_info(header).level_of_factor(wanted.factor) else {
+    let Some(level) = raster_info(header).level_of_factor(request.factor) else {
         return MissingLevelSnafu {
             file: file_name(params),
-            factor: wanted.factor,
+            factor: request.factor,
         }
         .fail();
     };
     let level_info = header.levels[level];
-    let [y0, x0]: [u64; 2] = wanted.window.min_index().0.map(to_u64);
+    let [y0, x0]: [u64; 2] = request.window.min_index().0.map(to_u64);
     let (width, height) = (
-        wanted.window.axis_size_x() as u64,
-        wanted.window.axis_size_y() as u64,
+        request.window.axis_size_x() as u64,
+        request.window.axis_size_y() as u64,
     );
     if width == 0 || height == 0 {
         return Err(LevelReadError::failed(file_name(params), "an empty read"));
@@ -499,11 +501,13 @@ struct WindowRead {
 /// a dataset of the format before it reads its files.
 trait NativeFile: RasterFile {
     /// The GDAL open options a dataset of the format may have (compared without case): those
-    /// with which GDAL reports the blocks and levels this reader reads.
+    /// with which GDAL reports the blocks and levels this reader reads. A dataset with another
+    /// one is left to GDAL.
     const OPEN_OPTIONS: &'static [&'static str];
 
     /// Why the reader leaves the file of `params` at `location` to GDAL, if it does. The checks
-    /// of every format are done before: a remote file, known options, stated S3 settings.
+    /// of every format are done before: a remote file, accepted open options, known config
+    /// options, stated S3 settings.
     fn left_to_gdal(
         reader: &NativeRasterReader,
         params: &GdalDatasetParameters,
@@ -533,33 +537,41 @@ impl NativeFile for Cog {
 
 const MAPPED_METADATA: &str = "mapped metadata it does not read";
 
-/// The checks of a format, picked once per file.
-struct FormatChecks {
-    open_options: &'static [&'static str],
-    left_to_gdal:
-        fn(&NativeRasterReader, &GdalDatasetParameters, &Location) -> Option<&'static str>,
-}
-
-impl FormatChecks {
-    fn of<F: NativeFile>() -> Self {
-        Self {
-            open_options: F::OPEN_OPTIONS,
-            left_to_gdal: F::left_to_gdal,
-        }
-    }
-}
-
 impl NativeFormat {
-    fn checks(self) -> FormatChecks {
+    /// [`left_to_gdal`] for the format.
+    fn left_to_gdal(
+        self,
+        reader: &NativeRasterReader,
+        params: &GdalDatasetParameters,
+        location: &Location,
+    ) -> Option<&'static str> {
         match self {
-            Self::Tif => FormatChecks::of::<Cog>(),
+            Self::Tif => left_to_gdal::<Cog>(reader, params, location),
         }
     }
+}
+
+/// Why the reader leaves the file of `params` at `location` to GDAL although it could reach it:
+/// an open option the format does not accept, or what the format itself does not read.
+fn left_to_gdal<F: NativeFile>(
+    reader: &NativeRasterReader,
+    params: &GdalDatasetParameters,
+    location: &Location,
+) -> Option<&'static str> {
+    let accepted = |option: &String| {
+        let mut accepted = F::OPEN_OPTIONS.iter();
+        accepted.any(|accepted| option.eq_ignore_ascii_case(accepted))
+    };
+    // an option it does not know may change what GDAL reads
+    if !params.gdal_open_options.iter().flatten().all(accepted) {
+        return Some("open options");
+    }
+    F::left_to_gdal(reader, params, location)
 }
 
 impl NativeRasterReader {
     /// The location of the file of `params`, if this reader reads it: a remote file with a listed
-    /// extension, no open options, and config options it understands.
+    /// extension, the open options its format accepts, and config options it understands.
     fn location(&self, params: &GdalDatasetParameters) -> Option<Location> {
         self.target_or_reason(params)
             .ok()
@@ -600,20 +612,12 @@ impl NativeRasterReader {
         let Some(format) = format.filter(|format| self.formats.contains(format)) else {
             return Err(other_file("not a listed format"));
         };
-        let checks = format.checks();
 
         // from here on, a file this reader is meant for
         let left = |reason| LeftToGdal {
             reason,
             candidate: true,
         };
-        let known = |option: &String| {
-            let mut known = checks.open_options.iter();
-            known.any(|known| option.eq_ignore_ascii_case(known))
-        };
-        if !params.gdal_open_options.iter().flatten().all(known) {
-            return Err(left("open options"));
-        }
         let mut options = self.base.clone();
         for (key, value) in params.gdal_config_options.iter().flatten() {
             if !options.apply(key, value) && !harmless(key, value) {
@@ -641,7 +645,7 @@ impl NativeRasterReader {
         }
         let location = Location::parse(&url, options.store_options())
             .map_err(|_| left("a URL it does not read, e.g. one with a query"))?;
-        if let Some(reason) = (checks.left_to_gdal)(self, params, &location) {
+        if let Some(reason) = format.left_to_gdal(self, params, &location) {
             return Err(left(reason));
         }
         Ok((location, format))
