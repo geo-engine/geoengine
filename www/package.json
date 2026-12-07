@@ -26,6 +26,7 @@
     },
     "devDependencies": {
         "@iconify-json/mdi": "^1.2.3",
+        "@playwright/test": "~1.65.2",
         "@types/node": "^26.6.11",
         "@typescript-eslint/eslint-plugin": "^8.74.0",
         "@typescript-eslint/parser": "^8.74.0",
