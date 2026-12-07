@@ -545,7 +545,7 @@ class ProcessingGraph:
             # helping mypy with inference
             assert isinstance(data_array, xr.DataArray)
 
-            rio: xr.DataArray = data_array.rio
+            rio = data_array.rio
             rio.update_attrs(
                 {
                     "crs": rio.crs,
