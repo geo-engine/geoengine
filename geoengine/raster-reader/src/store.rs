@@ -182,19 +182,29 @@ impl RasterStore {
         .await
     }
 
-    /// The blocks `x` by `y` (in blocks) of `level` of `cog`, decoded, and what reading them cost.
+    /// The blocks `x` by `y` (in blocks) of `band` (from 0) of `level` of `cog`, decoded, and what
+    /// reading them cost. A read downloads only the blocks of its band.
     ///
     /// # Errors
-    /// Fails if the blocks are outside the level, exceed a limit, or cannot be read or decoded.
-    /// [`crate::Error::Changed`] means the file changed: open it again.
+    /// Fails if the band or the blocks are outside the file, exceed a limit, or cannot be read or
+    /// decoded. [`crate::Error::Changed`] means the file changed: open it again.
     pub async fn read_blocks(
         &self,
         cog: &Cog,
+        band: u16,
         level: usize,
         x: Range<u64>,
         y: Range<u64>,
     ) -> Result<(Block, ReadStats)> {
-        cog.read_blocks(self.source.clone(), &self.decode, level, x, y, self.limits)
-            .await
+        cog.read_blocks(
+            self.source.clone(),
+            &self.decode,
+            band,
+            level,
+            x,
+            y,
+            self.limits,
+        )
+        .await
     }
 }

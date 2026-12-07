@@ -5,7 +5,10 @@ use super::LevelIfds;
 use crate::error::{Error, InvalidSnafu, LimitExceededSnafu, Result, UnsupportedSnafu};
 use crate::raster::{DataType, Header, HeaderLimits, Level, MetadataItem};
 use async_tiff::ImageFileDirectory;
-use async_tiff::tags::{Compression, PhotometricInterpretation, SampleFormat};
+use async_tiff::tags::{
+    Compression, ExtraSamples, PhotometricInterpretation, PlanarConfiguration, Predictor,
+    SampleFormat,
+};
 
 /// `NewSubfileType` bits: a reduced-resolution image (an overview), a transparency mask.
 const REDUCED: u32 = 1;
@@ -31,6 +34,7 @@ pub(super) fn check(
         .fail();
     };
     let sample_type = data_type(first).ok_or_else(|| unsupported(location, "its sample type"))?;
+    let bands = first.samples_per_pixel();
 
     let mut levels: Vec<(Level, ImageFileDirectory)> = Vec::new();
     let mut masks: Vec<ImageFileDirectory> = Vec::new();
@@ -41,6 +45,9 @@ pub(super) fn check(
         } else if index == 0 || kind & REDUCED != 0 {
             if data_type(&ifd) != Some(sample_type) {
                 return Err(unsupported(location, "levels of different sample types"));
+            }
+            if ifd.samples_per_pixel() != bands {
+                return Err(unsupported(location, "levels with other bands"));
             }
             levels.push((level_of(location, &ifd, limits)?, ifd));
         }
@@ -67,6 +74,7 @@ pub(super) fn check(
                 .or(keys.geographic_type.filter(|&code| code != USER_DEFINED))
                 .map(u32::from)
         }),
+        bands,
         has_mask: !masks.is_empty(),
         metadata: metadata(first),
     };
@@ -107,8 +115,29 @@ fn level_of(location: &str, ifd: &ImageFileDirectory, limits: HeaderLimits) -> R
     let (Some(block_width), Some(block_height)) = (ifd.tile_width(), ifd.tile_height()) else {
         return Err(unsupported(location, "strips"));
     };
-    if ifd.samples_per_pixel() != 1 {
-        return Err(unsupported(location, "several samples per pixel"));
+    // bands in blocks of their own are read one by one; interleaved ones would cost all bands
+    if ifd.samples_per_pixel() != 1 && ifd.planar_configuration() != PlanarConfiguration::Planar {
+        return Err(unsupported(location, "bands interleaved by pixel"));
+    }
+    if !matches!(
+        ifd.predictor(),
+        None | Some(Predictor::None | Predictor::Horizontal | Predictor::FloatingPoint)
+    ) {
+        return Err(unsupported(
+            location,
+            &format!("{:?} predictor", ifd.predictor()),
+        ));
+    }
+    // GDAL takes an alpha band as the mask of the others
+    if ifd.extra_samples().is_some_and(|extra| {
+        extra.iter().any(|e| {
+            matches!(
+                e,
+                ExtraSamples::AssociatedAlpha | ExtraSamples::UnassociatedAlpha
+            )
+        })
+    }) {
+        return Err(unsupported(location, "an alpha band"));
     }
     if !matches!(
         ifd.compression(),
@@ -147,13 +176,15 @@ fn level_of(location: &str, ifd: &ImageFileDirectory, limits: HeaderLimits) -> R
     })
 }
 
+/// The type of the samples, if all bands have it and the reader reads it.
 fn data_type(ifd: &ImageFileDirectory) -> Option<DataType> {
-    let format = ifd
-        .sample_format()
-        .first()
-        .copied()
-        .unwrap_or(SampleFormat::Uint);
-    let bits = ifd.bits_per_sample().first().copied()?;
+    let formats = ifd.sample_format();
+    let format = formats.first().copied().unwrap_or(SampleFormat::Uint);
+    let all_bits = ifd.bits_per_sample();
+    let bits = all_bits.first().copied()?;
+    if formats.iter().any(|&f| f != format) || all_bits.iter().any(|&b| b != bits) {
+        return None;
+    }
     Some(match (format, bits) {
         (SampleFormat::Uint, 8) => DataType::U8,
         (SampleFormat::Uint, 16) => DataType::U16,

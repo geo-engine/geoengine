@@ -42,20 +42,21 @@ fn test_data(path: &str) -> PathBuf {
         .join(path)
 }
 
-/// All blocks of `level`.
-async fn read_level(store: &RasterStore, cog: &Cog, level: usize) -> Block {
+/// All blocks of `band` (from 0) of `level`.
+async fn read_level(store: &RasterStore, cog: &Cog, band: u16, level: usize) -> Block {
     let (columns, rows) = cog.header().levels[level].blocks();
     store
-        .read_blocks(cog, level, 0..columns, 0..rows)
+        .read_blocks(cog, band, level, 0..columns, 0..rows)
         .await
         .unwrap()
         .0
 }
 
-/// GDAL's pixels and, if the file has one, mask of `level` (0: full resolution).
-fn gdal_level(path: &Path, level: usize) -> (Vec<f64>, Option<Vec<bool>>) {
+/// GDAL's pixels and, if the file has one, mask of `band` (from 0) of `level` (0: full
+/// resolution).
+fn gdal_level(path: &Path, band: u16, level: usize) -> (Vec<f64>, Option<Vec<bool>>) {
     let dataset = Dataset::open(path).unwrap();
-    let full = dataset.rasterband(1).unwrap();
+    let full = dataset.rasterband(usize::from(band) + 1).unwrap();
     let band = if level == 0 {
         full
     } else {
@@ -103,30 +104,13 @@ async fn assert_served_equal_to_gdal(server: &RangeServer, dir: &Path, path: &Pa
         "{name}: as many levels as GDAL"
     );
 
-    for level in 0..cog.header().levels.len() {
-        let block = read_level(&store, &cog, level).await;
-        let (pixels, mask) = gdal_level(&local, level);
-        let ours = values(&block.pixels);
-        assert_eq!(ours.len(), pixels.len(), "{name} level {level}: size");
-        let differ = ours
-            .iter()
-            .zip(&pixels)
-            .filter(|(a, b)| a != b && !(a.is_nan() && b.is_nan()))
-            .count();
-        assert_eq!(differ, 0, "{name} level {level}: pixels that differ");
-        assert_eq!(block.mask, mask, "{name} level {level}: mask");
-
-        // one block alone, which is the decoded block itself where it is a whole one
-        let (single, _) = store.read_blocks(&cog, level, 0..1, 0..1).await.unwrap();
-        let single_values = values(&single.pixels);
-        let same = (0..single.height).all(|row| {
-            let ours = &ours[row * block.width..row * block.width + single.width];
-            let alone = &single_values[row * single.width..(row + 1) * single.width];
-            ours.iter()
-                .zip(alone)
-                .all(|(a, b)| a == b || (a.is_nan() && b.is_nan()))
-        });
-        assert!(same, "{name} level {level}: the first block alone");
+    assert_eq!(
+        usize::from(cog.header().bands),
+        gdal.raster_count(),
+        "{name}: as many bands as GDAL"
+    );
+    for band in 0..cog.header().bands {
+        assert_band_equal_to_gdal(&store, &cog, &gdal, &local, band).await;
     }
 
     assert_eq!(
@@ -140,8 +124,52 @@ async fn assert_served_equal_to_gdal(server: &RangeServer, dir: &Path, path: &Pa
         .and_then(|srs| srs.auth_code().ok())
         .map(|code| u32::try_from(code).unwrap());
     assert_eq!(cog.header().epsg, epsg, "{name}: EPSG code");
-    let band = gdal.rasterband(1).unwrap();
-    let role = |role: &str| cog.header().band_role(role).map(str::to_string);
+}
+
+/// Every level of `band` (from 0) and its properties equal GDAL's reading of the file at `local`.
+#[allow(clippy::float_cmp, reason = "the stored values, exactly")]
+async fn assert_band_equal_to_gdal(
+    store: &RasterStore,
+    cog: &Cog,
+    gdal: &Dataset,
+    local: &Path,
+    band: u16,
+) {
+    let name = format!(
+        "{} band {band}",
+        local.file_name().unwrap().to_str().unwrap()
+    );
+    for level in 0..cog.header().levels.len() {
+        let block = read_level(store, cog, band, level).await;
+        let (pixels, mask) = gdal_level(local, band, level);
+        let ours = values(&block.pixels);
+        assert_eq!(ours.len(), pixels.len(), "{name} level {level}: size");
+        let differ = ours
+            .iter()
+            .zip(&pixels)
+            .filter(|(a, b)| a != b && !(a.is_nan() && b.is_nan()))
+            .count();
+        assert_eq!(differ, 0, "{name} level {level}: pixels that differ");
+        assert_eq!(block.mask, mask, "{name} level {level}: mask");
+
+        // one block alone, which is the decoded block itself where it is a whole one
+        let (single, _) = store
+            .read_blocks(cog, band, level, 0..1, 0..1)
+            .await
+            .unwrap();
+        let single_values = values(&single.pixels);
+        let same = (0..single.height).all(|row| {
+            let ours = &ours[row * block.width..row * block.width + single.width];
+            let alone = &single_values[row * single.width..(row + 1) * single.width];
+            ours.iter()
+                .zip(alone)
+                .all(|(a, b)| a == b || (a.is_nan() && b.is_nan()))
+        });
+        assert!(same, "{name} level {level}: the first block alone");
+    }
+
+    let role = |role: &str| cog.header().band_role(band, role).map(str::to_string);
+    let band = gdal.rasterband(usize::from(band) + 1).unwrap();
     assert_eq!(
         role("scale").and_then(|v| v.parse::<f64>().ok()),
         band.scale(),
@@ -171,15 +199,36 @@ fn write<T: GdalType + Copy>(
     dir: &Path,
     name: &str,
     driver: &str,
-    (width, height): (usize, usize),
+    size: (usize, usize),
     value: impl Fn(usize, usize) -> T,
+    options: &[&str],
+    nodata: Option<f64>,
+    mask: bool,
+) -> PathBuf {
+    let value = |_: usize, x: usize, y: usize| value(x, y);
+    write_bands(dir, name, driver, size, 1, value, options, nodata, mask)
+}
+
+/// As [`write`], with `bands` bands of `value(band, x, y)` (band from 0), each with a scale,
+/// offset and description of its own, and a mask for all bands.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "a test helper with one call per variant"
+)]
+fn write_bands<T: GdalType + Copy>(
+    dir: &Path,
+    name: &str,
+    driver: &str,
+    (width, height): (usize, usize),
+    bands: usize,
+    value: impl Fn(usize, usize, usize) -> T,
     options: &[&str],
     nodata: Option<f64>,
     mask: bool,
 ) -> PathBuf {
     let memory = DriverManager::get_driver_by_name("MEM").unwrap();
     let mut dataset = memory
-        .create_with_band_type::<T, _>("", width, height, 1)
+        .create_with_band_type::<T, _>("", width, height, bands)
         .unwrap();
     dataset
         .set_geo_transform(&[500_000.0, 10.0, 0.0, 5_800_000.0, 0.0, -10.0])
@@ -187,15 +236,21 @@ fn write<T: GdalType + Copy>(
     dataset
         .set_spatial_ref(&SpatialRef::from_epsg(32_632).unwrap())
         .unwrap();
-    {
-        let mut band = dataset.rasterband(1).unwrap();
+    for b in 0..bands {
+        let mut band = dataset.rasterband(b + 1).unwrap();
         band.set_no_data_value(nodata).unwrap();
-        band.set_scale(0.0001).unwrap();
-        band.set_offset(-0.1).unwrap();
-        band.set_description("red & near").unwrap();
+        let factor = (b + 1) as f64;
+        band.set_scale(0.0001 * factor).unwrap();
+        band.set_offset(-0.1 * factor).unwrap();
+        let description = if b == 0 {
+            "red & near".to_string()
+        } else {
+            format!("band {b}")
+        };
+        band.set_description(&description).unwrap();
         let data: Vec<T> = (0..height)
             .flat_map(|y| (0..width).map(move |x| (x, y)))
-            .map(|(x, y)| value(x, y))
+            .map(|(x, y)| value(b, x, y))
             .collect();
         band.write(
             (0, 0),
@@ -203,20 +258,21 @@ fn write<T: GdalType + Copy>(
             &mut Buffer::new((width, height), data),
         )
         .unwrap();
-        if mask {
-            band.create_mask_band(true).unwrap();
-            let mut mask_band = band.open_mask_band().unwrap();
-            let valid: Vec<u8> = (0..height)
-                .flat_map(|y| (0..width).map(move |x| if (x + y) % 7 == 0 { 0 } else { 255 }))
-                .collect();
-            mask_band
-                .write(
-                    (0, 0),
-                    (width, height),
-                    &mut Buffer::new((width, height), valid),
-                )
-                .unwrap();
-        }
+    }
+    if mask {
+        let mut band = dataset.rasterband(1).unwrap();
+        band.create_mask_band(true).unwrap();
+        let mut mask_band = band.open_mask_band().unwrap();
+        let valid: Vec<u8> = (0..height)
+            .flat_map(|y| (0..width).map(move |x| if (x + y) % 7 == 0 { 0 } else { 255 }))
+            .collect();
+        mask_band
+            .write(
+                (0, 0),
+                (width, height),
+                &mut Buffer::new((width, height), valid),
+            )
+            .unwrap();
     }
     let path = dir.join(name);
     let options = RasterCreationOptions::from_iter(options.iter().map(|o| (*o).to_string()));
@@ -346,6 +402,148 @@ async fn it_reads_written_variants_as_gdal_does() {
     }
 }
 
+/// Each band other values, so that a read of the wrong band shows.
+fn shifted<T>(noise: impl Fn(usize, usize) -> T) -> impl Fn(usize, usize, usize) -> T {
+    move |band, x, y| noise(x + 31 * band, y + 17 * band)
+}
+
+/// Options of the `GTiff` driver for tiled files of planar bands in big-endian byte order, which
+/// the COG driver does not write.
+const BIG_ENDIAN: &[&str] = &[
+    "TILED=YES",
+    "BLOCKXSIZE=256",
+    "BLOCKYSIZE=256",
+    "INTERLEAVE=BAND",
+    "ENDIANNESS=BIG",
+];
+
+#[tokio::test]
+async fn it_reads_each_band_of_a_file_of_planar_bands_as_gdal_does() {
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    let size = (1000, 700);
+    let variants = [
+        write_bands::<u16>(
+            d,
+            "u16_bands.tif",
+            "COG",
+            size,
+            3,
+            shifted(noise_u16),
+            &[
+                "COMPRESS=DEFLATE",
+                "PREDICTOR=2",
+                "BLOCKSIZE=256",
+                "INTERLEAVE=BAND",
+            ],
+            Some(0.0),
+            false,
+        ),
+        write_bands::<f32>(
+            d,
+            "f32_tiles.tif",
+            "COG",
+            size,
+            2,
+            shifted(noise_f32),
+            &[
+                "COMPRESS=ZSTD",
+                "PREDICTOR=3",
+                "BLOCKSIZE=256",
+                "INTERLEAVE=TILE",
+            ],
+            Some(f64::NAN),
+            false,
+        ),
+        write_bands::<u8>(
+            d,
+            "u8_mask_bands.tif",
+            "COG",
+            size,
+            2,
+            shifted(noise_u8),
+            &["COMPRESS=LZW", "BLOCKSIZE=256", "INTERLEAVE=BAND"],
+            None,
+            true,
+        ),
+        write_bands::<i16>(
+            d,
+            "i16_big_endian.tif",
+            "GTiff",
+            size,
+            2,
+            shifted(noise_i16),
+            &[BIG_ENDIAN, &["COMPRESS=DEFLATE", "PREDICTOR=2"]].concat(),
+            Some(-30_000.0),
+            false,
+        ),
+        write_bands::<f32>(
+            d,
+            "f32_big_endian.tif",
+            "GTiff",
+            size,
+            2,
+            shifted(noise_f32),
+            &[BIG_ENDIAN, &["COMPRESS=DEFLATE", "PREDICTOR=3"]].concat(),
+            Some(f64::NAN),
+            false,
+        ),
+        write_bands::<u16>(
+            d,
+            "u16_big_endian_none.tif",
+            "GTiff",
+            size,
+            2,
+            shifted(noise_u16),
+            BIG_ENDIAN,
+            None,
+            false,
+        ),
+    ];
+    for path in &variants {
+        assert_equal_to_gdal(path).await;
+    }
+}
+
+#[tokio::test]
+async fn it_downloads_only_the_blocks_of_the_band_it_reads() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = write_bands::<u16>(
+        dir.path(),
+        "four.tif",
+        "COG",
+        (1024, 1024),
+        4,
+        shifted(noise_u16),
+        &[
+            "COMPRESS=DEFLATE",
+            "BLOCKSIZE=256",
+            "INTERLEAVE=BAND",
+            "OVERVIEWS=NONE",
+        ],
+        None,
+        false,
+    );
+    let file_size = std::fs::metadata(&path).unwrap().len();
+    let (_served, server) = serve(&[&path]);
+    let store = store();
+    let cog = store
+        .open_cog(&location(&server, "four.tif"))
+        .await
+        .unwrap();
+    assert_eq!(cog.header().bands, 4);
+
+    let (_, stats) = store.read_blocks(&cog, 2, 0, 0..4, 0..4).await.unwrap();
+    let downloaded = stats.bytes + stats.joined_bytes;
+    // a quarter of the file, and the fetch size around it
+    assert!(
+        downloaded < file_size * 2 / 5,
+        "{downloaded} of {file_size} bytes"
+    );
+    let result = store.read_blocks(&cog, 4, 0, 0..1, 0..1).await;
+    assert!(matches!(result, Err(Error::Invalid { .. })), "{result:?}");
+}
+
 #[tokio::test]
 async fn it_fills_missing_blocks_of_a_sparse_file_as_gdal_does() {
     let dir = tempfile::tempdir().unwrap();
@@ -398,7 +596,7 @@ async fn it_reads_the_header_with_one_request_and_a_unit_with_at_most_two() {
     assert_eq!(cog.header().levels.len(), 4);
 
     server.reset();
-    let (block, stats) = store.read_blocks(&cog, 0, 2..4, 2..4).await.unwrap();
+    let (block, stats) = store.read_blocks(&cog, 0, 0, 2..4, 2..4).await.unwrap();
     assert_eq!((block.width, block.height), (512, 512));
     assert!(server.totals().0 <= 2, "{} requests", server.totals().0);
     assert_eq!(stats.requests, server.totals().0);
@@ -433,14 +631,31 @@ async fn it_refuses_what_it_does_not_read() {
             .unwrap();
         path
     };
+    let alpha = write_bands::<u8>(
+        d,
+        "alpha.tif",
+        "GTiff",
+        (300, 300),
+        4,
+        shifted(noise_u8),
+        &[
+            "TILED=YES",
+            "INTERLEAVE=BAND",
+            "PHOTOMETRIC=RGB",
+            "ALPHA=YES",
+        ],
+        None,
+        false,
+    );
     let strips = test_data("raster/landcover/landcover.tif");
     let palette = test_data("raster/modis_ndvi/MOD13A2_M_NDVI_2014-01-01.TIFF");
-    let (_served, server) = serve(&[&jpeg, &three_bands, &strips, &palette]);
+    let (_served, server) = serve(&[&jpeg, &three_bands, &alpha, &strips, &palette]);
     let store = store();
 
     for name in [
         "jpeg.tif",
         "rgb.tif",
+        "alpha.tif",
         "landcover.tif",
         "MOD13A2_M_NDVI_2014-01-01.TIFF",
     ] {
@@ -450,6 +665,12 @@ async fn it_refuses_what_it_does_not_read() {
             "{name}: {result:?}"
         );
     }
+
+    let result = store.open_cog(&location(&server, "alpha.tif")).await;
+    assert!(
+        matches!(&result, Err(Error::Unsupported { what }) if what.ends_with("an alpha band")),
+        "{result:?}"
+    );
 
     let small_blocks = store_with(HeaderLimits {
         max_block_pixels: 100,
@@ -475,7 +696,7 @@ async fn it_refuses_a_read_beyond_the_decoded_limit() {
         ))
         .await
         .unwrap();
-    let result = store.read_blocks(&cog, 0, 0..1, 0..1).await;
+    let result = store.read_blocks(&cog, 0, 0, 0..1, 0..1).await;
     assert!(
         matches!(result, Err(Error::LimitExceeded { .. })),
         "{result:?}"
@@ -506,12 +727,13 @@ mod metadata {
             nodata: None,
             geo_transform: None,
             epsg: None,
+            bands: 1,
             has_mask: false,
             metadata: items,
         };
-        assert_eq!(header.band_role("scale"), Some("0.0001"));
-        assert_eq!(header.band_role("offset"), Some("-0.1"));
-        assert_eq!(header.band_role("description"), Some("Red & near"));
+        assert_eq!(header.band_role(0, "scale"), Some("0.0001"));
+        assert_eq!(header.band_role(0, "offset"), Some("-0.1"));
+        assert_eq!(header.band_role(0, "description"), Some("Red & near"));
     }
 
     #[test]
