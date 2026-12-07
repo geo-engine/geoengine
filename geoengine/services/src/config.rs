@@ -135,7 +135,7 @@ fn retrieve_settings_dir() -> Result<PathBuf> {
 }
 
 /// The settings file that overrides `Settings-default.toml`: the one that
-/// [`SETTINGS_FILE_ENV_VAR`] names, which must exist, or else `Settings.toml`, if present.
+/// [`SETTINGS_FILE_ENV_VAR`] names, which must be a file, or else `Settings.toml`, if present.
 #[cfg(not(test))]
 fn local_settings_file(dir: &std::path::Path) -> PathBuf {
     let Some(file) = std::env::var_os(SETTINGS_FILE_ENV_VAR) else {
@@ -144,8 +144,8 @@ fn local_settings_file(dir: &std::path::Path) -> PathBuf {
 
     let path = dir.join(file);
     assert!(
-        path.exists(),
-        "the settings file {} that {SETTINGS_FILE_ENV_VAR} names should exist",
+        path.is_file(),
+        "the settings file {} that {SETTINGS_FILE_ENV_VAR} names should be a file",
         path.display()
     );
     path
