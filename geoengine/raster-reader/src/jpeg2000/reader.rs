@@ -182,6 +182,7 @@ impl Jp2 {
                 nodata: None,
                 geo_transform: None,
                 epsg: None,
+                bands: 1,
                 has_mask: false,
                 metadata: Vec::new(),
             },

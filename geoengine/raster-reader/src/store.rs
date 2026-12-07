@@ -52,7 +52,8 @@ impl Default for RasterStoreConfig {
     }
 }
 
-/// Reads blocks of remote rasters. One per server; share it through the query context.
+/// Reads blocks of remote rasters: [`RasterFile::open`] a file in its format, then
+/// [`RasterFile::read_blocks`] of it. One per server; share it through the query context.
 pub struct RasterStore {
     source: Arc<ByteSource>,
     /// headers by location and version, so a changed file is parsed anew
@@ -116,7 +117,7 @@ impl RasterStore {
     /// # Errors
     /// Fails if the file is missing or denied, is not a valid TIFF, or uses a feature the reader
     /// does not support ([`crate::Error::Unsupported`]: read it with GDAL instead).
-    pub async fn open_cog(&self, location: &Location) -> Result<Arc<Cog>> {
+    pub(crate) async fn open_cog(&self, location: &Location) -> Result<Arc<Cog>> {
         let file = self.source.open(location, self.cog).await?;
         let key = (location.clone(), file.version().to_string());
         let (source, limits) = (self.source.clone(), self.limits);
@@ -133,7 +134,7 @@ impl RasterStore {
     ///
     /// # Errors
     /// As [`Self::open_cog`]; [`crate::Error::Unsupported`] also without a tile decoder.
-    pub async fn open_jp2(&self, location: &Location) -> Result<Arc<Jp2>> {
+    pub(crate) async fn open_jp2(&self, location: &Location) -> Result<Arc<Jp2>> {
         if self.decoder.is_none() {
             return UnsupportedSnafu {
                 what: format!("JPEG 2000 without a tile decoder ({location})"),
@@ -155,7 +156,7 @@ impl RasterStore {
     ///
     /// # Errors
     /// As [`Self::read_blocks`].
-    pub async fn read_jp2_blocks(
+    pub(crate) async fn read_jp2_blocks(
         &self,
         jp2: &Jp2,
         level: usize,
@@ -182,19 +183,118 @@ impl RasterStore {
         .await
     }
 
-    /// The blocks `x` by `y` (in blocks) of `level` of `cog`, decoded, and what reading them cost.
+    /// The blocks `x` by `y` (in blocks) of `band` (from 0) of `level` of `cog`, decoded, and what
+    /// reading them cost. A read downloads only the blocks of its band.
     ///
     /// # Errors
-    /// Fails if the blocks are outside the level, exceed a limit, or cannot be read or decoded.
-    /// [`crate::Error::Changed`] means the file changed: open it again.
-    pub async fn read_blocks(
+    /// Fails if the band or the blocks are outside the file, exceed a limit, or cannot be read or
+    /// decoded. [`crate::Error::Changed`] means the file changed: open it again.
+    pub(crate) async fn read_blocks(
         &self,
         cog: &Cog,
+        band: u16,
         level: usize,
         x: Range<u64>,
         y: Range<u64>,
     ) -> Result<(Block, ReadStats)> {
-        cog.read_blocks(self.source.clone(), &self.decode, level, x, y, self.limits)
-            .await
+        cog.read_blocks(
+            self.source.clone(),
+            &self.decode,
+            band,
+            level,
+            x,
+            y,
+            self.limits,
+        )
+        .await
+    }
+}
+
+/// A raster file in a format the store reads. A reader of several formats is generic over this
+/// and picks the format once per file.
+pub trait RasterFile: Send + Sync + Sized + 'static {
+    /// The file at `location`, its header from the store's cache or read once for concurrent
+    /// callers.
+    ///
+    /// # Errors
+    /// Fails if the file is missing or denied, is not valid, or uses a feature the reader does
+    /// not support ([`crate::Error::Unsupported`]: read it with GDAL instead).
+    fn open(
+        store: &RasterStore,
+        location: &Location,
+    ) -> impl Future<Output = Result<Arc<Self>>> + Send;
+
+    /// The raster's header.
+    fn header(&self) -> &crate::Header;
+
+    /// The blocks `x` by `y` (in blocks) of `band` (from 0) of `level`, decoded, and what reading
+    /// them cost. A read downloads only the blocks of its band.
+    ///
+    /// # Errors
+    /// Fails if the band or the blocks are outside the file, exceed a limit, or cannot be read or
+    /// decoded. [`crate::Error::Changed`] means the file changed: open it again.
+    fn read_blocks(
+        &self,
+        store: &RasterStore,
+        band: u16,
+        level: usize,
+        x: Range<u64>,
+        y: Range<u64>,
+    ) -> impl Future<Output = Result<(Block, ReadStats)>> + Send;
+}
+
+impl RasterFile for Cog {
+    fn open(
+        store: &RasterStore,
+        location: &Location,
+    ) -> impl Future<Output = Result<Arc<Self>>> + Send {
+        store.open_cog(location)
+    }
+
+    fn header(&self) -> &crate::Header {
+        self.header()
+    }
+
+    fn read_blocks(
+        &self,
+        store: &RasterStore,
+        band: u16,
+        level: usize,
+        x: Range<u64>,
+        y: Range<u64>,
+    ) -> impl Future<Output = Result<(Block, ReadStats)>> + Send {
+        store.read_blocks(self, band, level, x, y)
+    }
+}
+
+impl RasterFile for Jp2 {
+    fn open(
+        store: &RasterStore,
+        location: &Location,
+    ) -> impl Future<Output = Result<Arc<Self>>> + Send {
+        store.open_jp2(location)
+    }
+
+    fn header(&self) -> &crate::Header {
+        self.header()
+    }
+
+    /// The files it reads have one band.
+    async fn read_blocks(
+        &self,
+        store: &RasterStore,
+        band: u16,
+        level: usize,
+        x: Range<u64>,
+        y: Range<u64>,
+    ) -> Result<(Block, ReadStats)> {
+        if band != 0 {
+            return crate::error::InvalidSnafu {
+                location: self.file().location().to_string(),
+                message: format!("no band {band}"),
+            }
+            .fail();
+        }
+        store.read_jp2_blocks(self, level, x, y).await
     }
 }

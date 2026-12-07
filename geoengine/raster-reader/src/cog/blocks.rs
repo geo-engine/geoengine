@@ -8,8 +8,9 @@ use crate::raster::Pixels;
 use crate::to_usize;
 use async_tiff::decoder::{Decoder, DecoderRegistry};
 use async_tiff::error::AsyncTiffResult;
-use async_tiff::tags::{Compression, PhotometricInterpretation};
-use async_tiff::{ImageFileDirectory, TileByteRange, TypedArray};
+use async_tiff::reader::{AsyncFileReader, Endianness};
+use async_tiff::tags::{Compression, PhotometricInterpretation, Predictor};
+use async_tiff::{DataType, ImageFileDirectory, TileByteRange, TypedArray};
 use bytes::Bytes;
 use std::sync::Arc;
 
@@ -38,15 +39,16 @@ impl Decoder for SizedDeflate {
     }
 }
 
-/// The decoders for the blocks of `ifd`.
-fn decoders(ifd: &ImageFileDirectory) -> DecoderRegistry {
+/// The decoders for the blocks of `ifd`, each of which holds `samples` samples per pixel.
+fn decoders(ifd: &ImageFileDirectory, samples: usize) -> DecoderRegistry {
     let bytes_per_sample = ifd
         .bits_per_sample()
-        .iter()
-        .map(|bits| bits.div_ceil(8) as usize);
+        .first()
+        .map_or(1, |bits| bits.div_ceil(8) as usize);
     let block = ifd.tile_width().unwrap_or(0) as usize
         * ifd.tile_height().unwrap_or(0) as usize
-        * bytes_per_sample.sum::<usize>().max(1);
+        * bytes_per_sample
+        * samples.max(1);
     let mut registry = DecoderRegistry::default();
     for compression in [Compression::Deflate, Compression::OldDeflate] {
         registry
@@ -89,7 +91,7 @@ pub(super) async fn fetch_and_decode(
         .fetch_tiles(&present, reader)
         .await
         .map_err(|e| from_tiff(location, e))?;
-    let decoders = Arc::new(decoders(ifd));
+    let decoders = Arc::new(decoders(ifd, usize::from(ifd.samples_per_pixel())));
     let decodes = tiles.into_iter().map(|tile| {
         let location = location.to_string();
         let decoders = decoders.clone();
@@ -112,6 +114,172 @@ pub(super) async fn fetch_and_decode(
         }
     });
     futures::future::try_join_all(decodes).await
+}
+
+/// One band of a file that stores each band in blocks of its own (`PlanarConfiguration` 2).
+pub(super) struct Band {
+    /// from 0
+    pub index: u16,
+    pub endianness: Endianness,
+    pub data_type: crate::DataType,
+}
+
+/// As [`fetch_and_decode`], for one band of a file that stores each band in blocks of its own.
+/// `async-tiff` would fetch the blocks of all bands, and its predictor takes them as one
+/// interleaved block, so the band's blocks are fetched and decoded here.
+pub(super) async fn fetch_and_decode_band(
+    reader: &TiffReader,
+    decode: &DecodePool,
+    ifd: &ImageFileDirectory,
+    band: &Band,
+    blocks: &[(u64, u64)],
+    location: &str,
+) -> Result<Vec<((u64, u64), TypedArray)>> {
+    let invalid = |message: &str| {
+        InvalidSnafu {
+            location: location.to_string(),
+            message: message.to_string(),
+        }
+        .build()
+    };
+    let (Some(offsets), Some(counts), Some((columns, rows))) =
+        (ifd.tile_offsets(), ifd.tile_byte_counts(), ifd.tile_count())
+    else {
+        return Err(invalid("no block offsets"));
+    };
+    // the blocks of band b follow those of band b - 1
+    let first = usize::from(band.index) * columns * rows;
+    let mut present = Vec::new();
+    let mut ranges = Vec::new();
+    for &(x, y) in blocks {
+        let index = first + to_usize(y) * columns + to_usize(x);
+        let (Some(&offset), Some(&count)) = (offsets.get(index), counts.get(index)) else {
+            return Err(invalid("fewer block offsets than blocks"));
+        };
+        // a block without bytes was never stored (a sparse file)
+        if count > 0 {
+            present.push((x, y));
+            ranges.push(offset..offset + count);
+        }
+    }
+    if ranges.is_empty() {
+        return Ok(Vec::new());
+    }
+    let fetched = reader
+        .get_byte_ranges(ranges)
+        .await
+        .map_err(|e| from_tiff(location, e))?;
+
+    let decoders = Arc::new(decoders(ifd, 1));
+    let compression = ifd.compression();
+    let photometric = ifd.photometric_interpretation();
+    let predictor = ifd.predictor().unwrap_or(Predictor::None);
+    let (width, height) = (
+        ifd.tile_width().unwrap_or(0) as usize,
+        ifd.tile_height().unwrap_or(0) as usize,
+    );
+    let size = band.data_type.size();
+    let bits = ifd.bits_per_sample().first().copied().unwrap_or(8);
+    let data_type = tiff_type(band.data_type);
+    let big_endian = band.endianness == Endianness::BigEndian;
+    let decodes = present.into_iter().zip(fetched).map(|(block, bytes)| {
+        let decoders = decoders.clone();
+        async move {
+            let decoded = decode
+                .run(1, move || {
+                    let decoder = (*decoders).as_ref().get(&compression)?;
+                    let mut raw = decoder
+                        .decode_tile(bytes, photometric, None, 1, bits, None)
+                        .ok()?;
+                    if raw.len() != width * height * size {
+                        return None;
+                    }
+                    match predictor {
+                        Predictor::FloatingPoint => undo_float_predictor(&mut raw, width, size),
+                        Predictor::Horizontal => {
+                            to_native(&mut raw, big_endian, size);
+                            undo_horizontal_predictor(&mut raw, width, size);
+                        }
+                        Predictor::None => to_native(&mut raw, big_endian, size),
+                        // the header check lets no other predictor through
+                        _ => return None,
+                    }
+                    TypedArray::try_new(raw, Some(data_type)).ok()
+                })
+                .await
+                .flatten()
+                .ok_or_else(|| invalid("a block that does not decode to its size"))?;
+            Ok::<_, Error>((block, decoded))
+        }
+    });
+    futures::future::try_join_all(decodes).await
+}
+
+fn tiff_type(data_type: crate::DataType) -> DataType {
+    match data_type {
+        crate::DataType::U8 => DataType::UInt8,
+        crate::DataType::U16 => DataType::UInt16,
+        crate::DataType::U32 => DataType::UInt32,
+        crate::DataType::U64 => DataType::UInt64,
+        crate::DataType::I8 => DataType::Int8,
+        crate::DataType::I16 => DataType::Int16,
+        crate::DataType::I32 => DataType::Int32,
+        crate::DataType::I64 => DataType::Int64,
+        crate::DataType::F32 => DataType::Float32,
+        crate::DataType::F64 => DataType::Float64,
+    }
+}
+
+/// Samples of `size` bytes in the file's byte order to the machine's.
+fn to_native(buffer: &mut [u8], big_endian: bool, size: usize) {
+    if size > 1 && big_endian != cfg!(target_endian = "big") {
+        for sample in buffer.chunks_exact_mut(size) {
+            sample.reverse();
+        }
+    }
+}
+
+/// Reverses `Predictor` 2 on rows of `width` samples of one band, in the machine's byte order.
+fn undo_horizontal_predictor(buffer: &mut [u8], width: usize, size: usize) {
+    macro_rules! undo {
+        ($sample:ty, $bytes:literal) => {
+            for row in buffer.chunks_exact_mut(width * $bytes) {
+                let mut previous: $sample = 0;
+                for sample in row.as_chunks_mut::<$bytes>().0 {
+                    let value = <$sample>::from_ne_bytes(*sample).wrapping_add(previous);
+                    *sample = value.to_ne_bytes();
+                    previous = value;
+                }
+            }
+        };
+    }
+    match size {
+        1 => undo!(u8, 1),
+        2 => undo!(u16, 2),
+        4 => undo!(u32, 4),
+        8 => undo!(u64, 8),
+        _ => {}
+    }
+}
+
+/// Reverses `Predictor` 3 on rows of `width` samples of one band: the bytes of a row are
+/// differences, and hold first the most significant byte of every sample, then the next.
+fn undo_float_predictor(buffer: &mut [u8], width: usize, size: usize) {
+    let mut samples = vec![0; width * size];
+    for row in buffer.chunks_exact_mut(width * size) {
+        let mut previous = 0_u8;
+        for byte in row.iter_mut() {
+            *byte = byte.wrapping_add(previous);
+            previous = *byte;
+        }
+        for (i, sample) in samples.chunks_exact_mut(size).enumerate() {
+            for (b, byte) in sample.iter_mut().enumerate() {
+                *byte = row.get(b * width + i).copied().unwrap_or_default();
+            }
+        }
+        row.copy_from_slice(&samples);
+    }
+    to_native(buffer, true, size);
 }
 
 /// Copies the part of a decoded block that lies in the read into `pixels`.
