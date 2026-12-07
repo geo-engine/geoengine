@@ -11,7 +11,7 @@
 //! A read is in three layers, so that little code is compiled per format and per pixel type, and
 //! none per pair of them. The format is picked once per file, by its extension, where a header or
 //! a window is read and where a dataset is checked. What opens a file and reads its blocks is
-//! generic over the format only ([`NativeFile`]). Only what builds the grid is generic over the
+//! generic over the format only ([`RasterFile`]). Only what builds the grid is generic over the
 //! pixel type.
 //!
 //! The file is named by its dataset's loading information ([`GdalDatasetParameters`]), which is
@@ -256,7 +256,7 @@ impl NativeRasterReader {
         }
     }
 
-    async fn header_in<F: NativeFile>(
+    async fn header_in<F: RasterFile>(
         &self,
         params: &GdalDatasetParameters,
         location: Location,
@@ -317,7 +317,7 @@ impl NativeRasterReader {
         }
     }
 
-    async fn read_in<F: NativeFile>(
+    async fn read_in<F: RasterFile>(
         &self,
         params: &GdalDatasetParameters,
         location: Location,
@@ -497,77 +497,45 @@ struct WindowRead {
     properties: RasterProperties,
 }
 
-/// A format this reader reads: the file type of the raster reader, and what the adapter checks of
-/// a dataset of the format before it reads its files.
-trait NativeFile: RasterFile {
-    /// The GDAL open options a dataset of the format may have (compared without case): those
-    /// with which GDAL reports the blocks and levels this reader reads. A dataset with another
-    /// one is left to GDAL.
-    const OPEN_OPTIONS: &'static [&'static str];
-
-    /// Why the reader leaves the file of `params` at `location` to GDAL, if it does. The checks
-    /// of every format are done before: a remote file, accepted open options, known config
-    /// options, stated S3 settings.
-    fn left_to_gdal(
-        reader: &NativeRasterReader,
-        params: &GdalDatasetParameters,
-        location: &Location,
-    ) -> Option<&'static str>;
-}
-
-impl NativeFile for Cog {
-    const OPEN_OPTIONS: &'static [&'static str] = &[];
-
-    /// The header gives the items of `GDAL_METADATA` and `AREA_OR_POINT`, not the TIFF tags and
-    /// other domains GDAL reports.
-    fn left_to_gdal(
-        _: &NativeRasterReader,
-        params: &GdalDatasetParameters,
-        _: &Location,
-    ) -> Option<&'static str> {
-        let serves = |mapping: &GdalMetadataMapping| {
-            let key = &mapping.source_key;
-            key.domain.as_deref().is_none_or(str::is_empty)
-                && !key.key.to_ascii_uppercase().starts_with("TIFFTAG_")
-        };
-        let mut mappings = params.properties_mapping.iter().flatten();
-        (!mappings.all(serves)).then_some(MAPPED_METADATA)
-    }
-}
-
-const MAPPED_METADATA: &str = "mapped metadata it does not read";
-
 impl NativeFormat {
-    /// [`left_to_gdal`] for the format.
-    fn left_to_gdal(
-        self,
-        reader: &NativeRasterReader,
-        params: &GdalDatasetParameters,
-        location: &Location,
-    ) -> Option<&'static str> {
+    /// The GDAL open options a dataset of the format may have (compared without case): those
+    /// with which GDAL reports the blocks and levels this reader reads.
+    fn open_options(self) -> &'static [&'static str] {
         match self {
-            Self::Tif => left_to_gdal::<Cog>(reader, params, location),
+            Self::Tif => &[],
+        }
+    }
+
+    /// Why the reader leaves the file of `params` to GDAL although it could reach it: an open
+    /// option the format does not accept, or what the format itself does not read.
+    fn left_to_gdal(self, params: &GdalDatasetParameters) -> Option<&'static str> {
+        let accepted = |option: &String| {
+            let mut accepted = self.open_options().iter();
+            accepted.any(|accepted| option.eq_ignore_ascii_case(accepted))
+        };
+        // an option it does not know may change what GDAL reads
+        if !params.gdal_open_options.iter().flatten().all(accepted) {
+            return Some("open options");
+        }
+        match self {
+            Self::Tif => cog_left_to_gdal(params),
         }
     }
 }
 
-/// Why the reader leaves the file of `params` at `location` to GDAL although it could reach it:
-/// an open option the format does not accept, or what the format itself does not read.
-fn left_to_gdal<F: NativeFile>(
-    reader: &NativeRasterReader,
-    params: &GdalDatasetParameters,
-    location: &Location,
-) -> Option<&'static str> {
-    let accepted = |option: &String| {
-        let mut accepted = F::OPEN_OPTIONS.iter();
-        accepted.any(|accepted| option.eq_ignore_ascii_case(accepted))
+/// The header of a COG gives the items of `GDAL_METADATA` and `AREA_OR_POINT`, not the TIFF tags
+/// and other domains GDAL reports.
+fn cog_left_to_gdal(params: &GdalDatasetParameters) -> Option<&'static str> {
+    let serves = |mapping: &GdalMetadataMapping| {
+        let key = &mapping.source_key;
+        key.domain.as_deref().is_none_or(str::is_empty)
+            && !key.key.to_ascii_uppercase().starts_with("TIFFTAG_")
     };
-    // an option it does not know may change what GDAL reads
-    if !params.gdal_open_options.iter().flatten().all(accepted) {
-        return Some("open options");
-    }
-    F::left_to_gdal(reader, params, location)
+    let mut mappings = params.properties_mapping.iter().flatten();
+    (!mappings.all(serves)).then_some(MAPPED_METADATA)
 }
+
+const MAPPED_METADATA: &str = "mapped metadata it does not read";
 
 impl NativeRasterReader {
     /// The location of the file of `params`, if this reader reads it: a remote file with a listed
@@ -645,7 +613,7 @@ impl NativeRasterReader {
         }
         let location = Location::parse(&url, options.store_options())
             .map_err(|_| left("a URL it does not read, e.g. one with a query"))?;
-        if let Some(reason) = format.left_to_gdal(self, params, &location) {
+        if let Some(reason) = format.left_to_gdal(params) {
             return Err(left(reason));
         }
         Ok((location, format))
