@@ -53,12 +53,14 @@ impl PoleBounds {
         Self([None, None])
     }
 
-    /// # Errors
-    /// If there is no projection from EPSG:4326 into `out_srs` or `in_srs`.
-    pub fn new(out_srs: SpatialReference, in_srs: SpatialReference) -> Result<Self> {
+    /// Without a projection from EPSG:4326 into `out_srs` or `in_srs`, e.g. between spatial
+    /// references of another celestial body, no pole is known and tiles are queried as before.
+    pub fn new(out_srs: SpatialReference, in_srs: SpatialReference) -> Self {
         let wgs84 = SpatialReference::epsg_4326();
         let finite = |c: &Coordinate2D| c.x.is_finite() && c.y.is_finite();
-        let to_out = DefaultCoordinateProjector::from_known_srs(wgs84, out_srs)?;
+        let Ok(to_out) = DefaultCoordinateProjector::from_known_srs(wgs84, out_srs) else {
+            return Self::none();
+        };
         let poles = [90., -90.].map(|latitude| {
             to_out
                 .project_coordinate(Coordinate2D::new(0., latitude))
@@ -68,11 +70,13 @@ impl PoleBounds {
         });
         // most outputs, e.g. EPSG:3857, have no pole, so they need no projector into `in_srs`
         if poles.iter().all(Option::is_none) {
-            return Ok(Self::none());
+            return Self::none();
         }
 
-        let to_in = DefaultCoordinateProjector::from_known_srs(wgs84, in_srs)?;
-        Ok(Self(poles.map(|pole| {
+        let Ok(to_in) = DefaultCoordinateProjector::from_known_srs(wgs84, in_srs) else {
+            return Self::none();
+        };
+        Self(poles.map(|pole| {
             let (latitude, pole) = pole?;
             // in a geographic `in_srs`, the pole is the line of latitude ±90° at every longitude;
             // a pole outside of the area of use of `in_srs` has no pixels
@@ -87,7 +91,7 @@ impl PoleBounds {
                 .map(|c| SpatialPartition2D::new_unchecked(c, c))
                 .reduce(|a, b| a.extended(&b))?;
             Some((pole, in_bounds))
-        })))
+        }))
     }
 }
 

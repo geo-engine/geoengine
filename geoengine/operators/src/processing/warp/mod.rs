@@ -370,7 +370,7 @@ impl<O: InitializedRasterOperator> InitializedWarp<O> {
             poles: if source_srs == target_srs {
                 PoleBounds::none()
             } else {
-                PoleBounds::new(target_srs, source_srs)?
+                PoleBounds::new(target_srs, source_srs)
             },
         };
 
