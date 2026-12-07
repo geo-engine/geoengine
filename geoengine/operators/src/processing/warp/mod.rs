@@ -753,7 +753,9 @@ mod tests {
         GeoTransform, GridBoundingBox2D, GridBounds, GridIndexAccess, GridShape2D, Pixel,
         RasterTile2D,
     };
-    use geoengine_datatypes::raster::{GridContains, GridIdx2D, GridIntersection};
+    use geoengine_datatypes::raster::{
+        GridContains, GridIdx2D, GridIntersection, grid_idx_iter_2d,
+    };
     use geoengine_datatypes::test_data;
     use geoengine_datatypes::util::Identifier;
     use geoengine_datatypes::util::test::{
@@ -1443,27 +1445,19 @@ mod tests {
             let (_, tiles) = query(operator, &exe_ctx, time, Some(around_pole)).await;
 
             // the input is valid (255) in all rows near 90° north
-            let valid = tiles
-                .iter()
-                .flat_map(|tile| {
-                    let bounds = tile.tile_information().global_pixel_bounds();
-                    around_pole
-                        .intersection(&bounds)
-                        .into_iter()
-                        .flat_map(move |b| {
-                            (b.y_min()..=b.y_max())
-                                .flat_map(move |y| (b.x_min()..=b.x_max()).map(move |x| [y, x]))
-                        })
-                        .filter_map(move |idx| {
-                            let [min_y, min_x] = bounds.min_index().0;
-                            tile.get_at_grid_index(GridIdx2D::from([
-                                idx[0] - min_y,
-                                idx[1] - min_x,
-                            ]))
-                            .unwrap()
-                        })
-                })
-                .count();
+            let mut valid = 0;
+            for tile in &tiles {
+                let bounds = tile.tile_information().global_pixel_bounds();
+                let Some(pixels) = around_pole.intersection(&bounds) else {
+                    continue;
+                };
+                for global_idx in grid_idx_iter_2d(&pixels) {
+                    let tile_idx = global_idx - bounds.min_index();
+                    if tile.get_at_grid_index(tile_idx).unwrap().is_some() {
+                        valid += 1;
+                    }
+                }
+            }
             assert_eq!(valid, 100, "{downsampling:?} {upsampling:?}");
         }
     }
