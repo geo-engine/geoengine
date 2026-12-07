@@ -24,23 +24,30 @@ use url::Url;
 
 static SETTINGS: LazyLock<RwLock<Config>> = LazyLock::new(init_settings);
 
+/// Names the settings file that the server reads instead of `Settings.toml`, absolute or relative
+/// to the settings directory, e.g. `GEOENGINE_SETTINGS_FILE=Settings-test.toml`.
+///
+/// It has a single underscore after the prefix, so it is not read as a setting itself, unlike
+/// the `GEOENGINE__SECTION__KEY` overrides.
+pub const SETTINGS_FILE_ENV_VAR: &str = "GEOENGINE_SETTINGS_FILE";
+
 fn init_settings() -> RwLock<Config> {
     let mut settings = Config::builder();
 
     let dir: PathBuf = retrieve_settings_dir().expect("settings directory should exist");
 
     #[cfg(test)]
-    let files = ["Settings-default.toml", "Settings-test.toml"];
+    let local_settings = dir.join("Settings-test.toml");
 
     #[cfg(not(test))]
-    let files = ["Settings-default.toml", "Settings.toml"];
+    let local_settings = local_settings_file(&dir);
 
-    let files: Vec<WorkerOptionNamesInLowerCase<File<_, _>>> = files
-        .iter()
-        .map(|f| dir.join(f))
-        .filter(|p| p.exists())
-        .map(|p| WorkerOptionNamesInLowerCase(File::from(p)))
-        .collect();
+    let files: Vec<WorkerOptionNamesInLowerCase<File<_, _>>> =
+        [dir.join("Settings-default.toml"), local_settings]
+            .into_iter()
+            .filter(|p| p.exists())
+            .map(|p| WorkerOptionNamesInLowerCase(File::from(p)))
+            .collect();
 
     settings = settings.add_source(files);
 
@@ -125,6 +132,23 @@ fn retrieve_settings_dir() -> Result<PathBuf> {
 #[cfg(not(test))]
 fn retrieve_settings_dir() -> Result<PathBuf> {
     std::env::current_dir().context(error::MissingWorkingDirectory)
+}
+
+/// The settings file that overrides `Settings-default.toml`: the one that
+/// [`SETTINGS_FILE_ENV_VAR`] names, which must exist, or else `Settings.toml`, if present.
+#[cfg(not(test))]
+fn local_settings_file(dir: &std::path::Path) -> PathBuf {
+    let Some(file) = std::env::var_os(SETTINGS_FILE_ENV_VAR) else {
+        return dir.join("Settings.toml");
+    };
+
+    let path = dir.join(file);
+    assert!(
+        path.exists(),
+        "the settings file {} that {SETTINGS_FILE_ENV_VAR} names should exist",
+        path.display()
+    );
+    path
 }
 
 #[cfg(test)]
