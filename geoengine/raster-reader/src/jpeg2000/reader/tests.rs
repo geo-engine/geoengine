@@ -320,6 +320,27 @@ fn move_tile_to_end(path: &Path, moved: u16) {
     std::fs::write(path, out).unwrap();
 }
 
+/// Rewrites the file at `path`, which has no tile index, so that tiles `a` and `b` swap places.
+fn swap_tiles(path: &Path, a: u16, b: u16) {
+    let file = std::fs::read(path).unwrap();
+    let (header, parts) = tile_parts_of(&file);
+    assert!(header.tile_parts.is_none(), "a file without a tile index");
+    let first = usize::try_from(header.first_tile_part).unwrap();
+    let end = parts.last().unwrap().2.end;
+    let range_of = |tile: u16| parts.iter().find(|p| p.0 == tile).unwrap().2.clone();
+    let mut out = file[..first].to_vec();
+    for (tile, _, range) in &parts {
+        let range = match *tile {
+            t if t == a => range_of(b),
+            t if t == b => range_of(a),
+            _ => range.clone(),
+        };
+        out.extend_from_slice(&file[range]);
+    }
+    out.extend_from_slice(&file[end..]);
+    std::fs::write(path, out).unwrap();
+}
+
 /// Without a tile index, the tiles must be in order. A search for a tile out of order gives up
 /// after a few windows of the file, and does not read through it.
 #[tokio::test]
@@ -464,6 +485,44 @@ mod decoded {
         let (_served, server) = serve(&[&path]);
         let store = store(Arc::new(OpenJpeg::default()));
         assert_tiles_equal_gdal(&store, &server, &path, 1000).await;
+    }
+
+    /// A tile out of order leaves the search for the tiles in order between the known ones intact:
+    /// a tile found after it in the file is still searched for, and read as GDAL does.
+    #[tokio::test]
+    async fn it_finds_tiles_next_to_a_tile_out_of_order() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = write(
+            dir.path(),
+            "swapped.jp2",
+            (1000, 900),
+            1,
+            &["BLOCKXSIZE=128", "BLOCKYSIZE=128"],
+        );
+        // tiles of 8 by 8; tile 20 lies where tile 40 was
+        swap_tiles(&path, 20, 40);
+        let (_served, server) = serve(&[&path]);
+        let store = store(Arc::new(OpenJpeg::default()));
+        let jp2 = store
+            .open_jp2(&location(&server, "swapped.jp2"))
+            .await
+            .unwrap();
+        // the search for tile 40 (column 0, row 5) finds tile 20 among tiles 37 to 43
+        let _ = store.read_jp2_blocks(&jp2, 0, 0, 0..1, 5..6).await;
+        // so for tile 25 (column 1, row 3), the nearest known tile below starts after the
+        // nearest known tile above
+        let (block, _) = store
+            .read_jp2_blocks(&jp2, 0, 0, 1..2, 3..4)
+            .await
+            .unwrap();
+        let full = gdal_level(&path, 0);
+        let want: Vec<f64> = (0..128)
+            .flat_map(|y| {
+                let row = (3 * 128 + y) * 1000 + 128;
+                full[row..row + 128].to_vec()
+            })
+            .collect();
+        assert!(values(&block.pixels) == want);
     }
 
     /// Bytes of the main header that look like a tile-part are not taken for one.

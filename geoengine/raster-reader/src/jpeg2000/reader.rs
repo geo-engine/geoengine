@@ -553,9 +553,16 @@ impl Jp2 {
                     start + u64::from(length)
                 }
                 _ => {
-                    let (low, low_tile) =
-                        below.map_or((self.main.first_tile_part, 0), |(t, (s, _))| (s, t));
                     let (high, high_tile) = above.map_or((size, tiles), |(t, (s, _))| (s, t));
+                    // a tile out of order may start after a later one; the bounds keep to tiles
+                    // in order
+                    let (low, low_tile) = (0..tile)
+                        .rev()
+                        .find_map(|t| {
+                            let &(start, _) = self.parts[t].get()?;
+                            (start < high).then_some((start, t))
+                        })
+                        .unwrap_or((self.main.first_tile_part.min(high), 0));
                     let guess = if round < GUESSES {
                         let share = (tile - low_tile) as u64;
                         low + (high - low) * share / ((high_tile - low_tile) as u64).max(1)
