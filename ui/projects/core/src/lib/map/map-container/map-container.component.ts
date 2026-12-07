@@ -55,7 +55,7 @@ import {FeatureSelection, ProjectService} from '../../project/project.service';
 import {SpatialReferenceService, WGS_84} from '../../spatial-references/spatial-reference.service';
 import {MapLayerComponent} from '../map-layer.component';
 import {Extent, MapService} from '../map.service';
-import {setMapsDoubleClickZoom} from './map-utils';
+import {resolutionsUpToZoom, setMapsDoubleClickZoom} from './map-utils';
 import {allowedBasemapProjections, BasemapService} from '../../layers/basemap.service';
 import {AsyncSequencer} from '../../util/sequencer';
 
@@ -724,8 +724,11 @@ export class MapContainerComponent implements AfterContentInit, AfterViewInit, O
 
                         await applyBackground(layer, glStyle);
 
-                        // the zoom levels of the style are those of the tile grid, so that they also fit for EPSG:4326
-                        stylefunction(layer, glStyle, vectorTilesBasemap.SOURCE, source.getTileGrid()?.getResolutions());
+                        // the zoom levels of the style are those of the tile grid, so that they also fit for EPSG:4326,
+                        // continued up to the maximum zoom of the view, so that the style also applies beyond the last tile zoom level
+                        const tileGridResolutions = source.getTileGrid()?.getResolutions();
+                        const resolutions = tileGridResolutions ? resolutionsUpToZoom(tileGridResolutions, MAX_ZOOM_LEVEL) : undefined;
+                        stylefunction(layer, glStyle, vectorTilesBasemap.SOURCE, resolutions);
                     })
                     .catch(() => console.error('Could not load the style of the vector tile basemap'));
 
