@@ -1127,6 +1127,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[ignore = "a GDAL worker segfaults on a debug message below a driver's error handler; enable when the fix of the gdal crate's error handler is in"]
     async fn it_reads_files_it_does_not_support_with_gdal() {
         let server = RangeServer::start(test_data!("raster/landcover").into(), Duration::ZERO);
         let mut params = remote(&server, "landcover.tif", (3600, 1800));
