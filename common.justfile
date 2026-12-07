@@ -1,86 +1,34 @@
 _default:
     @just --list
 
-# Clear the terminal once per `just` invocation, including its modules and nested `just` calls. Does not fail in a CI.
-[script("python3")]
+# Clear the terminal once per `just` invocation, even if recipes of several modules depend on it. Never fails, e.g. in a CI.
+# Set `GEOENGINE_JUST_NO_CLEAR` to any value to never clear, e.g. when a recipe calls `just` itself.
+[script("sh")]
 _clear:
-    import os
-    import subprocess
-    import sys
-    import tempfile
-    from typing import NamedTuple
-
-    SHELLS = {"sh", "bash", "dash", "zsh", "ksh", "fish"}
-
-
-    class Process(NamedTuple):
-        parent: int
-        command: str
-        start: str  # distinguishes a reused PID
-
-
-    def process(pid: int) -> Process | None:
-        """Read `/proc` on Linux, since a `ps` call costs tens of milliseconds; use `ps` elsewhere (macOS)."""
-        if sys.platform == "linux":
-            try:
-                with open(f"/proc/{pid}/stat", encoding="utf-8") as stat_file:
-                    stat = stat_file.read()
-            except OSError:
-                return None
-            # the command is in parentheses and may contain spaces; after it come state, ppid, …, starttime (field 22)
-            fields = stat[stat.rindex(")") + 2 :].split()
-            return Process(int(fields[1]), stat[stat.index("(") + 1 : stat.rindex(")")], fields[19])
-        output = subprocess.run(
-            ["ps", "-o", "ppid=,lstart=,comm=", "-p", str(pid)], capture_output=True, text=True, check=False
-        ).stdout.split(maxsplit=6)  # `lstart` has five words, e.g. `Mon Dec  7 10:00:00 2026`
-        if len(output) != 7:
-            return None
-        return Process(int(output[0]), output[6].strip(), "".join(c for c in "".join(output[1:6]) if c.isalnum()))
-
-
-    def marker_name(pid: int, start: str) -> str:
-        return f"{pid}-{start}"
-
-
-    def invocation_marker(pid: int) -> str | None:
-        """Modules and nested `just` calls (`just` → `sh -c` → `just`) share the outermost `just` reached through shells only."""
-        current = process(pid)
-        if current is None:
-            return None
-        marker = marker_name(pid, current.start)
-        while current.parent > 1 and (parent := process(current.parent)):
-            command = os.path.basename(parent.command).lstrip("-")
-            if command == "just":
-                marker = marker_name(current.parent, parent.start)
-            elif command not in SHELLS:
-                break
-            current = parent
-        return marker
-
-
-    def remove_stale_markers(markers: str) -> None:
-        for marker in os.listdir(markers):
-            pid, _, start = marker.partition("-")
-            try:
-                running = process(int(pid))
-                if running is None or running.start != start:
-                    os.rmdir(os.path.join(markers, marker))
-            except (OSError, ValueError):
-                pass  # removed concurrently, or not ours
-
-
-    try:
-        markers = os.environ.get("XDG_RUNTIME_DIR") or tempfile.gettempdir()
-        markers = os.path.join(markers, f"geoengine-just-clear-{os.getuid()}")
-        os.makedirs(markers, mode=0o700, exist_ok=True)
-        remove_stale_markers(markers)
-        marker = invocation_marker({{ just_pid() }})
-        # `mkdir` is atomic, so parallel recipes (e.g. `just run`) clear only once
-        if marker is not None:
-            os.mkdir(os.path.join(markers, marker))
-        subprocess.run(["clear"], check=False, stderr=subprocess.DEVNULL)
-    except (OSError, ValueError):
-        pass  # already cleared, or no `ps`/`clear`/runtime dir, e.g. in a CI
+    [ -z "${GEOENGINE_JUST_NO_CLEAR:-}" ] || exit 0
+    # empty if the process does not exist; it distinguishes a reused PID. `/proc` (Linux) is much faster than `ps` (macOS).
+    start_time() {
+      if [ -r /proc/self/stat ]; then
+        cut -d ' ' -f 22 "/proc/$1/stat" 2>/dev/null
+      else
+        LC_ALL=C ps -o lstart= -p "$1" 2>/dev/null | tr -d ' :'
+      fi
+    }
+    # every module has its own `_clear`, so they share a marker for the `just` process
+    dir="${XDG_RUNTIME_DIR:-${TMPDIR:-/tmp}}/geoengine-just-clear-$(id -u 2>/dev/null)"
+    # a directory planted by another user (e.g. in `/tmp`) is not used
+    if mkdir -p -m 700 "$dir" 2>/dev/null && [ -O "$dir" ] && [ ! -L "$dir" ]; then
+      for marker in "$dir"/*-*; do
+        [ -d "$marker" ] || continue
+        name="${marker##*/}"
+        [ "$(start_time "${name%%-*}")" = "${name#*-}" ] || rmdir "$marker" 2>/dev/null
+      done
+      # `mkdir` is atomic, so parallel recipes (e.g. `just run`) do not clear each other's output, unless they print within a millisecond
+      marker="$dir/{{ just_pid() }}-$(start_time {{ just_pid() }})"
+      mkdir "$marker" 2>/dev/null || { [ -d "$marker" ] && exit 0; }
+    fi
+    clear 2>/dev/null
+    exit 0
 
 # Check if there are uncommitted changes in the git repository. If there are, print an error message and exit with a non-zero status code. Otherwise, print a success message.
 [group('ci')]
