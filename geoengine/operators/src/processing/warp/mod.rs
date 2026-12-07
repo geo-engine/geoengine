@@ -1391,9 +1391,9 @@ mod tests {
         );
     }
 
-    /// The outline of a tile around the pole stays below the pole and misses longitudes in
-    /// EPSG:4326, so the input of the tile must be computed with the pole. In UPS North, the pole
-    /// lies inside a tile, not at the corner of four.
+    /// The outline of a tile around a pole stays below the pole and misses longitudes in
+    /// EPSG:4326, so the input of the tile must be computed with the pole. In UPS North and South,
+    /// the pole lies inside a tile, not at the corner of four.
     #[tokio::test]
     async fn it_queries_the_input_of_the_tiles_at_the_pole() {
         let mut exe_ctx = MockExecutionContext::test_default();
@@ -1403,17 +1403,23 @@ mod tests {
         }
         .typed();
 
-        for (downsampling, upsampling, resolution) in [
-            (WarpDownsampling::Nearest, WarpUpsampling::Nearest, 5_000.),
-            (WarpDownsampling::Nearest, WarpUpsampling::Bilinear, 5_000.),
-            (WarpDownsampling::Average, WarpUpsampling::Nearest, 50_000.),
-        ] {
+        // UPS North and UPS South, both with the pole at (2,000,000, 2,000,000)
+        for (epsg, (downsampling, upsampling, resolution)) in
+            [5041, 5042].into_iter().flat_map(|epsg| {
+                [
+                    (WarpDownsampling::Nearest, WarpUpsampling::Nearest, 5_000.),
+                    (WarpDownsampling::Nearest, WarpUpsampling::Bilinear, 5_000.),
+                    (WarpDownsampling::Average, WarpUpsampling::Nearest, 50_000.),
+                ]
+                .map(|case| (epsg, case))
+            })
+        {
             let operator = warp(
                 ndvi.clone(),
                 WarpParams {
                     target_spatial_reference: Some(SpatialReference::new(
                         geoengine_datatypes::spatial_reference::SpatialReferenceAuthority::Epsg,
-                        5041,
+                        epsg,
                     )),
                     output_resolution: Some(SpatialResolution::new_unchecked(
                         resolution, resolution,
@@ -1444,7 +1450,7 @@ mod tests {
             let time = TimeInterval::new_unchecked(1_396_310_400_000, 1_396_310_400_001);
             let (_, tiles) = query(operator, &exe_ctx, time, Some(around_pole)).await;
 
-            // the input is valid (255) in all rows near 90° north
+            // the input is valid (255) in all rows near the pole
             let mut valid = 0;
             for tile in &tiles {
                 let bounds = tile.tile_information().global_pixel_bounds();
@@ -1458,7 +1464,7 @@ mod tests {
                     }
                 }
             }
-            assert_eq!(valid, 100, "{downsampling:?} {upsampling:?}");
+            assert_eq!(valid, 100, "EPSG:{epsg} {downsampling:?} {upsampling:?}");
         }
     }
 
