@@ -151,8 +151,9 @@ where
 
         let provider_registry = Arc::new(DataConnectorRegistry::default());
         gdal_process_pool_config.validate()?;
-        let native_raster_reader = get_config_element::<crate::config::NativeRasterReader>()?
-            .reader(&gdal_process_pool_config.worker);
+        let native_raster_reader = get_config_element::<crate::config::NativeRasterReader>()?;
+        native_raster_reader.validate()?;
+        let native_raster_reader = native_raster_reader.reader(&gdal_process_pool_config.worker);
         let gdal_process_pool: Arc<GdalProcessPool> = GdalProcessPool::new(
             gdal_process_pool_config.number_of_processes as usize,
             gdal_process_pool_config.max_active_processes as usize,
@@ -235,8 +236,9 @@ where
 
         let provider_registry = Arc::new(DataConnectorRegistry::default());
         gdal_process_pool_config.validate()?;
-        let native_raster_reader = get_config_element::<crate::config::NativeRasterReader>()?
-            .reader(&gdal_process_pool_config.worker);
+        let native_raster_reader = get_config_element::<crate::config::NativeRasterReader>()?;
+        native_raster_reader.validate()?;
+        let native_raster_reader = native_raster_reader.reader(&gdal_process_pool_config.worker);
         let gdal_process_pool: Arc<GdalProcessPool> = GdalProcessPool::new(
             gdal_process_pool_config.number_of_processes as usize,
             gdal_process_pool_config.max_active_processes as usize,
@@ -331,8 +333,9 @@ where
 
         let provider_registry = Arc::new(DataConnectorRegistry::default());
         gdal_process_pool_config.validate()?;
-        let native_raster_reader = get_config_element::<crate::config::NativeRasterReader>()?
-            .reader(&gdal_process_pool_config.worker);
+        let native_raster_reader = get_config_element::<crate::config::NativeRasterReader>()?;
+        native_raster_reader.validate()?;
+        let native_raster_reader = native_raster_reader.reader(&gdal_process_pool_config.worker);
         let gdal_process_pool: Arc<GdalProcessPool> = GdalProcessPool::new(
             gdal_process_pool_config.number_of_processes as usize,
             gdal_process_pool_config.max_active_processes as usize,
