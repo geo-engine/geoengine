@@ -21,9 +21,9 @@ Screenshots of the apps, to see at a glance that they look right.
 
 ## EOdyssey
 
-| Loading                                      | Start                                    | Preset applied                                             |
-| -------------------------------------------- | ---------------------------------------- | ---------------------------------------------------------- |
-| ![Loading](screenshots/eodyssey/loading.jpg) | ![Start](screenshots/eodyssey/start.jpg) | ![Preset applied](screenshots/eodyssey/preset-applied.jpg) |
+| Loading                                      | Start                                    |
+| -------------------------------------------- | ---------------------------------------- |
+| ![Loading](screenshots/eodyssey/loading.jpg) | ![Start](screenshots/eodyssey/start.jpg) |
 
 ## Updating
 
