@@ -200,6 +200,23 @@ async fn it_waits_for_the_byte_budget() {
 }
 
 #[tokio::test]
+async fn it_reads_with_a_budget_smaller_than_a_chunk() {
+    let (_dir, server, data) = serve(Duration::ZERO);
+    let source = ByteSource::new(ByteSourceConfig {
+        chunk_size: 4 * KIB,
+        // one KiB, less than a chunk
+        max_bytes_in_flight: 0,
+        ..config()
+    });
+    let file = source
+        .open(&location(&server, "a.bin"), FETCH)
+        .await
+        .unwrap();
+    let (bytes, _) = source.read(&file, &[10 * KIB..30 * KIB]).await.unwrap();
+    assert_eq!(bytes[0], data[10 * 1024..30 * 1024]);
+}
+
+#[tokio::test]
 async fn it_refuses_a_read_beyond_the_limit() {
     let (_dir, server, _) = serve(Duration::ZERO);
     let source = ByteSource::new(ByteSourceConfig {

@@ -202,10 +202,12 @@ impl ByteSource {
             .min(u32::try_from(Semaphore::MAX_PERMITS).unwrap_or(u32::MAX));
         let config = ByteSourceConfig {
             chunk_size,
-            // a request must fit into the budget, or it would wait forever
+            // a request must fit into the budget, or it would wait forever; a chunk larger than
+            // the budget takes all of it
             max_request_size: config
                 .max_request_size
-                .clamp(chunk_size, u64::from(budget_kib) * 1024),
+                .min(u64::from(budget_kib) * 1024)
+                .max(chunk_size),
             ..config
         };
         Self {
