@@ -14,7 +14,6 @@ import {
     input,
     output,
     resource,
-    signal,
 } from '@angular/core';
 import {toSignal} from '@angular/core/rxjs-interop';
 import type {EventsKey} from 'ol/events';
@@ -22,9 +21,8 @@ import OlFeature from 'ol/Feature';
 import OlImageTile from 'ol/ImageTile';
 import {Layer as OlLayer, Tile as OlLayerTile, Vector as OlLayerVector} from 'ol/layer';
 import {unByKey} from 'ol/Observable';
-import {equivalent, get as olGetProj, type Projection} from 'ol/proj';
+import {get as olGetProj} from 'ol/proj';
 import {Source as OlSource, TileWMS as OlTileWmsSource, Vector as OlVectorSource, OGCMapTile, TileDebug, ImageTile} from 'ol/source';
-import {getTileSetInfo} from 'ol/source/ogcTileUtil';
 import TileGrid from 'ol/tilegrid/TileGrid';
 import {Observable, Subject, Subscription, firstValueFrom} from 'rxjs';
 import {NotificationService} from '@geoengine/common';
@@ -547,27 +545,14 @@ export class OlOgcApiMapTileLayerComponent
      * map and tiles in the projection of the data otherwise, which OpenLayers reprojects.
      */
     readonly tmsId = input<TMSId>();
-    /** Minimum matrix index in minTileMatrixSetId, or the imagery's matrix set when omitted.
-     * Ignored with a warning if that grid and the map use different projections.
-     */
-    readonly minTileMatrixIndex = input(0);
-    /** Keep the map cutoff tied to this grid when imagery switches to a different tile matrix set. */
-    readonly minTileMatrixSetId = input<TMSId>();
-    /** Exclusive visibility cutoff in map projection units per pixel; overrides the matrix-index limit. */
+    /** Exclusive visibility cutoff in map projection units per pixel; no limit when omitted, none loads at 0. */
     readonly maxResolution = input<number>();
     readonly zoomRequired = output<boolean>();
-    /**
-     * Whether tiles load at the current zoom, or would `tilesLoadableLevelsOut` matrix levels further in.
-     * Unlike `zoomRequired`, false while the zoom limit is not known yet.
-     */
+    /** Whether tiles load at the current zoom; unlike `zoomRequired`, false while the cutoff is 0. */
     readonly tilesLoadable = output<boolean>();
-    /** Matrix levels before the zoom limit at which `tilesLoadable` is already true, for what is cheaper to load than the tiles. */
-    readonly tilesLoadableLevelsOut = input(0);
     private readonly mapService = inject(MapService);
     private readonly destroyRef = inject(DestroyRef);
     private readonly viewport = toSignal(this.mapService.getViewportSizeStream(), {requireSync: true});
-    private readonly limitMaxResolution = signal<number | undefined>(undefined);
-    private readonly limitProjection = signal<Projection | undefined>(undefined);
 
     // Show tile debug info instead of the actual layer. This is useful for debugging tile loading issues.
     readonly debug = input(false);
@@ -601,16 +586,10 @@ export class OlOgcApiMapTileLayerComponent
             sessionToken: this.sessionToken(),
             spatialReference: this.spatialReference(),
             time: this.time(), // no way to just update `context` field in OGCMapTile…
-            minTileMatrixIndex: this.minTileMatrixIndex(),
-            minTileMatrixSetId: this.minTileMatrixSetId(),
             tmsId: this.effectiveTmsId(),
             layerVersion: this.layerVersion(),
         }),
         loader: async ({abortSignal, params}): Promise<OGCMapTile> => {
-            this.limitMaxResolution.set(undefined);
-            this.limitProjection.set(undefined);
-            const limitTms = params.minTileMatrixSetId ?? params.tmsId;
-            const separateLimitGrid = limitTms !== params.tmsId;
             // `source` is assigned after the await below, so the closures that read it must only
             // run once the source exists. Hoisting avoids a temporal-dead-zone reference.
             // eslint-disable-next-line prefer-const -- assigned after the await; `const` would move it before the closures that need it
@@ -624,11 +603,6 @@ export class OlOgcApiMapTileLayerComponent
             // the abort signal covers both a changed set of params and the destruction of the layer
             const loader: TileLoader = new TileLoader({
                 signal: abortSignal,
-                acceptsTile: (tile): boolean =>
-                    this.maxResolution() !== undefined ||
-                    separateLimitGrid ||
-                    this.effectiveMaxResolution() === Infinity ||
-                    tile.getTileCoord()[0] >= params.minTileMatrixIndex,
                 canLoad: (): boolean => {
                     const view = this.mapService.view();
                     return view.isDef() && this._mapLayer.isVisible(view);
@@ -662,12 +636,6 @@ export class OlOgcApiMapTileLayerComponent
             });
             this.loader = loader;
 
-            // The catalogue's index belongs to a particular grid. Native imagery may use other
-            // units, resolutions, and even fewer matrices, so never apply that index to its grid.
-            const limitInfo =
-                separateLimitGrid && params.minTileMatrixIndex !== 0
-                    ? await getTileSetInfo({url: await this.tmsUrl(loader, abortSignal, limitTms)})
-                    : undefined;
             const url = await this.tmsUrl(loader, abortSignal, params.tmsId);
             abortSignal.throwIfAborted();
             source = new OGCMapTile({
@@ -680,47 +648,8 @@ export class OlOgcApiMapTileLayerComponent
                 tileLoadFunction: loader.load,
             });
 
-            source.once('change', () => {
-                // The grid is assigned before OGCMapTile emits its first successful change.
-                const grid = limitInfo?.grid ?? source.getTileGrid();
-                if (abortSignal.aborted || !grid) return;
-                this.limitProjection.set(limitInfo?.projection ?? source.getProjection()!);
-                const index = params.minTileMatrixIndex;
-                const resolution = grid.getResolution(index);
-                if (
-                    index !== 0 &&
-                    (!Number.isInteger(index) || index < grid.getMinZoom() || index > grid.getMaxZoom() || resolution === undefined)
-                ) {
-                    console.warn(
-                        `Invalid minTileMatrixIndex ${index}: expected 0 or a source matrix index from ${grid.getMinZoom()} to ${grid.getMaxZoom()}. Tile loading is disabled.`,
-                    );
-                    this.limitMaxResolution.set(0);
-                    return;
-                }
-                // Deliberately use the matrix resolution as an exclusive cutoff. This can require
-                // one extra view zoom level; do not widen it to the nearest-matrix midpoint.
-                this.limitMaxResolution.set(index === 0 ? Infinity : resolution);
-            });
-
             return source;
         },
-    });
-
-    private readonly effectiveMaxResolution = computed(() => {
-        if (this.maxResolution() !== undefined) return this.maxResolution();
-        const maxResolution = this.limitMaxResolution();
-        const projection = this.limitProjection();
-        if (
-            maxResolution !== undefined &&
-            maxResolution > 0 &&
-            maxResolution !== Infinity &&
-            projection &&
-            !equivalent(projection, this.mapService.view().getProjection())
-        ) {
-            console.warn('Ignoring minTileMatrixIndex because the limit grid and view projections differ.');
-            return Infinity;
-        }
-        return maxResolution;
     });
 
     constructor() {
@@ -740,16 +669,17 @@ export class OlOgcApiMapTileLayerComponent
         });
 
         effect(() => {
-            const maxResolution = this.effectiveMaxResolution();
+            // a new source brings a new loader, which must start in the state of the current zoom
+            this.tileSource.snapshot(); // unlike `value()`, it does not throw after a failed load
+            const maxResolution = this.maxResolution() ?? Infinity;
             // The existing viewport stream emits at move end; canLoad gates queued requests live.
-            const valid = maxResolution !== undefined && maxResolution > 0;
+            const valid = maxResolution > 0;
             const blocked = valid && this.viewport().resolution >= maxResolution;
-            this._mapLayer.setMaxResolution(maxResolution ?? 0);
+            this._mapLayer.setMaxResolution(maxResolution);
             this._mapLayer.setVisible(this.isVisible());
             this.loader?.setEnabled(valid && this.isVisible() && !blocked);
             this.zoomRequired.emit(blocked);
-            // shortcut: assumes that the resolution halves per matrix level, as in our tile matrix sets; read the grid if one differs
-            this.tilesLoadable.emit(valid && this.viewport().resolution < maxResolution * 2 ** this.tilesLoadableLevelsOut());
+            this.tilesLoadable.emit(valid && !blocked);
         });
 
         effect(() => {
