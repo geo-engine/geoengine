@@ -15,9 +15,11 @@ use crate::to_usize;
 use async_tiff::metadata::TiffMetadataReader;
 use async_tiff::metadata::cache::ReadaheadMetadataCache;
 use async_tiff::reader::Endianness;
+use async_tiff::tags::PlanarConfiguration;
 use async_tiff::{ImageFileDirectory, TypedArray};
 use blocks::{
-    Area, Band, copy_block, copy_mask, fetch_and_decode, fetch_and_decode_band, into_pixels,
+    Area, Band, band_samples, copy_block, copy_mask, fetch_and_decode, fetch_and_decode_band,
+    into_pixels,
 };
 use std::ops::Range;
 use std::sync::Arc;
@@ -84,8 +86,19 @@ impl Cog {
         blocks: &[(u64, u64)],
         location: &str,
     ) -> Result<Vec<((u64, u64), TypedArray)>> {
-        if self.header.bands == 1 {
+        let bands = self.header.bands;
+        if bands == 1 {
             return fetch_and_decode(reader, decode, ifd, blocks, location).await;
+        }
+        if ifd.planar_configuration() != PlanarConfiguration::Planar {
+            // shortcut: bands interleaved by pixel are fetched and decoded whole for the read of
+            // each band; the byte cache shares the bytes, not the decode. Keep decoded blocks if
+            // such files are read often.
+            let decoded = fetch_and_decode(reader, decode, ifd, blocks, location).await?;
+            return Ok(decoded
+                .into_iter()
+                .map(|(block, all)| (block, band_samples(all, band, bands)))
+                .collect());
         }
         let band = Band {
             index: band,

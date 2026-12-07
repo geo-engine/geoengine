@@ -224,6 +224,24 @@ pub(super) async fn fetch_and_decode_band(
     futures::future::try_join_all(decodes).await
 }
 
+/// The samples of `band` (from 0) of a decoded block whose pixels hold `bands` samples each.
+pub(super) fn band_samples(decoded: TypedArray, band: u16, bands: u16) -> TypedArray {
+    fn every<T: Copy>(values: &[T], band: u16, bands: u16) -> Vec<T> {
+        let (band, bands) = (usize::from(band), usize::from(bands));
+        values.iter().skip(band).step_by(bands).copied().collect()
+    }
+    macro_rules! pick {
+        ($($variant:ident),*) => {
+            match decoded {
+                $(TypedArray::$variant(values) => TypedArray::$variant(every(&values, band, bands)),)*
+            }
+        };
+    }
+    pick!(
+        Bool, UInt8, UInt16, UInt32, UInt64, Int8, Int16, Int32, Int64, Float32, Float64
+    )
+}
+
 fn tiff_type(data_type: crate::DataType) -> DataType {
     match data_type {
         crate::DataType::U8 => DataType::UInt8,
