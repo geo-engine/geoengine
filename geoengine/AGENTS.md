@@ -42,7 +42,7 @@ If you hit `OS Error 12` / `WouldBlock`, propose to the user to increase `vm.max
 ## Running a clean instance for manual testing
 
 `just backend run` starts a server on `localhost:3030` (API under `/api`, initial user `admin@localhost`/`adminadmin`).
-The server always reads `Settings-default.toml` and `Settings.toml` from this directory; there is no option to pick another file.
+The server reads `Settings-default.toml` and `Settings.toml` from this directory; `GEOENGINE_SETTINGS_FILE=<file>` reads that file instead of `Settings.toml`.
 `Settings-test.toml` is only used by `cargo test`.
 To get a fresh instance in its own schema that does not touch the user's data, override the settings with env vars:
 
