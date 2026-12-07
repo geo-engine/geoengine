@@ -963,6 +963,8 @@ impl NativeRasterReader {
             ("limits.max_block_pixels", self.limits.max_block_pixels),
             ("cog.header_kb", self.cog.header_kb),
             ("cog.fetch_kb", self.cog.fetch_kb),
+            ("jp2.header_kb", self.jp2.fetch.header_kb),
+            ("jp2.fetch_kb", self.jp2.fetch.fetch_kb),
         ];
         if let Some((name, _)) = at_least_one.iter().find(|(_, value)| *value == 0) {
             return invalid(format!("{name} must be at least 1"));
@@ -1669,6 +1671,9 @@ mod tests {
             settings.validate().is_err(),
             "a chunk larger than a request"
         );
+        settings.cache.chunk_kb = 64;
+        settings.jp2.fetch.fetch_kb = 0;
+        assert!(settings.validate().is_err());
     }
 
     #[test]
