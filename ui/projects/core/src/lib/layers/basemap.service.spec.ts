@@ -7,7 +7,7 @@ const VALID_CRS = ['EPSG:4326', 'EPSG:3857', 'EPSG:32632'];
 const MVT: VectorTiles = {
     TYPE: 'MVT',
     URL: 'https://example.com/{epsg}/{z}/{x}/{y}.pbf',
-    STYLE_URL: 'assets/mvt/ne-ge.json',
+    STYLE_URL: 'https://example.com/style.json',
     SOURCE: 'ne',
     // eslint-disable-next-line @typescript-eslint/naming-convention
     LAYER_EXTENTS: {'EPSG:3857': [-1, -1, 1, 1]},
