@@ -216,6 +216,25 @@ async fn it_reads_with_a_budget_smaller_than_a_chunk() {
     assert_eq!(bytes[0], data[10 * 1024..30 * 1024]);
 }
 
+/// A read can be dropped after it registered a download and before the download first ran; the
+/// next read of the file removes what is left of it.
+#[tokio::test]
+async fn it_forgets_downloads_whose_reads_went_before_they_started() {
+    let (_dir, server, _) = serve(Duration::ZERO);
+    let source = ByteSource::new(config());
+    let file = source
+        .open(&location(&server, "a.bin"), FETCH)
+        .await
+        .unwrap();
+    let mut downloads = source.in_flight.entry(file.id.clone()).or_default();
+    let (download, _) = source.start_download(&file, &mut downloads, 4..8);
+    drop(downloads);
+    drop(download);
+
+    source.read(&file, &[20 * KIB..21 * KIB]).await.unwrap();
+    assert!(source.in_flight.is_empty());
+}
+
 #[tokio::test]
 async fn it_refuses_a_read_beyond_the_limit() {
     let (_dir, server, _) = serve(Duration::ZERO);
