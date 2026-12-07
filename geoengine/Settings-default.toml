@@ -58,9 +58,9 @@ tile_shape_pixels_y = 512
 # time it waited for a connection or for a decode thread; `native_raster_read=debug` logs a line
 # per read.
 # the formats of the remote files read this way: "tif" (COG; files named .tif or .tiff; of files
-# with several bands those that store each band in blocks of its own, INTERLEAVE=BAND or TILE,
-# of which a read downloads only its band; bands interleaved by pixel are read with GDAL); empty:
-# none, every file is read with GDAL. A file of a listed format that the reader cannot read is read
+# with several bands, a read of one band downloads only its blocks if each band has blocks of its
+# own, INTERLEAVE=BAND or TILE, and all bands if they are interleaved by pixel); empty: none,
+# every file is read with GDAL. A file of a listed format that the reader cannot read is read
 # with GDAL. So is a file on S3 whose keys (or AWS_NO_SIGN_REQUEST) are not in the dataset's or the
 # workers' GDAL config options: this reader takes no credentials from the environment, from files
 # or from the machine.
