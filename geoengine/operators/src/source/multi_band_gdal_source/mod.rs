@@ -2748,10 +2748,7 @@ mod tests {
             });
             let tile_info = TileInformation::new(
                 TileIdx::new_y_x(0, 0),
-                geoengine_datatypes::raster::TileSize::new_unchecked(
-                    TILE_SIZE as usize,
-                    TILE_SIZE as usize,
-                ),
+                TileSize::new_unchecked(TILE_SIZE as usize, TILE_SIZE as usize),
                 GeoTransform::new_unchecked((0.0, 0.0).into(), LEVEL as f64, -LEVEL as f64),
             );
             let tile =

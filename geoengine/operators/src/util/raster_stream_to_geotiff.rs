@@ -2071,7 +2071,7 @@ mod tests {
         ];
 
         let ecx = MockExecutionContext::new_with_tiling_spec(TilingSpecification::new(
-            geoengine_datatypes::raster::TileSize::new_unchecked(2, 2),
+            TileSize::new_unchecked(2, 2),
         ));
         let ctx = ecx.mock_query_context_test_default();
 
@@ -2116,7 +2116,7 @@ mod tests {
             },
             None,
             Box::pin(futures::future::pending()),
-            TilingSpecification::new(geoengine_datatypes::raster::TileSize::new_unchecked(2, 2)),
+            TilingSpecification::new(TileSize::new_unchecked(2, 2)),
         )
         .await
         .unwrap();

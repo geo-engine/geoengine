@@ -388,7 +388,7 @@ mod tests {
         primitives::{
             DateTime, RasterQueryRectangle, SpatialPartition2D, TimeInstance, TimeInterval,
         },
-        raster::{Grid2D, GridBoundingBox2D, RasterTile2D, RenameBands},
+        raster::{Grid2D, GridBoundingBox2D, RasterTile2D, RenameBands, TileIdx, TileSize},
         test_data,
         util::{
             assert_image_equals,
@@ -855,8 +855,7 @@ mod tests {
         use futures::TryStreamExt as _;
 
         let mut exe_ctx = MockExecutionContext::test_default();
-        exe_ctx.tiling_specification.tile_size =
-            geoengine_datatypes::raster::TileSize::new_unchecked(2, 2);
+        exe_ctx.tiling_specification.tile_size = TileSize::new_unchecked(2, 2);
         let mut query_ctx = exe_ctx.mock_query_context_test_default();
         let processor = NeighborhoodAggregate {
             params: NeighborhoodAggregateParams {
@@ -929,7 +928,7 @@ mod tests {
         let data = (0..2)
             .map(|x| RasterTile2D::<u8> {
                 time,
-                tile_position: geoengine_datatypes::raster::TileIdx::new_y_x(-1, x),
+                tile_position: TileIdx::new_y_x(-1, x),
                 band: 0,
                 global_geo_transform: TestDefault::test_default(),
                 grid_array: if x == 0 {
@@ -959,8 +958,7 @@ mod tests {
         .typed();
 
         let mut exe_ctx = MockExecutionContext::test_default();
-        exe_ctx.tiling_specification.tile_size =
-            geoengine_datatypes::raster::TileSize::new_unchecked(6, 6);
+        exe_ctx.tiling_specification.tile_size = TileSize::new_unchecked(6, 6);
         let query_ctx = exe_ctx.mock_query_context_test_default();
         let processor = NeighborhoodAggregate {
             params: NeighborhoodAggregateParams {

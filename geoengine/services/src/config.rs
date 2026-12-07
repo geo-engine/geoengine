@@ -4,6 +4,7 @@ use crate::util::parsing::{deserialize_api_prefix, deserialize_base_url_option};
 use config::{Config, ConfigError, Environment, File, Map, Source, Value, ValueKind};
 use geoengine_datatypes::operations::image::RasterColorizer;
 use geoengine_datatypes::primitives::{CacheTtlSeconds, MAX_CACHE_TTL_SECONDS, TimeInterval};
+use geoengine_datatypes::raster::TileSize;
 use geoengine_datatypes::util::test::TestDefault;
 use geoengine_expression::ExpressionDependencies;
 use geoengine_operators::cache::new_raster_cache::{
@@ -231,10 +232,7 @@ pub struct TilingSpecification {
 impl From<TilingSpecification> for geoengine_datatypes::raster::TilingSpecification {
     fn from(ts: TilingSpecification) -> geoengine_datatypes::raster::TilingSpecification {
         geoengine_datatypes::raster::TilingSpecification {
-            tile_size: geoengine_datatypes::raster::TileSize::new_typed(
-                ts.tile_shape_pixels_y,
-                ts.tile_shape_pixels_x,
-            ),
+            tile_size: TileSize::new_typed(ts.tile_shape_pixels_y, ts.tile_shape_pixels_x),
         }
     }
 }

@@ -331,11 +331,11 @@ mod tests {
             RasterQueryProcessor as _,
         };
         use geoengine_datatypes::primitives::{BandSelection, RasterQueryRectangle};
+        use geoengine_datatypes::raster::TileSize;
         use geoengine_datatypes::util::test::TestDefault;
 
         let mut exe_ctx = MockExecutionContext::test_default();
-        exe_ctx.tiling_specification.tile_size =
-            geoengine_datatypes::raster::TileSize::new_unchecked(2, 2);
+        exe_ctx.tiling_specification.tile_size = TileSize::new_unchecked(2, 2);
         let mut query_ctx = exe_ctx.mock_query_context_test_default();
         let abort = query_ctx.abort_trigger().unwrap();
         let processor = super::test_util::two_band_source()
