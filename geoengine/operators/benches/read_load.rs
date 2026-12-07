@@ -9,7 +9,8 @@
 //!
 //! It prints per mode and number of users: the time until all are done, the median and the 95th
 //! percentile of the tiles' times, the requests and megabytes the server sent, the busy cores of
-//! the bench and its workers, and the largest resident memory of the bench process so far.
+//! the bench and its workers, and the largest resident memory of the bench process and of all its
+//! workers together during the run (each reset before it), with the bench's memory at its start.
 //!
 //! - `GEOENGINE_BENCH_USERS`: the numbers of users, default `1,8,32`.
 //! - `GEOENGINE_BENCH_FILE`: `tif` (default) or `jp2`.
@@ -187,6 +188,21 @@ async fn read_all(
         .collect()
 }
 
+/// The process ids of the live children of this process: the GDAL workers.
+fn children() -> Vec<String> {
+    let me = std::process::id().to_string();
+    std::fs::read_dir("/proc")
+        .unwrap()
+        .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
+        .filter(|pid| pid.bytes().all(|b| b.is_ascii_digit()))
+        .filter(|pid| {
+            std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|stat| {
+                stat.rsplit(')').next().unwrap().split_whitespace().nth(1) == Some(me.as_str())
+            })
+        })
+        .collect()
+}
+
 /// The CPU seconds of this process and of the children it waited for, and of its live children
 /// (the GDAL workers), from `/proc`.
 fn cpu_seconds() -> f64 {
@@ -203,28 +219,18 @@ fn cpu_seconds() -> f64 {
             .collect();
         fields[11].parse::<f64>().unwrap() + fields[12].parse::<f64>().unwrap()
     };
-    let me = std::process::id().to_string();
-    let children = std::fs::read_dir("/proc")
-        .unwrap()
-        .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
-        .filter(|pid| pid.bytes().all(|b| b.is_ascii_digit()))
-        .filter(|pid| {
-            std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|stat| {
-                stat.rsplit(')').next().unwrap().split_whitespace().nth(1) == Some(me.as_str())
-            })
-        })
-        .map(|pid| ticks(&pid))
-        .sum::<f64>();
+    let children = children().iter().map(|pid| ticks(pid)).sum::<f64>();
     // USER_HZ is 100 on Linux
     (ticks("self") + children) / 100.
 }
 
-/// The largest resident memory of this process so far, in MB.
-fn peak_memory_mb() -> u64 {
-    std::fs::read_to_string("/proc/self/status")
-        .unwrap()
+/// A line of `/proc/<pid>/status` in MB, e.g. `VmRSS` (resident memory now) or `VmHWM` (the
+/// largest since the start or the last [`reset_peak_memory`]); 0 for a process that is gone.
+fn memory_mb(pid: &str, field: &str) -> u64 {
+    std::fs::read_to_string(format!("/proc/{pid}/status"))
+        .unwrap_or_default()
         .lines()
-        .find_map(|line| line.strip_prefix("VmHWM:"))
+        .find_map(|line| line.strip_prefix(field)?.strip_prefix(':'))
         .and_then(|value| {
             value
                 .trim()
@@ -235,6 +241,14 @@ fn peak_memory_mb() -> u64 {
         })
         .unwrap_or(0)
         / 1024
+}
+
+/// Sets the largest resident memory of this process and of its workers to what they hold now.
+fn reset_peak_memory() {
+    for pid in std::iter::once("self".to_string()).chain(children()) {
+        // 5 resets the peak (Linux 4.0); a worker that ended meanwhile is skipped
+        let _ = std::fs::write(format!("/proc/{pid}/clear_refs"), "5");
+    }
 }
 
 fn main() {
@@ -282,6 +296,8 @@ fn main() {
             );
             let native = (mode == "native").then_some(&native_reader);
             let worker_reads = pool.request_stats().reads;
+            reset_peak_memory();
+            let start_memory = memory_mb("self", "VmRSS");
             let (start, cpu) = (Instant::now(), cpu_seconds());
             let mut times =
                 env.runtime
@@ -292,13 +308,17 @@ fn main() {
             let at = |q: f64| times[((times.len() - 1) as f64 * q) as usize].as_secs_f64();
             let (requests, bytes) = server.totals();
             println!(
-                "{mode} {count} users: {elapsed:.1} s, tile median {:.2} s, p95 {:.2} s, {:.1} tiles/s, {requests} requests, {} MB, {busy_cores:.1} busy cores, {} worker reads, peak memory {} MB",
+                "{mode} {count} users: {elapsed:.1} s, tile median {:.2} s, p95 {:.2} s, {:.1} tiles/s, {requests} requests, {} MB, {busy_cores:.1} busy cores, {} worker reads, peak memory: bench {} MB (from {start_memory} MB), workers {} MB",
                 at(0.5),
                 at(0.95),
                 times.len() as f64 / elapsed,
                 bytes >> 20,
                 pool.request_stats().reads - worker_reads,
-                peak_memory_mb(),
+                memory_mb("self", "VmHWM"),
+                children()
+                    .iter()
+                    .map(|pid| memory_mb(pid, "VmHWM"))
+                    .sum::<u64>(),
             );
         }
     }
