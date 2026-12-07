@@ -5,7 +5,7 @@
 //! at most `GEOENGINE_BENCH_RATE_LIMIT` requests per second (default 20, bursts of twice that)
 //! and the others with HTTP 429, like an object store under load.
 //!
-//! A round reads, like map clients, every 512 px tile of `LIMITED_FILES` files from the limited
+//! A round reads, like map clients, every 512 px tile of `limited_files` files from the limited
 //! server, each tile a query in its own task, as for requests to the server. Each file is its own
 //! dataset, like the items of a STAC collection, so that together they can hold all active
 //! workers of the pool. `UNLIMITED_DELAY` later, it reads all tiles of a file from the other
@@ -23,6 +23,9 @@
 //!
 //! - `GEOENGINE_BENCH_MODE`: `gdal` (default) reads with the GDAL workers; `native` reads with the
 //!   native raster reader and the raster cache, as block reads do, both empty before each round.
+//!
+//! - `GEOENGINE_BENCH_LIMITED_FILES`: `limited_files`, default 4. The native reader reads a file
+//!   with about 2 requests, so the default stays below the limit's burst; 64 files reach it.
 //!
 //! The bench uses no criterion measurement: a round depends on the state of the rate limit, so
 //! the rounds are reported one by one, with their median.
@@ -68,7 +71,6 @@ use std::{
 
 const FILE_SIZE: usize = 2_048;
 const TILE_SIZE: isize = 512;
-const LIMITED_FILES: usize = 4;
 const UNLIMITED_DELAY: Duration = Duration::from_millis(500);
 
 fn env_number<T: std::str::FromStr>(name: &str, default: T) -> T {
@@ -228,12 +230,13 @@ fn main() {
     let mode = std::env::var("GEOENGINE_BENCH_MODE").unwrap_or_else(|_| "gdal".to_string());
     assert!(["gdal", "native"].contains(&mode.as_str()), "mode {mode}");
     let native_reader = (mode == "native").then(common::native_reader);
+    let limited_files = env_number("GEOENGINE_BENCH_LIMITED_FILES", 4_usize);
 
     let directory = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("rate_limits");
     std::fs::create_dir_all(&directory).unwrap();
     let cog = directory.join("cog.tif");
     generate_cog(&cog);
-    let files: Vec<String> = (0..=LIMITED_FILES)
+    let files: Vec<String> = (0..=limited_files)
         .map(|i| format!("file_{i}.tif"))
         .collect();
     for file in &files {
@@ -245,7 +248,7 @@ fn main() {
 
     let limited_server = RangeServer::start_rate_limited(directory.clone(), latency, limit);
     let unlimited_server = RangeServer::start(directory.clone(), latency);
-    let limited: Vec<NamedData> = files[..LIMITED_FILES]
+    let limited: Vec<NamedData> = files[..limited_files]
         .iter()
         .map(|file| add_dataset(&mut env, &limited_server, &directory, file))
         .collect();
@@ -253,10 +256,10 @@ fn main() {
         &mut env,
         &unlimited_server,
         &directory,
-        &files[LIMITED_FILES],
+        &files[limited_files],
     )];
     println!(
-        "mode {mode}, rate limit {requests_per_second} requests/s (bursts of {}), latency {latency:?}, {LIMITED_FILES} limited files of {} tiles",
+        "mode {mode}, rate limit {requests_per_second} requests/s (bursts of {}), latency {latency:?}, {limited_files} limited files of {} tiles",
         limit.burst,
         (FILE_SIZE as isize / TILE_SIZE).pow(2),
     );
