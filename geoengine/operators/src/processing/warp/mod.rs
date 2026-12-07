@@ -368,7 +368,7 @@ impl<O: InitializedRasterOperator> InitializedWarp<O> {
                 .tiling_grid_definition(tiling_specification)
                 .tiling_spatial_grid_definition(),
             poles: if source_srs == target_srs {
-                PoleBounds::default()
+                PoleBounds::none()
             } else {
                 PoleBounds::new(target_srs, source_srs)?
             },

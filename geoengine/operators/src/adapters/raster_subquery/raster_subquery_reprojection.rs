@@ -44,10 +44,15 @@ pub struct TileReprojectionSubqueryGridInfo {
 ///
 /// Computed once per operator: creating the projectors from EPSG:4326 can take milliseconds, and
 /// per sub-query they would also push the projector of the tiles out of the thread's cache.
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy)]
 pub struct PoleBounds([Option<(Coordinate2D, SpatialPartition2D)>; 2]);
 
 impl PoleBounds {
+    /// No poles, e.g. if the input and output spatial references are the same.
+    pub fn none() -> Self {
+        Self([None, None])
+    }
+
     /// # Errors
     /// If there is no projection from EPSG:4326 into `out_srs` or `in_srs`.
     pub fn new(out_srs: SpatialReference, in_srs: SpatialReference) -> Result<Self> {
@@ -63,7 +68,7 @@ impl PoleBounds {
         });
         // most outputs, e.g. EPSG:3857, have no pole, so they need no projector into `in_srs`
         if poles.iter().all(Option::is_none) {
-            return Ok(Self::default());
+            return Ok(Self::none());
         }
 
         let to_in = DefaultCoordinateProjector::from_known_srs(wgs84, in_srs)?;
@@ -732,7 +737,7 @@ mod tests {
             state: TileReprojectionSubqueryGridInfo {
                 in_spatial_grid: tiling_grid.tiling_spatial_grid_definition(),
                 out_spatial_grid: tiling_grid.tiling_spatial_grid_definition(),
-                poles: PoleBounds::default(),
+                poles: PoleBounds::none(),
             },
             _phantom_data: PhantomData,
         };
@@ -832,7 +837,7 @@ mod tests {
             state: TileReprojectionSubqueryGridInfo {
                 in_spatial_grid,
                 out_spatial_grid,
-                poles: PoleBounds::default(),
+                poles: PoleBounds::none(),
             },
             _phantom_data: PhantomData,
         };
@@ -945,7 +950,7 @@ mod tests {
             state: TileReprojectionSubqueryGridInfo {
                 in_spatial_grid: tiling_grid.tiling_spatial_grid_definition(),
                 out_spatial_grid: tiling_grid.tiling_spatial_grid_definition(),
-                poles: PoleBounds::default(),
+                poles: PoleBounds::none(),
             },
             _phantom_data: PhantomData,
         };
@@ -1063,7 +1068,7 @@ mod tests {
             state: TileReprojectionSubqueryGridInfo {
                 in_spatial_grid: tiling_grid.tiling_spatial_grid_definition(),
                 out_spatial_grid,
-                poles: PoleBounds::default(),
+                poles: PoleBounds::none(),
             },
             _phantom_data: PhantomData,
         };
