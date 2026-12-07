@@ -172,6 +172,10 @@ where
     }
 }
 
+/// The latitude of the poles, as in GDAL's warper: some projections fail to round-trip the longitude
+/// at exactly ±90°.
+const POLE_LATITUDE: f64 = 89.9999;
+
 /// The poles of the earth in `from` and the bounds they cover in `to`, which the projected outline
 /// of bounds around a pole misses (see [`PoleBounds::extend`]).
 ///
@@ -189,18 +193,49 @@ impl PoleBounds {
     /// Without a projection from EPSG:4326 into `from` or `to`, e.g. between spatial references
     /// of another celestial body, no pole is known and bounds are projected by their outline only.
     pub fn new<P: CoordinateProjection>(from: SpatialReference, to: SpatialReference) -> Self {
+        Self::sampled::<P>(from, to, [POLE_LATITUDE, -POLE_LATITUDE], (-180., 180.))
+    }
+
+    /// As [`PoleBounds::new`], but within the area of use of `to`, for projecting the bounds of a
+    /// whole raster or query into `to`: where `to` cannot show a pole, e.g. Web Mercator, the
+    /// bounds reach to the edge of the area of use towards it. Without a known area of use, no pole.
+    fn in_area_of_use<P: CoordinateProjection>(
+        from: SpatialReference,
+        to: SpatialReference,
+    ) -> Self {
+        let Ok(area) = to.area_of_use::<SpatialPartition2D>() else {
+            return Self::none();
+        };
+        let (lower_left, upper_right) = (area.lower_left(), area.upper_right());
+        Self::sampled::<P>(
+            from,
+            to,
+            [
+                upper_right.y.min(POLE_LATITUDE),
+                lower_left.y.max(-POLE_LATITUDE),
+            ],
+            (lower_left.x, upper_right.x),
+        )
+    }
+
+    /// The poles of `from`, each with the bounds in `to` of its latitude in `to_latitudes` (north,
+    /// south) between the `longitudes`.
+    fn sampled<P: CoordinateProjection>(
+        from: SpatialReference,
+        to: SpatialReference,
+        to_latitudes: [f64; 2],
+        (min_longitude, max_longitude): (f64, f64),
+    ) -> Self {
         let wgs84 = SpatialReference::epsg_4326();
         let finite = |c: &Coordinate2D| c.x.is_finite() && c.y.is_finite();
         let Ok(to_from) = P::from_known_srs(wgs84, from) else {
             return Self::none();
         };
-        // as in GDAL's warper: some projections fail to round-trip the longitude at exactly ±90°
-        let poles = [89.9999, -89.9999].map(|latitude| {
+        let poles = [POLE_LATITUDE, -POLE_LATITUDE].map(|latitude| {
             to_from
                 .project_coordinate(Coordinate2D::new(0., latitude))
                 .ok()
                 .filter(finite)
-                .map(|pole| (latitude, pole))
         });
         // most spatial references, e.g. EPSG:3857, have no pole, so they need no projector into `to`
         if poles.iter().all(Option::is_none) {
@@ -210,15 +245,18 @@ impl PoleBounds {
         let Ok(to_to) = P::from_known_srs(wgs84, to) else {
             return Self::none();
         };
-        Self(poles.map(|pole| {
-            let (latitude, pole) = pole?;
-            // the pole is a point in `to`, a line (geographic) or an arc (e.g. Albers with a central
-            // meridian), so it is sampled at every degree; a pole outside of the area of use of `to`
-            // is left out
-            let to_bounds = (-180..=180)
-                .filter_map(|longitude| {
+        // at every degree, since the pole is a point in `to`, a line (geographic) or an arc (e.g.
+        // Albers with a central meridian)
+        let steps = ((max_longitude - min_longitude).ceil() as usize).max(1);
+        Self(std::array::from_fn(|i| {
+            let (pole, latitude) = (poles[i]?, to_latitudes[i]);
+            // a pole outside of the area of use of `to` has no pixels
+            let to_bounds = (0..=steps)
+                .filter_map(|step| {
+                    let longitude = min_longitude
+                        + (max_longitude - min_longitude) * step as f64 / steps as f64;
                     to_to
-                        .project_coordinate(Coordinate2D::new(f64::from(longitude), latitude))
+                        .project_coordinate(Coordinate2D::new(longitude, latitude))
                         .ok()
                         .filter(finite)
                 })
@@ -233,7 +271,11 @@ impl PoleBounds {
     ///
     /// # Errors
     /// Never for valid `projected` bounds.
-    pub fn extend<A: AxisAlignedRectangle>(&self, bounds: &A, projected: A) -> Result<A> {
+    pub fn extend<B, A>(&self, bounds: &B, projected: A) -> Result<A>
+    where
+        B: AxisAlignedRectangle,
+        A: AxisAlignedRectangle,
+    {
         let (lower_left, upper_right) = (bounds.lower_left(), bounds.upper_right());
         let (mut min, mut max) = (projected.lower_left(), projected.upper_right());
         for (pole, to_bounds) in self.0.iter().flatten() {
@@ -306,6 +348,9 @@ where
                 .collect();
 
         let out = MultiPoint::new(proj_outline_coordinates)?.spatial_bounds();
+        // the outline misses a pole inside the bounds
+        let out = PoleBounds::in_area_of_use::<P>(projector.source_srs(), projector.target_srs())
+            .extend(&clipped_bbox, out)?;
 
         ensure!(
             out.size_x() > 0. && out.size_y() > 0.,
@@ -445,11 +490,15 @@ pub fn reproject_spatial_grid_bounds<P: CoordinateProjection, A: AxisAlignedRect
 ) -> Result<Option<A>> {
     const SAMPLE_POINT_STEPS: usize = 2;
 
+    // the outline and the sample points miss a pole inside the grid
+    let poles = PoleBounds::in_area_of_use::<P>(projector.source_srs(), projector.target_srs());
+    let spatial_partition = spatial_grid.spatial_partition();
+
     // First, try to reproject the bounds:
-    let full_bounds: std::result::Result<BoundingBox2D, error::Error> = spatial_grid
-        .spatial_partition()
+    let full_bounds: std::result::Result<BoundingBox2D, error::Error> = spatial_partition
         .as_bbox()
-        .reproject(projector);
+        .reproject(projector)
+        .and_then(|projected| poles.extend(&spatial_partition, projected));
 
     if let Ok(projected_bounds) = full_bounds {
         let res = A::from_min_max(
@@ -486,7 +535,10 @@ pub fn reproject_spatial_grid_bounds<P: CoordinateProjection, A: AxisAlignedRect
         return Ok(None);
     }
     // Then, the maximum bounding box is generated from the valid coordinates.
-    let out = MultiPoint::new(proj_outline_coordinates)?.spatial_bounds();
+    let out = poles.extend(
+        &spatial_partition,
+        MultiPoint::new(proj_outline_coordinates)?.spatial_bounds(),
+    )?;
     // Finally, the requested bound type is returned.
     Some(A::from_min_max(out.lower_left(), out.upper_right())).transpose()
 }
@@ -763,6 +815,37 @@ mod tests {
     use float_cmp::{approx_eq, assert_approx_eq};
 
     use super::*;
+
+    /// The outline of bounds around a pole stays below it and misses longitudes.
+    #[test]
+    fn it_reprojects_bounds_around_a_pole_with_the_pole() {
+        let ups_north = SpatialReference::new(SpatialReferenceAuthority::Epsg, 5041);
+        let around_pole = SpatialPartition2D::new_unchecked(
+            (500_000., 3_500_000.).into(),
+            (3_500_000., 500_000.).into(),
+        );
+        let reprojected = |to| {
+            around_pole
+                .reproject_clipped(
+                    &DefaultCoordinateProjector::from_known_srs(ups_north, to).unwrap(),
+                )
+                .unwrap()
+                .unwrap()
+        };
+
+        let geographic = reprojected(SpatialReference::epsg_4326());
+        assert!(geographic.upper_left().y >= 89.99, "{geographic:?}");
+        assert!(geographic.upper_left().x <= -179.9, "{geographic:?}");
+        assert!(geographic.lower_right().x >= 179.9, "{geographic:?}");
+
+        // Web Mercator cannot show the pole: up to the edge of its area of use, far above the
+        // outline at about 76°
+        let mercator = reprojected(SpatialReference::new(SpatialReferenceAuthority::Epsg, 3857));
+        assert!(
+            mercator.upper_left().y >= 0.999 * 20_037_508.,
+            "{mercator:?}"
+        );
+    }
 
     /// In Albers with a central meridian of −96°, the pole is an arc that a few longitudes miss.
     #[test]

@@ -1469,6 +1469,108 @@ mod tests {
         }
     }
 
+    /// The outline of a source around a pole stays below the pole and misses longitudes in
+    /// EPSG:4326, so the output must be computed with the pole, as GDAL's suggested warp output. Web
+    /// Mercator cannot show the pole, so its output reaches to the edge of its area of use.
+    #[tokio::test]
+    async fn it_reaches_the_pole_of_a_source_around_it() {
+        use geoengine_datatypes::primitives::AxisAlignedRectangle;
+
+        let mut exe_ctx = MockExecutionContext::test_default();
+        let ndvi = GdalSource {
+            params: GdalSourceParameters::new(add_ndvi_dataset(&mut exe_ctx)),
+        }
+        .typed();
+        let epsg = |code| {
+            SpatialReference::new(
+                geoengine_datatypes::spatial_reference::SpatialReferenceAuthority::Epsg,
+                code,
+            )
+        };
+        // April 2014 only
+        let time = TimeInterval::new_unchecked(1_396_310_400_000, 1_396_310_400_001);
+
+        // UPS North and UPS South, each around its pole
+        for (ups, sign) in [(5041, 1.), (5042, -1.)] {
+            let source = warp(
+                ndvi.clone(),
+                WarpParams {
+                    target_spatial_reference: Some(epsg(ups)),
+                    output_resolution: Some(SpatialResolution::new_unchecked(50_000., 50_000.)),
+                    ..WarpParams::default()
+                },
+            );
+            // the target, its resolution and the x and y of the edge of its area of use
+            for (target, resolution, edge) in [
+                (4326, 0.5, Coordinate2D::new(180., 90.)),
+                (3857, 50_000., Coordinate2D::new(20_037_508., 20_037_508.)),
+            ] {
+                let operator = warp(
+                    source.clone(),
+                    WarpParams {
+                        target_spatial_reference: Some(epsg(target)),
+                        output_resolution: Some(SpatialResolution::new_unchecked(
+                            resolution, resolution,
+                        )),
+                        ..WarpParams::default()
+                    },
+                );
+                let grid = operator
+                    .clone()
+                    .initialize(ProcessingGraphOperatorPath::initialize_root(), &exe_ctx)
+                    .await
+                    .unwrap()
+                    .result_descriptor()
+                    .spatial_grid
+                    .tiling_grid_definition(exe_ctx.tiling_specification)
+                    .tiling_spatial_grid_definition();
+                let bounds = grid.spatial_partition();
+                let pole_y = if sign > 0. {
+                    bounds.upper_left().y
+                } else {
+                    bounds.lower_right().y
+                };
+                assert!(
+                    bounds.upper_left().x <= -0.999 * edge.x
+                        && bounds.lower_right().x >= 0.999 * edge.x
+                        && pole_y * sign >= 0.999 * edge.y,
+                    "EPSG:{ups} → EPSG:{target}: {bounds:?}"
+                );
+
+                // the row at the pole, or at the edge of the area of use, has data at every
+                // longitude; the grid may reach beyond it
+                let pole_row = grid
+                    .geo_transform()
+                    .coordinate_to_grid_idx_2d((0., sign * 0.9999 * edge.y).into())
+                    .y();
+                let grid_bounds = grid.grid_bounds();
+                let row = GridBoundingBox2D::new_unchecked(
+                    [pole_row, grid_bounds.x_min()],
+                    [pole_row, grid_bounds.x_max()],
+                );
+                let (_, tiles) = query(operator, &exe_ctx, time, Some(row)).await;
+                let mut valid = 0;
+                for tile in &tiles {
+                    let tile_bounds = tile.tile_information().global_pixel_bounds();
+                    let Some(pixels) = row.intersection(&tile_bounds) else {
+                        continue;
+                    };
+                    for global_idx in grid_idx_iter_2d(&pixels) {
+                        let tile_idx = global_idx - tile_bounds.min_index();
+                        if tile.get_at_grid_index(tile_idx).unwrap().is_some() {
+                            valid += 1;
+                        }
+                    }
+                }
+                assert_eq!(
+                    valid,
+                    grid_bounds.x_max() - grid_bounds.x_min() + 1,
+                    "EPSG:{ups} → EPSG:{target}"
+                );
+            }
+        }
+    }
+
     #[tokio::test]
     async fn it_reads_an_overview_level_for_a_coarser_output() {
         let mut exe_ctx = MockExecutionContext::test_default();
