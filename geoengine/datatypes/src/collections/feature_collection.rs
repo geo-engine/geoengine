@@ -1518,11 +1518,19 @@ where
 ///
 /// The Arrow schema is not serialized, since it follows from the `types` and the geometry type.
 /// Non-finite floats are written as the strings `"NaN"`, `"inf"` and `"-inf"`, since JSON has no numbers for them.
+/// This also applies to the coordinates of the geometries.
+///
+/// Floats survive the round trip bit for bit, since `serde_json` writes them in their shortest form
+/// and parses them correctly rounded (feature `float_roundtrip`).
 mod table_serde {
     use super::*;
-    use arrow::datatypes::Schema;
-    use arrow::json::{ReaderBuilder, WriterBuilder, writer::JsonArray};
+    use arrow::datatypes::{FieldRef, Schema};
+    use arrow::json::writer::{
+        Encoder, EncoderFactory, EncoderOptions, JsonArray, NullableEncoder,
+    };
+    use arrow::json::{ReaderBuilder, WriterBuilder};
     use arrow::record_batch::RecordBatch;
+    use arrow_array::cast::AsArray;
     use serde::Serializer;
     use serde::ser::Error as _;
     use serde_json::Value;
@@ -1543,6 +1551,7 @@ mod table_serde {
     {
         let mut writer = WriterBuilder::new()
             .with_explicit_nulls(true)
+            .with_encoder_factory(Arc::new(TableEncoderFactory))
             .build::<_, JsonArray>(Vec::new());
         writer
             .write(&RecordBatch::from(table))
@@ -1552,8 +1561,6 @@ mod table_serde {
         let mut rows: Vec<Row> =
             serde_json::from_slice(&writer.into_inner()).map_err(S::Error::custom)?;
 
-        write_non_finite_floats_as_strings(table, &mut rows);
-
         // the column order of the table depends on a `HashMap`
         for row in &mut rows {
             row.sort_keys();
@@ -1562,18 +1569,42 @@ mod table_serde {
         serializer.collect_seq(rows)
     }
 
-    /// The JSON writer writes non-finite floats as `null`, but the reader parses these strings.
-    fn write_non_finite_floats_as_strings(table: &StructArray, rows: &mut [Row]) {
-        for (field, column) in table.fields().iter().zip(table.columns()) {
-            let Some(floats) = column.as_any().downcast_ref::<Float64Array>() else {
-                continue;
+    /// Replaces the encoders of the JSON writer whose output the JSON reader cannot read back unchanged.
+    ///
+    /// The writer also asks it for the values of lists, e.g., the coordinates of the geometries.
+    #[derive(Debug)]
+    struct TableEncoderFactory;
+
+    impl EncoderFactory for TableEncoderFactory {
+        fn make_default_encoder<'a>(
+            &self,
+            _field: &'a FieldRef,
+            array: &'a dyn Array,
+            _options: &'a EncoderOptions,
+        ) -> Result<Option<NullableEncoder<'a>>, ArrowError> {
+            let encoder: Box<dyn Encoder + 'a> = match array.data_type() {
+                DataType::Float64 => Box::new(FloatEncoder(array.as_primitive::<Float64Type>())),
+                _ => return Ok(None),
             };
 
-            for (row, value) in rows.iter_mut().zip(floats) {
-                if let Some(value) = value.filter(|value| !value.is_finite()) {
-                    row.insert(field.name().clone(), Value::String(value.to_string()));
-                }
-            }
+            Ok(Some(NullableEncoder::new(encoder, array.nulls().cloned())))
+        }
+    }
+
+    /// Writes non-finite floats as strings, since the JSON writer would write them as `null`.
+    struct FloatEncoder<'a>(&'a Float64Array);
+
+    impl Encoder for FloatEncoder<'_> {
+        fn encode(&mut self, idx: usize, out: &mut Vec<u8>) {
+            let value = self.0.value(idx);
+
+            let result = if value.is_finite() {
+                serde_json::to_writer(out, &value)
+            } else {
+                serde_json::to_writer(out, &value.to_string())
+            };
+
+            result.expect("writing a float or a string to a `Vec` should not fail");
         }
     }
 
@@ -1724,7 +1755,7 @@ mod tests {
     use super::*;
 
     use crate::collections::DataCollection;
-    use crate::primitives::{MultiPoint, MultiPolygon, NoGeometry};
+    use crate::primitives::{MultiLineString, MultiPoint, MultiPolygon, NoGeometry};
 
     #[test]
     fn is_reserved_name() {
@@ -1904,6 +1935,132 @@ mod tests {
         assert!(serialized.starts_with(
             r#"{"table":[{"__geometry":[[0.0,0.1]],"__time":[0,1],"bool":true,"category":null,"date":"#
         ));
+    }
+
+    fn json_round_trip<G>(collection: &FeatureCollection<G>) -> FeatureCollection<G>
+    where
+        G: Geometry + ArrowTyped,
+    {
+        let serialized = serde_json::to_string(collection).unwrap();
+        let deserialized: FeatureCollection<G> = serde_json::from_str(&serialized).unwrap();
+
+        assert!(deserialized.equals_ignoring_cache_hint(collection));
+
+        deserialized
+    }
+
+    fn assert_bitwise_eq(actual: impl IntoIterator<Item = f64>, expected: &[f64]) {
+        let actual: Vec<u64> = actual.into_iter().map(f64::to_bits).collect();
+        let expected: Vec<u64> = expected.iter().copied().map(f64::to_bits).collect();
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn it_round_trips_floats_bit_exactly() {
+        let mut state = 0x2545_f491_4f6c_dd1d_u64;
+        let mut floats: Vec<f64> = std::iter::from_fn(|| {
+            // xorshift
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            Some(f64::from_bits(state))
+        })
+        .filter(|value| value.is_finite())
+        .take(10_000)
+        .collect();
+        floats.extend([
+            0.1 + 0.2,
+            -0.0,
+            f64::MAX,
+            f64::MIN,
+            f64::MIN_POSITIVE,
+            f64::MIN_POSITIVE / 3.0, // subnormal
+            f64::from_bits(1),
+            f64::EPSILON,
+            f64::from_bits(0x000f_ffff_ffff_ffff), // largest subnormal
+        ]);
+
+        let collection = FeatureCollection::<MultiPoint>::from_data(
+            floats
+                .iter()
+                .map(|&value| MultiPoint::new(vec![(value, -value).into()]).unwrap())
+                .collect(),
+            vec![TimeInterval::new(0, 1).unwrap(); floats.len()],
+            [("float".to_string(), FeatureData::Float(floats.clone()))]
+                .into_iter()
+                .collect(),
+            CacheHint::no_cache(),
+        )
+        .unwrap();
+
+        let deserialized = json_round_trip(&collection);
+
+        let FeatureDataRef::Float(column) = deserialized.data("float").unwrap() else {
+            panic!("the column should be a float column");
+        };
+        assert_bitwise_eq(column.as_ref().iter().copied(), &floats);
+        assert_bitwise_eq(
+            deserialized
+                .coordinates()
+                .iter()
+                .map(|coordinate| coordinate.x),
+            &floats,
+        );
+        assert_bitwise_eq(
+            deserialized
+                .coordinates()
+                .iter()
+                .map(|coordinate| -coordinate.y),
+            &floats,
+        );
+    }
+
+    #[test]
+    fn it_round_trips_non_finite_coordinates() {
+        fn assert_non_finite_coordinates(coordinates: &[Coordinate2D]) {
+            assert!(coordinates[1].x.is_nan());
+            assert_eq!(coordinates[1].y, f64::INFINITY);
+            assert_eq!(coordinates[2].x, f64::NEG_INFINITY);
+        }
+
+        let non_finite_coordinates: Vec<Coordinate2D> = vec![
+            (0.0, 0.0).into(),
+            (f64::NAN, f64::INFINITY).into(),
+            (f64::NEG_INFINITY, 1.0).into(),
+            (0.0, 0.0).into(),
+        ];
+
+        let points = FeatureCollection::<MultiPoint>::from_data(
+            vec![MultiPoint::new(non_finite_coordinates.clone()).unwrap()],
+            vec![TimeInterval::new(0, 1).unwrap()],
+            HashMap::new(),
+            CacheHint::no_cache(),
+        )
+        .unwrap();
+        let serialized = serde_json::to_value(&points).unwrap();
+        assert_eq!(
+            serialized["table"][0]["__geometry"],
+            serde_json::json!([[0.0, 0.0], ["NaN", "inf"], ["-inf", 1.0], [0.0, 0.0]])
+        );
+        assert_non_finite_coordinates(json_round_trip(&points).coordinates());
+
+        let lines = FeatureCollection::<MultiLineString>::from_data(
+            vec![MultiLineString::new(vec![non_finite_coordinates.clone()]).unwrap()],
+            vec![TimeInterval::new(0, 1).unwrap()],
+            HashMap::new(),
+            CacheHint::no_cache(),
+        )
+        .unwrap();
+        assert_non_finite_coordinates(json_round_trip(&lines).coordinates());
+
+        let polygons = FeatureCollection::<MultiPolygon>::from_data(
+            vec![MultiPolygon::new(vec![vec![non_finite_coordinates]]).unwrap()],
+            vec![TimeInterval::new(0, 1).unwrap()],
+            HashMap::new(),
+            CacheHint::no_cache(),
+        )
+        .unwrap();
+        assert_non_finite_coordinates(json_round_trip(&polygons).coordinates());
     }
 
     #[test]
