@@ -5,7 +5,7 @@
 //! (default 20) before an answer. The files are links to one file, so they cost no disk, but every
 //! user downloads and caches its own. A user opens `VIEWS` views of 4 by 3 tiles of 512 pixels at
 //! full resolution, one after the other at places of its own, the tiles of a view at once, as a
-//! map client does. All users start together.
+//! map client does. All users start together, or one after the other with a stagger.
 //!
 //! It prints per mode and number of users: the time until all are done, the mean, the median and
 //! the 95th percentile of the tiles' times, the requests and megabytes the server sent, the busy cores of
@@ -15,6 +15,7 @@
 //! - `GEOENGINE_BENCH_USERS`: the numbers of users, default `1,8,32`.
 //! - `GEOENGINE_BENCH_FILE`: `tif` (default) or `jp2`.
 //! - `GEOENGINE_BENCH_MODES`: `block` (GDAL workers with block reads) and `native`; default both.
+//! - `GEOENGINE_BENCH_STAGGER_MS`: user n starts n times this later, default 0: all at once.
 //! - `GEOENGINE_BENCH_NATIVE_CACHE_MB`, `GEOENGINE_BENCH_JP2_THREADS`,
 //!   `GEOENGINE_BENCH_DECODE_THREADS`, `GEOENGINE_BENCH_CONNECTIONS`: the native reader's byte
 //!   cache, threads per JPEG 2000 decode, decode threads in all, and connections per host
@@ -117,6 +118,7 @@ async fn read_all(
     datasets: &[NamedData],
     cache: &Arc<NewRasterCacheEnum>,
     native: Option<&Arc<NativeRasterReader>>,
+    stagger: Duration,
 ) -> Vec<Duration> {
     let mut users = Vec::new();
     for (user, data) in datasets.iter().enumerate() {
@@ -157,7 +159,9 @@ async fn read_all(
                 tiles
             })
             .collect();
+        let start = stagger * u32::try_from(user).unwrap();
         users.push(tokio::spawn(async move {
+            tokio::time::sleep(start).await;
             let mut times = Vec::new();
             for view in views {
                 let tiles = view.into_iter().map(|(window, query_ctx)| {
@@ -261,6 +265,7 @@ fn main() {
         .map(|n| n.parse().unwrap())
         .collect();
     let modes = env_or("GEOENGINE_BENCH_MODES", "block,native".to_string());
+    let stagger = Duration::from_millis(env_or("GEOENGINE_BENCH_STAGGER_MS", 0));
 
     // one name per user for the one file
     let directory = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("read_load");
@@ -301,7 +306,7 @@ fn main() {
             let (start, cpu) = (Instant::now(), cpu_seconds());
             let mut times =
                 env.runtime
-                    .block_on(read_all(&env, &datasets[..count], &cache, native));
+                    .block_on(read_all(&env, &datasets[..count], &cache, native, stagger));
             let elapsed = start.elapsed().as_secs_f64();
             let busy_cores = (cpu_seconds() - cpu) / elapsed;
             times.sort();
