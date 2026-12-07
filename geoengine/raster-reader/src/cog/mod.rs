@@ -15,7 +15,10 @@ use crate::to_usize;
 use async_tiff::ImageFileDirectory;
 use async_tiff::metadata::TiffMetadataReader;
 use async_tiff::metadata::cache::ReadaheadMetadataCache;
-use blocks::{Area, copy_block, copy_mask, fetch_and_decode, into_pixels};
+use async_tiff::reader::Endianness;
+use blocks::{
+    Area, Band, copy_block, copy_mask, fetch_and_decode, fetch_and_decode_band, into_pixels,
+};
 use std::ops::Range;
 use std::sync::Arc;
 use tiff_reader::{TiffReader, from_tiff};
@@ -29,6 +32,7 @@ pub struct Cog {
     file: OpenFile,
     header: Header,
     ifds: LevelIfds,
+    endianness: Endianness,
 }
 
 impl Cog {
@@ -62,14 +66,46 @@ impl Cog {
             .await
             .map_err(|e| from_tiff(&location, e))?;
         let (header, ifds) = header::check(&location, ifds, limits)?;
-        Ok(Self { file, header, ifds })
+        Ok(Self {
+            file,
+            header,
+            ifds,
+            endianness: meta.endianness(),
+        })
     }
 
-    /// The blocks `x` by `y` (in blocks) of `level`, decoded; cropped at the level's edges.
+    /// The decoded `blocks` of `band` (from 0) of the level in `ifd`.
+    async fn fetch_band(
+        &self,
+        reader: &TiffReader,
+        decode: &DecodePool,
+        ifd: &ImageFileDirectory,
+        band: u16,
+        blocks: &[(u64, u64)],
+        location: &str,
+    ) -> Result<Vec<((u64, u64), async_tiff::TypedArray)>> {
+        if self.header.bands == 1 {
+            return fetch_and_decode(reader, decode, ifd, blocks, location).await;
+        }
+        let band = Band {
+            index: band,
+            endianness: self.endianness,
+            data_type: self.header.data_type,
+        };
+        fetch_and_decode_band(reader, decode, ifd, &band, blocks, location).await
+    }
+
+    /// The blocks `x` by `y` (in blocks) of `band` (from 0) of `level`, decoded; cropped at the
+    /// level's edges.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "one read, as the store passes it on"
+    )]
     pub(crate) async fn read_blocks(
         &self,
         source: Arc<ByteSource>,
         decode: &DecodePool,
+        band: u16,
         level: usize,
         x: Range<u64>,
         y: Range<u64>,
@@ -85,6 +121,13 @@ impl Cog {
             }
             .fail();
         };
+        if band >= self.header.bands {
+            return InvalidSnafu {
+                location,
+                message: format!("no band {band}"),
+            }
+            .fail();
+        }
         let (columns, rows) = info.blocks();
         if x.start >= x.end || y.start >= y.end || x.end > columns || y.end > rows {
             return InvalidSnafu {
@@ -110,7 +153,7 @@ impl Cog {
             .clone()
             .flat_map(|by| x.clone().map(move |bx| (bx, by)))
             .collect();
-        let data = fetch_and_decode(&reader, decode, data_ifd, &blocks, &location);
+        let data = self.fetch_band(&reader, decode, data_ifd, band, &blocks, &location);
         let mask = async {
             match mask_ifd {
                 Some(ifd) => fetch_and_decode(&reader, decode, ifd, &blocks, &location)

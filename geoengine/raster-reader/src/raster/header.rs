@@ -73,18 +73,20 @@ pub struct Header {
     pub geo_transform: Option<[f64; 6]>,
     /// the EPSG code of the CRS, if the file names one
     pub epsg: Option<u32>,
-    /// whether a mask says which pixels are valid
+    /// the bands of the raster; a COG of several stores each in blocks of its own
+    pub bands: u16,
+    /// whether a mask says which pixels are valid, the same for all bands
     pub has_mask: bool,
     /// the metadata items of the dataset and its bands
     pub metadata: Vec<MetadataItem>,
 }
 
 impl Header {
-    /// The value of the item `name` of the first band (`sample` 0) with `role`, e.g. "scale".
-    pub fn band_role(&self, role: &str) -> Option<&str> {
+    /// The value of the item of `band` (from 0) with `role`, e.g. "scale".
+    pub fn band_role(&self, band: u16, role: &str) -> Option<&str> {
         self.metadata
             .iter()
-            .find(|item| item.sample == Some(0) && item.role.as_deref() == Some(role))
+            .find(|item| item.sample == Some(u32::from(band)) && item.role.as_deref() == Some(role))
             .map(|item| item.value.as_str())
     }
 }
