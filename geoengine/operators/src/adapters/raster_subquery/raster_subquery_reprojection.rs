@@ -79,13 +79,13 @@ impl PoleBounds {
         };
         Self(poles.map(|pole| {
             let (latitude, pole) = pole?;
-            // in a geographic `in_srs`, the pole is the line of latitude ±90° at every longitude;
-            // a pole outside of the area of use of `in_srs` has no pixels
-            let in_bounds = [-180., 0., 180.]
-                .into_iter()
+            // the pole is a point in `in_srs`, a line (geographic) or an arc (e.g. Albers with a
+            // central meridian), so it is sampled at every degree, once per operator; a pole outside
+            // of the area of use of `in_srs` has no pixels
+            let in_bounds = (-180..=180)
                 .filter_map(|longitude| {
                     to_in
-                        .project_coordinate(Coordinate2D::new(longitude, latitude))
+                        .project_coordinate(Coordinate2D::new(f64::from(longitude), latitude))
                         .ok()
                         .filter(finite)
                 })
@@ -998,6 +998,39 @@ mod tests {
             index_bounds_of_row(&[[3, 7], NO_PIXEL, [1, 9], [2, 4]]),
             Some(GridBoundingBox2D::new_unchecked([1, 4], [3, 9]))
         );
+    }
+
+    /// In Albers with a central meridian of −96°, the pole is an arc that a few longitudes miss.
+    #[test]
+    fn it_bounds_a_pole_that_is_an_arc_in_the_input() {
+        let epsg = |code| {
+            SpatialReference::new(
+                geoengine_datatypes::spatial_reference::SpatialReferenceAuthority::Epsg,
+                code,
+            )
+        };
+        let [Some((_, in_bounds)), _] = PoleBounds::new(epsg(5041), epsg(5070)).0 else {
+            panic!("UPS North has a north pole");
+        };
+
+        let to_albers =
+            DefaultCoordinateProjector::from_known_srs(SpatialReference::epsg_4326(), epsg(5070))
+                .unwrap();
+        // the arc bulges a little between the samples
+        let tolerance = in_bounds.size_x().max(in_bounds.size_y()) / 1000.;
+        let (min, max) = (in_bounds.upper_left(), in_bounds.lower_right());
+        for longitude in (-1800..=1800).map(|l| f64::from(l) / 10.) {
+            let c = to_albers
+                .project_coordinate(Coordinate2D::new(longitude, 89.9999))
+                .unwrap();
+            assert!(
+                c.x >= min.x - tolerance
+                    && c.x <= max.x + tolerance
+                    && c.y >= max.y - tolerance
+                    && c.y <= min.y + tolerance,
+                "{longitude}°: {c:?} is outside of {in_bounds:?}"
+            );
+        }
     }
 
     /// An output tile whose pixels map into an input tile that the queried pixels alone do not touch.
