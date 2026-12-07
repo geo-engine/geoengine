@@ -61,7 +61,8 @@ impl PoleBounds {
         let Ok(to_out) = DefaultCoordinateProjector::from_known_srs(wgs84, out_srs) else {
             return Self::none();
         };
-        let poles = [90., -90.].map(|latitude| {
+        // as in GDAL's warper: some projections fail to round-trip the longitude at exactly ±90°
+        let poles = [89.9999, -89.9999].map(|latitude| {
             to_out
                 .project_coordinate(Coordinate2D::new(0., latitude))
                 .ok()
