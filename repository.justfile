@@ -77,7 +77,8 @@ increase-version-number major="false": common::_clear
 
     @echo "New version: `{{ VERSION_CMD }}`"
 
-    just repo _increase-version-number `{{ VERSION_CMD }}`
+    GEOENGINE_JUST_NO_CLEAR=true \
+        just repo _increase-version-number `{{ VERSION_CMD }}`
 
     git cliff --tag `{{ VERSION_CMD }}` --output CHANGELOG.md
 
