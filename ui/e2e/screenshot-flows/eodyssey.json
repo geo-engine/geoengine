@@ -1,4 +1,4 @@
 {
     "loading": {"block": ["**/main*.js"]},
-    "start": {"steps": [{"wait": 15000}], "mask": [".calendar-open", ".date-strip", ".coverage-status"]}
+    "start": {"time": "2026-04-01T12:00:00Z", "steps": [{"wait": 15000}]}
 }
