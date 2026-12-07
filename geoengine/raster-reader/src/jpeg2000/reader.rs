@@ -553,9 +553,16 @@ impl Jp2 {
                     start + u64::from(length)
                 }
                 _ => {
-                    let (low, low_tile) =
-                        below.map_or((self.main.first_tile_part, 0), |(t, (s, _))| (s, t));
                     let (high, high_tile) = above.map_or((size, tiles), |(t, (s, _))| (s, t));
+                    // a tile out of order may start after a later one; the bounds keep to tiles
+                    // in order
+                    let (low, low_tile) = (0..tile)
+                        .rev()
+                        .find_map(|t| {
+                            let &(start, _) = self.parts[t].get()?;
+                            (start < high).then_some((start, t))
+                        })
+                        .unwrap_or((self.main.first_tile_part.min(high), 0));
                     let guess = if round < GUESSES {
                         let share = (tile - low_tile) as u64;
                         low + (high - low) * share / ((high_tile - low_tile) as u64).max(1)
@@ -583,8 +590,8 @@ impl Jp2 {
     }
 
     /// Keeps the first tile-parts of tiles that start in `bytes` (the file from `base`), and
-    /// skips their further parts. A marker counts only if its fields are plausible and, where the
-    /// window shows it, another tile-part or the end of the codestream follows it.
+    /// skips their further parts. A marker counts only if its fields are plausible and the window
+    /// shows another tile-part or the end of the codestream after it.
     fn scan(&self, location: &str, bytes: &[u8], base: u64) -> Result<()> {
         let size = self.file.size();
         let mut i = 0;
@@ -601,12 +608,15 @@ impl Jp2 {
             let next = usize::try_from(end - base)
                 .ok()
                 .and_then(|n| bytes.get(n..n + 2));
-            let plausible = usize::from(tile) < self.parts.len()
+            // Only a marker that another tile-part or the codestream's end follows counts. One
+            // whose end lies beyond the window may be bytes of a marker segment, e.g. of packet
+            // lengths, and is looked at again by a window that shows its end.
+            let confirmed = usize::from(tile) < self.parts.len()
                 && length >= 14
                 && end <= size
                 && (parts == 0 || part < parts)
-                && next.is_none_or(|n| n == [0xFF, 0x90] || n == [0xFF, 0xD9]);
-            if !plausible {
+                && next.is_some_and(|n| n == [0xFF, 0x90] || n == [0xFF, 0xD9]);
+            if !confirmed {
                 i = at + 2;
                 continue;
             }

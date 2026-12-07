@@ -506,6 +506,84 @@ async fn it_reads_each_band_of_a_file_of_planar_bands_as_gdal_does() {
 }
 
 #[tokio::test]
+async fn it_reads_each_band_of_a_file_of_bands_interleaved_by_pixel_as_gdal_does() {
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    let size = (1000, 700);
+    let variants = [
+        write_bands::<u16>(
+            d,
+            "u16_pixels.tif",
+            "COG",
+            size,
+            3,
+            shifted(noise_u16),
+            &[
+                "COMPRESS=DEFLATE",
+                "PREDICTOR=2",
+                "BLOCKSIZE=256",
+                "INTERLEAVE=PIXEL",
+            ],
+            Some(0.0),
+            false,
+        ),
+        write_bands::<f32>(
+            d,
+            "f32_pixels.tif",
+            "COG",
+            size,
+            2,
+            shifted(noise_f32),
+            &[
+                "COMPRESS=ZSTD",
+                "PREDICTOR=3",
+                "BLOCKSIZE=256",
+                "INTERLEAVE=PIXEL",
+            ],
+            Some(f64::NAN),
+            false,
+        ),
+        // the COG driver's default for bands of bytes: interleaved by pixel, as RGB
+        write_bands::<u8>(
+            d,
+            "u8_rgb_mask.tif",
+            "COG",
+            size,
+            3,
+            shifted(noise_u8),
+            &["COMPRESS=LZW", "BLOCKSIZE=256"],
+            None,
+            true,
+        ),
+        write_bands::<i16>(
+            d,
+            "i16_pixels_big_endian.tif",
+            "GTiff",
+            size,
+            2,
+            shifted(noise_i16),
+            &[
+                "TILED=YES",
+                "BLOCKXSIZE=256",
+                "BLOCKYSIZE=256",
+                "INTERLEAVE=PIXEL",
+                "ENDIANNESS=BIG",
+                "COMPRESS=DEFLATE",
+                "PREDICTOR=2",
+            ],
+            Some(-30_000.0),
+            false,
+        ),
+    ];
+    for path in &variants {
+        let gdal = Dataset::open(path).unwrap();
+        let interleave = gdal.metadata_item("INTERLEAVE", "IMAGE_STRUCTURE");
+        assert_eq!(interleave.as_deref(), Some("PIXEL"), "{}", path.display());
+        assert_equal_to_gdal(path).await;
+    }
+}
+
+#[tokio::test]
 async fn it_downloads_only_the_blocks_of_the_band_it_reads() {
     let dir = tempfile::tempdir().unwrap();
     let path = write_bands::<u16>(
@@ -616,21 +694,6 @@ async fn it_refuses_what_it_does_not_read() {
         None,
         false,
     );
-    let three_bands = {
-        let memory = DriverManager::get_driver_by_name("MEM").unwrap();
-        let dataset = memory
-            .create_with_band_type::<u8, _>("", 300, 300, 3)
-            .unwrap();
-        let path = d.join("rgb.tif");
-        dataset
-            .create_copy(
-                &DriverManager::get_driver_by_name("COG").unwrap(),
-                &path,
-                &RasterCreationOptions::from_iter(["INTERLEAVE=PIXEL".to_string()]),
-            )
-            .unwrap();
-        path
-    };
     let alpha = write_bands::<u8>(
         d,
         "alpha.tif",
@@ -649,12 +712,11 @@ async fn it_refuses_what_it_does_not_read() {
     );
     let strips = test_data("raster/landcover/landcover.tif");
     let palette = test_data("raster/modis_ndvi/MOD13A2_M_NDVI_2014-01-01.TIFF");
-    let (_served, server) = serve(&[&jpeg, &three_bands, &alpha, &strips, &palette]);
+    let (_served, server) = serve(&[&jpeg, &alpha, &strips, &palette]);
     let store = store();
 
     for name in [
         "jpeg.tif",
-        "rgb.tif",
         "alpha.tif",
         "landcover.tif",
         "MOD13A2_M_NDVI_2014-01-01.TIFF",

@@ -74,6 +74,7 @@ approx = { workspace = true }
 async-stream = { workspace = true }
 config = { workspace = true }
 criterion = { workspace = true }
+geoengine-raster-reader = { path = "../raster-reader", features = ["test-server"] }
 httptest = { workspace = true }
 indoc = { workspace = true }
 rand = { workspace = true }

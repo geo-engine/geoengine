@@ -5,7 +5,7 @@ use super::pixels::DataType;
 /// Limits on sizes read from a header, checked before anything is allocated.
 #[derive(Clone, Copy, Debug)]
 pub struct HeaderLimits {
-    /// pixels of one block
+    /// pixels of one block; of a block of bands interleaved by pixel, its samples
     pub max_block_pixels: u64,
     /// decoded bytes of one read
     pub max_decoded_bytes_per_read: u64,
