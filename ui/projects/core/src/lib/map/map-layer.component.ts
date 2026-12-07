@@ -670,7 +670,7 @@ export class OlOgcApiMapTileLayerComponent
 
         effect(() => {
             // a new source brings a new loader, which must start in the state of the current zoom
-            this.tileSource.value();
+            this.tileSource.snapshot(); // unlike `value()`, it does not throw after a failed load
             const maxResolution = this.maxResolution() ?? Infinity;
             // The existing viewport stream emits at move end; canLoad gates queued requests live.
             const valid = maxResolution > 0;
