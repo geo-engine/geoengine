@@ -12,10 +12,10 @@ use crate::decode::DecodePool;
 use crate::error::{InvalidSnafu, LimitExceededSnafu, Result};
 use crate::raster::{Block, Header, HeaderLimits, Pixels};
 use crate::to_usize;
-use async_tiff::ImageFileDirectory;
 use async_tiff::metadata::TiffMetadataReader;
 use async_tiff::metadata::cache::ReadaheadMetadataCache;
 use async_tiff::reader::Endianness;
+use async_tiff::{ImageFileDirectory, TypedArray};
 use blocks::{
     Area, Band, copy_block, copy_mask, fetch_and_decode, fetch_and_decode_band, into_pixels,
 };
@@ -83,7 +83,7 @@ impl Cog {
         band: u16,
         blocks: &[(u64, u64)],
         location: &str,
-    ) -> Result<Vec<((u64, u64), async_tiff::TypedArray)>> {
+    ) -> Result<Vec<((u64, u64), TypedArray)>> {
         if self.header.bands == 1 {
             return fetch_and_decode(reader, decode, ifd, blocks, location).await;
         }
@@ -97,18 +97,13 @@ impl Cog {
 
     /// The blocks `x` by `y` (in blocks) of `band` (from 0) of `level`, decoded; cropped at the
     /// level's edges.
-    #[allow(
-        clippy::too_many_arguments,
-        reason = "one read, as the store passes it on"
-    )]
     pub(crate) async fn read_blocks(
         &self,
         source: Arc<ByteSource>,
         decode: &DecodePool,
         band: u16,
         level: usize,
-        x: Range<u64>,
-        y: Range<u64>,
+        (x, y): (Range<u64>, Range<u64>),
         limits: HeaderLimits,
     ) -> Result<(Block, ReadStats)> {
         let location = self.file.location().to_string();

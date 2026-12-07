@@ -4,10 +4,9 @@ use crate::bytes::Location;
 use crate::bytes::{ByteSource, ByteSourceConfig, Fetch, ReadStats};
 use crate::cog::Cog;
 use crate::decode::DecodePool;
-use crate::error::{Result, UnsupportedSnafu};
+use crate::error::{InvalidSnafu, Result, UnsupportedSnafu};
 use crate::jpeg2000::{Jp2, TileDecoder};
-use crate::raster::Block;
-use crate::raster::HeaderLimits;
+use crate::raster::{Block, Header, HeaderLimits};
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -152,17 +151,45 @@ impl RasterStore {
             .map_err(|e| (*e).clone())
     }
 
-    /// The tiles `x` by `y` of `level` of `jp2`, decoded, and what reading them cost.
+    /// The blocks `x` by `y` (in blocks) of `band` (from 0) of `level` of `cog`, decoded, and what
+    /// reading them cost. A read downloads only the blocks of its band.
     ///
     /// # Errors
-    /// As [`Self::read_blocks`].
-    pub(crate) async fn read_jp2_blocks(
+    /// Fails if the band or the blocks are outside the file, exceed a limit, or cannot be read or
+    /// decoded. [`crate::Error::Changed`] means the file changed: open it again.
+    pub(crate) async fn read_cog_blocks(
         &self,
-        jp2: &Jp2,
+        cog: &Cog,
+        band: u16,
         level: usize,
         x: Range<u64>,
         y: Range<u64>,
     ) -> Result<(Block, ReadStats)> {
+        let (source, limits) = (self.source.clone(), self.limits);
+        cog.read_blocks(source, &self.decode, band, level, (x, y), limits)
+            .await
+    }
+
+    /// The tiles `x` by `y` of `level` of `jp2`, decoded, and what reading them cost. The files
+    /// the reader reads have one band.
+    ///
+    /// # Errors
+    /// As [`Self::read_cog_blocks`].
+    pub(crate) async fn read_jp2_blocks(
+        &self,
+        jp2: &Jp2,
+        band: u16,
+        level: usize,
+        x: Range<u64>,
+        y: Range<u64>,
+    ) -> Result<(Block, ReadStats)> {
+        if band != 0 {
+            return InvalidSnafu {
+                location: jp2.file().location().to_string(),
+                message: format!("no band {band}"),
+            }
+            .fail();
+        }
         let Some(decoder) = &self.decoder else {
             return UnsupportedSnafu {
                 what: format!(
@@ -178,32 +205,6 @@ impl RasterStore {
             &self.decode,
             level,
             (x, y),
-            self.limits,
-        )
-        .await
-    }
-
-    /// The blocks `x` by `y` (in blocks) of `band` (from 0) of `level` of `cog`, decoded, and what
-    /// reading them cost. A read downloads only the blocks of its band.
-    ///
-    /// # Errors
-    /// Fails if the band or the blocks are outside the file, exceed a limit, or cannot be read or
-    /// decoded. [`crate::Error::Changed`] means the file changed: open it again.
-    pub(crate) async fn read_blocks(
-        &self,
-        cog: &Cog,
-        band: u16,
-        level: usize,
-        x: Range<u64>,
-        y: Range<u64>,
-    ) -> Result<(Block, ReadStats)> {
-        cog.read_blocks(
-            self.source.clone(),
-            &self.decode,
-            band,
-            level,
-            x,
-            y,
             self.limits,
         )
         .await
@@ -225,7 +226,7 @@ pub trait RasterFile: Send + Sync + Sized + 'static {
     ) -> impl Future<Output = Result<Arc<Self>>> + Send;
 
     /// The raster's header.
-    fn header(&self) -> &crate::Header;
+    fn header(&self) -> &Header;
 
     /// The blocks `x` by `y` (in blocks) of `band` (from 0) of `level`, decoded, and what reading
     /// them cost. A read downloads only the blocks of its band.
@@ -244,42 +245,14 @@ pub trait RasterFile: Send + Sync + Sized + 'static {
 }
 
 impl RasterFile for Cog {
-    fn open(
-        store: &RasterStore,
-        location: &Location,
-    ) -> impl Future<Output = Result<Arc<Self>>> + Send {
-        store.open_cog(location)
+    async fn open(store: &RasterStore, location: &Location) -> Result<Arc<Self>> {
+        store.open_cog(location).await
     }
 
-    fn header(&self) -> &crate::Header {
+    fn header(&self) -> &Header {
         self.header()
     }
 
-    fn read_blocks(
-        &self,
-        store: &RasterStore,
-        band: u16,
-        level: usize,
-        x: Range<u64>,
-        y: Range<u64>,
-    ) -> impl Future<Output = Result<(Block, ReadStats)>> + Send {
-        store.read_blocks(self, band, level, x, y)
-    }
-}
-
-impl RasterFile for Jp2 {
-    fn open(
-        store: &RasterStore,
-        location: &Location,
-    ) -> impl Future<Output = Result<Arc<Self>>> + Send {
-        store.open_jp2(location)
-    }
-
-    fn header(&self) -> &crate::Header {
-        self.header()
-    }
-
-    /// The files it reads have one band.
     async fn read_blocks(
         &self,
         store: &RasterStore,
@@ -288,13 +261,27 @@ impl RasterFile for Jp2 {
         x: Range<u64>,
         y: Range<u64>,
     ) -> Result<(Block, ReadStats)> {
-        if band != 0 {
-            return crate::error::InvalidSnafu {
-                location: self.file().location().to_string(),
-                message: format!("no band {band}"),
-            }
-            .fail();
-        }
-        store.read_jp2_blocks(self, level, x, y).await
+        store.read_cog_blocks(self, band, level, x, y).await
+    }
+}
+
+impl RasterFile for Jp2 {
+    async fn open(store: &RasterStore, location: &Location) -> Result<Arc<Self>> {
+        store.open_jp2(location).await
+    }
+
+    fn header(&self) -> &Header {
+        self.header()
+    }
+
+    async fn read_blocks(
+        &self,
+        store: &RasterStore,
+        band: u16,
+        level: usize,
+        x: Range<u64>,
+        y: Range<u64>,
+    ) -> Result<(Block, ReadStats)> {
+        store.read_jp2_blocks(self, band, level, x, y).await
     }
 }

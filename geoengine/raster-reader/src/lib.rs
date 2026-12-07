@@ -10,7 +10,8 @@
 //!   the downloads;
 //! - `cog` and `jpeg2000`: one format each, from its header and index to its decoded blocks;
 //! - `raster`: the header and pixels a read returns, whatever the format;
-//! - `store`: the entry point, [`RasterStore`].
+//! - `store`: the entry point, [`RasterStore`], and [`RasterFile`], through which a file of any
+//!   format is opened and read.
 
 mod bytes;
 mod cog;
