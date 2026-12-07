@@ -353,6 +353,10 @@ where
 {
     type RasterType = Q::RasterType;
 
+    fn reads_ahead(&self) -> bool {
+        self.processor.reads_ahead()
+    }
+
     async fn _time_query<'a>(
         &'a self,
         query: TimeInterval,

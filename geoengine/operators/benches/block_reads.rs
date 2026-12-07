@@ -53,7 +53,10 @@
 //!   `view_overview_32` and `view_overview_64` of the single-band cases, 2 and 4 times coarser than
 //!   the files' coarsest overview, which only datasets without declared levels may ask for.
 //!
-//! Modes: `window` queries without the raster cache, `block` with it.
+//! Modes: `window` queries without the raster cache, `block` with it, `tiles` with it and with
+//! the case's operator wrapped in the raster cache operator: its tiles are cached on top of the
+//! blocks. The `cog_scaled` and `cog_neighborhood` cases put an operator on the source, so that
+//! `tiles` caches computed tiles, whose child queries go to the operator and not to the source.
 //! Cold cases clear the GDAL workers and the raster cache before each iteration, untimed; warm
 //! cases keep both. The OS page cache is not cleared; with a local server its cost is small.
 //! Each case prints the requests, bytes served and distinct bytes per file, and the pool and cache
@@ -85,7 +88,9 @@ use geoengine_datatypes::{
     util::Identifier,
 };
 use geoengine_operators::{
-    cache::new_raster_cache::{BlockReadMode, CacheStats, NewRasterCacheEnum},
+    cache::new_raster_cache::{
+        BlockReadMode, CacheStats, ChildQueryPlanning, NewRasterCacheEnum, RasterCacheOperator,
+    },
     engine::{
         BoxRasterQueryProcessor, InitializedRasterOperator, ProcessingGraphOperatorPath,
         QueryContext, QueryProcessor, RasterBandDescriptor, RasterBandDescriptors, RasterOperator,
@@ -245,7 +250,8 @@ fn add_dataset(
             time: Some(TimeInterval::default()),
             params,
             result_descriptor,
-            cache_ttl: None,
+            // so that the `tiles` mode keeps the tiles
+            cache_ttl: Some(CacheTtlSeconds::new(3600)),
         }),
     );
     (name, max_overview_level)
@@ -327,7 +333,17 @@ enum Query {
     Windows(Vec<GridBoundingBox2D>),
     /// Views one after another, each a list of tile queries in the order a client starts them.
     Views(Vec<Vec<GridBoundingBox2D>>),
+    /// An export of the whole scene and, started shortly after it, a view inside of it. The view
+    /// needs tiles that the export computes late in its stream, which a view must not wait for.
+    SceneAndView(Vec<GridBoundingBox2D>),
+    /// The same export twice, the second started shortly after the first. Both compute every
+    /// tile that is not cached yet when they look: this measures the cost of not sharing work
+    /// that is still running.
+    SceneTwice,
 }
+
+/// How long the export runs before the view starts: long enough to look up its first tiles.
+const EXPORT_HEAD_START: Duration = Duration::from_millis(20);
 
 /// When the tiles of the views were done, measured from the start of their view.
 #[derive(Default)]
@@ -414,6 +430,7 @@ impl Counts {
                 stored: self.cache.stored - earlier.cache.stored,
                 inserts_joined: self.cache.inserts_joined - earlier.cache.inserts_joined,
                 reads_joined: self.cache.reads_joined - earlier.cache.reads_joined,
+                box_queries: self.cache.box_queries - earlier.cache.box_queries,
             },
         }
     }
@@ -443,19 +460,85 @@ impl Counts {
 }
 
 /// Runs the queries one after another and returns a hash of all tiles.
+#[allow(
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    reason = "a bench runner; the arguments are its cases"
+)]
 async fn run(
     env: &Env,
     source: TypedRasterOperator,
     bands: u32,
     query: &Query,
     cache: Option<Arc<NewRasterCacheEnum>>,
+    cache_tiles: bool,
     hash_tiles: bool,
     view_times: &Mutex<ViewTimes>,
 ) -> u64 {
-    let processor = source
+    if matches!(query, Query::SceneTwice) {
+        let first = Box::pin(run(
+            env,
+            source.clone(),
+            bands,
+            &Query::Scene,
+            cache.clone(),
+            cache_tiles,
+            hash_tiles,
+            view_times,
+        ));
+        let second = async {
+            tokio::time::sleep(EXPORT_HEAD_START).await;
+            Box::pin(run(
+                env,
+                source,
+                bands,
+                &Query::Scene,
+                cache,
+                cache_tiles,
+                hash_tiles,
+                view_times,
+            ))
+            .await
+        };
+        let (first, second) = tokio::join!(first, second);
+        return first ^ second.rotate_left(1);
+    }
+    if let Query::SceneAndView(view) = query {
+        let export = Box::pin(run(
+            env,
+            source.clone(),
+            bands,
+            &Query::Scene,
+            cache.clone(),
+            cache_tiles,
+            hash_tiles,
+            view_times,
+        ));
+        let view = async {
+            tokio::time::sleep(EXPORT_HEAD_START).await;
+            Box::pin(run(
+                env,
+                source,
+                bands,
+                &Query::Views(vec![view.clone()]),
+                cache,
+                cache_tiles,
+                hash_tiles,
+                view_times,
+            ))
+            .await
+        };
+        let (export, view) = tokio::join!(export, view);
+        return export ^ view.rotate_left(1);
+    }
+
+    let mut processor = source
         .initialize(ProcessingGraphOperatorPath::initialize_root(), &env.exe_ctx)
         .await
         .unwrap();
+    if cache_tiles {
+        processor = RasterCacheOperator::wrap_operator(processor).boxed();
+    }
     let scene = processor
         .result_descriptor()
         .tiling_grid_definition(env.exe_ctx.inner.tiling_specification)
@@ -506,7 +589,9 @@ async fn run(
 
     let windows = match query {
         Query::Windows(windows) => in_grid(windows),
-        Query::Scene | Query::Views(_) => vec![scene],
+        Query::Scene | Query::Views(_) | Query::SceneAndView(_) | Query::SceneTwice => {
+            vec![scene]
+        }
     };
     let query_ctx = new_query_ctx();
 
@@ -751,6 +836,35 @@ fn cog_cases(prefix: &str, data: &NamedData, max_overview_level: u32, size: usiz
     cases
 }
 
+/// An operator on a source: the whole scene, random windows and the views of a map client.
+fn operator_cases(prefix: &str, operator: &TypedRasterOperator, size: usize) -> Vec<Case> {
+    let mut cases = vec![
+        Case::new(
+            format!("{prefix}/scene_512"),
+            operator.clone(),
+            Query::Scene,
+        ),
+        Case::new(
+            format!("{prefix}/windows_256"),
+            operator.clone(),
+            Query::Windows(random_windows(size, RANDOM_WINDOWS)),
+        ),
+    ];
+    cases.extend(view_cases(prefix, operator, size));
+    let mut view = views(size, 0, false);
+    cases.push(Case::new(
+        format!("{prefix}/scene_and_view"),
+        operator.clone(),
+        Query::SceneAndView(view.remove(0)),
+    ));
+    cases.push(Case::new(
+        format!("{prefix}/scene_twice"),
+        operator.clone(),
+        Query::SceneTwice,
+    ));
+    cases
+}
+
 /// A whole scene and a panning session.
 fn jp2_cases(prefix: &str, source: &TypedRasterOperator, size: usize) -> Vec<Case> {
     let mut cases = vec![
@@ -927,6 +1041,44 @@ fn block_reads(c: &mut Criterion) {
     } else {
         let (cog, max_overview_level) = add_dataset(&mut env, &server, &cog(), None);
         cases.extend(cog_cases("cog", &cog, max_overview_level, size));
+        // cheap per pixel, reads exactly its tile
+        cases.extend(operator_cases(
+            "cog_scaled",
+            &common::scale(source(&cog, None), 2., 1.),
+            size,
+        ));
+        // reads a border around its tile, so neighbouring tiles share source tiles
+        cases.extend(operator_cases(
+            "cog_neighborhood",
+            &common::neighborhood_sum(source(&cog, None), 3),
+            size,
+        ));
+        // 225 input pixels per output pixel: a tile costs CPU time, not I/O
+        cases.extend(operator_cases(
+            "cog_neighborhood_15",
+            &common::neighborhood_sum(source(&cog, None), 15),
+            size,
+        ));
+        // runs sub-queries of its own, with the same permits as the cache's stripes
+        cases.extend(operator_cases(
+            "cog_mercator",
+            &common::mercator(source(&cog, None)),
+            size,
+        ));
+        // four bands per tile: the largest buffers of the merge
+        cases.extend(
+            operator_cases(
+                "cog_stack4",
+                &common::stack(
+                    (1..=4)
+                        .map(|slope| common::scale(source(&cog, None), f64::from(slope), 0.))
+                        .collect(),
+                ),
+                size,
+            )
+            .into_iter()
+            .map(|case| case.bands(4)),
+        );
         if std::env::var_os("GEOENGINE_BENCH_JP2").is_some() {
             let jp2 = jp2();
             for (suffix, open_option) in TILE_AS_BLOCK {
@@ -944,10 +1096,20 @@ fn block_reads(c: &mut Criterion) {
     let cache_bytes = std::env::var("GEOENGINE_BENCH_CACHE_MB")
         .map_or(CACHE_BYTES, |mb| mb.parse::<usize>().unwrap() << 20);
     // blocks live longer than a run, so that warm runs stay warm
+    let settings = common::settings();
+    let defaults = ChildQueryPlanning::default();
     let cache = Arc::new(
         NewRasterCacheEnum::new_lru(cache_bytes)
             .with_min_block_ttl(CacheTtlSeconds::new(3600))
-            .with_block_read_mode(BlockReadMode::On),
+            .with_block_read_mode(BlockReadMode::On)
+            .with_child_query_planning(ChildQueryPlanning {
+                plan_window_tiles: common::setting(
+                    &settings,
+                    "cache.plan_window_tiles",
+                    defaults.plan_window_tiles,
+                ),
+                ..defaults
+            }),
     );
     let hashes: Mutex<BTreeMap<String, u64>> = Mutex::default();
 
@@ -964,7 +1126,11 @@ fn block_reads(c: &mut Criterion) {
         if !only.is_empty() && !only.split(',').any(|name| case.name == name) {
             continue;
         }
-        for (mode, use_cache) in [("window", false), ("block", true)] {
+        for (mode, use_cache, cache_tiles) in [
+            ("window", false, false),
+            ("block", true, false),
+            ("tiles", true, true),
+        ] {
             if !modes.is_empty() && !modes.split(',').any(|name| mode == name) {
                 continue;
             }
@@ -987,6 +1153,7 @@ fn block_reads(c: &mut Criterion) {
                                 case.bands,
                                 &case.query,
                                 use_cache.then(|| cache.clone()),
+                                cache_tiles,
                                 hash_tiles,
                                 view_times,
                             )
@@ -1017,6 +1184,10 @@ fn block_reads(c: &mut Criterion) {
                             seconds.push(start.elapsed().as_secs_f64());
                         }
                         println!("{id}: rounds {seconds:.3?} s");
+                        println!(
+                            "{id}: {} box queries since start",
+                            cache.stats().box_queries
+                        );
                         Counts::now(server, pool, cache).since(before).print(
                             &id,
                             "per round",
@@ -1039,6 +1210,7 @@ fn block_reads(c: &mut Criterion) {
                         case.bands,
                         &case.query,
                         use_cache.then(|| cache.clone()),
+                        cache_tiles,
                         true,
                         view_times,
                     )
@@ -1079,6 +1251,7 @@ fn block_reads(c: &mut Criterion) {
                                         case.bands,
                                         &case.query,
                                         use_cache.then(|| cache.clone()),
+                                        cache_tiles,
                                         false,
                                         view_times,
                                     )

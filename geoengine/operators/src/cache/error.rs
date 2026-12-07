@@ -46,8 +46,11 @@ pub enum CacheError {
     InvalidTypeForRetrieval,
     #[snafu(display("The wrapped operator did not produce a tile for the requested query"))]
     SourceProducedNoTile,
-    #[snafu(display("Could not resolve the time query needed to look up the cache: {message}"))]
-    TimeQueryFailed {
-        message: String,
+    #[snafu(display(
+        "The wrapped operator returned tile {found} where the stream order requires {expected}"
+    ))]
+    UnexpectedTileFromSource {
+        expected: String,
+        found: String,
     },
 }

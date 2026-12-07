@@ -12,26 +12,23 @@ use crate::source::gdal_read::{UnitRead, UnitResult};
 use crate::util::{Result, safe_lock_mutex, safe_read_rwlock, safe_write_rwlock};
 use async_trait::async_trait;
 use dashmap::DashSet;
-use futures::Stream;
-use futures::StreamExt;
-use futures::stream;
 use futures::stream::BoxStream;
 use geoengine_datatypes::primitives::{
-    BandSelection, CacheHint, CacheTtlSeconds, QueryRectangle, RasterQueryRectangle,
-    SpatialResolution, TimeInterval,
+    BandSelection, CacheHint, CacheTtlSeconds, QueryRectangle, SpatialResolution, TimeInterval,
 };
 use geoengine_datatypes::raster::{
-    GridBoundingBox2D, GridIdx2D, Pixel, RasterDataType, RasterTile2D, TileInformation,
+    GridBoundingBox2D, GridIdx2D, GridSize, Pixel, RasterDataType, RasterTile2D, TileInformation,
 };
 use geoengine_datatypes::util::ByteSize;
 use geoengine_datatypes::util::test::TestDefault;
 use std::collections::HashMap;
 use std::collections::HashSet;
-use std::iter;
 use std::num::NonZeroUsize;
-use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
+
+mod merge;
+mod plan;
 
 pub struct NewRasterCache<Store> {
     store: Store,
@@ -39,6 +36,36 @@ pub struct NewRasterCache<Store> {
     min_block_ttl: CacheTtlSeconds,
     /// which files GDAL sources read through file blocks, see [`BlockReadMode`]
     block_read_mode: BlockReadMode,
+    /// how a query groups the tiles it misses into child queries, see [`ChildQueryPlanning`]
+    child_query_planning: ChildQueryPlanning,
+}
+
+/// How a query of the raster cache groups the tiles it misses into child queries. The server
+/// takes it from `[cache] max_open_child_queries` and `plan_window_tiles`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ChildQueryPlanning {
+    /// Child query streams that a cache operator keeps open at the same time. A stream waiting
+    /// for its turn holds its position and the tiles it read ahead, so this bounds memory, not
+    /// work. More streams let fewer, larger child queries cover a scattered cache state.
+    pub max_open_child_queries: NonZeroUsize,
+    /// Tiles (positions × bands) the cache looks up and plans together. A window takes as many
+    /// whole time steps as fit, at least one, and one child query can span them, so a query over
+    /// a small area and many steps does not fall back to one child query per tile. Bounds the
+    /// cache hits a query pins until they are served.
+    pub plan_window_tiles: NonZeroUsize,
+    /// Cached tiles a query decompresses ahead of the stream, and new tiles it compresses into
+    /// the cache beside the stream, each at most.
+    pub tile_read_ahead: NonZeroUsize,
+}
+
+impl Default for ChildQueryPlanning {
+    fn default() -> Self {
+        Self {
+            max_open_child_queries: NonZeroUsize::new(16).expect("not zero"),
+            plan_window_tiles: NonZeroUsize::new(256).expect("not zero"),
+            tile_read_ahead: NonZeroUsize::new(16).expect("not zero"),
+        }
+    }
 }
 
 /// Which files the GDAL sources read through cached file blocks instead of windows.
@@ -81,6 +108,7 @@ impl TestDefault for NewRasterCacheEnum {
             },
             min_block_ttl: CacheTtlSeconds::new(DEFAULT_MIN_BLOCK_TTL_SECONDS),
             block_read_mode: BlockReadMode::Off,
+            child_query_planning: ChildQueryPlanning::default(),
         })
     }
 }
@@ -106,6 +134,7 @@ impl NewRasterCacheEnum {
             },
             min_block_ttl: CacheTtlSeconds::new(DEFAULT_MIN_BLOCK_TTL_SECONDS),
             block_read_mode: BlockReadMode::Off,
+            child_query_planning: ChildQueryPlanning::default(),
         })
     }
 
@@ -121,6 +150,7 @@ impl NewRasterCacheEnum {
             },
             min_block_ttl: CacheTtlSeconds::new(DEFAULT_MIN_BLOCK_TTL_SECONDS),
             block_read_mode: BlockReadMode::Off,
+            child_query_planning: ChildQueryPlanning::default(),
         })
     }
 
@@ -156,6 +186,25 @@ impl NewRasterCacheEnum {
         match &mut self {
             Self::InMemoryCompressedRasterTile2DFifo(cache) => cache.block_read_mode = mode,
             Self::InMemoryCompressedRasterTile2DLru(cache) => cache.block_read_mode = mode,
+        }
+        self
+    }
+
+    /// How queries group the tiles they miss into child queries.
+    pub fn child_query_planning(&self) -> ChildQueryPlanning {
+        match self {
+            Self::InMemoryCompressedRasterTile2DFifo(cache) => cache.child_query_planning,
+            Self::InMemoryCompressedRasterTile2DLru(cache) => cache.child_query_planning,
+        }
+    }
+
+    #[must_use]
+    pub fn with_child_query_planning(mut self, planning: ChildQueryPlanning) -> Self {
+        match &mut self {
+            Self::InMemoryCompressedRasterTile2DFifo(cache) => {
+                cache.child_query_planning = planning;
+            }
+            Self::InMemoryCompressedRasterTile2DLru(cache) => cache.child_query_planning = planning,
         }
         self
     }
@@ -205,6 +254,15 @@ impl NewRasterCacheEnum {
     ) -> Result<()> {
         self.insert(CacheKey::Block(key), T::map_tile_to_enum(tile))
             .await
+    }
+
+    /// Counts a child query for a box of tiles, see [`CacheStats::box_queries`].
+    fn count_box_query(&self) {
+        let counters = match self {
+            NewRasterCacheEnum::InMemoryCompressedRasterTile2DFifo(cache) => &cache.store.counters,
+            NewRasterCacheEnum::InMemoryCompressedRasterTile2DLru(cache) => &cache.store.counters,
+        };
+        counters.box_queries.fetch_add(1, Ordering::Relaxed);
     }
 
     /// The reads of block units that callers share: tiles that miss the same unit read it once.
@@ -736,6 +794,7 @@ struct CacheCounters {
     misses: AtomicU64,
     stored: AtomicU64,
     inserts_joined: AtomicU64,
+    box_queries: AtomicU64,
 }
 
 /// What a cache was asked since it was created.
@@ -749,6 +808,8 @@ pub struct CacheStats {
     pub inserts_joined: u64,
     /// block reads that waited for a read of the same unit another caller had started
     pub reads_joined: u64,
+    /// child queries for a box of missing tiles
+    pub box_queries: u64,
 }
 
 impl<SF, ES> InMemoryCacheStore<SF, ES> {
@@ -760,6 +821,7 @@ impl<SF, ES> InMemoryCacheStore<SF, ES> {
             stored: counters.stored.load(Ordering::Relaxed),
             inserts_joined: counters.inserts_joined.load(Ordering::Relaxed),
             reads_joined: self.block_reads.joined(),
+            box_queries: counters.box_queries.load(Ordering::Relaxed),
         }
     }
 }
@@ -1097,9 +1159,6 @@ where
     }
 }
 
-/// Tiles a query looks up or computes at the same time, like the read-ahead of the GDAL sources.
-const TILE_READ_AHEAD: usize = 16;
-
 pub struct RasterCacheOperator<Source>
 where
     Source: InitializedRasterOperator,
@@ -1114,11 +1173,6 @@ where
     pub fn wrap_operator(source: Source) -> RasterCacheOperator<Source> {
         Self { source }
     }
-}
-
-struct WorkItem {
-    band: Band,
-    tile_info: TileInformation,
 }
 
 impl<Source> InitializedRasterOperator for RasterCacheOperator<Source>
@@ -1206,92 +1260,8 @@ where
             canonic_operator_name,
         })
     }
-
-    fn result_stream<'a>(
-        &'a self,
-        time_intervals: Pin<Box<dyn Stream<Item = Result<TimeInterval>> + Send + 'a>>,
-        work: Vec<WorkItem>,
-        ctx: &'a dyn QueryContext,
-    ) -> Pin<Box<dyn Stream<Item = Result<RasterTile2D<T>>> + Send + 'a>> {
-        let work = Arc::new(work);
-
-        Box::pin(time_intervals.flat_map(
-            move |time_interval| -> Pin<
-                Box<dyn Stream<Item=Result<RasterTile2D<T>>> + Send + 'a>,
-            >   {
-                let work = work.clone();
-
-                let time_interval = match time_interval {
-                    Ok(time_interval) => time_interval,
-                    Err(err) => {
-                        let message = err.to_string();
-
-                        return Box::pin(stream::iter(
-                            iter::once(0).chain(1..work.len()).map(move |_| {
-                                Err(CacheError::TimeQueryFailed { message: message.clone() }.into())
-                            })
-                        ));
-                    }
-                };
-
-                Box::pin(
-                    stream::iter(0..work.len())
-                        .map(move |idx| {
-                            let work = work.clone();
-                            async move { self.cached_tile(&work[idx], time_interval, ctx).await }
-                        })
-                        .buffered(TILE_READ_AHEAD),
-                )
-            },
-        ))
-    }
-
-    async fn cached_tile(
-        &self,
-        job: &WorkItem,
-        time_interval: TimeInterval,
-        ctx: &dyn QueryContext,
-    ) -> Result<RasterTile2D<T>> {
-        let key = CacheKey::Tile((
-            self.canonic_operator_name.clone(),
-            job.band,
-            time_interval,
-            job.tile_info.global_upper_left_pixel_idx(),
-        ));
-
-        let cache_store = ctx
-            .new_raster_cache()
-            .expect("Cache should have been created for this operator");
-
-        if let Some(stored_tile) = cache_store.get(&key).await? {
-            tracing::trace!("Cache HIT for tile {:?}", key);
-            return T::map_enum_to_tile(StorageFormat::load(stored_tile).await?);
-        }
-        tracing::trace!("Cache MISS for tile {:?}", key);
-
-        let mut stream = self
-            .source
-            .query(
-                RasterQueryRectangle::new(
-                    job.tile_info.global_pixel_bounds(),
-                    time_interval,
-                    BandSelection::new_single(job.band),
-                ),
-                ctx,
-            )
-            .await?;
-        let tile = stream
-            .next()
-            .await
-            .ok_or(CacheError::SourceProducedNoTile)??;
-
-        let tile_to_cache = T::map_tile_to_enum(tile.clone());
-        if let Err(err) = cache_store.insert(key, tile_to_cache).await {
-            tracing::warn!("Failed to populate raster cache: {err}");
-        }
-        Ok(tile)
-    }
 }
+
 #[async_trait]
 impl<T> QueryProcessor for RasterCacheQueryProcessor<T>
 where
@@ -1307,29 +1277,42 @@ where
         query: QueryRectangle<Self::SpatialBounds, Self::Selection>,
         ctx: &'a dyn QueryContext,
     ) -> Result<BoxStream<'a, Result<Self::Output>>> {
-        let tiling_spec = ctx.tiling_specification();
-        let result_descriptor = self.result_descriptor();
+        let cache = ctx
+            .new_raster_cache()
+            .expect("Cache should have been created for this operator");
 
-        let time_intervals = self.time_query(query.time_interval(), ctx).await?;
-        let bands = query.attributes().clone();
-
-        let tile_info_iterator = result_descriptor
-            .tiling_grid_definition(tiling_spec)
-            .generate_data_tiling_strategy()
-            .tile_information_iterator_from_pixel_bounds(query.spatial_bounds());
-
-        let work: Vec<WorkItem> = tile_info_iterator
-            .flat_map(|tile_info| {
-                bands
-                    .as_vec()
-                    .into_iter()
-                    .map(move |band| WorkItem { band, tile_info })
-            })
+        let tiling_strategy = self
+            .result_descriptor()
+            .tiling_grid_definition(ctx.tiling_specification())
+            .generate_data_tiling_strategy();
+        let tiles: Vec<TileInformation> = tiling_strategy
+            .tile_information_iterator_from_pixel_bounds(query.spatial_bounds())
             .collect();
+        let tile_bounds =
+            tiling_strategy.global_pixel_grid_bounds_to_tile_grid_bounds(query.spatial_bounds());
+        let (rows, cols) = (tile_bounds.axis_size_y(), tile_bounds.axis_size_x());
+        debug_assert_eq!(
+            rows * cols,
+            tiles.len(),
+            "the tiles of the query, row by row"
+        );
 
-        let res = self.result_stream(time_intervals, work, ctx);
+        let time_steps = self.time_query(query.time_interval(), ctx).await?;
 
-        Ok(res)
+        Ok(merge::merged_stream(
+            merge::CacheQuery {
+                source: &self.source,
+                operator: &self.canonic_operator_name,
+                ctx,
+                planning: cache.child_query_planning(),
+                cache,
+                bands: query.attributes().as_slice().into(),
+                tiles,
+                rows,
+                cols,
+            },
+            time_steps,
+        ))
     }
 
     fn result_descriptor(&self) -> &Self::ResultDescription {
@@ -1427,6 +1410,8 @@ mod tests {
         SpatialGridDescriptor, TimeDescriptor,
     };
     use crate::mock::{MockRasterSource, MockRasterSourceParams};
+    use futures::StreamExt;
+    use geoengine_datatypes::primitives::RasterQueryRectangle;
     use geoengine_datatypes::primitives::{Coordinate2D, TimeInstance};
     use geoengine_datatypes::raster::{
         BoundedGrid, GeoTransform, Grid2D, GridIdx2D, GridOrEmpty2D, GridShape2D, MaskedGrid2D,
@@ -1611,6 +1596,7 @@ mod tests {
                 stored: 1,
                 inserts_joined: 1,
                 reads_joined: 0,
+                box_queries: 0,
             }
         );
     }
