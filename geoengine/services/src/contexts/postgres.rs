@@ -2126,9 +2126,7 @@ mod tests {
 
         assert!(meta.is_ok());
 
-        let tile_size = Some(geoengine_datatypes::raster::TileSize::new_unchecked(
-            256, 128,
-        ));
+        let tile_size = Some(TileSize::new_unchecked(256, 128));
         let meta = GdalMetaDataStatic {
             time: None,
             params: GdalDatasetParameters {

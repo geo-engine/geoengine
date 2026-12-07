@@ -2057,7 +2057,7 @@ mod tests {
             grid_array: Grid::new([2, 2].into(), values).unwrap().into(),
             properties: Default::default(),
             cache_hint: CacheHint::no_cache(),
-            overlap: geoengine_datatypes::raster::TileOverlap::zero(),
+            overlap: TileOverlap::zero(),
         };
         let data = vec![
             tile(time_steps[0], 0, vec![1, 2, 3, 4]),
@@ -2067,7 +2067,7 @@ mod tests {
         ];
 
         let ecx = MockExecutionContext::new_with_tiling_spec(TilingSpecification::new(
-            geoengine_datatypes::raster::TileSize::new_unchecked(2, 2),
+            TileSize::new_unchecked(2, 2),
         ));
         let ctx = ecx.mock_query_context_test_default();
 

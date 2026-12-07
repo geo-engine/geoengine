@@ -14,7 +14,7 @@ use geoengine_datatypes::{
     primitives::{BandSelection, CacheHint, RasterQueryRectangle, TimeInterval, TimeStep},
     raster::{
         EmptyGrid2D, GeoTransform, Grid2D, GridBoundingBox2D, GridBounds, GridShape2D, GridSize,
-        RasterDataType, RasterTile2D, RenameBands,
+        RasterDataType, RasterTile2D, RenameBands, TileIdx, TileOverlap, TileSize,
     },
     spatial_reference::SpatialReference,
     util::test::TestDefault,
@@ -57,8 +57,8 @@ pub(crate) fn tile_in(
     let shape = GridShape2D::new_2d(2, 2);
     RasterTile2D {
         time,
-        tile_position: geoengine_datatypes::raster::TileIdx::new_y_x(-1, tile_x),
-        overlap: geoengine_datatypes::raster::TileOverlap::zero(),
+        tile_position: TileIdx::new_y_x(-1, tile_x),
+        overlap: TileOverlap::zero(),
         band,
         global_geo_transform: TestDefault::test_default(),
         grid_array: if has_data {
@@ -120,7 +120,7 @@ fn source_of_tiles(
                 spatial_grid: SpatialGridDescriptor::source_from_parts(
                     GeoTransform::test_default(),
                     grid_box(-2, -1, 0, tiles_in_row * 2 - 1),
-                    geoengine_datatypes::raster::TileSize::new_unchecked(2, 2),
+                    TileSize::new_unchecked(2, 2),
                 ),
                 bands: RasterBandDescriptors::new(bands).unwrap(),
             },
@@ -186,8 +186,7 @@ async fn checked_footprints_and_bounds(
     bands: &[u32],
 ) -> (Vec<Footprint>, GridBoundingBox2D) {
     let mut exe_ctx = MockExecutionContext::test_default();
-    exe_ctx.tiling_specification.tile_size =
-        geoengine_datatypes::raster::TileSize::new_unchecked(2, 2);
+    exe_ctx.tiling_specification.tile_size = TileSize::new_unchecked(2, 2);
     let query_ctx = exe_ctx.mock_query_context_test_default();
 
     let processor = operator

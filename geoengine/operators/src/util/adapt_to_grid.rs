@@ -257,7 +257,7 @@ mod tests {
     use crate::util::gdal::add_ndvi_dataset;
     use geoengine_datatypes::primitives::TimeInterval;
     use geoengine_datatypes::raster::{
-        GeoTransform, GridBoundingBox2D, RasterDataType, TileOverlap,
+        GeoTransform, GridBoundingBox2D, RasterDataType, TileOverlap, TileSize,
     };
     use geoengine_datatypes::util::test::TestDefault;
 
@@ -273,7 +273,7 @@ mod tests {
                     spatial_grid: SpatialGridDescriptor::source_from_parts(
                         GeoTransform::new(Coordinate2D::new(0., 0.), 1., -1.).unwrap(),
                         GridBoundingBox2D::new_min_max(0, 7, 0, 7).unwrap(),
-                        geoengine_datatypes::raster::TileSize::default_512(),
+                        TileSize::default_512(),
                     ),
                     bands: RasterBandDescriptors::new_single_band(),
                 },
@@ -453,7 +453,7 @@ mod tests {
                     spatial_grid: SpatialGridDescriptor::source_from_parts(
                         GeoTransform::new(Coordinate2D::new(0., 0.), 1., -1.).unwrap(),
                         GridBoundingBox2D::new_min_max(0, 7, 0, 7).unwrap(),
-                        geoengine_datatypes::raster::TileSize::default_512(),
+                        TileSize::default_512(),
                     ),
                     bands: RasterBandDescriptors::new_single_band(),
                 },

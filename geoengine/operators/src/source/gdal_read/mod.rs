@@ -609,7 +609,7 @@ mod tests {
     use geoengine_datatypes::primitives::CacheTtlSeconds;
     use geoengine_datatypes::raster::{
         GeoTransform, Grid, MaskedGrid, RasterPropertiesEntry, RasterPropertiesEntryType,
-        RasterPropertiesKey, TileIdx, TileSize,
+        RasterPropertiesKey, TileIdx, TileOverlap, TileSize,
     };
     use geoengine_datatypes::test_data;
     use geoengine_datatypes::util::NonZeroFiniteF64;
@@ -1233,7 +1233,7 @@ mod tests {
         let tile_information = TileInformation {
             tile_size: TileSize::new_unchecked(8, 8),
             tile_position: TileIdx::new_y_x(0, 0),
-            overlap: geoengine_datatypes::raster::TileOverlap::zero(),
+            overlap: TileOverlap::zero(),
             global_geo_transform: GeoTransform::new_unchecked((-180., 90.).into(), 0.1, -0.1),
         };
 

@@ -465,9 +465,7 @@ mod tests {
             RemoveTileOverlap {
                 params: RemoveTileOverlapParams::new(None),
                 sources: AddTileOverlap {
-                    params: AddTileOverlapParams::new(
-                        geoengine_datatypes::raster::TileOverlap::new(1, 1),
-                    ),
+                    params: AddTileOverlapParams::new(TileOverlap::new(1, 1)),
                     sources: one_of_four_tiles_source().into(),
                 }
                 .typed()
