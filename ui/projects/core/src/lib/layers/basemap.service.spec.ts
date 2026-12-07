@@ -108,6 +108,16 @@ describe('withApiKey', () => {
         expect(withApiKey('https://example.com/style.json?lang=en', 'abc')).toBe('https://example.com/style.json?lang=en&key=abc');
     });
 
+    it('replaces a key that the URL already has', () => {
+        expect(withApiKey('https://example.com/{z}/{x}/{y}.pbf?key=old', 'abc')).toBe('https://example.com/{z}/{x}/{y}.pbf?key=abc');
+        expect(withApiKey('https://example.com/style.json?key=old&lang=en', 'abc')).toBe('https://example.com/style.json?key=abc&lang=en');
+        expect(withApiKey('https://example.com/style.json?lang=en&key=old', 'abc')).toBe('https://example.com/style.json?lang=en&key=abc');
+    });
+
+    it('keeps parameters that only end with key', () => {
+        expect(withApiKey('https://example.com/style.json?monkey=1', 'abc')).toBe('https://example.com/style.json?monkey=1&key=abc');
+    });
+
     it('encodes the key', () => {
         expect(withApiKey('https://example.com/style.json', 'a&b=c')).toBe('https://example.com/style.json?key=a%26b%3Dc');
     });

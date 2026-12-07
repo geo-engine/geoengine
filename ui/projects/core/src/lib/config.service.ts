@@ -95,14 +95,25 @@ export interface VectorTiles extends Basemap {
     readonly API_KEY_REQUIRED?: boolean;
 }
 
-/** `url` with `key=<apiKey>` appended as a query parameter, or `url` itself if there is no key. */
+/**
+ * `url` with `key=<apiKey>` as a query parameter, or `url` itself if there is no key.
+ * A `key` that `url` already has gets the value of `apiKey`, so the tile server never receives two keys.
+ */
 export function withApiKey(url: string, apiKey: string | undefined): string {
     if (!apiKey) {
         return url;
     }
 
+    const keyParameter = `key=${encodeURIComponent(apiKey)}`;
+
+    // not with `URL`, because it would encode the placeholders `{z}`, `{x}` and `{y}`
+    const existingKey = /([?&])key=[^&#]*/g;
+    if (existingKey.test(url)) {
+        return url.replace(existingKey, (_match, separator: string) => `${separator}${keyParameter}`);
+    }
+
     const separator = url.includes('?') ? '&' : '?';
-    return `${url}${separator}key=${encodeURIComponent(apiKey)}`;
+    return `${url}${separator}${keyParameter}`;
 }
 
 /** Whether `basemap` needs an API key that is not configured, so it cannot be shown. */
