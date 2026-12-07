@@ -18,7 +18,7 @@
 //! parameters, validation and output grid, but initialize to an [`InitializedWarp`] onto that grid,
 //! so they share its processors and its `optimize`, which returns a `Warp`.
 
-use crate::adapters::{PoleBounds, TileReprojectionSubqueryGridInfo};
+use crate::adapters::TileReprojectionSubqueryGridInfo;
 use crate::engine::{
     CanonicOperatorName, ExecutionContext, InitializedRasterOperator, InitializedSources, Operator,
     OperatorName, ProcessingGraphOperatorPath, RasterOperator, RasterQueryProcessor,
@@ -33,13 +33,14 @@ use crate::processing::reprojection::{RasterReprojectionProcessor, compute_outpu
 use crate::processing::{DeriveOutRasterSpecsSource, ReprojectionParams};
 use crate::util::Result;
 use async_trait::async_trait;
+use geoengine_datatypes::operations::reproject::PoleBounds;
 use geoengine_datatypes::primitives::{
     Coordinate2D, SpatialResolution, find_next_best_overview_level_resolution,
 };
 use geoengine_datatypes::raster::{
     DynamicRasterDataType, GeoTransform, NearestNeighbor, RasterDataType, TilingSpecification,
 };
-use geoengine_datatypes::spatial_reference::SpatialReference;
+use geoengine_datatypes::spatial_reference::{DefaultCoordinateProjector, SpatialReference};
 use serde::{Deserialize, Serialize};
 
 pub mod kernels;
@@ -370,7 +371,7 @@ impl<O: InitializedRasterOperator> InitializedWarp<O> {
             poles: if source_srs == target_srs {
                 PoleBounds::none()
             } else {
-                PoleBounds::new(target_srs, source_srs)
+                PoleBounds::new::<DefaultCoordinateProjector>(target_srs, source_srs)
             },
         };
 

@@ -8,7 +8,7 @@ use crate::util::Result;
 use async_trait::async_trait;
 use futures::future::BoxFuture;
 use futures::{FutureExt, TryFuture};
-use geoengine_datatypes::operations::reproject::Reproject;
+use geoengine_datatypes::operations::reproject::{PoleBounds, Reproject};
 use geoengine_datatypes::primitives::{
     AxisAlignedRectangle, BoundingBox2D, CacheHint, RasterQueryRectangle, SpatialPartition2D,
 };
@@ -37,63 +37,6 @@ pub struct TileReprojectionSubqueryGridInfo {
     pub in_spatial_grid: SpatialGridDefinition,
     pub out_spatial_grid: SpatialGridDefinition,
     pub poles: PoleBounds,
-}
-
-/// The poles in the output spatial reference and the bounds they cover in the input one, which the
-/// projected outline of an output tile around a pole misses (see [`reproject_tile_bounds`]).
-///
-/// Computed once per operator: creating the projectors from EPSG:4326 can take milliseconds, and
-/// per sub-query they would also push the projector of the tiles out of the thread's cache.
-#[derive(Debug, Clone, Copy)]
-pub struct PoleBounds([Option<(Coordinate2D, SpatialPartition2D)>; 2]);
-
-impl PoleBounds {
-    /// No poles, e.g. if the input and output spatial references are the same.
-    pub fn none() -> Self {
-        Self([None, None])
-    }
-
-    /// Without a projection from EPSG:4326 into `out_srs` or `in_srs`, e.g. between spatial
-    /// references of another celestial body, no pole is known and tiles are queried as before.
-    pub fn new(out_srs: SpatialReference, in_srs: SpatialReference) -> Self {
-        let wgs84 = SpatialReference::epsg_4326();
-        let finite = |c: &Coordinate2D| c.x.is_finite() && c.y.is_finite();
-        let Ok(to_out) = DefaultCoordinateProjector::from_known_srs(wgs84, out_srs) else {
-            return Self::none();
-        };
-        // as in GDAL's warper: some projections fail to round-trip the longitude at exactly ±90°
-        let poles = [89.9999, -89.9999].map(|latitude| {
-            to_out
-                .project_coordinate(Coordinate2D::new(0., latitude))
-                .ok()
-                .filter(finite)
-                .map(|pole| (latitude, pole))
-        });
-        // most outputs, e.g. EPSG:3857, have no pole, so they need no projector into `in_srs`
-        if poles.iter().all(Option::is_none) {
-            return Self::none();
-        }
-
-        let Ok(to_in) = DefaultCoordinateProjector::from_known_srs(wgs84, in_srs) else {
-            return Self::none();
-        };
-        Self(poles.map(|pole| {
-            let (latitude, pole) = pole?;
-            // the pole is a point in `in_srs`, a line (geographic) or an arc (e.g. Albers with a
-            // central meridian), so it is sampled at every degree, once per operator; a pole outside
-            // of the area of use of `in_srs` has no pixels
-            let in_bounds = (-180..=180)
-                .filter_map(|longitude| {
-                    to_in
-                        .project_coordinate(Coordinate2D::new(f64::from(longitude), latitude))
-                        .ok()
-                        .filter(finite)
-                })
-                .map(|c| SpatialPartition2D::new_unchecked(c, c))
-                .reduce(|a, b| a.extended(&b))?;
-            Some((pole, in_bounds))
-        }))
-    }
 }
 
 #[derive(Debug)]
@@ -217,19 +160,14 @@ pub fn reproject_tile_bounds(
     in_srs: SpatialReference,
     poles: &PoleBounds,
 ) -> Result<Option<SpatialPartition2D>> {
-    let mut projected = match with_projector(out_srs, in_srs, |proj| bounds.reproject(proj))? {
+    let projected = match with_projector(out_srs, in_srs, |proj| bounds.reproject(proj))? {
         Ok(projected) => projected,
         // In some strange cases the reprojection can return an empty box.
         // We ignore it since it contains no pixels.
         Err(geoengine_datatypes::error::Error::OutputBboxEmpty { bbox: _ }) => return Ok(None),
         Err(e) => return Err(e.into()),
     };
-    for (pole, in_bounds) in poles.0.iter().flatten() {
-        if bounds.contains_coordinate(pole) {
-            projected.extend(in_bounds);
-        }
-    }
-    Ok(Some(projected))
+    Ok(Some(poles.extend(&bounds, projected)?))
 }
 
 /// Runs `f` with this thread's projector from `from` to `to`, which is only created when the
@@ -998,39 +936,6 @@ mod tests {
             index_bounds_of_row(&[[3, 7], NO_PIXEL, [1, 9], [2, 4]]),
             Some(GridBoundingBox2D::new_unchecked([1, 4], [3, 9]))
         );
-    }
-
-    /// In Albers with a central meridian of −96°, the pole is an arc that a few longitudes miss.
-    #[test]
-    fn it_bounds_a_pole_that_is_an_arc_in_the_input() {
-        let epsg = |code| {
-            SpatialReference::new(
-                geoengine_datatypes::spatial_reference::SpatialReferenceAuthority::Epsg,
-                code,
-            )
-        };
-        let [Some((_, in_bounds)), _] = PoleBounds::new(epsg(5041), epsg(5070)).0 else {
-            panic!("UPS North has a north pole");
-        };
-
-        let to_albers =
-            DefaultCoordinateProjector::from_known_srs(SpatialReference::epsg_4326(), epsg(5070))
-                .unwrap();
-        // the arc bulges a little between the samples
-        let tolerance = in_bounds.size_x().max(in_bounds.size_y()) / 1000.;
-        let (min, max) = (in_bounds.upper_left(), in_bounds.lower_right());
-        for longitude in (-1800..=1800).map(|l| f64::from(l) / 10.) {
-            let c = to_albers
-                .project_coordinate(Coordinate2D::new(longitude, 89.9999))
-                .unwrap();
-            assert!(
-                c.x >= min.x - tolerance
-                    && c.x <= max.x + tolerance
-                    && c.y >= max.y - tolerance
-                    && c.y <= min.y + tolerance,
-                "{longitude}°: {c:?} is outside of {in_bounds:?}"
-            );
-        }
     }
 
     /// An output tile whose pixels map into an input tile that the queried pixels alone do not touch.
