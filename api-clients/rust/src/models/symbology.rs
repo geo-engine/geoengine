@@ -10,22 +10,54 @@
 use crate::models;
 use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "type")]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Symbology {
-    #[serde(rename="raster")]
     Raster(Box<models::RasterSymbology>),
-    #[serde(rename="point")]
     Point(Box<models::PointSymbology>),
-    #[serde(rename="line")]
     Line(Box<models::LineSymbology>),
-    #[serde(rename="polygon")]
     Polygon(Box<models::PolygonSymbology>),
 }
 
 impl Default for Symbology {
     fn default() -> Self {
         Self::Raster(Default::default())
+    }
+}
+
+impl Serialize for Symbology {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        let (tag, value) = match self {
+            Self::Raster(x) => ("raster", serde_json::to_value(x)),
+            Self::Point(x) => ("point", serde_json::to_value(x)),
+            Self::Line(x) => ("line", serde_json::to_value(x)),
+            Self::Polygon(x) => ("polygon", serde_json::to_value(x)),
+        };
+        let mut value = value.map_err(serde::ser::Error::custom)?;
+        // the union variant decides the tag, as serde(tag) would, even if the variant left it unset or set another value
+        if let Some(map) = value.as_object_mut() {
+            map.insert("type".to_owned(), serde_json::Value::String(tag.to_owned()));
+        }
+        value.serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for Symbology {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        match value.get("type").and_then(serde_json::Value::as_str) {
+            Some("raster") => serde_json::from_value(value).map(Self::Raster).map_err(serde::de::Error::custom),
+            Some("point") => serde_json::from_value(value).map(Self::Point).map_err(serde::de::Error::custom),
+            Some("line") => serde_json::from_value(value).map(Self::Line).map_err(serde::de::Error::custom),
+            Some("polygon") => serde_json::from_value(value).map(Self::Polygon).map_err(serde::de::Error::custom),
+            Some(tag) => Err(serde::de::Error::unknown_variant(tag, &["raster", "point", "line", "polygon"])),
+            None => Err(serde::de::Error::missing_field("type")),
+        }
     }
 }
 

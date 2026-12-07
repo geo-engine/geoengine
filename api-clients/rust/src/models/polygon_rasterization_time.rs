@@ -11,20 +11,51 @@ use crate::models;
 use serde::{Deserialize, Serialize};
 
 /// PolygonRasterizationTime : How the time slices of the output raster are derived from the features.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "type")]
+#[derive(Clone, Debug, PartialEq)]
 pub enum PolygonRasterizationTime {
-    #[serde(rename="featureTimes")]
     FeatureTimes(Box<models::PolygonRasterizationTimeFeatureTimes>),
-    #[serde(rename="regular")]
     Regular(Box<models::PolygonRasterizationTimeRegular>),
-    #[serde(rename="allFeatures")]
     AllFeatures(Box<models::PolygonRasterizationTimeAllFeatures>),
 }
 
 impl Default for PolygonRasterizationTime {
     fn default() -> Self {
         Self::FeatureTimes(Default::default())
+    }
+}
+
+impl Serialize for PolygonRasterizationTime {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        let (tag, value) = match self {
+            Self::FeatureTimes(x) => ("featureTimes", serde_json::to_value(x)),
+            Self::Regular(x) => ("regular", serde_json::to_value(x)),
+            Self::AllFeatures(x) => ("allFeatures", serde_json::to_value(x)),
+        };
+        let mut value = value.map_err(serde::ser::Error::custom)?;
+        // the union variant decides the tag, as serde(tag) would, even if the variant left it unset or set another value
+        if let Some(map) = value.as_object_mut() {
+            map.insert("type".to_owned(), serde_json::Value::String(tag.to_owned()));
+        }
+        value.serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for PolygonRasterizationTime {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        match value.get("type").and_then(serde_json::Value::as_str) {
+            Some("featureTimes") => serde_json::from_value(value).map(Self::FeatureTimes).map_err(serde::de::Error::custom),
+            Some("regular") => serde_json::from_value(value).map(Self::Regular).map_err(serde::de::Error::custom),
+            Some("allFeatures") => serde_json::from_value(value).map(Self::AllFeatures).map_err(serde::de::Error::custom),
+            Some(tag) => Err(serde::de::Error::unknown_variant(tag, &["featureTimes", "regular", "allFeatures"])),
+            None => Err(serde::de::Error::missing_field("type")),
+        }
     }
 }
 

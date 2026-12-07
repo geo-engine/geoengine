@@ -10,22 +10,54 @@
 use crate::models;
 use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "status")]
+#[derive(Clone, Debug, PartialEq)]
 pub enum TaskStatus {
-    #[serde(rename="TaskStatusRunning")]
     TaskStatusRunning(Box<models::TaskStatusRunning>),
-    #[serde(rename="TaskStatusCompleted")]
     TaskStatusCompleted(Box<models::TaskStatusCompleted>),
-    #[serde(rename="TaskStatusAborted")]
     TaskStatusAborted(Box<models::TaskStatusAborted>),
-    #[serde(rename="TaskStatusFailed")]
     TaskStatusFailed(Box<models::TaskStatusFailed>),
 }
 
 impl Default for TaskStatus {
     fn default() -> Self {
         Self::TaskStatusRunning(Default::default())
+    }
+}
+
+impl Serialize for TaskStatus {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        let (tag, value) = match self {
+            Self::TaskStatusRunning(x) => ("TaskStatusRunning", serde_json::to_value(x)),
+            Self::TaskStatusCompleted(x) => ("TaskStatusCompleted", serde_json::to_value(x)),
+            Self::TaskStatusAborted(x) => ("TaskStatusAborted", serde_json::to_value(x)),
+            Self::TaskStatusFailed(x) => ("TaskStatusFailed", serde_json::to_value(x)),
+        };
+        let mut value = value.map_err(serde::ser::Error::custom)?;
+        // the union variant decides the tag, as serde(tag) would, even if the variant left it unset or set another value
+        if let Some(map) = value.as_object_mut() {
+            map.insert("status".to_owned(), serde_json::Value::String(tag.to_owned()));
+        }
+        value.serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for TaskStatus {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        match value.get("status").and_then(serde_json::Value::as_str) {
+            Some("TaskStatusRunning") => serde_json::from_value(value).map(Self::TaskStatusRunning).map_err(serde::de::Error::custom),
+            Some("TaskStatusCompleted") => serde_json::from_value(value).map(Self::TaskStatusCompleted).map_err(serde::de::Error::custom),
+            Some("TaskStatusAborted") => serde_json::from_value(value).map(Self::TaskStatusAborted).map_err(serde::de::Error::custom),
+            Some("TaskStatusFailed") => serde_json::from_value(value).map(Self::TaskStatusFailed).map_err(serde::de::Error::custom),
+            Some(tag) => Err(serde::de::Error::unknown_variant(tag, &["TaskStatusRunning", "TaskStatusCompleted", "TaskStatusAborted", "TaskStatusFailed"])),
+            None => Err(serde::de::Error::missing_field("status")),
+        }
     }
 }
 

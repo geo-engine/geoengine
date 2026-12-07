@@ -24,18 +24,6 @@ def file_modifications() -> Generator[tuple[Path, FileModifier], None, None]:
     yield Path("src/apis/ogcwfs_api.rs"), ogcwfs_api_rs
     yield Path("src/models/spatial_partition2_d.rs"), spatial_partition2_d_rs
 
-    for file_path in [
-        Path("src/models/data_id.rs"),
-        Path("src/models/measurement.rs"),
-        Path("src/models/meta_data_definition.rs"),
-        Path("src/models/raster_operator.rs"),
-        Path("src/models/rename_bands.rs"),
-        Path("src/models/spatial_bounds_derive.rs"),
-        Path("src/models/typed_result_descriptor.rs"),
-        Path("src/models/vector_operator.rs"),
-    ]:
-        yield file_path, make_untagged
-
 
 def main():
     """Main function to perform file modifications."""
@@ -44,17 +32,6 @@ def main():
         Path("rust"),
         Path("rust/diffs"),
     )
-
-
-# cf. <https://github.com/OpenAPITools/openapi-generator/issues/22344>
-def make_untagged(file_contents: list[str]) -> Generator[str, None, None]:
-    """Make the enum untagged by replacing the serde attribute."""
-    for line in file_contents:
-        dedented_line = dedent(line)
-        if dedented_line.startswith('#[serde(tag = "type")]'):
-            line = "#[serde(untagged)]" + "\n"
-
-        yield line
 
 
 def spatial_resolution_rs(file_contents: list[str]) -> Generator[str, None, None]:

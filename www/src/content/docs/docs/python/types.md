@@ -517,7 +517,7 @@ Convert the vector result descriptor to a dictionary
 ## FeatureDataType Objects
 
 ```python
-class FeatureDataType(str, Enum)
+class FeatureDataType(StrEnum)
 ```
 
 Vector column data type
@@ -699,7 +699,7 @@ Display representation of the SpatialGridDescriptor
 ## RasterDataType Objects
 
 ```python
-class RasterDataType(str, Enum)
+class RasterDataType(StrEnum)
 ```
 
 Raster data type enum
@@ -990,7 +990,7 @@ Convert the plot result descriptor to a dictionary
 ## VectorDataType Objects
 
 ```python
-class VectorDataType(str, Enum)
+class VectorDataType(StrEnum)
 ```
 
 An enum of vector data types
