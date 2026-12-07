@@ -7,8 +7,8 @@
 //! full resolution, one after the other at places of its own, the tiles of a view at once, as a
 //! map client does. All users start together.
 //!
-//! It prints per mode and number of users: the time until all are done, the median and the 95th
-//! percentile of the tiles' times, the requests and megabytes the server sent, the busy cores of
+//! It prints per mode and number of users: the time until all are done, the mean, the median and
+//! the 95th percentile of the tiles' times, the requests and megabytes the server sent, the busy cores of
 //! the bench and its workers, and the largest resident memory of the bench process and of all its
 //! workers together during the run (each reset before it), with the bench's memory at its start.
 //!
@@ -308,7 +308,8 @@ fn main() {
             let at = |q: f64| times[((times.len() - 1) as f64 * q) as usize].as_secs_f64();
             let (requests, bytes) = server.totals();
             println!(
-                "{mode} {count} users: {elapsed:.1} s, tile median {:.2} s, p95 {:.2} s, {:.1} tiles/s, {requests} requests, {} MB, {busy_cores:.1} busy cores, {} worker reads, peak memory: bench {} MB (from {start_memory} MB), workers {} MB",
+                "{mode} {count} users: {elapsed:.1} s, tile mean {:.2} s, median {:.2} s, p95 {:.2} s, {:.1} tiles/s, {requests} requests, {} MB, {busy_cores:.1} busy cores, {} worker reads, peak memory: bench {} MB (from {start_memory} MB), workers {} MB",
+                times.iter().sum::<Duration>().as_secs_f64() / times.len() as f64,
                 at(0.5),
                 at(0.95),
                 times.len() as f64 / elapsed,
