@@ -71,9 +71,6 @@ interface TileLoaderOptions {
     /** Checks live visibility before a queued request or retry starts, including during animations. */
     readonly canLoad?: () => boolean;
 
-    /** Permanently excludes source tiles, including fallback and preload tiles, before fetching. */
-    readonly acceptsTile?: (tile: ImageTile) => boolean;
-
     /** Aborts all pending requests and frees all object URLs. Aborted when the source is replaced or the layer is destroyed. */
     readonly signal?: AbortSignal;
 
@@ -277,14 +274,6 @@ export class TileLoader {
             return;
         }
 
-        // Admission covers both queued tiles and retries. Keep state transitions and cleanup
-        // together so a rejected retry cannot retain loading state or an abort subscription.
-        if (this.options.acceptsTile?.(tile) === false) {
-            this.cancelRetry(tile);
-            tile.setState(TileState.EMPTY);
-            if (this.outstanding.has(tile)) this.settle(tile, false);
-            return;
-        }
         if (!this.enabled || this.options.canLoad?.() === false) {
             this.cancelRetry(tile);
             this.options.onTileError?.(tile);
