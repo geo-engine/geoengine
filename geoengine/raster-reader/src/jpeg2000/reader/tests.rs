@@ -538,10 +538,7 @@ mod decoded {
         let _ = store.read_jp2_blocks(&jp2, 0, 0, 0..1, 5..6).await;
         // so for tile 25 (column 1, row 3), the nearest known tile below starts after the
         // nearest known tile above
-        let (block, _) = store
-            .read_jp2_blocks(&jp2, 0, 0, 1..2, 3..4)
-            .await
-            .unwrap();
+        let (block, _) = store.read_jp2_blocks(&jp2, 0, 0, 1..2, 3..4).await.unwrap();
         let full = gdal_level(&path, 0);
         let want: Vec<f64> = (0..128)
             .flat_map(|y| {
@@ -549,7 +546,7 @@ mod decoded {
                 full[row..row + 128].to_vec()
             })
             .collect();
-        assert!(values(&block.pixels) == want);
+        assert!(values(&block.pixels) == want, "tile 25");
     }
 
     /// Bytes of a tile-part's header that look like a tile-part whose end the window does not show

@@ -361,10 +361,7 @@ impl ByteSource {
         }
 
         // declared before the downloads it waits for, so it runs after they are dropped
-        let _forget = ForgetUnstarted {
-            in_flight: &self.in_flight,
-            file: &file.id,
-        };
+        let _forget = ForgetUnstarted(&self.in_flight, &file.id);
         let cs = self.config.chunk_size;
         let needed: BTreeSet<u64> = ranges
             .iter()
@@ -669,14 +666,11 @@ impl ByteSource {
 /// When a read ends or is dropped, removes the downloads of its file that no read holds any more.
 /// A download removes itself when it ends, but one whose reads all went before it first ran never
 /// starts. Dropping such a download under the map's lock is safe: it holds nothing that locks.
-struct ForgetUnstarted<'a> {
-    in_flight: &'a Downloads,
-    file: &'a Arc<FileId>,
-}
+struct ForgetUnstarted<'a>(&'a Downloads, &'a Arc<FileId>);
 
 impl Drop for ForgetUnstarted<'_> {
     fn drop(&mut self) {
-        self.in_flight.remove_if_mut(self.file, |_, downloads| {
+        self.0.remove_if_mut(self.1, |_, downloads| {
             downloads
                 .chunks
                 .retain(|_, chunk| chunk.download.upgrade().is_some());
