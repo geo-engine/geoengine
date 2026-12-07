@@ -79,16 +79,16 @@ import {
     PlotsService,
     PROJECTS_PROVIDER_ID,
 } from '@geoengine/common';
-import {Project} from './project.model';
-import {CoreConfig} from '../config.service';
-import {LoadingState} from './loading-state.model';
 import {BBoxDict, ToDict, UUID} from '../backend/backend.model';
 import {BackendService} from '../backend/backend.service';
+import {CoreConfig} from '../config.service';
 import {MapService, ViewportSize} from '../map/map.service';
 import type {TileLoadState} from '../map/tile-loader';
 import {SpatialReferenceService} from '../spatial-references/spatial-reference.service';
 import {Session} from '../users/session.model';
 import {getProjectionTarget} from '../util/spatial_reference';
+import {LoadingState} from './loading-state.model';
+import {Project} from './project.model';
 
 export type FeatureId = string | number;
 

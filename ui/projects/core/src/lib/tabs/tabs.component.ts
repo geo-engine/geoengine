@@ -22,8 +22,8 @@ import {map} from 'rxjs/operators';
 import {FxFlexDirective} from '@geoengine/common';
 import {CoreConfig} from '../config.service';
 import {LayoutService} from '../layout.service';
-import {TabContent, TabsService} from './tabs.service';
 import {clamp} from '../util/math';
+import {TabContent, TabsService} from './tabs.service';
 
 const TAB_WIDTH_PCT_MIN = 10;
 const TAB_WIDTH_PCT_MAX = 20;

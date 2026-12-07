@@ -31,9 +31,9 @@ import {
     VegaViewerComponent,
 } from '@geoengine/common';
 import {CoreModule, MapService, ProjectService, UUID} from '@geoengine/core';
-import {PlotDialogComponent} from './plot-dialog.component';
 import {EOdysseyLayerService} from '../layers/layers.service';
 import {LayerIdPair} from '../main/main.component';
+import {PlotDialogComponent} from './plot-dialog.component';
 
 @Component({
     selector: 'geoengine-compute',

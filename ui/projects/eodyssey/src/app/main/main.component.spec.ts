@@ -22,8 +22,8 @@ import {
     SpatialReferenceService,
 } from '@geoengine/core';
 import {AppConfig} from '../app-config.service';
-import {MainComponent} from './main.component';
 import {EOdysseyLayerService} from '../layers/layers.service';
+import {MainComponent} from './main.component';
 
 // Keep the real toolbar and bindings; the map and its HTTP requests are tested in core.
 describe('EOdyssey debug reprojection', () => {

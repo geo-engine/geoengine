@@ -26,9 +26,9 @@ import {
     UserService,
 } from '@geoengine/common';
 import {BackendService, CoreConfig, MapService, ProjectService} from '@geoengine/core';
-import {ComputeComponent} from './compute.component';
 import {DataSourceLayer} from '../layers/data-sources';
 import {EOdysseyLayerService} from '../layers/layers.service';
+import {ComputeComponent} from './compute.component';
 
 describe('ComputeComponent', () => {
     let fixture: ComponentFixture<ComputeComponent>;

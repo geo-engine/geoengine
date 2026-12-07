@@ -19,11 +19,11 @@ import {
     ResultTypes,
     UnitlessMeasurement,
 } from '@geoengine/common';
-import {MultiLayerSelectionComponent} from './multi-layer-selection.component';
 import {MATERIAL_MODULES} from '../../../../core.module';
 import {DialogSectionHeadingComponent} from '../../../../dialogs/dialog-section-heading/dialog-section-heading.component';
 import {ProjectService} from '../../../../project/project.service';
 import {WGS_84} from '../../../../spatial-references/spatial-reference.service';
+import {MultiLayerSelectionComponent} from './multi-layer-selection.component';
 describe('MultiLayerSelectionComponent', () => {
     let component: MultiLayerSelectionComponent;
     let fixture: ComponentFixture<MultiLayerSelectionComponent>;

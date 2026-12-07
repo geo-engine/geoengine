@@ -12,10 +12,10 @@ import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {NotificationService, SpatialReference, Time} from '@geoengine/common';
 import {BackendService} from '../backend/backend.service';
 import {CoreConfig, DEFAULT_CORE_CONFIG} from '../config.service';
-import {OlOgcApiMapTileLayerComponent} from './map-layer.component';
-import {MapService} from './map.service';
 import {ProjectService} from '../project/project.service';
 import {SpatialReferenceService} from '../spatial-references/spatial-reference.service';
+import {OlOgcApiMapTileLayerComponent} from './map-layer.component';
+import {MapService} from './map.service';
 
 /** Exercise the native renderer's protected queue-building step without drawing a canvas. */
 interface TileEnqueuer {

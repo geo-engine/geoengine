@@ -2,10 +2,10 @@ import {TestBed} from '@angular/core/testing';
 import {NEVER, Observable} from 'rxjs';
 import {describe, expect, it, vi} from 'vitest';
 import {PlotsApi} from '@geoengine/api-client';
-import {PlotsService} from './plots.service';
 import {SpatialReference} from '../spatial-references/spatial-reference.model';
 import {Time} from '../time/time.model';
 import {UserService} from '../user/user.service';
+import {PlotsService} from './plots.service';
 
 const BBOX = {lowerLeftCoordinate: {x: 0, y: 0}, upperRightCoordinate: {x: 10, y: 10}};
 const TIME = new Time(Date.UTC(2014, 0, 1));

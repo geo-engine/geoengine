@@ -19,12 +19,12 @@ import {
     UserSession,
     ProcessingGraphsApi,
 } from '@geoengine/api-client';
+import {CommonConfig} from '../config.service';
 import {UUID} from '../datasets/dataset.model';
 import {NotificationService} from '../notification.service';
+import {isDefined} from '../util/conversions';
 import {Session} from './session.model';
 import {BackendStatus, Quota, User} from './user.model';
-import {CommonConfig} from '../config.service';
-import {isDefined} from '../util/conversions';
 
 /**
  * A service that is responsible for retrieving user information and modifying the current user.

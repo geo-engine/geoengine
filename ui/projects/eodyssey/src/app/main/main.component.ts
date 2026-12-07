@@ -32,10 +32,10 @@ import {
     TMSId,
     WGS_84,
 } from '@geoengine/core';
-import {MeasureDirective, MeasurementType} from './measure.directive';
 import {AppConfig} from '../app-config.service';
-import {addCitationToMapImage} from './map-image-export';
 import {EOdysseyLayerService} from '../layers/layers.service';
+import {addCitationToMapImage} from './map-image-export';
+import {MeasureDirective, MeasurementType} from './measure.directive';
 
 @Component({
     selector: 'geoengine-main',
