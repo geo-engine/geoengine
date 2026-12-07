@@ -85,6 +85,34 @@ export interface VectorTiles extends Basemap {
     readonly SOURCE: string;
     readonly LAYER_EXTENTS: Record<string, [number, number, number, number]>;
     readonly MAX_ZOOM: number;
+    /**
+     * Sent as `key=` with the tile requests, and with the style request if `STYLE_URL` is on the server of `URL`.
+     * Empty or missing means no key.
+     * Visible to the users of the UI, so it only identifies the client to the tile server.
+     */
+    readonly API_KEY?: string;
+    /** If the tile server rejects requests without a key: the basemap is not offered if `API_KEY` is empty. */
+    readonly API_KEY_REQUIRED?: boolean;
+}
+
+/** `url` with `key=<apiKey>` appended as a query parameter, or `url` itself if there is no key. */
+export function withApiKey(url: string, apiKey: string | undefined): string {
+    if (!apiKey) {
+        return url;
+    }
+
+    const separator = url.includes('?') ? '&' : '?';
+    return `${url}${separator}key=${encodeURIComponent(apiKey)}`;
+}
+
+/** Whether `basemap` needs an API key that is not configured, so it cannot be shown. */
+export function basemapRequiresMissingKey(basemap: Basemap): boolean {
+    if (basemap.TYPE !== 'MVT') {
+        return false;
+    }
+
+    const vectorTiles = basemap as VectorTiles;
+    return !!vectorTiles.API_KEY_REQUIRED && !vectorTiles.API_KEY;
 }
 
 /** Features of a FlatGeobuf file in EPSG:4326 at `URL`, which the browser loads whole and reprojects, so they are available in every projection. */
@@ -92,7 +120,13 @@ export interface FlatGeobuf extends Basemap {
     readonly TYPE: 'FGB';
 }
 
-/** The land of Natural Earth, which comes with the UI. It is shown if the selected basemap is not available for the projection. */
+/** The name under which {@link FALLBACK_BASEMAP} is offered if the default basemap needs an API key that is not configured. */
+export const FALLBACK_BASEMAP_NAME = 'Natural Earth Land (local)';
+
+/**
+ * The land of Natural Earth, which comes with the UI.
+ * It is shown if the selected basemap is not available for the projection, and instead of a default basemap that needs a missing API key.
+ */
 export const FALLBACK_BASEMAP: FlatGeobuf = {
     TYPE: 'FGB',
     URL: 'assets/fallback-base-layer/ne_50m_land.fgb',
@@ -164,7 +198,23 @@ export const DEFAULT_CORE_CONFIG: CoreConfigStructure = {
                     'EPSG:3857': [-20037508.3427892, -20037508.3427892, 20037508.3427892, 20037508.3427892],
                 },
                 MAX_ZOOM: 22,
+                API_KEY: '',
                 ATTRIBUTION: 'Made with Natural Earth. © 2025 Geo Engine GmbH',
+            } as const as VectorTiles,
+            'Overture Lite': {
+                TYPE: 'MVT',
+                URL: 'https://basemap.geoengine.io/overture-lite/{epsg}/{z}/{x}/{y}.pbf',
+                STYLE_URL: 'https://basemap.geoengine.io/styles/ge-overture-lite.json?lang=en',
+                SOURCE: 'ne',
+                LAYER_EXTENTS: {
+                    'EPSG:4326': [-180, -180, 180, 180],
+                    'EPSG:3857': [-20037508.3427892, -20037508.3427892, 20037508.3427892, 20037508.3427892],
+                },
+                MAX_ZOOM: 14,
+                API_KEY: '',
+                API_KEY_REQUIRED: true,
+                ATTRIBUTION:
+                    'Made with Natural Earth. © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a> (ODbL), © Overture Maps Foundation (CDLA Permissive 2.0), ESA WorldCover (CC BY 4.0). © 2026 Geo Engine GmbH',
             } as const as VectorTiles,
             'Blue Marble (DLR EOC Basemap)': {
                 TYPE: 'WMS',
