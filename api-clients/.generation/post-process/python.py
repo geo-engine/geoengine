@@ -43,7 +43,7 @@ def api_client_py(file_contents: list[str]) -> Generator[str, None, None]:
         dedented_line = dedent(line)
 
         if dedented_line.startswith("self.user_agent = "):
-            # keep a User-Agent that was passed as `header_name`
+            # keep a User-Agent that was passed as `header_name`, which the generator's template replaces
             line = indent(
                 dedent(f"""\
             if not any(name.lower() == 'user-agent' for name in self.default_headers):
