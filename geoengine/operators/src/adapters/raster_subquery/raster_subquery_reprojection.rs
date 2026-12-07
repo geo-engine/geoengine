@@ -8,7 +8,7 @@ use crate::util::Result;
 use async_trait::async_trait;
 use futures::future::BoxFuture;
 use futures::{FutureExt, TryFuture};
-use geoengine_datatypes::operations::reproject::{PoleBounds, Reproject};
+use geoengine_datatypes::operations::reproject::{PoleBounds, Reproject, ReprojectClipped};
 use geoengine_datatypes::primitives::{
     AxisAlignedRectangle, BoundingBox2D, CacheHint, RasterQueryRectangle, SpatialPartition2D,
 };
@@ -160,14 +160,22 @@ pub fn reproject_tile_bounds(
     in_srs: SpatialReference,
     poles: &PoleBounds,
 ) -> Result<Option<SpatialPartition2D>> {
-    let projected = match with_projector(out_srs, in_srs, |proj| bounds.reproject(proj))? {
-        Ok(projected) => projected,
+    let projected = with_projector(out_srs, in_srs, |proj| match bounds.reproject(proj) {
+        Ok(projected) => Ok(Some(projected)),
         // In some strange cases the reprojection can return an empty box.
         // We ignore it since it contains no pixels.
-        Err(geoengine_datatypes::error::Error::OutputBboxEmpty { bbox: _ }) => return Ok(None),
-        Err(e) => return Err(e.into()),
-    };
-    Ok(Some(poles.extend(&bounds, projected)?))
+        Err(geoengine_datatypes::error::Error::OutputBboxEmpty { bbox: _ }) => Ok(None),
+        // a tile at the edge of the world, e.g. below -90° in a grid that reaches the South Pole:
+        // only its part within the areas of use has pixels, as GDAL ignores the failed points
+        Err(_) => match bounds.reproject_clipped(proj) {
+            Err(geoengine_datatypes::error::Error::OutputBboxEmpty { bbox: _ }) => Ok(None),
+            clipped => clipped,
+        },
+    })??;
+    projected
+        .map(|projected| poles.extend(&bounds, projected))
+        .transpose()
+        .map_err(Into::into)
 }
 
 /// Runs `f` with this thread's projector from `from` to `to`, which is only created when the
