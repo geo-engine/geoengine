@@ -22,6 +22,7 @@ mod raster;
 mod store;
 #[cfg(test)]
 mod test_data;
+#[cfg(any(test, feature = "test-server"))]
 pub mod test_server;
 
 pub use bytes::{

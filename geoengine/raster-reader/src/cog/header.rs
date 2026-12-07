@@ -122,10 +122,6 @@ fn level_of(location: &str, ifd: &ImageFileDirectory, limits: HeaderLimits) -> R
     let (Some(block_width), Some(block_height)) = (ifd.tile_width(), ifd.tile_height()) else {
         return Err(unsupported(location, "strips"));
     };
-    // bands in blocks of their own are read one by one; interleaved ones would cost all bands
-    if ifd.samples_per_pixel() != 1 && ifd.planar_configuration() != PlanarConfiguration::Planar {
-        return Err(unsupported(location, "bands interleaved by pixel"));
-    }
     if !matches!(
         ifd.predictor(),
         None | Some(Predictor::None | Predictor::Horizontal | Predictor::FloatingPoint)
@@ -169,7 +165,13 @@ fn level_of(location: &str, ifd: &ImageFileDirectory, limits: HeaderLimits) -> R
         ));
     }
     let block_pixels = u64::from(block_width) * u64::from(block_height);
-    if block_pixels == 0 || block_pixels > limits.max_block_pixels {
+    // a block of bands interleaved by pixel decodes to all of them
+    let interleaved = if ifd.planar_configuration() == PlanarConfiguration::Planar {
+        1
+    } else {
+        u64::from(ifd.samples_per_pixel())
+    };
+    if block_pixels == 0 || block_pixels * interleaved > limits.max_block_pixels {
         return LimitExceededSnafu {
             what: format!("{location}: blocks of {block_width} by {block_height} pixels"),
         }

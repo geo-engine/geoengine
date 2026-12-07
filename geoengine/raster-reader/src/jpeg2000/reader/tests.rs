@@ -286,22 +286,26 @@ fn add_false_tile_part(path: &Path, tile: u16) {
     com.extend_from_slice(&[0, 0]);
     com.extend_from_slice(&sot);
     let mut out = [&file[..first], &com, &file[first..]].concat();
-    // the box of the codestream (jp2c) grows with it, unless it states no length
-    let start = match index::codestream_start("file", &file).unwrap() {
+    grow_codestream_box(&mut out, com.len());
+    std::fs::write(path, out).unwrap();
+}
+
+/// Grows the box of the codestream (jp2c) of `file` by `added` bytes, unless it states no length.
+fn grow_codestream_box(file: &mut [u8], added: usize) {
+    let start = match index::codestream_start("file", file).unwrap() {
         Parse::Done(start) => usize::try_from(start).unwrap(),
         Parse::Need(_) => unreachable!("the whole file"),
     };
     assert_eq!(
-        &out[start - 4..start],
+        &file[start - 4..start],
         b"jp2c",
         "a box of 8 bytes before the codestream"
     );
-    let length = u32::from_be_bytes(out[start - 8..start - 4].try_into().unwrap());
+    let length = u32::from_be_bytes(file[start - 8..start - 4].try_into().unwrap());
     if length != 0 {
-        let grown = length + u32::try_from(com.len()).unwrap();
-        out[start - 8..start - 4].copy_from_slice(&grown.to_be_bytes());
+        let grown = length + u32::try_from(added).unwrap();
+        file[start - 8..start - 4].copy_from_slice(&grown.to_be_bytes());
     }
-    std::fs::write(path, out).unwrap();
 }
 
 /// Rewrites the file at `path`, which has no tile index, so that its tile `moved` is at the end.
@@ -317,6 +321,50 @@ fn move_tile_to_end(path: &Path, moved: u16) {
         out.extend_from_slice(&file[range.clone()]);
     }
     out.extend_from_slice(&file[end..]);
+    std::fs::write(path, out).unwrap();
+}
+
+/// Rewrites the file at `path`, which has no tile index, so that tiles `a` and `b` swap places.
+fn swap_tiles(path: &Path, a: u16, b: u16) {
+    let file = std::fs::read(path).unwrap();
+    let (header, parts) = tile_parts_of(&file);
+    assert!(header.tile_parts.is_none(), "a file without a tile index");
+    let first = usize::try_from(header.first_tile_part).unwrap();
+    let end = parts.last().unwrap().2.end;
+    let range_of = |tile: u16| parts.iter().find(|p| p.0 == tile).unwrap().2.clone();
+    let mut out = file[..first].to_vec();
+    for (tile, _, range) in &parts {
+        let range = match *tile {
+            t if t == a => range_of(b),
+            t if t == b => range_of(a),
+            _ => range.clone(),
+        };
+        out.extend_from_slice(&file[range]);
+    }
+    out.extend_from_slice(&file[end..]);
+    std::fs::write(path, out).unwrap();
+}
+
+/// Adds a comment segment (COM) to the header of the tile-part of `tile` in the file at `path`,
+/// which has no tile index, holding what looks like the start of a tile-part of `claimed` that ends
+/// near the file's end, as bytes of packet lengths may.
+fn add_false_tile_part_to_tile(path: &Path, tile: u16, claimed: u16) {
+    let file = std::fs::read(path).unwrap();
+    let (header, parts) = tile_parts_of(&file);
+    assert!(header.tile_parts.is_none(), "a file without a tile index");
+    let at = parts.iter().find(|p| p.0 == tile).unwrap().2.start;
+    // Lcom, Rcom 0 (binary), then the false SOT segment
+    let mut com = vec![0xFF, 0x64, 0x00, 0x10, 0x00, 0x00, 0xFF, 0x90, 0x00, 0x0A];
+    com.extend_from_slice(&claimed.to_be_bytes());
+    let false_length = u32::try_from(file.len() - at - 100).unwrap();
+    com.extend_from_slice(&false_length.to_be_bytes());
+    com.extend_from_slice(&[0, 1]);
+    // after the tile-part's SOT segment, whose length grows with it
+    let mut out = [&file[..at + 12], &com, &file[at + 12..]].concat();
+    let length = u32::from_be_bytes(out[at + 6..at + 10].try_into().unwrap());
+    let grown = length + u32::try_from(com.len()).unwrap();
+    out[at + 6..at + 10].copy_from_slice(&grown.to_be_bytes());
+    grow_codestream_box(&mut out, com.len());
     std::fs::write(path, out).unwrap();
 }
 
@@ -464,6 +512,83 @@ mod decoded {
         let (_served, server) = serve(&[&path]);
         let store = store(Arc::new(OpenJpeg::default()));
         assert_tiles_equal_gdal(&store, &server, &path, 1000).await;
+    }
+
+    /// A tile out of order leaves the search for the tiles in order between the known ones intact:
+    /// a tile found after it in the file is still searched for, and read as GDAL does.
+    #[tokio::test]
+    async fn it_finds_tiles_next_to_a_tile_out_of_order() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = write(
+            dir.path(),
+            "swapped.jp2",
+            (1000, 900),
+            1,
+            &["BLOCKXSIZE=128", "BLOCKYSIZE=128"],
+        );
+        // tiles of 8 by 8; tile 20 lies where tile 40 was
+        swap_tiles(&path, 20, 40);
+        let (_served, server) = serve(&[&path]);
+        let store = store(Arc::new(OpenJpeg::default()));
+        let jp2 = store
+            .open_jp2(&location(&server, "swapped.jp2"))
+            .await
+            .unwrap();
+        // the search for tile 40 (column 0, row 5) finds tile 20 among tiles 37 to 43
+        let _ = store.read_jp2_blocks(&jp2, 0, 0, 0..1, 5..6).await;
+        // so for tile 25 (column 1, row 3), the nearest known tile below starts after the
+        // nearest known tile above
+        let (block, _) = store.read_jp2_blocks(&jp2, 0, 0, 1..2, 3..4).await.unwrap();
+        let full = gdal_level(&path, 0);
+        let want: Vec<f64> = (0..128)
+            .flat_map(|y| {
+                let row = (3 * 128 + y) * 1000 + 128;
+                full[row..row + 128].to_vec()
+            })
+            .collect();
+        assert!(values(&block.pixels) == want, "tile 25");
+    }
+
+    /// Bytes of a tile-part's header that look like a tile-part whose end the window does not show
+    /// are not taken for one.
+    #[tokio::test]
+    async fn it_finds_no_tile_parts_in_a_tile_part_header() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = write(
+            dir.path(),
+            "comment.jp2",
+            (1000, 900),
+            1,
+            &["BLOCKXSIZE=128", "BLOCKYSIZE=128"],
+        );
+        add_false_tile_part_to_tile(&path, 10, 50);
+        let (_served, server) = serve(&[&path]);
+        let store = store(Arc::new(OpenJpeg::default()));
+        let jp2 = store
+            .open_jp2(&location(&server, "comment.jp2"))
+            .await
+            .unwrap();
+        // a search window that starts in the header of tile 10's tile-part, before the comment
+        let file = std::fs::read(&path).unwrap();
+        let (_, parts) = tile_parts_of(&file);
+        let from = parts.iter().find(|p| p.0 == 10).unwrap().2.start + 2;
+        jp2.scan("comment.jp2", &file[from..from + 64 * 1024], from as u64)
+            .unwrap();
+        let full = gdal_level(&path, 0);
+        // tile 11, which the window found, then tile 50, which it did not
+        for (tx, ty) in [(3, 1), (2, 6)] {
+            let (block, _) = store
+                .read_jp2_blocks(&jp2, 0, 0, tx..tx + 1, ty..ty + 1)
+                .await
+                .unwrap();
+            let want: Vec<f64> = (0..128)
+                .flat_map(|y| {
+                    let row = (ty as usize * 128 + y) * 1000 + tx as usize * 128;
+                    full[row..row + 128].to_vec()
+                })
+                .collect();
+            assert!(values(&block.pixels) == want, "tile {tx}, {ty}");
+        }
     }
 
     /// Bytes of the main header that look like a tile-part are not taken for one.

@@ -202,10 +202,12 @@ impl ByteSource {
             .min(u32::try_from(Semaphore::MAX_PERMITS).unwrap_or(u32::MAX));
         let config = ByteSourceConfig {
             chunk_size,
-            // a request must fit into the budget, or it would wait forever
+            // a request must fit into the budget, or it would wait forever; a chunk larger than
+            // the budget takes all of it
             max_request_size: config
                 .max_request_size
-                .clamp(chunk_size, u64::from(budget_kib) * 1024),
+                .min(u64::from(budget_kib) * 1024)
+                .max(chunk_size),
             ..config
         };
         Self {
@@ -358,6 +360,8 @@ impl ByteSource {
             return self.read_local(file, &ranges).await;
         }
 
+        // declared before the downloads it waits for, so it runs after they are dropped
+        let _forget = ForgetUnstarted(&self.in_flight, &file.id);
         let cs = self.config.chunk_size;
         let needed: BTreeSet<u64> = ranges
             .iter()
@@ -656,6 +660,25 @@ impl ByteSource {
     async fn cached_bytes(&self) -> u64 {
         self.chunks.run_pending_tasks().await;
         self.chunks.weighted_size()
+    }
+}
+
+/// When a read ends or is dropped, removes the downloads of its file that no read holds any more.
+/// A download removes itself when it ends, but one whose reads all went before it first ran never
+/// starts. Dropping such a download under the map's lock is safe: it holds nothing that locks.
+struct ForgetUnstarted<'a>(&'a Downloads, &'a Arc<FileId>);
+
+impl Drop for ForgetUnstarted<'_> {
+    fn drop(&mut self) {
+        self.0.remove_if_mut(self.1, |_, downloads| {
+            downloads
+                .chunks
+                .retain(|_, chunk| chunk.download.upgrade().is_some());
+            downloads
+                .waiting
+                .retain(|_, waiting| waiting.download.upgrade().is_some());
+            downloads.is_empty()
+        });
     }
 }
 

@@ -23,6 +23,10 @@ tokio = { workspace = true }
 tracing = { workspace = true }
 url = { workspace = true }
 
+[features]
+# the local range server of the tests, for the tests and benches of other crates
+test-server = []
+
 [dev-dependencies]
 gdal = { workspace = true }
 httptest = { workspace = true }

@@ -940,6 +940,47 @@ impl ConfigElement for NativeRasterReader {
 }
 
 impl NativeRasterReader {
+    /// Rejects sizes with which a listed format could not be read: 0, or a cache chunk larger than
+    /// a request or than all downloads together. Without a listed format, nothing is checked.
+    pub fn validate(&self) -> Result<()> {
+        if self.formats.is_empty() {
+            return Ok(());
+        }
+        let invalid = |reason: String| {
+            Err(crate::error::Error::InvalidConfig {
+                reason: format!("raster.native_reader.{reason}"),
+            })
+        };
+        let at_least_one = [
+            ("cache.chunk_kb", self.cache.chunk_kb),
+            ("requests.max_size_in_mb", self.requests.max_size_in_mb),
+            ("limits.max_download_mb", self.limits.max_download_mb),
+            ("limits.max_read_mb", self.limits.max_read_mb),
+            (
+                "limits.max_decoded_mb_per_read",
+                self.limits.max_decoded_mb_per_read,
+            ),
+            ("limits.max_block_pixels", self.limits.max_block_pixels),
+            ("cog.header_kb", self.cog.header_kb),
+            ("cog.fetch_kb", self.cog.fetch_kb),
+        ];
+        if let Some((name, _)) = at_least_one.iter().find(|(_, value)| *value == 0) {
+            return invalid(format!("{name} must be at least 1"));
+        }
+        let chunk_kb = self.cache.chunk_kb;
+        for (name, mb) in [
+            ("requests.max_size_in_mb", self.requests.max_size_in_mb),
+            ("limits.max_download_mb", self.limits.max_download_mb),
+        ] {
+            if mb.saturating_mul(1024) < chunk_kb {
+                return invalid(format!(
+                    "{name} ({mb} MB) must hold a chunk of cache.chunk_kb ({chunk_kb} KB)"
+                ));
+            }
+        }
+        Ok(())
+    }
+
     /// The reader, or `None` if no format is listed. It takes the S3 settings of the workers'
     /// GDAL config options, so that it reads the same stores.
     pub fn reader(
@@ -1607,6 +1648,26 @@ mod tests {
             }
             .validate()
             .is_err()
+        );
+    }
+
+    #[test]
+    fn it_rejects_native_reader_sizes_it_cannot_read_with() {
+        let mut settings = get_config_element::<NativeRasterReader>().unwrap();
+        settings.limits.max_download_mb = 0;
+        assert!(settings.validate().is_ok(), "off, so nothing is checked");
+
+        settings.formats = vec![NativeFormat::Tif];
+        assert!(settings.validate().is_err());
+        settings.limits.max_download_mb = 256;
+        assert!(settings.validate().is_ok(), "the default settings");
+
+        settings.cache.chunk_kb = 0;
+        assert!(settings.validate().is_err());
+        settings.cache.chunk_kb = 32 * 1024;
+        assert!(
+            settings.validate().is_err(),
+            "a chunk larger than a request"
         );
     }
 

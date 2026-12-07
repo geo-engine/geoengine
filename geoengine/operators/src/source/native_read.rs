@@ -1287,8 +1287,10 @@ mod tests {
         }
     }
 
+    /// Each band of a COG of planar bands and of one of bands interleaved by pixel; a band the
+    /// file does not have is left to GDAL.
     #[tokio::test]
-    async fn it_reads_each_band_of_a_cog_of_planar_bands_as_the_gdal_workers_do() {
+    async fn it_reads_each_band_of_a_multi_band_cog_as_the_gdal_workers_do() {
         use gdal::raster::{Buffer, RasterCreationOptions};
         use gdal::{DriverManager, Metadata};
         let dir = tempfile::tempdir().unwrap();
@@ -1314,18 +1316,28 @@ mod tests {
                 .write((0, 0), (600, 600), &mut Buffer::new((600, 600), data))
                 .unwrap();
         }
-        let options = ["BLOCKSIZE=256", "COMPRESS=DEFLATE", "INTERLEAVE=BAND"];
-        dataset
-            .create_copy(
-                &DriverManager::get_driver_by_name("COG").unwrap(),
-                dir.path().join("bands.tif"),
-                &RasterCreationOptions::from_iter(options.map(str::to_string)),
-            )
-            .unwrap();
+        let files = [("bands.tif", "BAND"), ("pixels.tif", "PIXEL")];
+        for (file, interleave) in files {
+            let options = ["BLOCKSIZE=256", "COMPRESS=DEFLATE", "INTERLEAVE="].map(str::to_string);
+            let options = options.map(|o| match o.as_str() {
+                "INTERLEAVE=" => format!("{o}{interleave}"),
+                _ => o,
+            });
+            dataset
+                .create_copy(
+                    &DriverManager::get_driver_by_name("COG").unwrap(),
+                    dir.path().join(file),
+                    &RasterCreationOptions::from_iter(options),
+                )
+                .unwrap();
+        }
         let server = RangeServer::start(dir.path().into(), Duration::ZERO);
 
-        for band in [1, 2, 3] {
-            let mut params = remote(&server, "bands.tif", (600, 600));
+        for (file, band) in files
+            .iter()
+            .flat_map(|(file, _)| [1, 2, 3].map(|b| (*file, b)))
+        {
+            let mut params = remote(&server, file, (600, 600));
             params.rasterband_channel = band;
             for level in [1, 2] {
                 let with_gdal = tiles(&params, level, &pool(), None).await;
@@ -1334,26 +1346,38 @@ mod tests {
                 assert_eq!(
                     natively_pool.request_stats().headers,
                     0,
-                    "band {band}: no worker read the header"
+                    "{file} band {band}: no worker read the header"
                 );
                 assert_eq!(natively.len(), with_gdal.len());
                 for (native_tile, gdal_tile) in natively.iter().zip(&with_gdal) {
                     assert_eq!(
                         native_tile.grid_array, gdal_tile.grid_array,
-                        "band {band} level {level}"
+                        "{file} band {band} level {level}"
                     );
                     assert_eq!(
                         native_tile.properties, gdal_tile.properties,
-                        "band {band} level {level}"
+                        "{file} band {band} level {level}"
                     );
                 }
                 assert_eq!(
                     natively[0].properties.description(),
                     Some(format!("band {band}").as_str()),
-                    "the band's own properties"
+                    "{file}: the band's own properties"
                 );
             }
         }
+
+        let mut params = remote(&server, "bands.tif", (600, 600));
+        params.rasterband_channel = 4;
+        let window = GridBoundingBox2D::new([0, 0], [255, 255]).unwrap();
+        let read = native()
+            .read_window::<u8>(&params, NonZeroUsize::MIN, window)
+            .await;
+        assert!(
+            matches!(read, Err(LevelReadError::NotRead { .. })),
+            "{:?}",
+            read.err()
+        );
     }
 
     /// A JPEG 2000 file of 600 by 600 pixels in tiles of 256 with three resolutions and packet
