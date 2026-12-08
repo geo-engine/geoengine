@@ -239,7 +239,7 @@ export class MainComponent implements OnInit, AfterViewInit {
 
     private exitMapModeOnEscape(): void {
         const onKeydown = (event: KeyboardEvent): void => {
-            if (event.key === 'Escape' && this.layoutService.mapMode()) {
+            if (event.key === 'Escape' && !event.defaultPrevented && this.layoutService.mapMode()) {
                 this.layoutService.exitMapMode();
             }
         };
