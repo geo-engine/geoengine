@@ -77,12 +77,6 @@ rm -r .angular/cache
 Under `assets/config.json` can be an (optional) configuration file.
 You can override any of these default settings by specifying them.
 
-`DELAYS.MAP_REQUEST_DEBOUNCE` is used by EOdyssey only and defaults to 750 ms
-there. Imagery and footprints wait until panning, zooming, and picking a date
-have been quiet for this delay and the gesture or animation has finished.
-Initial loading does not wait. Set the value to `0` to load at once. The other
-apps ignore it.
-
 ```
     API_URL: '/api',
     WMS: {
@@ -103,7 +97,6 @@ apps ignore it.
         },
         TOOLTIP: 400,
         DEBOUNCE: 400,
-        MAP_REQUEST_DEBOUNCE: 0,
         STORAGE_DEBOUNCE: 1500,
         GUEST_LOGIN_HINT: 5000,
     },

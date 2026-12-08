@@ -7,11 +7,6 @@ interface Delays extends CommonDelays {
     };
     readonly TOOLTIP: number;
     readonly DEBOUNCE: number;
-    /**
-     * How long the map view and the selected time must rest before an app that opts in requests its map data, see
-     * `MapService.requestDebounceMs`. Only EOdyssey uses it; zero loads at once.
-     */
-    readonly MAP_REQUEST_DEBOUNCE: number;
     readonly STORAGE_DEBOUNCE: number;
     readonly GUEST_LOGIN_HINT: number;
     /** When to ask the backend whether a loading layer waits for rate limited reads, see `ReadStatusService`. */
@@ -148,7 +143,6 @@ export const DEFAULT_CORE_CONFIG: CoreConfigStructure = {
         },
         TOOLTIP: 400,
         DEBOUNCE: 400,
-        MAP_REQUEST_DEBOUNCE: 0,
         STORAGE_DEBOUNCE: 1500,
         GUEST_LOGIN_HINT: 5000,
         READ_STATUS: {
