@@ -173,6 +173,14 @@ $_corners: (
                 container-shape: 0,
             )
         );
+
+        // Disabled list items only fade their icon and text, as the spec of Material 3 describes it for components
+        // without a container. Angular Material would also lay its focus state layer over them, which looks like a grey box.
+        @include mat.list-overrides(
+            (
+                list-item-disabled-state-layer-opacity: 0,
+            )
+        );
     }
 
     // The pills of the active, hovered and focused items of navigation lists keep a distance to the edges and to each
