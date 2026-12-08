@@ -20,7 +20,7 @@ const APP_CONFIG_DEFAULTS = mergeDeepOverrideLists(DEFAULT_CORE_CONFIG, {
     },
     DELAYS: {
         // imagery and footprints wait until panning, zooming and picking a date have rested this long
-        MAP_REQUEST_DEBOUNCE: 400,
+        MAP_REQUEST_DEBOUNCE: 750,
     },
     MAP: {
         DRAWING: {
