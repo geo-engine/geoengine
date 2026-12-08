@@ -1,4 +1,3 @@
-import {firstValueFrom, of} from 'rxjs';
 import {describe, expect, it} from 'vitest';
 import {LAYER_DETAIL_VIEW_MIN_HEIGHT_PX, LayoutService, PanelConfig} from './layout.service';
 
@@ -20,13 +19,6 @@ describe('LayoutService', () => {
         });
     });
 
-    it('streams the height of the layer detail view', async () => {
-        const layoutService = new LayoutService();
-        layoutService.setLayerDetailViewHeightPercentage(0.5);
-
-        expect(await firstValueFrom(layoutService.getLayerDetailViewHeightStream(of(800)))).toBe(400);
-    });
-
     describe('map mode', () => {
         const panelConfig: PanelConfig = {component: DummyPanelComponent};
 
@@ -39,14 +31,14 @@ describe('LayoutService', () => {
             layoutService.enterMapMode();
 
             expect(layoutService.mapMode()).toBe(true);
-            expect(layoutService.getLayerListVisibility()).toBe(false);
-            expect(layoutService.getLayerDetailViewVisibility()).toBe(false);
+            expect(layoutService.isLayerListVisible()).toBe(false);
+            expect(layoutService.isLayerDetailViewVisible()).toBe(false);
 
             layoutService.exitMapMode();
 
             expect(layoutService.mapMode()).toBe(false);
-            expect(layoutService.getLayerListVisibility()).toBe(true);
-            expect(layoutService.getLayerDetailViewVisibility()).toBe(true);
+            expect(layoutService.isLayerListVisible()).toBe(true);
+            expect(layoutService.isLayerDetailViewVisible()).toBe(true);
         });
 
         it('keeps the content of the panel, so that its component keeps its state', () => {
@@ -55,11 +47,11 @@ describe('LayoutService', () => {
 
             layoutService.enterMapMode();
 
-            expect(layoutService.getPanel()).toBe(panelConfig);
+            expect(layoutService.panel()).toBe(panelConfig);
 
             layoutService.exitMapMode();
 
-            expect(layoutService.getPanel()).toBe(panelConfig);
+            expect(layoutService.panel()).toBe(panelConfig);
         });
 
         it('restores closed panels as closed', () => {
@@ -70,9 +62,9 @@ describe('LayoutService', () => {
             layoutService.enterMapMode();
             layoutService.exitMapMode();
 
-            expect(layoutService.getLayerListVisibility()).toBe(false);
-            expect(layoutService.getLayerDetailViewVisibility()).toBe(false);
-            expect(layoutService.getPanel()).toBeUndefined();
+            expect(layoutService.isLayerListVisible()).toBe(false);
+            expect(layoutService.isLayerDetailViewVisible()).toBe(false);
+            expect(layoutService.panel()).toBeUndefined();
         });
 
         it('ends without restoring when a panel opens', () => {
@@ -83,11 +75,11 @@ describe('LayoutService', () => {
             layoutService.setPanel(panelConfig);
 
             expect(layoutService.mapMode()).toBe(false);
-            expect(layoutService.getLayerListVisibility()).toBe(false);
+            expect(layoutService.isLayerListVisible()).toBe(false);
 
             layoutService.exitMapMode();
 
-            expect(layoutService.getPanel()).toBe(panelConfig);
+            expect(layoutService.panel()).toBe(panelConfig);
         });
     });
 });

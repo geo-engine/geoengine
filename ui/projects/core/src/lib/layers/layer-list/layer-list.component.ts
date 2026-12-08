@@ -55,7 +55,7 @@ export class LayerListComponent implements OnDestroy {
     /**
      * sends if the layerlist should be visible
      */
-    readonly layerListVisibility$: Observable<boolean>;
+    readonly isLayerListVisible = this.layoutService.isLayerListVisible;
 
     /**
      * sends if the map should be a grid (or else a single map)
@@ -74,7 +74,6 @@ export class LayerListComponent implements OnDestroy {
      * The component constructor. It injects angular and geoengine services.
      */
     constructor() {
-        this.layerListVisibility$ = this.layoutService.getLayerListVisibilityStream();
 
         this.subscriptions.push(
             this.projectService.getLayerStream().subscribe((layerList) => {

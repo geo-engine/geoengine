@@ -1,6 +1,4 @@
 import {Injectable, Type, computed, signal} from '@angular/core';
-import {combineLatest, BehaviorSubject, Observable} from 'rxjs';
-import {distinctUntilChanged, map} from 'rxjs/operators';
 import {LayoutService as CommonLayoutService} from '@geoengine/common';
 
 export interface PanelConfig {
@@ -17,8 +15,8 @@ export interface PanelConfig {
  * The panel keeps its content and is only hidden, so that its component keeps its state, see `mapMode`.
  */
 interface PanelState {
-    layerListVisible: boolean;
-    layerDetailViewVisible: boolean;
+    isLayerListVisible: boolean;
+    isLayerDetailViewVisible: boolean;
 }
 
 /** The smallest height of the expanded layer detail view in pixels. */
@@ -32,35 +30,31 @@ export const LAYER_DETAIL_VIEW_MAX_HEIGHT_PERCENTAGE = 2 / 3;
  */
 @Injectable()
 export class LayoutService extends CommonLayoutService {
-    /**
-     * Is the layer list visible?
-     */
-    private layerListVisible$: BehaviorSubject<boolean> = new BehaviorSubject<boolean>(true);
-
-    /**
-     * Is the layer detail view expanded?
-     */
-    private layerDetailViewVisible$: BehaviorSubject<boolean> = new BehaviorSubject<boolean>(true);
-
-    /**
-     * What is the height of the expanded layer detail view as a percentage of the map height.
-     */
-    private layerDetailViewHeightPercentage$ = new BehaviorSubject<number>(1 / 3);
-
-    /**
-     *  Panel content
-     */
-    private panel$ = new BehaviorSubject<PanelConfig | undefined>(undefined);
-    private readonly panelContent = signal<PanelConfig | undefined>(undefined);
+    private readonly _isLayerListVisible = signal(true);
+    private readonly _isLayerDetailViewVisible = signal(true);
+    private readonly _layerDetailViewHeightPercentage = signal(1 / 3);
+    private readonly _panel = signal<PanelConfig | undefined>(undefined);
 
     /** The state of the panels before the map mode hid them, if the map mode is active. */
     private readonly panelStateBeforeMapMode = signal<PanelState | undefined>(undefined);
+
+    /** Is the layer list visible? */
+    readonly isLayerListVisible = this._isLayerListVisible.asReadonly();
+
+    /** Is the layer detail view expanded? */
+    readonly isLayerDetailViewVisible = this._isLayerDetailViewVisible.asReadonly();
+
+    /** The height of the expanded layer detail view as a share of the map height */
+    readonly layerDetailViewHeightPercentage = this._layerDetailViewHeightPercentage.asReadonly();
+
+    /** The content of the panel, also while the map mode hides it */
+    readonly panel = this._panel.asReadonly();
 
     /** Whether the map mode hides all panels. The panel keeps its content, so its view hides it while this is true. */
     readonly mapMode = computed(() => this.panelStateBeforeMapMode() !== undefined);
 
     /** The content of the panel that is visible: none while the map mode hides the panel. */
-    readonly visiblePanel = computed(() => (this.mapMode() ? undefined : this.panelContent()));
+    readonly visiblePanel = computed(() => (this.mapMode() ? undefined : this._panel()));
 
     /**
      * Calculate the height of the expanded layer detail view.
@@ -74,42 +68,13 @@ export class LayoutService extends CommonLayoutService {
     }
 
     /**
-     * Which component to show in the panel?
-     */
-    getPanelStream(): Observable<PanelConfig | undefined> {
-        return this.panel$.pipe(distinctUntilChanged());
-    }
-
-    /**
-     * Which component does the panel show?
-     */
-    getPanel(): PanelConfig | undefined {
-        return this.panel$.value;
-    }
-
-    /**
      * Set the new Component to show in the panel
      */
     setPanel(panelConfig: PanelConfig | undefined): void {
         if (panelConfig) {
             this.leaveMapMode();
         }
-        this.panel$.next(panelConfig);
-        this.panelContent.set(panelConfig);
-    }
-
-    /**
-     * Is the layer list visible in the component?
-     */
-    getLayerListVisibility(): boolean {
-        return this.layerListVisible$.value;
-    }
-
-    /**
-     * Is the layer list visible in the component?
-     */
-    getLayerListVisibilityStream(): Observable<boolean> {
-        return this.layerListVisible$;
+        this._panel.set(panelConfig);
     }
 
     /**
@@ -119,28 +84,14 @@ export class LayoutService extends CommonLayoutService {
         if (visible) {
             this.leaveMapMode();
         }
-        this.layerListVisible$.next(visible);
+        this._isLayerListVisible.set(visible);
     }
 
     /**
      * Toggles the visibility of the layer list.
      */
     toggleLayerListVisibility(): void {
-        this.setLayerListVisibility(!this.layerListVisible$.value);
-    }
-
-    /**
-     * Is the layer detail view expanded?
-     */
-    getLayerDetailViewVisibilityStream(): Observable<boolean> {
-        return this.layerDetailViewVisible$;
-    }
-
-    /**
-     * Is the layer detail view expanded?
-     */
-    getLayerDetailViewVisibility(): boolean {
-        return this.layerDetailViewVisible$.value;
+        this.setLayerListVisibility(!this._isLayerListVisible());
     }
 
     /**
@@ -150,14 +101,14 @@ export class LayoutService extends CommonLayoutService {
         if (visible) {
             this.leaveMapMode();
         }
-        this.layerDetailViewVisible$.next(visible);
+        this._isLayerDetailViewVisible.set(visible);
     }
 
     /**
      * Toggles the expansion of the layer detail view.
      */
     toggleLayerDetailViewVisibility(): void {
-        this.setLayerDetailViewVisibility(!this.layerDetailViewVisible$.value);
+        this.setLayerDetailViewVisibility(!this._isLayerDetailViewVisible());
     }
 
     /**
@@ -168,17 +119,7 @@ export class LayoutService extends CommonLayoutService {
             throw Error('The data table percentage value must be between 0 and 1.');
         }
 
-        this.layerDetailViewHeightPercentage$.next(percentage);
-    }
-
-    /**
-     * Calculate the height of the expanded layer detail view for a map of the given height.
-     */
-    getLayerDetailViewHeightStream(mapHeight$: Observable<number>): Observable<number> {
-        return combineLatest([this.layerDetailViewHeightPercentage$, mapHeight$]).pipe(
-            map(([heightPercentage, mapHeight]) => LayoutService.calculateLayerDetailViewHeight(heightPercentage, mapHeight)),
-            distinctUntilChanged(),
-        );
+        this._layerDetailViewHeightPercentage.set(percentage);
     }
 
     /**
@@ -190,12 +131,12 @@ export class LayoutService extends CommonLayoutService {
         }
 
         this.panelStateBeforeMapMode.set({
-            layerListVisible: this.layerListVisible$.value,
-            layerDetailViewVisible: this.layerDetailViewVisible$.value,
+            isLayerListVisible: this._isLayerListVisible(),
+            isLayerDetailViewVisible: this._isLayerDetailViewVisible(),
         });
 
-        this.layerListVisible$.next(false);
-        this.layerDetailViewVisible$.next(false);
+        this._isLayerListVisible.set(false);
+        this._isLayerDetailViewVisible.set(false);
     }
 
     /**
@@ -209,8 +150,8 @@ export class LayoutService extends CommonLayoutService {
 
         this.panelStateBeforeMapMode.set(undefined);
 
-        this.layerListVisible$.next(panelState.layerListVisible);
-        this.layerDetailViewVisible$.next(panelState.layerDetailViewVisible);
+        this._isLayerListVisible.set(panelState.isLayerListVisible);
+        this._isLayerDetailViewVisible.set(panelState.isLayerDetailViewVisible);
     }
 
     /**

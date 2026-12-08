@@ -1,7 +1,7 @@
 <div class="buttons">
     @for (button of buttons(); track button.tooltip) {
-        @let color = button.colorObservable ? (button.colorObservable | async) : buttonColor(button.panelConfig);
-        @let tooltip = (button.tooltipObservable ? (button.tooltipObservable | async) : button.tooltip) | stringSanitizer;
+        @let color = button.color ? button.color() : buttonColor(button.panelConfig);
+        @let tooltip = text(button.tooltip);
         @let active = isActive(button.panelConfig);
         @if (labelled()) {
             <button
@@ -14,13 +14,10 @@
             >
                 <!-- the icons are direct children, so that the button places them in front of the label -->
                 @if (button.icon.type === 'icon') {
-                    <mat-icon>{{ button.icon.name }}</mat-icon>
-                }
-                @if (button.icon.type === 'observableIcon') {
-                    <mat-icon>{{ button.icon.name | async }}</mat-icon>
+                    <mat-icon>{{ text(button.icon.name) }}</mat-icon>
                 }
                 @if (button.icon.type === 'svg') {
-                    <mat-icon [svgIcon]="button.icon.name | stringSanitizer"></mat-icon>
+                    <mat-icon [svgIcon]="button.icon.name"></mat-icon>
                 }
                 @if (button.icon.type === 'loading') {
                     <mat-spinner diameter="18"></mat-spinner>
@@ -46,13 +43,10 @@
 <ng-template #buttonIcon let-button>
     <!-- we don't use switch-case because type narrowing is not yet supported: https://github.com/angular/angular/issues/20780 -->
     @if (button.icon.type === 'icon') {
-        <mat-icon>{{ button.icon.name }}</mat-icon>
-    }
-    @if (button.icon.type === 'observableIcon') {
-        <mat-icon>{{ button.icon.name | async }}</mat-icon>
+        <mat-icon>{{ text(button.icon.name) }}</mat-icon>
     }
     @if (button.icon.type === 'svg') {
-        <mat-icon [svgIcon]="button.icon.name | stringSanitizer"></mat-icon>
+        <mat-icon [svgIcon]="button.icon.name"></mat-icon>
     }
     @if (button.icon.type === 'loading') {
         <mat-spinner diameter="24"></mat-spinner>

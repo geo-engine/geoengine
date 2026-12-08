@@ -1,55 +1,46 @@
-import {AsyncPipe, NgTemplateOutlet} from '@angular/common';
-import {Component, ChangeDetectionStrategy, inject, input} from '@angular/core';
+import {NgTemplateOutlet} from '@angular/common';
+import {Component, ChangeDetectionStrategy, Signal, computed, effect, inject, input, isSignal, signal} from '@angular/core';
 import {MatButton, MatIconButton} from '@angular/material/button';
 import {MatIcon} from '@angular/material/icon';
 import {MatProgressSpinner} from '@angular/material/progress-spinner';
 import {MatTooltip} from '@angular/material/tooltip';
-import {Observable, combineLatest, of as observableOf} from 'rxjs';
-import {distinctUntilChanged, map, mergeScan} from 'rxjs/operators';
-import {UserService, AsyncStringSanitizer} from '@geoengine/common';
+import {UserService} from '@geoengine/common';
 import {CoreConfig} from '../../config.service';
 import {LayoutService, PanelConfig} from '../../layout.service';
 import {OidcComponent} from '../../users/oidc/oidc.component';
 import {PanelRef} from '../panel-ref.service';
 
-/**
- * Button config for the panel navigation
- *
- * The icon can be a name or an svg image.
- * Furthermore, there is the option to define observables that specify icon as well as color
- * upon user-defined events.
- */
 /** The color role of a navigation button, set as the class `geoengine-<role>` */
 export type NavigationButtonColor = 'primary' | 'tertiary' | 'error';
 
+/** A text of a navigation button, fixed or changing, e.g., with the name of the workspace */
+export type NavigationButtonText = string | Signal<string>;
+
+/**
+ * Button config for the panel navigation
+ *
+ * The icon can be a name or an svg image. The name of the icon, the tooltip and the color may change, e.g., with the
+ * login of the user.
+ */
 export interface NavigationButton {
     panelConfig?: PanelConfig;
-    icon: NavigationButtonIconName | NavigationButtonIconNameObservable | NavigationButtonIconSvg | NavigationButtonIconLoading;
-    tooltip: string;
-    colorObservable?: Observable<NavigationButtonColor | undefined>;
-    tooltipObservable?: Observable<string>;
+    icon: NavigationButtonIconName | NavigationButtonIconSvg | NavigationButtonIconLoading;
+    tooltip: NavigationButtonText;
+    /** The color role of the button, instead of marking it while its panel is open */
+    color?: Signal<NavigationButtonColor | undefined>;
 }
 
-export interface NavigationButtonIcon {
-    type: string;
-}
-
-export interface NavigationButtonIconName extends NavigationButtonIcon {
+export interface NavigationButtonIconName {
     type: 'icon';
-    name: string;
+    name: NavigationButtonText;
 }
 
-export interface NavigationButtonIconSvg extends NavigationButtonIcon {
+export interface NavigationButtonIconSvg {
     type: 'svg';
     name: string;
 }
 
-export interface NavigationButtonIconNameObservable extends NavigationButtonIcon {
-    type: 'observableIcon';
-    name: Observable<string>;
-}
-
-export interface NavigationButtonIconLoading extends NavigationButtonIcon {
+export interface NavigationButtonIconLoading {
     type: 'loading';
 }
 
@@ -61,7 +52,7 @@ export interface NavigationButtonIconLoading extends NavigationButtonIcon {
     templateUrl: './navigation.component.html',
     styleUrls: ['./navigation.component.scss'],
     changeDetection: ChangeDetectionStrategy.OnPush,
-    imports: [MatButton, MatIconButton, MatTooltip, MatIcon, MatProgressSpinner, AsyncPipe, AsyncStringSanitizer, NgTemplateOutlet],
+    imports: [MatButton, MatIconButton, MatTooltip, MatIcon, MatProgressSpinner, NgTemplateOutlet],
 })
 export class NavigationComponent {
     private layoutService = inject(LayoutService);
@@ -101,6 +92,11 @@ export class NavigationComponent {
         return currentComponent === panelConfig.component || parentComponent === panelConfig.component;
     }
 
+    /** The text of a fixed or a changing text of a button */
+    text(text: NavigationButtonText): string {
+        return isSignal(text) ? text() : text;
+    }
+
     /**
      * Map the panelConfig to a color role for the button
      */
@@ -114,47 +110,37 @@ export class NavigationComponent {
     }
 
     /**
-     * Default constructor for a login button in the navigation.
+     * Default constructor for a login button in the navigation. Call it in an injection context, e.g., a constructor.
+     * After a logout, the button shows the tertiary color for a while, as a hint to log in again.
      */
-    static createLoginButton(
-        userService: UserService,
-        layoutService: LayoutService,
-        config: CoreConfig,
-        loginPanelConfig?: PanelConfig,
-    ): NavigationButton {
-        loginPanelConfig = loginPanelConfig ?? {component: OidcComponent};
+    static createLoginButton(config: CoreConfig, loginPanelConfig: PanelConfig = {component: OidcComponent}): NavigationButton {
+        const userService = inject(UserService);
+        const layoutService = inject(LayoutService);
+
+        const loginHint = signal(false);
+        let wasGuest = true;
+        effect((onCleanup) => {
+            const isGuest = userService.isGuestUser();
+            if (!wasGuest && isGuest) {
+                loginHint.set(true);
+                const timeout = setTimeout(() => loginHint.set(false), config.DELAYS.GUEST_LOGIN_HINT);
+                onCleanup(() => clearTimeout(timeout));
+            } else {
+                loginHint.set(false);
+            }
+            wasGuest = isGuest;
+        });
+
         return {
             panelConfig: loginPanelConfig,
-            icon: {
-                type: 'observableIcon',
-                name: userService.isGuestUserStream().pipe(map((isGuest) => (isGuest ? 'person_outline' : 'person'))),
-            },
-            tooltip: '',
-            tooltipObservable: userService.isGuestUserStream().pipe(map((isGuest) => (isGuest ? 'Login' : 'User Account'))),
-            colorObservable: combineLatest([userService.isGuestUserStream(), layoutService.getPanelStream()]).pipe(
-                distinctUntilChanged(),
-                mergeScan<[boolean, PanelConfig | undefined], [boolean, NavigationButtonColor | undefined]>(
-                    // abort inner observable when new source event arises
-                    ([wasGuest, _state], [isGuest, panelConfig], _index) => {
-                        if (panelConfig?.component === loginPanelConfig?.component) {
-                            return observableOf([isGuest, 'primary']);
-                        } else if (!wasGuest && isGuest) {
-                            // show the tertiary color for some time
-                            return new Observable((observer) => {
-                                observer.next([isGuest, 'tertiary']);
-                                setTimeout(() => {
-                                    observer.next([isGuest, undefined]);
-                                    observer.complete();
-                                }, config.DELAYS.GUEST_LOGIN_HINT);
-                            });
-                        } else {
-                            return observableOf([isGuest, undefined]);
-                        }
-                    },
-                    [true, 'tertiary'],
-                ),
-                map(([_wasGuest, state]) => state),
-            ),
+            icon: {type: 'icon', name: computed(() => (userService.isGuestUser() ? 'person_outline' : 'person'))},
+            tooltip: computed(() => (userService.isGuestUser() ? 'Login' : 'User Account')),
+            color: computed(() => {
+                if (layoutService.visiblePanel()?.component === loginPanelConfig.component) {
+                    return 'primary';
+                }
+                return loginHint() ? 'tertiary' : undefined;
+            }),
         };
     }
 

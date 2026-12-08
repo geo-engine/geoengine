@@ -73,7 +73,7 @@
     </geoengine-map-container>
 
     <geoengine-map-overlay #overlay>
-        @if (layerListVisible()) {
+        @if (isLayerListVisible()) {
             <section class="layer-card" aria-labelledby="layer-card-title" geoengineOverlayTopStart>
                 <header class="card-header">
                     <h2 id="layer-card-title">Layers</h2>
@@ -107,7 +107,7 @@
 
         <geoengine-map-info geoengineOverlayBottomStart [defaultMode]="config.COMPONENTS.MAP_INFO.DEFAULT_MODE"></geoengine-map-info>
 
-        @if (!layoutService.mapMode() && !layerDetailViewVisible()) {
+        @if (!layoutService.mapMode() && !isLayerDetailViewVisible()) {
             <geoengine-sheet-bar geoengineOverlayBottomStart></geoengine-sheet-bar>
         }
 
@@ -144,8 +144,8 @@
 
         <geoengine-sheet
             geoengineOverlayBottom
-            [expanded]="layerDetailViewVisible()"
-            [height]="layerDetailViewHeight$ | async | numberSanitizer"
+            [expanded]="isLayerDetailViewVisible()"
+            [height]="layerDetailViewHeight()"
             [mapHeight]="mapHeight()"
         ></geoengine-sheet>
     </geoengine-map-overlay>

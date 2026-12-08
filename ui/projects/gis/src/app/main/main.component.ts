@@ -9,13 +9,15 @@ import {
     Injector,
     OnInit,
     afterNextRender,
+    computed,
     effect,
     inject,
     runInInjectionContext,
     signal,
+    untracked,
     viewChild,
 } from '@angular/core';
-import {takeUntilDestroyed, toObservable, toSignal} from '@angular/core/rxjs-interop';
+import {takeUntilDestroyed, toSignal} from '@angular/core/rxjs-interop';
 import {MatButton, MatIconButton} from '@angular/material/button';
 import {MatIcon} from '@angular/material/icon';
 import {MatProgressSpinner} from '@angular/material/progress-spinner';
@@ -25,7 +27,7 @@ import {Title} from '@angular/platform-browser';
 import {Observable, BehaviorSubject, of, concat} from 'rxjs';
 import {ReplaySubject} from 'rxjs';
 import {map, mergeMap} from 'rxjs/operators';
-import {Layer, LayersService, UserService, AsyncNumberSanitizer, AsyncValueDefault} from '@geoengine/common';
+import {Layer, LayersService, UserService, AsyncValueDefault} from '@geoengine/common';
 import {
     AddDataComponent,
     AddDataButton,
@@ -75,7 +77,6 @@ import {TopbarSearchComponent} from './topbar-search/topbar-search.component';
         SheetBarComponent,
         TopbarSearchComponent,
         AsyncPipe,
-        AsyncNumberSanitizer,
         AsyncValueDefault,
     ],
 })
@@ -100,10 +101,10 @@ export class MainComponent implements OnInit, AfterViewInit {
     readonly topbarLevel = signal(TopbarLevel.Labelled);
 
     readonly layersReverse$: Observable<Array<Layer>>;
-    readonly layerDetailViewVisible = toSignal(this.layoutService.getLayerDetailViewVisibilityStream(), {initialValue: false});
+    readonly isLayerDetailViewVisible = this.layoutService.isLayerDetailViewVisible;
     private readonly layers = toSignal(this.projectService.getLayerStream(), {initialValue: []});
-    readonly layerListVisible = toSignal(this.layoutService.getLayerListVisibilityStream(), {initialValue: true});
-    readonly panelOpen = signal(false);
+    readonly isLayerListVisible = this.layoutService.isLayerListVisible;
+    readonly panelOpen = computed(() => this.layoutService.panel() !== undefined);
 
     readonly projectName = toSignal(this.projectService.getProjectStream().pipe(map((project) => project.name)));
     readonly layerCount = toSignal(this.projectService.getLayerStream().pipe(map((layers) => layers.length)), {initialValue: 0});
@@ -123,12 +124,12 @@ export class MainComponent implements OnInit, AfterViewInit {
 
     /** The height of the map, for the height of the layer detail view */
     readonly mapHeight = signal(window.innerHeight);
-    readonly layerDetailViewHeight$: Observable<number>;
+    readonly layerDetailViewHeight = computed(() =>
+        LayoutService.calculateLayerDetailViewHeight(this.layoutService.layerDetailViewHeightPercentage(), this.mapHeight()),
+    );
 
     constructor() {
         this.layersReverse$ = this.projectService.getLayerStream().pipe(map((layers) => layers.slice(0).reverse()));
-
-        this.layerDetailViewHeight$ = this.layoutService.getLayerDetailViewHeightStream(toObservable(this.mapHeight));
 
         this.mapIsGrid$ = this.mapService.isGrid$;
 
@@ -136,10 +137,12 @@ export class MainComponent implements OnInit, AfterViewInit {
             {
                 panelConfig: {component: WorkspaceSettingsComponent},
                 icon: {type: 'icon', name: 'settings'},
-                tooltip: 'Workspace',
-                tooltipObservable: this.projectService.getProjectStream().pipe(map((project) => `Workspace: ${project.name}`)),
+                tooltip: computed(() => {
+                    const projectName = this.projectName();
+                    return projectName ? `Workspace: ${projectName}` : 'Workspace';
+                }),
             },
-            NavigationComponent.createLoginButton(this.userService, this.layoutService, this.config),
+            NavigationComponent.createLoginButton(this.config),
         ];
         this.utilityButtons = [
             ...(this.config.COMPONENTS.TASKS.AVAILABLE
@@ -180,10 +183,13 @@ export class MainComponent implements OnInit, AfterViewInit {
     }
 
     ngAfterViewInit(): void {
-        this.layoutService.getPanelStream().subscribe((panelConfig) => {
-            this.panelContainer().load(panelConfig);
-            this.panelOpen.set(!!panelConfig);
-        });
+        effect(
+            () => {
+                const panelConfig = this.layoutService.panel();
+                untracked(() => this.panelContainer().load(panelConfig));
+            },
+            {injector: this.injector},
+        );
         this.projectService.getNewPlotStream().subscribe(() => this.layoutService.setPanel({component: PlotListComponent}));
 
         runInInjectionContext(this.injector, () => APP_FLAVOR.initialize?.(this.config.FLAVOR));

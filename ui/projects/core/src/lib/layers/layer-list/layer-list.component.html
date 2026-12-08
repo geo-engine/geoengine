@@ -1,5 +1,5 @@
 <div class="container">
-    @if (layerListVisibility$ | async) {
+    @if (isLayerListVisible()) {
         <div cdkDropList class="layer-list" (cdkDropListDropped)="drop($event)">
             @if ((projectService.getLayerStream() | async)?.length === 0) {
                 <div class="layer-list-box">
