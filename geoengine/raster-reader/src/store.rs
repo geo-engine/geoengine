@@ -63,7 +63,7 @@ pub struct RasterStore {
     pub(crate) cogs: OpenFiles<Cog>,
     pub(crate) jp2s: OpenFiles<Jp2>,
     /// decodes JPEG 2000 tiles; without one, JPEG 2000 is unsupported
-    pub(crate) decoder: Option<Arc<dyn TileDecoder>>,
+    pub(crate) jp2_decoder: Option<Arc<dyn TileDecoder>>,
 }
 
 impl RasterStore {
@@ -75,7 +75,7 @@ impl RasterStore {
             limits: config.limits,
             cogs: OpenFiles::new(config.header_cache_entries, config.cog),
             jp2s: OpenFiles::new(config.header_cache_entries, config.jp2),
-            decoder: None,
+            jp2_decoder: None,
         }
     }
 
@@ -96,8 +96,8 @@ impl RasterStore {
 
     /// The store, decoding JPEG 2000 tiles with `decoder`.
     #[must_use]
-    pub fn with_tile_decoder(mut self, decoder: Arc<dyn TileDecoder>) -> Self {
-        self.decoder = Some(decoder);
+    pub fn with_jp2_decoder(mut self, decoder: Arc<dyn TileDecoder>) -> Self {
+        self.jp2_decoder = Some(decoder);
         self
     }
 }

@@ -37,7 +37,7 @@ fn store(decoder: Arc<dyn TileDecoder>) -> RasterStore {
         },
         ..RasterStoreConfig::default()
     })
-    .with_tile_decoder(decoder)
+    .with_jp2_decoder(decoder)
 }
 
 /// A JPEG 2000 file of `width` by `height` written by GDAL, losslessly, with packet lengths.
