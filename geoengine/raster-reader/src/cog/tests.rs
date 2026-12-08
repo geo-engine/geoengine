@@ -6,7 +6,7 @@ use crate::raster::Block;
 use crate::raster::HeaderLimits;
 use crate::test_data::{location, serve, values};
 use crate::test_server::RangeServer;
-use crate::{Cog, Error, RasterStore, RasterStoreConfig};
+use crate::{Cog, Error, RasterFile, RasterStore, RasterStoreConfig};
 use gdal::raster::{Buffer, GdalType, RasterCreationOptions};
 use gdal::spatial_ref::SpatialRef;
 use gdal::{Dataset, DriverManager, Metadata};
@@ -45,8 +45,7 @@ fn test_data(path: &str) -> PathBuf {
 /// All blocks of `band` (from 0) of `level`.
 async fn read_level(store: &RasterStore, cog: &Cog, band: u16, level: usize) -> Block {
     let (columns, rows) = cog.header().levels[level].blocks();
-    store
-        .read_cog_blocks(cog, band, level, 0..columns, 0..rows)
+    cog.read_blocks(store, band, level, 0..columns, 0..rows)
         .await
         .unwrap()
         .0
@@ -94,7 +93,7 @@ async fn assert_equal_to_gdal(path: &Path) {
 async fn assert_served_equal_to_gdal(server: &RangeServer, dir: &Path, path: &Path) {
     let name = path.file_name().unwrap().to_str().unwrap();
     let store = store();
-    let cog = store.open_cog(&location(server, name)).await.unwrap();
+    let cog = Cog::open(&store, &location(server, name)).await.unwrap();
     let local = dir.join(name);
     let gdal = Dataset::open(&local).unwrap();
     let overviews = gdal.rasterband(1).unwrap().overview_count().unwrap();
@@ -153,8 +152,8 @@ async fn assert_band_equal_to_gdal(
         assert_eq!(block.mask, mask, "{name} level {level}: mask");
 
         // one block alone, which is the decoded block itself where it is a whole one
-        let (single, _) = store
-            .read_cog_blocks(cog, band, level, 0..1, 0..1)
+        let (single, _) = cog
+            .read_blocks(store, band, level, 0..1, 0..1)
             .await
             .unwrap();
         let single_values = values(&single.pixels);
@@ -605,20 +604,19 @@ async fn it_downloads_only_the_blocks_of_the_band_it_reads() {
     let file_size = std::fs::metadata(&path).unwrap().len();
     let (_served, server) = serve(&[&path]);
     let store = store();
-    let cog = store
-        .open_cog(&location(&server, "four.tif"))
+    let cog = Cog::open(&store, &location(&server, "four.tif"))
         .await
         .unwrap();
     assert_eq!(cog.header().bands, 4);
 
-    let (_, stats) = store.read_cog_blocks(&cog, 2, 0, 0..4, 0..4).await.unwrap();
+    let (_, stats) = cog.read_blocks(&store, 2, 0, 0..4, 0..4).await.unwrap();
     let downloaded = stats.bytes + stats.joined_bytes;
     // a quarter of the file, and the fetch size around it
     assert!(
         downloaded < file_size * 2 / 5,
         "{downloaded} of {file_size} bytes"
     );
-    let result = store.read_cog_blocks(&cog, 4, 0, 0..1, 0..1).await;
+    let result = cog.read_blocks(&store, 4, 0, 0..1, 0..1).await;
     assert!(matches!(result, Err(Error::Invalid { .. })), "{result:?}");
 }
 
@@ -669,12 +667,14 @@ async fn it_reads_the_header_with_one_request_and_a_unit_with_at_most_two() {
     let (_served, server) = serve(&[&path]);
     let store = store();
 
-    let cog = store.open_cog(&location(&server, "big.tif")).await.unwrap();
+    let cog = Cog::open(&store, &location(&server, "big.tif"))
+        .await
+        .unwrap();
     assert_eq!(server.totals().0, 1, "the header");
     assert_eq!(cog.header().levels.len(), 4);
 
     server.reset();
-    let (block, stats) = store.read_cog_blocks(&cog, 0, 0, 2..4, 2..4).await.unwrap();
+    let (block, stats) = cog.read_blocks(&store, 0, 0, 2..4, 2..4).await.unwrap();
     assert_eq!((block.width, block.height), (512, 512));
     assert!(server.totals().0 <= 2, "{} requests", server.totals().0);
     assert_eq!(stats.requests, server.totals().0);
@@ -721,14 +721,14 @@ async fn it_refuses_what_it_does_not_read() {
         "landcover.tif",
         "MOD13A2_M_NDVI_2014-01-01.TIFF",
     ] {
-        let result = store.open_cog(&location(&server, name)).await;
+        let result = Cog::open(&store, &location(&server, name)).await;
         assert!(
             matches!(result, Err(Error::Unsupported { .. })),
             "{name}: {result:?}"
         );
     }
 
-    let result = store.open_cog(&location(&server, "alpha.tif")).await;
+    let result = Cog::open(&store, &location(&server, "alpha.tif")).await;
     assert!(
         matches!(&result, Err(Error::Unsupported { what }) if what.ends_with("an alpha band")),
         "{result:?}"
@@ -738,7 +738,7 @@ async fn it_refuses_what_it_does_not_read() {
         max_block_pixels: 100,
         ..HeaderLimits::default()
     });
-    let result = small_blocks.open_cog(&location(&server, "jpeg.tif")).await;
+    let result = Cog::open(&small_blocks, &location(&server, "jpeg.tif")).await;
     assert!(result.is_err(), "{result:?}");
 }
 
@@ -751,14 +751,16 @@ async fn it_refuses_a_read_beyond_the_decoded_limit() {
         max_decoded_bytes_per_read: 1000,
         ..HeaderLimits::default()
     });
-    let cog = store
-        .open_cog(&location(
+    let cog = Cog::open(
+        &store,
+        &location(
             &server,
             "cloud_optimized_geotiff_from_stream_compressed.tiff",
-        ))
-        .await
-        .unwrap();
-    let result = store.read_cog_blocks(&cog, 0, 0, 0..1, 0..1).await;
+        ),
+    )
+    .await
+    .unwrap();
+    let result = cog.read_blocks(&store, 0, 0, 0..1, 0..1).await;
     assert!(
         matches!(result, Err(Error::LimitExceeded { .. })),
         "{result:?}"

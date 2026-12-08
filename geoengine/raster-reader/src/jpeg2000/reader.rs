@@ -32,14 +32,14 @@
 //! read at once; at full resolution of an indexed file with one read for all parts. One more
 //! read fetches what the headers' reads did not bring of the parts' bytes.
 
+use super::DecodedTile;
 use super::index::{self, MainHeader, Parse, TilePart};
-use super::{DecodedTile, TileDecoder};
-use crate::bytes::{ByteSource, OpenFile, ReadStats};
-use crate::decode::DecodePool;
+use crate::bytes::{ByteSource, Location, OpenFile, ReadStats};
 use crate::error::{Error, InvalidSnafu, LimitExceededSnafu, Result, UnsupportedSnafu};
 use crate::raster::{Block, DataType, Pixels};
 use crate::raster::{Header, HeaderLimits, Level};
 use crate::to_usize;
+use crate::{RasterFile, RasterStore};
 use bytes::Bytes;
 use std::ops::Range;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -109,11 +109,7 @@ impl Jp2 {
 
     /// Reads and checks the main header of `file`. With a tile index, the tiles' positions come
     /// with it; without, reads search for them.
-    pub(crate) async fn open(
-        source: &ByteSource,
-        file: OpenFile,
-        limits: HeaderLimits,
-    ) -> Result<Self> {
+    async fn parse(source: &ByteSource, file: OpenFile, limits: HeaderLimits) -> Result<Self> {
         let location = file.location().to_string();
         let mut stats = ReadStats::default();
         let size = file.size();
@@ -206,18 +202,47 @@ impl Jp2 {
         }
         Ok(jp2)
     }
+}
 
-    /// The blocks `x` by `y` (in tiles) of `level`, decoded; cropped at the level's edges.
-    pub(crate) async fn read_blocks(
+impl RasterFile for Jp2 {
+    /// [`Error::Unsupported`] also for a store without a tile decoder. The positions of the
+    /// file's tiles are kept with its header as reads find them.
+    async fn open(store: &RasterStore, location: &Location) -> Result<Arc<Self>> {
+        if store.decoder.is_none() {
+            return UnsupportedSnafu {
+                what: format!("JPEG 2000 without a tile decoder ({location})"),
+            }
+            .fail();
+        }
+        let source = &store.source;
+        let open = |file| async move { Self::parse(source, file, store.limits).await };
+        store.jp2s.open(source, location, open).await
+    }
+
+    fn header(&self) -> &Header {
+        &self.header
+    }
+
+    /// Tiles, cropped at the level's edges. The files it reads have one band.
+    async fn read_blocks(
         &self,
-        source: &ByteSource,
-        decoder: &Arc<dyn TileDecoder>,
-        decode: &DecodePool,
+        store: &RasterStore,
+        band: u16,
         level: usize,
-        (x, y): (Range<u64>, Range<u64>),
-        limits: HeaderLimits,
+        x: Range<u64>,
+        y: Range<u64>,
     ) -> Result<(Block, ReadStats)> {
         let location = self.file.location().to_string();
+        if band != 0 {
+            return invalid(&location, &format!("no band {band}"));
+        }
+        let Some(decoder) = &store.decoder else {
+            return UnsupportedSnafu {
+                what: format!("JPEG 2000 without a tile decoder ({location})"),
+            }
+            .fail();
+        };
+        let (source, decode, limits) = (&*store.source, &store.decode, store.limits);
         let Some(info) = self.header.levels.get(level) else {
             return invalid(&location, &format!("no level {level}"));
         };
@@ -292,7 +317,9 @@ impl Jp2 {
             stats,
         ))
     }
+}
 
+impl Jp2 {
     /// The pixels of the area `(x0, y0, width, height)` of `level` from its decoded tiles.
     fn compose(
         &self,

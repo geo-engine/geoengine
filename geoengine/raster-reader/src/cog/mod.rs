@@ -7,11 +7,12 @@ mod blocks;
 mod header;
 mod tiff_reader;
 
-use crate::bytes::{ByteSource, OpenFile, ReadStats};
+use crate::bytes::{ByteSource, Location, OpenFile, ReadStats};
 use crate::decode::DecodePool;
 use crate::error::{InvalidSnafu, LimitExceededSnafu, Result};
 use crate::raster::{Block, Header, HeaderLimits, Pixels};
 use crate::to_usize;
+use crate::{RasterFile, RasterStore};
 use async_tiff::metadata::TiffMetadataReader;
 use async_tiff::metadata::cache::ReadaheadMetadataCache;
 use async_tiff::reader::Endianness;
@@ -50,11 +51,7 @@ impl Cog {
 
     /// Reads and checks the header of `file`. The byte source fetched the file's start when it
     /// was opened, so a COG's header usually costs no request of its own.
-    pub(crate) async fn open(
-        source: Arc<ByteSource>,
-        file: OpenFile,
-        limits: HeaderLimits,
-    ) -> Result<Self> {
+    async fn parse(source: Arc<ByteSource>, file: OpenFile, limits: HeaderLimits) -> Result<Self> {
         // reads ahead as much as the open fetched, so a header that fits costs no request
         let open_bytes = file.fetch().open_bytes;
         let reader = TiffReader::new(source, file.clone());
@@ -107,18 +104,29 @@ impl Cog {
         };
         fetch_and_decode_band(reader, decode, ifd, &band, blocks, location).await
     }
+}
 
-    /// The blocks `x` by `y` (in blocks) of `band` (from 0) of `level`, decoded; cropped at the
-    /// level's edges.
-    pub(crate) async fn read_blocks(
+impl RasterFile for Cog {
+    async fn open(store: &RasterStore, location: &Location) -> Result<Arc<Self>> {
+        let source = &store.source;
+        let open = |file| Self::parse(source.clone(), file, store.limits);
+        store.cogs.open(source, location, open).await
+    }
+
+    fn header(&self) -> &Header {
+        &self.header
+    }
+
+    /// Cropped at the level's edges.
+    async fn read_blocks(
         &self,
-        source: Arc<ByteSource>,
-        decode: &DecodePool,
+        store: &RasterStore,
         band: u16,
         level: usize,
-        (x, y): (Range<u64>, Range<u64>),
-        limits: HeaderLimits,
+        x: Range<u64>,
+        y: Range<u64>,
     ) -> Result<(Block, ReadStats)> {
+        let (source, decode, limits) = (store.source.clone(), &store.decode, store.limits);
         let location = self.file.location().to_string();
         let (Some(info), Some((data_ifd, mask_ifd))) =
             (self.header.levels.get(level), self.ifds.get(level))
