@@ -15,12 +15,29 @@ import {ViewPadding} from '../map-container/map-utils';
 /** The default distance in pixels between the panels and the edges of the map. */
 export const MAP_OVERLAY_GAP_PX = 12;
 
+/** The size of the map below the overlay in pixels. */
+export interface MapOverlaySize {
+    readonly width: number;
+    readonly height: number;
+}
+
+/** The largest share of the map that the padding of the view covers on each side. */
+export const MAP_OVERLAY_MAX_PADDING_SHARE = 1 / 2;
+
 /**
  * The padding of the map view for the panels of the overlay: the panel at the top end covers the right side
  * and the panel at the bottom covers the bottom. The other panels are small and don't count.
+ * Each padding covers at most half of the map, so that fitting an extent still has room on a small screen,
+ * where the panels cover most of the map.
  */
-export function mapOverlayViewPadding(topEndWidth: number, bottomHeight: number, gap: number): ViewPadding {
-    return [0, mapOverlayEndWidth(topEndWidth, gap), mapOverlayBottomHeight(bottomHeight, gap), 0];
+export function mapOverlayViewPadding(topEndWidth: number, bottomHeight: number, gap: number, mapSize: MapOverlaySize): ViewPadding {
+    const maxPadding = (length: number): number => Math.floor(length * MAP_OVERLAY_MAX_PADDING_SHARE);
+    return [
+        0,
+        Math.min(mapOverlayEndWidth(topEndWidth, gap), maxPadding(mapSize.width)),
+        Math.min(mapOverlayBottomHeight(bottomHeight, gap), maxPadding(mapSize.height)),
+        0,
+    ];
 }
 
 /** The width that the panel at the top end covers, including its distance to the edge. */
@@ -68,16 +85,21 @@ export class MapOverlayComponent {
 
     private readonly topEndWidth = signal(0);
     readonly bottomHeight = signal(0);
+    private readonly mapSize = signal<MapOverlaySize>({width: 0, height: 0});
 
     readonly endWidth = computed(() => mapOverlayEndWidth(this.topEndWidth(), this.gap()));
     readonly bottomCoverHeight = computed(() => mapOverlayBottomHeight(this.bottomHeight(), this.gap()));
 
-    readonly viewPadding = computed<ViewPadding>(() => mapOverlayViewPadding(this.topEndWidth(), this.bottomHeight(), this.gap()), {
-        equal: (a, b) => a.every((value, index) => value === b[index]),
-    });
+    readonly viewPadding = computed<ViewPadding>(
+        () => mapOverlayViewPadding(this.topEndWidth(), this.bottomHeight(), this.gap(), this.mapSize()),
+        {
+            equal: (a, b) => a.every((value, index) => value === b[index]),
+        },
+    );
 
     constructor() {
         const destroyRef = inject(DestroyRef);
+        const host = inject<ElementRef<HTMLElement>>(ElementRef).nativeElement;
 
         afterNextRender(() => {
             if (typeof ResizeObserver === 'undefined') {
@@ -91,11 +113,13 @@ export class MapOverlayComponent {
             const measure = (): void => {
                 this.topEndWidth.set(topEnd.offsetWidth);
                 this.bottomHeight.set(bottom.offsetHeight);
+                this.mapSize.set({width: host.offsetWidth, height: host.offsetHeight});
             };
 
             const resizeObserver = new ResizeObserver(measure);
             resizeObserver.observe(topEnd);
             resizeObserver.observe(bottom);
+            resizeObserver.observe(host);
             measure();
 
             destroyRef.onDestroy(() => resizeObserver.disconnect());
