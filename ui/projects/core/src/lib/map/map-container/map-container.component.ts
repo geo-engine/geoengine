@@ -57,7 +57,7 @@ import {FeatureSelection, ProjectService} from '../../project/project.service';
 import {SpatialReferenceService, WGS_84} from '../../spatial-references/spatial-reference.service';
 import {MapLayerComponent} from '../map-layer.component';
 import {Extent, MapService} from '../map.service';
-import {fullMapExtent, NO_VIEW_PADDING, setMapsDoubleClickZoom, ViewPadding} from './map-utils';
+import {fullMapExtent, gridColumns, NO_VIEW_PADDING, setMapsDoubleClickZoom, ViewPadding} from './map-utils';
 import {allowedBasemapProjections, BasemapService} from '../../layers/basemap.service';
 import {AsyncSequencer} from '../../util/sequencer';
 
@@ -122,7 +122,6 @@ export class MapContainerComponent implements AfterContentInit, AfterViewInit, O
     /** Whether the content (the map layers) is initialized, i.e., whether the layers can be drawn. */
     private contentInitialized = false;
 
-    numberOfRows = 1;
     numberOfColumns = 1;
     rowHeight = 'fit';
 
@@ -241,6 +240,7 @@ export class MapContainerComponent implements AfterContentInit, AfterViewInit, O
             this.maps[0].on('moveend', (_event) => this.emitViewportSize());
 
             this.initUserSelect();
+            this.redrawOnGridResize();
 
             this.subscriptions.push(
                 combineLatest([layerChanges$.pipe(startWith(initialLayers)), this.projection$])
@@ -265,13 +265,6 @@ export class MapContainerComponent implements AfterContentInit, AfterViewInit, O
                 this.projection$.pipe(first()).subscribe((projection) => this.redrawLayers(projection));
             }
         }
-    }
-
-    /**
-     * Notify the map that the container has resized.
-     */
-    resize(): void {
-        setTimeout(() => this.projection$.pipe(first()).subscribe((projection) => this.redrawLayers(projection)));
     }
 
     /**
@@ -440,31 +433,28 @@ export class MapContainerComponent implements AfterContentInit, AfterViewInit, O
     }
 
     private calculateGrid(): void {
-        const numberOfLayers = this.desiredNumberOfMaps();
+        const gridList = this.gridListElement().nativeElement;
+        this.numberOfColumns = gridColumns(this.desiredNumberOfMaps(), gridList.clientWidth, gridList.clientHeight);
+    }
 
-        const containerWidth = this.gridListElement().nativeElement.clientWidth;
-        const containerHeight = this.gridListElement().nativeElement.clientHeight;
-        const ratio = containerWidth / containerHeight;
+    /**
+     * Redraws the maps when the grid needs another number of columns for the size of the container, e.g., after
+     * the window turned from landscape to portrait. OpenLayers keeps each map at the size of its tile by itself.
+     */
+    private redrawOnGridResize(): void {
+        if (typeof ResizeObserver === 'undefined') {
+            return;
+        }
 
-        let rows = 1;
-        let columns = 1;
-
-        // this is a heuristic of calculating the division of rows and columns for displaying the layers
-        while (rows * columns < numberOfLayers) {
-            if (columns <= rows * ratio) {
-                columns += 1;
-            } else {
-                rows += 1;
+        const gridList = this.gridListElement().nativeElement;
+        const resizeObserver = new ResizeObserver(() => {
+            if (gridColumns(this.desiredNumberOfMaps(), gridList.clientWidth, gridList.clientHeight) !== this.numberOfColumns) {
+                this.projection$.pipe(first()).subscribe((projection) => this.redrawLayers(projection));
             }
-        }
+        });
+        resizeObserver.observe(gridList);
 
-        while ((columns - 1) * rows >= numberOfLayers) {
-            // reduce unnecessary columns
-            columns -= 1;
-        }
-
-        this.numberOfRows = columns;
-        this.numberOfColumns = columns;
+        this.subscriptions.push(new Subscription(() => resizeObserver.disconnect()));
     }
 
     private initOpenlayersMap(projection: SpatialReference): void {

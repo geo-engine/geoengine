@@ -28,3 +28,28 @@ export function fullMapExtent(view: OlView, size: OlSize): OlExtent {
     const state = view.getState();
     return getForViewAndSize(state.center, state.resolution, state.rotation, size);
 }
+
+/**
+ * The number of columns of a grid of maps that fills a container of the given size, so that the maps are about square.
+ */
+export function gridColumns(numberOfMaps: number, containerWidth: number, containerHeight: number): number {
+    const ratio = containerWidth / containerHeight;
+
+    let rows = 1;
+    let columns = 1;
+
+    while (rows * columns < numberOfMaps) {
+        if (columns <= rows * ratio) {
+            columns += 1;
+        } else {
+            rows += 1;
+        }
+    }
+
+    // reduce unnecessary columns
+    while ((columns - 1) * rows >= numberOfMaps) {
+        columns -= 1;
+    }
+
+    return columns;
+}
