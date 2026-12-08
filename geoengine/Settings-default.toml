@@ -143,11 +143,11 @@ fetch_kb = 2048
 # what opening a JPEG 2000 file fetches of its start, where its main header and tile index are
 header_kb = 64
 # the least a miss of a JPEG 2000 read downloads; its reads fetch a tile's header before they know
-# its bytes, so they read ahead. On CODE-DE (about 75 ms per request up to 1 MB), against 4096 it
-# took the same time or less for half the bytes and 1.7 times the requests. On a local server at
-# 100 ms per request and 20 MB/s it was 7 to 11% faster with a tile index, 11% slower when zooming
-# into files without one, with twice the requests
-fetch_kb = 1024
+# its bytes, so they read ahead. Requests count more than bytes, as hosts limit them (CODE-DE:
+# 5000 per minute). Against 1024, 4096 took half the requests for twice the bytes; on CODE-DE as
+# fast for one user, on a local server at 100 ms per request 7 to 11% slower with a tile index and
+# 11% faster when zooming into files without one
+fetch_kb = 4096
 # threads of one JPEG 2000 tile decode (OpenJPEG), as GDAL_NUM_THREADS for the GDAL workers; a full
 # Sentinel-2 tile takes about 100 ms with 1 and 30 ms with 4
 decode_threads = 4
