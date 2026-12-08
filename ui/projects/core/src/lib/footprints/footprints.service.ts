@@ -7,7 +7,7 @@ import OlGeometry from 'ol/geom/Geometry';
 import OlLayerVector from 'ol/layer/Vector';
 import OlSourceVector from 'ol/source/Vector';
 import {Style} from 'ol/style';
-import {connect, debounce, distinctUntilChanged, filter, firstValueFrom, merge, of, race, skip, take, timer} from 'rxjs';
+import {connect, debounce, distinctUntilChanged, firstValueFrom, merge, skip, take, timer} from 'rxjs';
 import {TimeInterval, TimeStepFootprint, TimeStepFootprintStatus} from '@geoengine/api-client';
 import {
     LayersService,
@@ -124,10 +124,9 @@ export class FootprintsService {
     /** The time the footprints are for. */
     readonly time = toSignal(this.projectService.getTimeStream());
     /**
-     * The selected time for data requests, e.g. the imagery and the boxes of the overlay: a new date waits until the
-     * selection has rested for `MapService.requestDebounceMs`, so stepping through dates does not load each of them. The
-     * first time is at once. A paused map holds requests anyway, so a date picked while it pans or zooms is at once too.
-     * The calendar, the dates around the time and the dates with data follow `time` at once.
+     * The selected time for the boxes of the overlay and the imagery of an app: a new date waits until the selection has
+     * rested for `MapService.requestDebounceMs`, so stepping through dates does not load each of them. The first time is
+     * at once. The calendar, the dates around the time and the dates with data follow `time` at once.
      */
     readonly requestTime = toSignal(
         this.projectService.getTimeStream().pipe(
@@ -137,17 +136,13 @@ export class FootprintsService {
                     time$.pipe(take(1)),
                     time$.pipe(
                         skip(1),
-                        debounce(() => {
-                            const delay = this.mapService.requestDebounceMs();
-                            if (delay <= 0 || this.mapService.viewPaused()) return of(0);
-                            return race(timer(delay), this.mapService.getViewPauseStream().pipe(filter(Boolean)));
-                        }),
+                        debounce(() => timer(this.mapService.requestDebounceMs())),
                     ),
                 ),
             ),
         ),
     );
-    /** The time is picked, but the requests for it wait, see `requestTime`. */
+    /** A date is picked whose boxes wait, see `requestTime`. */
     private readonly requestTimePending = computed(() => {
         const time = this.time();
         const requestTime = this.requestTime();
@@ -167,7 +162,7 @@ export class FootprintsService {
     });
     /** The calendar view that has one cell per time step. */
     readonly calendarStartView = computed(() => calendarStartView(this.timeStep()?.durationUnit));
-    /** Waits while the map pans or zooms, see `MapService.getSettledViewportStream`. */
+    /** Requests wait until the view rests, so panning and zooming do not start catalog searches for every view in between. */
     private readonly viewport = toSignal(this.mapService.getSettledViewportStream());
     /** The view the dates are asked for: the view and its buffer, kept while the view stays inside it at the same zoom. */
     private readonly datesViewport = linkedSignal<ViewportSize | undefined, ViewportSize | undefined>({
@@ -226,7 +221,6 @@ export class FootprintsService {
 
     private readonly footprintsResource = resource({
         params: () => {
-            if (this.mapService.zoomPaused()) return undefined;
             const layer = this.layer();
             const mapSpatialReference = this.mapSpatialReference();
             const timeStep = this.timeStep();
@@ -240,9 +234,8 @@ export class FootprintsService {
         },
         loader: async ({
             params: {layer, mapSpatialReference, timeStep, viewport, window: requested, timeRange},
-            abortSignal: resourceAbortSignal,
+            abortSignal,
         }): Promise<Footprints | undefined> => {
-            const abortSignal = AbortSignal.any([resourceAbortSignal, this.mapService.getZoomAbortSignal()]);
             this.partialFootprints.set(undefined);
             // no dates before the data starts or after now, where there cannot be any; a window wholly after the data loads
             // its last steps and one before it its first ones, which are the nearest to the time, see `selectedOutsideData`
@@ -253,7 +246,6 @@ export class FootprintsService {
             const end = Math.min(Math.max(requested.end, minimalEnd.start.valueOf()), timeRange.end);
             if (window.start >= end) return undefined;
             const query = await this.queryOf(layer, mapSpatialReference, viewport);
-            abortSignal.throwIfAborted();
             if (!query) return undefined;
 
             // aborting makes the server stop starting catalog searches for a view the user already left
@@ -299,7 +291,6 @@ export class FootprintsService {
 
     /** The request disappears while zoomed out; temporal availability remains independent. */
     private readonly overlayRequest = computed(() => {
-        if (this.mapService.zoomPaused()) return undefined;
         const layer = this.layer();
         const mapSpatialReference = this.mapSpatialReference();
         const viewport = this.overlayViewport();
@@ -311,17 +302,16 @@ export class FootprintsService {
     /** The boxes of the selected time step alone, which the availability of the calendar window does not have. */
     private readonly overlayStepResource = resource({
         params: () => this.overlayRequest(),
-        loader: async ({
-            params: {layer, mapSpatialReference, viewport, time},
-            abortSignal: resourceAbortSignal,
-        }): Promise<Footprints | undefined> => {
+        loader: async ({params: {layer, mapSpatialReference, viewport, time}, abortSignal}): Promise<Footprints | undefined> => {
             this.overlayAbortController?.abort();
             const controller = new AbortController();
             this.overlayAbortController = controller;
-            const abortSignal = AbortSignal.any([resourceAbortSignal, controller.signal, this.mapService.getZoomAbortSignal()]);
+            const abort = (): void => controller.abort();
+            abortSignal.addEventListener('abort', abort, {once: true});
+            if (abortSignal.aborted) abort();
             try {
                 const query = await this.queryOf(layer, mapSpatialReference, viewport);
-                abortSignal.throwIfAborted();
+                controller.signal.throwIfAborted();
                 if (!query) return undefined;
                 return await footprintsOrTooLarge(
                     this.processingGraphsService.getFootprints(
@@ -333,10 +323,11 @@ export class FootprintsService {
                             limit: 1,
                             includeAreas: true,
                         },
-                        abortSignal,
+                        controller.signal,
                     ),
                 );
             } finally {
+                abortSignal.removeEventListener('abort', abort);
                 if (this.overlayAbortController === controller) this.overlayAbortController = undefined;
             }
         },
@@ -344,7 +335,7 @@ export class FootprintsService {
 
     /** `value()` of a resource throws while it is in an error state. */
     private readonly overlayFootprints = computed(() =>
-        // the boxes of the date before stay in the resource until the request for a new one starts
+        // the boxes of the date before stay in the resource until the request for the new one starts
         this.overlayStepResource.hasValue() && !this.requestTimePending() ? this.overlayStepResource.value() : undefined,
     );
 
@@ -368,7 +359,7 @@ export class FootprintsService {
         source: () => ({
             key: this.datesKey(),
             current: this.currentFootprints(),
-            isLoading: this.datesPending(),
+            isLoading: this.footprintsResource.isLoading(),
             time: this.time()?.start.valueOf(),
         }),
         computation: (source, previous) => {
@@ -439,11 +430,7 @@ export class FootprintsService {
      * them needs no search where the catalog can count.
      */
     readonly overlayTooLarge = computed(() => this.overlayVisible() && (this.overlayFootprints()?.tooLarge ?? false));
-    /** Active date requests only; waiting for zoom must not show a loading indicator. */
     readonly isLoading = computed(() => this.footprintsResource.isLoading());
-    private readonly datesPending = computed(
-        () => this.isLoading() || (this.datesWanted() && !!this.layer() && this.mapService.zoomPaused()),
-    );
     /** The dates of the view could not be loaded, see `retryDates`. */
     readonly datesFailed = computed(() => this.footprintsResource.status() === 'error');
     /**
@@ -454,7 +441,7 @@ export class FootprintsService {
     readonly selectedOutsideData = computed<{direction: 1 | -1; step: TimeStepFootprint} | undefined>(() => {
         const steps = this.stepsOfSelection();
         const time = this.time()?.start.valueOf();
-        if (this.datesPending() || time === undefined) return undefined;
+        if (this.isLoading() || time === undefined) return undefined;
         if (!steps.length) {
             // dates of a month the open calendar shows without the time tell nothing about it, see `stepsOfSelection`
             if (this.steps().length) return undefined;
@@ -484,12 +471,9 @@ export class FootprintsService {
         () => this.footprintsResource.status() === 'error' || (this.overlayVisible() && this.overlayStepResource.status() === 'error'),
     );
 
-    readonly overlayLoading = computed(() => this.overlayVisible() && !this.overlayBlocked() && this.overlayStepResource.isLoading());
-    private readonly overlayPending = computed(
-        () =>
-            this.overlayLoading() ||
-            (this.overlayVisible() && !this.overlayBlocked() && (this.mapService.zoomPaused() || this.requestTimePending())),
-    );
+    readonly overlayLoading = computed(() => this.overlayVisible() && this.overlayStepResource.isLoading());
+    /** Loading, or waiting for the selection of a date to rest, see `requestTime`. */
+    private readonly overlayPending = computed(() => this.overlayLoading() || (this.overlayVisible() && this.requestTimePending()));
     /**
      * The boxes of the selected time step in the projection of the map, undefined until they are loaded.
      * The status an app shows is computed from these same boxes (`viewCoverage`), so the two cannot disagree.
@@ -508,7 +492,7 @@ export class FootprintsService {
     });
     /**
      * How much of the view the selected time step covers, `unknown` if the layer cannot tell, undefined until it is loaded.
-     * While the answer for a moved view loads or waits for zoom, the last one of the same layer and date stays.
+     * While the answer for a moved view loads (`overlayLoading`), the last one of the same layer and date stays.
      */
     readonly viewCoverage = linkedSignal<
         {key: string; isLoading: boolean; loaded?: ViewCoverage | 'unknown'},
@@ -619,7 +603,7 @@ export class FootprintsService {
         if (!time) return [];
         const timeMs = time.start.valueOf();
         // a part of the dates that loads first may end before the selected time, which the rest then reaches
-        if (this.datesPending() && !stepAt(this.stepsOfSelection(), timeMs)) return [];
+        if (this.isLoading() && !stepAt(this.stepsOfSelection(), timeMs)) return [];
         return stepsAround(this.stepsOfSelection(), timeMs, count);
     }
 

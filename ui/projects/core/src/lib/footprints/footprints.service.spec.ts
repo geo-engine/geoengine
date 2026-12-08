@@ -6,7 +6,6 @@ import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {RasterFootprints, TimeStepFootprintStatus} from '@geoengine/api-client';
 import {LayersService, ProcessingGraphsService, RasterLayerMetadata, Time} from '@geoengine/common';
 import {FootprintsService} from './footprints.service';
-import {CoreConfig, DEFAULT_CORE_CONFIG} from '../config.service';
 import type {MapContainerComponent} from '../map/map-container/map-container.component';
 import {MapService} from '../map/map.service';
 import {ProjectService} from '../project/project.service';
@@ -50,7 +49,6 @@ describe('FootprintsService overlay', () => {
 
         TestBed.configureTestingModule({
             providers: [
-                {provide: CoreConfig, useValue: DEFAULT_CORE_CONFIG},
                 {
                     provide: LayersService,
                     useValue: {
@@ -71,11 +69,7 @@ describe('FootprintsService overlay', () => {
                     provide: MapService,
                     useValue: {
                         getSettledViewportStream: (): Observable<unknown> => viewport,
-                        getViewPauseStream: (): Observable<boolean> => of(false),
                         requestDebounceMs: angularSignal(0),
-                        viewPaused: angularSignal(false),
-                        zoomPaused: angularSignal(false),
-                        getZoomAbortSignal: (): AbortSignal => new AbortController().signal,
                     },
                 },
                 {
@@ -118,7 +112,7 @@ describe('FootprintsService overlay', () => {
 
     const boxesRequests = (): number => getFootprints.mock.calls.filter(([, query]) => query.includeAreas === true).length;
 
-    /** Real map zoom state shared with the raster loader, with controlled resource scheduling. */
+    /** The real map with its request delay, with controlled resource scheduling. */
     function createZoomService(): {service: FootprintsService; map: MapService; view: View} {
         vi.useFakeTimers();
         TestBed.overrideProvider(MapService, {useFactory: (): MapService => new MapService()});
@@ -126,6 +120,10 @@ describe('FootprintsService overlay', () => {
         const view = new View({center: [0, 0], zoom: 5});
         map.setView(view);
         map.setViewportSize({extent: [0, 0, 1, 1], resolution: 1});
+        // like the map, publishes the viewport of the view when requests resume
+        map.registerMapComponent({
+            emitViewportSize: (): void => map.setViewportSize({extent: [0, 0, 1, 1], resolution: view.getResolution()!}),
+        } as MapContainerComponent);
         map.requestDebounceMs.set(400);
         const service = createService();
         openCalendar(service);
@@ -155,12 +153,10 @@ describe('FootprintsService overlay', () => {
         view.setZoom(7);
         await flushRequests();
         await vi.advanceTimersByTimeAsync(399);
-        expect(map.zoomPaused()).toBe(true);
         expect(getFootprints).not.toHaveBeenCalled();
 
         await vi.advanceTimersByTimeAsync(1);
         await flushRequests();
-        expect(map.zoomPaused()).toBe(false);
         expect(getFootprints).toHaveBeenCalledWith(
             'graph',
             expect.objectContaining({includeAreas: false, spatialBounds: '9.9,9.9,12.1,12.1'}),
@@ -174,7 +170,7 @@ describe('FootprintsService overlay', () => {
     });
 
     it('does not request footprints between a paused fractional pinch and its snap animation', async () => {
-        const {map, view} = createZoomService();
+        const {view} = createZoomService();
         view.setConstrainResolution(true);
         await flushRequests();
         getFootprints.mockClear();
@@ -182,7 +178,6 @@ describe('FootprintsService overlay', () => {
         view.setZoom(5.4);
         await flushRequests();
         await vi.advanceTimersByTimeAsync(1000);
-        expect(map.zoomPaused()).toBe(true);
         view.endInteraction(400, -1);
         expect(view.getAnimating()).toBe(true);
         await flushRequests();
@@ -192,12 +187,11 @@ describe('FootprintsService overlay', () => {
         expect(getFootprints).not.toHaveBeenCalled();
         await vi.advanceTimersByTimeAsync(50);
         await flushRequests();
-        expect(map.zoomPaused()).toBe(false);
         expect(getFootprints).toHaveBeenCalled();
     });
 
     it('holds both queries through a paused pinch and resumes them when the gesture ends', async () => {
-        const {map, view} = createZoomService();
+        const {view} = createZoomService();
         await flushRequests();
         getFootprints.mockClear();
         view.beginInteraction();
@@ -205,34 +199,10 @@ describe('FootprintsService overlay', () => {
         await flushRequests();
         await vi.advanceTimersByTimeAsync(1000);
         expect(getFootprints).not.toHaveBeenCalled();
-        expect(map.zoomPaused()).toBe(true);
         view.endInteraction(0);
         await flushRequests();
-        expect(map.zoomPaused()).toBe(false);
         expect(boxesRequests()).toBe(1);
         expect(getFootprints.mock.calls.some(([, query]) => query.includeAreas === false)).toBe(true);
-    });
-
-    it('aborts both in-flight queries when zoom starts', async () => {
-        const signals: AbortSignal[] = [];
-        getFootprints.mockImplementation((_id, _query, signal) => {
-            signals.push(signal!);
-            return new Promise((_resolve, reject) => {
-                signal!.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')), {once: true});
-            });
-        });
-        const {view} = createZoomService();
-        await flushRequests();
-        expect(signals).toHaveLength(2);
-        view.setZoom(6);
-        expect(signals.every((signal) => signal.aborted)).toBe(true);
-        await flushRequests();
-        await vi.advanceTimersByTimeAsync(399);
-        expect(signals).toHaveLength(2);
-        await vi.advanceTimersByTimeAsync(1);
-        await flushRequests();
-        expect(signals).toHaveLength(4);
-        expect(signals.slice(2).every((signal) => !signal.aborted)).toBe(true);
     });
 
     const boxesStarts = (): number[] =>
@@ -253,12 +223,10 @@ describe('FootprintsService overlay', () => {
         await flushRequests();
         await vi.advanceTimersByTimeAsync(1000);
         await flushRequests();
-        expect(map.viewPaused()).toBe(true);
         expect(getFootprints).not.toHaveBeenCalled();
 
         view.endInteraction(0);
         await flushRequests();
-        expect(map.viewPaused()).toBe(false);
         expect(getFootprints).toHaveBeenCalledWith(
             'graph',
             expect.objectContaining({includeAreas: true, spatialBounds: '19.75,19.75,21.25,21.25'}),

@@ -1,5 +1,4 @@
 import {effect, Injectable, signal, Signal} from '@angular/core';
-import {toSignal} from '@angular/core/rxjs-interop';
 import {containsExtent as olExtentContainsExtent, getIntersection as olExtentGetIntersection} from 'ol/extent';
 import OlFeature from 'ol/Feature';
 import OlGeometry from 'ol/geom/Geometry';
@@ -8,7 +7,7 @@ import {createBox, GeometryFunction} from 'ol/interaction/Draw';
 import OlLayerVector from 'ol/layer/Vector';
 import {Vector as OlSourceVector} from 'ol/source';
 import OlView from 'ol/View';
-import {BehaviorSubject, combineLatest, Observable} from 'rxjs';
+import {BehaviorSubject, combineLatest, Observable, Subject} from 'rxjs';
 import {distinctUntilChanged, filter, map} from 'rxjs/operators';
 import {olExtentToTuple} from '@geoengine/common';
 import {MapContainerComponent} from './map-container/map-container.component';
@@ -75,11 +74,8 @@ export class MapService {
     readonly requestDebounceMs = signal(0);
     /** Paused while the view pans or zooms, see `ViewDebounce`. */
     private readonly viewPause = new BehaviorSubject(false);
-    /** Paused while the view zooms; emits on every resolution change. */
-    private readonly zoomPause = new BehaviorSubject(false);
-    private zoomAbortController = new AbortController();
-    readonly viewPaused = toSignal(this.viewPause, {requireSync: true});
-    readonly zoomPaused = toSignal(this.zoomPause, {requireSync: true});
+    /** Emits on every resolution change while requests are debounced. */
+    private readonly zoom$ = new Subject<void>();
 
     constructor() {
         effect((onCleanup) => {
@@ -88,43 +84,31 @@ export class MapService {
             if (delay <= 0) return;
 
             const debounce = new ViewDebounce(view, delay, (pause) => {
-                if (pause === 'zoom') this.zoomAbortController.abort();
                 if (pause) {
                     if (!this.viewPause.value) this.viewPause.next(true);
-                    if (pause === 'zoom') this.zoomPause.next(true);
+                    if (pause === 'zoom') this.zoom$.next();
                     return;
                 }
                 // moveend may arrive on the next frame after the gesture ends.
                 // Publish the final viewport before any requests resume.
                 this.mapComponent?.emitViewportSize();
-                this.resume();
+                this.viewPause.next(false);
             });
             onCleanup(() => {
                 debounce.dispose();
-                this.resume();
+                if (this.viewPause.value) this.viewPause.next(false);
             });
         });
     }
 
-    private resume(): void {
-        if (this.zoomAbortController.signal.aborted) this.zoomAbortController = new AbortController();
-        if (this.viewPause.value) this.viewPause.next(false);
-        if (this.zoomPause.value) this.zoomPause.next(false);
-    }
-
-    /** Emits whether map requests are paused because the view pans or zooms. */
+    /** Emits whether map requests are paused because the view pans or zooms, see `requestDebounceMs`. */
     getViewPauseStream(): Observable<boolean> {
         return this.viewPause.asObservable();
     }
 
-    /** Emits synchronously on every resolution change, so loaders also cancel within one zoom level. */
-    getZoomPauseStream(): Observable<boolean> {
-        return this.zoomPause.asObservable();
-    }
-
-    /** Cancels viewport queries immediately on zoom, even before resource effects run. Renewed on resume. */
-    getZoomAbortSignal(): AbortSignal {
-        return this.zoomAbortController.signal;
+    /** Emits synchronously on every resolution change while requests are debounced, so loaders can cancel obsolete requests. */
+    getZoomStream(): Observable<void> {
+        return this.zoom$.asObservable();
     }
 
     /**

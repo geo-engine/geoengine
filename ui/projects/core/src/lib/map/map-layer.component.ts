@@ -24,7 +24,7 @@ import {unByKey} from 'ol/Observable';
 import {get as olGetProj} from 'ol/proj';
 import {Source as OlSource, TileWMS as OlTileWmsSource, Vector as OlVectorSource, OGCMapTile, TileDebug, ImageTile} from 'ol/source';
 import TileGrid from 'ol/tilegrid/TileGrid';
-import {Observable, Subject, Subscription, filter, firstValueFrom} from 'rxjs';
+import {Observable, Subject, Subscription, firstValueFrom} from 'rxjs';
 import {NotificationService} from '@geoengine/common';
 import {
     RasterColorizer,
@@ -670,8 +670,8 @@ export class OlOgcApiMapTileLayerComponent
                 this._mapLayer.changed();
             });
         this.mapService
-            .getZoomPauseStream()
-            .pipe(filter(Boolean), takeUntilDestroyed())
+            .getZoomStream()
+            .pipe(takeUntilDestroyed())
             .subscribe(() => this.loader?.cancelPending('zoom resolution changed'));
 
         effect(() => {
