@@ -933,7 +933,8 @@ pub struct NativeReaderJp2 {
     pub fetch: NativeReaderFetch,
     /// threads of one tile decode
     pub decode_threads: NonZeroU16,
-    /// hosts whose files are decoded in the server; `*` is every host
+    /// hosts whose files are decoded in the server; `*` is every remote host, `local` the local
+    /// files
     pub trusted_hosts: Vec<String>,
 }
 

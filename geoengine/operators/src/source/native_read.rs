@@ -92,8 +92,9 @@ pub struct Jp2Decoding {
     /// threads of one tile decode
     pub threads: NonZeroU16,
     /// The hosts whose JPEG 2000 files are decoded in the server, as `host` or `host:port` (the
-    /// bucket for S3 without an endpoint); `*` is every host. A crash of the C decoder on a
-    /// crafted file would end the server, so files of other hosts are left to the GDAL workers.
+    /// bucket for S3 without an endpoint); `*` is every remote host, `local` the local files. A
+    /// crash of the C decoder on a crafted file would end the server, so files of other hosts are
+    /// left to the GDAL workers.
     pub trusted_hosts: Vec<String>,
 }
 
@@ -693,9 +694,17 @@ impl NativeRasterReader {
         Ok((location, format))
     }
 
-    /// Whether JPEG 2000 files of the location's host are decoded in the server.
+    /// Whether JPEG 2000 files of the location's host are decoded in the server. Local files are
+    /// trusted only if `local` is listed, not by `*`: user uploads are local files too.
     fn trusts(&self, location: &Location) -> bool {
         let host = location.host().to_ascii_lowercase();
+        // a local file has no host
+        if host.is_empty() {
+            return self
+                .jp2_trusted_hosts
+                .iter()
+                .any(|trusted| trusted == "local");
+        }
         let host = host
             .split_once("://")
             .map_or(host.as_str(), |(_, host)| host);
@@ -1819,6 +1828,19 @@ mod tests {
         assert!(reads(&some, &s3(Some("eodata.example"))), "an S3 endpoint");
         assert!(!reads(&some, &s3(Some("mirror.example"))));
         assert!(reads(&some, &s3(None)), "the bucket without an endpoint");
+        let local = |trusted: &[&str]| {
+            let mut reader = reader(trusted);
+            reader.local_files = true;
+            reader
+        };
+        let file = GdalDatasetParameters {
+            gdal_config_options: None,
+            properties_mapping: None,
+            ..at("/data/uploads/a.jp2", (1, 1))
+        };
+        assert!(!reads(&local(&["*"]), &file), "uploads are local files");
+        assert!(reads(&local(&["local"]), &file));
+        assert!(!reads(&reader(&["local"]), &file), "without local_files");
         // other formats are decoded by Rust code and need no trust
         let tif = GdalDatasetParameters {
             gdal_config_options: None,

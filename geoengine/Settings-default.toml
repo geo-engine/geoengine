@@ -147,7 +147,8 @@ fetch_kb = 4096
 # Sentinel-2 tile takes about 100 ms with 1 and 30 ms with 4
 decode_threads = 4
 # The hosts whose JPEG 2000 files are decoded in the server, as "host" or "host:port", e.g.
-# ["eodata.cloudferro.com"]; for S3 without an endpoint the bucket; ["*"] trusts every host.
+# ["eodata.cloudferro.com"]; for S3 without an endpoint the bucket; ["*"] trusts every remote host.
+# "local" trusts local files (with `local_files`); "*" does not, as user uploads are local files.
 # JPEG 2000 is decoded by a C library (OpenJPEG) inside the server process, where a crash on a
 # crafted file would end the server and not only a worker. Files of hosts not listed here are read
 # with the GDAL workers. COGs need no trust: their decoders are Rust code.
