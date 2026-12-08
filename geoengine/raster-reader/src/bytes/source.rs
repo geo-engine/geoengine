@@ -296,7 +296,8 @@ impl ByteSource {
         let (version, bytes) = async {
             let waiting = Instant::now();
             let host = self.host(location);
-            let connection = host.connection().await;
+            // an open always has a reader and no deadline
+            let connection = host.connection(|| true, None).await.ok().flatten();
             let request = || async {
                 // with the connection, as a download takes it
                 let budget = self.budget(open_bytes).await;

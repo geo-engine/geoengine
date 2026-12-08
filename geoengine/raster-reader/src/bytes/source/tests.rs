@@ -553,6 +553,100 @@ async fn it_paces_the_requests_of_a_rate_limited_host() {
     assert!(rejected <= 30, "{rejected} of 60 requests were rejected");
 }
 
+/// `reads` reads of one KiB each that are apart, so each is a request of its own, from a file at
+/// a host that allows `per_second` requests in bursts of 2. Returns the time they took and the
+/// requests the host rejected.
+async fn paced_reads(per_second: u32, reads: u64) -> (Duration, u64) {
+    use crate::test_server::RateLimit;
+    use std::num::NonZeroU32;
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("a.bin"), content(1024 * 1024, 0)).unwrap();
+    let limit = RateLimit {
+        requests: NonZeroU32::new(per_second).unwrap(),
+        per: Duration::from_secs(1),
+        burst: NonZeroU32::new(2).unwrap(),
+    };
+    let server = RangeServer::start_rate_limited(dir.path().into(), Duration::ZERO, limit);
+    let mut config = config();
+    // without the store's own retries, so that each rejected request is one of the source
+    config.retries.max = 0;
+    config.retries.rate_limit_timeout = Duration::from_secs(120);
+    let source = Arc::new(ByteSource::new(config));
+    let file = source
+        .open(&location(&server, "a.bin"), FETCH)
+        .await
+        .unwrap();
+    let started = Instant::now();
+    let all = (0..reads).map(|i| {
+        let (source, file) = (source.clone(), file.clone());
+        let range = (4 * i + 2) * KIB..(4 * i + 3) * KIB;
+        tokio::spawn(async move { source.read(&file, &[range]).await.map(|_| ()) })
+    });
+    for read in futures::future::join_all(all).await {
+        read.unwrap().unwrap();
+    }
+    (started.elapsed(), server.requests_answered_with_429())
+}
+
+/// A host slower than the first pause: the requests that wait are slowed down with it, and do
+/// not all go out at the first pause to be rejected.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn it_slows_the_waiting_requests_down_to_a_slow_host() {
+    // 8 s at the host's rate
+    let (took, rejected) = paced_reads(5, 40).await;
+    assert!(
+        took < Duration::from_secs(12),
+        "{took:?}, {rejected} rejected"
+    );
+}
+
+/// A host faster than the first pause: the requests that wait are sped up with it, and do not
+/// keep the first pause the host asked for.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn it_speeds_the_waiting_requests_up_to_a_fast_host() {
+    // 2 s at the host's rate
+    let (took, rejected) = paced_reads(100, 200).await;
+    assert!(
+        took < Duration::from_secs(6),
+        "{took:?}, {rejected} rejected"
+    );
+}
+
+/// The downloads of reads that were dropped while they waited for their turn take no turn: a
+/// read after them is sent at the next turn.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn it_sends_a_read_before_the_downloads_of_dropped_reads() {
+    let (_dir, server, _bytes) = serve(Duration::ZERO);
+    let mut config = config();
+    config.retries.rate_limit_pause = Duration::from_millis(300);
+    let source = Arc::new(ByteSource::new(config));
+    let location = location(&server, "a.bin");
+    let file = source.open(&location, FETCH).await.unwrap();
+    let before = requests(&server);
+    source.host(&location).limit_for_tests();
+
+    let dropped: Vec<_> = (0..5_u64)
+        .map(|i| {
+            let (source, file) = (source.clone(), file.clone());
+            let range = (4 * i + 2) * KIB..(4 * i + 3) * KIB;
+            tokio::spawn(async move { source.read(&file, &[range]).await.map(|_| ()) })
+        })
+        .collect();
+    tokio::time::sleep(Duration::from_millis(30)).await;
+    for read in dropped {
+        read.abort();
+    }
+    let started = Instant::now();
+    source.read(&file, &[40 * KIB..41 * KIB]).await.unwrap();
+    let took = started.elapsed();
+    assert!(took < Duration::from_millis(900), "{took:?}");
+    assert_eq!(
+        requests(&server) - before,
+        1,
+        "only the live read's request"
+    );
+}
+
 /// A request that stays rate limited fails once its time is over, as a rate limit.
 #[tokio::test]
 async fn it_gives_up_on_a_rate_limit_after_its_time() {

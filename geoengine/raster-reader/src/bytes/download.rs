@@ -91,19 +91,28 @@ impl DownloadJob {
         };
         let store = self.store?;
         let waiting = Instant::now();
-        let connection = self.host.connection().await;
+        // a read may still join it while it waits; no turn once no read waits for it
+        let wanted = || {
+            self.in_flight.get(&self.file).is_some_and(|downloads| {
+                let waiting = downloads.waiting.get(&self.id);
+                waiting.is_some_and(|waiting| waiting.download.upgrade().is_some())
+            })
+        };
+        let connection = self.host.connection(wanted, None).await;
         // with the connection, the request is fixed: it leaves the waiting downloads
-        let claimed = self
-            .in_flight
-            .get_mut(&self.file)
-            .and_then(|mut downloads| {
-                let waiting = downloads.waiting.remove(&self.id)?;
-                // no request if no read waits for it any more
-                downloads.sent.insert(self.id, waiting.download.upgrade()?);
-                let chunks = waiting.chunks;
-                let mine = downloads.chunks.iter().filter(|(_, c)| c.id == self.id);
-                Some((chunks, mine.map(|(&index, _)| index).collect::<Vec<u64>>()))
-            });
+        let claimed = connection.as_ref().ok().and_then(|_| {
+            self.in_flight
+                .get_mut(&self.file)
+                .and_then(|mut downloads| {
+                    let waiting = downloads.waiting.remove(&self.id)?;
+                    // no request if no read waits for it any more
+                    downloads.sent.insert(self.id, waiting.download.upgrade()?);
+                    let chunks = waiting.chunks;
+                    let mine = downloads.chunks.iter().filter(|(_, c)| c.id == self.id);
+                    Some((chunks, mine.map(|(&index, _)| index).collect::<Vec<u64>>()))
+                })
+        });
+        let connection = connection.ok().flatten();
         let Some((chunks, keys)) = claimed else {
             return TransientSnafu {
                 location: self.location.to_string(),

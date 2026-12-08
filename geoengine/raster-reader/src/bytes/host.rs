@@ -8,8 +8,12 @@
 //! - The time between two requests starts at [`Retries::rate_limit_pause`]. Each rate limit
 //!   doubles it, up to 16 times the start; each request the host answers takes a fifth off.
 //!   So the requests settle near the rate the host allows.
+//! - The requests of a paced host pass a gate one at a time, in the order they came. Each takes
+//!   its turn with the time between requests of that moment, so a change reaches the requests
+//!   that wait. A request that nobody waits for any more takes no turn.
 //! - A request is sent again however often, for up to [`Retries::rate_limit_timeout`] from its
-//!   first attempt. It holds no connection while it waits for its turn.
+//!   first attempt; if its turn would come later, it gives up. It holds no connection while it
+//!   waits for its turn.
 //! - After [`Retries::rate_limit_timeout`] without a rate limit, the host is not paced any more.
 //!
 //! Each rate limit is published, so that a reader can tell its users why a read takes long.
@@ -49,6 +53,20 @@ pub(super) struct Host {
     next_turn: AtomicU64,
     /// when a rate limit last changed `interval`
     limited_at: AtomicU64,
+    /// The requests of a paced host pass it one at a time, in the order they came: each takes the
+    /// next turn with the interval of that moment, so a change of the interval reaches the
+    /// requests that wait. A queue, not a lock around data: tokio's mutex is fair and may be held
+    /// while its holder sleeps until its turn.
+    gate: tokio::sync::Mutex<()>,
+}
+
+/// Why a request got no connection.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum NoTurn {
+    /// nobody waits for the request any more
+    Unwanted,
+    /// its turn would come after its deadline
+    Deadline,
 }
 
 impl Host {
@@ -61,6 +79,7 @@ impl Host {
             interval: AtomicU64::new(0),
             next_turn: AtomicU64::new(0),
             limited_at: AtomicU64::new(0),
+            gate: tokio::sync::Mutex::new(()),
         }
     }
 
@@ -73,40 +92,69 @@ impl Host {
         nanos(self.started.elapsed())
     }
 
-    /// A connection to the host, once a connection is free and it is this request's turn.
-    pub async fn connection(&self) -> Option<OwnedSemaphorePermit> {
+    /// A connection to the host, once it is this request's turn and a connection is free. A paced
+    /// host sends one request per interval. `wanted` is asked before a turn is taken, so a
+    /// request that nobody waits for takes none; one whose turn would come after `deadline`
+    /// takes none either.
+    pub async fn connection(
+        &self,
+        wanted: impl Fn() -> bool,
+        deadline: Option<Instant>,
+    ) -> Result<Option<OwnedSemaphorePermit>, NoTurn> {
         let connection = self.connections.clone().acquire_owned().await.ok();
-        // the host may have been paced while this request waited for the connection
-        let wait = self.turn();
-        if wait.is_zero() {
-            return connection;
+        if self.interval.load(Ordering::Relaxed) == 0 {
+            return Ok(connection);
         }
-        // it holds no connection while it waits for its turn
+        // the host may have been paced while this request waited for the connection; it holds no
+        // connection while it waits for its turn
         drop(connection);
-        tokio::time::sleep(wait).await;
-        self.connections.clone().acquire_owned().await.ok()
-    }
-
-    /// Takes the next turn of a paced host and returns the time until then.
-    fn turn(&self) -> Duration {
+        let gate = match deadline {
+            Some(deadline) => tokio::time::timeout_at(deadline.into(), self.gate.lock())
+                .await
+                .map_err(|_| NoTurn::Deadline)?,
+            None => self.gate.lock().await,
+        };
+        loop {
+            if !wanted() {
+                return Err(NoTurn::Unwanted);
+            }
+            let interval = self.interval.load(Ordering::Relaxed);
+            if interval == 0 {
+                break;
+            }
+            let now = self.now();
+            let quiet = now.saturating_sub(self.limited_at.load(Ordering::Relaxed));
+            if quiet > nanos(self.retries.rate_limit_timeout) {
+                // unless a rate limit raised it meanwhile
+                let _ = self.interval.compare_exchange(
+                    interval,
+                    0,
+                    Ordering::Relaxed,
+                    Ordering::Relaxed,
+                );
+                break;
+            }
+            let next = self.next_turn.load(Ordering::Relaxed);
+            if next <= now {
+                break;
+            }
+            let turn = self.started + Duration::from_nanos(next);
+            if deadline.is_some_and(|deadline| deadline < turn) {
+                return Err(NoTurn::Deadline);
+            }
+            // then again: a rate limit may have moved the turn meanwhile
+            tokio::time::sleep_until(turn.into()).await;
+        }
+        // with the connection under the gate, the turn is when the request is sent; requests
+        // in flight never wait for the gate, so they free the connections
+        let connection = self.connections.clone().acquire_owned().await.ok();
         let interval = self.interval.load(Ordering::Relaxed);
-        if interval == 0 {
-            return Duration::ZERO;
+        if interval > 0 {
+            self.next_turn
+                .fetch_max(self.now().saturating_add(interval), Ordering::Relaxed);
         }
-        let now = self.now();
-        let quiet = now.saturating_sub(self.limited_at.load(Ordering::Relaxed));
-        if quiet > nanos(self.retries.rate_limit_timeout) {
-            self.interval.store(0, Ordering::Relaxed);
-            return Duration::ZERO;
-        }
-        // each request takes the turn after the last one taken
-        let taken = self
-            .next_turn
-            .try_update(Ordering::Relaxed, Ordering::Relaxed, |turn| {
-                Some(turn.max(now).saturating_add(interval))
-            })
-            .unwrap_or(now);
-        Duration::from_nanos(taken.max(now) - now)
+        drop(gate);
+        Ok(connection)
     }
 
     /// The host rate limited a request sent at `sent_at`: its requests get more time between
@@ -130,6 +178,12 @@ impl Host {
                 .fetch_max(now.saturating_add(slower(before)), Ordering::Relaxed);
         }
         Duration::from_nanos(self.interval.load(Ordering::Relaxed))
+    }
+
+    /// Paces the host as a rate limit does.
+    #[cfg(test)]
+    pub(in crate::bytes) fn limit_for_tests(&self) {
+        self.slower(self.now());
     }
 
     /// The host answered a request: a paced host gets a fifth less time between its requests.
@@ -177,11 +231,103 @@ impl Host {
                 at: Instant::now(),
                 retry_in,
             }));
-            connection = self.connection().await;
+            let deadline = started + self.retries.rate_limit_timeout;
+            match self.connection(|| true, Some(deadline)).await {
+                Ok(again) => connection = again,
+                // its turn would come too late
+                Err(_) => return result,
+            }
         }
     }
 }
 
 fn nanos(duration: Duration) -> u64 {
     u64::try_from(duration.as_nanos()).unwrap_or(u64::MAX)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A host with a first pause of `pause_ms`, paced as after a rate limit.
+    fn paced(pause_ms: u64) -> Arc<Host> {
+        let host = Host::new(
+            8,
+            Retries {
+                max: 0,
+                timeout: Duration::from_secs(30),
+                rate_limit_timeout: Duration::from_secs(60),
+                rate_limit_pause: Duration::from_millis(pause_ms),
+            },
+        );
+        host.limit_for_tests();
+        Arc::new(host)
+    }
+
+    /// When each of `requests` got its connection, from the start of the test.
+    fn connections(host: &Arc<Host>, requests: usize) -> Vec<tokio::task::JoinHandle<Duration>> {
+        let started = Instant::now();
+        (0..requests)
+            .map(|_| {
+                let host = host.clone();
+                tokio::spawn(async move {
+                    let connection = host.connection(|| true, None).await;
+                    assert!(matches!(connection, Ok(Some(_))));
+                    started.elapsed()
+                })
+            })
+            .collect()
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn it_applies_a_slowdown_to_the_requests_that_wait() {
+        let host = paced(100);
+        let waiting = connections(&host, 10);
+        tokio::time::sleep(Duration::from_millis(250)).await;
+        // two rate limits: 400 ms between requests from now on
+        host.limit_for_tests();
+        host.limit_for_tests();
+        let mut times = Vec::new();
+        for request in waiting {
+            times.push(request.await.unwrap());
+        }
+        times.sort_unstable();
+        let later: Vec<_> = times
+            .into_iter()
+            .filter(|t| *t > Duration::from_millis(300))
+            .collect();
+        assert!(later.len() >= 7, "{later:?}");
+        for pair in later.windows(2) {
+            let gap = pair[1].saturating_sub(pair[0]);
+            assert!(gap >= Duration::from_millis(350), "{later:?}");
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn it_takes_no_turn_for_a_request_nobody_waits_for() {
+        let host = paced(200);
+        for _ in 0..5 {
+            assert_eq!(
+                host.connection(|| false, None).await.err(),
+                Some(NoTurn::Unwanted)
+            );
+        }
+        let started = Instant::now();
+        assert!(matches!(host.connection(|| true, None).await, Ok(Some(_))));
+        let waited = started.elapsed();
+        assert!(waited < Duration::from_millis(400), "{waited:?}");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn it_gives_up_waiting_for_a_turn_at_its_deadline() {
+        let host = paced(300);
+        let _waiting = connections(&host, 5);
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        let started = Instant::now();
+        let deadline = started + Duration::from_millis(100);
+        let connection = host.connection(|| true, Some(deadline)).await;
+        assert_eq!(connection.err(), Some(NoTurn::Deadline));
+        let waited = started.elapsed();
+        assert!(waited < Duration::from_millis(200), "{waited:?}");
+    }
 }
