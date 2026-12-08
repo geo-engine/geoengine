@@ -122,7 +122,7 @@ impl AssetProber {
         // identify the file and its options
         let cache_key = file_id(&params);
 
-        let info = match reader.cached_header(&cache_key) {
+        let info = match reader.header_cache().get(&cache_key) {
             Some(info) => info,
             None => {
                 let info = reader
@@ -130,7 +130,11 @@ impl AssetProber {
                     .await
                     .context(error::Read { path: &file_path })?;
                 if let Some(ttl) = cache_ttl {
-                    reader.cache_header(cache_key, info.clone(), CacheHint::seconds(ttl.seconds()));
+                    reader.header_cache().put(
+                        cache_key,
+                        info.clone(),
+                        CacheHint::seconds(ttl.seconds()),
+                    );
                 }
                 info
             }
@@ -162,8 +166,8 @@ impl AssetProber {
             return;
         }
         let reader = self.reader();
-        if let Some(info) = reader.cached_header(&file_id(&probe_params)) {
-            reader.cache_header(
+        if let Some(info) = reader.header_cache().get(&file_id(&probe_params)) {
+            reader.header_cache().put(
                 file_id(tile_params),
                 info,
                 CacheHint::seconds(ttl.seconds()),

@@ -98,6 +98,11 @@ pub trait QueryContext: Send + Sync + GdalProcessPoolAccess {
         None
     }
 
+    /// Reads remote rasters for block reads without the GDAL workers, if the server has one.
+    fn native_raster_reader(&self) -> Option<Arc<crate::source::native_read::NativeRasterReader>> {
+        None
+    }
+
     /// The runtime that runs query tasks, see [`crate::util::spawn_query`].
     fn processing_runtime(&self) -> tokio::runtime::Handle;
 

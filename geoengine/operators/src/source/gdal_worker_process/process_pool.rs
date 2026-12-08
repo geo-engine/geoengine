@@ -1,19 +1,17 @@
+use crate::source::level_source::HeaderCache;
 use crate::util::retry::RetryProgress;
-use crate::util::safe_lock_mutex;
 use dashmap::{DashMap, mapref::entry::Entry};
-use lru::LruCache;
 use snafu::Snafu;
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, VecDeque};
 use std::hash::{BuildHasherDefault, Hasher};
 use std::num::NonZeroUsize;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
 use std::time::Instant;
 use tokio::sync::{mpsc, oneshot};
 use tokio::time::Duration;
 
-use geoengine_datatypes::primitives::CacheHint;
 use geoengine_datatypes::raster::{GridBoundingBox2D, GridBounds, Pixel};
 use ipc_channel::ipc::{IpcReceiver, IpcSender};
 use rustc_hash::FxHasher;
@@ -430,7 +428,8 @@ pub struct GdalProcessPool {
     /// operation touches one key, so reads of different tiles only share a shard lock. A shard
     /// lock is held only briefly and never across an `.await`.
     in_flight_tiles: DashMap<u64, InFlightRead, BuildHasherDefault<FxHasher>>,
-    header_cache: HeaderCache,
+    /// shared with the block reads' sources, which fill it
+    header_cache: Arc<HeaderCache>,
     counters: PoolCounters,
 }
 
@@ -448,43 +447,6 @@ impl std::fmt::Debug for GdalProcessPool {
 
 /// The default of `[gdal_process_pool] header_cache_entries`, for mock contexts and tests.
 pub const DEFAULT_HEADER_CACHE_ENTRIES: NonZeroUsize = NonZeroUsize::new(4096).expect("not zero");
-
-/// Recently read headers by file, so that a tile does not queue behind the workers that decode for
-/// one on every read.
-struct HeaderCache(Mutex<LruCache<Arc<str>, (CacheHint, RasterInfo)>>);
-
-impl Default for HeaderCache {
-    fn default() -> Self {
-        Self::new(DEFAULT_HEADER_CACHE_ENTRIES)
-    }
-}
-
-impl HeaderCache {
-    fn new(entries: NonZeroUsize) -> Self {
-        Self(Mutex::new(LruCache::new(entries)))
-    }
-
-    fn get(&self, file: &str) -> Option<RasterInfo> {
-        let mut infos = safe_lock_mutex(&self.0);
-        let (cache_hint, info) = infos.get(file)?;
-        cache_hint.may_cache().then(|| info.clone())
-    }
-
-    /// Returns whether no valid header of the file was cached before. Tiles that wait for the
-    /// same header all put it, this is true for the first one.
-    fn put(&self, file: Arc<str>, info: RasterInfo, cache_hint: CacheHint) -> bool {
-        let mut infos = safe_lock_mutex(&self.0);
-        let is_new = !infos
-            .peek(&*file)
-            .is_some_and(|(cache_hint, _)| cache_hint.may_cache());
-        infos.put(file, (cache_hint, info));
-        is_new
-    }
-
-    fn clear(&self) {
-        safe_lock_mutex(&self.0).clear();
-    }
-}
 
 #[derive(Default)]
 struct PoolCounters {
@@ -619,7 +581,7 @@ impl GdalProcessPool {
         Arc::new(Self {
             broker_tx,
             in_flight_tiles: DashMap::default(),
-            header_cache: HeaderCache::new(header_cache_entries),
+            header_cache: Arc::new(HeaderCache::new(header_cache_entries)),
             counters: PoolCounters::default(),
         })
     }
@@ -1862,6 +1824,11 @@ impl GdalPoolDispatcher {
         self
     }
 
+    /// Who hears of the rate limited reads of this dispatcher.
+    pub fn read_status_listener(&self) -> &Arc<dyn ReadStatusListener> {
+        &self.read_status_listener
+    }
+
     /// Read gdal tiles.
     ///
     /// Identical concurrent tile requests are coalesced via a leader/follower mechanism: the
@@ -1905,15 +1872,9 @@ impl GdalPoolDispatcher {
         Ok(payload)
     }
 
-    /// The header of `file` if it was read recently, see [`HeaderCache`].
-    pub fn cached_header(&self, file: &str) -> Option<RasterInfo> {
-        self.pool.header_cache.get(file)
-    }
-
-    /// Caches the header of `file`. Returns whether no valid header of `file` was cached before,
-    /// see [`HeaderCache`].
-    pub fn cache_header(&self, file: Arc<str>, info: RasterInfo, cache_hint: CacheHint) -> bool {
-        self.pool.header_cache.put(file, info, cache_hint)
+    /// The server's cache of file headers, which the pool keeps and clears with its caches.
+    pub fn header_cache(&self) -> Arc<HeaderCache> {
+        self.pool.header_cache.clone()
     }
 
     /// Read a header (`GdalRequest::Header`) without pixel
@@ -2093,30 +2054,11 @@ mod tests {
     use geoengine_datatypes::raster::{GridBoundingBox2D, GridIdx2D};
     use geoengine_datatypes::util::NonZeroFiniteF64;
     use std::path::PathBuf;
+    use std::sync::Mutex;
 
     /// Creates a window from min/max `[row, col]` indices.
     fn window(min: [isize; 2], max: [isize; 2]) -> GridBoundingBox2D {
         GridBoundingBox2D::new(GridIdx2D::new(min), GridIdx2D::new(max)).unwrap()
-    }
-
-    #[test]
-    fn it_reports_only_the_first_valid_header_of_a_file_as_new() {
-        let infos = HeaderCache::default();
-        let info = RasterInfo {
-            data_type: geoengine_datatypes::raster::RasterDataType::U8,
-            spatial_reference:
-                geoengine_datatypes::spatial_reference::SpatialReferenceOption::Unreferenced,
-            geo_transform: None,
-            no_data_value: None,
-            levels: vec![],
-        };
-
-        assert!(infos.put("a".into(), info.clone(), CacheHint::seconds(60)));
-        assert!(!infos.put("a".into(), info.clone(), CacheHint::seconds(60)));
-        assert!(infos.put("b".into(), info.clone(), CacheHint::seconds(60)));
-
-        assert!(infos.put("expired".into(), info.clone(), CacheHint::no_cache()));
-        assert!(infos.put("expired".into(), info, CacheHint::seconds(60)));
     }
 
     // --- calculate_grid_distance ---
@@ -2327,7 +2269,7 @@ mod tests {
             GdalProcessPool {
                 broker_tx,
                 in_flight_tiles: DashMap::default(),
-                header_cache: HeaderCache::default(),
+                header_cache: Arc::default(),
                 counters: PoolCounters::default(),
             },
             broker_rx,
@@ -4043,7 +3985,7 @@ mod tests {
         let pool = Arc::new(GdalProcessPool {
             broker_tx,
             in_flight_tiles: DashMap::default(),
-            header_cache: HeaderCache::default(),
+            header_cache: Arc::default(),
             counters: PoolCounters::default(),
         });
         (pool, held_rx)
@@ -4317,7 +4259,7 @@ mod tests {
         let pool = Arc::new(GdalProcessPool {
             broker_tx,
             in_flight_tiles: DashMap::default(),
-            header_cache: HeaderCache::default(),
+            header_cache: Arc::default(),
             counters: PoolCounters::default(),
         });
 
@@ -4370,7 +4312,7 @@ mod tests {
         let pool = Arc::new(GdalProcessPool {
             broker_tx,
             in_flight_tiles: DashMap::default(),
-            header_cache: HeaderCache::default(),
+            header_cache: Arc::default(),
             counters: PoolCounters::default(),
         });
 

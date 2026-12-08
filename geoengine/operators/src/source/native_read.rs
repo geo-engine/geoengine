@@ -1,0 +1,1725 @@
+//! Block reads of remote rasters without GDAL, through `geoengine-raster-reader`.
+//!
+//! [`NativeRasterReader`] is one of the two [`LevelSource`]s of block reads, next to the GDAL
+//! workers; it knows nothing of them and uses none of their types. It reads remote files whose
+//! extension is listed in the settings, with options it understands. It builds grids and
+//! properties by the rules the workers follow, so the result does not depend on who read a file;
+//! tests compare the two. A file it cannot read (a feature the reader does not support, another
+//! sample type than the read's) it turns down with [`LevelReadError::NotRead`]; who routes the
+//! reads decides what reads it instead.
+//!
+//! A read is in three layers, so that little code is compiled per format and per pixel type, and
+//! none per pair of them. The format is picked once per file, by its extension, where a header or
+//! a window is read and where a dataset is checked. What opens a file and reads its blocks is
+//! generic over the format only ([`RasterFile`]). Only what builds the grid is generic over the
+//! pixel type.
+//!
+//! The file is named by its dataset's loading information ([`GdalDatasetParameters`]), which is
+//! the dataset's definition and not a GDAL type despite its name.
+
+use crate::source::gdal_worker_process::{
+    FileNotFoundHandling, GdalDatasetGeoTransform, GdalDatasetParameters, GdalMetadataMapping,
+    ObservedThrottle, ReadId, ReadStatusListener, ReportedThrottles, ThrottleEvent,
+};
+use crate::source::grid_and_properties::GridAndProperties;
+use crate::source::level_source::{
+    DeniedSnafu, LevelRead, LevelReadError, LevelSource, MissingLevelSnafu, NotFoundSnafu,
+    RasterInfo, RasterLevelLayout,
+};
+use gdal::raster::GdalType;
+use geoengine_datatypes::raster::{
+    Grid, GridBoundingBox2D, GridBounds, GridOrEmpty, GridSize, MaskedGrid, NoDataValueGrid, Pixel,
+    RasterDataType, RasterProperties, RasterPropertiesEntry, RasterPropertiesEntryType,
+};
+use geoengine_datatypes::spatial_reference::{SpatialReference, SpatialReferenceAuthority};
+use geoengine_datatypes::util::helpers::equals_or_both_nan;
+use geoengine_raster_reader::{
+    Block, Cog, DataType, Error as ReaderError, Header, Location, Pixels, RasterFile, RasterStore,
+    ReadStats, StoreOptions,
+};
+pub use geoengine_raster_reader::{
+    ByteSourceConfig, Fetch, HeaderLimits, RasterStoreConfig, Retries,
+};
+use num::FromPrimitive;
+use serde::Deserialize;
+use std::num::NonZeroUsize;
+use std::time::{Duration, Instant};
+use tracing::Instrument;
+use tracing::field::Empty;
+
+/// A format the native reader reads.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum NativeFormat {
+    /// cloud-optimized `GeoTIFF`: files with the extension `tif` or `tiff`
+    Tif,
+}
+
+impl NativeFormat {
+    /// The format that the extension of a file's name stands for.
+    fn of_extension(extension: &str) -> Option<Self> {
+        match extension.to_ascii_lowercase().as_str() {
+            "tif" | "tiff" => Some(Self::Tif),
+            _ => None,
+        }
+    }
+}
+
+/// How the native reader reads; from the server's settings.
+#[derive(Clone, Debug)]
+pub struct NativeReaderConfig {
+    /// the formats it reads; empty: none
+    pub formats: Vec<NativeFormat>,
+    /// How the store fetches, caches, limits and decodes. As many files that the reader turned
+    /// down are remembered as its `header_cache_entries`.
+    pub store: RasterStoreConfig,
+    /// how long a file the reader cannot read is read with GDAL before it is tried again
+    pub fallback_ttl: Duration,
+}
+
+/// Reads remote rasters for block reads without the GDAL workers. One per server.
+pub struct NativeRasterReader {
+    store: RasterStore,
+    formats: Vec<NativeFormat>,
+    /// the S3 options of the workers' GDAL config options, which datasets' options override
+    base: S3Options,
+    /// files it turned down, which it does not try again for a while
+    turned_down: moka::future::Cache<Location, ()>,
+}
+
+impl NativeRasterReader {
+    /// `worker_options` are the GDAL config options of the workers, from which it takes the S3
+    /// settings.
+    pub fn new<'a>(
+        config: &NativeReaderConfig,
+        worker_options: impl IntoIterator<Item = (&'a String, &'a String)>,
+    ) -> Self {
+        let mut base = S3Options::default();
+        let mut unknown = Vec::new();
+        for (key, value) in worker_options {
+            if !base.apply(key, value) && !harmless(key, value) {
+                unknown.push(key.as_str());
+            }
+        }
+        // an option that changes how the workers reach files, e.g. a proxy or extra headers,
+        // which this reader would not follow: it reads nothing then
+        let formats = if unknown.is_empty() {
+            config.formats.as_slice()
+        } else {
+            tracing::warn!(
+                options = ?unknown,
+                "the native raster reader is off: it does not know these GDAL config options of the workers"
+            );
+            &[]
+        };
+        let store = RasterStore::new(config.store);
+        Self {
+            store,
+            formats: formats.to_vec(),
+            base,
+            turned_down: moka::future::Cache::builder()
+                .time_to_live(config.fallback_ttl)
+                .max_capacity(config.store.header_cache_entries)
+                // moka's default keeps a new entry out of a full cache
+                .eviction_policy(moka::policy::EvictionPolicy::lru())
+                .build(),
+        }
+    }
+
+    /// The formats it reads; empty if it reads nothing.
+    pub fn formats(&self) -> &[NativeFormat] {
+        &self.formats
+    }
+
+    /// Forgets everything it cached and the files it turned down, as clearing the caches of the
+    /// GDAL workers does for them.
+    pub fn clear(&self) {
+        self.store.clear();
+        self.turned_down.invalidate_all();
+    }
+
+    /// Runs `read`, a read of the file of `params`, and reports the rate limits of the file's
+    /// host meanwhile to `listener`, as the GDAL workers report those of their reads. The host's
+    /// requests pause after a rate limit, whichever read it hit, so every read of the host takes
+    /// longer then.
+    pub async fn reporting_rate_limits<T>(
+        &self,
+        params: &GdalDatasetParameters,
+        listener: &dyn ReadStatusListener,
+        read: impl Future<Output = T>,
+    ) -> T {
+        let Some(location) = self.location(params) else {
+            return read.await;
+        };
+        let mut rate_limits = self.store.rate_limits(&location);
+        let id = ReadId::next();
+        // ends the reported read when this read is done or dropped
+        let mut reported = ReportedThrottles::new(listener);
+        tokio::pin!(read);
+        loop {
+            tokio::select! {
+                result = &mut read => return result,
+                Ok(()) = rate_limits.changed() => {
+                    if let Some(limit) = *rate_limits.borrow_and_update() {
+                        let event = ThrottleEvent {
+                            http_status: limit.http_status,
+                            retry_in: limit.retry_in,
+                        };
+                        reported.report(id, ObservedThrottle { event, at: limit.at });
+                    }
+                }
+            }
+        }
+    }
+
+    /// Whether it reads the file of `params`: a remote file with a listed extension and options
+    /// it understands, which it has not turned down lately.
+    pub fn reads(&self, params: &GdalDatasetParameters) -> bool {
+        match self.target_or_reason(params) {
+            Ok((location, _)) => !self.turned_down.contains_key(&location),
+            Err(left) => {
+                if left.candidate {
+                    // how often and why remote files of its formats are read without it
+                    tracing::debug!(
+                        target: "native_raster_read",
+                        dataset = %params.file_path.display(),
+                        reason = left.reason,
+                        "left to GDAL"
+                    );
+                }
+                false
+            }
+        }
+    }
+
+    /// The location and format of the file of `params` for a header or window read, or
+    /// [`LevelReadError::NotRead`] with why this reader leaves the file to GDAL.
+    ///
+    /// The router of block reads (`LevelSources`) asks [`Self::reads`] first and sends only the
+    /// files it accepts. A read repeats the check (no I/O, a few microseconds) because it is a
+    /// [`LevelSource`] of its own: called without the router, as in the tests, it turns a file
+    /// down instead of reading one it was never meant for. Unlike [`Self::reads`], it does not
+    /// look at the files turned down lately: a read of one tries it again.
+    fn target_or_not_read(
+        &self,
+        params: &GdalDatasetParameters,
+    ) -> Result<(Location, NativeFormat), LevelReadError> {
+        self.target_or_reason(params)
+            .map_err(|left| LevelReadError::not_read(file_name(params), left.reason))
+    }
+}
+
+/// Each read is a span, like the reads of the GDAL workers (`gdal_pool_read`), so it shows with
+/// its time in the trace of the query that asked for it. A level read records what it cost on
+/// its span; the requests and decodes it caused are spans of the reader below it.
+impl LevelSource for NativeRasterReader {
+    async fn raster_info(
+        &self,
+        params: &GdalDatasetParameters,
+    ) -> Result<Option<RasterInfo>, LevelReadError> {
+        let span = tracing::info_span!(
+            "native_raster_read_header",
+            dataset = %params.file_path.display(),
+        );
+        self.header_of(params).instrument(span).await
+    }
+
+    async fn read_level<T: Pixel + GdalType + FromPrimitive>(
+        &self,
+        params: &GdalDatasetParameters,
+        factor: NonZeroUsize,
+        window: GridBoundingBox2D,
+    ) -> Result<LevelRead<T>, LevelReadError> {
+        let span = tracing::info_span!(
+            "native_raster_read",
+            dataset = %params.file_path.display(),
+            band = params.rasterband_channel,
+            level = Empty,
+            blocks = Empty,
+            requests = Empty,
+            bytes = Empty,
+            joined_requests = Empty,
+            joined_bytes = Empty,
+            cached_chunks = Empty,
+            shared_chunks = Empty,
+        );
+        self.read_window(params, factor, window)
+            .instrument(span)
+            .await
+    }
+}
+
+impl NativeRasterReader {
+    async fn header_of(
+        &self,
+        params: &GdalDatasetParameters,
+    ) -> Result<Option<RasterInfo>, LevelReadError> {
+        let (location, format) = self.target_or_not_read(params)?;
+        match format {
+            NativeFormat::Tif => self.header_in::<Cog>(params, location).await,
+        }
+    }
+
+    async fn header_in<F: RasterFile>(
+        &self,
+        params: &GdalDatasetParameters,
+        location: Location,
+    ) -> Result<Option<RasterInfo>, LevelReadError> {
+        // a file replaced while it is opened is opened once more
+        for _ in 0..2 {
+            match F::open(&self.store, &location).await {
+                Ok(file) => return Ok(Some(raster_info(file.header()))),
+                Err(ReaderError::Changed { .. }) => {}
+                Err(error) => {
+                    return self
+                        .missing_or_error(error, params, &location)
+                        .await
+                        .map(|()| None);
+                }
+            }
+        }
+        Err(self.kept_changing(location, params).await)
+    }
+
+    async fn read_window<T: Pixel + GdalType + FromPrimitive>(
+        &self,
+        params: &GdalDatasetParameters,
+        factor: NonZeroUsize,
+        window: GridBoundingBox2D,
+    ) -> Result<LevelRead<T>, LevelReadError> {
+        let Some(mut read) = self.read_any(params, factor, window, T::TYPE).await? else {
+            return Ok(None);
+        };
+        let Some(data) = crop_pixels::<T>(&mut read.block.pixels, &read.crop) else {
+            return Err(LevelReadError::failed(
+                file_name(params),
+                "pixels of another type than the read's",
+            ));
+        };
+        Ok(Some(GridAndProperties {
+            grid: grid(window, params, &read, data)?,
+            properties: read.properties,
+        }))
+    }
+
+    /// The window in the pixels of the file's blocks, in the file's format.
+    async fn read_any(
+        &self,
+        params: &GdalDatasetParameters,
+        factor: NonZeroUsize,
+        window: GridBoundingBox2D,
+        data_type: RasterDataType,
+    ) -> Result<Option<WindowRead>, LevelReadError> {
+        let (location, format) = self.target_or_not_read(params)?;
+        let request = ReadRequest {
+            factor,
+            window,
+            data_type,
+        };
+        match format {
+            NativeFormat::Tif => self.read_in::<Cog>(params, location, request).await,
+        }
+    }
+
+    async fn read_in<F: RasterFile>(
+        &self,
+        params: &GdalDatasetParameters,
+        location: Location,
+        request: ReadRequest,
+    ) -> Result<Option<WindowRead>, LevelReadError> {
+        // a file replaced since it was opened is opened once more
+        for _ in 0..2 {
+            let started = Instant::now();
+            let file = match F::open(&self.store, &location).await {
+                Ok(file) => file,
+                Err(ReaderError::Changed { .. }) => continue,
+                Err(error) => {
+                    return self
+                        .missing_or_error(error, params, &location)
+                        .await
+                        .map(|()| None);
+                }
+            };
+            let plan = plan(file.header(), params, &request)?;
+            let (columns, rows) = (plan.columns.clone(), plan.rows.clone());
+            let read = file.read_blocks(&self.store, plan.band, plan.level, columns, rows);
+            let (block, stats) = match read.await {
+                Ok(read) => read,
+                Err(ReaderError::Changed { .. }) => continue,
+                // too much for this read, not for the file: GDAL reads this one, the reader the next
+                Err(error @ ReaderError::LimitExceeded { .. }) => {
+                    return Err(LevelReadError::not_read(file_name(params), error));
+                }
+                Err(error) => {
+                    return self
+                        .missing_or_error(error, params, &location)
+                        .await
+                        .map(|()| None);
+                }
+            };
+            report(&location, &plan, &stats, started);
+            let header = file.header();
+            return Ok(Some(WindowRead {
+                crop: plan.crop(block.width),
+                block,
+                nodata: header.nodata,
+                has_mask: header.has_mask,
+                properties: properties(header, plan.band, params),
+            }));
+        }
+        Err(self.kept_changing(location, params).await)
+    }
+
+    /// A file that changed twice while it was read, e.g. on a server whose nodes answer with
+    /// different versions: left to another source.
+    async fn kept_changing(
+        &self,
+        location: Location,
+        params: &GdalDatasetParameters,
+    ) -> LevelReadError {
+        self.turned_down.insert(location, ()).await;
+        LevelReadError::not_read(file_name(params), "it kept changing while it was read")
+    }
+}
+
+/// What a read asks for, whatever its pixel type.
+struct ReadRequest {
+    factor: NonZeroUsize,
+    window: GridBoundingBox2D,
+    /// the read's pixel type, which the file's must be
+    data_type: RasterDataType,
+}
+
+/// The blocks that hold a window of a level, and where the window lies in them.
+struct Plan {
+    /// from 0
+    band: u16,
+    level: usize,
+    columns: std::ops::Range<u64>,
+    rows: std::ops::Range<u64>,
+    /// the window's corner in the read blocks, and its size
+    x: usize,
+    y: usize,
+    width: usize,
+    height: usize,
+}
+
+impl Plan {
+    /// The window in a read block of `stride` pixels per row.
+    fn crop(&self, stride: usize) -> Crop {
+        Crop {
+            x: self.x,
+            y: self.y,
+            width: self.width,
+            height: self.height,
+            stride,
+        }
+    }
+}
+
+/// The blocks of the file with `header` that a read needs.
+fn plan(
+    header: &Header,
+    params: &GdalDatasetParameters,
+    request: &ReadRequest,
+) -> Result<Plan, LevelReadError> {
+    let band = band_of(header, params)?;
+    if data_type(header.data_type) != request.data_type {
+        return Err(LevelReadError::not_read(
+            file_name(params),
+            "its sample type is not the dataset's, which needs a conversion",
+        ));
+    }
+    let Some(level) = raster_info(header).level_of_factor(request.factor) else {
+        return MissingLevelSnafu {
+            file: file_name(params),
+            factor: request.factor,
+        }
+        .fail();
+    };
+    let level_info = header.levels[level];
+    let [y0, x0]: [u64; 2] = request.window.min_index().0.map(to_u64);
+    let (width, height) = (
+        request.window.axis_size_x() as u64,
+        request.window.axis_size_y() as u64,
+    );
+    if width == 0 || height == 0 {
+        return Err(LevelReadError::failed(file_name(params), "an empty read"));
+    }
+    let columns = x0 / level_info.block_width..(x0 + width - 1) / level_info.block_width + 1;
+    let rows = y0 / level_info.block_height..(y0 + height - 1) / level_info.block_height + 1;
+    Ok(Plan {
+        band,
+        level,
+        x: to_usize(x0 - columns.start * level_info.block_width),
+        y: to_usize(y0 - rows.start * level_info.block_height),
+        width: to_usize(width),
+        height: to_usize(height),
+        columns,
+        rows,
+    })
+}
+
+/// What a read cost: on its span for traces, and as an event for the log, which prints no spans.
+fn report(location: &Location, plan: &Plan, stats: &ReadStats, started: Instant) {
+    let level = plan.level;
+    let blocks = (plan.columns.end - plan.columns.start) * (plan.rows.end - plan.rows.start);
+    tracing::Span::current()
+        .record("level", level)
+        .record("blocks", blocks)
+        .record("requests", stats.requests)
+        .record("bytes", stats.bytes)
+        .record("joined_requests", stats.joined_requests)
+        .record("joined_bytes", stats.joined_bytes)
+        .record("cached_chunks", stats.cached_chunks)
+        .record("shared_chunks", stats.shared_chunks);
+    tracing::debug!(
+        target: "native_raster_read",
+        file = %location,
+        level,
+        blocks,
+        requests = stats.requests,
+        bytes = stats.bytes,
+        joined_requests = stats.joined_requests,
+        joined_bytes = stats.joined_bytes,
+        cached_chunks = stats.cached_chunks,
+        shared_chunks = stats.shared_chunks,
+        ms = started.elapsed().as_secs_f64() * 1000.,
+        "native read"
+    );
+}
+
+/// The blocks of a read and what the grid and tile of its window need of the file, whatever the
+/// file's format and the read's pixel type.
+struct WindowRead {
+    block: Block,
+    crop: Crop,
+    /// the file's nodata value
+    nodata: Option<f64>,
+    /// whether the file has a mask
+    has_mask: bool,
+    properties: RasterProperties,
+}
+
+impl NativeFormat {
+    /// The GDAL open options a dataset of the format may have (compared without case): those
+    /// with which GDAL reports the blocks and levels this reader reads.
+    fn open_options(self) -> &'static [&'static str] {
+        match self {
+            Self::Tif => &[],
+        }
+    }
+
+    /// Why the reader leaves the file of `params` to GDAL although it could reach it: an open
+    /// option the format does not accept, or what the format itself does not read.
+    fn left_to_gdal(self, params: &GdalDatasetParameters) -> Option<&'static str> {
+        let accepted = |option: &String| {
+            let mut accepted = self.open_options().iter();
+            accepted.any(|accepted| option.eq_ignore_ascii_case(accepted))
+        };
+        // an option it does not know may change what GDAL reads
+        if !params.gdal_open_options.iter().flatten().all(accepted) {
+            return Some("open options");
+        }
+        match self {
+            Self::Tif => cog_left_to_gdal(params),
+        }
+    }
+}
+
+/// The header of a COG gives the items of `GDAL_METADATA` and `AREA_OR_POINT`, not the TIFF tags
+/// and other domains GDAL reports.
+fn cog_left_to_gdal(params: &GdalDatasetParameters) -> Option<&'static str> {
+    let serves = |mapping: &GdalMetadataMapping| {
+        let key = &mapping.source_key;
+        key.domain.as_deref().is_none_or(str::is_empty)
+            && !key.key.to_ascii_uppercase().starts_with("TIFFTAG_")
+    };
+    let mut mappings = params.properties_mapping.iter().flatten();
+    (!mappings.all(serves)).then_some(MAPPED_METADATA)
+}
+
+const MAPPED_METADATA: &str = "mapped metadata it does not read";
+
+impl NativeRasterReader {
+    /// The location of the file of `params`, if this reader reads it: a remote file with a listed
+    /// extension, the open options its format accepts, and config options it understands.
+    fn location(&self, params: &GdalDatasetParameters) -> Option<Location> {
+        self.target_or_reason(params)
+            .ok()
+            .map(|(location, _)| location)
+    }
+
+    /// [`Self::location`] and the file's format, or why this reader leaves the file to GDAL.
+    fn target_or_reason(
+        &self,
+        params: &GdalDatasetParameters,
+    ) -> Result<(Location, NativeFormat), LeftToGdal> {
+        let other_file = |reason| LeftToGdal {
+            reason,
+            candidate: false,
+        };
+        let path = params
+            .file_path
+            .to_str()
+            .ok_or(other_file("a path that is not UTF-8"))?;
+        let url = if let Some(rest) = path.strip_prefix("/vsis3/") {
+            // a key is taken as it is, and the URL's path is percent-decoded
+            format!("s3://{}", rest.replace('%', "%25"))
+        } else if let Some(rest) = path.strip_prefix("/vsicurl/") {
+            rest.to_string()
+        } else {
+            path.to_string()
+        };
+        if !(url.starts_with("s3://") || url.starts_with("http://") || url.starts_with("https://"))
+        {
+            return Err(other_file("not a remote file"));
+        }
+        let format = url
+            .split(['?', '#'])
+            .next()
+            .and_then(|path| path.rsplit('/').next())
+            .and_then(|name| name.rsplit_once('.'))
+            .and_then(|(_, extension)| NativeFormat::of_extension(extension));
+        let Some(format) = format.filter(|format| self.formats.contains(format)) else {
+            return Err(other_file("not a listed format"));
+        };
+
+        // from here on, a file this reader is meant for
+        let left = |reason| LeftToGdal {
+            reason,
+            candidate: true,
+        };
+        let mut options = self.base.clone();
+        for (key, value) in params.gdal_config_options.iter().flatten() {
+            if !options.apply(key, value) && !harmless(key, value) {
+                // an option that may change what or how GDAL reads, e.g. extra HTTP headers
+                return Err(left("a GDAL config option it does not know"));
+            }
+        }
+        // GDAL would look for credentials in its environment, in files or at the machine's
+        // metadata service. This reader uses only what the options say.
+        if let Some(rest) = url.strip_prefix("s3://") {
+            if !options.states_credentials() {
+                return Err(left("S3 credentials that the options do not state"));
+            }
+            // GDAL follows AWS to a bucket's region, this reader does not
+            if options.endpoint.is_none() && options.region.is_none() {
+                return Err(left(
+                    "an S3 bucket without a region or endpoint in the options",
+                ));
+            }
+            // as a host name, a bucket with dots fails the TLS check; GDAL then asks by path
+            let bucket = rest.split('/').next().unwrap_or_default();
+            if options.virtual_hosting && bucket.contains('.') {
+                return Err(left("an S3 bucket with dots in its name"));
+            }
+        }
+        let location = Location::parse(&url, options.store_options())
+            .map_err(|_| left("a URL it does not read, e.g. one with a query"))?;
+        if let Some(reason) = format.left_to_gdal(params) {
+            return Err(left(reason));
+        }
+        Ok((location, format))
+    }
+
+    /// `Ok` for a missing file whose dataset counts that as no data; else the reader's error as
+    /// block reads report it. A file the reader cannot read is turned down, and remembered.
+    async fn missing_or_error(
+        &self,
+        error: ReaderError,
+        params: &GdalDatasetParameters,
+        location: &Location,
+    ) -> Result<(), LevelReadError> {
+        let file = file_name(params);
+        match error {
+            ReaderError::NotFound { .. }
+                if params.file_not_found_handling == FileNotFoundHandling::NoData =>
+            {
+                Ok(())
+            }
+            ReaderError::NotFound { .. } => NotFoundSnafu { file }.fail(),
+            ReaderError::Denied { .. } => DeniedSnafu { file }.fail(),
+            // what the reader cannot read, another source may
+            ReaderError::Unsupported { .. }
+            | ReaderError::LimitExceeded { .. }
+            | ReaderError::Invalid { .. }
+            | ReaderError::Tiff { .. }
+            | ReaderError::InvalidLocation { .. }
+            | ReaderError::InvalidUrl { .. }
+            | ReaderError::InvalidPath { .. }
+            | ReaderError::InvalidStore { .. } => {
+                self.turned_down.insert(location.clone(), ()).await;
+                Err(LevelReadError::not_read(file, error))
+            }
+            ReaderError::Changed { .. }
+            | ReaderError::Store { .. }
+            | ReaderError::Transient { .. } => Err(LevelReadError::failed(file, error)),
+        }
+    }
+}
+
+/// The file as errors name it.
+fn file_name(params: &GdalDatasetParameters) -> String {
+    params.file_path.display().to_string()
+}
+
+/// The S3 settings among GDAL config options.
+#[derive(Clone, Debug)]
+struct S3Options {
+    endpoint: Option<String>,
+    https: bool,
+    virtual_hosting: bool,
+    no_sign_request: bool,
+    region: Option<String>,
+    access_key_id: Option<String>,
+    secret_access_key: Option<String>,
+    session_token: Option<String>,
+}
+
+impl Default for S3Options {
+    /// GDAL's defaults.
+    fn default() -> Self {
+        Self {
+            endpoint: None,
+            https: true,
+            virtual_hosting: true,
+            no_sign_request: false,
+            region: None,
+            access_key_id: None,
+            secret_access_key: None,
+            session_token: None,
+        }
+    }
+}
+
+impl S3Options {
+    /// Takes `key` if it is an S3 setting. Returns whether it was one. Names are compared
+    /// ignoring case, as GDAL does: the server's settings spell the workers' options in lower case.
+    fn apply(&mut self, key: &str, value: &str) -> bool {
+        let yes = || {
+            matches!(
+                value.to_ascii_uppercase().as_str(),
+                "YES" | "TRUE" | "ON" | "1"
+            )
+        };
+        match key.to_ascii_uppercase().as_str() {
+            "AWS_S3_ENDPOINT" => self.endpoint = Some(value.to_string()),
+            "AWS_HTTPS" => self.https = yes(),
+            "AWS_VIRTUAL_HOSTING" => self.virtual_hosting = yes(),
+            "AWS_NO_SIGN_REQUEST" => self.no_sign_request = yes(),
+            "AWS_REGION" | "AWS_DEFAULT_REGION" => self.region = Some(value.to_string()),
+            "AWS_ACCESS_KEY_ID" => self.access_key_id = Some(value.to_string()),
+            "AWS_SECRET_ACCESS_KEY" => self.secret_access_key = Some(value.to_string()),
+            "AWS_SESSION_TOKEN" => self.session_token = Some(value.to_string()),
+            _ => return false,
+        }
+        true
+    }
+
+    /// Whether the options say how requests are signed: with keys, or not at all.
+    fn states_credentials(&self) -> bool {
+        self.no_sign_request || (self.access_key_id.is_some() && self.secret_access_key.is_some())
+    }
+
+    fn store_options(&self) -> StoreOptions {
+        let scheme = if self.https { "https" } else { "http" };
+        StoreOptions {
+            endpoint: self.endpoint.as_ref().map(|host| {
+                if host.contains("://") {
+                    host.clone()
+                } else {
+                    format!("{scheme}://{host}")
+                }
+            }),
+            region: self.region.clone(),
+            access_key_id: self.access_key_id.clone(),
+            secret_access_key: self.secret_access_key.clone(),
+            session_token: self.session_token.clone(),
+            skip_signature: self.no_sign_request,
+            virtual_hosted_style: self.virtual_hosting,
+            allow_http: !self.https,
+        }
+    }
+}
+
+/// GDAL config options of datasets that tune GDAL's I/O but do not change the bytes or pixels
+/// it reads, so the native reader may ignore them.
+fn harmless(key: &str, value: &str) -> bool {
+    let key = key.to_ascii_uppercase();
+    let key = key.as_str();
+    // the native reader never reads `.netrc`, so only turning it off is the same
+    (key == "GDAL_HTTP_NETRC" && value.eq_ignore_ascii_case("NO"))
+        || key.starts_with("CPL_VSIL_CURL_")
+        || key.starts_with("OPJ_")
+        || key.starts_with("VSI_CACHE")
+        || matches!(
+            key,
+            "GDAL_DISABLE_READDIR_ON_OPEN"
+                | "GDAL_INGESTED_BYTES_AT_OPEN"
+                | "GDAL_NUM_THREADS"
+                | "GDAL_CACHEMAX"
+                | "GDAL_PAM_ENABLED"
+                | "GDAL_HTTP_MAX_RETRY"
+                | "GDAL_HTTP_RETRY_DELAY"
+                | "GDAL_HTTP_TIMEOUT"
+                | "GDAL_HTTP_CONNECTTIMEOUT"
+                | "GDAL_HTTP_LOW_SPEED_LIMIT"
+                | "GDAL_HTTP_LOW_SPEED_TIME"
+                | "GDAL_HTTP_MULTIPLEX"
+                | "GDAL_HTTP_VERSION"
+                | "GDAL_HTTP_MERGE_CONSECUTIVE_RANGES"
+                | "CPL_VSIL_NETWORK_STATS_ENABLED"
+        )
+}
+
+/// The band of `params` in the file, from 0. A band the file does not have is left to GDAL,
+/// which tells of it as it does for its other reads.
+fn band_of(header: &Header, params: &GdalDatasetParameters) -> Result<u16, LevelReadError> {
+    params
+        .rasterband_channel
+        .checked_sub(1)
+        .and_then(|band| u16::try_from(band).ok())
+        .filter(|&band| band < header.bands)
+        .ok_or_else(|| LevelReadError::not_read(file_name(params), "a band the file does not have"))
+}
+
+/// The header as the workers report it.
+fn raster_info(header: &Header) -> RasterInfo {
+    RasterInfo {
+        data_type: data_type(header.data_type),
+        spatial_reference: header
+            .epsg
+            .map(|code| SpatialReference::new(SpatialReferenceAuthority::Epsg, code))
+            .into(),
+        geo_transform: header
+            .geo_transform
+            .and_then(|transform| GdalDatasetGeoTransform::try_from(transform).ok()),
+        no_data_value: header.nodata,
+        levels: header
+            .levels
+            .iter()
+            .map(|level| RasterLevelLayout {
+                size_x: to_usize(level.width),
+                size_y: to_usize(level.height),
+                block_size_x: to_usize(level.block_width),
+                block_size_y: to_usize(level.block_height),
+            })
+            .collect(),
+    }
+}
+
+fn data_type(data_type: DataType) -> RasterDataType {
+    match data_type {
+        DataType::U8 => RasterDataType::U8,
+        DataType::U16 => RasterDataType::U16,
+        DataType::U32 => RasterDataType::U32,
+        DataType::U64 => RasterDataType::U64,
+        DataType::I8 => RasterDataType::I8,
+        DataType::I16 => RasterDataType::I16,
+        DataType::I32 => RasterDataType::I32,
+        DataType::I64 => RasterDataType::I64,
+        DataType::F32 => RasterDataType::F32,
+        DataType::F64 => RasterDataType::F64,
+    }
+}
+
+/// Why the native reader leaves a file to GDAL.
+struct LeftToGdal {
+    reason: &'static str,
+    /// whether it is a remote file of a listed format, i.e. one the reader is meant for
+    candidate: bool,
+}
+
+/// The part of a read block that the window covers.
+struct Crop {
+    x: usize,
+    y: usize,
+    width: usize,
+    height: usize,
+    /// the read block's width
+    stride: usize,
+}
+
+impl Crop {
+    fn rows<'a, V>(&self, values: &'a [V]) -> impl Iterator<Item = &'a [V]> {
+        (self.y..self.y + self.height).filter_map(move |row| {
+            let start = row * self.stride + self.x;
+            values.get(start..start + self.width)
+        })
+    }
+}
+
+/// The cropped samples, if they have the read's type `T`; [`plan`] checked that they do. No
+/// conversion is compiled, which would be one per pair of types.
+fn crop_pixels<T: Pixel>(pixels: &mut Pixels, crop: &Crop) -> Option<Vec<T>> {
+    macro_rules! crop {
+        ($($variant:ident),*) => {
+            match pixels {
+                $(Pixels::$variant(values) => (values as &mut dyn std::any::Any).downcast_mut(),)*
+            }
+        };
+    }
+    let values: &mut Vec<T> = crop!(U8, U16, U32, U64, I8, I16, I32, I64, F32, F64)?;
+    // a crop that is the whole read takes its pixels
+    if (crop.x, crop.y, crop.width) == (0, 0, crop.stride)
+        && crop.width * crop.height == values.len()
+    {
+        return Some(std::mem::take(values));
+    }
+    let mut cropped = Vec::with_capacity(crop.width * crop.height);
+    for row in crop.rows(values) {
+        cropped.extend_from_slice(row);
+    }
+    Some(cropped)
+}
+
+/// The grid of a read by the rules the workers follow: a mask wins, then the file's nodata
+/// value (the dataset's override first), then all pixels are valid. A grid without a valid pixel
+/// is empty, and so is an area a sparse file never stored if its fill value counts as nodata.
+fn grid<T: Pixel>(
+    bounds: GridBoundingBox2D,
+    params: &GdalDatasetParameters,
+    read: &WindowRead,
+    data: Vec<T>,
+) -> Result<GridOrEmpty<GridBoundingBox2D, T>, LevelReadError> {
+    let (block, crop) = (&read.block, &read.crop);
+    let mismatch = |error: geoengine_datatypes::error::Error| {
+        LevelReadError::failed(
+            file_name(params),
+            format!("the read pixels do not form its grid: {error}"),
+        )
+    };
+    let nodata = params.no_data_value.or(read.nodata);
+    if !block.stored {
+        let fill = T::from_(read.nodata.unwrap_or(0.));
+        if read.has_mask || nodata.is_some_and(|value| equals_or_both_nan(&T::from_(value), &fill))
+        {
+            return Ok(GridOrEmpty::new_empty_shape(bounds));
+        }
+    }
+    let data = Grid::new(bounds, data).map_err(mismatch)?;
+    if let Some(mask) = &block.mask {
+        let valid: Vec<bool> = crop.rows(mask).flatten().copied().collect();
+        if !valid.contains(&true) {
+            return Ok(GridOrEmpty::new_empty_shape(bounds));
+        }
+        let valid = Grid::new(bounds, valid).map_err(mismatch)?;
+        return Ok(GridOrEmpty::new_grid(
+            MaskedGrid::new(data, valid).map_err(mismatch)?,
+        ));
+    }
+    Ok(match nodata {
+        // converts all-nodata grids to empty ones
+        Some(value) => NoDataValueGrid::new(data, Some(T::from_(value))).into(),
+        None => GridOrEmpty::new_grid(MaskedGrid::new_with_data(data)),
+    })
+}
+
+/// The properties by the workers' rules (`read_raster_properties`): the scale, offset and
+/// description (empty if it has none), then the mapped metadata items, of the dataset and then
+/// of the band.
+///
+/// The items of the `GDAL_METADATA` tag and `AREA_OR_POINT` are mapped. Files with mappings of
+/// other metadata GDAL reports (`TIFFTAG_*`, other domains) are not read by this reader, see
+/// [`NativeRasterReader::location`].
+fn properties(header: &Header, band: u16, params: &GdalDatasetParameters) -> RasterProperties {
+    let mut properties = RasterProperties::default();
+    if let Some(scale) = header
+        .band_role(band, "scale")
+        .and_then(|v| v.trim().parse().ok())
+    {
+        properties.set_scale(scale);
+    }
+    if let Some(offset) = header
+        .band_role(band, "offset")
+        .and_then(|v| v.trim().parse().ok())
+    {
+        properties.set_offset(offset);
+    }
+    properties.set_description(
+        header
+            .band_role(band, "description")
+            .unwrap_or_default()
+            .to_string(),
+    );
+
+    for mapping in params.properties_mapping.iter().flatten() {
+        let domain = mapping.source_key.domain.as_deref().unwrap_or("");
+        // the dataset's item first, then the band's, which wins as in the workers
+        for sample in [None, Some(u32::from(band))] {
+            let item = header.metadata.iter().find(|item| {
+                item.role.is_none()
+                    && item.sample == sample
+                    && item.name == mapping.source_key.key
+                    && item.domain.as_deref().unwrap_or("") == domain
+            });
+            if let Some(item) = item {
+                let entry = match mapping.target_type {
+                    RasterPropertiesEntryType::Number => item.value.parse::<f64>().map_or_else(
+                        |_| RasterPropertiesEntry::String(item.value.clone()),
+                        RasterPropertiesEntry::Number,
+                    ),
+                    RasterPropertiesEntryType::String => {
+                        RasterPropertiesEntry::String(item.value.clone())
+                    }
+                };
+                properties.insert_property(mapping.target_key.clone(), entry);
+            }
+        }
+    }
+    properties
+}
+
+fn to_usize(n: u64) -> usize {
+    usize::try_from(n).unwrap_or(usize::MAX)
+}
+
+fn to_u64(n: isize) -> u64 {
+    u64::try_from(n).unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::cache::new_raster_cache::NewRasterCacheEnum;
+    use crate::source::gdal_read::{BlockIo, TilePlan, assemble_tile};
+    use crate::source::gdal_worker_process::{
+        DEFAULT_HEADER_CACHE_ENTRIES, GdalMetadataMapping, GdalPoolDispatcher, GdalProcessPool,
+        GdalProcessPoolAccess, GdalReaderMode, OverviewReaderState, ReaderState, WorkerConfig,
+    };
+    use geoengine_datatypes::primitives::{CacheHint, CacheTtlSeconds, TimeInterval};
+    use geoengine_datatypes::raster::{
+        GeoTransform, GridShape2D, RasterPropertiesKey, RasterTile2D, TileInformation,
+    };
+    use geoengine_datatypes::test_data;
+    use geoengine_datatypes::util::NonZeroFiniteF64;
+    use geoengine_raster_reader::test_server::RangeServer;
+    use std::sync::Arc;
+
+    fn config() -> NativeReaderConfig {
+        const MIB: u64 = 1024 * 1024;
+        NativeReaderConfig {
+            formats: vec![NativeFormat::Tif],
+            store: RasterStoreConfig {
+                bytes: ByteSourceConfig {
+                    chunk_size: 64 * 1024,
+                    merge_gap: 64 * 1024,
+                    max_request_size: 16 * MIB,
+                    cache_size: 100 * MIB,
+                    connections_per_host: NonZeroUsize::new(8).unwrap(),
+                    max_bytes_in_flight: 256 * MIB,
+                    max_bytes_per_read: 256 * MIB,
+                    version_check: Duration::from_secs(60),
+                    retries: Retries {
+                        max: 3,
+                        timeout: Duration::from_secs(30),
+                        rate_limit_timeout: Duration::from_secs(10),
+                        rate_limit_pause: Duration::from_millis(50),
+                    },
+                },
+                cog: Fetch {
+                    open_bytes: 64 * 1024,
+                    miss_bytes: 64 * 1024,
+                },
+                jp2: Fetch {
+                    open_bytes: 64 * 1024,
+                    miss_bytes: 64 * 1024,
+                },
+                limits: HeaderLimits {
+                    max_block_pixels: 4096 * 4096,
+                    max_decoded_bytes_per_read: 512 * MIB,
+                },
+                header_cache_entries: 4096,
+                decode_threads: 0,
+            },
+            fallback_ttl: Duration::from_secs(60),
+        }
+    }
+
+    fn native() -> Arc<NativeRasterReader> {
+        Arc::new(NativeRasterReader::new(&config(), std::iter::empty()))
+    }
+
+    /// A file of `test_data/raster` on the range server, 0.1 degrees per pixel from (-10, 80).
+    fn remote(server: &RangeServer, file: &str, size: (usize, usize)) -> GdalDatasetParameters {
+        at(&server.url(file), size)
+    }
+
+    fn at(path: &str, (width, height): (usize, usize)) -> GdalDatasetParameters {
+        GdalDatasetParameters {
+            file_path: path.into(),
+            rasterband_channel: 1,
+            geo_transform: GdalDatasetGeoTransform {
+                origin_coordinate: (-10., 80.).into(),
+                x_pixel_size: NonZeroFiniteF64::new_unchecked(0.1),
+                y_pixel_size: NonZeroFiniteF64::new_unchecked(-0.1),
+            },
+            width,
+            height,
+            file_not_found_handling: FileNotFoundHandling::NoData,
+            no_data_value: None,
+            properties_mapping: Some(vec![GdalMetadataMapping {
+                source_key: RasterPropertiesKey {
+                    domain: None,
+                    key: "AREA_OR_POINT".to_string(),
+                },
+                target_type: RasterPropertiesEntryType::String,
+                target_key: RasterPropertiesKey {
+                    domain: None,
+                    key: "AREA_OR_POINT".to_string(),
+                },
+            }]),
+            gdal_open_options: None,
+            gdal_config_options: Some(vec![
+                (
+                    "GDAL_DISABLE_READDIR_ON_OPEN".to_string(),
+                    "EMPTY_DIR".to_string(),
+                ),
+                ("GDAL_HTTP_NETRC".to_string(), "NO".to_string()),
+            ]),
+            allow_alphaband_as_mask: true,
+            retry: None,
+        }
+    }
+
+    /// The tiles of `level` (1: full resolution) of the file of `params`, 256 pixels a side.
+    async fn tiles(
+        params: &GdalDatasetParameters,
+        level: usize,
+        pool: &Arc<GdalProcessPool>,
+        native: Option<Arc<NativeRasterReader>>,
+    ) -> Vec<RasterTile2D<u8>> {
+        tiles_through(params, level, pool.get_gdal_worker(), native).await
+    }
+
+    /// [`tiles`] with the GDAL reads, and the listener of rate limits, of `gdal_worker`.
+    async fn tiles_through(
+        params: &GdalDatasetParameters,
+        level: usize,
+        gdal_worker: GdalPoolDispatcher,
+        native: Option<Arc<NativeRasterReader>>,
+    ) -> Vec<RasterTile2D<u8>> {
+        let cache = Arc::new(NewRasterCacheEnum::new_lru(100_000_000));
+        let blocks = BlockIo::new(cache, gdal_worker.clone(), CacheTtlSeconds::new(60))
+            .with_native_reader(native);
+        let grid = params.spatial_grid_definition();
+        let size = 0.1 * level as f64;
+        let mut tiles = Vec::new();
+        let per_side = params.width.div_ceil(256 * level);
+        for y in 0..per_side as isize {
+            for x in 0..per_side as isize {
+                let plan = TilePlan {
+                    tile: TileInformation::new(
+                        [y, x].into(),
+                        GridShape2D::new([256, 256]),
+                        GeoTransform::new_unchecked((-10., 80.).into(), size, -size),
+                    ),
+                    time: TimeInterval::default(),
+                    band: 0,
+                    files: vec![params.clone()],
+                    cache_hint: CacheHint::max_duration(),
+                };
+                let mode = if level == 1 {
+                    GdalReaderMode::OriginalResolution(ReaderState {
+                        dataset_spatial_grid: grid,
+                    })
+                } else {
+                    GdalReaderMode::OverviewLevel(OverviewReaderState {
+                        original_dataset_grid: grid,
+                        overview_level: NonZeroUsize::new(level).unwrap(),
+                    })
+                };
+                tiles.push(
+                    assemble_tile::<u8>(plan, mode, &gdal_worker, Some(&blocks))
+                        .await
+                        .unwrap(),
+                );
+            }
+        }
+        tiles
+    }
+
+    fn pool() -> Arc<GdalProcessPool> {
+        GdalProcessPool::new(
+            2,
+            2,
+            2,
+            DEFAULT_HEADER_CACHE_ENTRIES,
+            WorkerConfig::default(),
+        )
+    }
+
+    #[tokio::test]
+    async fn it_reads_cogs_as_the_gdal_workers_do() {
+        let server = RangeServer::start(test_data!("raster").into(), Duration::ZERO);
+        for (file, size) in [
+            (
+                "cloud_optimized_geotiff_from_stream_compressed.tiff",
+                (600, 600),
+            ),
+            ("geotiff_with_mask_from_stream_compressed.tiff", (600, 600)),
+        ] {
+            let params = remote(&server, file, size);
+            for level in [1, 2] {
+                let with_gdal = tiles(&params, level, &pool(), None).await;
+                let natively_pool = pool();
+                let natively = tiles(&params, level, &natively_pool, Some(native())).await;
+                assert_eq!(
+                    natively_pool.request_stats().headers,
+                    0,
+                    "{file}: no worker read the header"
+                );
+                for (native_tile, gdal_tile) in natively.iter().zip(&with_gdal) {
+                    assert_eq!(
+                        native_tile.grid_array, gdal_tile.grid_array,
+                        "{file} level {level}"
+                    );
+                    assert_eq!(
+                        native_tile.properties, gdal_tile.properties,
+                        "{file} level {level}"
+                    );
+                }
+                assert_eq!(natively.len(), with_gdal.len());
+            }
+        }
+    }
+
+    /// Counts the calls of a [`ReadStatusListener`].
+    #[derive(Default)]
+    struct CountingListener {
+        throttled: std::sync::atomic::AtomicUsize,
+        first: std::sync::atomic::AtomicUsize,
+        ended: std::sync::atomic::AtomicUsize,
+    }
+
+    impl ReadStatusListener for CountingListener {
+        fn read_throttled(&self, _: ReadId, throttle: ObservedThrottle, first: bool) {
+            assert_eq!(throttle.event.http_status, 429);
+            self.throttled
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            self.first
+                .fetch_add(usize::from(first), std::sync::atomic::Ordering::Relaxed);
+        }
+
+        fn throttled_read_ended(&self, _: ReadId) {
+            self.ended
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+
+    /// Each band of a COG of planar bands and of one of bands interleaved by pixel; a band the
+    /// file does not have is left to GDAL.
+    #[tokio::test]
+    async fn it_reads_each_band_of_a_multi_band_cog_as_the_gdal_workers_do() {
+        use gdal::raster::{Buffer, RasterCreationOptions};
+        use gdal::{DriverManager, Metadata};
+        let dir = tempfile::tempdir().unwrap();
+        let memory = DriverManager::get_driver_by_name("MEM").unwrap();
+        let mut dataset = memory
+            .create_with_band_type::<u8, _>("", 600, 600, 3)
+            .unwrap();
+        dataset
+            .set_spatial_ref(&gdal::spatial_ref::SpatialRef::from_epsg(4326).unwrap())
+            .unwrap();
+        dataset
+            .set_geo_transform(&[-10., 0.1, 0., 80., 0., -0.1])
+            .unwrap();
+        for band in 1..=3_usize {
+            let mut raster = dataset.rasterband(band).unwrap();
+            raster.set_scale(0.5 * band as f64).unwrap();
+            raster.set_offset(band as f64).unwrap();
+            raster.set_description(&format!("band {band}")).unwrap();
+            let data: Vec<u8> = (0..600 * 600_usize)
+                .map(|i| ((i * 2_654_435_761 + band * 77) % 251) as u8)
+                .collect();
+            raster
+                .write((0, 0), (600, 600), &mut Buffer::new((600, 600), data))
+                .unwrap();
+        }
+        let files = [("bands.tif", "BAND"), ("pixels.tif", "PIXEL")];
+        for (file, interleave) in files {
+            let options = ["BLOCKSIZE=256", "COMPRESS=DEFLATE", "INTERLEAVE="].map(str::to_string);
+            let options = options.map(|o| match o.as_str() {
+                "INTERLEAVE=" => format!("{o}{interleave}"),
+                _ => o,
+            });
+            dataset
+                .create_copy(
+                    &DriverManager::get_driver_by_name("COG").unwrap(),
+                    dir.path().join(file),
+                    &RasterCreationOptions::from_iter(options),
+                )
+                .unwrap();
+        }
+        let server = RangeServer::start(dir.path().into(), Duration::ZERO);
+
+        for (file, band) in files
+            .iter()
+            .flat_map(|(file, _)| [1, 2, 3].map(|b| (*file, b)))
+        {
+            let mut params = remote(&server, file, (600, 600));
+            params.rasterband_channel = band;
+            for level in [1, 2] {
+                let with_gdal = tiles(&params, level, &pool(), None).await;
+                let natively_pool = pool();
+                let natively = tiles(&params, level, &natively_pool, Some(native())).await;
+                assert_eq!(
+                    natively_pool.request_stats().headers,
+                    0,
+                    "{file} band {band}: no worker read the header"
+                );
+                assert_eq!(natively.len(), with_gdal.len());
+                for (native_tile, gdal_tile) in natively.iter().zip(&with_gdal) {
+                    assert_eq!(
+                        native_tile.grid_array, gdal_tile.grid_array,
+                        "{file} band {band} level {level}"
+                    );
+                    assert_eq!(
+                        native_tile.properties, gdal_tile.properties,
+                        "{file} band {band} level {level}"
+                    );
+                }
+                assert_eq!(
+                    natively[0].properties.description(),
+                    Some(format!("band {band}").as_str()),
+                    "{file}: the band's own properties"
+                );
+            }
+        }
+
+        let mut params = remote(&server, "bands.tif", (600, 600));
+        params.rasterband_channel = 4;
+        let window = GridBoundingBox2D::new([0, 0], [255, 255]).unwrap();
+        let read = native()
+            .read_window::<u8>(&params, NonZeroUsize::MIN, window)
+            .await;
+        assert!(
+            matches!(read, Err(LevelReadError::NotRead { .. })),
+            "{:?}",
+            read.err()
+        );
+    }
+
+    /// A host that rate limits: the native reads wait and give the same tiles, and the listener
+    /// of the query hears of each rate limited read and of its end.
+    #[tokio::test]
+    async fn it_waits_out_rate_limits_and_tells_the_listener() {
+        use geoengine_raster_reader::test_server::RateLimit;
+        use std::num::NonZeroU32;
+        use std::sync::atomic::Ordering;
+        let limit = RateLimit {
+            requests: NonZeroU32::new(5).unwrap(),
+            per: Duration::from_secs(1),
+            burst: NonZeroU32::new(1).unwrap(),
+        };
+        let directory: std::path::PathBuf = test_data!("raster").into();
+        let limited = RangeServer::start_rate_limited(directory.clone(), Duration::ZERO, limit);
+        let unlimited = RangeServer::start(directory, Duration::ZERO);
+        let mut config = config();
+        // without the store's own retries, so that each rate limit reaches the reader
+        config.store.bytes.retries.max = 0;
+        let native = Arc::new(NativeRasterReader::new(&config, std::iter::empty()));
+        let listener = Arc::new(CountingListener::default());
+        let pool = pool();
+        let gdal_worker = pool
+            .get_gdal_worker()
+            .with_read_status_listener(listener.clone());
+
+        // two files right after each other: more than the host answers
+        for file in [
+            "cloud_optimized_geotiff_from_stream_compressed.tiff",
+            "geotiff_with_mask_from_stream_compressed.tiff",
+        ] {
+            let natively = tiles_through(
+                &remote(&limited, file, (600, 600)),
+                1,
+                gdal_worker.clone(),
+                Some(native.clone()),
+            )
+            .await;
+            let with_gdal = tiles(
+                &remote(&unlimited, file, (600, 600)),
+                1,
+                &self::pool(),
+                None,
+            )
+            .await;
+            assert_eq!(natively.len(), with_gdal.len());
+            for (native_tile, gdal_tile) in natively.iter().zip(&with_gdal) {
+                assert_eq!(native_tile.grid_array, gdal_tile.grid_array, "{file}");
+            }
+        }
+        assert!(limited.requests_answered_with_429() > 0, "the host limited");
+        assert_eq!(
+            pool.request_stats().reads,
+            0,
+            "no worker read the limited host"
+        );
+        let first = listener.first.load(Ordering::Relaxed);
+        assert!(first > 0, "the listener heard of a rate limited read");
+        assert!(listener.throttled.load(Ordering::Relaxed) >= first);
+        assert_eq!(
+            listener.ended.load(Ordering::Relaxed),
+            first,
+            "each ended once"
+        );
+    }
+
+    #[tokio::test]
+    #[ignore = "a GDAL worker segfaults on a debug message below a driver's error handler; enable when the fix of the gdal crate's error handler is in"]
+    async fn it_reads_files_it_does_not_support_with_gdal() {
+        let server = RangeServer::start(test_data!("raster/landcover").into(), Duration::ZERO);
+        let mut params = remote(&server, "landcover.tif", (3600, 1800));
+        params.geo_transform.origin_coordinate = (-180., 90.).into();
+        params.properties_mapping = None;
+        let native = native();
+        assert!(native.reads(&params));
+
+        let pool = pool();
+        let gdal_worker = pool.get_gdal_worker();
+        let cache = Arc::new(NewRasterCacheEnum::new_lru(100_000_000));
+        let blocks = BlockIo::new(cache, gdal_worker.clone(), CacheTtlSeconds::new(60))
+            .with_native_reader(Some(native.clone()));
+        let plan = TilePlan {
+            tile: TileInformation::new(
+                [0, 0].into(),
+                GridShape2D::new([256, 256]),
+                GeoTransform::new_unchecked((-180., 90.).into(), 0.1, -0.1),
+            ),
+            time: TimeInterval::default(),
+            band: 0,
+            files: vec![params.clone()],
+            cache_hint: CacheHint::max_duration(),
+        };
+        let mode = GdalReaderMode::OriginalResolution(ReaderState {
+            dataset_spatial_grid: params.spatial_grid_definition(),
+        });
+        let natively = assemble_tile::<u8>(plan.clone(), mode, &gdal_worker, Some(&blocks))
+            .await
+            .unwrap();
+        let with_gdal = assemble_tile::<u8>(plan, mode, &gdal_worker, None)
+            .await
+            .unwrap();
+
+        assert_eq!(natively.grid_array, with_gdal.grid_array);
+        assert!(!native.reads(&params), "turned down, and remembered");
+    }
+
+    /// A file that changes again while it is read once more is left to GDAL, and remembered.
+    #[tokio::test]
+    async fn it_leaves_a_file_that_keeps_changing_to_gdal() {
+        let file = "cloud_optimized_geotiff_from_stream_compressed.tiff";
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::copy(test_data!("raster").join(file), dir.path().join(file)).unwrap();
+        let server = RangeServer::start(dir.path().into(), Duration::from_millis(20));
+        // a new version (ETag) every few milliseconds
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let touch = {
+            let (stop, path) = (stop.clone(), dir.path().join(file));
+            std::thread::spawn(move || {
+                let mut at = std::time::SystemTime::now();
+                while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                    at += Duration::from_secs(1);
+                    let handle = std::fs::File::options().write(true).open(&path).unwrap();
+                    handle.set_modified(at).unwrap();
+                    std::thread::sleep(Duration::from_millis(2));
+                }
+            })
+        };
+        let params = remote(&server, file, (600, 600));
+        let native = native();
+        let window = GridBoundingBox2D::new([0, 0], [255, 255]).unwrap();
+        let read = native
+            .read_window::<u8>(&params, NonZeroUsize::MIN, window)
+            .await;
+        stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        touch.join().unwrap();
+
+        assert!(
+            matches!(read, Err(LevelReadError::NotRead { .. })),
+            "{:?}",
+            read.err()
+        );
+        assert!(!native.reads(&params), "turned down, and remembered");
+    }
+
+    /// A read beyond a limit per read is left to GDAL, but the reader keeps reading the file.
+    #[tokio::test]
+    async fn it_leaves_only_the_read_beyond_a_limit_to_gdal() {
+        let server = RangeServer::start(test_data!("raster").into(), Duration::ZERO);
+        let params = remote(
+            &server,
+            "cloud_optimized_geotiff_from_stream_compressed.tiff",
+            (600, 600),
+        );
+        let mut config = config();
+        // one block of 512 by 512 bytes, not the four of the whole file
+        config.store.limits.max_decoded_bytes_per_read = 300_000;
+        let native = NativeRasterReader::new(&config, std::iter::empty());
+        let read = |side: isize| {
+            let window = GridBoundingBox2D::new([0, 0], [side - 1, side - 1]).unwrap();
+            native.read_window::<u8>(&params, NonZeroUsize::MIN, window)
+        };
+
+        let large = read(600).await;
+        assert!(
+            matches!(large, Err(LevelReadError::NotRead { .. })),
+            "{:?}",
+            large.err()
+        );
+        assert!(native.reads(&params), "not turned down");
+        assert!(read(100).await.unwrap().is_some(), "a small read");
+    }
+
+    #[tokio::test]
+    async fn it_reads_a_missing_file_as_no_data() {
+        let server = RangeServer::start(test_data!("raster").into(), Duration::ZERO);
+        let params = remote(&server, "missing.tif", (600, 600));
+        let pool = pool();
+        let natively = tiles(&params, 1, &pool, Some(native())).await;
+        assert!(natively.iter().all(|tile| tile.grid_array.is_empty()));
+        assert_eq!(pool.request_stats().headers, 0);
+    }
+
+    #[test]
+    fn it_is_off_if_the_workers_reach_files_in_ways_it_does_not_know() {
+        let with = |key: &str| {
+            let options = [(key.to_string(), "x".to_string())];
+            let reader = NativeRasterReader::new(&config(), options.iter().map(|(k, v)| (k, v)));
+            reader.formats().len()
+        };
+        assert_eq!(with("GDAL_HTTP_PROXY"), 0);
+        assert_eq!(with("gdal_http_headers"), 0);
+        assert_eq!(with("AWS_REGION"), 1);
+        assert_eq!(with("GDAL_CACHEMAX"), 1);
+    }
+
+    #[test]
+    fn it_leaves_files_to_gdal_whose_mapped_metadata_it_does_not_read() {
+        let native = native();
+        let mapped = |path: &str, domain: Option<&str>, key: &str| {
+            let key = RasterPropertiesKey {
+                domain: domain.map(str::to_string),
+                key: key.to_string(),
+            };
+            GdalDatasetParameters {
+                properties_mapping: Some(vec![GdalMetadataMapping {
+                    source_key: key.clone(),
+                    target_type: RasterPropertiesEntryType::String,
+                    target_key: key,
+                }]),
+                gdal_config_options: None,
+                ..at(path, (1, 1))
+            }
+        };
+        let reads = |p: &GdalDatasetParameters| native.location(p).is_some();
+
+        assert!(reads(&mapped(
+            "https://h.example/a.tif",
+            None,
+            "AREA_OR_POINT"
+        )));
+        assert!(reads(&mapped(
+            "https://h.example/a.tif",
+            Some(""),
+            "CLOUD_COVER"
+        )));
+        assert!(!reads(&mapped(
+            "https://h.example/a.tif",
+            None,
+            "TIFFTAG_DATETIME"
+        )));
+        assert!(!reads(&mapped(
+            "https://h.example/a.tif",
+            Some("IMAGE_STRUCTURE"),
+            "COMPRESSION"
+        )));
+        let unmapped = GdalDatasetParameters {
+            properties_mapping: None,
+            ..mapped("https://h.example/a.tif", None, "x")
+        };
+        assert!(reads(&unmapped));
+    }
+
+    #[test]
+    fn it_reads_only_files_with_options_it_understands() {
+        let native = native();
+        let server_url = "http://127.0.0.1:1";
+        let params = |path: &str, options: Vec<(&str, &str)>| GdalDatasetParameters {
+            file_path: path.into(),
+            gdal_config_options: Some(
+                options
+                    .into_iter()
+                    .map(|(k, v)| (k.to_string(), v.to_string()))
+                    .collect(),
+            ),
+            ..at(path, (1, 1))
+        };
+        let reads = |p: &GdalDatasetParameters| native.location(p).is_some();
+
+        assert!(reads(&params(&format!("{server_url}/a.tif"), vec![])));
+        assert!(reads(&params(
+            "/vsis3/bucket/a.TIF",
+            vec![
+                ("AWS_S3_ENDPOINT", "eodata.example"),
+                ("AWS_HTTPS", "NO"),
+                ("AWS_ACCESS_KEY_ID", "id"),
+                ("AWS_SECRET_ACCESS_KEY", "secret")
+            ]
+        )));
+        assert!(reads(&params(
+            "s3://bucket/a.tiff",
+            vec![
+                ("CPL_VSIL_CURL_CHUNK_SIZE", "65536"),
+                ("AWS_NO_SIGN_REQUEST", "YES"),
+                ("AWS_REGION", "eu-central-1")
+            ]
+        )));
+        assert!(
+            !reads(&params(
+                "/vsis3/bucket/a.tif",
+                vec![
+                    ("AWS_S3_ENDPOINT", "eodata.example"),
+                    ("AWS_ACCESS_KEY_ID", "id")
+                ]
+            )),
+            "credentials that GDAL would take from its environment"
+        );
+        assert!(
+            !reads(&params(&format!("{server_url}/a.nc"), vec![])),
+            "not a listed format"
+        );
+        assert!(!reads(&params("/local/a.tif", vec![])), "not remote");
+        assert!(
+            !reads(&params(
+                &format!("{server_url}/a.tif"),
+                vec![("GDAL_HTTP_HEADERS", "X: y")]
+            )),
+            "an option that changes the request"
+        );
+
+        let s3 = params(
+            "/vsis3/bucket/a.tif",
+            vec![
+                ("AWS_S3_ENDPOINT", "eodata.example"),
+                ("AWS_HTTPS", "NO"),
+                ("AWS_VIRTUAL_HOSTING", "FALSE"),
+                ("AWS_NO_SIGN_REQUEST", "YES"),
+            ],
+        );
+        let location = native.location(&s3).unwrap();
+        assert_eq!(location.to_string(), "s3://bucket/a.tif");
+
+        let percent = GdalDatasetParameters {
+            file_path: "/vsis3/bucket/a%20b.tif".into(),
+            ..s3
+        };
+        let location = native.location(&percent).unwrap();
+        assert_eq!(
+            location.to_string(),
+            "s3://bucket/a%20b.tif",
+            "the key as it is"
+        );
+    }
+
+    /// A remote file of a listed format that is left to GDAL has a reason; other files are not
+    /// the reader's.
+    #[test]
+    fn it_says_why_it_leaves_a_file_to_gdal() {
+        let native = native();
+        let why = |params: &GdalDatasetParameters| {
+            let left = native.target_or_reason(params).err().unwrap();
+            (left.candidate, left.reason)
+        };
+        let remote = || GdalDatasetParameters {
+            properties_mapping: None,
+            ..at("https://h.example/a.tif", (1, 1))
+        };
+        assert!(native.target_or_reason(&remote()).is_ok());
+
+        let mut options = remote();
+        options.gdal_open_options = Some(vec!["NUM_THREADS=2".to_string()]);
+        assert_eq!(why(&options), (true, "open options"));
+        let mut headers = remote();
+        headers.gdal_config_options =
+            Some(vec![("GDAL_HTTP_HEADERS".to_string(), "X: y".to_string())]);
+        assert_eq!(
+            why(&headers),
+            (true, "a GDAL config option it does not know")
+        );
+        let s3 = GdalDatasetParameters {
+            properties_mapping: None,
+            ..at("/vsis3/bucket/a.tif", (1, 1))
+        };
+        assert_eq!(
+            why(&s3),
+            (true, "S3 credentials that the options do not state")
+        );
+        let keys = |path: &str, more: &[(&str, &str)]| GdalDatasetParameters {
+            gdal_config_options: Some(
+                [("AWS_NO_SIGN_REQUEST", "YES")]
+                    .iter()
+                    .chain(more)
+                    .map(|(k, v)| ((*k).to_string(), (*v).to_string()))
+                    .collect(),
+            ),
+            ..at(path, (1, 1))
+        };
+        assert_eq!(
+            why(&keys("/vsis3/bucket/a.tif", &[])),
+            (
+                true,
+                "an S3 bucket without a region or endpoint in the options"
+            )
+        );
+        let region = [("AWS_REGION", "eu-central-1")];
+        assert!(
+            native
+                .target_or_reason(&keys("/vsis3/bucket/a.tif", &region))
+                .is_ok()
+        );
+        assert_eq!(
+            why(&keys("/vsis3/data.example.org/a.tif", &region)),
+            (true, "an S3 bucket with dots in its name")
+        );
+        let path_style = [
+            ("AWS_REGION", "eu-central-1"),
+            ("AWS_VIRTUAL_HOSTING", "FALSE"),
+        ];
+        assert!(
+            native
+                .target_or_reason(&keys("/vsis3/data.example.org/a.tif", &path_style))
+                .is_ok()
+        );
+
+        let local = GdalDatasetParameters {
+            properties_mapping: None,
+            ..at("/data/a.tif", (1, 1))
+        };
+        assert_eq!(why(&local), (false, "not a remote file"));
+        let other = GdalDatasetParameters {
+            properties_mapping: None,
+            ..at("https://h.example/a.nc", (1, 1))
+        };
+        assert_eq!(why(&other), (false, "not a listed format"));
+    }
+
+    /// The server's settings name the workers' GDAL options in lower case.
+    #[test]
+    fn it_takes_the_workers_s3_settings_in_any_case() {
+        let mut options = S3Options::default();
+        for (key, value) in [
+            ("aws_https", "NO"),
+            ("aws_s3_endpoint", "127.0.0.1:9000"),
+            ("Aws_Virtual_Hosting", "false"),
+        ] {
+            assert!(options.apply(key, value), "{key}");
+        }
+        let store = options.store_options();
+        assert_eq!(store.endpoint.as_deref(), Some("http://127.0.0.1:9000"));
+        assert!(store.allow_http);
+        assert!(!store.virtual_hosted_style);
+        assert!(harmless("cpl_vsil_curl_chunk_size", "65536"));
+    }
+}
