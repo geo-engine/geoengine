@@ -78,10 +78,12 @@ export class NavigationComponent {
     readonly labelled = input(false);
 
     /**
-     * Load a component into the sidenav, or close the sidenav if it already shows the component
+     * Load a component into the sidenav, or close the sidenav if it shows exactly this component.
+     * If it shows a component that this one opened, e.g., a sub collection of the data catalog, it goes back to this one.
      */
     toggleComponent(sidenavConfig: SidenavConfig): void {
-        this.layoutService.setSidenavContentComponent(this.isActive(sidenavConfig) ? undefined : sidenavConfig);
+        const shown = this.layoutService.visibleSidenavContent()?.component === sidenavConfig.component;
+        this.layoutService.setSidenavContentComponent(shown ? undefined : sidenavConfig);
     }
 
     /**
