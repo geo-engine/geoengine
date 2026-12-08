@@ -121,18 +121,6 @@ $_corners: (
             )
         );
 
-        // round, white floating action buttons, as in Material 2, instead of rounded squares in the primary container color
-        @include mat.fab-overrides(
-            (
-                container-shape: var(--mat-sys-corner-full),
-                container-color: var(--mat-sys-surface),
-                foreground-color: var(--mat-sys-on-surface),
-                small-container-shape: var(--mat-sys-corner-full),
-                small-container-color: var(--mat-sys-surface),
-                small-foreground-color: var(--mat-sys-on-surface),
-            )
-        );
-
         // the spacing and the text size of dialogs in Material 2; wide dialogs set their `maxWidth` when they are opened
         @include mat.dialog-overrides(
             (
@@ -179,6 +167,17 @@ $_corners: (
         @include mat.list-overrides(
             (
                 list-item-disabled-state-layer-opacity: 0,
+            )
+        );
+
+        // The surface variant of the floating action buttons of Material 3 instead of the primary container color,
+        // so that the buttons on the map are neutral instead of tinted with the primary color
+        @include mat.fab-overrides(
+            (
+                container-color: var(--mat-sys-surface-container-high),
+                foreground-color: var(--mat-sys-primary),
+                small-container-color: var(--mat-sys-surface-container-high),
+                small-foreground-color: var(--mat-sys-primary),
             )
         );
     }

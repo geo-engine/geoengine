@@ -139,7 +139,7 @@ mat-drawer {
         gap: 1px;
 
         box-shadow: var(--mat-fab-small-pressed-container-elevation-shadow);
-        border-radius: 50%;
+        border-radius: var(--mat-fab-small-container-shape, var(--mat-sys-corner-medium));
         background: solid 1px var(--mat-button-toggle-divider-color);
 
         .zoom-in {
