@@ -531,25 +531,15 @@ export class MapContainerComponent implements AfterContentInit, AfterViewInit, O
         }
     }
 
+    /**
+     * Gives the selected feature its style back. It uses the feature itself instead of its id, since the ids of features
+     * are only unique within a layer.
+     */
     private resetSelection(): void {
         this.userSelect?.getFeatures().clear();
-        if (!this.selectedFeature) {
-            return;
-        }
-
-        // TODO: avoid going through all layers
-        for (const layer of this.mapLayersRaw()) {
-            const source = layer.mapLayer.getSource();
-            if (source instanceof OlSourceVector) {
-                for (const feature of source.getFeatures() as Array<OlFeature<OlGeometry>>) {
-                    if (feature.getId() === this.selectedFeature.getId()) {
-                        this.selectedFeature = undefined;
-                        feature.setStyle(this.selectedFeatureOriginalStyle);
-                        return;
-                    }
-                }
-            }
-        }
+        this.selectedFeature?.setStyle(this.selectedFeatureOriginalStyle);
+        this.selectedFeature = undefined;
+        this.selectedFeatureOriginalStyle = undefined;
     }
 
     private attachUserSelectToMap(): void {
