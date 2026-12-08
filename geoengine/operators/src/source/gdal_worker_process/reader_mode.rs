@@ -1340,4 +1340,33 @@ mod tests {
 
         assert!(failures.is_empty(), "{}", failures.join("\n"));
     }
+
+    /// At the full resolution, a file coarser than the dataset has no read advise on either read
+    /// path, as its grid is not the dataset's: the source skips it, and its factor never scales a
+    /// read.
+    #[test]
+    fn it_gives_no_read_of_a_coarser_file_at_the_full_resolution() {
+        let dataset_spatial_grid = SpatialGridDefinition::new(
+            GeoTransform::new_unchecked(Coordinate2D::new(0., 256.), 1., -1.),
+            GridShape2D::new([256, 256]).bounding_box(),
+        );
+        let coarser = SpatialGridDefinition::new(
+            GeoTransform::new_unchecked(Coordinate2D::new(0., 256.), 3., -3.),
+            GridShape2D::new([86, 86]).bounding_box(),
+        );
+        let reader_mode = GdalReaderMode::OriginalResolution(ReaderState {
+            dataset_spatial_grid,
+        });
+
+        assert!(
+            reader_mode
+                .tiling_to_dataset_read_advise(&coarser, &dataset_spatial_grid)
+                .is_none()
+        );
+        assert!(
+            reader_mode
+                .tiling_to_refined_read_advise(&coarser, &dataset_spatial_grid)
+                .is_none()
+        );
+    }
 }
