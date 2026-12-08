@@ -982,6 +982,66 @@ describe('LayersComponent', () => {
         expect(eodysseyLayerService.mapCenter()).toEqual({longitude: 9, latitude: 50});
     });
 
+    describe('without the panel', () => {
+        /** Lets the effects of the service run and the catalogue requests resolve, with no component that renders. */
+        async function settle(): Promise<void> {
+            for (let round = 0; round < 10; round++) {
+                TestBed.tick();
+                await new Promise((resolve) => setTimeout(resolve));
+            }
+        }
+
+        beforeEach(async () => {
+            // the outer setup creates the panel; the map notices change the region while it is closed
+            fixture.destroy();
+            mockCoverageCatalogue();
+            const coverageListing = getLayerCollectionItems.getMockImplementation()!;
+            // the presets of each region, so a region shows its first one
+            getLayerCollectionItems.mockImplementation((provider, collection, offset, limit) =>
+                collection.startsWith('sentinel-')
+                    ? Promise.resolve({
+                          items: ['first', 'second'].map((preset, index) => ({
+                              type: 'layer',
+                              name: preset,
+                              description: '',
+                              id: {providerId: 'provider', layerId: `${collection}-${preset}`},
+                              properties: [
+                                  ['edv:presetKey', preset],
+                                  ['edv:order', `${index}`],
+                              ],
+                          })),
+                      })
+                    : coverageListing(provider, collection, offset, limit),
+            );
+            mapView.setCenter([9, 50]);
+            await settle();
+            expect(eodysseyLayerService.mapTileLayer()?.layerId).toBe('sentinel-32632-first');
+            setTimeStepDuration.mockClear();
+        });
+
+        it('shows the first preset of the region selected at the map center', async () => {
+            mapView.setCenter([148.5, -35.5]);
+            eodysseyLayerService.selectMapCenterVariant();
+            await settle();
+            expect(eodysseyLayerService.appliedVariant()?.key).toBe('EPSG:32755');
+            expect(eodysseyLayerService.mapTileLayer()).toEqual({dataConnectorId: 'provider', layerId: 'sentinel-32755-first'});
+            // another region of the same data source keeps the time step
+            expect(setTimeStepDuration).not.toHaveBeenCalled();
+        });
+
+        it('keeps showing no imagery when the region changes after "None"', async () => {
+            eodysseyLayerService.shown.set('none');
+            await settle();
+            expect(eodysseyLayerService.mapTileLayer()).toBeUndefined();
+
+            mapView.setCenter([148.5, -35.5]);
+            eodysseyLayerService.selectMapCenterVariant();
+            await settle();
+            expect(eodysseyLayerService.selectedVariant()?.key).toBe('EPSG:32755');
+            expect(eodysseyLayerService.mapTileLayer()).toBeUndefined();
+        });
+    });
+
     it('preserves a manual variant chosen before the map initializes', async () => {
         mockCoverageCatalogue();
         fixture.detectChanges();
