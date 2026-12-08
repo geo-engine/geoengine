@@ -136,7 +136,8 @@ header_kb = 64
 # for the next reads of the file. Measured at 100 ms per request and 8 requests at once: against
 # 1024, 2048 took a quarter to a half fewer requests and 5 to 10% less time for a fifth more bytes;
 # 4096 was no faster. 64 (the chunk size) fetches only the blocks' bytes and was 1.4 to 2.5 times
-# slower
+# slower. Under load (32 users, 75 ms per request): 4096 as fast with 4% fewer requests for 27%
+# more bytes, 1024 11% slower
 fetch_kb = 2048
 
 [raster.native_reader.jp2]
@@ -146,7 +147,8 @@ header_kb = 64
 # its bytes, so they read ahead. Requests count more than bytes, as hosts limit them (CODE-DE:
 # 5000 per minute). Against 1024, 4096 took half the requests for twice the bytes; on CODE-DE as
 # fast for one user, on a local server at 100 ms per request 7 to 11% slower with a tile index and
-# 11% faster when zooming into files without one
+# 11% faster when zooming into files without one. Under load (32 users, 75 ms per request): 2048 as
+# fast with 22% more requests, 1024 44% slower with 83% more
 fetch_kb = 4096
 # threads of one JPEG 2000 tile decode (OpenJPEG), as GDAL_NUM_THREADS for the GDAL workers; a full
 # Sentinel-2 tile takes about 100 ms with 1 and 30 ms with 4
