@@ -219,16 +219,20 @@ impl NativeRasterReader {
         }
     }
 
+    /// The location and format of the file of `params` for a header or window read, or
+    /// [`LevelReadError::NotRead`] with why this reader leaves the file to GDAL.
+    ///
+    /// The router of block reads (`LevelSources`) asks [`Self::reads`] first and sends only the
+    /// files it accepts. A read repeats the check (no I/O, a few microseconds) because it is a
+    /// [`LevelSource`] of its own: called without the router, as in the tests, it turns a file
+    /// down instead of reading one it was never meant for. Unlike [`Self::reads`], it does not
+    /// look at the files turned down lately: a read of one tries it again.
     fn target_or_not_read(
         &self,
         params: &GdalDatasetParameters,
     ) -> Result<(Location, NativeFormat), LevelReadError> {
-        self.target_or_reason(params).map_err(|_| {
-            LevelReadError::not_read(
-                file_name(params),
-                "not a remote file of a listed format with known options",
-            )
-        })
+        self.target_or_reason(params)
+            .map_err(|left| LevelReadError::not_read(file_name(params), left.reason))
     }
 }
 
