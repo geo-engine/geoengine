@@ -1,5 +1,4 @@
 import {CdkPortalOutlet, ComponentPortal} from '@angular/cdk/portal';
-import {AsyncPipe} from '@angular/common';
 import {ChangeDetectionStrategy, Component, effect, inject, input, untracked, viewChild} from '@angular/core';
 import {MatIconButton} from '@angular/material/button';
 import {MatIcon} from '@angular/material/icon';
@@ -38,7 +37,7 @@ interface Resize {
     templateUrl: './sheet.component.html',
     styleUrls: ['./sheet.component.scss'],
     changeDetection: ChangeDetectionStrategy.OnPush,
-    imports: [MatIconButton, MatTooltip, MatIcon, CdkPortalOutlet, AsyncPipe],
+    imports: [MatIconButton, MatTooltip, MatIcon, CdkPortalOutlet],
 })
 export class SheetComponent {
     readonly sheetService = inject(SheetService);
@@ -148,10 +147,6 @@ export class SheetComponent {
             portalOutlet.detach();
         }
 
-        const componentRef = portalOutlet.attach(new ComponentPortal(content.component));
-
-        for (const property of Object.keys(content.inputs)) {
-            componentRef.setInput(property, content.inputs[property]);
-        }
+        portalOutlet.attach(new ComponentPortal(content.component, null, null, null, content.bindings));
     }
 }

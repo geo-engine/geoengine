@@ -1,3 +1,4 @@
+import {inputBinding} from '@angular/core';
 import {Observable, combineLatest, last, map, startWith} from 'rxjs';
 import {Layer, VectorData} from '@geoengine/common';
 import {ProjectService} from '../project/project.service';
@@ -14,8 +15,8 @@ export function openLayerDatatable(sheetService: SheetService, projectService: P
         name: layerChanges.pipe(map((l) => l.name)),
         subtitle: layerDatatableSubtitle(projectService, layer),
         component: DataTableComponent,
-        inputs: {layer},
-        equals: (a, b): boolean => (a.layer as Layer).id === (b.layer as Layer).id,
+        bindings: [inputBinding('layer', () => layer)],
+        id: layer.id,
         removeTrigger: layerChanges.pipe(
             last(),
             map(() => undefined),
@@ -27,7 +28,7 @@ export function openLayerDatatable(sheetService: SheetService, projectService: P
  * Whether `content` is the data table of the layer with the id `layerId`.
  */
 export function isLayerDatatable(content: SheetContent | undefined, layerId: string): boolean {
-    return content?.component === DataTableComponent && (content.inputs.layer as Layer | undefined)?.id === layerId;
+    return content?.component === DataTableComponent && content.id === layerId;
 }
 
 /**

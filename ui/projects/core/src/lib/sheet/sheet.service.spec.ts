@@ -1,4 +1,4 @@
-import {Subject} from 'rxjs';
+import {BehaviorSubject, Subject} from 'rxjs';
 import {describe, expect, it} from 'vitest';
 import {SheetService} from './sheet.service';
 
@@ -15,14 +15,23 @@ describe('SheetService', () => {
         expect(sheetService.content()?.component).toBe(SecondComponent);
     });
 
-    it('keeps the content if it is the same', () => {
+    it('keeps the content if it has the same component and id', () => {
         const sheetService = new SheetService();
 
-        sheetService.show({name: 'first', component: FirstComponent, inputs: {id: 1}, equals: (a, b) => a.id === b.id});
+        sheetService.show({name: 'first', component: FirstComponent, id: 'one'});
         const content = sheetService.content();
-        sheetService.show({name: 'first', component: FirstComponent, inputs: {id: 1}, equals: (a, b) => a.id === b.id});
+        sheetService.show({name: 'first', component: FirstComponent, id: 'one'});
 
         expect(sheetService.content()).toBe(content);
+    });
+
+    it('replaces the content of the same component with another id', () => {
+        const sheetService = new SheetService();
+
+        sheetService.show({name: 'first', component: FirstComponent, id: 'one'});
+        sheetService.show({name: 'first', component: FirstComponent, id: 'two'});
+
+        expect(sheetService.content()?.id).toBe('two');
     });
 
     it('ignores the remove trigger of a replaced content', () => {
@@ -53,5 +62,30 @@ describe('SheetService', () => {
         sheetService.close();
 
         expect(sheetService.content()).toBeUndefined();
+    });
+
+    it('follows the name and the subtitle while it shows the content', () => {
+        const sheetService = new SheetService();
+        const name = new BehaviorSubject('first');
+        const subtitle = new BehaviorSubject('1 feature');
+
+        sheetService.show({name, subtitle, component: FirstComponent});
+        name.next('renamed');
+        subtitle.next('2 features');
+
+        expect(sheetService.content()?.name()).toBe('renamed');
+        expect(sheetService.content()?.subtitle()).toBe('2 features');
+    });
+
+    it('stops following the name of a replaced content', () => {
+        const sheetService = new SheetService();
+        const name = new BehaviorSubject('first');
+
+        sheetService.show({name, component: FirstComponent});
+        const first = sheetService.content();
+        sheetService.show({name: 'second', component: SecondComponent});
+
+        expect(name.observed).toBe(false);
+        expect(first?.name()).toBe('first');
     });
 });

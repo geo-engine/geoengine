@@ -1,6 +1,6 @@
 @if (content(); as current) {
     @if (expanded()) {
-        <section class="sheet" [style.height.px]="height()" [attr.aria-label]="current.name | async">
+        <section class="sheet" [style.height.px]="height()" [attr.aria-label]="current.name()">
             <button
                 type="button"
                 class="handle"
@@ -17,9 +17,9 @@
                 <span aria-hidden="true"></span>
             </button>
             <header>
-                <span class="name">{{ current.name | async }}</span>
-                @if (current.subtitle) {
-                    <span class="subtitle">{{ current.subtitle | async }}</span>
+                <span class="name">{{ current.name() }}</span>
+                @if (current.subtitle(); as subtitle) {
+                    <span class="subtitle">{{ subtitle }}</span>
                 }
                 <span class="spacer"></span>
                 <button mat-icon-button aria-label="Collapse" matTooltip="Collapse" (click)="collapse()">

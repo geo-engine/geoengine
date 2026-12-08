@@ -1,7 +1,7 @@
 import {Clipboard} from '@angular/cdk/clipboard';
 import {CdkDragHandle} from '@angular/cdk/drag-drop';
 import {AsyncPipe} from '@angular/common';
-import {Component, ChangeDetectionStrategy, ChangeDetectorRef, computed, inject, input} from '@angular/core';
+import {Component, ChangeDetectionStrategy, ChangeDetectorRef, computed, inject, input, inputBinding} from '@angular/core';
 import {toObservable, toSignal} from '@angular/core/rxjs-interop';
 import {MatIconButton} from '@angular/material/button';
 import {MatDialog} from '@angular/material/dialog';
@@ -161,8 +161,8 @@ export class LayerListElementComponent {
         this.sheetService.show({
             name,
             component: ProvenanceTableComponent,
-            inputs: {layer},
-            equals: (a, b): boolean => (a.layer as Layer).id === (b.layer as Layer).id,
+            bindings: [inputBinding('layer', () => layer)],
+            id: layer.id,
             removeTrigger,
         });
         this.layoutService.setLayerDetailViewVisibility(true);

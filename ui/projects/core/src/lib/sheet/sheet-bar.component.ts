@@ -1,4 +1,3 @@
-import {AsyncPipe} from '@angular/common';
 import {ChangeDetectionStrategy, Component, inject} from '@angular/core';
 import {MatIconButton} from '@angular/material/button';
 import {MatIcon} from '@angular/material/icon';
@@ -15,7 +14,7 @@ import {SheetService} from './sheet.service';
     templateUrl: './sheet-bar.component.html',
     styleUrls: ['./sheet-bar.component.scss'],
     changeDetection: ChangeDetectionStrategy.OnPush,
-    imports: [MatIconButton, MatTooltip, MatIcon, AsyncPipe],
+    imports: [MatIconButton, MatTooltip, MatIcon],
 })
 export class SheetBarComponent {
     private readonly sheetService = inject(SheetService);
