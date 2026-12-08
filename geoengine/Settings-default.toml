@@ -106,8 +106,10 @@ retry_timeout_seconds = 30
 # Its requests are sent one after the other with a time between them, the rate limited ones again
 # among them. That time starts at rate_limit_pause_ms; each rate limit doubles it, up to 16 times
 # the start, and each answered request takes a fifth off, so the requests settle near the rate the
-# host allows. A request is sent again however often, for up to rate_limit_retry_seconds from its
-# first attempt; after that time without a rate limit the host is not paced any more. The reads of
+# host allows. A change applies to the requests that already wait, too. A request is sent again
+# however often, for up to rate_limit_retry_seconds from its first attempt, and gives up as soon
+# as its turn would come later; after that time without a rate limit the host is not paced any
+# more. The reads of
 # the host take longer meanwhile and their users get the rate limit hint, as for reads of the GDAL
 # workers (`[gdal_process_pool.worker.retry] max_duration_seconds`); keep both at most a reverse
 # proxy's timeout.
