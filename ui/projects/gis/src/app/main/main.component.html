@@ -12,11 +12,18 @@
     ></geoengine-topbar-search>
 
     <geoengine-navigation
+        class="tools"
+        [class.empty-map]="layerCount() === 0"
         [buttons]="navigationButtons | async | valueDefault: []"
         [labelled]="topbarLevel() < TopbarLevel.Icons"
     ></geoengine-navigation>
 
-    <geoengine-navigation class="account" [buttons]="accountButtons"></geoengine-navigation>
+    <geoengine-navigation class="utilities" [buttons]="utilityButtons"></geoengine-navigation>
+
+    <!-- the workspace and the account belong together -->
+    <div class="workspace-pill">
+        <geoengine-navigation class="account" [buttons]="accountButtons"></geoengine-navigation>
+    </div>
 
     @if (config.BRANDING.HOMEPAGE; as homepage) {
         <a [href]="homepage.URL" mat-flat-button class="homepage-button" [matTooltip]="homepage.BUTTON_TOOLTIP_TEXT">
@@ -106,11 +113,7 @@
             <geoengine-sidenav-container></geoengine-sidenav-container>
         </aside>
 
-        @if (config.COMPONENTS.MAP_RESOLUTION_EXTENT_OVERLAY.AVAILABLE) {
-            <geoengine-map-resolution-extent-overlay geoengineOverlayBottomStart></geoengine-map-resolution-extent-overlay>
-        }
-
-        <geoengine-map-scale geoengineOverlayBottomStart></geoengine-map-scale>
+        <geoengine-map-info geoengineOverlayBottomStart [defaultMode]="config.COMPONENTS.MAP_INFO.DEFAULT_MODE"></geoengine-map-info>
 
         @if (!layoutService.mapMode() && !layerDetailViewVisible()) {
             <geoengine-tab-bar geoengineOverlayBottomStart></geoengine-tab-bar>

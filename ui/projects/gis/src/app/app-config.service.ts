@@ -12,8 +12,8 @@ const GIS_CONFIG_DEFAULTS = mergeDeepOverrideLists(DEFAULT_CORE_CONFIG, {
         REGISTRATION: {
             AVAILABLE: true,
         },
-        MAP_RESOLUTION_EXTENT_OVERLAY: {
-            AVAILABLE: false,
+        MAP_INFO: {
+            DEFAULT_MODE: 'scale',
         },
         TASKS: {
             AVAILABLE: true,

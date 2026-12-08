@@ -26,8 +26,8 @@ export interface VatConfig {
 export const APP_FLAVOR: AppFlavor<VatConfig> = {
     configDefaults: {
         COMPONENTS: {
-            MAP_RESOLUTION_EXTENT_OVERLAY: {
-                AVAILABLE: true,
+            MAP_INFO: {
+                DEFAULT_MODE: 'resolution',
             },
             TASKS: {
                 AVAILABLE: false,

@@ -8,7 +8,16 @@
         >
             <mat-icon>navigate_before</mat-icon>
         </button>
-        <button class="text-btn" mat-button (click)="openTimeConfig()" [matTooltip]="'Time configuration: ' + timeTooltip()">
+        <button
+            class="time-button"
+            mat-button
+            [class.active]="isTimeConfigOpen()"
+            [attr.aria-pressed]="isTimeConfigOpen()"
+            (click)="toggleTimeConfig()"
+            [attr.aria-label]="timeRepresentation + ' (click to change)'"
+            [matTooltip]="timeTooltip() + ' (click to change)'"
+        >
+            <mat-icon>schedule</mat-icon>
             {{ timeRepresentation }}
         </button>
         <button

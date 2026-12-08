@@ -40,7 +40,6 @@ import {
     WorkspaceSettingsComponent,
     OperatorListComponent,
     OperatorListButtonGroups,
-    TimeConfigComponent,
     PlotListComponent,
     SidenavConfig,
     TaskListComponent,
@@ -111,7 +110,10 @@ export class MainComponent implements OnInit, AfterViewInit {
 
     readonly addDataConfig = new BehaviorSubject<SidenavConfig | undefined>(undefined);
     readonly navigationButtons = new ReplaySubject<Array<NavigationButton>>(1);
+    /** The workspace and the account, which the top bar shows together */
     readonly accountButtons: Array<NavigationButton>;
+    /** Buttons that the top bar always shows as icons, next to the account */
+    readonly utilityButtons: Array<NavigationButton>;
 
     readonly mapIsGrid$: Observable<boolean>;
 
@@ -130,7 +132,27 @@ export class MainComponent implements OnInit, AfterViewInit {
 
         this.mapIsGrid$ = this.mapService.isGrid$;
 
-        this.accountButtons = [NavigationComponent.createLoginButton(this.userService, this.layoutService, this.config)];
+        this.accountButtons = [
+            {
+                sidenavConfig: {component: WorkspaceSettingsComponent},
+                icon: {type: 'icon', name: 'settings'},
+                tooltip: 'Workspace',
+                tooltipObservable: this.projectService.getProjectStream().pipe(map((project) => `Workspace: ${project.name}`)),
+            },
+            NavigationComponent.createLoginButton(this.userService, this.layoutService, this.config),
+        ];
+        this.utilityButtons = [
+            ...(this.config.COMPONENTS.TASKS.AVAILABLE
+                ? [
+                      {
+                          sidenavConfig: {component: TaskListComponent},
+                          icon: {type: 'icon', name: 'assignment'},
+                          tooltip: 'Tasks',
+                      } satisfies NavigationButton,
+                  ]
+                : []),
+            ...APP_FLAVOR.additionalNavigationButtons,
+        ];
 
         this.createAddDataConfigStream().subscribe((addDataConfig) => this.addDataConfig.next(addDataConfig));
         this.createNavigationButtonStream().subscribe((navigationButtons) => {
@@ -281,14 +303,12 @@ export class MainComponent implements OnInit, AfterViewInit {
     private createNavigationButtonStream(): Observable<Array<NavigationButton>> {
         return this.addDataConfig.pipe(
             map((addDataConfig) => [
-                addDataConfig
-                    ? NavigationComponent.createAddDataButton(addDataConfig)
-                    : NavigationComponent.createLoadingButton('add data'),
+                addDataConfig ? NavigationComponent.createAddDataButton(addDataConfig) : NavigationComponent.createLoadingButton('Data'),
                 {
                     sidenavConfig: {component: OperatorListComponent, config: {operators: this.operatorListButtons}},
                     icon: {
-                        type: 'svg',
-                        name: 'cogs',
+                        type: 'icon',
+                        name: 'account_tree',
                     },
                     tooltip: 'Operators',
                 },
@@ -300,35 +320,6 @@ export class MainComponent implements OnInit, AfterViewInit {
                     },
                     tooltip: 'Plots',
                 },
-                ...(this.config.COMPONENTS.TASKS.AVAILABLE
-                    ? [
-                          {
-                              sidenavConfig: {component: TaskListComponent},
-                              icon: {
-                                  type: 'icon',
-                                  name: 'assignment',
-                              },
-                              tooltip: 'Tasks',
-                          } satisfies NavigationButton,
-                      ]
-                    : []),
-                {
-                    sidenavConfig: {component: TimeConfigComponent},
-                    icon: {
-                        type: 'icon',
-                        name: 'access_time',
-                    },
-                    tooltip: 'Time',
-                },
-                {
-                    sidenavConfig: {component: WorkspaceSettingsComponent},
-                    icon: {
-                        type: 'icon',
-                        name: 'settings',
-                    },
-                    tooltip: 'Workspace',
-                },
-                ...APP_FLAVOR.additionalNavigationButtons,
             ]),
         );
     }

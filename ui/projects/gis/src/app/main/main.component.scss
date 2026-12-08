@@ -33,8 +33,10 @@ mat-toolbar.topbar {
     geoengine-small-time-interaction {
         flex: none;
 
-        // a touch target of 44px for the button of the time
+        // a touch target of 44px for the button of the time, round and in the color of the navigation next to it
         --mat-button-text-container-height: 44px;
+        --mat-button-text-container-shape: var(--mat-sys-corner-full);
+        --mat-button-text-label-text-color: var(--mat-sys-on-surface-variant);
     }
 
     .search {
@@ -49,6 +51,20 @@ mat-toolbar.topbar {
 
     geoengine-navigation {
         flex: none;
+    }
+
+    .workspace-pill {
+        flex: none;
+        display: flex;
+        align-items: center;
+        border-radius: var(--mat-sys-corner-full);
+        background-color: var(--mat-sys-surface-container-high);
+    }
+
+    // adding data stands out as the first step, as long as the map is empty
+    geoengine-navigation.tools.empty-map ::ng-deep .labelled-button:first-child {
+        background-color: var(--mat-sys-secondary-container);
+        color: var(--mat-sys-on-secondary-container);
     }
 }
 

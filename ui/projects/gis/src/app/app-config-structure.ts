@@ -1,11 +1,13 @@
-import {CoreConfigStructure} from '@geoengine/core';
+import {CoreConfigStructure, MapInfoMode} from '@geoengine/core';
 
 export interface Components {
     readonly PLAYBACK: {
         readonly AVAILABLE: boolean;
     };
-    readonly MAP_RESOLUTION_EXTENT_OVERLAY: {
-        readonly AVAILABLE: boolean;
+    /** The scale or resolution with the coordinates of the pointer in a corner of the map */
+    readonly MAP_INFO: {
+        /** Whether it shows the scale or the resolution of a pixel with the visible extent, until the user switches it */
+        readonly DEFAULT_MODE: MapInfoMode;
     };
     readonly TASKS: {
         readonly AVAILABLE: boolean;

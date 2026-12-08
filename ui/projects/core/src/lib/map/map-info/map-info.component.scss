@@ -1,0 +1,213 @@
+:host {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    justify-content: center;
+    gap: 0.25rem;
+    min-height: 28px;
+    padding: 0.25rem 0.75rem;
+
+    border-radius: var(--mat-sys-corner-medium);
+    background-color: var(--mat-sys-surface);
+    box-shadow: var(--mat-sys-level1);
+    color: var(--mat-sys-on-surface-variant);
+
+    font: var(--mat-sys-body-small);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    cursor: pointer;
+
+    &:hover {
+        background-color: color-mix(in srgb, var(--mat-sys-on-surface) 4%, var(--mat-sys-surface));
+    }
+}
+
+.first-row {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+}
+
+.mode-toggle {
+    display: flex;
+    align-items: center;
+    margin: -0.125rem -0.375rem;
+    padding: 0.125rem 0.375rem;
+
+    border: none;
+    border-radius: var(--mat-sys-corner-small);
+    background: none;
+    color: inherit;
+    font: inherit;
+    cursor: inherit;
+
+    &:focus-visible {
+        outline: 2px solid var(--mat-sys-primary);
+    }
+}
+
+// the controls of OpenLayers are positioned over the map by default
+.scale-line ::ng-deep .ol-scale-line {
+    position: static;
+    padding: 0;
+    background: none;
+    border-radius: 0;
+}
+
+.scale-line ::ng-deep .ol-scale-line-inner {
+    margin: 0;
+    border: 2px solid currentColor;
+    border-top: none;
+    color: inherit;
+    font-size: inherit;
+}
+
+// without a pointer over the map, there is no coordinate and no space for it
+.mouse-position:not(:has(.ol-mouse-position:not(:empty))) {
+    display: none;
+}
+
+.mouse-position ::ng-deep .ol-mouse-position {
+    position: static;
+    min-width: 12rem;
+}
+
+// a frame with each bound in the middle of its line: north on top, south below, west left and east right
+.extent {
+    --frame-line: 1px solid currentColor;
+    display: inline-grid;
+    // the columns of the left and right bound are equally wide, so that the frame is symmetric
+    grid-template-columns: 1fr minmax(6rem, max-content) 1fr;
+    grid-template-rows: auto minmax(2.5rem, auto) auto;
+    grid-template-areas:
+        'top-left    top    top-right'
+        'left        copy   right'
+        'bottom-left bottom bottom-right';
+
+    // the corners take the quarter of their cell that faces the middle
+    .corner {
+        box-sizing: border-box;
+        width: 50%;
+        height: 50%;
+    }
+
+    .top-left {
+        grid-area: top-left;
+        place-self: end end;
+        border-top: var(--frame-line);
+        border-left: var(--frame-line);
+        border-top-left-radius: var(--mat-sys-corner-extra-small);
+    }
+
+    .top-right {
+        grid-area: top-right;
+        place-self: end start;
+        border-top: var(--frame-line);
+        border-right: var(--frame-line);
+        border-top-right-radius: var(--mat-sys-corner-extra-small);
+    }
+
+    .bottom-left {
+        grid-area: bottom-left;
+        place-self: start end;
+        border-bottom: var(--frame-line);
+        border-left: var(--frame-line);
+        border-bottom-left-radius: var(--mat-sys-corner-extra-small);
+    }
+
+    .bottom-right {
+        grid-area: bottom-right;
+        place-self: start start;
+        border-bottom: var(--frame-line);
+        border-right: var(--frame-line);
+        border-bottom-right-radius: var(--mat-sys-corner-extra-small);
+    }
+
+    // a bound with a line on each side of it
+    .bound {
+        display: flex;
+        align-items: center;
+        gap: 0.25rem;
+        line-height: 1rem;
+
+        &::before,
+        &::after {
+            content: '';
+            flex: 1;
+            box-sizing: border-box;
+        }
+    }
+
+    // the lines take the half of the cell that faces the middle, like the corners, so that they meet them exactly
+    .top,
+    .bottom {
+        &::before,
+        &::after {
+            height: 50%;
+        }
+    }
+
+    .top {
+        grid-area: top;
+
+        &::before,
+        &::after {
+            align-self: flex-end;
+            border-top: var(--frame-line);
+        }
+    }
+
+    .bottom {
+        grid-area: bottom;
+
+        &::before,
+        &::after {
+            align-self: flex-start;
+            border-bottom: var(--frame-line);
+        }
+    }
+
+    .left,
+    .right {
+        flex-direction: column;
+
+        &::before,
+        &::after {
+            width: 50%;
+        }
+    }
+
+    .left {
+        grid-area: left;
+
+        &::before,
+        &::after {
+            align-self: flex-end;
+            border-left: var(--frame-line);
+        }
+    }
+
+    .right {
+        grid-area: right;
+
+        &::before,
+        &::after {
+            align-self: flex-start;
+            border-right: var(--frame-line);
+        }
+    }
+
+    .copy {
+        grid-area: copy;
+        place-self: center;
+        --mat-icon-button-state-layer-size: 28px;
+        --mat-icon-button-icon-size: 16px;
+        padding: 6px;
+
+        mat-icon {
+            font-size: 16px;
+            width: 16px;
+            height: 16px;
+        }
+    }
+}

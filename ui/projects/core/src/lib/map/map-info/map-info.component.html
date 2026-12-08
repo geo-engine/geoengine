@@ -1,0 +1,40 @@
+@let showsScale = mode() === 'scale';
+<div class="first-row">
+    <!-- the whole map info switches the mode on click, this button makes it reachable with the keyboard -->
+    <button
+        class="mode-toggle"
+        type="button"
+        [attr.aria-label]="showsScale ? 'Show the pixel resolution' : 'Show the scale'"
+        [matTooltip]="showsScale ? 'Show the pixel resolution' : 'Show the scale'"
+    >
+        <!-- hidden instead of removed, so that the scale line of OpenLayers stays attached -->
+        <div class="scale-line" #scaleLine [hidden]="!showsScale"></div>
+        @if (!showsScale) {
+            <span class="resolution">{{ resolution() }}</span>
+        }
+    </button>
+    <div class="mouse-position" #mousePosition></div>
+</div>
+@if (!showsScale) {
+    @if (extent(); as extent) {
+        <div class="extent" role="group" aria-label="Visible extent">
+            <span class="corner top-left" aria-hidden="true"></span>
+            <span class="corner top-right" aria-hidden="true"></span>
+            <span class="corner bottom-left" aria-hidden="true"></span>
+            <span class="corner bottom-right" aria-hidden="true"></span>
+            <span class="bound top" [attr.aria-label]="'Max y: ' + extent.yMax">{{ extent.yMax }}</span>
+            <span class="bound left" [attr.aria-label]="'Min x: ' + extent.xMin">{{ extent.xMin }}</span>
+            <button
+                class="copy"
+                mat-icon-button
+                aria-label="Copy the extent"
+                matTooltip="Copy the extent with full precision"
+                (click)="copyExtent(); $event.stopPropagation()"
+            >
+                <mat-icon>content_copy</mat-icon>
+            </button>
+            <span class="bound right" [attr.aria-label]="'Max x: ' + extent.xMax">{{ extent.xMax }}</span>
+            <span class="bound bottom" [attr.aria-label]="'Min y: ' + extent.yMin">{{ extent.yMin }}</span>
+        </div>
+    }
+}

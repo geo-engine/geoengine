@@ -65,10 +65,9 @@ import {SymbologyCreatorComponent} from './layers/symbology/symbology-creator/sy
 import {SymbologyEditorComponent} from './layers/symbology/symbology-editor/symbology-editor.component';
 import {VatLogoComponent} from './logo.component';
 import {MapContainerComponent} from './map/map-container/map-container.component';
-import {MapResolutionExtentOverlayComponent} from './map/map-info/map-resolution-extent-overlay.component';
+import {MapInfoComponent} from './map/map-info/map-info.component';
 import {OlOgcApiMapTileLayerComponent, OlWmsLayerComponent, OlVectorLayerComponent} from './map/map-layer.component';
 import {MapOverlayComponent} from './map/map-overlay/map-overlay.component';
-import {MapScaleComponent} from './map/map-scale/map-scale.component';
 import {ZoomHandlesComponent} from './map/zoom-handles/zoom-handles.component';
 import {BandNeighborhoodAggregateComponent} from './operators/dialogs/band-neighborhood-aggregate/band-neighborhood-aggregate.component';
 import {BandwiseExpressionOperatorComponent} from './operators/dialogs/bandwise-expression-operator/bandwise-expression-operator.component';
@@ -210,7 +209,6 @@ const CORE_COMPONENTS = [
     LineSimplificationComponent,
     LoadProjectComponent,
     LoginComponent,
-    MapResolutionExtentOverlayComponent,
     MeanRasterPixelValuesOverTimeDialogComponent,
     MediaviewComponent,
     MediaviewDialogComponent,
@@ -267,7 +265,7 @@ const CORE_COMPONENTS = [
     VectorLegendComponent,
     ZoomHandlesComponent,
     MapOverlayComponent,
-    MapScaleComponent,
+    MapInfoComponent,
 ];
 
 const CORE_COMPONENT_IMPORTS = [

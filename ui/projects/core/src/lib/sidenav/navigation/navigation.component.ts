@@ -186,9 +186,9 @@ export class NavigationComponent implements OnInit, OnDestroy {
             sidenavConfig: addDataConfig,
             icon: {
                 type: 'icon',
-                name: 'add',
+                name: 'add_circle',
             },
-            tooltip: 'Add Data',
+            tooltip: 'Data',
         };
     }
 }

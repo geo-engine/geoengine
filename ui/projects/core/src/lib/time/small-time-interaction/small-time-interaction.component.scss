@@ -3,7 +3,13 @@
     align-items: center;
 }
 
-.text-btn {
+.time-button {
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
+
+    // like the active buttons of the navigation
+    &.active {
+        --mat-button-text-label-text-color: var(--mat-sys-on-secondary-container);
+        background-color: var(--mat-sys-secondary-container);
+    }
 }
