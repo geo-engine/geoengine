@@ -131,6 +131,28 @@ Note:
 
 _TODO: specify the options of each parameter in a tabular form._
 
+### API keys for basemaps
+
+The vector tile basemaps of `basemap.geoengine.io` take an API key in `API_KEY`, which is sent as `key=` with the tile and style requests.
+Overture Lite needs one (`API_KEY_REQUIRED`) and is not offered without it.
+Natural Earth still works without one for now, but will need one in the future, so set it already.
+If the default basemap needs a key that is not set, the UI offers and shows the local `Natural Earth Land (local)` instead.
+Set the keys per deployment in `assets/config.json`; the other basemap settings stay as they are:
+
+```json
+{
+    "MAP": {
+        "BASEMAPS": {
+            "Natural Earth Countries 10m": {"API_KEY": "<key>"},
+            "Overture Lite": {"API_KEY": "<key>"}
+        }
+    }
+}
+```
+
+The key is visible to the users of the UI, e.g. in the network requests of the browser.
+It only identifies the deployment to the tile server, so never commit a real key.
+
 ## Code-Style and CI
 
 We format our code with [prettier](https://prettier.io/) and lint our code with [ESLint](https://eslint.org/).
