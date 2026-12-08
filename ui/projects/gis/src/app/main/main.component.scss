@@ -33,6 +33,9 @@ mat-toolbar.topbar {
     .divider {
         flex: none;
         height: 1.5rem;
+        // Halfway between the logo and the arrow of the time: next to it lie the padding of its button and the empty
+        // space of the icon, about 14px, so the divider moves by half of it without moving the time.
+        margin-inline: 7px -7px;
         border-right: 1px solid var(--mat-sys-outline-variant);
     }
 
