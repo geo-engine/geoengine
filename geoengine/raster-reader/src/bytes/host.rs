@@ -160,7 +160,16 @@ impl Host {
     /// The host rate limited a request sent at `sent_at`: its requests get more time between
     /// them, unless that was already done for requests sent at the same time. Returns the time.
     fn slower(&self, sent_at: u64) -> Duration {
-        if sent_at >= self.limited_at.load(Ordering::Relaxed) {
+        let last = self.limited_at.load(Ordering::Relaxed);
+        // later than the last stamp also within one nanosecond, so that one caller of two wins
+        let now = self.now().max(last.saturating_add(1));
+        // the check and the stamp in one step: of rate limits at the same time, one raises
+        let first_of_burst = sent_at >= last
+            && self
+                .limited_at
+                .compare_exchange(last, now, Ordering::Relaxed, Ordering::Relaxed)
+                .is_ok();
+        if first_of_burst {
             let first = nanos(self.retries.rate_limit_pause).max(1);
             let slower = |interval: u64| {
                 interval
@@ -171,8 +180,6 @@ impl Host {
                 .interval
                 .try_update(Ordering::Relaxed, Ordering::Relaxed, |i| Some(slower(i)))
                 .unwrap_or_default();
-            let now = self.now();
-            self.limited_at.store(now, Ordering::Relaxed);
             // the host is not asked again before that time has passed
             self.next_turn
                 .fetch_max(now.saturating_add(slower(before)), Ordering::Relaxed);
@@ -316,6 +323,30 @@ mod tests {
         assert!(matches!(host.connection(|| true, None).await, Ok(Some(_))));
         let waited = started.elapsed();
         assert!(waited < Duration::from_millis(400), "{waited:?}");
+    }
+
+    #[test]
+    fn it_raises_the_interval_once_for_rate_limits_at_the_same_time() {
+        for _ in 0..300 {
+            let host = paced(1000);
+            let first = host.interval.load(Ordering::Relaxed);
+            std::thread::sleep(Duration::from_micros(50));
+            let together = Arc::new(std::sync::Barrier::new(8));
+            let threads: Vec<_> = (0..8)
+                .map(|_| {
+                    let (host, together) = (host.clone(), together.clone());
+                    std::thread::spawn(move || {
+                        let sent = host.now();
+                        together.wait();
+                        host.slower(sent);
+                    })
+                })
+                .collect();
+            for thread in threads {
+                thread.join().unwrap();
+            }
+            assert_eq!(host.interval.load(Ordering::Relaxed), 2 * first);
+        }
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
