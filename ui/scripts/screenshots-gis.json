@@ -56,7 +56,7 @@
         "text=Ports in Germany",
         "geoengine-layer-list-element button:has-text(\"more_vert\")",
         "text=Show Datatable",
-        "geoengine-tab-panel header button[aria-label=\"Collapse\"]"
+        "geoengine-sheet header button[aria-label=\"Collapse\"]"
     ],
     "map-mode": [
         "button:has-text(\"add a first layer\")",

@@ -1,5 +1,5 @@
 import {describe, expect, it} from 'vitest';
-import {sheetHeightPercentage} from './tabs.component';
+import {sheetHeightPercentage} from './sheet.component';
 
 describe('sheetHeightPercentage', () => {
     it('is the percentage of the map height', () => {

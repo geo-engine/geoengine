@@ -16,7 +16,7 @@ export * from './lib/map/map.service';
 export * from './lib/project/project.service';
 export * from './lib/sidenav/sidenav-ref.service';
 export * from './lib/spatial-references/spatial-reference.service';
-export * from './lib/tabs/tabs.service';
+export * from './lib/sheet/sheet.service';
 
 // Components
 export * from './lib/datasets/add-data/add-data.component';
@@ -101,9 +101,9 @@ export * from './lib/sidenav/navigation/navigation.component';
 export * from './lib/sidenav/sidenav-container/sidenav-container.component';
 export * from './lib/sidenav/sidenav-header/sidenav-header.component';
 export * from './lib/sidenav/sidenav-search/sidenav-search.component';
-export * from './lib/tabs/tabs.component';
+export * from './lib/sheet/sheet.component';
 export * from './lib/datatable/layer-datatable';
-export * from './lib/tabs/tab-bar.component';
+export * from './lib/sheet/sheet-bar.component';
 export * from './lib/tasks/task-list/task-list.component';
 export * from './lib/time/small-time-interaction/small-time-interaction.component';
 export * from './lib/time/time-config/time-config.component';

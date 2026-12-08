@@ -28,7 +28,7 @@ export type SheetInputs = Record<string, any>;
 @Injectable({
     providedIn: 'root',
 })
-export class TabsService {
+export class SheetService {
     private readonly _content = signal<SheetContent | undefined>(undefined);
 
     /** The content of the sheet, if any */

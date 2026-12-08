@@ -1,16 +1,16 @@
 import {Observable, combineLatest, last, map, startWith} from 'rxjs';
 import {Layer, VectorData} from '@geoengine/common';
 import {ProjectService} from '../project/project.service';
-import {SheetContent, TabsService} from '../tabs/tabs.service';
+import {SheetContent, SheetService} from '../sheet/sheet.service';
 import {DataTableComponent} from './table/table.component';
 
 /**
  * Shows the data table of `layer` in the sheet below the map, instead of its current content.
  */
-export function openLayerDatatable(tabsService: TabsService, projectService: ProjectService, layer: Layer): void {
+export function openLayerDatatable(sheetService: SheetService, projectService: ProjectService, layer: Layer): void {
     const layerChanges = projectService.getLayerChangesStream(layer);
 
-    tabsService.show({
+    sheetService.show({
         name: layerChanges.pipe(map((l) => l.name)),
         subtitle: layerDatatableSubtitle(projectService, layer),
         component: DataTableComponent,

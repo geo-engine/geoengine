@@ -115,7 +115,7 @@
         <geoengine-map-info geoengineOverlayBottomStart [defaultMode]="config.COMPONENTS.MAP_INFO.DEFAULT_MODE"></geoengine-map-info>
 
         @if (!layoutService.mapMode() && !layerDetailViewVisible()) {
-            <geoengine-tab-bar geoengineOverlayBottomStart></geoengine-tab-bar>
+            <geoengine-sheet-bar geoengineOverlayBottomStart></geoengine-sheet-bar>
         }
 
         <div class="map-controls-column" geoengineOverlayBottomEnd>
@@ -149,11 +149,11 @@
             <div class="attribution" #attribution></div>
         </div>
 
-        <geoengine-tab-panel
+        <geoengine-sheet
             geoengineOverlayBottom
             [expanded]="layerDetailViewVisible()"
             [height]="layerDetailViewHeight$ | async | numberSanitizer"
             [mapHeight]="mapHeight()"
-        ></geoengine-tab-panel>
+        ></geoengine-sheet>
     </geoengine-map-overlay>
 </div>

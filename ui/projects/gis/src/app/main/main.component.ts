@@ -45,8 +45,8 @@ import {
     TaskListComponent,
     CoreModule,
     FeatureSelection,
-    TabsService,
-    TabBarComponent,
+    SheetService,
+    SheetBarComponent,
     isLayerDatatable,
     openLayerDatatable,
 } from '@geoengine/core';
@@ -72,7 +72,7 @@ import {TopbarSearchComponent} from './topbar-search/topbar-search.component';
         MatProgressSpinner,
         MapContainerComponent,
         MapOverlayComponent,
-        TabBarComponent,
+        SheetBarComponent,
         TopbarSearchComponent,
         AsyncPipe,
         AsyncNumberSanitizer,
@@ -89,7 +89,7 @@ export class MainComponent implements OnInit, AfterViewInit {
     private readonly mapService = inject(MapService);
     private readonly injector = inject(Injector);
     private readonly destroyRef = inject(DestroyRef);
-    private readonly tabsService = inject(TabsService);
+    private readonly sheetService = inject(SheetService);
 
     readonly mapComponent = viewChild.required(MapContainerComponent);
     readonly rightSidenavContainer = viewChild.required(SidenavContainerComponent);
@@ -253,13 +253,13 @@ export class MainComponent implements OnInit, AfterViewInit {
      */
     private showDatatableOfSelection(selection: FeatureSelection): void {
         const layerId = selection.layerId;
-        if (selection.feature === undefined || layerId === undefined || isLayerDatatable(this.tabsService.content(), layerId)) {
+        if (selection.feature === undefined || layerId === undefined || isLayerDatatable(this.sheetService.content(), layerId)) {
             return;
         }
 
         const layer = this.layers().find((l) => l.id === layerId);
         if (layer) {
-            openLayerDatatable(this.tabsService, this.projectService, layer);
+            openLayerDatatable(this.sheetService, this.projectService, layer);
         }
     }
 

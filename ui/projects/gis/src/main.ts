@@ -10,7 +10,7 @@ import {
     ProjectService,
     SidenavRef,
     SpatialReferenceService,
-    TabsService,
+    SheetService,
     CoreModule,
 } from '@geoengine/core';
 import {AppConfig as ManagerAppConfig} from '@geoengine/manager';
@@ -47,7 +47,7 @@ bootstrapApplication(AppComponent, {
         SidenavRef,
         SpatialReferenceService,
         UserService,
-        TabsService,
+        SheetService,
         provideHttpClient(withInterceptorsFromDi()),
         provideAnimations(),
     ],

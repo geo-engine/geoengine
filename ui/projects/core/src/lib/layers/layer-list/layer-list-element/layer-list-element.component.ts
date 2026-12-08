@@ -38,7 +38,7 @@ import {LoadingState} from '../../../project/loading-state.model';
 import {ProjectService} from '../../../project/project.service';
 import {LineageGraphComponent} from '../../../provenance/lineage-graph/lineage-graph.component';
 import {ProvenanceTableComponent} from '../../../provenance/table/provenance-table.component';
-import {TabsService} from '../../../tabs/tabs.service';
+import {SheetService} from '../../../sheet/sheet.service';
 import {filenameFromHttpHeaders} from '../../../util/http';
 import {RasterLegendComponent} from '../../legend/legend-raster/raster-legend.component';
 import {VectorLegendComponent} from '../../legend/legend-vector/vector-legend.component';
@@ -81,7 +81,7 @@ export class LayerListElementComponent {
     readonly config = inject(CoreConfig);
     readonly changeDetectorRef = inject(ChangeDetectorRef);
     protected readonly processingGraphsService = inject(ProcessingGraphsService);
-    protected readonly tabsService = inject(TabsService);
+    protected readonly sheetService = inject(SheetService);
     protected readonly clipboard = inject(Clipboard);
     protected readonly notificationService = inject(NotificationService);
 
@@ -158,7 +158,7 @@ export class LayerListElementComponent {
             last(),
             map(() => undefined),
         );
-        this.tabsService.show({
+        this.sheetService.show({
             name,
             component: ProvenanceTableComponent,
             inputs: {layer},
@@ -169,7 +169,7 @@ export class LayerListElementComponent {
     }
 
     showDatatable(layer: Layer): void {
-        openLayerDatatable(this.tabsService, this.projectService, layer);
+        openLayerDatatable(this.sheetService, this.projectService, layer);
         this.layoutService.setLayerDetailViewVisibility(true);
     }
 

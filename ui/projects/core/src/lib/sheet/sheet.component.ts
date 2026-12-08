@@ -5,7 +5,7 @@ import {MatIconButton} from '@angular/material/button';
 import {MatIcon} from '@angular/material/icon';
 import {MatTooltip} from '@angular/material/tooltip';
 import {LayoutService} from '../layout.service';
-import {SheetContent, TabsService} from './tabs.service';
+import {SheetContent, SheetService} from './sheet.service';
 import {clamp} from '../util/math';
 
 /** How far the pointer moves before a press on the handle resizes instead of collapsing */
@@ -30,18 +30,18 @@ interface Resize {
 }
 
 /**
- * The sheet below the map that shows the content of the `TabsService`, e.g., the data table of a layer.
- * It is visible if it is expanded and has a content. Collapsed, the `TabBarComponent` stands in for it.
+ * The sheet below the map that shows the content of the `SheetService`, e.g., the data table of a layer.
+ * It is visible if it is expanded and has a content. Collapsed, the `SheetBarComponent` stands in for it.
  */
 @Component({
-    selector: 'geoengine-tab-panel',
-    templateUrl: './tabs.component.html',
-    styleUrls: ['./tabs.component.scss'],
+    selector: 'geoengine-sheet',
+    templateUrl: './sheet.component.html',
+    styleUrls: ['./sheet.component.scss'],
     changeDetection: ChangeDetectionStrategy.OnPush,
     imports: [MatIconButton, MatTooltip, MatIcon, CdkPortalOutlet, AsyncPipe],
 })
-export class TabsComponent {
-    readonly tabsService = inject(TabsService);
+export class SheetComponent {
+    readonly sheetService = inject(SheetService);
     protected readonly layoutService = inject(LayoutService);
 
     /** Whether the sheet is expanded */
@@ -62,7 +62,7 @@ export class TabsComponent {
      */
     private skipPointerClick = false;
 
-    readonly activeTab = this.tabsService.content;
+    readonly content = this.sheetService.content;
 
     private readonly portalOutlet = viewChild(CdkPortalOutlet);
 
@@ -70,10 +70,10 @@ export class TabsComponent {
         // the outlet exists while the sheet is visible
         effect(() => {
             const portalOutlet = this.portalOutlet();
-            const tabContent = this.activeTab();
+            const content = this.content();
 
-            if (portalOutlet && tabContent) {
-                untracked(() => this.renderTabContent(portalOutlet, tabContent));
+            if (portalOutlet && content) {
+                untracked(() => this.renderContent(portalOutlet, content));
             }
         });
     }
@@ -133,7 +133,7 @@ export class TabsComponent {
     }
 
     close(): void {
-        this.tabsService.close();
+        this.sheetService.close();
     }
 
     private resizeTo(height: number): void {
@@ -143,15 +143,15 @@ export class TabsComponent {
         }
     }
 
-    protected renderTabContent(portalOutlet: CdkPortalOutlet, tabContent: SheetContent): void {
+    protected renderContent(portalOutlet: CdkPortalOutlet, content: SheetContent): void {
         if (portalOutlet.hasAttached()) {
             portalOutlet.detach();
         }
 
-        const componentRef = portalOutlet.attach(new ComponentPortal(tabContent.component));
+        const componentRef = portalOutlet.attach(new ComponentPortal(content.component));
 
-        for (const property of Object.keys(tabContent.inputs)) {
-            componentRef.setInput(property, tabContent.inputs[property]);
+        for (const property of Object.keys(content.inputs)) {
+            componentRef.setInput(property, content.inputs[property]);
         }
     }
 }

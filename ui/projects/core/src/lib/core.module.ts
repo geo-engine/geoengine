@@ -112,12 +112,12 @@ import {SaveProjectAsComponent} from './project/save-project-as/save-project-as.
 import {WorkspaceSettingsComponent} from './project/workspace-settings/workspace-settings.component';
 import {LineageGraphComponent} from './provenance/lineage-graph/lineage-graph.component';
 import {ProvenanceTableComponent} from './provenance/table/provenance-table.component';
+import {SheetBarComponent} from './sheet/sheet-bar.component';
+import {SheetComponent} from './sheet/sheet.component';
 import {NavigationComponent} from './sidenav/navigation/navigation.component';
 import {SidenavContainerComponent} from './sidenav/sidenav-container/sidenav-container.component';
 import {SidenavHeaderComponent} from './sidenav/sidenav-header/sidenav-header.component';
 import {SidenavSearchComponent, SidenavSearchRightDirective} from './sidenav/sidenav-search/sidenav-search.component';
-import {TabBarComponent} from './tabs/tab-bar.component';
-import {TabsComponent} from './tabs/tabs.component';
 import {TaskListComponent} from './tasks/task-list/task-list.component';
 import {SmallTimeInteractionComponent} from './time/small-time-interaction/small-time-interaction.component';
 import {TimeConfigComponent} from './time/time-config/time-config.component';
@@ -249,8 +249,8 @@ const CORE_COMPONENTS = [
     StatisticsPlotComponent,
     SymbologyCreatorComponent,
     SymbologyEditorComponent,
-    TabsComponent,
-    TabBarComponent,
+    SheetComponent,
+    SheetBarComponent,
     TaskListComponent,
     TemporalRasterAggregationComponent,
     TimeConfigComponent,
