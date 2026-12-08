@@ -2011,6 +2011,10 @@ impl StacDataProvider {
 impl StacDataProvider {
     /// The time of the datasets: from the provider definition, or else from the temporal extent of
     /// the collection, kept in the query cache.
+    ///
+    /// The query cache keeps one answer for every caller, so the provider's own account asks for
+    /// it, not the caller's delegated access: otherwise the first caller would decide the answer for
+    /// all, e.g. a local login, which cannot delegate, a failure.
     async fn time_bounds(&self) -> Option<TimeInterval> {
         if self.time_bounds.is_some() {
             return self.time_bounds;
@@ -2018,7 +2022,10 @@ impl StacDataProvider {
         let collection_url = Url::from_str(&self.api_url).ok().and_then(|base| {
             join_base_url_and_path(&base, &format!("collections/{}", self.collection_name)).ok()
         })?;
-        let client = self.client.clone();
+        let mut client = self.client.clone();
+        if let Some(access) = &mut client.access {
+            access.mode = super::delegation::AccessMode::Service;
+        }
         self.query_cache
             .get_or_fetch_collection_time(async move {
                 client.collection_time_bounds(collection_url).await.ok()
@@ -3841,7 +3848,7 @@ mod grid_request_tests {
     };
     use httptest::{
         Expectation, Server, all_of,
-        matchers::{contains, request, url_decoded},
+        matchers::{contains, key, not, request, url_decoded},
         responders,
     };
     use serde_json::{Value, json};
@@ -5385,6 +5392,58 @@ mod grid_request_tests {
                 )
             );
         }
+    }
+
+    #[tokio::test]
+    async fn it_asks_for_the_time_of_the_collection_with_the_provider_account_under_delegation() {
+        let server = Server::run();
+        server.expect(
+            Expectation::matching(all_of![
+                request::method_path("GET", "/collections/test"),
+                // the caller's token must not ask for an answer that every caller gets
+                request::headers(not(contains(key("authorization")))),
+            ])
+            .times(1)
+            .respond_with(responders::json_encoded(json!({
+                "id": "test",
+                "extent": {
+                    "spatial": {"bbox": [[-180, -90, 180, 90]]},
+                    "temporal": {"interval": [["2015-06-27T00:00:00Z", null]]},
+                },
+            }))),
+        );
+        let mut provider = provider_asking_the_collection(&server);
+        let policy = serde_json::from_value(json!({
+            "issuer": "https://issuer.example/",
+            "stac_origin": server.url_str("/"),
+            "ted_credentials_url": "https://ted.example/api/v1/credentials",
+            "s3_endpoint": "https://storage.example/",
+            "s3_buckets": ["data"],
+            "duration_seconds": 3600,
+        }))
+        .unwrap();
+        // a local login, which cannot delegate
+        provider.client.access = Some(super::super::delegation::ProviderAccess {
+            policy: Arc::new(policy),
+            mode: super::super::delegation::AccessMode::Unavailable,
+        });
+
+        let descriptor = metadata(&provider, 0)
+            .await
+            .result_descriptor()
+            .await
+            .unwrap();
+
+        // 2015-06-27T00:00:00Z
+        let start =
+            geoengine_datatypes::primitives::TimeInstance::from_millis(1_435_363_200_000).unwrap();
+        assert_eq!(
+            descriptor.time.bounds,
+            Some(
+                TimeInterval::new(start, geoengine_datatypes::primitives::TimeInstance::MAX)
+                    .unwrap()
+            )
+        );
     }
 
     #[tokio::test]
