@@ -90,10 +90,17 @@ mat-drawer {
         mat-nav-list {
             display: flex;
             flex-direction: column;
+            // The theme keeps the pills of the items at a distance to the edges. The items have half of their padding,
+            // so that the navigation is not wider than without that distance.
+            padding-block: 8px;
             border-right: 1px solid var(--mat-sys-outline-variant);
 
-            mat-list-item span {
-                text-align: center;
+            mat-list-item {
+                padding-inline: 8px;
+
+                span {
+                    text-align: center;
+                }
             }
 
             .geoengine-logo {
@@ -132,7 +139,7 @@ mat-drawer {
         gap: 1px;
 
         box-shadow: var(--mat-fab-small-pressed-container-elevation-shadow);
-        border-radius: 50%;
+        border-radius: var(--mat-fab-small-container-shape, var(--mat-sys-corner-medium));
         background: solid 1px var(--mat-button-toggle-divider-color);
 
         .zoom-in {
