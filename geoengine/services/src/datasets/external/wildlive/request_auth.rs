@@ -53,11 +53,9 @@ impl WildliveRequestAuth {
     /// Tells the user whose data they see, shown as the description of the projects collection.
     pub fn status_description(&self) -> String {
         match self {
-            Self::Anonymous { reason: None } => {
-                "Anonymous access to the WildLIVE! portal. \
+            Self::Anonymous { reason: None } => "Anonymous access to the WildLIVE! portal. \
                  Log in with your WildLIVE! account to see the data you have access to."
-                    .to_string()
-            }
+                .to_string(),
             Self::Anonymous {
                 reason: Some(reason),
             } => format!(
