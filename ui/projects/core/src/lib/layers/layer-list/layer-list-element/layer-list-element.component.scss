@@ -17,6 +17,12 @@
 
 .list-element-inner-container {
     width: 100%;
+
+    // As high as a list item with one line at the density of -1. The icon buttons keep their touch target of 48px at
+    // this density and reach 2px into the rows above and below, as in the dense components of Angular Material.
+    > div:first-child {
+        min-height: 44px;
+    }
 }
 
 .only-large {

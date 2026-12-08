@@ -36,8 +36,10 @@
     box-sizing: border-box;
     background-color: var(--mat-sys-surface, white);
 
-    // the touch targets of the buttons and the progress bar reach out of the row, and the list would scroll
-    overflow: hidden;
+    // The touch targets of the buttons reach 2px out of the row, and the progress bar further. Clipping beyond the
+    // touch targets keeps them whole, while the progress bar doesn't make the list scroll.
+    overflow: clip;
+    overflow-clip-margin: 2px;
 }
 
 .add-first-layer-spinner {
