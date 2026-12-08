@@ -13,6 +13,14 @@
     pointer-events: auto;
 }
 
+// Each area stacks its content on its own, so that the areas lie above each other in their order, e.g., the panel at
+// the end above the layer list on small screens. Otherwise, content with a z-index, like the label of a button,
+// would lie above the other areas.
+.start,
+.slot {
+    isolation: isolate;
+}
+
 .start {
     position: absolute;
     top: var(--overlay-gap);
