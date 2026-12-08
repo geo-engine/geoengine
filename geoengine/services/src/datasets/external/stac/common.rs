@@ -583,7 +583,7 @@ pub fn title_fallback_label(title: Option<&str>) -> String {
 /// Map red-edge variant names for Sentinel-2 bands B05/B06/B07 from metadata.
 pub fn rededge_variant_from_metadata(eo_name: &str, title: Option<&str>) -> Option<&'static str> {
     let eo = eo_name.to_lowercase();
-    let title_lower = title.map(str::to_lowercase).unwrap_or_default();
+    let title_lower = title.map_or_default(str::to_lowercase);
 
     if eo.contains("b05")
         || eo.contains("band_5")

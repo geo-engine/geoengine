@@ -3,9 +3,10 @@
 INSERT INTO projects (id)
 VALUES ('6a272e75-7ea2-43d7-804d-d84308e0f0fe');
 
-INSERT INTO project_versions (
-    id, project_id, name, description, bounds, time_step, changed
-)
+INSERT INTO
+    project_versions (
+        id, project_id, name, description, bounds, time_step, changed
+    )
 VALUES (
     '516db5fa-854e-493f-b17d-bc5379d712bc',
     '6a272e75-7ea2-43d7-804d-d84308e0f0fe',
@@ -34,15 +35,16 @@ VALUES (
         }'
 );
 
-INSERT INTO layers (
-    id,
-    name,
-    description,
-    workflow_id,
-    symbology,
-    properties,
-    metadata
-)
+INSERT INTO
+    layers (
+        id,
+        name,
+        description,
+        workflow_id,
+        symbology,
+        properties,
+        metadata
+    )
 VALUES (
     '78aaa2b2-7d6b-4e6a-86bf-b3cd1b63553a',
     'Test Layer',
@@ -78,16 +80,17 @@ VALUES (
     ARRAY[]::"TextTextKeyValue"[]
 );
 
-INSERT INTO datasets (
-    id,
-    name,
-    display_name,
-    description,
-    source_operator,
-    result_descriptor,
-    meta_data,
-    symbology
-)
+INSERT INTO
+    datasets (
+        id,
+        name,
+        display_name,
+        description,
+        source_operator,
+        result_descriptor,
+        meta_data,
+        symbology
+    )
 VALUES (
     '6cc80129-eea4-4140-b09c-6bcfbd76ad5f',
     (NULL, 'test')::"DatasetName",
@@ -194,12 +197,13 @@ VALUES (
     )::"Symbology"
 );
 
-INSERT INTO layer_providers (
-    id,
-    type_name,
-    name,
-    definition
-)
+INSERT INTO
+    layer_providers (
+        id,
+        type_name,
+        name,
+        definition
+    )
 VALUES (
     '1c01dbb9-e3ab-f9a2-06f5-228ba4b6bf7a',
     'GBIF',
@@ -248,9 +252,10 @@ VALUES (
     'foobar@example.org'
 );
 
-INSERT INTO users (
-    id, email, password_hash, real_name, active, quota_available, quota_used
-)
+INSERT INTO
+    users (
+        id, email, password_hash, real_name, active, quota_available, quota_used
+    )
 VALUES (
     'b589a590-9c0c-4b55-9aa2-d178a5f42a78',
     'foobar@example.org',

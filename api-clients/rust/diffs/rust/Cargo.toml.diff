@@ -1,0 +1,9 @@
+--- rust/Cargo.toml
++++ rust/Cargo.toml
+@@ -24,3 +24,4 @@
+ default = ["native-tls"]
+ native-tls = ["reqwest/native-tls"]
+ rustls = ["reqwest/rustls"]
++
+[lints.cargo]
+missing_lints_inheritance = "allow"

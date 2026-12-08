@@ -16,6 +16,7 @@ HALF_INDENT = "  "
 def file_modifications() -> Generator[tuple[Path, FileModifier], None, None]:
     """Return a generator of file paths and their corresponding modification functions."""
 
+    yield Path("Cargo.toml"), cargo_toml
     yield Path("src/apis/tasks_api.rs"), tasks_api_rs
     yield Path("src/models/default.rs"), default_rs
     yield Path("src/models/geospatial_data_data_type.rs"), data_type_rs
@@ -223,6 +224,20 @@ def ogcwfs_api_rs(file_contents: list[str]) -> Generator[str, None, None]:
         """,
         ).strip()
         + "\n"
+    )
+
+
+def cargo_toml(file_contents: list[str]) -> Generator[str, None, None]:
+    """
+    Allow the missing lints inheritance, since the client is a path dependency of the backend
+    workspace without being a member of it.
+    """
+    yield from file_contents
+    yield dedent(
+        """
+        [lints.cargo]
+        missing_lints_inheritance = "allow"
+        """
     )
 
 

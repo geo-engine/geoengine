@@ -1,7 +1,7 @@
 INSERT INTO workflows (id, workflow) VALUES
-(
-    '00000000-0000-0000-0000-000000000001',
-    '{
+    (
+        '00000000-0000-0000-0000-000000000001',
+        '{
         "type": "Plot",
         "operator": {
             "type": "Statistics",
@@ -11,10 +11,10 @@ INSERT INTO workflows (id, workflow) VALUES
             }
         }
     }'
-),
-(
-    '00000000-0000-0000-0000-000000000002',
-    '{
+    ),
+    (
+        '00000000-0000-0000-0000-000000000002',
+        '{
         "type": "Plot",
         "operator": {
             "type": "BoxPlot",
@@ -24,10 +24,10 @@ INSERT INTO workflows (id, workflow) VALUES
             }
         }
     }'
-),
-(
-    '00000000-0000-0000-0000-000000000003',
-    '{
+    ),
+    (
+        '00000000-0000-0000-0000-000000000003',
+        '{
         "type": "Plot",
         "operator": {
             "type": "Statistics",
@@ -40,10 +40,10 @@ INSERT INTO workflows (id, workflow) VALUES
             }
         }
     }'
-),
-(
-    '00000000-0000-0000-0000-000000000004',
-    '{
+    ),
+    (
+        '00000000-0000-0000-0000-000000000004',
+        '{
         "type": "Plot",
         "operator": {
             "type": "Statistics",
@@ -53,10 +53,10 @@ INSERT INTO workflows (id, workflow) VALUES
             }
         }
     }'
-),
-(
-    '00000000-0000-0000-0000-000000000005',
-    '{
+    ),
+    (
+        '00000000-0000-0000-0000-000000000005',
+        '{
         "type": "Plot",
         "operator": {
             "type": "Histogram",
@@ -66,4 +66,4 @@ INSERT INTO workflows (id, workflow) VALUES
             }
         }
     }'
-);
+    );

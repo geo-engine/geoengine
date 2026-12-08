@@ -1,9 +1,10 @@
-INSERT INTO layer_providers (
-    id,
-    type_name,
-    name,
-    definition
-)
+INSERT INTO
+    layer_providers (
+        id,
+        type_name,
+        name,
+        definition
+    )
 VALUES (
     'ad12176c-29bd-43c2-a3db-05271386da61',
     'Aruna',
