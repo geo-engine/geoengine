@@ -64,10 +64,6 @@
     transition: transform 250ms cubic-bezier(0, 0, 0.2, 1);
 }
 
-.layer-list-box:last-child {
-    border: none;
-}
-
 .layer-list.cdk-drop-list-dragging .layer-list-box:not(.cdk-drag-placeholder) {
     transition: transform 250ms cubic-bezier(0, 0, 0.2, 1);
 }

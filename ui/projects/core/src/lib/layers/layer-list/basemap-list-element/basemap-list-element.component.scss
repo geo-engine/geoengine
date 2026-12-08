@@ -3,8 +3,10 @@
     display: flex;
     align-items: center;
     min-height: 44px;
-    border-top: solid 1px var(--mat-sys-outline-variant);
     color: var(--mat-sys-on-surface);
+
+    // the last row of the list: the touch target of its button, which reaches out of the row, doesn't make the list scroll
+    overflow: clip;
 }
 
 // in the place of the legend toggle of a layer, as wide as its icon button at the density of -1
