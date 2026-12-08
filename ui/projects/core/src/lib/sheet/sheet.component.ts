@@ -23,6 +23,8 @@ export function sheetHeightPercentage(height: number, mapHeight: number): number
 }
 
 interface Resize {
+    /** The header, which captures the pointer once it drags, so that a click without drag still reaches the handle */
+    readonly area: HTMLElement;
     readonly pointerId: number;
     readonly startY: number;
     readonly startHeight: number;
@@ -78,12 +80,14 @@ export class SheetComponent {
         });
     }
 
+    /** Starts to resize the sheet with a press on its header, apart from the buttons of the header besides the handle */
     startResize(event: PointerEvent): void {
-        if (event.button !== 0) {
+        const button = (event.target as Element).closest('button');
+        if (event.button !== 0 || (button && !button.classList.contains('handle'))) {
             return;
         }
-        (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
-        this.currentResize = {pointerId: event.pointerId, startY: event.clientY, startHeight: this.height(), moved: false};
+        const area = event.currentTarget as HTMLElement;
+        this.currentResize = {area, pointerId: event.pointerId, startY: event.clientY, startHeight: this.height(), moved: false};
         this.skipPointerClick = false;
     }
 
@@ -97,7 +101,10 @@ export class SheetComponent {
         if (!resize.moved && Math.abs(deltaY) < RESIZE_THRESHOLD_PX) {
             return;
         }
-        resize.moved = true;
+        if (!resize.moved) {
+            resize.area.setPointerCapture(event.pointerId);
+            resize.moved = true;
+        }
 
         // dragging up makes the sheet higher
         this.resizeTo(resize.startHeight - deltaY);

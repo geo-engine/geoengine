@@ -12,27 +12,47 @@
     box-shadow: var(--mat-sys-level2);
 }
 
-.handle {
+// The header is the drag area of the sheet, with the drag handle of Material 3 at its top edge. The handle is a button
+// for the keyboard, and a click on it collapses the sheet.
+header {
     flex: none;
+    position: relative;
     display: flex;
     align-items: center;
-    justify-content: center;
-    position: relative;
-    height: 32px;
-    padding: 0;
+    gap: 0.75rem;
+    height: 56px;
+    box-sizing: border-box;
+    padding: 12px 0.5rem 0 1rem;
 
-    border: none;
-    background: none;
+    border-bottom: 1px solid var(--mat-sys-outline-variant);
     cursor: ns-resize;
     touch-action: none; // the pointer resizes instead of scrolling the page
 
-    // The touch area of 48px of a drag handle in Material 3: the handle and 16px of the header below it,
-    // whose buttons lie above it. It can't reach upwards, since the sheet cuts off what reaches out of it.
-    &::before {
-        content: '';
-        position: absolute;
-        inset: 0 0 -16px;
+    .spacer {
+        flex: 1;
     }
+
+    button:not(.handle) {
+        cursor: pointer;
+    }
+}
+
+.handle {
+    position: absolute;
+    top: 0;
+    left: 50%;
+    translate: -50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 48px;
+    height: 16px;
+    padding: 0;
+
+    border: none;
+    border-radius: var(--mat-sys-corner-extra-small);
+    background: none;
+    cursor: inherit;
 
     &:hover span,
     &:focus-visible span {
@@ -49,26 +69,6 @@
         height: 4px;
         border-radius: 2px;
         background-color: var(--mat-sys-outline-variant);
-    }
-}
-
-header {
-    flex: none;
-    display: flex;
-    align-items: center;
-    gap: 0.75rem;
-    height: 44px;
-    padding: 0 0.5rem 0 1rem;
-
-    border-bottom: 1px solid var(--mat-sys-outline-variant);
-
-    // above the touch area of the handle
-    button {
-        position: relative;
-    }
-
-    .spacer {
-        flex: 1;
     }
 }
 
