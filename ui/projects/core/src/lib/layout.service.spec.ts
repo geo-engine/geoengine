@@ -41,13 +41,24 @@ describe('LayoutService', () => {
             expect(layoutService.mapMode()).toBe(true);
             expect(layoutService.getLayerListVisibility()).toBe(false);
             expect(layoutService.getLayerDetailViewVisibility()).toBe(false);
-            expect(layoutService.getSidenavContentComponent()).toBeUndefined();
 
             layoutService.exitMapMode();
 
             expect(layoutService.mapMode()).toBe(false);
             expect(layoutService.getLayerListVisibility()).toBe(true);
             expect(layoutService.getLayerDetailViewVisibility()).toBe(true);
+        });
+
+        it('keeps the content of the sidenav, so that its component keeps its state', () => {
+            const layoutService = new LayoutService();
+            layoutService.setSidenavContentComponent(sidenavConfig);
+
+            layoutService.enterMapMode();
+
+            expect(layoutService.getSidenavContentComponent()).toBe(sidenavConfig);
+
+            layoutService.exitMapMode();
+
             expect(layoutService.getSidenavContentComponent()).toBe(sidenavConfig);
         });
 

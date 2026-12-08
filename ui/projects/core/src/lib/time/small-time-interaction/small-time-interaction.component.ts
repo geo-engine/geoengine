@@ -3,7 +3,6 @@ import {toSignal} from '@angular/core/rxjs-interop';
 import {MatIconButton, MatButton} from '@angular/material/button';
 import {MatIcon} from '@angular/material/icon';
 import {MatTooltip} from '@angular/material/tooltip';
-import {map} from 'rxjs';
 import {Time, TimeStepDuration} from '@geoengine/common';
 import {compactTimeString} from './compact-time';
 import {LayoutService} from '../../layout.service';
@@ -36,10 +35,7 @@ export class SmallTimeInteractionComponent {
     });
 
     /** Whether the sidenav shows the time configuration */
-    readonly isTimeConfigOpen: Signal<boolean> = toSignal(
-        this.layoutService.getSidenavContentComponentStream().pipe(map((config) => config?.component === TimeConfigComponent)),
-        {initialValue: false},
-    );
+    readonly isTimeConfigOpen: Signal<boolean> = computed(() => this.layoutService.visibleSidenavContent()?.component === TimeConfigComponent);
 
     async timeForward(): Promise<void> {
         const time = await this.projectService.getTimeOnce();

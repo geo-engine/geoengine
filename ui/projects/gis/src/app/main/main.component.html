@@ -109,7 +109,7 @@
             </button>
         }
 
-        <aside class="panel-card" aria-label="Panel" [hidden]="!sidenavOpen()" geoengineOverlayTopEnd>
+        <aside class="panel-card" aria-label="Panel" [hidden]="!sidenavOpen() || layoutService.mapMode()" geoengineOverlayTopEnd>
             <geoengine-sidenav-container></geoengine-sidenav-container>
         </aside>
 

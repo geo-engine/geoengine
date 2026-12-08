@@ -21,11 +21,13 @@ export interface SidenavConfig {
     config?: Record<string, any>;
 }
 
-/** The panels that the map mode hides and restores afterwards. */
+/**
+ * The panels that the map mode hides and restores afterwards.
+ * The sidenav keeps its content and is only hidden, so that its component keeps its state, see `mapMode`.
+ */
 interface PanelState {
     layerListVisible: boolean;
     layerDetailViewVisible: boolean;
-    sidenavConfig: SidenavConfig | undefined;
 }
 
 /** The smallest height of the expanded layer detail view in pixels. */
@@ -58,12 +60,16 @@ export class LayoutService extends CommonLayoutService {
      *  Sidenav content
      */
     private sidenavContentComponent$ = new BehaviorSubject<SidenavConfig | undefined>(undefined);
+    private readonly sidenavContent = signal<SidenavConfig | undefined>(undefined);
 
     /** The state of the panels before the map mode hid them, if the map mode is active. */
     private readonly panelStateBeforeMapMode = signal<PanelState | undefined>(undefined);
 
-    /** Whether the map mode hides all panels. */
+    /** Whether the map mode hides all panels. The sidenav keeps its content, so its view hides it while this is true. */
     readonly mapMode = computed(() => this.panelStateBeforeMapMode() !== undefined);
+
+    /** The content of the sidenav that is visible: none while the map mode hides the sidenav. */
+    readonly visibleSidenavContent = computed(() => (this.mapMode() ? undefined : this.sidenavContent()));
 
     static getToolbarHeightPx(): number {
         const mobileLandscape = window.matchMedia('(max-width: 960px) and (orientation: landscape)').matches;
@@ -112,6 +118,7 @@ export class LayoutService extends CommonLayoutService {
             this.leaveMapMode();
         }
         this.sidenavContentComponent$.next(sidenavConfig);
+        this.sidenavContent.set(sidenavConfig);
     }
 
     /**
@@ -208,12 +215,10 @@ export class LayoutService extends CommonLayoutService {
         this.panelStateBeforeMapMode.set({
             layerListVisible: this.layerListVisible$.value,
             layerDetailViewVisible: this.layerDetailViewVisible$.value,
-            sidenavConfig: this.sidenavContentComponent$.value,
         });
 
         this.layerListVisible$.next(false);
         this.layerDetailViewVisible$.next(false);
-        this.sidenavContentComponent$.next(undefined);
     }
 
     /**
@@ -229,7 +234,6 @@ export class LayoutService extends CommonLayoutService {
 
         this.layerListVisible$.next(panelState.layerListVisible);
         this.layerDetailViewVisible$.next(panelState.layerDetailViewVisible);
-        this.sidenavContentComponent$.next(panelState.sidenavConfig);
     }
 
     getLayoutDict(): LayoutDict {

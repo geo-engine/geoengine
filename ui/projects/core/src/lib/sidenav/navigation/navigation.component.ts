@@ -1,10 +1,10 @@
 import {AsyncPipe, NgTemplateOutlet} from '@angular/common';
-import {Component, OnInit, ChangeDetectionStrategy, OnDestroy, ChangeDetectorRef, inject, input} from '@angular/core';
+import {Component, ChangeDetectionStrategy, inject, input} from '@angular/core';
 import {MatButton, MatIconButton} from '@angular/material/button';
 import {MatIcon} from '@angular/material/icon';
 import {MatProgressSpinner} from '@angular/material/progress-spinner';
 import {MatTooltip} from '@angular/material/tooltip';
-import {Subscription, Observable, combineLatest, of as observableOf} from 'rxjs';
+import {Observable, combineLatest, of as observableOf} from 'rxjs';
 import {distinctUntilChanged, map, mergeScan} from 'rxjs/operators';
 import {UserService, AsyncStringSanitizer} from '@geoengine/common';
 import {CoreConfig} from '../../config.service';
@@ -63,10 +63,9 @@ export interface NavigationButtonIconLoading extends NavigationButtonIcon {
     changeDetection: ChangeDetectionStrategy.OnPush,
     imports: [MatButton, MatIconButton, MatTooltip, MatIcon, MatProgressSpinner, AsyncPipe, AsyncStringSanitizer, NgTemplateOutlet],
 })
-export class NavigationComponent implements OnInit, OnDestroy {
+export class NavigationComponent {
     private layoutService = inject(LayoutService);
     private sidenavRef = inject(SidenavRef);
-    private changeDetectorRef = inject(ChangeDetectorRef);
 
     /**
      * The navigation shows this array of buttons.
@@ -78,22 +77,6 @@ export class NavigationComponent implements OnInit, OnDestroy {
      */
     readonly labelled = input(false);
 
-    private sidenavConfig?: SidenavConfig;
-    private sidenavConfigSubscription?: Subscription;
-
-    ngOnInit(): void {
-        this.sidenavConfigSubscription = this.layoutService.getSidenavContentComponentStream().subscribe((sidenavConfig) => {
-            this.sidenavConfig = sidenavConfig;
-            this.changeDetectorRef.markForCheck();
-        });
-    }
-
-    ngOnDestroy(): void {
-        if (this.sidenavConfigSubscription) {
-            this.sidenavConfigSubscription.unsubscribe();
-        }
-    }
-
     /**
      * Load a component into the sidenav, or close the sidenav if it already shows the component
      */
@@ -102,14 +85,16 @@ export class NavigationComponent implements OnInit, OnDestroy {
     }
 
     /**
-     * Whether the sidenav shows the component of `sidenavConfig`, or one that it opened
+     * Whether the sidenav shows the component of `sidenavConfig`, or one that it opened.
+     * A sidenav that the map mode hides is not active, so that its button shows it again.
      */
     isActive(sidenavConfig?: SidenavConfig): boolean {
-        if (!sidenavConfig || !this.sidenavConfig) {
+        const visibleSidenavConfig = this.layoutService.visibleSidenavContent();
+        if (!sidenavConfig || !visibleSidenavConfig) {
             return false;
         }
 
-        const currentComponent = this.sidenavConfig.component;
+        const currentComponent = visibleSidenavConfig.component;
         const parentComponent = this.sidenavRef.getBackButtonComponent()?.component;
         return currentComponent === sidenavConfig.component || parentComponent === sidenavConfig.component;
     }
