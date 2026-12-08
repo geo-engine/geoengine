@@ -13,7 +13,6 @@
 
     <geoengine-navigation
         class="tools"
-        [class.empty-map]="layerCount() === 0"
         [buttons]="navigationButtons | async | valueDefault: []"
         [labelled]="topbarLevel() < TopbarLevel.Icons"
     ></geoengine-navigation>

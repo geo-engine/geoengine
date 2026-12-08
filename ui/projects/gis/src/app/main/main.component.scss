@@ -60,12 +60,6 @@ mat-toolbar.topbar {
         border-radius: var(--mat-sys-corner-full);
         background-color: var(--mat-sys-surface-container-high);
     }
-
-    // adding data stands out as the first step, as long as the map is empty
-    geoengine-navigation.tools.empty-map ::ng-deep .labelled-button:first-child {
-        background-color: var(--mat-sys-secondary-container);
-        color: var(--mat-sys-on-secondary-container);
-    }
 }
 
 .homepage-button {
