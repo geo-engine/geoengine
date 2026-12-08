@@ -126,6 +126,10 @@ describe('EOdyssey debug reprojection', () => {
                         appliedVariant: signal(undefined),
                         dataSourceOfTime: vi.fn().mockReturnValue(undefined),
                         mapCenterVariantKey: signal(undefined),
+                        currentVariants: signal([
+                            {key: 'EPSG:32632', name: 'UTM 32N', crs: 'EPSG:32632', collectionId: 'region-32'},
+                            {key: 'EPSG:32633', name: 'UTM 33N', crs: 'EPSG:32633', collectionId: 'region-33'},
+                        ]),
                         selectMapCenterVariant,
                         zoomRequired: signal(false),
                         dateMoved: signal(undefined),
@@ -239,13 +243,14 @@ describe('EOdyssey debug reprojection', () => {
 
         view.setResolution(100);
         fixture.detectChanges();
-        expect(element.querySelector('.map-notice')?.textContent).toContain('Outside the data bounds for UTM 32N');
+        expect(element.querySelector('.map-notice .notice-title')?.textContent).toBe('No imagery of UTM 32N here');
+        expect(element.querySelector('.map-notice .notice-detail')?.textContent).toBe('The selected region does not reach this view.');
         expect(element.querySelector('.notice-action')).toBeNull();
 
         centerVariant.set('EPSG:32633');
         fixture.detectChanges();
         const action = element.querySelector<HTMLButtonElement>('.map-notice .notice-action');
-        expect(action?.textContent?.trim()).toBe('Select at map center');
+        expect(action?.textContent?.trim()).toBe('Switch to UTM 33N');
         action?.click();
         expect(selectMapCenterVariant).toHaveBeenCalledOnce();
 

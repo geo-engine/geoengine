@@ -169,15 +169,16 @@ export class MainComponent {
         const outOfBounds = this.outOfBoundsVariant();
         if (outOfBounds) {
             const layers = this.eodysseyLayerService;
-            const centerVariant = layers.mapCenterVariantKey();
-            const canSelectRegion =
-                !!centerVariant &&
-                centerVariant !== layers.selectedVariantKey() &&
-                layers.appliedDataSource()?.key === layers.selectedDataSource()?.key;
+            const centerKey = layers.mapCenterVariantKey();
+            const centerVariant =
+                centerKey !== layers.selectedVariantKey() && layers.appliedDataSource()?.key === layers.selectedDataSource()?.key
+                    ? layers.currentVariants().find((variant) => variant.key === centerKey)
+                    : undefined;
             return {
                 icon: 'location_off',
-                title: `Outside the data bounds for ${outOfBounds.name}`,
-                action: canSelectRegion ? {label: 'Select at map center', run: (): void => layers.selectMapCenterVariant()} : undefined,
+                title: `No imagery of ${outOfBounds.name} here`,
+                detail: 'The selected region does not reach this view.',
+                action: centerVariant && {label: `Switch to ${centerVariant.name}`, run: (): void => layers.selectMapCenterVariant()},
             };
         }
         const shown = !!this.mapTileLayer() || footprints.overlayVisible();
