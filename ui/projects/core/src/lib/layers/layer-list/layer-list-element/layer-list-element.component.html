@@ -83,6 +83,7 @@
                     <button
                         mat-icon-button
                         (click)="toggleLegend(layer())"
+                        [attr.aria-label]="(layer().isLegendVisible ? 'Hide' : 'Show') + ' legend of ' + layer().name"
                         matTooltip="{{ layer().isLegendVisible ? 'Hide' : 'Show' }} Legend"
                         matTooltipPosition="after"
                         [matTooltipShowDelay]="config.DELAYS.TOOLTIP"
@@ -158,6 +159,7 @@
                         mat-icon-button
                         class="secondary_action"
                         [matMenuTriggerFor]="layerMenu"
+                        [attr.aria-label]="'Actions for layer ' + layer().name"
                         matTooltip="Layer Actions"
                         matTooltipPosition="after"
                         [matTooltipShowDelay]="config.DELAYS.TOOLTIP"
@@ -172,7 +174,7 @@
                     @case (ST.POINT) {
                         <div fxLayoutAlign="space-between stretch" fxLayout="row" class="legend no-drag">
                             <geoengine-vector-legend fxFlex="grow" [layer]="$any(layer())"> </geoengine-vector-legend>
-                            <button mat-icon-button (click)="toggleLegend(layer())">
+                            <button mat-icon-button aria-label="Hide legend" (click)="toggleLegend(layer())">
                                 <mat-icon>expand_less</mat-icon>
                             </button>
                         </div>
@@ -180,7 +182,7 @@
                     @case (ST.LINE) {
                         <div fxLayoutAlign="space-between stretch" fxLayout="row" class="legend no-drag">
                             <geoengine-vector-legend fxFlex="grow" [layer]="$any(layer())"> </geoengine-vector-legend>
-                            <button mat-icon-button (click)="toggleLegend(layer())">
+                            <button mat-icon-button aria-label="Hide legend" (click)="toggleLegend(layer())">
                                 <mat-icon>expand_less</mat-icon>
                             </button>
                         </div>
@@ -188,7 +190,7 @@
                     @case (ST.POLYGON) {
                         <div fxLayoutAlign="space-between stretch" fxLayout="row" class="legend no-drag">
                             <geoengine-vector-legend fxFlex="grow" [layer]="$any(layer())"> </geoengine-vector-legend>
-                            <button mat-icon-button (click)="toggleLegend(layer())">
+                            <button mat-icon-button aria-label="Hide legend" (click)="toggleLegend(layer())">
                                 <mat-icon>expand_less</mat-icon>
                             </button>
                         </div>
@@ -196,7 +198,7 @@
                     @case (ST.RASTER) {
                         <div class="legend raster-legend no-drag">
                             <geoengine-raster-legend [layer]="$any(layer())"></geoengine-raster-legend>
-                            <button mat-icon-button class="legend-toggle" (click)="toggleLegend(layer())">
+                            <button mat-icon-button class="legend-toggle" aria-label="Hide legend" (click)="toggleLegend(layer())">
                                 <mat-icon>expand_less</mat-icon>
                             </button>
                         </div>
