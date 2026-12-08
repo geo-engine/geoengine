@@ -134,8 +134,17 @@ export class MainComponent {
     private readonly mapRotation = signal(0);
     private readonly mapViewport = signal<MapViewport | undefined>(undefined);
     private readonly destroyRef = inject(DestroyRef);
+    /**
+     * The region whose data the map shows, if the view lies wholly outside its coverage: the region of the imagery, or the
+     * selected one while only its data availability is shown.
+     */
     private readonly outOfBoundsVariant = computed(() => {
-        const variant = this.eodysseyLayerService.appliedVariant();
+        const layers = this.eodysseyLayerService;
+        const variant = this.mapTileLayer()
+            ? layers.appliedVariant()
+            : this.footprintsService.overlayVisible()
+              ? layers.selectedVariant()
+              : undefined;
         const viewport = this.mapViewport();
         return variant?.coverage && viewport && viewportOutsideCoverage(variant.coverage, viewport) ? variant : undefined;
     });
@@ -170,8 +179,10 @@ export class MainComponent {
         if (outOfBounds) {
             const layers = this.eodysseyLayerService;
             const centerKey = layers.mapCenterVariantKey();
+            // a region of the imagery's data source, which another data source selected in the panel would not have
+            const ofSelectedSource = !this.mapTileLayer() || layers.appliedDataSource()?.key === layers.selectedDataSource()?.key;
             const centerVariant =
-                centerKey !== layers.selectedVariantKey() && layers.appliedDataSource()?.key === layers.selectedDataSource()?.key
+                centerKey !== layers.selectedVariantKey() && ofSelectedSource
                     ? layers.currentVariants().find((variant) => variant.key === centerKey)
                     : undefined;
             return {

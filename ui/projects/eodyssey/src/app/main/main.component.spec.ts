@@ -124,6 +124,7 @@ describe('EOdyssey debug reprojection', () => {
                         selectedVariantKey: signal('EPSG:32632'),
                         appliedDataSource: vi.fn().mockReturnValue(undefined),
                         appliedVariant: signal(undefined),
+                        selectedVariant: signal(undefined),
                         dataSourceOfTime: vi.fn().mockReturnValue(undefined),
                         mapCenterVariantKey: signal(undefined),
                         currentVariants: signal([
@@ -257,6 +258,34 @@ describe('EOdyssey debug reprojection', () => {
         map.setSize([3000, 700]);
         fixture.detectChanges();
         expect(element.querySelector('.map-notice')).toBeNull();
+    });
+
+    it('uses the selected region for the notice while only the data availability is shown', () => {
+        const layers = TestBed.inject(EOdysseyLayerService) as unknown as {mapTileLayer: Mock};
+        layers.mapTileLayer.mockReturnValue(undefined);
+        const selectedVariant = TestBed.inject(EOdysseyLayerService).selectedVariant as WritableSignal<DataSourceVariant | undefined>;
+        selectedVariant.set({
+            key: 'EPSG:32629',
+            name: 'UTM 29N',
+            crs: 'EPSG:32629',
+            collectionId: 'region-29',
+            coverage: parseCoverage('{"type":"Polygon","coordinates":[[[-12,0],[-6,0],[-6,84],[-12,84],[-12,0]]]}'),
+        });
+        (TestBed.inject(EOdysseyLayerService).mapCenterVariantKey as WritableSignal<string | undefined>).set('EPSG:32633');
+        const footprints = TestBed.inject(FootprintsService);
+        // even where the dates say that there are no scenes
+        (footprints.selectedDateEmpty as WritableSignal<boolean>).set(true);
+        const element = fixture.nativeElement as HTMLElement;
+        view.setCenter(fromLonLat([9, 50]));
+        view.setResolution(100);
+        fixture.detectChanges();
+        // nothing of the data source on the map
+        expect(element.querySelector('.map-notice')).toBeNull();
+
+        footprints.overlayVisible.set(true);
+        fixture.detectChanges();
+        expect(element.querySelector('.map-notice .notice-title')?.textContent).toBe('No imagery of UTM 29N here');
+        expect(element.querySelector('.map-notice .notice-action')?.textContent?.trim()).toBe('Switch to UTM 33N');
     });
 
     it('starts observing the real map after asynchronous project initialization replaces the placeholder', async () => {
