@@ -60,7 +60,10 @@ describe('EOdyssey debug reprojection', () => {
             imports: [MainComponent],
             providers: [
                 provideRouter([]),
-                {provide: AppConfig, useValue: DEFAULT_CORE_CONFIG},
+                {
+                    provide: AppConfig,
+                    useValue: {...DEFAULT_CORE_CONFIG, DELAYS: {...DEFAULT_CORE_CONFIG.DELAYS, MAP_REQUEST_DEBOUNCE: 400}},
+                },
                 {
                     provide: MapService,
                     useValue: {
@@ -68,6 +71,7 @@ describe('EOdyssey debug reprojection', () => {
                         zoomTo: vi.fn(),
                         view: activeView,
                         setView: (next: View): void => activeView.set(next),
+                        requestDebounceMs: signal(0),
                     },
                 },
                 {
@@ -103,6 +107,7 @@ describe('EOdyssey debug reprojection', () => {
                         datesStale: signal(false),
                         timeStep: signal({durationAmount: 1, durationUnit: 'day'}),
                         time: signal(new Time(Date.UTC(2026, 3, 10))),
+                        requestTime: signal(new Time(Date.UTC(2026, 3, 9))),
                         dateWithData: vi.fn(),
                     },
                 },
@@ -150,6 +155,19 @@ describe('EOdyssey debug reprojection', () => {
     function tms(): unknown {
         return fixture.debugElement.query(By.css('geoengine-ol-ogc-api-map-tile-layer')).properties['tmsId'];
     }
+
+    it('sets the request delay of the map from its configuration and clears it when leaving the map', () => {
+        fixture.detectChanges();
+        expect(TestBed.inject(MapService).requestDebounceMs()).toBe(400);
+        fixture.destroy();
+        expect(TestBed.inject(MapService).requestDebounceMs()).toBe(0);
+    });
+
+    it('loads the imagery of the request time, which waits while dates are picked', () => {
+        fixture.detectChanges();
+        const time = fixture.debugElement.query(By.css('geoengine-ol-ogc-api-map-tile-layer')).properties['time'] as Time;
+        expect(time.start.valueOf()).toBe(Date.UTC(2026, 3, 9));
+    });
 
     function selectFrontend(): void {
         const button = (fixture.nativeElement as HTMLElement).querySelector<HTMLButtonElement>('mat-button-toggle:last-child button');

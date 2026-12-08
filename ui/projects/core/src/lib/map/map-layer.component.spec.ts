@@ -160,7 +160,7 @@ describe('OGC map tile resolution cutoff', () => {
 
     async function enableZoomDebounce(): Promise<void> {
         await setResolution(999);
-        mapService.zoomDebounceMs.set(400);
+        mapService.requestDebounceMs.set(400);
         fixture.detectChanges();
         await fixture.whenStable();
         source = fixture.componentInstance.mapLayer.getSource() as OGCMapTile;
@@ -196,25 +196,53 @@ describe('OGC map tile resolution cutoff', () => {
         expect(urls.every((url) => url.startsWith('https://tiles.test/5/'))).toBe(true);
     });
 
-    it('still loads queued imagery while panning with the mouse held', async () => {
+    it('holds imagery while panning with the mouse held and loads it after release and the delay', async () => {
         await enableZoomDebounce();
         view.beginInteraction();
         view.setCenter([2000, -2000]);
         enqueueTiles(4).queue.loadMoreTiles(16, 16);
+        await vi.advanceTimersByTimeAsync(1000);
+        expect(tileRequests).toHaveLength(0);
+        view.endInteraction(0);
         await vi.advanceTimersByTimeAsync(0);
+        enqueueTiles(4).queue.loadMoreTiles(16, 16);
         expect(tileRequests).toHaveLength(1);
     });
 
-    it('loads during a pan started just after a discrete zoom', async () => {
+    it('waits for the delay after the last step of a pan', async () => {
+        await enableZoomDebounce();
+        view.setCenter([2000, -2000]);
+        await vi.advanceTimersByTimeAsync(300);
+        view.setCenter([2100, -2100]);
+        await vi.advanceTimersByTimeAsync(399);
+        enqueueTiles(4).queue.loadMoreTiles(16, 16);
+        expect(tileRequests).toHaveLength(0);
+        await vi.advanceTimersByTimeAsync(1);
+        enqueueTiles(4).queue.loadMoreTiles(16, 16);
+        expect(tileRequests).toHaveLength(1);
+    });
+
+    it('keeps an in-flight request of a tile when panning starts', async () => {
+        await enableZoomDebounce();
+        enqueueTiles(4).queue.loadMoreTiles(16, 16);
+        expect(tileRequests).toHaveLength(1);
+        view.setCenter([2000, -2000]);
+        expect(tileRequests[0].aborted).toBe(false);
+    });
+
+    it('keeps holding imagery through a pan started during the delay after a discrete zoom', async () => {
         await enableZoomDebounce();
         view.setResolution(800);
         await vi.advanceTimersByTimeAsync(200);
         view.beginInteraction();
         view.setCenter([2000, -2000]);
-        await vi.advanceTimersByTimeAsync(200);
+        await vi.advanceTimersByTimeAsync(1000);
+        enqueueTiles(4).queue.loadMoreTiles(16, 16);
+        expect(tileRequests).toHaveLength(0);
+        view.endInteraction(0);
+        await vi.advanceTimersByTimeAsync(0);
         enqueueTiles(4).queue.loadMoreTiles(16, 16);
         expect(tileRequests).toHaveLength(1);
-        expect(view.getInteracting()).toBe(true);
     });
 
     it('keeps the zoom gate through an imagery date change during a paused pinch', async () => {
@@ -294,7 +322,7 @@ describe('OGC map tile resolution cutoff', () => {
     it('disabling debounce during a zoom resumes without replacing the source', async () => {
         await enableZoomDebounce();
         view.setResolution(800);
-        mapService.zoomDebounceMs.set(0);
+        mapService.requestDebounceMs.set(0);
         TestBed.tick();
         expect(fixture.componentInstance.mapLayer.getSource()).toBe(source);
         enqueueTiles(4).queue.loadMoreTiles(16, 16);

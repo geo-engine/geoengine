@@ -19,12 +19,12 @@ import {takeUntilDestroyed, toSignal} from '@angular/core/rxjs-interop';
 import type {EventsKey} from 'ol/events';
 import OlFeature from 'ol/Feature';
 import OlImageTile from 'ol/ImageTile';
-import {Layer as OlLayer, Vector as OlLayerVector} from 'ol/layer';
+import {Layer as OlLayer, Tile as OlLayerTile, Vector as OlLayerVector} from 'ol/layer';
 import {unByKey} from 'ol/Observable';
 import {get as olGetProj} from 'ol/proj';
 import {Source as OlSource, TileWMS as OlTileWmsSource, Vector as OlVectorSource, OGCMapTile, TileDebug, ImageTile} from 'ol/source';
 import TileGrid from 'ol/tilegrid/TileGrid';
-import {Observable, Subject, Subscription, firstValueFrom} from 'rxjs';
+import {Observable, Subject, Subscription, filter, firstValueFrom} from 'rxjs';
 import {NotificationService} from '@geoengine/common';
 import {
     RasterColorizer,
@@ -104,20 +104,6 @@ export abstract class MapLayerComponent<OL extends OlLayer<OS, any>, OS extends 
      */
     get mapLayer(): OL {
         return this._mapLayer;
-    }
-
-    /** Shares the zoom gate between WMS and OGC imagery without occupying tile-queue loading slots. */
-    protected watchZoomPause(mapService: MapService, loader: () => TileLoader | undefined): void {
-        const layer = this._mapLayer;
-        if (!(layer instanceof AbortableTileLayer)) return;
-        mapService
-            .getZoomPauseStream()
-            .pipe(takeUntilDestroyed())
-            .subscribe((paused) => {
-                layer.requestsPaused = paused;
-                if (paused) loader()?.cancelPending('zoom resolution changed');
-                layer.changed();
-            });
     }
 
     /**
@@ -291,12 +277,11 @@ export class OlVectorLayerComponent
     changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class OlWmsLayerComponent
-    extends MapLayerComponent<AbortableTileLayer<OlTileWmsSource>, OlTileWmsSource, RasterSymbology>
+    extends MapLayerComponent<OlLayerTile<OlTileWmsSource>, OlTileWmsSource, RasterSymbology>
     implements OnInit, OnDestroy, OnChanges
 {
     protected backend = inject(BackendService);
     protected notificationService = inject(NotificationService);
-    private readonly mapService = inject(MapService);
 
     override readonly symbology = input<RasterSymbology>();
 
@@ -324,7 +309,6 @@ export class OlWmsLayerComponent
                     opacity: 1,
                 }),
         );
-        this.watchZoomPause(this.mapService, () => this.loader);
     }
 
     ngOnInit(): void {
@@ -460,10 +444,6 @@ export class OlWmsLayerComponent
         const tileGrid = source.getTileGridForProjection(sourceProjection);
 
         const loader: TileLoader = new TileLoader({
-            canLoad: (): boolean => {
-                const view = this.mapService.view();
-                return !this._mapLayer.requestsPaused && view.isDef() && this._mapLayer.isVisible(view);
-            },
             authHeaders: (): Record<string, string> => ({Authorization: `Bearer ${this.sessionToken()}`}),
             abortWhen: (): Observable<string> => this.projectService.createQueryAbortStream(this.layerId()),
             onTileError: (tile): void => this.invalidateTileReprojection(tile),
@@ -680,7 +660,19 @@ export class OlOgcApiMapTileLayerComponent
             },
         );
 
-        this.watchZoomPause(this.mapService, () => this.loader);
+        // Panning and zooming hold new requests until the view rests, see `MapService.requestDebounceMs`; cached
+        // imagery stays drawable. A zoom also cancels running requests, whose tiles are of the wrong resolution.
+        this.mapService
+            .getViewPauseStream()
+            .pipe(takeUntilDestroyed())
+            .subscribe((paused) => {
+                this._mapLayer.requestsPaused = paused;
+                this._mapLayer.changed();
+            });
+        this.mapService
+            .getZoomPauseStream()
+            .pipe(filter(Boolean), takeUntilDestroyed())
+            .subscribe(() => this.loader?.cancelPending('zoom resolution changed'));
 
         effect(() => {
             const source = this.tileSource.value();

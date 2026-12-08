@@ -96,6 +96,8 @@ export class MainComponent {
 
     readonly spatialReference = toSignal(this.projectService.getSpatialReferenceStream());
     readonly currentTime = toSignal(this.projectService.getTimeStream());
+    /** The date of the imagery, which waits until picking dates has rested, see `FootprintsService.requestTime`. */
+    readonly imageryTime = this.footprintsService.requestTime;
 
     // Temporary comparison controls, enabled by the router's `debug` query parameter.
     readonly debug = input(false, {transform: booleanAttribute});
@@ -238,6 +240,10 @@ export class MainComponent {
     readonly mapImageLoading = signal(false);
 
     constructor() {
+        // imagery and footprints wait until panning, zooming and picking a date have rested; the other apps load at once
+        this.mapService.requestDebounceMs.set(this.config.DELAYS.MAP_REQUEST_DEBOUNCE);
+        this.destroyRef.onDestroy(() => this.mapService.requestDebounceMs.set(0));
+
         // The selected preset, so availability is shown before the visualization is applied. None while the presets of a
         // newly selected source or variant load: the layer on the map is still the previous one, whose dates must not stand
         // for the new one.

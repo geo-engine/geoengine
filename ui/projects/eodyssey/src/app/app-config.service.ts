@@ -18,6 +18,10 @@ const APP_CONFIG_DEFAULTS = mergeDeepOverrideLists(DEFAULT_CORE_CONFIG, {
         },
         FOCUS_EXTENT: [6.98865807458, 47.3024876979, 15.0169958839, 54.983104153],
     },
+    DELAYS: {
+        // imagery and footprints wait until panning, zooming and picking a date have rested this long
+        MAP_REQUEST_DEBOUNCE: 400,
+    },
     MAP: {
         DRAWING: {
             DRAW_STYLE: {

@@ -7,7 +7,7 @@ import OlGeometry from 'ol/geom/Geometry';
 import OlLayerVector from 'ol/layer/Vector';
 import OlSourceVector from 'ol/source/Vector';
 import {Style} from 'ol/style';
-import {firstValueFrom} from 'rxjs';
+import {connect, debounce, distinctUntilChanged, filter, firstValueFrom, merge, of, race, skip, take, timer} from 'rxjs';
 import {TimeInterval, TimeStepFootprint, TimeStepFootprintStatus} from '@geoengine/api-client';
 import {
     LayersService,
@@ -123,6 +123,36 @@ export class FootprintsService {
     private readonly mapSpatialReference = toSignal(this.projectService.getSpatialReferenceStream());
     /** The time the footprints are for. */
     readonly time = toSignal(this.projectService.getTimeStream());
+    /**
+     * The selected time for data requests, e.g. the imagery and the boxes of the overlay: a new date waits until the
+     * selection has rested for `MapService.requestDebounceMs`, so stepping through dates does not load each of them. The
+     * first time is at once. A paused map holds requests anyway, so a date picked while it pans or zooms is at once too.
+     * The calendar, the dates around the time and the dates with data follow `time` at once.
+     */
+    readonly requestTime = toSignal(
+        this.projectService.getTimeStream().pipe(
+            distinctUntilChanged((a, b) => a.isSame(b)),
+            connect((time$) =>
+                merge(
+                    time$.pipe(take(1)),
+                    time$.pipe(
+                        skip(1),
+                        debounce(() => {
+                            const delay = this.mapService.requestDebounceMs();
+                            if (delay <= 0 || this.mapService.viewPaused()) return of(0);
+                            return race(timer(delay), this.mapService.getViewPauseStream().pipe(filter(Boolean)));
+                        }),
+                    ),
+                ),
+            ),
+        ),
+    );
+    /** The time is picked, but the requests for it wait, see `requestTime`. */
+    private readonly requestTimePending = computed(() => {
+        const time = this.time();
+        const requestTime = this.requestTime();
+        return !!time && !(requestTime && time.isSame(requestTime));
+    });
     private readonly projectTimeStep = toSignal(this.projectService.getTimeStepDurationStream());
     /** The layer to show the footprints of. Set by the app. */
     readonly layer = signal<FootprintLayer | undefined>(undefined, {
@@ -137,7 +167,8 @@ export class FootprintsService {
     });
     /** The calendar view that has one cell per time step. */
     readonly calendarStartView = computed(() => calendarStartView(this.timeStep()?.durationUnit));
-    private readonly viewport = toSignal(this.mapService.getViewportSizeStream());
+    /** Waits while the map pans or zooms, see `MapService.getSettledViewportStream`. */
+    private readonly viewport = toSignal(this.mapService.getSettledViewportStream());
     /** The view the dates are asked for: the view and its buffer, kept while the view stays inside it at the same zoom. */
     private readonly datesViewport = linkedSignal<ViewportSize | undefined, ViewportSize | undefined>({
         source: () => this.viewport(),
@@ -272,7 +303,7 @@ export class FootprintsService {
         const layer = this.layer();
         const mapSpatialReference = this.mapSpatialReference();
         const viewport = this.overlayViewport();
-        const time = this.time();
+        const time = this.requestTime();
         if (!this.overlayVisible() || this.overlayBlocked() || !layer || !mapSpatialReference || !viewport || !time) return undefined;
         return {layer, mapSpatialReference, viewport, time};
     });
@@ -313,7 +344,8 @@ export class FootprintsService {
 
     /** `value()` of a resource throws while it is in an error state. */
     private readonly overlayFootprints = computed(() =>
-        this.overlayStepResource.hasValue() ? this.overlayStepResource.value() : undefined,
+        // the boxes of the date before stay in the resource until the request for a new one starts
+        this.overlayStepResource.hasValue() && !this.requestTimePending() ? this.overlayStepResource.value() : undefined,
     );
 
     /** The dates of the current request, or the loaded part of them. */
@@ -454,7 +486,9 @@ export class FootprintsService {
 
     readonly overlayLoading = computed(() => this.overlayVisible() && !this.overlayBlocked() && this.overlayStepResource.isLoading());
     private readonly overlayPending = computed(
-        () => this.overlayLoading() || (this.overlayVisible() && !this.overlayBlocked() && this.mapService.zoomPaused()),
+        () =>
+            this.overlayLoading() ||
+            (this.overlayVisible() && !this.overlayBlocked() && (this.mapService.zoomPaused() || this.requestTimePending())),
     );
     /**
      * The boxes of the selected time step in the projection of the map, undefined until they are loaded.
