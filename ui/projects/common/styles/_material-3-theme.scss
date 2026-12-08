@@ -170,12 +170,13 @@ $_corners: (
         );
 
         // The surface variant of the floating action buttons of Material 3 instead of the primary container color,
-        // so that the buttons on the map are neutral instead of tinted with the primary color
+        // so that the buttons on the map are neutral instead of tinted with the primary color. They lie on the lightest
+        // surface container instead of the high one of the spec, since that grey looks disabled on top of a map.
         @include mat.fab-overrides(
             (
-                container-color: var(--mat-sys-surface-container-high),
+                container-color: var(--mat-sys-surface-container-lowest),
                 foreground-color: var(--mat-sys-primary),
-                small-container-color: var(--mat-sys-surface-container-high),
+                small-container-color: var(--mat-sys-surface-container-lowest),
                 small-foreground-color: var(--mat-sys-primary),
             )
         );
