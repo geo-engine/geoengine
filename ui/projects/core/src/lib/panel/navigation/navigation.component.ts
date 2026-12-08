@@ -8,12 +8,12 @@ import {Observable, combineLatest, of as observableOf} from 'rxjs';
 import {distinctUntilChanged, map, mergeScan} from 'rxjs/operators';
 import {UserService, AsyncStringSanitizer} from '@geoengine/common';
 import {CoreConfig} from '../../config.service';
-import {LayoutService, SidenavConfig} from '../../layout.service';
+import {LayoutService, PanelConfig} from '../../layout.service';
 import {OidcComponent} from '../../users/oidc/oidc.component';
-import {SidenavRef} from '../sidenav-ref.service';
+import {PanelRef} from '../panel-ref.service';
 
 /**
- * Button config for the sidenav navigation
+ * Button config for the panel navigation
  *
  * The icon can be a name or an svg image.
  * Furthermore, there is the option to define observables that specify icon as well as color
@@ -23,7 +23,7 @@ import {SidenavRef} from '../sidenav-ref.service';
 export type NavigationButtonColor = 'primary' | 'tertiary' | 'error';
 
 export interface NavigationButton {
-    sidenavConfig?: SidenavConfig;
+    panelConfig?: PanelConfig;
     icon: NavigationButtonIconName | NavigationButtonIconNameObservable | NavigationButtonIconSvg | NavigationButtonIconLoading;
     tooltip: string;
     colorObservable?: Observable<NavigationButtonColor | undefined>;
@@ -54,7 +54,7 @@ export interface NavigationButtonIconLoading extends NavigationButtonIcon {
 }
 
 /**
- * This component lists all buttons for the sidenav navigation.
+ * This component lists all buttons for the panel navigation.
  */
 @Component({
     selector: 'geoengine-navigation',
@@ -65,7 +65,7 @@ export interface NavigationButtonIconLoading extends NavigationButtonIcon {
 })
 export class NavigationComponent {
     private layoutService = inject(LayoutService);
-    private sidenavRef = inject(SidenavRef);
+    private panelRef = inject(PanelRef);
 
     /**
      * The navigation shows this array of buttons.
@@ -73,44 +73,44 @@ export class NavigationComponent {
     readonly buttons = input.required<Array<NavigationButton>>();
 
     /**
-     * Whether the buttons show their tooltip as a label next to the icon, and mark the button of the open sidenav.
+     * Whether the buttons show their tooltip as a label next to the icon, and mark the button of the open panel.
      */
     readonly labelled = input(false);
 
     /**
-     * Load a component into the sidenav, or close the sidenav if it shows exactly this component.
+     * Load a component into the panel, or close the panel if it shows exactly this component.
      * If it shows a component that this one opened, e.g., a sub collection of the data catalog, it goes back to this one.
      */
-    toggleComponent(sidenavConfig: SidenavConfig): void {
-        const shown = this.layoutService.visibleSidenavContent()?.component === sidenavConfig.component;
-        this.layoutService.setSidenavContentComponent(shown ? undefined : sidenavConfig);
+    toggleComponent(panelConfig: PanelConfig): void {
+        const shown = this.layoutService.visiblePanel()?.component === panelConfig.component;
+        this.layoutService.setPanel(shown ? undefined : panelConfig);
     }
 
     /**
-     * Whether the sidenav shows the component of `sidenavConfig`, or one that it opened.
-     * A sidenav that the map mode hides is not active, so that its button shows it again.
+     * Whether the panel shows the component of `panelConfig`, or one that it opened.
+     * A panel that the map mode hides is not active, so that its button shows it again.
      */
-    isActive(sidenavConfig?: SidenavConfig): boolean {
-        const visibleSidenavConfig = this.layoutService.visibleSidenavContent();
-        if (!sidenavConfig || !visibleSidenavConfig) {
+    isActive(panelConfig?: PanelConfig): boolean {
+        const visiblePanelConfig = this.layoutService.visiblePanel();
+        if (!panelConfig || !visiblePanelConfig) {
             return false;
         }
 
-        const currentComponent = visibleSidenavConfig.component;
-        const parentComponent = this.sidenavRef.getBackButtonComponent()?.component;
-        return currentComponent === sidenavConfig.component || parentComponent === sidenavConfig.component;
+        const currentComponent = visiblePanelConfig.component;
+        const parentComponent = this.panelRef.getBackButtonComponent()?.component;
+        return currentComponent === panelConfig.component || parentComponent === panelConfig.component;
     }
 
     /**
-     * Map the sidenavConfig to a color role for the button
+     * Map the panelConfig to a color role for the button
      */
-    buttonColor(sidenavConfig?: SidenavConfig): NavigationButtonColor | undefined {
+    buttonColor(panelConfig?: PanelConfig): NavigationButtonColor | undefined {
         // the labelled buttons mark the active button with a background instead
         if (this.labelled()) {
             return undefined;
         }
 
-        return this.isActive(sidenavConfig) ? 'primary' : undefined;
+        return this.isActive(panelConfig) ? 'primary' : undefined;
     }
 
     /**
@@ -120,23 +120,23 @@ export class NavigationComponent {
         userService: UserService,
         layoutService: LayoutService,
         config: CoreConfig,
-        loginSidenavConfig?: SidenavConfig,
+        loginPanelConfig?: PanelConfig,
     ): NavigationButton {
-        loginSidenavConfig = loginSidenavConfig ?? {component: OidcComponent};
+        loginPanelConfig = loginPanelConfig ?? {component: OidcComponent};
         return {
-            sidenavConfig: loginSidenavConfig,
+            panelConfig: loginPanelConfig,
             icon: {
                 type: 'observableIcon',
                 name: userService.isGuestUserStream().pipe(map((isGuest) => (isGuest ? 'person_outline' : 'person'))),
             },
             tooltip: '',
             tooltipObservable: userService.isGuestUserStream().pipe(map((isGuest) => (isGuest ? 'Login' : 'User Account'))),
-            colorObservable: combineLatest([userService.isGuestUserStream(), layoutService.getSidenavContentComponentStream()]).pipe(
+            colorObservable: combineLatest([userService.isGuestUserStream(), layoutService.getPanelStream()]).pipe(
                 distinctUntilChanged(),
-                mergeScan<[boolean, SidenavConfig | undefined], [boolean, NavigationButtonColor | undefined]>(
+                mergeScan<[boolean, PanelConfig | undefined], [boolean, NavigationButtonColor | undefined]>(
                     // abort inner observable when new source event arises
-                    ([wasGuest, _state], [isGuest, sidenavConfig], _index) => {
-                        if (sidenavConfig?.component === loginSidenavConfig?.component) {
+                    ([wasGuest, _state], [isGuest, panelConfig], _index) => {
+                        if (panelConfig?.component === loginPanelConfig?.component) {
                             return observableOf([isGuest, 'primary']);
                         } else if (!wasGuest && isGuest) {
                             // show the tertiary color for some time
@@ -160,7 +160,7 @@ export class NavigationComponent {
 
     static createLoadingButton(tooltip: string): NavigationButton {
         return {
-            sidenavConfig: undefined,
+            panelConfig: undefined,
             icon: {
                 type: 'loading',
             },
@@ -168,9 +168,9 @@ export class NavigationComponent {
         };
     }
 
-    static createAddDataButton(addDataConfig: SidenavConfig): NavigationButton {
+    static createAddDataButton(addDataConfig: PanelConfig): NavigationButton {
         return {
-            sidenavConfig: addDataConfig,
+            panelConfig: addDataConfig,
             icon: {
                 type: 'icon',
                 name: 'add_circle',

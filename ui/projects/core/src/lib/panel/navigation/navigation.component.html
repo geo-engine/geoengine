@@ -1,16 +1,16 @@
 <div class="buttons">
     @for (button of buttons(); track button.tooltip) {
-        @let color = button.colorObservable ? (button.colorObservable | async) : buttonColor(button.sidenavConfig);
+        @let color = button.colorObservable ? (button.colorObservable | async) : buttonColor(button.panelConfig);
         @let tooltip = (button.tooltipObservable ? (button.tooltipObservable | async) : button.tooltip) | stringSanitizer;
-        @let active = isActive(button.sidenavConfig);
+        @let active = isActive(button.panelConfig);
         @if (labelled()) {
             <button
                 mat-button
                 class="labelled-button"
                 [class]="color ? 'geoengine-' + color : ''"
                 [class.active]="active"
-                [attr.aria-pressed]="button.sidenavConfig ? active : undefined"
-                (click)="button.sidenavConfig ? toggleComponent(button.sidenavConfig) : undefined"
+                [attr.aria-pressed]="button.panelConfig ? active : undefined"
+                (click)="button.panelConfig ? toggleComponent(button.panelConfig) : undefined"
             >
                 <!-- the icons are direct children, so that the button places them in front of the label -->
                 @if (button.icon.type === 'icon') {
@@ -32,8 +32,8 @@
                 mat-icon-button
                 [class]="color ? 'geoengine-' + color : ''"
                 [attr.aria-label]="tooltip"
-                [attr.aria-pressed]="button.sidenavConfig ? active : undefined"
-                (click)="button.sidenavConfig ? toggleComponent(button.sidenavConfig) : undefined"
+                [attr.aria-pressed]="button.panelConfig ? active : undefined"
+                (click)="button.panelConfig ? toggleComponent(button.panelConfig) : undefined"
                 [matTooltip]="tooltip"
                 matTooltipPosition="below"
             >

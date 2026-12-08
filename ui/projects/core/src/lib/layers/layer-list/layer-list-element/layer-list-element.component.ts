@@ -174,7 +174,7 @@ export class LayerListElementComponent {
     }
 
     showSymbologyEditor(layer: Layer): void {
-        this.layoutService.setSidenavContentComponent({component: SymbologyEditorComponent, config: {layer}});
+        this.layoutService.setPanel({component: SymbologyEditorComponent, config: {layer}});
     }
 
     getBands(layer: Layer): Observable<Array<RasterBandDescriptor>> {
@@ -209,7 +209,7 @@ export class LayerListElementComponent {
     }
 
     showDownload(layer: Layer): void {
-        this.layoutService.setSidenavContentComponent({component: DownloadLayerComponent, config: {layer}});
+        this.layoutService.setPanel({component: DownloadLayerComponent, config: {layer}});
     }
 
     rasterSymbology(layer: Layer): RasterSymbology {

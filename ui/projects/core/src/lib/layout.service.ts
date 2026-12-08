@@ -3,18 +3,18 @@ import {combineLatest, BehaviorSubject, Observable} from 'rxjs';
 import {distinctUntilChanged, map} from 'rxjs/operators';
 import {LayoutService as CommonLayoutService} from '@geoengine/common';
 
-export interface SidenavConfig {
+export interface PanelConfig {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     component: Type<any>;
     keepParent?: boolean;
-    parent?: SidenavConfig;
+    parent?: PanelConfig;
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     config?: Record<string, any>;
 }
 
 /**
  * The panels that the map mode hides and restores afterwards.
- * The sidenav keeps its content and is only hidden, so that its component keeps its state, see `mapMode`.
+ * The panel keeps its content and is only hidden, so that its component keeps its state, see `mapMode`.
  */
 interface PanelState {
     layerListVisible: boolean;
@@ -48,19 +48,19 @@ export class LayoutService extends CommonLayoutService {
     private layerDetailViewHeightPercentage$ = new BehaviorSubject<number>(1 / 3);
 
     /**
-     *  Sidenav content
+     *  Panel content
      */
-    private sidenavContentComponent$ = new BehaviorSubject<SidenavConfig | undefined>(undefined);
-    private readonly sidenavContent = signal<SidenavConfig | undefined>(undefined);
+    private panel$ = new BehaviorSubject<PanelConfig | undefined>(undefined);
+    private readonly panelContent = signal<PanelConfig | undefined>(undefined);
 
     /** The state of the panels before the map mode hid them, if the map mode is active. */
     private readonly panelStateBeforeMapMode = signal<PanelState | undefined>(undefined);
 
-    /** Whether the map mode hides all panels. The sidenav keeps its content, so its view hides it while this is true. */
+    /** Whether the map mode hides all panels. The panel keeps its content, so its view hides it while this is true. */
     readonly mapMode = computed(() => this.panelStateBeforeMapMode() !== undefined);
 
-    /** The content of the sidenav that is visible: none while the map mode hides the sidenav. */
-    readonly visibleSidenavContent = computed(() => (this.mapMode() ? undefined : this.sidenavContent()));
+    /** The content of the panel that is visible: none while the map mode hides the panel. */
+    readonly visiblePanel = computed(() => (this.mapMode() ? undefined : this.panelContent()));
 
     /**
      * Calculate the height of the expanded layer detail view.
@@ -74,28 +74,28 @@ export class LayoutService extends CommonLayoutService {
     }
 
     /**
-     * Which component to show in the sidenav?
+     * Which component to show in the panel?
      */
-    getSidenavContentComponentStream(): Observable<SidenavConfig | undefined> {
-        return this.sidenavContentComponent$.pipe(distinctUntilChanged());
+    getPanelStream(): Observable<PanelConfig | undefined> {
+        return this.panel$.pipe(distinctUntilChanged());
     }
 
     /**
-     * Which component does the sidenav show?
+     * Which component does the panel show?
      */
-    getSidenavContentComponent(): SidenavConfig | undefined {
-        return this.sidenavContentComponent$.value;
+    getPanel(): PanelConfig | undefined {
+        return this.panel$.value;
     }
 
     /**
-     * Set the new Component to show in the sidenav
+     * Set the new Component to show in the panel
      */
-    setSidenavContentComponent(sidenavConfig: SidenavConfig | undefined): void {
-        if (sidenavConfig) {
+    setPanel(panelConfig: PanelConfig | undefined): void {
+        if (panelConfig) {
             this.leaveMapMode();
         }
-        this.sidenavContentComponent$.next(sidenavConfig);
-        this.sidenavContent.set(sidenavConfig);
+        this.panel$.next(panelConfig);
+        this.panelContent.set(panelConfig);
     }
 
     /**

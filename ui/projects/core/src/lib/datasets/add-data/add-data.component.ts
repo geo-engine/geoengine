@@ -4,8 +4,8 @@ import {MatNavList, MatListItem, MatListItemIcon, MatListItemTitle, MatListItemL
 import {concatMap, first, from, Observable, range, reduce, takeWhile} from 'rxjs';
 import {LayersService} from '@geoengine/common';
 import {LayerCollectionSelectionComponent} from '../../layer-collections/layer-collection-selection.component';
-import {LayoutService, SidenavConfig} from '../../layout.service';
-import {SidenavHeaderComponent} from '../../sidenav/sidenav-header/sidenav-header.component';
+import {LayoutService, PanelConfig} from '../../layout.service';
+import {PanelHeaderComponent} from '../../panel/panel-header/panel-header.component';
 import {AddProcessingGraphComponent} from '../add-processing-graph/add-processing-graph.component';
 import {DrawFeaturesComponent} from '../draw-features/draw-features.component';
 import {UploadComponent} from '../upload/upload.component';
@@ -15,7 +15,7 @@ export interface AddDataButton {
     description: string;
     icon?: string;
     iconSrc?: string;
-    sidenavConfig: SidenavConfig | undefined;
+    panelConfig: PanelConfig | undefined;
     // TODO: restrict registered/anonymous? Tie to role/groups?
 }
 
@@ -24,7 +24,7 @@ export interface AddDataButton {
     templateUrl: './add-data.component.html',
     styleUrls: ['./add-data.component.scss'],
     changeDetection: ChangeDetectionStrategy.OnPush,
-    imports: [SidenavHeaderComponent, MatNavList, MatListItem, MatListItemIcon, MatIcon, MatListItemTitle, MatListItemLine],
+    imports: [PanelHeaderComponent, MatNavList, MatListItem, MatListItemIcon, MatIcon, MatListItemTitle, MatListItemLine],
 })
 export class AddDataComponent {
     protected readonly layoutService = inject(LayoutService);
@@ -35,14 +35,14 @@ export class AddDataComponent {
     readonly buttons = input.required<Array<AddDataButton>>();
 
     /**
-     * Load a selected component into the sidenav
+     * Load a selected component into the panel
      */
-    setComponent(sidenavConfig: SidenavConfig | undefined): void {
-        if (!sidenavConfig) {
+    setComponent(panelConfig: PanelConfig | undefined): void {
+        if (!panelConfig) {
             return;
         }
 
-        this.layoutService.setSidenavContentComponent(sidenavConfig);
+        this.layoutService.setPanel(panelConfig);
     }
 
     static createLayerRootCollectionButtons(layersService: LayersService): Observable<Array<AddDataButton>> {
@@ -59,7 +59,7 @@ export class AddDataComponent {
                     name: item.name,
                     description: item.description,
                     icon: 'layers',
-                    sidenavConfig: {
+                    panelConfig: {
                         component: LayerCollectionSelectionComponent,
                         keepParent: true,
                         config: {collectionId: item.id, collectionName: item.name},
@@ -75,7 +75,7 @@ export class AddDataComponent {
             name: 'Upload',
             description: 'Upload data from your local computer',
             icon: 'publish',
-            sidenavConfig: {component: UploadComponent, keepParent: true},
+            panelConfig: {component: UploadComponent, keepParent: true},
         };
     }
 
@@ -87,7 +87,7 @@ export class AddDataComponent {
             name: 'Draw Features',
             description: 'Draw features on the map',
             icon: 'create',
-            sidenavConfig: {component: DrawFeaturesComponent, keepParent: true},
+            panelConfig: {component: DrawFeaturesComponent, keepParent: true},
         };
     }
 
@@ -99,7 +99,7 @@ export class AddDataComponent {
             name: 'Add Processing Graph by Id',
             description: 'Add a processing graph by its id',
             icon: 'build',
-            sidenavConfig: {component: AddProcessingGraphComponent, keepParent: true},
+            panelConfig: {component: AddProcessingGraphComponent, keepParent: true},
         };
     }
 }

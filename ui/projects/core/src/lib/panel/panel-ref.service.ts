@@ -1,15 +1,15 @@
 import {Injectable, ElementRef, OutputEmitterRef} from '@angular/core';
 import {BehaviorSubject, Observable, Subject, Subscription} from 'rxjs';
 import {map} from 'rxjs/operators';
-import {SidenavConfig} from '../layout.service';
+import {PanelConfig} from '../layout.service';
 
 /**
- * This service provides means to interact with the sidenav container component.
+ * This service provides means to interact with the panel container component.
  */
 @Injectable()
-export class SidenavRef {
+export class PanelRef {
     private title$ = new BehaviorSubject<string | undefined>(undefined);
-    private backButtonComponent$ = new BehaviorSubject<SidenavConfig | undefined>(undefined);
+    private backButtonComponent$ = new BehaviorSubject<PanelConfig | undefined>(undefined);
 
     private searchElements$ = new BehaviorSubject<readonly ElementRef[] | undefined>(undefined);
     private searchElementsSubscription?: Subscription;
@@ -34,26 +34,26 @@ export class SidenavRef {
     /**
      * Set the component that should be loaded upon clicking "back"
      */
-    setBackButtonComponent(component: SidenavConfig | undefined): void {
+    setBackButtonComponent(component: PanelConfig | undefined): void {
         this.backButtonComponent$.next(component);
     }
 
     /**
      * Get events upon back button component changes
      */
-    getBackButtonComponentStream(): Observable<SidenavConfig | undefined> {
+    getBackButtonComponentStream(): Observable<PanelConfig | undefined> {
         return this.backButtonComponent$;
     }
 
     /**
      * Retrieve the current back button component
      */
-    getBackButtonComponent(): SidenavConfig | undefined {
+    getBackButtonComponent(): PanelConfig | undefined {
         return this.backButtonComponent$.getValue();
     }
 
     /**
-     * Setup the search via the `SidenavSearchComponent`
+     * Setup the search via the `PanelSearchComponent`
      *
      * @param contentChildren provides a reference to a `QueryList`
      * @param searchString$ this emits search inputs to upon changes to the query list
@@ -80,14 +80,14 @@ export class SidenavRef {
     }
 
     /**
-     * Retrieve the current `SidenavSearchComponent` as a stream
+     * Retrieve the current `PanelSearchComponent` as a stream
      */
     getSearchComponentStream(): Observable<readonly ElementRef[] | undefined> {
         return this.searchElements$;
     }
 
     /**
-     * Retrieve the existence of a `SidenavSearchComponent` as a stream of indicators
+     * Retrieve the existence of a `PanelSearchComponent` as a stream of indicators
      */
     hasSearchComponentStream(): Observable<boolean> {
         return this.searchElements$.pipe(map((elements) => elements !== undefined));
@@ -101,14 +101,14 @@ export class SidenavRef {
     }
 
     /**
-     * Close the sidenav
+     * Close the panel
      */
     close(): void {
         this.close$.next();
     }
 
     /**
-     * Get a stream to react on sidenav close actions.
+     * Get a stream to react on panel close actions.
      */
     getCloseStream(): Observable<void> {
         return this.close$;

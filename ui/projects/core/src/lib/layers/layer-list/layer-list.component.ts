@@ -12,7 +12,7 @@ import {Layer, NotificationService} from '@geoengine/common';
 import {CoreConfig} from '../../config.service';
 import {LayerListElementComponent} from './layer-list-element/layer-list-element.component';
 import {AddDataComponent} from '../../datasets/add-data/add-data.component';
-import {LayoutService, SidenavConfig} from '../../layout.service';
+import {LayoutService, PanelConfig} from '../../layout.service';
 import {MapService} from '../../map/map.service';
 import {ProjectService} from '../../project/project.service';
 
@@ -48,9 +48,9 @@ export class LayerListComponent implements OnDestroy {
 
     /**
      * The empty list shows a button to trigger the generation of a first layer.
-     * This sidenav config is called to present a date listing or a similar dialog in the sidenav.
+     * This panel config is called to present a date listing or a similar dialog in the panel.
      */
-    readonly addAFirstLayerSidenavConfig = input<SidenavConfig | undefined>({component: AddDataComponent});
+    readonly addAFirstLayerPanelConfig = input<PanelConfig | undefined>({component: AddDataComponent});
 
     /**
      * sends if the layerlist should be visible

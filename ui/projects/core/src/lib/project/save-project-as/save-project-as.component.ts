@@ -5,7 +5,7 @@ import {MatButton} from '@angular/material/button';
 import {MatFormField, MatInput, MatHint} from '@angular/material/input';
 import {BehaviorSubject} from 'rxjs';
 import {geoengineValidators, NotificationService, FxLayoutDirective, FxFlexDirective} from '@geoengine/common';
-import {SidenavHeaderComponent} from '../../sidenav/sidenav-header/sidenav-header.component';
+import {PanelHeaderComponent} from '../../panel/panel-header/panel-header.component';
 import {ProjectService} from '../project.service';
 
 @Component({
@@ -14,7 +14,7 @@ import {ProjectService} from '../project.service';
     styleUrls: ['./save-project-as.component.scss'],
     changeDetection: ChangeDetectionStrategy.OnPush,
     imports: [
-        SidenavHeaderComponent,
+        PanelHeaderComponent,
         FormsModule,
         ReactiveFormsModule,
         FxLayoutDirective,

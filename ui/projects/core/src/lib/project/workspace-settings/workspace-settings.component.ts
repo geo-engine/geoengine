@@ -4,7 +4,7 @@ import {MatIconModule} from '@angular/material/icon';
 import {MatListModule} from '@angular/material/list';
 import {map} from 'rxjs';
 import {LayoutService} from '../../layout.service';
-import {SidenavHeaderComponent} from '../../sidenav/sidenav-header/sidenav-header.component';
+import {PanelHeaderComponent} from '../../panel/panel-header/panel-header.component';
 import {IfGuestDirective} from '../../util/directives/if-guest.directive';
 import {IfLoggedInDirective} from '../../util/directives/if-logged-in.directive';
 import {BasemapSelectorComponent} from '../basemap-selector/basemap-selector.component';
@@ -20,7 +20,7 @@ import {SaveProjectAsComponent} from '../save-project-as/save-project-as.compone
     templateUrl: './workspace-settings.component.html',
     styleUrls: ['./workspace-settings.component.scss'],
     changeDetection: ChangeDetectionStrategy.OnPush,
-    imports: [MatListModule, MatIconModule, SidenavHeaderComponent, IfGuestDirective, IfLoggedInDirective],
+    imports: [MatListModule, MatIconModule, PanelHeaderComponent, IfGuestDirective, IfLoggedInDirective],
 })
 export class WorkspaceSettingsComponent {
     protected layoutService = inject(LayoutService);
@@ -29,26 +29,26 @@ export class WorkspaceSettingsComponent {
     readonly projectName = toSignal(this.projectService.getProjectStream().pipe(map((project) => project.name)));
 
     loadSpatialReferenceDialog(): void {
-        this.layoutService.setSidenavContentComponent({component: ChangeSpatialReferenceComponent, keepParent: true});
+        this.layoutService.setPanel({component: ChangeSpatialReferenceComponent, keepParent: true});
     }
 
     loadNewProjectDialog(): void {
-        this.layoutService.setSidenavContentComponent({component: NewProjectComponent, keepParent: true});
+        this.layoutService.setPanel({component: NewProjectComponent, keepParent: true});
     }
 
     loadChangeProjectDialog(): void {
-        this.layoutService.setSidenavContentComponent({component: LoadProjectComponent, keepParent: true});
+        this.layoutService.setPanel({component: LoadProjectComponent, keepParent: true});
     }
 
     loadSaveAsDialog(): void {
-        this.layoutService.setSidenavContentComponent({component: SaveProjectAsComponent, keepParent: true});
+        this.layoutService.setPanel({component: SaveProjectAsComponent, keepParent: true});
     }
 
     loadNotificationsDialog(): void {
-        this.layoutService.setSidenavContentComponent({component: NotificationsComponent, keepParent: true});
+        this.layoutService.setPanel({component: NotificationsComponent, keepParent: true});
     }
 
     loadBasemapDialog(): void {
-        this.layoutService.setSidenavContentComponent({component: BasemapSelectorComponent, keepParent: true});
+        this.layoutService.setPanel({component: BasemapSelectorComponent, keepParent: true});
     }
 }

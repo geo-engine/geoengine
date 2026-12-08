@@ -19,8 +19,8 @@ import {
     errorMessage,
 } from '@geoengine/common';
 import {UUID} from '../../backend/backend.model';
+import {PanelHeaderComponent} from '../../panel/panel-header/panel-header.component';
 import {ProjectService} from '../../project/project.service';
-import {SidenavHeaderComponent} from '../../sidenav/sidenav-header/sidenav-header.component';
 import {DatasetService} from '../dataset.service';
 import {DragAndDropComponent} from '../drag-and-drop/drag-and-drop.component';
 
@@ -36,7 +36,7 @@ interface NameDescription {
     styleUrls: ['./upload.component.scss'],
     changeDetection: ChangeDetectionStrategy.OnPush,
     imports: [
-        SidenavHeaderComponent,
+        PanelHeaderComponent,
         MatStepper,
         MatStep,
         MatStepLabel,

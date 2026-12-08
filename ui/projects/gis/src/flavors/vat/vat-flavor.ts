@@ -56,7 +56,7 @@ export const APP_FLAVOR: AppFlavor<VatConfig> = {
     },
     additionalNavigationButtons: [
         {
-            sidenavConfig: {component: HelpComponent},
+            panelConfig: {component: HelpComponent},
             icon: {
                 type: 'icon',
                 name: 'help',

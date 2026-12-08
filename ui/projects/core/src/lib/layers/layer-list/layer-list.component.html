@@ -3,11 +3,11 @@
         <div cdkDropList class="layer-list" (cdkDropListDropped)="drop($event)">
             @if ((projectService.getLayerStream() | async)?.length === 0) {
                 <div class="layer-list-box">
-                    @if (addAFirstLayerSidenavConfig(); as addAFirstLayerSidenavConfig) {
+                    @if (addAFirstLayerPanelConfig(); as addAFirstLayerPanelConfig) {
                         <button
                             mat-button
                             class="no-layer"
-                            (click)="layoutService.setSidenavContentComponent(addAFirstLayerSidenavConfig)"
+                            (click)="layoutService.setPanel(addAFirstLayerPanelConfig)"
                             matTooltip="Add New Data"
                             matTooltipPosition="after"
                             [matTooltipShowDelay]="config.DELAYS.TOOLTIP"
@@ -16,7 +16,7 @@
                             add a first layer
                         </button>
                     }
-                    @if (addAFirstLayerSidenavConfig() === undefined) {
+                    @if (addAFirstLayerPanelConfig() === undefined) {
                         <mat-spinner class="add-first-layer-spinner" diameter="24"></mat-spinner>
                     }
                 </div>

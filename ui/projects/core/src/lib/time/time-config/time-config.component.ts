@@ -10,8 +10,8 @@ import moment from 'moment';
 import {Observable, Subscription} from 'rxjs';
 import {Time, TimeInterval, TimeStepDuration, CommonModule} from '@geoengine/common';
 import {CoreConfig} from '../../config.service';
+import {PanelHeaderComponent} from '../../panel/panel-header/panel-header.component';
 import {ProjectService} from '../../project/project.service';
-import {SidenavHeaderComponent} from '../../sidenav/sidenav-header/sidenav-header.component';
 
 export interface TimeConfigForm {
     timeInterval: FormControl<TimeInterval>;
@@ -23,7 +23,7 @@ export interface TimeConfigForm {
     styleUrls: ['./time-config.component.scss'],
     changeDetection: ChangeDetectionStrategy.OnPush,
     imports: [
-        SidenavHeaderComponent,
+        PanelHeaderComponent,
         MatCard,
         MatCardHeader,
         MatCardTitle,

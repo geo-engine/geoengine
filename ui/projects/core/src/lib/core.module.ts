@@ -100,6 +100,10 @@ import {StatisticsPlotComponent} from './operators/dialogs/statistics-plot/stati
 import {TemporalRasterAggregationComponent} from './operators/dialogs/temporal-raster-aggregation/temporal-raster-aggregation.component';
 import {TimeShiftComponent} from './operators/dialogs/time-shift/time-shift.component';
 import {VectorExpressionComponent} from './operators/dialogs/vector-expression/vector-expression.component';
+import {NavigationComponent} from './panel/navigation/navigation.component';
+import {PanelContainerComponent} from './panel/panel-container/panel-container.component';
+import {PanelHeaderComponent} from './panel/panel-header/panel-header.component';
+import {PanelSearchComponent, PanelSearchRightDirective} from './panel/panel-search/panel-search.component';
 import {PlotDetailViewComponent} from './plots/plot-detail-view/plot-detail-view.component';
 import {PlotListComponent} from './plots/plot-list/plot-list.component';
 import {PlotListEntryComponent} from './plots/plot-list-entry/plot-list-entry.component';
@@ -114,10 +118,6 @@ import {LineageGraphComponent} from './provenance/lineage-graph/lineage-graph.co
 import {ProvenanceTableComponent} from './provenance/table/provenance-table.component';
 import {SheetBarComponent} from './sheet/sheet-bar.component';
 import {SheetComponent} from './sheet/sheet.component';
-import {NavigationComponent} from './sidenav/navigation/navigation.component';
-import {SidenavContainerComponent} from './sidenav/sidenav-container/sidenav-container.component';
-import {SidenavHeaderComponent} from './sidenav/sidenav-header/sidenav-header.component';
-import {SidenavSearchComponent, SidenavSearchRightDirective} from './sidenav/sidenav-search/sidenav-search.component';
 import {TaskListComponent} from './tasks/task-list/task-list.component';
 import {SmallTimeInteractionComponent} from './time/small-time-interaction/small-time-interaction.component';
 import {TimeConfigComponent} from './time/time-config/time-config.component';
@@ -242,9 +242,9 @@ const CORE_COMPONENTS = [
     RolesComponent,
     SaveProjectAsComponent,
     ScatterplotOperatorComponent,
-    SidenavContainerComponent,
-    SidenavSearchComponent,
-    SidenavSearchRightDirective,
+    PanelContainerComponent,
+    PanelSearchComponent,
+    PanelSearchRightDirective,
     SmallTimeInteractionComponent,
     StatisticsPlotComponent,
     SymbologyCreatorComponent,
@@ -279,7 +279,7 @@ const CORE_COMPONENT_IMPORTS = [
     OperatorOutputNameComponent,
     RasterLegendComponent,
     RasterLegendViewComponent,
-    SidenavHeaderComponent,
+    PanelHeaderComponent,
     WorkspaceSettingsComponent,
 ];
 

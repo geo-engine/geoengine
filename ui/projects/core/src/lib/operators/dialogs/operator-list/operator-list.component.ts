@@ -12,8 +12,8 @@ import {BehaviorSubject, combineLatest, Observable, ReplaySubject} from 'rxjs';
 import {map} from 'rxjs/operators';
 import {createIconDataUrl} from '@geoengine/common';
 import {LayoutService} from '../../../layout.service';
-import {SidenavHeaderComponent} from '../../../sidenav/sidenav-header/sidenav-header.component';
-import {SidenavSearchComponent} from '../../../sidenav/sidenav-search/sidenav-search.component';
+import {PanelHeaderComponent} from '../../../panel/panel-header/panel-header.component';
+import {PanelSearchComponent} from '../../../panel/panel-search/panel-search.component';
 import {HighlightPipe} from '../../../util/pipes/highlight.pipe';
 import {SafeHtmlPipe} from '../../../util/pipes/safe-html.pipe';
 import {BandNeighborhoodAggregateComponent} from '../band-neighborhood-aggregate/band-neighborhood-aggregate.component';
@@ -77,8 +77,8 @@ export type OperatorListButtonGroups = Array<{
     styleUrls: ['./operator-list.component.scss'],
     changeDetection: ChangeDetectionStrategy.OnPush,
     imports: [
-        SidenavHeaderComponent,
-        SidenavSearchComponent,
+        PanelHeaderComponent,
+        PanelSearchComponent,
         MatNavList,
         MatListSubheaderCssMatStyler,
         MatListItem,
@@ -392,10 +392,10 @@ export class OperatorListComponent implements OnInit, OnChanges {
     }
 
     /**
-     * Load a selected dialog into the sidenav
+     * Load a selected dialog into the panel
      */
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     load(component: Type<any>, config?: Record<string, any>): void {
-        this.layoutService.setSidenavContentComponent({component, config, keepParent: true});
+        this.layoutService.setPanel({component, config, keepParent: true});
     }
 }

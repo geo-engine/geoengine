@@ -24,25 +24,25 @@ import {MatToolbar} from '@angular/material/toolbar';
 import {MatTooltip} from '@angular/material/tooltip';
 import {Subscription, combineLatest} from 'rxjs';
 import {map} from 'rxjs/operators';
-import {LayoutService, SidenavConfig} from '../../layout.service';
-import {SidenavRef} from '../sidenav-ref.service';
+import {LayoutService, PanelConfig} from '../../layout.service';
+import {PanelRef} from '../panel-ref.service';
 
 /**
- * This is a container component that encapsulates sidenav components, dialogs, etc. and
+ * This is a container component that encapsulates panel components, dialogs, etc. and
  * provides common functionality, e.g. a search component and back buttons.
  *
  * The functionality can be triggered by using specific components,
- * e.g., `SidenavHeaderComponent` or `SidenavSearchComponent`.
+ * e.g., `PanelHeaderComponent` or `PanelSearchComponent`.
  */
 @Component({
-    selector: 'geoengine-sidenav-container',
-    templateUrl: './sidenav-container.component.html',
-    styleUrls: ['./sidenav-container.component.scss'],
+    selector: 'geoengine-panel-container',
+    templateUrl: './panel-container.component.html',
+    styleUrls: ['./panel-container.component.scss'],
     changeDetection: ChangeDetectionStrategy.OnPush,
     imports: [MatToolbar, MatIconButton, MatTooltip, MatIcon, MatFormField, MatPrefix, MatLabel, MatInput, FormsModule, AsyncPipe],
 })
-export class SidenavContainerComponent implements OnInit, AfterViewInit, OnDestroy {
-    readonly sidenavRef = inject(SidenavRef);
+export class PanelContainerComponent implements OnInit, AfterViewInit, OnDestroy {
+    readonly panelRef = inject(PanelRef);
     readonly layoutService = inject(LayoutService);
     private readonly renderer = inject(Renderer2);
 
@@ -56,9 +56,9 @@ export class SidenavContainerComponent implements OnInit, AfterViewInit, OnDestr
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     componentRef?: ComponentRef<any>;
 
-    sidenavPosition: 'start' | 'end';
+    panelPosition: 'start' | 'end';
 
-    private currentSidenavConfig?: SidenavConfig;
+    private currentPanelConfig?: PanelConfig;
 
     private subscriptions: Array<Subscription> = [];
 
@@ -69,18 +69,18 @@ export class SidenavContainerComponent implements OnInit, AfterViewInit, OnDestr
         const parentInjector = inject(Injector, {skipSelf: true});
 
         // without a `MatSidenav`, e.g., in a panel over the map, the container is at the end
-        const sidenav = parentInjector.get<MatSidenav | null>(MatSidenav, null);
+        const panel = parentInjector.get<MatSidenav | null>(MatSidenav, null);
 
-        this.sidenavPosition = sidenav?.position ?? 'end';
+        this.panelPosition = panel?.position ?? 'end';
     }
 
     ngOnInit(): void {
-        this.subscriptions.push(this.sidenavRef.getCloseStream().subscribe(() => this.close()));
+        this.subscriptions.push(this.panelRef.getCloseStream().subscribe(() => this.close()));
     }
 
     ngAfterViewInit(): void {
         this.subscriptions.push(
-            combineLatest([this.sidenavRef.getSearchComponentStream(), this.searchElements$])
+            combineLatest([this.panelRef.getSearchComponentStream(), this.searchElements$])
                 .pipe(
                     map(([elements, searchElementsQuery]): [readonly ElementRef[] | undefined, ViewContainerRef | undefined] => [
                         elements,
@@ -108,29 +108,29 @@ export class SidenavContainerComponent implements OnInit, AfterViewInit, OnDestr
     }
 
     /**
-     * Loads a component into the sidenav
+     * Loads a component into the panel
      * and sets up functionality, for instance, the back button
      * and the search config
      */
-    load(sidenavConfig?: SidenavConfig): void {
+    load(panelConfig?: PanelConfig): void {
         if (this.componentRef) {
             this.target().clear();
             this.componentRef.destroy();
         }
 
-        this.sidenavRef.setTitle(undefined);
+        this.panelRef.setTitle(undefined);
 
-        if (!sidenavConfig) {
-            this.sidenavRef.setBackButtonComponent(undefined);
-        } else if (sidenavConfig.parent) {
-            this.sidenavRef.setBackButtonComponent(sidenavConfig.parent);
-        } else if (sidenavConfig.keepParent) {
-            this.sidenavRef.setBackButtonComponent(this.currentSidenavConfig);
+        if (!panelConfig) {
+            this.panelRef.setBackButtonComponent(undefined);
+        } else if (panelConfig.parent) {
+            this.panelRef.setBackButtonComponent(panelConfig.parent);
+        } else if (panelConfig.keepParent) {
+            this.panelRef.setBackButtonComponent(this.currentPanelConfig);
         } else {
-            this.sidenavRef.setBackButtonComponent(undefined);
+            this.panelRef.setBackButtonComponent(undefined);
         }
 
-        this.sidenavRef.removeSearch();
+        this.panelRef.removeSearch();
         this.searchTerm = '';
 
         if (this.componentRef) {
@@ -138,13 +138,13 @@ export class SidenavContainerComponent implements OnInit, AfterViewInit, OnDestr
             this.componentRef.destroy();
         }
         const target = this.target();
-        if (target && sidenavConfig?.component) {
-            this.componentRef = target.createComponent(sidenavConfig.component);
+        if (target && panelConfig?.component) {
+            this.componentRef = target.createComponent(panelConfig.component);
 
-            if (sidenavConfig.config) {
-                for (const key in sidenavConfig.config) {
-                    if (Object.hasOwn(sidenavConfig.config, key)) {
-                        this.componentRef.setInput(key, sidenavConfig.config[key]);
+            if (panelConfig.config) {
+                for (const key in panelConfig.config) {
+                    if (Object.hasOwn(panelConfig.config, key)) {
+                        this.componentRef.setInput(key, panelConfig.config[key]);
                     }
                 }
             }
@@ -152,20 +152,20 @@ export class SidenavContainerComponent implements OnInit, AfterViewInit, OnDestr
             setTimeout(() => this.componentRef?.changeDetectorRef.markForCheck());
         }
 
-        this.currentSidenavConfig = sidenavConfig;
+        this.currentPanelConfig = panelConfig;
     }
 
     /**
-     * Close the sidenav
+     * Close the panel
      */
     close(): void {
-        this.layoutService.setSidenavContentComponent(undefined);
+        this.layoutService.setPanel(undefined);
     }
 
     /**
      * Return (load) to the component specified in `backButtonComponent$` of each component config
      */
     back(): void {
-        this.layoutService.setSidenavContentComponent(this.sidenavRef.getBackButtonComponent());
+        this.layoutService.setPanel(this.panelRef.getBackButtonComponent());
     }
 }

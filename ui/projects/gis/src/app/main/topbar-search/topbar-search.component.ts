@@ -151,7 +151,7 @@ export class TopbarSearchComponent {
         this.isPopupOpen.set(false);
         switch (result.kind) {
             case 'operator':
-                this.layoutService.setSidenavContentComponent({component: result.operator.component, config: result.operator.config});
+                this.layoutService.setPanel({component: result.operator.component, config: result.operator.config});
                 break;
             case 'layer':
                 void this.addLayer(result);

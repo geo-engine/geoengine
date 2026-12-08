@@ -78,12 +78,7 @@
                 <header class="card-header">
                     <h2 id="layer-card-title">Layers</h2>
                     @if (addDataConfig | async; as addDataConfig) {
-                        <button
-                            mat-icon-button
-                            aria-label="Add data"
-                            matTooltip="Add data"
-                            (click)="layoutService.setSidenavContentComponent(addDataConfig)"
-                        >
+                        <button mat-icon-button aria-label="Add data" matTooltip="Add data" (click)="layoutService.setPanel(addDataConfig)">
                             <mat-icon>add</mat-icon>
                         </button>
                     }
@@ -97,9 +92,7 @@
                         <mat-icon>chevron_left</mat-icon>
                     </button>
                 </header>
-                <geoengine-layer-list
-                    [addAFirstLayerSidenavConfig]="addDataConfig | async | valueDefault: undefined"
-                ></geoengine-layer-list>
+                <geoengine-layer-list [addAFirstLayerPanelConfig]="addDataConfig | async | valueDefault: undefined"></geoengine-layer-list>
             </section>
         } @else if (!layoutService.mapMode()) {
             <button mat-button class="layer-chip" geoengineOverlayTopStart (click)="layoutService.setLayerListVisibility(true)">
@@ -108,8 +101,8 @@
             </button>
         }
 
-        <aside class="panel-card" aria-label="Panel" [hidden]="!sidenavOpen() || layoutService.mapMode()" geoengineOverlayTopEnd>
-            <geoengine-sidenav-container></geoengine-sidenav-container>
+        <aside class="panel-card" aria-label="Panel" [hidden]="!panelOpen() || layoutService.mapMode()" geoengineOverlayTopEnd>
+            <geoengine-panel-container></geoengine-panel-container>
         </aside>
 
         <geoengine-map-info geoengineOverlayBottomStart [defaultMode]="config.COMPONENTS.MAP_INFO.DEFAULT_MODE"></geoengine-map-info>

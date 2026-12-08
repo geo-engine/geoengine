@@ -1,8 +1,8 @@
 import {firstValueFrom, of} from 'rxjs';
 import {describe, expect, it} from 'vitest';
-import {LAYER_DETAIL_VIEW_MIN_HEIGHT_PX, LayoutService, SidenavConfig} from './layout.service';
+import {LAYER_DETAIL_VIEW_MIN_HEIGHT_PX, LayoutService, PanelConfig} from './layout.service';
 
-class DummySidenavComponent {}
+class DummyPanelComponent {}
 
 describe('LayoutService', () => {
     describe('calculateLayerDetailViewHeight', () => {
@@ -28,13 +28,13 @@ describe('LayoutService', () => {
     });
 
     describe('map mode', () => {
-        const sidenavConfig: SidenavConfig = {component: DummySidenavComponent};
+        const panelConfig: PanelConfig = {component: DummyPanelComponent};
 
         it('hides all panels and restores them afterwards', () => {
             const layoutService = new LayoutService();
             layoutService.setLayerListVisibility(true);
             layoutService.setLayerDetailViewVisibility(true);
-            layoutService.setSidenavContentComponent(sidenavConfig);
+            layoutService.setPanel(panelConfig);
 
             layoutService.enterMapMode();
 
@@ -49,17 +49,17 @@ describe('LayoutService', () => {
             expect(layoutService.getLayerDetailViewVisibility()).toBe(true);
         });
 
-        it('keeps the content of the sidenav, so that its component keeps its state', () => {
+        it('keeps the content of the panel, so that its component keeps its state', () => {
             const layoutService = new LayoutService();
-            layoutService.setSidenavContentComponent(sidenavConfig);
+            layoutService.setPanel(panelConfig);
 
             layoutService.enterMapMode();
 
-            expect(layoutService.getSidenavContentComponent()).toBe(sidenavConfig);
+            expect(layoutService.getPanel()).toBe(panelConfig);
 
             layoutService.exitMapMode();
 
-            expect(layoutService.getSidenavContentComponent()).toBe(sidenavConfig);
+            expect(layoutService.getPanel()).toBe(panelConfig);
         });
 
         it('restores closed panels as closed', () => {
@@ -72,7 +72,7 @@ describe('LayoutService', () => {
 
             expect(layoutService.getLayerListVisibility()).toBe(false);
             expect(layoutService.getLayerDetailViewVisibility()).toBe(false);
-            expect(layoutService.getSidenavContentComponent()).toBeUndefined();
+            expect(layoutService.getPanel()).toBeUndefined();
         });
 
         it('ends without restoring when a panel opens', () => {
@@ -80,14 +80,14 @@ describe('LayoutService', () => {
             layoutService.setLayerListVisibility(true);
 
             layoutService.enterMapMode();
-            layoutService.setSidenavContentComponent(sidenavConfig);
+            layoutService.setPanel(panelConfig);
 
             expect(layoutService.mapMode()).toBe(false);
             expect(layoutService.getLayerListVisibility()).toBe(false);
 
             layoutService.exitMapMode();
 
-            expect(layoutService.getSidenavContentComponent()).toBe(sidenavConfig);
+            expect(layoutService.getPanel()).toBe(panelConfig);
         });
     });
 });

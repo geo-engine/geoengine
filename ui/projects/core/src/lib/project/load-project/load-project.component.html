@@ -1,4 +1,4 @@
-<geoengine-sidenav-header>Load Project</geoengine-sidenav-header>
+<geoengine-panel-header>Load Project</geoengine-panel-header>
 <form [formGroup]="form" (ngSubmit)="$event.preventDefault(); load()" fxLayout="column">
     @if ((loading$ | async) === false) {
         <mat-radio-group formControlName="projectId" fxFlex>

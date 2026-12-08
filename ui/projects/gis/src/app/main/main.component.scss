@@ -131,7 +131,7 @@ mat-toolbar.topbar {
     border-radius: 22px;
 }
 
-// as high as a sidenav, since its components fill the height, e.g., with lists that scroll
+// as high as a panel, since its components fill the height, e.g., with lists that scroll
 .panel-card {
     @extend %card;
 

@@ -1,5 +1,5 @@
-<geoengine-sidenav-header>Operators</geoengine-sidenav-header>
-<geoengine-sidenav-search (searchString)="searchString$.next($event)"></geoengine-sidenav-search>
+<geoengine-panel-header>Operators</geoengine-panel-header>
+<geoengine-panel-search (searchString)="searchString$.next($event)"></geoengine-panel-search>
 <mat-nav-list>
     @for (group of operatorGroups$ | async; track group) {
         <h3 matSubheader>{{ group.name }}</h3>

@@ -34,8 +34,8 @@ export class SmallTimeInteractionComponent {
         initialValue: {durationAmount: 1, durationUnit: 'months'}, // TODO: get from DEFAULTS?
     });
 
-    /** Whether the sidenav shows the time configuration */
-    readonly isTimeConfigOpen: Signal<boolean> = computed(() => this.layoutService.visibleSidenavContent()?.component === TimeConfigComponent);
+    /** Whether the panel shows the time configuration */
+    readonly isTimeConfigOpen: Signal<boolean> = computed(() => this.layoutService.visiblePanel()?.component === TimeConfigComponent);
 
     async timeForward(): Promise<void> {
         const time = await this.projectService.getTimeOnce();
@@ -53,6 +53,6 @@ export class SmallTimeInteractionComponent {
 
     /** Opens the time configuration, or closes it if it is open, like the buttons of the navigation */
     toggleTimeConfig(): void {
-        this.layoutService.setSidenavContentComponent(this.isTimeConfigOpen() ? undefined : {component: TimeConfigComponent});
+        this.layoutService.setPanel(this.isTimeConfigOpen() ? undefined : {component: TimeConfigComponent});
     }
 }

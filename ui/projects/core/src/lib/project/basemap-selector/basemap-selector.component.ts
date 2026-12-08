@@ -2,14 +2,14 @@ import {KeyValuePipe} from '@angular/common';
 import {Component, ChangeDetectionStrategy, inject} from '@angular/core';
 import {MatSelectModule} from '@angular/material/select';
 import {BasemapService} from '../../layers/basemap.service';
-import {SidenavHeaderComponent} from '../../sidenav/sidenav-header/sidenav-header.component';
+import {PanelHeaderComponent} from '../../panel/panel-header/panel-header.component';
 
 @Component({
     selector: 'geoengine-basemap-selector',
     templateUrl: './basemap-selector.component.html',
     styleUrls: ['./basemap-selector.component.scss'],
     changeDetection: ChangeDetectionStrategy.OnPush,
-    imports: [MatSelectModule, KeyValuePipe, SidenavHeaderComponent],
+    imports: [MatSelectModule, KeyValuePipe, PanelHeaderComponent],
 })
 export class BasemapSelectorComponent {
     protected basmapService = inject(BasemapService);

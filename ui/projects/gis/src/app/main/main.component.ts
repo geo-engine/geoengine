@@ -29,7 +29,7 @@ import {Layer, LayersService, UserService, AsyncNumberSanitizer, AsyncValueDefau
 import {
     AddDataComponent,
     AddDataButton,
-    SidenavContainerComponent,
+    PanelContainerComponent,
     LayoutService,
     ProjectService,
     NavigationButton,
@@ -41,7 +41,7 @@ import {
     OperatorListComponent,
     OperatorListButtonGroups,
     PlotListComponent,
-    SidenavConfig,
+    PanelConfig,
     TaskListComponent,
     CoreModule,
     FeatureSelection,
@@ -92,7 +92,7 @@ export class MainComponent implements OnInit, AfterViewInit {
     private readonly sheetService = inject(SheetService);
 
     readonly mapComponent = viewChild.required(MapContainerComponent);
-    readonly rightSidenavContainer = viewChild.required(SidenavContainerComponent);
+    readonly panelContainer = viewChild.required(PanelContainerComponent);
     private readonly topbar = viewChild.required<MatToolbar, ElementRef<HTMLElement>>(MatToolbar, {read: ElementRef});
     private readonly mapArea = viewChild.required<ElementRef<HTMLElement>>('mapArea');
 
@@ -103,12 +103,12 @@ export class MainComponent implements OnInit, AfterViewInit {
     readonly layerDetailViewVisible = toSignal(this.layoutService.getLayerDetailViewVisibilityStream(), {initialValue: false});
     private readonly layers = toSignal(this.projectService.getLayerStream(), {initialValue: []});
     readonly layerListVisible = toSignal(this.layoutService.getLayerListVisibilityStream(), {initialValue: true});
-    readonly sidenavOpen = signal(false);
+    readonly panelOpen = signal(false);
 
     readonly projectName = toSignal(this.projectService.getProjectStream().pipe(map((project) => project.name)));
     readonly layerCount = toSignal(this.projectService.getLayerStream().pipe(map((layers) => layers.length)), {initialValue: 0});
 
-    readonly addDataConfig = new BehaviorSubject<SidenavConfig | undefined>(undefined);
+    readonly addDataConfig = new BehaviorSubject<PanelConfig | undefined>(undefined);
     readonly navigationButtons = new ReplaySubject<Array<NavigationButton>>(1);
     /** The workspace and the account, which the top bar shows together */
     readonly accountButtons: Array<NavigationButton>;
@@ -134,7 +134,7 @@ export class MainComponent implements OnInit, AfterViewInit {
 
         this.accountButtons = [
             {
-                sidenavConfig: {component: WorkspaceSettingsComponent},
+                panelConfig: {component: WorkspaceSettingsComponent},
                 icon: {type: 'icon', name: 'settings'},
                 tooltip: 'Workspace',
                 tooltipObservable: this.projectService.getProjectStream().pipe(map((project) => `Workspace: ${project.name}`)),
@@ -145,7 +145,7 @@ export class MainComponent implements OnInit, AfterViewInit {
             ...(this.config.COMPONENTS.TASKS.AVAILABLE
                 ? [
                       {
-                          sidenavConfig: {component: TaskListComponent},
+                          panelConfig: {component: TaskListComponent},
                           icon: {type: 'icon', name: 'assignment'},
                           tooltip: 'Tasks',
                       } satisfies NavigationButton,
@@ -180,13 +180,11 @@ export class MainComponent implements OnInit, AfterViewInit {
     }
 
     ngAfterViewInit(): void {
-        this.layoutService.getSidenavContentComponentStream().subscribe((sidenavConfig) => {
-            this.rightSidenavContainer().load(sidenavConfig);
-            this.sidenavOpen.set(!!sidenavConfig);
+        this.layoutService.getPanelStream().subscribe((panelConfig) => {
+            this.panelContainer().load(panelConfig);
+            this.panelOpen.set(!!panelConfig);
         });
-        this.projectService
-            .getNewPlotStream()
-            .subscribe(() => this.layoutService.setSidenavContentComponent({component: PlotListComponent}));
+        this.projectService.getNewPlotStream().subscribe(() => this.layoutService.setPanel({component: PlotListComponent}));
 
         runInInjectionContext(this.injector, () => APP_FLAVOR.initialize?.(this.config.FLAVOR));
     }
@@ -305,7 +303,7 @@ export class MainComponent implements OnInit, AfterViewInit {
             map((addDataConfig) => [
                 addDataConfig ? NavigationComponent.createAddDataButton(addDataConfig) : NavigationComponent.createLoadingButton('Data'),
                 {
-                    sidenavConfig: {component: OperatorListComponent, config: {operators: this.operatorListButtons}},
+                    panelConfig: {component: OperatorListComponent, config: {operators: this.operatorListButtons}},
                     icon: {
                         type: 'icon',
                         name: 'account_tree',
@@ -313,7 +311,7 @@ export class MainComponent implements OnInit, AfterViewInit {
                     tooltip: 'Operators',
                 },
                 {
-                    sidenavConfig: {component: PlotListComponent},
+                    panelConfig: {component: PlotListComponent},
                     icon: {
                         type: 'icon',
                         name: 'equalizer',
@@ -324,7 +322,7 @@ export class MainComponent implements OnInit, AfterViewInit {
         );
     }
 
-    private createAddDataConfigStream(): Observable<SidenavConfig | undefined> {
+    private createAddDataConfigStream(): Observable<PanelConfig | undefined> {
         return this.userService.getSessionStream().pipe(
             mergeMap(() =>
                 concat(
@@ -359,7 +357,7 @@ export class MainComponent implements OnInit, AfterViewInit {
     // private async debugCallDialog(): Promise<void> {
     //     const core = await import('@geoengine/core');
 
-    //     this.layoutService.setSidenavContentComponent({
+    //     this.layoutService.setPanel({
     //         component: core.ClassHistogramOperatorComponent,
     //     });
     // }
