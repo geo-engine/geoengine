@@ -83,18 +83,7 @@ $_corners: (
         // `mat.theme` leaves out the shadows of the `mat-elevation-z*` classes, which then have none
         @include mat.core-color($theme);
 
-        @include mat.theme-overrides(
-            map.merge(
-                map.merge($brand-colors, $_corners),
-                (
-                    // white instead of the tinted surfaces of top bars, side navigations, cards and menus
-                    surface: #ffffff,
-                    surface-container-lowest: #ffffff,
-                    surface-container-low: #ffffff,
-                    surface-container: #ffffff
-                )
-            )
-        );
+        @include mat.theme-overrides(map.merge($brand-colors, $_corners));
 
         // Rectangular buttons and toggles instead of pills, so that they fit into toolbars and button rows.
         // Text, outlined and raised buttons without a `color` have the text color, as in Material 2, not the primary color.
@@ -184,6 +173,17 @@ $_corners: (
                 container-shape: 0,
             )
         );
+    }
+
+    // The pills of the active, hovered and focused items of navigation lists keep a distance to the edges and to each
+    // other, as the items of a navigation drawer in Material 3. The element selector outweighs the padding of `.mdc-list`.
+    mat-nav-list.mdc-list {
+        padding-inline: 8px;
+
+        > [mat-list-item],
+        > mat-list-item {
+            margin-block: 2px;
+        }
     }
 
     // Keep `color="primary|accent|warn"` of the shared libraries working: accent maps to tertiary, warn to error

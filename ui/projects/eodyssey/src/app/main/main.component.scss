@@ -90,10 +90,9 @@ mat-drawer {
         mat-nav-list {
             display: flex;
             flex-direction: column;
-            // The pill of the active item keeps a distance to the edges and to the other items, as in Material 3.
-            // The items have half of their padding, so that the navigation is not wider than without the distance.
-            gap: 4px;
-            padding: 8px;
+            // The theme keeps the pills of the items at a distance to the edges. The items have half of their padding,
+            // so that the navigation is not wider than without that distance.
+            padding-block: 8px;
             border-right: 1px solid var(--mat-sys-outline-variant);
 
             mat-list-item {
