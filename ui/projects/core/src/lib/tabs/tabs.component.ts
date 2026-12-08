@@ -6,6 +6,7 @@ import {MatIconButton} from '@angular/material/button';
 import {MatIcon} from '@angular/material/icon';
 import {MatTooltip} from '@angular/material/tooltip';
 import {LayoutService} from '../layout.service';
+import {clamp} from '../util/math';
 import {TabContent, TabsService} from './tabs.service';
 
 /** How far the pointer moves before a press on the handle resizes instead of collapsing */
@@ -18,7 +19,7 @@ export function sheetHeightPercentage(height: number, mapHeight: number): number
     if (mapHeight <= 0) {
         return 0;
     }
-    const percentage = Math.min(Math.max(height / mapHeight, 0), 1);
+    const percentage = clamp(height / mapHeight, 0, 1);
     return LayoutService.calculateLayerDetailViewHeight(percentage, mapHeight) / mapHeight;
 }
 
