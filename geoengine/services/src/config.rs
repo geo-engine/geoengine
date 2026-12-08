@@ -929,8 +929,12 @@ impl From<NativeReaderFetch> for Fetch {
 /// How JPEG 2000 files are read (`[raster.native_reader.jp2]`).
 #[derive(Debug, Deserialize, Clone)]
 pub struct NativeReaderJp2 {
-    #[serde(flatten)]
-    pub fetch: NativeReaderFetch,
+    // not a flattened `NativeReaderFetch`: serde's flatten does not take numbers from environment
+    // variables, which are strings
+    /// what an open fetches of a file's start, where its main header and tile index are
+    pub header_kb: u64,
+    /// the least a miss of a read downloads
+    pub fetch_kb: u64,
     /// threads of one tile decode
     pub decode_threads: NonZeroU16,
     /// hosts whose files are decoded in the server; `*` is every remote host, `local` the local
@@ -966,8 +970,8 @@ impl NativeRasterReader {
             ("limits.max_block_pixels", self.limits.max_block_pixels),
             ("cog.header_kb", self.cog.header_kb),
             ("cog.fetch_kb", self.cog.fetch_kb),
-            ("jp2.header_kb", self.jp2.fetch.header_kb),
-            ("jp2.fetch_kb", self.jp2.fetch.fetch_kb),
+            ("jp2.header_kb", self.jp2.header_kb),
+            ("jp2.fetch_kb", self.jp2.fetch_kb),
         ];
         if let Some((name, _)) = at_least_one.iter().find(|(_, value)| *value == 0) {
             return invalid(format!("{name} must be at least 1"));
@@ -1018,7 +1022,11 @@ impl NativeRasterReader {
                     },
                 },
                 cog: self.cog.into(),
-                jp2: self.jp2.fetch.into(),
+                jp2: NativeReaderFetch {
+                    header_kb: self.jp2.header_kb,
+                    fetch_kb: self.jp2.fetch_kb,
+                }
+                .into(),
                 limits: HeaderLimits {
                     max_block_pixels: self.limits.max_block_pixels,
                     max_decoded_bytes_per_read: self.limits.max_decoded_mb_per_read * MB,
@@ -1345,6 +1353,33 @@ mod tests {
     fn it_accepts_limits_above_the_number_of_processes() {
         assert!(pool(8, 16, 8).validate().is_ok());
         assert!(pool(32, 8, 16).validate().is_ok());
+    }
+
+    /// Every fetch size of the native reader can be set by an environment variable, which gives
+    /// the number as a string.
+    #[test]
+    fn it_takes_the_native_fetch_sizes_from_environment_variables() {
+        let config = Config::builder()
+            .add_source(default_settings())
+            .add_source(
+                Environment::with_prefix("geoengine")
+                    .separator("__")
+                    .source(Some(
+                        [
+                            ("GEOENGINE__RASTER__NATIVE_READER__JP2__FETCH_KB", "512"),
+                            ("GEOENGINE__RASTER__NATIVE_READER__JP2__HEADER_KB", "32"),
+                            ("GEOENGINE__RASTER__NATIVE_READER__COG__FETCH_KB", "256"),
+                        ]
+                        .into_iter()
+                        .map(|(k, v)| (k.to_string(), v.to_string()))
+                        .collect(),
+                    )),
+            )
+            .build()
+            .unwrap();
+        let reader: NativeRasterReader = config.get(NativeRasterReader::KEY).unwrap();
+        assert_eq!((reader.jp2.fetch_kb, reader.jp2.header_kb), (512, 32));
+        assert_eq!(reader.cog.fetch_kb, 256);
     }
 
     /// The worker config from `Settings-default.toml`, a `Settings.toml` with `local`, and the
@@ -1676,7 +1711,7 @@ mod tests {
             "a chunk larger than a request"
         );
         settings.cache.chunk_kb = 64;
-        settings.jp2.fetch.fetch_kb = 0;
+        settings.jp2.fetch_kb = 0;
         assert!(settings.validate().is_err());
     }
 
