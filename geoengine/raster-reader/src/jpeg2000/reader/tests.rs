@@ -459,8 +459,8 @@ mod decoded {
         assert_levels_equal_gdal(&store, &server, &plain).await;
     }
 
-    /// Reads single tiles of the full resolution of `name` (`width` wide, tiles of 128), from the
-    /// far end first, and compares each with GDAL's pixels of the tile.
+    /// Reads single tiles of the full resolution of `name` (`width` wide), from the far end first,
+    /// and compares each with GDAL's pixels of the tile.
     async fn assert_tiles_equal_gdal(
         store: &RasterStore,
         server: &crate::test_server::RangeServer,
@@ -471,6 +471,7 @@ mod decoded {
         let jp2 = Jp2::open(store, &location(server, name)).await.unwrap();
         let level = &jp2.header().levels[0];
         let (columns, rows) = level.blocks();
+        let tile = level.block_width as usize;
         let full = gdal_level(path, 0);
         for ty in (0..rows).rev() {
             for tx in (0..columns).rev().step_by(3) {
@@ -480,7 +481,7 @@ mod decoded {
                     .unwrap();
                 let want: Vec<f64> = (0..block.height)
                     .flat_map(|y| {
-                        let row = (ty as usize * 128 + y) * width + tx as usize * 128;
+                        let row = (ty as usize * tile + y) * width + tx as usize * tile;
                         full[row..row + block.width].to_vec()
                     })
                     .collect();
@@ -504,6 +505,30 @@ mod decoded {
         let (_served, server) = serve(&[&path]);
         let store = store(Arc::new(OpenJpeg::default()));
         assert_tiles_equal_gdal(&store, &server, &path, 1000).await;
+    }
+
+    /// Without a tile index, tile-parts longer than a search window are found, too: the window
+    /// grows until it shows a whole part.
+    #[tokio::test]
+    async fn it_finds_tiles_longer_than_a_search_window() {
+        let dir = tempfile::tempdir().unwrap();
+        // 3 by 2 tiles of noise, longer than a search window of 256 KiB
+        let noise = |x: usize, y: usize| {
+            (((y * 1536 + x) as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 52) as u16
+        };
+        let path = write_jpeg2000(
+            dir.path(),
+            "long.jp2",
+            (1536, 1024),
+            1,
+            noise,
+            &["BLOCKXSIZE=512", "BLOCKYSIZE=512", "PLT=YES"],
+        );
+        let (_served, server) = serve(&[&path]);
+        let (_, parts) = tile_parts_of(&std::fs::read(&path).unwrap());
+        assert!(parts.iter().all(|part| part.2.len() > 300_000));
+        let store = store(Arc::new(OpenJpeg::default()));
+        assert_tiles_equal_gdal(&store, &server, &path, 1536).await;
     }
 
     /// A tile out of order leaves the search for the tiles in order between the known ones intact:

@@ -561,8 +561,13 @@ impl Jp2 {
         if tile >= tiles {
             return invalid(location, &format!("no tile {tile}"));
         }
-        // each round finds a tile-part, so this bounds a search through every one
-        for round in 0..tiles + 16 {
+        // A window shows a tile-part only with its end, and its size follows the parts found. If
+        // a window shows none, the parts are longer than it: the next one is twice as long.
+        let mut widen = 0;
+        // rounds whose window showed a tile-part; a round that widens searches the same place again
+        let mut step = 0;
+        // each round finds a tile-part or widens, so this bounds a search through every one
+        for _ in 0..tiles + 48 {
             if let Some(&found) = self.parts[tile].get() {
                 return Ok(found);
             }
@@ -571,12 +576,15 @@ impl Jp2 {
                 .find_map(|t| self.parts[t].get().map(|&p| (t, p)));
             let above = (tile + 1..tiles).find_map(|t| self.parts[t].get().map(|&p| (t, p)));
             // two tiles of the longest parts seen, so that a hop from a tile reaches the next
-            let window = MIN_SEARCH_WINDOW.max(
-                2 * u64::from(self.longest.load(Ordering::Relaxed))
-                    * u64::from(self.most_parts.load(Ordering::Relaxed)),
-            );
+            let window = MIN_SEARCH_WINDOW
+                .max(
+                    2 * u64::from(self.longest.load(Ordering::Relaxed))
+                        * u64::from(self.most_parts.load(Ordering::Relaxed)),
+                )
+                .saturating_mul(1 << widen)
+                .min(size);
             let from = match below {
-                Some((t, (start, length))) if tile - t == 1 || round >= 2 * GUESSES => {
+                Some((t, (start, length))) if tile - t == 1 || step >= 2 * GUESSES => {
                     start + u64::from(length)
                 }
                 _ => {
@@ -590,7 +598,7 @@ impl Jp2 {
                             (start < high).then_some((start, t))
                         })
                         .unwrap_or((self.main.first_tile_part.min(high), 0));
-                    let guess = if round < GUESSES {
+                    let guess = if step < GUESSES {
                         let share = (tile - low_tile) as u64;
                         low + (high - low) * share / ((high_tile - low_tile) as u64).max(1)
                     } else {
@@ -608,20 +616,25 @@ impl Jp2 {
                 break;
             }
             let bytes = read_one(source, &self.file, from..end, stats).await?;
-            self.scan(location, &bytes, from)?;
+            if self.scan(location, &bytes, from)? {
+                step += 1;
+            } else {
+                widen = (widen + 1).min(32);
+            }
         }
         unsupported(
             location,
-            "tile-parts that are not in the order of their tiles",
+            "tile-parts that a search does not find, e.g. not in the order of their tiles",
         )
     }
 
     /// Keeps the first tile-parts of tiles that start in `bytes` (the file from `base`), and
     /// skips their further parts. A marker counts only if its fields are plausible and the window
-    /// shows another tile-part or the end of the codestream after it.
-    fn scan(&self, location: &str, bytes: &[u8], base: u64) -> Result<()> {
+    /// shows another tile-part or the end of the codestream after it. Says whether it saw one.
+    fn scan(&self, location: &str, bytes: &[u8], base: u64) -> Result<bool> {
         let size = self.file.size();
         let mut i = 0;
+        let mut seen = false;
         while let Some(offset) = bytes.get(i..).and_then(find_sot) {
             let at = i + offset;
             let Some(sot) = bytes.get(at..at + 12) else {
@@ -647,6 +660,7 @@ impl Jp2 {
                 i = at + 2;
                 continue;
             }
+            seen = true;
             self.longest.fetch_max(length, Ordering::Relaxed);
             self.most_parts
                 .fetch_max(u32::from(parts).max(u32::from(part) + 1), Ordering::Relaxed);
@@ -656,7 +670,7 @@ impl Jp2 {
             }
             i = usize::try_from(end - base).unwrap_or(usize::MAX);
         }
-        Ok(())
+        Ok(seen)
     }
 
     fn register(&self, location: &str, tile: u16, start: u64, length: u32) -> Result<()> {
