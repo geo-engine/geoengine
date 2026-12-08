@@ -118,7 +118,7 @@ mat-toolbar.topbar {
     align-items: center;
     gap: 0.25rem;
     height: 56px;
-    padding: 0 0.5rem 0 1.25rem;
+    padding: 0 10px 0 1rem; // the title and the last icon 16px from the edge, as in the rows of the layer list
 
     border-bottom: 1px solid var(--mat-sys-outline-variant);
 

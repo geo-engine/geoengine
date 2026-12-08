@@ -22,7 +22,7 @@ header {
     gap: 0.75rem;
     height: 56px;
     box-sizing: border-box;
-    padding: 12px 0.5rem 0 1rem;
+    padding: 12px 10px 0 1rem; // the title and the last icon 16px from the edge, as in the other cards
 
     border-bottom: 1px solid var(--mat-sys-outline-variant);
     cursor: ns-resize;

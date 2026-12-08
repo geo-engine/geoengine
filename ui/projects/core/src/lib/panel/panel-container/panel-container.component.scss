@@ -12,10 +12,10 @@
     align-items: center;
     gap: 0.25rem;
     height: 56px;
-    padding: 0 0.5rem 0 1.25rem;
+    padding: 0 10px 0 1rem; // the title and the icons 16px from the edge, with icon buttons of 36px
 
     &:has(> button:first-child) {
-        padding-left: 0.5rem;
+        padding-left: 10px;
     }
 
     h2 {
