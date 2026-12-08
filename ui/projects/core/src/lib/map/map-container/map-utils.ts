@@ -20,6 +20,11 @@ export type ViewPadding = [number, number, number, number];
 
 export const NO_VIEW_PADDING: ViewPadding = [0, 0, 0, 0];
 
+/** Whether two paddings of a view are the same, e.g., as the `equal` of a signal of paddings. */
+export function viewPaddingEquals(a: ViewPadding, b: ViewPadding): boolean {
+    return a.every((value, index) => value === b[index]);
+}
+
 /**
  * The extent of the whole map of size `size`, including the area under the padding of the view.
  * `OlView.calculateExtent` only covers the area inside the padding.

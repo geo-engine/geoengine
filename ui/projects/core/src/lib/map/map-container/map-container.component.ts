@@ -57,7 +57,7 @@ import {FeatureSelection, ProjectService} from '../../project/project.service';
 import {SpatialReferenceService, WGS_84} from '../../spatial-references/spatial-reference.service';
 import {MapLayerComponent} from '../map-layer.component';
 import {Extent, MapService} from '../map.service';
-import {fullMapExtent, gridColumns, NO_VIEW_PADDING, setMapsDoubleClickZoom, ViewPadding} from './map-utils';
+import {fullMapExtent, gridColumns, NO_VIEW_PADDING, setMapsDoubleClickZoom, ViewPadding, viewPaddingEquals} from './map-utils';
 import {allowedBasemapProjections, BasemapService} from '../../layers/basemap.service';
 import {AsyncSequencer} from '../../util/sequencer';
 
@@ -105,7 +105,7 @@ export class MapContainerComponent implements AfterContentInit, AfterViewInit, O
     readonly attributionTarget = input<HTMLElement>();
 
     private readonly effectiveViewPadding = computed<ViewPadding>(() => (this.grid() ? NO_VIEW_PADDING : this.viewPadding()), {
-        equal: (a, b) => a.every((value, index) => value === b[index]),
+        equal: viewPaddingEquals,
     });
 
     readonly gridListElement = viewChild.required<MatGridList, ElementRef<HTMLElement>>(MatGridList, {read: ElementRef});

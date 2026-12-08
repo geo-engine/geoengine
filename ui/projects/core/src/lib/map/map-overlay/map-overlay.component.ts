@@ -10,7 +10,7 @@ import {
     signal,
     viewChild,
 } from '@angular/core';
-import {ViewPadding} from '../map-container/map-utils';
+import {ViewPadding, viewPaddingEquals} from '../map-container/map-utils';
 
 /** The default distance in pixels between the panels and the edges of the map. */
 export const MAP_OVERLAY_GAP_PX = 12;
@@ -93,7 +93,7 @@ export class MapOverlayComponent {
     readonly viewPadding = computed<ViewPadding>(
         () => mapOverlayViewPadding(this.topEndWidth(), this.bottomHeight(), this.gap(), this.mapSize()),
         {
-            equal: (a, b) => a.every((value, index) => value === b[index]),
+            equal: viewPaddingEquals,
         },
     );
 
