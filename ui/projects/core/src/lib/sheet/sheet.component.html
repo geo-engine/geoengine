@@ -17,10 +17,7 @@
                 <span aria-hidden="true"></span>
             </button>
             <header>
-                <span class="name">{{ current.name() }}</span>
-                @if (current.subtitle(); as subtitle) {
-                    <span class="subtitle">{{ subtitle }}</span>
-                }
+                <geoengine-sheet-title [content]="current" />
                 <span class="spacer"></span>
                 <button mat-icon-button aria-label="Collapse" matTooltip="Collapse" (click)="collapse()">
                     <mat-icon>expand_more</mat-icon>

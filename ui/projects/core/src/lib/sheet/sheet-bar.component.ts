@@ -3,6 +3,7 @@ import {MatIconButton} from '@angular/material/button';
 import {MatIcon} from '@angular/material/icon';
 import {MatTooltip} from '@angular/material/tooltip';
 import {LayoutService} from '../layout.service';
+import {SheetTitleComponent} from './sheet-title.component';
 import {SheetService} from './sheet.service';
 
 /**
@@ -14,7 +15,7 @@ import {SheetService} from './sheet.service';
     templateUrl: './sheet-bar.component.html',
     styleUrls: ['./sheet-bar.component.scss'],
     changeDetection: ChangeDetectionStrategy.OnPush,
-    imports: [MatIconButton, MatTooltip, MatIcon],
+    imports: [SheetTitleComponent, MatIconButton, MatTooltip, MatIcon],
 })
 export class SheetBarComponent {
     private readonly sheetService = inject(SheetService);

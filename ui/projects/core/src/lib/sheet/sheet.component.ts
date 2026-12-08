@@ -4,6 +4,7 @@ import {MatIconButton} from '@angular/material/button';
 import {MatIcon} from '@angular/material/icon';
 import {MatTooltip} from '@angular/material/tooltip';
 import {LayoutService} from '../layout.service';
+import {SheetTitleComponent} from './sheet-title.component';
 import {SheetContent, SheetService} from './sheet.service';
 import {clamp} from '../util/math';
 
@@ -37,7 +38,7 @@ interface Resize {
     templateUrl: './sheet.component.html',
     styleUrls: ['./sheet.component.scss'],
     changeDetection: ChangeDetectionStrategy.OnPush,
-    imports: [MatIconButton, MatTooltip, MatIcon, CdkPortalOutlet],
+    imports: [SheetTitleComponent, MatIconButton, MatTooltip, MatIcon, CdkPortalOutlet],
 })
 export class SheetComponent {
     readonly sheetService = inject(SheetService);

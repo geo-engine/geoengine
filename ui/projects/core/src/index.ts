@@ -104,6 +104,7 @@ export * from './lib/sidenav/sidenav-search/sidenav-search.component';
 export * from './lib/sheet/sheet.component';
 export * from './lib/datatable/layer-datatable';
 export * from './lib/sheet/sheet-bar.component';
+export * from './lib/sheet/sheet-title.component';
 export * from './lib/tasks/task-list/task-list.component';
 export * from './lib/time/small-time-interaction/small-time-interaction.component';
 export * from './lib/time/time-config/time-config.component';

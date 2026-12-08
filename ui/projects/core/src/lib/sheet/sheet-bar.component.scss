@@ -45,20 +45,6 @@
         color: var(--mat-sys-on-surface-variant);
     }
 
-    .name {
-        min-width: 0;
-        overflow: hidden;
-        text-overflow: ellipsis;
-        white-space: nowrap;
-        font: var(--mat-sys-title-small);
-    }
-
-    .subtitle {
-        flex: none;
-        font: var(--mat-sys-body-medium);
-        color: var(--mat-sys-on-surface-variant);
-    }
-
     .trailing {
         flex: none;
         color: var(--mat-sys-on-surface-variant);

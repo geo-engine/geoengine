@@ -67,19 +67,6 @@ header {
         position: relative;
     }
 
-    .name {
-        overflow: hidden;
-        text-overflow: ellipsis;
-        white-space: nowrap;
-        font: var(--mat-sys-title-small);
-    }
-
-    .subtitle {
-        flex: none;
-        font: var(--mat-sys-body-medium);
-        color: var(--mat-sys-on-surface-variant);
-    }
-
     .spacer {
         flex: 1;
     }
