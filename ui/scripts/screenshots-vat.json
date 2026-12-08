@@ -66,7 +66,7 @@
         "localStorage": {
             "_showStartupSplashScreen": "false"
         },
-        "steps": ["button:has(mat-icon[data-mat-icon-name=\"cogs\"])"]
+        "steps": ["button:has(mat-icon[data-mat-icon-name=\"cogs\"]), button:has-text(\"account_tree\")"]
     },
     "operator-dialog": {
         "localStorage": {
@@ -77,7 +77,7 @@
             "text=Data Catalog",
             "text=A test collection",
             "text=Natural Earth II – R",
-            "button:has(mat-icon[data-mat-icon-name=\"cogs\"])",
+            "button:has(mat-icon[data-mat-icon-name=\"cogs\"]), button:has-text(\"account_tree\")",
             "text=Expression"
         ]
     },
@@ -97,7 +97,7 @@
         "localStorage": {
             "_showStartupSplashScreen": "false"
         },
-        "steps": ["button:has-text(\"access_time\")"]
+        "steps": ["button:has-text(\"access_time\"), button.time-button"]
     },
     "workspace-settings": {
         "localStorage": {

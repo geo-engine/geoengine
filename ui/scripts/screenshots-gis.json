@@ -34,19 +34,19 @@
         "geoengine-layer-list-element button:has-text(\"more_vert\")",
         "text=Show Datatable"
     ],
-    "operators": ["button:has(mat-icon[data-mat-icon-name=\"cogs\"])"],
+    "operators": ["button:has(mat-icon[data-mat-icon-name=\"cogs\"]), button:has-text(\"account_tree\")"],
     "operator-dialog": [
         "button:has-text(\"add a first layer\")",
         "text=Data Catalog",
         "text=A test collection",
         "text=Natural Earth II – R",
-        "button:has(mat-icon[data-mat-icon-name=\"cogs\"])",
+        "button:has(mat-icon[data-mat-icon-name=\"cogs\"]), button:has-text(\"account_tree\")",
         "text=Expression"
     ],
     "plots": ["button:has-text(\"equalizer\")"],
     "tasks": ["button:has-text(\"assignment\")"],
     "user": ["button:has-text(\"person_outline\")"],
-    "time": ["button:has-text(\"access_time\")"],
+    "time": ["button:has-text(\"access_time\"), button.time-button"],
     "workspace-settings": ["button:has-text(\"settings\")"],
     "layer-list-menu": ["geoengine-layer-list-menu button"],
     "datatable-bar": [
