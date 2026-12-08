@@ -269,7 +269,8 @@ impl ByteSource {
     }
 
     async fn load_version(&self, location: &Location, open_bytes: u64) -> Result<Arc<FileVersion>> {
-        let store = self.stores.store(location, self.config.retries)?;
+        let host = self.host(location);
+        let store = self.stores.store(location, self.config.retries, &host)?;
         let store_error = |e: object_store::Error| Error::from_store(location, e);
         if location.is_local() {
             let meta = store
@@ -295,7 +296,6 @@ impl ByteSource {
         );
         let (version, bytes) = async {
             let waiting = Instant::now();
-            let host = self.host(location);
             // an open always has a reader and no deadline
             let connection = host.connection(|| true, None).await.ok().flatten();
             let request = || async {
@@ -462,7 +462,9 @@ impl ByteSource {
         ranges: &[Range<u64>],
     ) -> Result<(Vec<Bytes>, ReadStats)> {
         let location = file.location();
-        let store = self.stores.store(location, self.config.retries)?;
+        let store = self
+            .stores
+            .store(location, self.config.retries, &self.host(location))?;
         let bytes = store
             .get_ranges(&location.path, ranges)
             .await
@@ -569,8 +571,11 @@ impl ByteSource {
             (id, download, false)
         } else {
             let id = self.next_download.fetch_add(1, Ordering::Relaxed);
+            let host = self.host(file.location());
             let job = DownloadJob {
-                store: self.stores.store(file.location(), self.config.retries),
+                store: self
+                    .stores
+                    .store(file.location(), self.config.retries, &host),
                 location: file.location().clone(),
                 path: file.location().path.clone(),
                 file: file.id.clone(),
@@ -578,7 +583,7 @@ impl ByteSource {
                 unchanged: file.unchanged.clone(),
                 budget: self.bytes_in_flight.clone(),
                 budget_kib: self.budget_kib,
-                host: self.host(file.location()),
+                host,
                 chunks: self.chunks.clone(),
                 in_flight: self.in_flight.clone(),
                 id,

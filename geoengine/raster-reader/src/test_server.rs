@@ -3,7 +3,8 @@
 //! before each answer, so that local files behave like an object store. It also records the most
 //! requests it served at the same time, to check connection limits. Answers carry an `ETag` from the
 //! file's size and modification time, and `If-Match` is honoured, as an object store does. With a
-//! [`RateLimit`], it answers requests beyond it with HTTP 429, like an object store under load.
+//! [`RateLimit`] or a [`FixedWindow`], it answers requests beyond it with HTTP 429, like an object
+//! store under load.
 
 #![allow(
     clippy::missing_panics_doc,
@@ -90,10 +91,21 @@ impl RateLimit {
     }
 }
 
+/// A fixed window, as CODE-DE limits its S3 requests: at most `requests` in each `window`, counted
+/// from the server's start. Its 429 answers say in `x-ratelimit-reset` the whole seconds until the
+/// next window, as CODE-DE's do.
+#[derive(Debug, Clone, Copy)]
+pub struct FixedWindow {
+    pub requests: u32,
+    pub window: Duration,
+}
+
 /// The [`RateLimit`] of a server, shared by all its connections, as a generic cell rate
-/// algorithm: lock-free, and without fractions of requests.
+/// algorithm: lock-free, and without fractions of requests. Or its [`FixedWindow`], with the
+/// window's number and the requests answered in it.
 struct Limiter {
-    limit: RateLimit,
+    limit: Option<RateLimit>,
+    window: Option<(FixedWindow, Mutex<(u128, u32)>)>,
     /// The origin of `theoretical_arrival`.
     started: Instant,
     /// When, in nanoseconds since `started`, the server would be done with the requests it
@@ -106,27 +118,53 @@ struct Limiter {
 }
 
 impl Limiter {
-    fn new(limit: RateLimit) -> Self {
+    fn new(limit: Option<RateLimit>, window: Option<FixedWindow>) -> Self {
         Self {
             limit,
+            window: window.map(|window| (window, Mutex::new((0, 0)))),
             started: Instant::now(),
             theoretical_arrival: AtomicU64::new(0),
             requests_answered_with_429: AtomicU64::new(0),
         }
     }
 
-    /// Whether the server answers a request now.
-    fn admit(&self) -> bool {
+    /// Whether the server answers a request now; if not, the seconds it says to wait, if any.
+    fn admit(&self) -> Result<(), Option<u64>> {
+        let admitted = match (&self.limit, &self.window) {
+            (Some(limit), _) => self.admit_rate(limit).then_some(()).ok_or(None),
+            (None, Some((window, used))) => {
+                let elapsed = self.started.elapsed();
+                let slot = elapsed.as_nanos() / window.window.as_nanos();
+                let mut used = used.lock().expect("window lock");
+                if used.0 != slot {
+                    *used = (slot, 0);
+                }
+                if used.1 < window.requests {
+                    used.1 += 1;
+                    Ok(())
+                } else {
+                    let end = window.window.as_secs_f64() * (slot + 1) as f64;
+                    Err(Some((end - elapsed.as_secs_f64()).ceil() as u64))
+                }
+            }
+            (None, None) => Ok(()),
+        };
+        if admitted.is_err() {
+            self.requests_answered_with_429
+                .fetch_add(1, Ordering::Relaxed);
+        }
+        admitted
+    }
+
+    fn admit_rate(&self, limit: &RateLimit) -> bool {
         let nanos = |duration: Duration| u64::try_from(duration.as_nanos()).unwrap_or(u64::MAX);
-        let interval = nanos(self.limit.interval());
-        let tolerance = interval.saturating_mul(u64::from(self.limit.burst.get() - 1));
+        let interval = nanos(limit.interval());
+        let tolerance = interval.saturating_mul(u64::from(limit.burst.get() - 1));
         let now = nanos(self.started.elapsed());
         let mut arrival = self.theoretical_arrival.load(Ordering::Relaxed);
         loop {
             let from = arrival.max(now);
             if from - now > tolerance {
-                self.requests_answered_with_429
-                    .fetch_add(1, Ordering::Relaxed);
                 return false;
             }
             match self.theoretical_arrival.compare_exchange_weak(
@@ -150,10 +188,16 @@ impl RangeServer {
 
     /// [`Self::start`] that answers the requests beyond `limit` with HTTP 429.
     pub fn start_rate_limited(root: PathBuf, latency: Duration, limit: RateLimit) -> Self {
-        Self::start_with_limit(root, latency, Some(limit))
+        Self::start_with_limit(root, latency, Some(Limiter::new(Some(limit), None)))
     }
 
-    fn start_with_limit(root: PathBuf, latency: Duration, limit: Option<RateLimit>) -> Self {
+    /// [`Self::start`] that answers the requests beyond `window` with HTTP 429 and says when the
+    /// next window starts.
+    pub fn start_with_window(root: PathBuf, latency: Duration, window: FixedWindow) -> Self {
+        Self::start_with_limit(root, latency, Some(Limiter::new(None, Some(window))))
+    }
+
+    fn start_with_limit(root: PathBuf, latency: Duration, limiter: Option<Limiter>) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").expect("a free local port");
         let port = listener.local_addr().expect("a bound address").port();
         let counters: Arc<Mutex<HashMap<String, Arc<PathCounters>>>> = Arc::default();
@@ -161,7 +205,7 @@ impl RangeServer {
 
         let server_counters = counters.clone();
         let server_concurrency = concurrency.clone();
-        let limiter = limit.map(|limit| Arc::new(Limiter::new(limit)));
+        let limiter = limiter.map(Arc::new);
         let server_limiter = limiter.clone();
         std::thread::spawn(move || {
             for stream in listener.incoming().flatten() {
@@ -309,8 +353,12 @@ fn serve_connection(
         if !latency.is_zero() {
             std::thread::sleep(latency);
         }
-        if limiter.is_some_and(|limiter| !limiter.admit()) {
-            writer.write_all(b"HTTP/1.1 429 Too Many Requests\r\nContent-Length: 0\r\n\r\n")?;
+        if let Some(Err(reset)) = limiter.map(Limiter::admit) {
+            let reset = reset.map_or(String::new(), |s| format!("x-ratelimit-reset: {s}\r\n"));
+            write!(
+                writer,
+                "HTTP/1.1 429 Too Many Requests\r\n{reset}Content-Length: 0\r\n\r\n"
+            )?;
             continue;
         }
 

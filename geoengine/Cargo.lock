@@ -2925,6 +2925,7 @@ dependencies = [
  "flate2",
  "futures",
  "gdal",
+ "http 1.5.0",
  "httptest",
  "moka",
  "object_store",

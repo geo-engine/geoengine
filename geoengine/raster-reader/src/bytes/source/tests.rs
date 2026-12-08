@@ -470,6 +470,58 @@ async fn it_waits_out_a_rate_limit() {
     assert_eq!(last.http_status, 429);
 }
 
+/// A host with a fixed window that says when the next one starts, as CODE-DE: the reads wait for
+/// that and go on at once, with the store's own retries on, as a server runs. Pacing by guess would
+/// start at 10 s between requests here.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn it_waits_for_the_window_the_host_names() {
+    use crate::test_server::FixedWindow;
+    let dir = tempfile::tempdir().unwrap();
+    let bytes = content(512 * 1024, 0);
+    std::fs::write(dir.path().join("a.bin"), &bytes).unwrap();
+    let window = FixedWindow {
+        requests: 20,
+        window: Duration::from_secs(2),
+    };
+    let server = RangeServer::start_with_window(dir.path().into(), Duration::ZERO, window);
+    let mut config = config();
+    config.retries.max = 3;
+    config.retries.rate_limit_pause = Duration::from_secs(10);
+    let source = Arc::new(ByteSource::new(config));
+    let file = source
+        .open(&location(&server, "a.bin"), FETCH)
+        .await
+        .unwrap();
+    let started = Instant::now();
+    // 50 chunks that are apart, so each is a request of its own: three windows
+    let reads = (0..50_u64).map(|i| {
+        let (source, file) = (source.clone(), file.clone());
+        let range = (8 * i + 2) * KIB..(8 * i + 3) * KIB;
+        tokio::spawn(async move { source.read(&file, &[range]).await.map(|(read, _)| read) })
+    });
+    for (i, read) in futures::future::join_all(reads)
+        .await
+        .into_iter()
+        .enumerate()
+    {
+        let from = (8 * i + 2) * 1024;
+        assert_eq!(
+            read.unwrap().unwrap()[0],
+            bytes[from..from + 1024],
+            "read {i}"
+        );
+    }
+    let took = started.elapsed();
+    let rejected = server.requests_answered_with_429();
+    // the third window starts at 4 s
+    assert!(
+        took < Duration::from_secs(6),
+        "{took:?}, {rejected} rejected"
+    );
+    // only the requests under way when a window closes; the store's retries send none
+    assert!(rejected <= 2 * 8, "{took:?}, {rejected} rejected");
+}
+
 /// A request that waits for its turn at a rate limited host holds no byte budget: else it would
 /// wait for a connection that requests hold which wait for the budget.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

@@ -137,6 +137,7 @@ geo = "0.33.1" # when changing geo version also adapt the Cargo.toml in the expr
 geo-types = "0.7.20" # important for compatibility when linking expressions
 geodesy = { version = "0.15" }
 geojson = { version = "1.0", features = ["geo-types"] }
+http = "1.5"
 httptest = "0.16"
 image = { version = "0.25", default-features = false, features = ["png", "rayon", "tiff"] }
 indoc = "2.0"

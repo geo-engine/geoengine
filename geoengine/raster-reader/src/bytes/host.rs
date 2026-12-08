@@ -15,6 +15,10 @@
 //!   first attempt; if its turn would come later, it gives up. It holds no connection while it
 //!   waits for its turn.
 //! - After [`Retries::rate_limit_timeout`] without a rate limit, the host is not paced any more.
+//! - A host that says when it takes requests again (`Retry-After`, `x-ratelimit-reset` with its
+//!   rate limit, e.g. a fixed window of requests per minute) is believed: its requests wait exactly
+//!   that long and are then sent without a time between them, and none is sent to it before.
+//!   Without that, the host is paced by the rules above, which guess its rate.
 //!
 //! Each rate limit is published, so that a reader can tell its users why a read takes long.
 
@@ -53,6 +57,8 @@ pub(super) struct Host {
     next_turn: AtomicU64,
     /// when a rate limit last changed `interval`
     limited_at: AtomicU64,
+    /// until when the host said it takes no requests; 0: it said nothing
+    told_until: AtomicU64,
     /// The requests of a paced host pass it one at a time, in the order they came: each takes the
     /// next turn with the interval of that moment, so a change of the interval reaches the
     /// requests that wait. A queue, not a lock around data: tokio's mutex is fair and may be held
@@ -79,6 +85,7 @@ impl Host {
             interval: AtomicU64::new(0),
             next_turn: AtomicU64::new(0),
             limited_at: AtomicU64::new(0),
+            told_until: AtomicU64::new(0),
             gate: tokio::sync::Mutex::new(()),
         }
     }
@@ -157,12 +164,39 @@ impl Host {
         Ok(connection)
     }
 
+    /// The host answered a rate limited request with the time after which it takes requests again.
+    /// A time beyond [`Retries::rate_limit_timeout`] is not believed: no request would wait that
+    /// long, and a header in another unit (e.g. a Unix time) must not stop the host for good.
+    pub fn told_to_wait(&self, wait: Duration) {
+        if wait <= self.retries.rate_limit_timeout {
+            self.told_until
+                .fetch_max(self.now().saturating_add(nanos(wait)), Ordering::Relaxed);
+        }
+    }
+
+    /// Whether the host said that it takes no requests now.
+    pub fn takes_no_requests(&self) -> bool {
+        self.told_until.load(Ordering::Relaxed) > self.now()
+    }
+
     /// The host rate limited a request sent at `sent_at`: its requests get more time between
     /// them, unless that was already done for requests sent at the same time. Returns the time.
     fn slower(&self, sent_at: u64) -> Duration {
+        let now = self.now();
+        let told = self.told_until.load(Ordering::Relaxed);
+        // the answer to this request, or a later one, said when the host takes requests again
+        if told > 0 && told >= sent_at {
+            self.limited_at.fetch_max(now, Ordering::Relaxed);
+            // paced, so that requests wait at the gate for the turn, but without a time between
+            // requests once it has come: the host said what it allows, nothing is to be guessed
+            self.interval.store(1, Ordering::Relaxed);
+            // the host's word replaces what pacing guessed
+            self.next_turn.store(told, Ordering::Relaxed);
+            return Duration::from_nanos(told.saturating_sub(now));
+        }
         let last = self.limited_at.load(Ordering::Relaxed);
         // later than the last stamp also within one nanosecond, so that one caller of two wins
-        let now = self.now().max(last.saturating_add(1));
+        let now = now.max(last.saturating_add(1));
         // the check and the stamp in one step: of rate limits at the same time, one raises
         let first_of_burst = sent_at >= last
             && self
@@ -347,6 +381,31 @@ mod tests {
             }
             assert_eq!(host.interval.load(Ordering::Relaxed), 2 * first);
         }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn it_waits_as_long_as_the_host_says_and_then_sends_at_once() {
+        // a guess of 10 s between requests, which the host's word replaces
+        let host = paced(10_000);
+        host.told_to_wait(Duration::from_millis(300));
+        assert!(host.takes_no_requests());
+        host.slower(host.now());
+        let mut times = Vec::new();
+        for request in connections(&host, 8) {
+            times.push(request.await.unwrap());
+        }
+        times.sort_unstable();
+        assert!(times[0] >= Duration::from_millis(250), "{times:?}");
+        assert!(times[7] < Duration::from_millis(600), "{times:?}");
+        assert!(!host.takes_no_requests());
+    }
+
+    #[test]
+    fn it_does_not_believe_a_wait_beyond_its_timeout() {
+        let host = paced(100);
+        // e.g. a Unix time in a header of seconds to wait
+        host.told_to_wait(Duration::from_secs(1_796_760_013));
+        assert!(!host.takes_no_requests());
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
