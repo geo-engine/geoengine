@@ -8,6 +8,7 @@ import {beforeEach, describe, expect, it, type Mock, vi} from 'vitest';
 import type {CollectionItem} from '@geoengine/api-client';
 import {LAYER_DB_ROOT_COLLECTION_ID, LayersService, Time, TimeStepDuration} from '@geoengine/common';
 import {FootprintsService, MapService, ProjectService} from '@geoengine/core';
+import {APP_CONFIG_DEFAULTS, AppConfig} from '../app-config.service';
 import {formatDate} from './format-date';
 import {LayersComponent} from './layers.component';
 import {EOdysseyLayerService} from './layers.service';
@@ -156,6 +157,7 @@ describe('LayersComponent', () => {
         await TestBed.configureTestingModule({
             imports: [LayersComponent],
             providers: [
+                {provide: AppConfig, useValue: APP_CONFIG_DEFAULTS},
                 {
                     provide: FootprintsService,
                     useValue: {
