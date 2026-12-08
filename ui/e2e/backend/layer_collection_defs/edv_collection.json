@@ -1,0 +1,7 @@
+{
+    "id": "3e6b8a1c-5d0f-4c2e-9a7b-1f4e2d6c8a90",
+    "name": "EDV",
+    "description": "EOdyssey catalogue for the screenshots of the UI, see ui/docs/screenshots.md",
+    "collections": ["7a1d4e2b-6c3f-4b8a-9e5d-2c7f1a3b4d60"],
+    "layers": []
+}

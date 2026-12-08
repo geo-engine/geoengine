@@ -2,13 +2,17 @@ use super::{
     GdalDatasetGeoTransform, GdalDatasetParameters, GdalMetadataMapping,
     process_common::{
         GdalDataGridVariant, GdalIpcPayload, GdalReadAdvise, GdalReadWindow, IpcProcessError,
-        RasterInfo, level_of_factor,
+        IpcProcessGdalErrorKind, RasterInfo, level_of_factor,
     },
+    throttle::{report_throttled, take_rate_limit_status},
 };
 use crate::util::{
     GdalConfigOptions,
     gdal::{band_levels, gdal_open_ex_gdal_error, identify_spatial_reference},
-    retry::{RetryDecision, SyncRetryLimits, retry_sync},
+    retry::{
+        GiveUpReason, RetryDecision, RetryOutcome, RetryProgress, SyncRetryLimits,
+        retry_sync_resumable,
+    },
 };
 use float_cmp::approx_eq;
 use gdal::{
@@ -127,25 +131,76 @@ pub struct WorkerConfig {
     pub retry: WorkerRetryConfig,
 }
 
+/// The HTTP statuses that GDAL retries itself in a worker: those of GDAL's default
+/// (`GDAL_HTTP_RETRY_CODES`) without 429 and 503, which the worker and the pool retry, see
+/// [`WorkerRetryConfig::rate_limit_wait_in_worker`]. A worker sets it unless its
+/// `gdal_config_options` set `GDAL_HTTP_RETRY_CODES` themselves.
+pub const GDAL_HTTP_RETRY_CODES_WITHOUT_RATE_LIMITS: &str = "500,502,504";
+
+/// The debug categories (`CPL_DEBUG`) of GDAL's `/vsicurl/` and its relatives for object stores,
+/// which a worker turns on. GDAL tells of a rate limited range request of a block only in their
+/// debug messages (`VSICURL: Got response_code=429`), and fails the read with an error that does
+/// not name the status, see [`super::throttle::note_gdal_debug_message`]. A configured
+/// `CPL_DEBUG` keeps them, see [`cpl_debug_with_http_keys`].
+pub const GDAL_CPL_DEBUG_HTTP_KEYS: &str = "VSICURL,S3,GS,AZURE,ADLS,OSS,SWIFT,WEBHDFS";
+
+/// `CPL_DEBUG` with [`GDAL_CPL_DEBUG_HTTP_KEYS`] added to a configured `value`, so that no
+/// configuration turns off the detection of rate limited block reads.
+///
+/// GDAL shows all categories for `ON` and an empty value, and otherwise those that occur in the
+/// value, so `OFF` becomes `OFF,VSICURL,…`.
+pub fn cpl_debug_with_http_keys(value: Option<&str>) -> String {
+    let Some(value) = value else {
+        return GDAL_CPL_DEBUG_HTTP_KEYS.to_owned();
+    };
+    if value.is_empty() || value.eq_ignore_ascii_case("ON") {
+        return value.to_owned();
+    }
+
+    let value_upper = value.to_ascii_uppercase();
+    GDAL_CPL_DEBUG_HTTP_KEYS
+        .split(',')
+        .filter(|key| !value_upper.contains(key))
+        .fold(value.to_owned(), |mut cpl_debug, key| {
+            cpl_debug.push(',');
+            cpl_debug.push_str(key);
+            cpl_debug
+        })
+}
+
 /// Limits for retrying a failed GDAL open or read in a worker. They apply on top of the number
 /// of retries of a dataset (`GdalDatasetParameters::retry`), and a missing file or a denied
 /// access is never retried. `[gdal_process_pool.worker.retry]` in the settings; a worker passes
 /// them to its [`GdalDatasetHolder`] at start.
+#[serde_with::serde_as]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct WorkerRetryConfig {
-    /// The longest pause between two attempts. Pauses start at 1 s and double.
-    pub max_backoff_seconds: u64,
+    /// The longest pause between two attempts. Pauses start at 1 s and double. Whole seconds in
+    /// the settings, as for the other fields.
+    #[serde(rename = "max_backoff_seconds")]
+    #[serde_as(as = "serde_with::DurationSeconds<u64>")]
+    pub max_backoff: Duration,
     /// No retry starts if its pause would end later than this after the first attempt.
-    pub max_duration_seconds: u64,
+    #[serde(rename = "max_duration_seconds")]
+    #[serde_as(as = "serde_with::DurationSeconds<u64>")]
+    pub max_duration: Duration,
+    /// How long a worker waits out the rate limit of a read itself, as the sum of its pauses,
+    /// before it hands the read back to the pool, which pauses all reads of the data source.
+    /// Waiting in the worker spares the pool and the other reads of the data source a short
+    /// rate limit; the pool keeps the workers free for other data sources during a long one.
+    #[serde(rename = "rate_limit_wait_in_worker_seconds")]
+    #[serde_as(as = "serde_with::DurationSeconds<u64>")]
+    pub rate_limit_wait_in_worker: Duration,
 }
 
 impl Default for WorkerRetryConfig {
     fn default() -> Self {
         // as `Settings-default.toml`
         Self {
-            max_backoff_seconds: 8,
-            max_duration_seconds: 180,
+            max_backoff: Duration::from_secs(8),
+            max_duration: Duration::from_secs(180),
+            rate_limit_wait_in_worker: Duration::from_secs(2),
         }
     }
 }
@@ -430,8 +485,8 @@ impl GdalHandling {
             max_retries: dataset_params.max_retries().unwrap_or(0),
             initial_delay: GDAL_RETRY_INITIAL_BACKOFF,
             backoff_factor: GDAL_RETRY_EXPONENTIAL_BACKOFF_FACTOR,
-            max_delay: Some(Duration::from_secs(config.max_backoff_seconds)),
-            max_duration: Some(Duration::from_secs(config.max_duration_seconds)),
+            max_delay: Some(config.max_backoff),
+            max_duration: Some(config.max_duration),
         }
     }
 
@@ -462,39 +517,146 @@ impl GdalHandling {
     /// open and the read with backoff within the dataset's number of retries and the
     /// [`WorkerRetryConfig`] of `cache`. Remote paths clear their VSI cache on failure. A missing
     /// file or a denied access is never retried.
+    ///
+    /// With a `progress`, the retries continue from it, and rate limited attempts are retried
+    /// here only while their pauses add up to at most `rate_limit_wait_in_worker_seconds` of the
+    /// [`WorkerRetryConfig`]. A longer rate limit is returned as [`RetryOutcome::Deferred`]: the
+    /// pool then pauses all reads of the data source instead of each worker on its own. GDAL
+    /// itself does not retry rate limited requests (`GDAL_HTTP_RETRY_CODES`, see
+    /// [`GDAL_HTTP_RETRY_CODES_WITHOUT_RATE_LIMITS`]). A failed attempt clears what GDAL cached
+    /// of the file, see [`Self::clear_caches_after_failure`].
     fn open_with_retry<R>(
         cache: &mut GdalDatasetHolder,
         dataset_params: &GdalDatasetParameters,
+        progress: Option<RetryProgress>,
         read: impl Fn(&mut GdalDataset, &GdalDatasetParameters) -> Result<R, IpcProcessError>,
-    ) -> Result<R, IpcProcessError> {
+    ) -> RetryOutcome<R, IpcProcessError> {
         let is_remote = dataset_params.is_remote();
         let limits = Self::retry_limits(dataset_params, cache.retry);
+        // a read handed back waited in the queue of the pool, which counts towards its retries:
+        // without time left, it does not ask the data source again
+        if let Some(progress) = progress
+            && progress.next_attempt.get() > 1
+            && limits
+                .max_duration
+                .is_some_and(|max_duration| progress.elapsed >= max_duration)
+        {
+            let error = IpcProcessError::GdalError {
+                kind: IpcProcessGdalErrorKind::RateLimited,
+                details: format!(
+                    "rate limited for longer than max_duration_seconds ({:?})",
+                    progress.elapsed
+                ),
+            };
+            Self::log_retry_decision(
+                dataset_params,
+                &limits,
+                &error,
+                RetryDecision::GiveUp {
+                    attempt: progress.next_attempt.get(),
+                    reason: GiveUpReason::DurationExhausted,
+                },
+            );
+            return RetryOutcome::Done(Err(error));
+        }
+        let wait_in_worker = cache.retry.rate_limit_wait_in_worker;
+        let mut waited_in_worker = Duration::ZERO;
         let dp = &dataset_params;
 
         // Wrap both OPEN and READ actions inside the retry loop
 
-        retry_sync(
+        retry_sync_resumable(
             &limits,
+            progress.unwrap_or_default(),
             || {
-                let ds = match cache.get_or_open(dp) {
-                    Ok(dataset) => dataset,
-                    Err(gdal_error) => {
-                        if is_remote {
-                            Self::clear_gdal_vsi_cache_for_path(&dp.file_path_for_open());
+                // only the rate limits of this attempt
+                let _ = take_rate_limit_status();
+                let mut opened = false;
+                let result = cache
+                    .get_or_open(dp)
+                    .map_err(IpcProcessError::from)
+                    .and_then(|ds| {
+                        opened = true;
+                        read(ds, dataset_params)
+                    })
+                    .map_err(|error| match take_rate_limit_status() {
+                        // GDAL reported a rate limit, but failed with another error, e.g.
+                        // `IReadBlock failed`, as it does not retry rate limits itself
+                        Some(status) if !error.is_rate_limited() && !error.is_permanent() => {
+                            error.into_rate_limited(status)
                         }
-                        return Err(IpcProcessError::from(gdal_error));
-                    }
-                };
-
-                read(ds, dataset_params).inspect_err(|_e| {
-                    if is_remote {
-                        Self::clear_gdal_vsi_cache_for_path(&dp.file_path_for_open());
-                    }
-                })
+                        _ => error,
+                    });
+                if let Err(error) = &result
+                    && is_remote
+                {
+                    Self::clear_caches_after_failure(cache, dp, error, opened);
+                }
+                result
             },
             IpcProcessError::is_permanent,
-            |error, decision| Self::log_retry_decision(dp, &limits, error, decision),
+            // a rate limit is retried within `max_duration_seconds`, also for datasets without
+            // retries, as GDAL did before it left rate limits to the worker
+            |error| !error.is_rate_limited(),
+            // a short rate limit is waited out here, a longer one by the pool
+            |error, delay| {
+                if progress.is_none() || !error.is_rate_limited() {
+                    return false;
+                }
+                let waited = waited_in_worker.saturating_add(delay);
+                if waited > wait_in_worker {
+                    return true;
+                }
+                waited_in_worker = waited;
+                false
+            },
+            |error, decision| {
+                Self::log_retry_decision(dp, &limits, error, decision);
+                Self::report_rate_limited_retry(error, decision);
+            },
         )
+    }
+
+    /// Clears what GDAL cached of a remote file after a failed attempt, so that the next one
+    /// asks the data source again. After a rate limit while the file was opened, the worker
+    /// closes the dataset and clears all of GDAL's remote file caches: GDAL keeps a failed state
+    /// of the file that clearing the cache of its path does not remove, so that every further
+    /// attempt fails without a request (GDAL 3.12, with `GDAL_HTTP_RETRY_CODES` set). A worker
+    /// holds only one dataset open, so this only drops the caches of that file.
+    ///
+    /// After a rate limit of a block read of an `opened` file, it keeps the dataset open and
+    /// clears only the cache of its path, so that the retry does not open the file again: under
+    /// a rate limit, every request of a new open risks another 429.
+    fn clear_caches_after_failure(
+        cache: &mut GdalDatasetHolder,
+        dataset_params: &GdalDatasetParameters,
+        error: &IpcProcessError,
+        opened: bool,
+    ) {
+        if error.is_rate_limited() && !opened {
+            cache.clear_caches();
+        } else {
+            Self::clear_gdal_vsi_cache_for_path(&dataset_params.file_path_for_open());
+        }
+    }
+
+    /// The result of [`Self::open_with_retry`] without a progress, which never defers.
+    fn retried_in_place<R>(
+        outcome: RetryOutcome<R, IpcProcessError>,
+    ) -> Result<R, IpcProcessError> {
+        match outcome {
+            RetryOutcome::Done(result) => result,
+            RetryOutcome::Deferred { error, .. } => Err(error),
+        }
+    }
+
+    /// Reports a retry of a read that the data source rate limited, see [`report_throttled`].
+    fn report_rate_limited_retry(error: &IpcProcessError, decision: RetryDecision) {
+        if let RetryDecision::RetryAfter { delay, .. } = decision
+            && let Some(event) = error.throttle_event(delay)
+        {
+            report_throttled(event);
+        }
     }
 
     ///
@@ -508,7 +670,25 @@ impl GdalHandling {
         read_advise: GdalReadAdvise,
         level_factor: Option<NonZeroUsize>,
     ) -> Result<super::process_common::GdalIpcPayload<T>, IpcProcessError> {
-        Self::open_with_retry(cache, dataset_params, |ds, params| {
+        Self::retried_in_place(Self::load_tile_data_resumable(
+            cache,
+            dataset_params,
+            read_advise,
+            level_factor,
+            None,
+        ))
+    }
+
+    /// [`Self::load_tile_data_with_dataset_retry`] that continues the retries from `progress`
+    /// and defers rate limited ones to the caller, see [`Self::open_with_retry`].
+    pub fn load_tile_data_resumable<T: Pixel + GdalType + FromPrimitive>(
+        cache: &mut GdalDatasetHolder,
+        dataset_params: &GdalDatasetParameters,
+        read_advise: GdalReadAdvise,
+        level_factor: Option<NonZeroUsize>,
+        progress: Option<RetryProgress>,
+    ) -> RetryOutcome<super::process_common::GdalIpcPayload<T>, IpcProcessError> {
+        Self::open_with_retry(cache, dataset_params, progress, |ds, params| {
             Self::load_tile_data(ds, params, read_advise, level_factor)
         })
     }
@@ -523,7 +703,21 @@ impl GdalHandling {
         cache: &mut GdalDatasetHolder,
         dataset_params: &GdalDatasetParameters,
     ) -> Result<RasterInfo, IpcProcessError> {
-        Self::open_with_retry(cache, dataset_params, |ds, params| {
+        Self::retried_in_place(Self::load_raster_info_resumable(
+            cache,
+            dataset_params,
+            None,
+        ))
+    }
+
+    /// [`Self::load_raster_info_with_dataset_retry`] that continues the retries from `progress`
+    /// and defers rate limited ones to the caller, see [`Self::open_with_retry`].
+    pub fn load_raster_info_resumable(
+        cache: &mut GdalDatasetHolder,
+        dataset_params: &GdalDatasetParameters,
+        progress: Option<RetryProgress>,
+    ) -> RetryOutcome<RasterInfo, IpcProcessError> {
+        Self::open_with_retry(cache, dataset_params, progress, |ds, params| {
             let band = ds.rasterband(params.rasterband_channel)?;
             let band_type = band.band_type();
             let data_type = RasterDataType::from_gdal_data_type(band_type).map_err(|_| {
@@ -984,6 +1178,26 @@ mod tests {
     }
 
     #[test]
+    fn it_keeps_the_http_debug_messages_in_cpl_debug() {
+        assert_eq!(cpl_debug_with_http_keys(None), GDAL_CPL_DEBUG_HTTP_KEYS);
+        assert_eq!(cpl_debug_with_http_keys(Some("ON")), "ON");
+        assert_eq!(cpl_debug_with_http_keys(Some("on")), "on");
+        assert_eq!(cpl_debug_with_http_keys(Some("")), "");
+        assert_eq!(
+            cpl_debug_with_http_keys(Some("OFF")),
+            "OFF,VSICURL,S3,GS,AZURE,ADLS,OSS,SWIFT,WEBHDFS"
+        );
+        assert_eq!(
+            cpl_debug_with_http_keys(Some("GTiff,vsicurl,S3")),
+            "GTiff,vsicurl,S3,GS,AZURE,ADLS,OSS,SWIFT,WEBHDFS"
+        );
+        assert_eq!(
+            cpl_debug_with_http_keys(Some(GDAL_CPL_DEBUG_HTTP_KEYS)),
+            GDAL_CPL_DEBUG_HTTP_KEYS
+        );
+    }
+
+    #[test]
     #[serial_test::serial]
     fn ipc_process_error_ipc_channel_roundtrip() {
         let error = IpcProcessError::GdalError {
@@ -1223,7 +1437,12 @@ mod tests {
             spawn_ipc_server_process::<WorkerRequest, WorkerResponse>(&WorkerConfig::default())
                 .unwrap();
 
-        sender.send(WorkerRequest::Read(Box::new(msg))).unwrap();
+        sender
+            .send(WorkerRequest::Read {
+                message: Box::new(msg),
+                retry: None,
+            })
+            .unwrap();
         let rx_result = receiver
             .recv()
             .inspect_err(|e| panic!("IPC receive: {e:?}"))
@@ -1555,6 +1774,155 @@ mod tests {
         assert!(start.elapsed() < Duration::from_secs(1));
     }
 
+    /// A worker waits out a rate limit itself while the pauses add up to at most
+    /// `rate_limit_wait_in_worker_seconds`, then hands the read to the pool.
+    #[test]
+    #[serial_test::serial]
+    fn it_waits_out_rate_limits_up_to_the_threshold_before_handing_them_back() {
+        hide_gdal_errors();
+
+        let server = Server::run();
+        server.expect(
+            Expectation::matching(request::path("/bucket/slow.tif"))
+                .times(1..)
+                .respond_with(s3_error(429, "SlowDown")),
+        );
+        expect_empty_s3_listings(&server);
+        let params = s3_mock_params(&server, "slow.tif");
+        let holder = |seconds| {
+            GdalDatasetHolder::new(WorkerRetryConfig {
+                rate_limit_wait_in_worker: Duration::from_secs(seconds),
+                ..WorkerRetryConfig::default()
+            })
+        };
+
+        // the first pause of 1 s fits into 2 s, the second of 2 s does not
+        let start = Instant::now();
+        let outcome = GdalHandling::load_raster_info_resumable(
+            &mut holder(2),
+            &params,
+            Some(RetryProgress::default()),
+        );
+        let RetryOutcome::Deferred {
+            error,
+            progress,
+            delay,
+        } = outcome
+        else {
+            panic!("expected a read handed back, got {outcome:?}");
+        };
+        assert!(error.is_rate_limited(), "{error:?}");
+        assert_eq!(progress.next_attempt.get(), 3);
+        assert_eq!(delay, Duration::from_secs(2));
+        assert!(start.elapsed() >= Duration::from_secs(1));
+
+        // without a threshold, the first rate limit goes to the pool
+        let start = Instant::now();
+        let outcome = GdalHandling::load_raster_info_resumable(
+            &mut holder(0),
+            &params,
+            Some(RetryProgress::default()),
+        );
+        assert!(
+            matches!(outcome, RetryOutcome::Deferred { progress, .. } if progress.next_attempt.get() == 2),
+            "{outcome:?}"
+        );
+        assert!(start.elapsed() < Duration::from_secs(1));
+    }
+
+    /// A rate limit does not count against the retries of a dataset: one without retries is
+    /// retried too, within `max_duration_seconds`.
+    #[test]
+    #[serial_test::serial]
+    fn it_retries_rate_limits_of_datasets_without_retries() {
+        hide_gdal_errors();
+
+        let server = Server::run();
+        server.expect(
+            Expectation::matching(request::path("/bucket/slow.tif"))
+                .times(1..)
+                .respond_with(s3_error(429, "SlowDown")),
+        );
+        expect_empty_s3_listings(&server);
+        let params = GdalDatasetParameters {
+            retry: None,
+            ..s3_mock_params(&server, "slow.tif")
+        };
+
+        let outcome = GdalHandling::load_raster_info_resumable(
+            &mut GdalDatasetHolder::new(WorkerRetryConfig {
+                rate_limit_wait_in_worker: Duration::ZERO,
+                ..WorkerRetryConfig::default()
+            }),
+            &params,
+            Some(RetryProgress::default()),
+        );
+
+        assert!(
+            matches!(outcome, RetryOutcome::Deferred { ref error, .. } if error.is_rate_limited()),
+            "the rate limit is retried by the pool, not given up: {outcome:?}"
+        );
+    }
+
+    /// An attempt during which GDAL reported a rate limit is retried as one, also if GDAL failed
+    /// it with another error, e.g. `IReadBlock failed`.
+    #[test]
+    #[serial_test::serial]
+    fn it_retries_failures_after_a_reported_rate_limit_as_rate_limits() {
+        let mut holder = GdalDatasetHolder::new(WorkerRetryConfig {
+            rate_limit_wait_in_worker: Duration::ZERO,
+            ..WorkerRetryConfig::default()
+        });
+
+        let outcome = GdalHandling::open_with_retry(
+            &mut holder,
+            &get_params(),
+            Some(RetryProgress::default()),
+            |_, _| -> Result<(), IpcProcessError> {
+                // as GDAL tells of a rate limited range request of a block
+                super::super::throttle::note_gdal_debug_message("VSICURL: Got response_code=429");
+                Err(IpcProcessError::GdalError {
+                    kind: IpcProcessGdalErrorKind::Unknown,
+                    details: "IReadBlock failed at X offset 0, Y offset 0".to_owned(),
+                })
+            },
+        );
+
+        let RetryOutcome::Deferred { error, .. } = outcome else {
+            panic!("expected a rate limit handed back, got {outcome:?}");
+        };
+        assert!(error.is_rate_limited(), "{error:?}");
+        assert_eq!(
+            error.throttle_event(Duration::ZERO).unwrap().http_status,
+            429
+        );
+    }
+
+    /// A read that waited in the queue of the pool for longer than `max_duration_seconds` gives
+    /// up without asking the data source again.
+    #[test]
+    #[serial_test::serial]
+    fn it_gives_up_a_resumed_read_without_time_left_before_the_attempt() {
+        // the server fails the test on any request
+        let server = Server::run();
+        let progress = RetryProgress {
+            next_attempt: NonZeroUsize::new(2).unwrap(),
+            counted_failures: 0,
+            elapsed: WorkerRetryConfig::default().max_duration,
+        };
+
+        let outcome = GdalHandling::load_raster_info_resumable(
+            &mut GdalDatasetHolder::default(),
+            &s3_mock_params(&server, "slow.tif"),
+            Some(progress),
+        );
+
+        assert!(
+            matches!(outcome, RetryOutcome::Done(Err(ref error)) if error.is_rate_limited()),
+            "{outcome:?}"
+        );
+    }
+
     #[test]
     #[serial_test::serial]
     fn it_does_not_retry_a_denied_s3_object() {
@@ -1599,8 +1967,9 @@ mod tests {
         let limits = GdalHandling::retry_limits(
             &params,
             WorkerRetryConfig {
-                max_backoff_seconds: 8,
-                max_duration_seconds: 180,
+                max_backoff: Duration::from_secs(8),
+                max_duration: Duration::from_secs(180),
+                rate_limit_wait_in_worker: Duration::from_secs(2),
             },
         );
 

@@ -22,7 +22,7 @@ async fn it_returns_the_http_error_when_the_attempt_budget_is_exhausted() {
             .initial_delay_ms(1);
 
         let error = client
-            .execute_json::<serde_json::Value>(request, &policy)
+            .execute_json::<serde_json::Value>(request, &policy, &NoopReadStatusListener)
             .await
             .expect_err("exhausting the attempt budget returns the HTTP error");
 
@@ -48,6 +48,7 @@ async fn it_uses_the_callers_attempt_limit_for_rate_limit_retries() {
         .execute_json::<serde_json::Value>(
             client.get(server.url_str("/limited")),
             &RetryPolicy::new().max_retries(2),
+            &NoopReadStatusListener,
         )
         .await
         .unwrap_err();
@@ -75,7 +76,11 @@ async fn it_backs_off_exponentially_for_headerless_rate_limits() {
     let policy = RetryPolicy::new().max_retries(4).initial_delay_ms(600);
     tokio::time::timeout(
         Duration::from_secs(10),
-        client.execute_json::<serde_json::Value>(client.get(server.url_str("/limited")), &policy),
+        client.execute_json::<serde_json::Value>(
+            client.get(server.url_str("/limited")),
+            &policy,
+            &NoopReadStatusListener,
+        ),
     )
     .await
     .expect("headerless rate limits must recover within the attempt budget")
@@ -114,8 +119,11 @@ async fn it_uses_server_rate_limits_without_adding_exponential_backoff() {
         let policy = RetryPolicy::new().max_retries(2).initial_delay_ms(10_000);
         tokio::time::timeout(
             Duration::from_secs(3),
-            client
-                .execute_json::<serde_json::Value>(client.get(server.url_str("/limited")), &policy),
+            client.execute_json::<serde_json::Value>(
+                client.get(server.url_str("/limited")),
+                &policy,
+                &NoopReadStatusListener,
+            ),
         )
         .await
         .expect("server-controlled retries must not add the ten-second policy backoff")
@@ -145,6 +153,7 @@ async fn it_shares_the_attempt_budget_between_rate_limits_and_other_failures() {
             .execute_json::<serde_json::Value>(
                 client.get(server.url_str("/items")),
                 &RetryPolicy::new().max_retries(2).initial_delay_ms(1),
+                &NoopReadStatusListener,
             )
             .await
             .unwrap_err();

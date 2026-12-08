@@ -1,5 +1,14 @@
 import {computed, effect, inject, Injectable, Signal, signal, WritableSignal} from '@angular/core';
-import {Basemap, Basemaps, CoreConfig, VectorTiles, Wms} from '../config.service';
+import {
+    Basemap,
+    basemapRequiresMissingKey,
+    Basemaps,
+    CoreConfig,
+    FALLBACK_BASEMAP,
+    FALLBACK_BASEMAP_NAME,
+    VectorTiles,
+    Wms,
+} from '../config.service';
 
 const PATH_PREFIX = window.location.pathname.replace(/\//g, '_').replace(/-/g, '_'); // TODO: de-duplicate with user service?
 const STORAGE_KEY = 'basemap';
@@ -15,12 +24,16 @@ export class BasemapService {
     protected readonly selectedBasemap: WritableSignal<NamedBasemap>;
     public readonly basemapProjections: Signal<Array<string>> = computed(() => {
         const currentBasemap = this.selectedBasemap();
-        return allowedBasemapProjections(currentBasemap);
+        return allowedBasemapProjections(currentBasemap, this.config.MAP.VALID_CRS);
     });
 
     constructor() {
-        const defaultBasemap = this.config.MAP.DEFAULT_BASEMAP;
-        checkBasemaps(this.basemaps, defaultBasemap);
+        checkBasemaps(this.config.MAP.BASEMAPS, this.config.MAP.DEFAULT_BASEMAP);
+
+        const defaultBasemap = this.defaultBasemapName;
+        if (defaultBasemap !== this.config.MAP.DEFAULT_BASEMAP) {
+            console.warn(`The default basemap "${this.config.MAP.DEFAULT_BASEMAP}" needs an API key, so the local basemap is used instead`);
+        }
 
         const preferredBasemap = loadBasemapPreferenceFromBrowser();
 
@@ -57,8 +70,14 @@ export class BasemapService {
         return computed(() => this.selectedBasemap().name);
     }
 
+    /** The configured basemaps, without those that need an API key that is not configured. */
     get basemaps(): Basemaps {
-        return this.config.MAP.BASEMAPS;
+        return availableBasemaps(this.config.MAP.BASEMAPS, this.config.MAP.DEFAULT_BASEMAP);
+    }
+
+    /** The configured default basemap, or the local one if the default needs an API key that is not configured. */
+    get defaultBasemapName(): string {
+        return defaultBasemapName(this.config.MAP.BASEMAPS, this.config.MAP.DEFAULT_BASEMAP);
     }
 
     selectBasemap(name: string): void {
@@ -78,7 +97,7 @@ export class BasemapService {
  *
  *  TODO: proper type parsing/checking
  */
-function checkBasemaps(basemaps: Basemaps, defaultBasemap: string): void {
+export function checkBasemaps(basemaps: Basemaps, defaultBasemap: string): void {
     if (!defaultBasemap) {
         throw new Error('CONFIG ERROR: Default basemap undefined');
     }
@@ -88,11 +107,30 @@ function checkBasemaps(basemaps: Basemaps, defaultBasemap: string): void {
     }
 
     for (const basemap of Object.values(basemaps)) {
-        const BASEMAP_TYPES = ['WMS', 'MVT'];
+        const BASEMAP_TYPES = ['WMS', 'MVT', 'FGB'];
         if (!BASEMAP_TYPES.includes(basemap.TYPE)) {
             throw new Error(`CONFIG ERROR: Basemap type ${basemap.TYPE} is not supported (supported types: ${BASEMAP_TYPES.join(', ')})`);
         }
     }
+}
+
+/**
+ * `basemaps` without those that need an API key that is not configured.
+ * If that leaves out the default basemap, the local {@link FALLBACK_BASEMAP} takes its place.
+ */
+export function availableBasemaps(basemaps: Basemaps, defaultBasemap: string): Basemaps {
+    const available = Object.fromEntries(Object.entries(basemaps).filter(([_name, basemap]) => !basemapRequiresMissingKey(basemap)));
+
+    if (!available[defaultBasemap]) {
+        return {[FALLBACK_BASEMAP_NAME]: FALLBACK_BASEMAP, ...available};
+    }
+
+    return available;
+}
+
+/** `defaultBasemap`, or the name of the local {@link FALLBACK_BASEMAP} if `defaultBasemap` needs an API key that is not configured. */
+export function defaultBasemapName(basemaps: Basemaps, defaultBasemap: string): string {
+    return basemapRequiresMissingKey(basemaps[defaultBasemap]) ? FALLBACK_BASEMAP_NAME : defaultBasemap;
 }
 
 function saveBasemapPreferenceInBrowser(preferredBasemap: string): void {
@@ -105,7 +143,8 @@ function removeBasemapPreferenceInBrowser(): void {
     localStorage.removeItem(PATH_PREFIX + STORAGE_KEY);
 }
 
-export function allowedBasemapProjections(basemap: Basemap): Array<string> {
+/** The projections in which `basemap` is available, out of `validCrs` for basemaps that the browser reprojects. */
+export function allowedBasemapProjections(basemap: Basemap, validCrs: Array<string>): Array<string> {
     switch (basemap.TYPE) {
         case 'MVT': {
             const vectorTilesBasemap = basemap as VectorTiles;
@@ -115,5 +154,7 @@ export function allowedBasemapProjections(basemap: Basemap): Array<string> {
             const wmsBasemap = basemap as Wms;
             return wmsBasemap.PROJECTIONS;
         }
+        case 'FGB':
+            return validCrs;
     }
 }

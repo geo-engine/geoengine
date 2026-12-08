@@ -1,6 +1,7 @@
 @use 'sass:map';
 @use '@angular/material' as mat;
 @use 'app-theme' as theme;
+@use 'loader';
 
 :root {
     --geoengine-primary-color: #{mat.get-theme-color(theme.$geoengine-theme, primary)};
@@ -30,3 +31,11 @@ body {
 a {
     color: mat.get-theme-color(theme.$geoengine-theme, foreground, secondary-text);
 }
+
+@include loader.loader(
+    $logo: url('../../common/assets/geoengine-favicon-white.svg'),
+    $logo-aspect-ratio: 1,
+    $logo-width: 15vw,
+    $background: #303030,
+    $background-light: #ccc
+);

@@ -303,6 +303,19 @@ impl RasterQueryProcessor for BandNeighborhoodAggregateProcessor {
     ) -> Result<BoxStream<'a, Result<geoengine_datatypes::primitives::TimeInterval>>> {
         self.source.time_query(query, ctx).await
     }
+
+    async fn _footprint_query<'a>(
+        &'a self,
+        query: RasterQueryRectangle,
+        _detail: crate::engine::FootprintDetail,
+        ctx: &'a dyn crate::engine::QueryContext,
+    ) -> Result<futures::stream::BoxStream<'a, Result<crate::engine::Footprint>>> {
+        // shortcut: data anywhere, it could forward the footprint of its source, if no-data stays
+        // no-data; do that with a footprint test
+        Ok(crate::engine::unknown_footprints(
+            self.time_query(query.time_interval(), ctx).await?,
+        ))
+    }
 }
 
 #[pin_project(project = BandNeighborhoodAggregateStreamProjection)]

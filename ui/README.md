@@ -65,7 +65,12 @@ rm -r .angular/cache
 ### Apps
 
 - The default app is the GIS app. It is located in `projects/gis`.
-- Dashboards are located under `projects/dashboards`.
+- VAT is a flavor of the GIS (`ng build gis --configuration vat`, `just ui build vat`, `just ui run vat`).
+  Its additions are in `projects/gis/src/flavors/vat`.
+- `projects/eodyssey` and `projects/manager` are the other maintained apps.
+- `projects/attic` holds legacy dashboards that are no longer built or tested.
+
+[Screenshots](docs/screenshots.md) show the loading screen and a few views of each app.
 
 ## Configuration
 
@@ -125,6 +130,28 @@ Note:
 - For dates before the year 0, 6-digit years must be specified., e.g. '-001000-01-01T12:00:00.000Z'
 
 _TODO: specify the options of each parameter in a tabular form._
+
+### API keys for basemaps
+
+The vector tile basemaps of `basemap.geoengine.io` take an API key in `API_KEY`, which is sent as `key=` with the tile and style requests.
+Overture Lite needs one (`API_KEY_REQUIRED`) and is not offered without it.
+Natural Earth still works without one for now, but will need one in the future, so set it already.
+If the default basemap needs a key that is not set, the UI offers and shows the local `Natural Earth Land (local)` instead.
+Set the keys per deployment in `assets/config.json`; the other basemap settings stay as they are:
+
+```json
+{
+    "MAP": {
+        "BASEMAPS": {
+            "Natural Earth Countries 10m": {"API_KEY": "<key>"},
+            "Overture Lite": {"API_KEY": "<key>"}
+        }
+    }
+}
+```
+
+The key is visible to the users of the UI, e.g. in the network requests of the browser.
+It only identifies the deployment to the tile server, so never commit a real key.
 
 ## Code-Style and CI
 

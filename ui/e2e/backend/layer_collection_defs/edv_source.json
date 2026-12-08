@@ -1,0 +1,12 @@
+{
+    "id": "b2c5e8f1-4a7d-4e3b-8c6f-9d1a2b3c4e70",
+    "name": "Natural Earth II",
+    "description": "A data source of the EOdyssey test catalogue",
+    "collections": ["d4f7a1c3-8b2e-4d6f-a5c9-3e1b7d2f6a80"],
+    "layers": [],
+    "properties": [
+        ["edv:dataset", "natural-earth"],
+        ["edv:defaultTime", "1396310400000"],
+        ["edv:citation", "Natural Earth"]
+    ]
+}

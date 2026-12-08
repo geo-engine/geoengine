@@ -17,7 +17,7 @@ The main pieces are:
 - [`geoengine`](geoengine) – the Rust-based Geo Engine server and core libraries.
 - [`api-clients`](api-clients) – generated OpenAPI-based API clients for various languages.
 - [`python`](python) – the Python library with bindings, packages, and tests.
-- [`ui`](ui) – the Angular-based frontend projects, such as GIS and dashboards.
+- [`ui`](ui) – the Angular-based frontend projects, such as GIS, VAT and EOdyssey.
 - [`www`](www) – the project website and documentation (Astro + OpenAPI integration).
 
 Each top-level directory has its own `justfile` for common commands; use `just` from the

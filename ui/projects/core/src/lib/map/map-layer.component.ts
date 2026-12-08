@@ -14,7 +14,6 @@ import {
     input,
     output,
     resource,
-    signal,
 } from '@angular/core';
 import {toSignal} from '@angular/core/rxjs-interop';
 import type {EventsKey} from 'ol/events';
@@ -22,11 +21,10 @@ import OlFeature from 'ol/Feature';
 import OlImageTile from 'ol/ImageTile';
 import {Layer as OlLayer, Tile as OlLayerTile, Vector as OlLayerVector} from 'ol/layer';
 import {unByKey} from 'ol/Observable';
-import {equivalent, get as olGetProj, type Projection} from 'ol/proj';
+import {get as olGetProj} from 'ol/proj';
 import {Source as OlSource, TileWMS as OlTileWmsSource, Vector as OlVectorSource, OGCMapTile, TileDebug, ImageTile} from 'ol/source';
-import {getTileSetInfo} from 'ol/source/ogcTileUtil';
 import TileGrid from 'ol/tilegrid/TileGrid';
-import {Observable, Subject, Subscription} from 'rxjs';
+import {Observable, Subject, Subscription, firstValueFrom} from 'rxjs';
 import {NotificationService} from '@geoengine/common';
 import {
     RasterColorizer,
@@ -56,6 +54,7 @@ import {
 import {BackendService} from '../backend/backend.service';
 import {LoadingState} from '../project/loading-state.model';
 import {ProjectService} from '../project/project.service';
+import {SpatialReferenceService} from '../spatial-references/spatial-reference.service';
 
 /**
  * The `ol-layer` component represents a single layer object of open layers.
@@ -65,9 +64,13 @@ import {ProjectService} from '../project/project.service';
 export abstract class MapLayerComponent<OL extends OlLayer<OS, any>, OS extends OlSource, S extends Symbology> {
     protected projectService = inject(ProjectService);
 
-    readonly layerId = input.required<number>();
+    /**
+     * The id of the layer. Layers of a project are layers of the projects data connector with
+     * the same id, which the project service also uses for their data and state.
+     */
+    readonly layerId = input.required<string>();
     readonly isVisible = input(true);
-    readonly workflow = input<UUID>();
+    readonly processingGraph = input<UUID>();
     readonly symbology = input<S>();
 
     /**
@@ -243,12 +246,12 @@ export class OlVectorLayerComponent
             this.updateOlLayer({
                 isVisible: this.extractChange<boolean>(changes.isVisible),
                 symbology: this.extractChange<VectorSymbology>(changes.symbology),
-                workflow: this.extractChange<UUID>(changes.workflow),
+                processingGraph: this.extractChange<UUID>(changes.processingGraph),
             });
         }
     }
 
-    private updateOlLayer(changes: {isVisible?: boolean; symbology?: VectorSymbology; workflow?: UUID}): void {
+    private updateOlLayer(changes: {isVisible?: boolean; symbology?: VectorSymbology; processingGraph?: UUID}): void {
         if (changes.isVisible !== undefined) {
             this.mapLayer.setVisible(this.isVisible());
             this.mapRedraw.emit();
@@ -262,15 +265,18 @@ export class OlVectorLayerComponent
 }
 
 /**
- * This component reflects a raster layer on the map
+ * This component reflects a raster processing graph on the map via WMS.
+ *
+ * The symbology is sent with every request, so it does not have to be stored.
+ * Raster layers of a project use {@link OlOgcApiMapTileLayerComponent} instead.
  */
 @Component({
-    selector: 'geoengine-ol-raster-layer',
+    selector: 'geoengine-ol-wms-layer',
     template: '',
-    providers: [{provide: MapLayerComponent, useExisting: OlRasterLayerComponent}],
+    providers: [{provide: MapLayerComponent, useExisting: OlWmsLayerComponent}],
     changeDetection: ChangeDetectionStrategy.OnPush,
 })
-export class OlRasterLayerComponent
+export class OlWmsLayerComponent
     extends MapLayerComponent<OlLayerTile<OlTileWmsSource>, OlTileWmsSource, RasterSymbology>
     implements OnInit, OnDestroy, OnChanges
 {
@@ -329,7 +335,7 @@ export class OlRasterLayerComponent
             this.updateOlLayer({
                 isVisible: this.extractChange<boolean>(changes.isVisible),
                 symbology: this.extractChange<RasterSymbology>(changes.symbology),
-                workflow: this.extractChange<UUID>(changes.workflow),
+                processingGraph: this.extractChange<UUID>(changes.processingGraph),
             });
         }
     }
@@ -354,7 +360,7 @@ export class OlRasterLayerComponent
         return olExtentToTuple(this._mapLayer.getExtent() ?? [0, 0, 0, 0]);
     }
 
-    private updateOlLayer(changes: {isVisible?: boolean; symbology?: RasterSymbology; workflow?: UUID; sessionToken?: UUID}): void {
+    private updateOlLayer(changes: {isVisible?: boolean; symbology?: RasterSymbology; processingGraph?: UUID; sessionToken?: UUID}): void {
         if (this.source === undefined || this._mapLayer === undefined) {
             return;
         }
@@ -371,7 +377,7 @@ export class OlRasterLayerComponent
                 STYLES: this.stylesFromColorizer(symbology.rasterColorizer),
             });
         }
-        if (changes.workflow !== undefined || changes.sessionToken !== undefined) {
+        if (changes.processingGraph !== undefined || changes.sessionToken !== undefined) {
             this.initializeOrReplaceOlSource();
         }
 
@@ -421,9 +427,9 @@ export class OlRasterLayerComponent
         this.loader?.abortAll();
 
         const source = new OlTileWmsSource({
-            url: `${this.backend.wmsBaseUrl}/${this.workflow()}`,
+            url: `${this.backend.wmsBaseUrl}/${this.processingGraph()}`,
             params: {
-                layers: this.workflow(),
+                layers: this.processingGraph(),
                 time: this.time.asRequestString(),
                 STYLES: this.stylesFromColorizer(symbology.rasterColorizer),
                 EXCEPTIONS: 'application/json',
@@ -488,6 +494,27 @@ export class OlRasterLayerComponent
 }
 
 /**
+ * The link relation of the tiling scheme of an OGC API tile matrix set.
+ */
+const TILING_SCHEME_REL = 'http://www.opengis.net/def/rel/ogc/1.0/tiling-scheme';
+
+/**
+ * A short fingerprint of what determines the tiles of a project layer besides the data:
+ * its processing graph and its symbology.
+ */
+export function tileVersion(processingGraphId: UUID | undefined, symbology: RasterSymbology | undefined): string {
+    const json = JSON.stringify([processingGraphId ?? null, symbology?.toDict() ?? null]);
+
+    // polynomial rolling hash, modulo the largest prime below 2^32
+    const modulus = 4_294_967_291;
+    let hash = 0;
+    for (let i = 0; i < json.length; i++) {
+        hash = (hash * 31 + json.charCodeAt(i)) % modulus;
+    }
+    return hash.toString(16);
+}
+
+/**
  * All TMS ids that are supported by the backend. The TMS id is used to request the correct tile matrix set from the backend.
  */
 export type TMSId = 'Custom' | 'CustomWebMercator' | 'WebMercatorQuad';
@@ -506,25 +533,26 @@ export class OlOgcApiMapTileLayerComponent
     implements OnDestroy
 {
     protected readonly backend = inject(BackendService);
+    protected readonly notificationService = inject(NotificationService);
+    protected readonly spatialReferenceService = inject(SpatialReferenceService);
 
     readonly dataConnectorId = input.required<UUID>();
-    readonly dataLayerId = input.required<string>();
     readonly sessionToken = input.required<UUID>();
     readonly spatialReference = input.required<SpatialReference>(); // TODO: do we need this?
     readonly time = input.required<Time>();
-    readonly tmsId = input<TMSId>('Custom');
-    /** Minimum matrix index in minTileMatrixSetId, or the imagery's matrix set when omitted.
-     * Ignored with a warning if that grid and the map use different projections.
+    /**
+     * The tile matrix set. By default, the backend renders web mercator tiles for a web mercator
+     * map and tiles in the projection of the data otherwise, which OpenLayers reprojects.
      */
-    readonly minTileMatrixIndex = input(0);
-    /** Keep the map cutoff tied to this grid when imagery switches to a different tile matrix set. */
-    readonly minTileMatrixSetId = input<TMSId>();
+    readonly tmsId = input<TMSId>();
+    /** Exclusive visibility cutoff in map projection units per pixel; no limit when omitted, none loads at 0. */
+    readonly maxResolution = input<number>();
     readonly zoomRequired = output<boolean>();
+    /** Whether tiles load at the current zoom; unlike `zoomRequired`, false while the cutoff is 0. */
+    readonly tilesLoadable = output<boolean>();
     private readonly mapService = inject(MapService);
     private readonly destroyRef = inject(DestroyRef);
     private readonly viewport = toSignal(this.mapService.getViewportSizeStream(), {requireSync: true});
-    private readonly limitMaxResolution = signal<number | undefined>(undefined);
-    private readonly limitProjection = signal<Projection | undefined>(undefined);
 
     // Show tile debug info instead of the actual layer. This is useful for debugging tile loading issues.
     readonly debug = input(false);
@@ -532,25 +560,36 @@ export class OlOgcApiMapTileLayerComponent
     /** Emits `true` while any tile in this layer is loading, `false` when all tiles are loaded. */
     readonly loading = output<boolean>();
 
+    /** Emits the load state of the tiles, e.g. to report it for a project layer. */
+    readonly loadState = output<TileLoadState>();
+
+    /**
+     * A version of the processing graph and the symbology, if the processing graph is known.
+     * It is part of the tile URLs, so that a changed layer does not use cached tiles.
+     */
+    private readonly layerVersion = computed(() => {
+        const processingGraph = this.processingGraph();
+        return processingGraph ? tileVersion(processingGraph, this.symbology()) : undefined;
+    });
+
+    private readonly effectiveTmsId = computed<TMSId>(
+        () => this.tmsId() ?? (this.spatialReference().srsString === 'EPSG:3857' ? 'CustomWebMercator' : 'Custom'),
+    );
+
     /** Loads the tiles of the current source. The resource signal already aborts it, this keeps teardown local. */
     private loader?: TileLoader;
 
     readonly tileSource = resource({
         params: () => ({
             dataConnectorId: this.dataConnectorId(),
-            layerId: this.dataLayerId(),
+            layerId: this.layerId(),
             sessionToken: this.sessionToken(),
             spatialReference: this.spatialReference(),
             time: this.time(), // no way to just update `context` field in OGCMapTile…
-            minTileMatrixIndex: this.minTileMatrixIndex(),
-            minTileMatrixSetId: this.minTileMatrixSetId(),
-            tmsId: this.tmsId(),
+            tmsId: this.effectiveTmsId(),
+            layerVersion: this.layerVersion(),
         }),
         loader: async ({abortSignal, params}): Promise<OGCMapTile> => {
-            this.limitMaxResolution.set(undefined);
-            this.limitProjection.set(undefined);
-            const limitTms = params.minTileMatrixSetId ?? params.tmsId;
-            const separateLimitGrid = limitTms !== params.tmsId;
             // `source` is assigned after the await below, so the closures that read it must only
             // run once the source exists. Hoisting avoids a temporal-dead-zone reference.
             // eslint-disable-next-line prefer-const -- assigned after the await; `const` would move it before the closures that need it
@@ -564,8 +603,6 @@ export class OlOgcApiMapTileLayerComponent
             // the abort signal covers both a changed set of params and the destruction of the layer
             const loader: TileLoader = new TileLoader({
                 signal: abortSignal,
-                acceptsTile: (tile): boolean =>
-                    separateLimitGrid || this.effectiveMaxResolution() === Infinity || tile.getTileCoord()[0] >= params.minTileMatrixIndex,
                 canLoad: (): boolean => {
                     const view = this.mapService.view();
                     return view.isDef() && this._mapLayer.isVisible(view);
@@ -581,6 +618,10 @@ export class OlOgcApiMapTileLayerComponent
                         this.unwatchViewportFrames(loader);
                     }
                     this.loading.emit(state === 'loading');
+                    this.loadState.emit(state);
+                },
+                onError: (message): void => {
+                    this.notificationService.error(message);
                 },
                 onDiagnostic: (diagnostic): void => this.reportTileDiagnostic(diagnostic),
                 tileExtentInView: (tile): TileInView => ({
@@ -595,12 +636,6 @@ export class OlOgcApiMapTileLayerComponent
             });
             this.loader = loader;
 
-            // The catalogue's index belongs to a particular grid. Native imagery may use other
-            // units, resolutions, and even fewer matrices, so never apply that index to its grid.
-            const limitInfo =
-                separateLimitGrid && params.minTileMatrixIndex !== 0
-                    ? await getTileSetInfo({url: await this.tmsUrl(loader, abortSignal, limitTms)})
-                    : undefined;
             const url = await this.tmsUrl(loader, abortSignal, params.tmsId);
             abortSignal.throwIfAborted();
             source = new OGCMapTile({
@@ -613,46 +648,8 @@ export class OlOgcApiMapTileLayerComponent
                 tileLoadFunction: loader.load,
             });
 
-            source.once('change', () => {
-                // The grid is assigned before OGCMapTile emits its first successful change.
-                const grid = limitInfo?.grid ?? source.getTileGrid();
-                if (abortSignal.aborted || !grid) return;
-                this.limitProjection.set(limitInfo?.projection ?? source.getProjection()!);
-                const index = params.minTileMatrixIndex;
-                const resolution = grid.getResolution(index);
-                if (
-                    index !== 0 &&
-                    (!Number.isInteger(index) || index < grid.getMinZoom() || index > grid.getMaxZoom() || resolution === undefined)
-                ) {
-                    console.warn(
-                        `Invalid minTileMatrixIndex ${index}: expected 0 or a source matrix index from ${grid.getMinZoom()} to ${grid.getMaxZoom()}. Tile loading is disabled.`,
-                    );
-                    this.limitMaxResolution.set(0);
-                    return;
-                }
-                // Deliberately use the matrix resolution as an exclusive cutoff. This can require
-                // one extra view zoom level; do not widen it to the nearest-matrix midpoint.
-                this.limitMaxResolution.set(index === 0 ? Infinity : resolution);
-            });
-
             return source;
         },
-    });
-
-    private readonly effectiveMaxResolution = computed(() => {
-        const maxResolution = this.limitMaxResolution();
-        const projection = this.limitProjection();
-        if (
-            maxResolution !== undefined &&
-            maxResolution > 0 &&
-            maxResolution !== Infinity &&
-            projection &&
-            !equivalent(projection, this.mapService.view().getProjection())
-        ) {
-            console.warn('Ignoring minTileMatrixIndex because the limit grid and view projections differ.');
-            return Infinity;
-        }
-        return maxResolution;
     });
 
     constructor() {
@@ -672,14 +669,17 @@ export class OlOgcApiMapTileLayerComponent
         });
 
         effect(() => {
-            const maxResolution = this.effectiveMaxResolution();
+            // a new source brings a new loader, which must start in the state of the current zoom
+            this.tileSource.snapshot(); // unlike `value()`, it does not throw after a failed load
+            const maxResolution = this.maxResolution() ?? Infinity;
             // The existing viewport stream emits at move end; canLoad gates queued requests live.
-            const valid = maxResolution !== undefined && maxResolution > 0;
+            const valid = maxResolution > 0;
             const blocked = valid && this.viewport().resolution >= maxResolution;
-            this._mapLayer.setMaxResolution(maxResolution ?? 0);
+            this._mapLayer.setMaxResolution(maxResolution);
             this._mapLayer.setVisible(this.isVisible());
             this.loader?.setEnabled(valid && this.isVisible() && !blocked);
             this.zoomRequired.emit(blocked);
+            this.tilesLoadable.emit(valid && !blocked);
         });
 
         effect(() => {
@@ -697,18 +697,38 @@ export class OlOgcApiMapTileLayerComponent
      */
     private async tmsUrl(loader: TileLoader, abortSignal: AbortSignal, tms: TMSId): Promise<string> {
         const dataConnectorId = this.dataConnectorId();
-        const layerId = this.dataLayerId();
+        const layerId = this.layerId();
+        const version = this.layerVersion();
 
         const tmsUrl = `${this.backend.ogcApiBaseUrl}/${dataConnectorId}/${layerId}/collections/${layerId}/map/tiles/${tms}`;
 
         return loader.jsonUrl(tmsUrl, abortSignal, async (metadata) => {
             const links = (metadata as {links?: Array<{rel: string; href: string}>}).links ?? [];
             for (const link of links) {
-                if (link.rel === 'http://www.opengis.net/def/rel/ogc/1.0/tiling-scheme') {
-                    link.href = await loader.jsonUrl(link.href, abortSignal);
+                if (link.rel === TILING_SCHEME_REL) {
+                    link.href = await loader.jsonUrl(link.href, abortSignal, async (tileMatrixSet) => this.useRegisteredCrs(tileMatrixSet));
+                } else if (version && link.href.includes('{datetime}')) {
+                    link.href += `&v=${version}`;
                 }
             }
         });
+    }
+
+    /**
+     * OpenLayers only knows EPSG:4326 and EPSG:3857 by their CRS URI. Registers the projection of
+     * the tile matrix set and refers to it by its code instead.
+     */
+    private async useRegisteredCrs(metadata: unknown): Promise<void> {
+        const tileMatrixSet = metadata as {crs?: string | {uri?: string}};
+        const uri = typeof tileMatrixSet.crs === 'string' ? tileMatrixSet.crs : tileMatrixSet.crs?.uri;
+        const code = uri?.match(/\/EPSG\/0\/(\d+)$/)?.[1];
+        if (!code || code === '4326' || code === '3857') {
+            return;
+        }
+
+        const srsString = `EPSG:${code}`;
+        await firstValueFrom(this.spatialReferenceService.getSpatialReferenceSpecification(srsString));
+        tileMatrixSet.crs = srsString;
     }
 
     getExtent(): [number, number, number, number] {

@@ -675,6 +675,8 @@ mod tests {
             .execute_json::<serde_json::Value>(
                 client.get(server.url_str("/items")),
                 &RetryPolicy::new(),
+                geoengine_operators::source::gdal_worker_process::noop_read_status_listener()
+                    .as_ref(),
             )
             .await
             .unwrap();
@@ -687,6 +689,8 @@ mod tests {
                 .execute_json::<serde_json::Value>(
                     client.get("https://another-catalog.invalid/items"),
                     &RetryPolicy::new(),
+                    geoengine_operators::source::gdal_worker_process::noop_read_status_listener()
+                        .as_ref(),
                 )
                 .await
                 .is_err()

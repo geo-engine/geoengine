@@ -15,6 +15,7 @@ import {
     viewChild,
     viewChildren,
     signal,
+    untracked,
 } from '@angular/core';
 import {toObservable} from '@angular/core/rxjs-interop';
 import {MatGridList, MatGridListModule, MatGridTile} from '@angular/material/grid-list';
@@ -49,12 +50,12 @@ import {applyBackground, stylefunction} from 'ol-mapbox-style';
 import {combineLatest, Observable, Subscription} from 'rxjs';
 import {filter, first, map as rxMap, mergeMap, startWith} from 'rxjs/operators';
 import {olExtentToTuple, SpatialReference, Symbology, VectorSymbology} from '@geoengine/common';
-import {Basemap, CoreConfig, DrawSettingsStyle, VectorTiles, Wms} from '../../config.service';
+import {Basemap, CoreConfig, DrawSettingsStyle, FALLBACK_BASEMAP, VectorTiles, withApiKey, Wms} from '../../config.service';
 import {FeatureSelection, ProjectService} from '../../project/project.service';
 import {SpatialReferenceService, WGS_84} from '../../spatial-references/spatial-reference.service';
 import {MapLayerComponent} from '../map-layer.component';
 import {Extent, MapService} from '../map.service';
-import {setMapsDoubleClickZoom} from './map-utils';
+import {resolutionsUpToZoom, setMapsDoubleClickZoom} from './map-utils';
 import {allowedBasemapProjections, BasemapService} from '../../layers/basemap.service';
 import {AsyncSequencer} from '../../util/sequencer';
 
@@ -115,6 +116,8 @@ export class MapContainerComponent implements AfterContentInit, AfterViewInit, O
     private backgroundLayers: Array<OlLayer<OlSource, any>> = [];
 
     readonly overlayLayer = signal<OlLayerVector<OlSourceVector<OlFeature<OlGeometry>>> | undefined>(undefined);
+    /** A layer that describes the data on the map, kept below the `overlayLayer`. */
+    readonly dataOverlayLayer = signal<OlLayerVector<OlSourceVector<OlFeature<OlGeometry>>> | undefined>(undefined);
 
     private userSelect?: OlInteractionSelect;
 
@@ -154,19 +157,38 @@ export class MapContainerComponent implements AfterContentInit, AfterViewInit, O
             }),
         ];
 
+        // `projection$` emits at once, so a redraw would run inside the effect and track the layers and their
+        // visibility it reads: untracked, so each effect only reruns for what it names
         effect(() => {
             this.basemapService.basemap();
-            this.projection$.pipe(first()).subscribe((projection) => {
-                this.backgroundLayerSource = undefined; // reset source to force recreation
-                this.redrawLayers(projection);
-            });
+            untracked(() =>
+                this.projection$.pipe(first()).subscribe((projection) => {
+                    this.backgroundLayerSource = undefined; // reset source to force recreation
+                    this.redrawLayers(projection);
+                }),
+            );
         });
 
         effect(() => {
             this.overlayLayer();
-            this.projection$.pipe(first()).subscribe((projection) => {
-                this.redrawLayers(projection);
-            });
+            this.dataOverlayLayer();
+            untracked(() =>
+                this.projection$.pipe(first()).subscribe((projection) => {
+                    this.redrawLayers(projection);
+                }),
+            );
+        });
+
+        // A redraw adds only the visible layers, see `redrawLayers`, so one shown later needs a redraw. A hidden layer
+        // stays on the map and hides itself, so hiding needs none.
+        effect(() => {
+            const shown = this.mapLayersRaw().filter((layer) => layer.isVisible());
+            if (shown.every((layer) => this.mapLayers.includes(layer))) return;
+            untracked(() =>
+                this.projection$.pipe(first()).subscribe((projection) => {
+                    this.redrawLayers(projection);
+                }),
+            );
         });
     }
 
@@ -558,6 +580,11 @@ export class MapContainerComponent implements AfterContentInit, AfterViewInit, O
                 this.mapLayers.forEach((layerComponent) => map.addLayer(layerComponent.mapLayer));
             }
 
+            const dataOverlayLayer = this.dataOverlayLayer();
+            if (dataOverlayLayer) {
+                map.getLayers().push(dataOverlayLayer);
+            }
+
             const overlayLayer = this.overlayLayer();
             if (overlayLayer) {
                 map.getLayers().push(overlayLayer);
@@ -663,51 +690,47 @@ export class MapContainerComponent implements AfterContentInit, AfterViewInit, O
         });
     }
 
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    private createBackgroundLayer(projection: SpatialReference, basemap: Basemap): OlLayer<OlSource, any> {
-        if (!allowedBasemapProjections(basemap).includes(projection.srsString)) {
-            console.warn(`${basemap.TYPE} basemap is not available for projection ${projection.srsString}`);
-
-            // use fallback if background layer is not available for projection
-            return new OlLayerVector({
-                source: this.backgroundLayerSource as OlSourceVector,
-                background: 'rgba(158, 189, 255, 1)',
-                style: (feature: OlFeatureLike, _resolution: number): OlStyleStyle => {
-                    if (feature.getId() === 'BACKGROUND') {
-                        return new OlStyleStyle({
-                            fill: new OlStyleFill({
-                                color: 'rgba(158, 189, 255, 1)',
-                            }),
-                        });
-                    } else {
-                        return new OlStyleStyle({
-                            stroke: new OlStyleStroke({
-                                color: 'rgba(225, 230, 240, .5)',
-                                width: 1,
-                            }),
-                            fill: new OlStyleFill({
-                                color: 'rgba(225, 230, 240, 1)',
-                            }),
-                        });
-                    }
-                },
-            });
+    /** `basemap`, or the fallback if `basemap` is not available for `projection`. */
+    private basemapForProjection(projection: SpatialReference, basemap: Basemap): Basemap {
+        if (allowedBasemapProjections(basemap, this.config.MAP.VALID_CRS).includes(projection.srsString)) {
+            return basemap;
         }
+
+        console.warn(`${basemap.TYPE} basemap is not available for projection ${projection.srsString}`);
+        return FALLBACK_BASEMAP;
+    }
+
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    private createBackgroundLayer(projection: SpatialReference, selectedBasemap: Basemap): OlLayer<OlSource, any> {
+        const basemap = this.basemapForProjection(projection, selectedBasemap);
 
         switch (basemap.TYPE) {
             case 'MVT': {
                 const vectorTilesBasemap = basemap as VectorTiles;
 
-                const layer = new OlLayerVectorTile({source: this.backgroundLayerSource as OlSourceVectorTile});
+                const source = this.backgroundLayerSource as OlSourceVectorTile;
+                // declutter avoids overlapping labels
+                const layer = new OlLayerVectorTile({source, declutter: true});
 
-                void fetch(vectorTilesBasemap.STYLE_URL)
-                    .then((response) => response.json())
-                    // eslint-disable-next-line @typescript-eslint/naming-convention
-                    .then(async (glStyle: {layers: Array<{id: string; paint: {'background-color'?: string}}>}) => {
+                // the error messages leave out the URL, because it can contain the API key
+                void fetch(vectorTileStyleUrl(vectorTilesBasemap))
+                    .then(async (response) => {
+                        if (!response.ok) {
+                            console.error(`Could not load the style of the vector tile basemap (HTTP ${response.status})`);
+                            return;
+                        }
+                        // eslint-disable-next-line @typescript-eslint/naming-convention
+                        const glStyle = (await response.json()) as {layers: Array<{id: string; paint: {'background-color'?: string}}>};
+
                         await applyBackground(layer, glStyle);
 
-                        stylefunction(layer, glStyle, vectorTilesBasemap.SOURCE);
-                    });
+                        // the zoom levels of the style are those of the tile grid, so that they also fit for EPSG:4326,
+                        // continued up to the maximum zoom of the view, so that the style also applies beyond the last tile zoom level
+                        const tileGridResolutions = source.getTileGrid()?.getResolutions();
+                        const resolutions = tileGridResolutions ? resolutionsUpToZoom(tileGridResolutions, MAX_ZOOM_LEVEL) : undefined;
+                        stylefunction(layer, glStyle, vectorTilesBasemap.SOURCE, resolutions);
+                    })
+                    .catch(() => console.error('Could not load the style of the vector tile basemap'));
 
                 return layer;
             }
@@ -716,43 +739,36 @@ export class MapContainerComponent implements AfterContentInit, AfterViewInit, O
                     source: this.backgroundLayerSource as OlTileWmsSource,
                 });
             }
+            case 'FGB': {
+                return new OlLayerVector({
+                    source: this.backgroundLayerSource as OlSourceVector,
+                    background: 'rgba(158, 189, 255, 1)',
+                    style: (feature: OlFeatureLike, _resolution: number): OlStyleStyle => {
+                        if (feature.getId() === 'BACKGROUND') {
+                            return new OlStyleStyle({
+                                fill: new OlStyleFill({
+                                    color: 'rgba(158, 189, 255, 1)',
+                                }),
+                            });
+                        } else {
+                            return new OlStyleStyle({
+                                stroke: new OlStyleStroke({
+                                    color: 'rgba(225, 230, 240, .5)',
+                                    width: 1,
+                                }),
+                                fill: new OlStyleFill({
+                                    color: 'rgba(225, 230, 240, 1)',
+                                }),
+                            });
+                        }
+                    },
+                });
+            }
         }
     }
 
-    private createBackgroundLayerSource(projection: SpatialReference, basemap: Basemap): OlSource {
-        if (!allowedBasemapProjections(basemap).includes(projection.srsString)) {
-            console.warn(`${basemap.TYPE} basemap is not available for projection ${projection.srsString}`);
-
-            // use fallback if background layer is not available for projection
-            const source = new OlSourceVector({
-                wrapX: false,
-            });
-
-            source.setLoader(async (_extent, _resolution, sourceProjection): Promise<Array<OlFeatureLike>> => {
-                const dataProjection = 'EPSG:4326';
-                const response = await fetch('assets/fallback-base-layer/ne_50m_land.fgb');
-
-                if (response.body === null) {
-                    return [];
-                }
-
-                const features = [];
-                for await (const _feature of flatgeobuf.deserialize(response.body)) {
-                    const geometry = _feature.getGeometry()!;
-                    geometry.transform(dataProjection, sourceProjection);
-
-                    const feature = new OlFeature(geometry);
-                    feature.setProperties(_feature.getProperties());
-                    feature.setId(_feature.getId());
-
-                    features.push(feature);
-                }
-
-                return features;
-            });
-
-            return source;
-        }
+    private createBackgroundLayerSource(projection: SpatialReference, selectedBasemap: Basemap): OlSource {
+        const basemap = this.basemapForProjection(projection, selectedBasemap);
 
         const attributions = `<em>Basemap:</em> ${basemap.ATTRIBUTION}`;
 
@@ -765,6 +781,7 @@ export class MapContainerComponent implements AfterContentInit, AfterViewInit, O
                 if (url.includes('{epsg}')) {
                     url = url.replace('{epsg}', projection.srsString.split(':')[1]);
                 }
+                url = withApiKey(url, vectorTilesBasemap.API_KEY);
                 return new OlSourceVectorTile({
                     format: new OlFormatMVT({layerName: 'mvt:layer'}),
                     url,
@@ -805,6 +822,37 @@ export class MapContainerComponent implements AfterContentInit, AfterViewInit, O
                     crossOrigin: 'anonymous',
                     attributions,
                 });
+            }
+            case 'FGB': {
+                const source = new OlSourceVector({
+                    wrapX: false,
+                    attributions,
+                });
+
+                source.setLoader(async (_extent, _resolution, sourceProjection): Promise<Array<OlFeatureLike>> => {
+                    const dataProjection = 'EPSG:4326';
+                    const response = await fetch(basemap.URL);
+
+                    if (response.body === null) {
+                        return [];
+                    }
+
+                    const features = [];
+                    for await (const _feature of flatgeobuf.deserialize(response.body)) {
+                        const geometry = _feature.getGeometry()!;
+                        geometry.transform(dataProjection, sourceProjection);
+
+                        const feature = new OlFeature(geometry);
+                        feature.setProperties(_feature.getProperties());
+                        feature.setId(_feature.getId());
+
+                        features.push(feature);
+                    }
+
+                    return features;
+                });
+
+                return source;
             }
         }
     }
@@ -888,4 +936,16 @@ export function drawContrastStrokeStyle(style: DrawSettingsStyle): OlStyleStyle 
             lineDash: DASH_PATTERN,
         }),
     });
+}
+
+/** The style URL of `basemap`, with its API key if the style comes from the tile server. */
+function vectorTileStyleUrl(basemap: VectorTiles): string {
+    const styleUrl = new URL(basemap.STYLE_URL, window.location.href);
+    const tileUrl = new URL(basemap.URL, window.location.href);
+
+    if (styleUrl.origin !== tileUrl.origin) {
+        return basemap.STYLE_URL;
+    }
+
+    return withApiKey(basemap.STYLE_URL, basemap.API_KEY);
 }

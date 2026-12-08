@@ -609,12 +609,7 @@ jobs:
         gis
         eodyssey
         manager
-        dashboards/gfbio
-        dashboards/data-atlas
-        dashboards/nfdi-portal-demo
-        dashboards/ebv-analyzer
-        dashboards/ecometrics
-        dashboards/esg-indicator-service
+        vat
 
     steps:
       - name: Checkout
@@ -645,6 +640,8 @@ jobs:
     needs:
       - changes
       - light-gate
+      # the screenshots need a backend, which uses the binaries of this job
+      - geoengine-build
     if: ${{ needs.changes.outputs.ui == 'true' }}
 
     runs-on: ubuntu-26.04
@@ -653,14 +650,41 @@ jobs:
     permissions:
       contents: read
 
+    env:
+      CI: true
+
     steps:
       - uses: actions/checkout@v7
       - name: Install Dependencies
         run: just ui install --with-deps
       - run: just ui test --ci
-        env:
-          CI: true
       # TODO: coverage for UI tests
+      - name: Download binaries
+        uses: ./.github/actions/download-geoengine-binaries
+        with:
+          artifact-id: ${{ needs.geoengine-build.outputs.binaries-artifact-id }}
+      - name: Start PostgreSQL
+        run: service postgresql start
+      - name: Start backend for screenshots
+        id: screenshot-backend
+        run: just ui screenshot-backend --prebuilt
+        background: true
+      - name: Wait for backend
+        run: just common wait-for-port 3030
+      - name: Compare screenshots
+        run: just ui test-screenshots
+      - name: Upload screenshot report
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: ui-screenshot-report-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ui/playwright-report/
+            ui/test-results/
+          retention-days: 7
+          if-no-files-found: ignore
+      # the job waits for its background steps, so the backend must be stopped
+      - cancel: screenshot-backend
 
   # Lints repository-wide formats & versions and checks that the generated code (OpenAPI spec, API clients, www) is up
   # to date. Always runs, since every project can change the generated code.

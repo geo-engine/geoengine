@@ -13,7 +13,7 @@ use geoengine_datatypes::{
     raster::{GeoTransform, GridIdx2D, GridShape, TileInformation},
     spatial_reference::SpatialReference,
 };
-use geoengine_operators::{engine::MetaData, source::MultiBandGdalLoadingInfoQueryRectangle};
+use geoengine_operators::source::MultiBandGdalLoadingInfoQueryRectangle;
 use geoengine_services::{
     datasets::external::stac::{StacGrid, StacMultiBandMetaData},
     util::join_base_url_and_path,
@@ -455,25 +455,28 @@ async fn run_case(case: &BenchCase<'_>, repeat: u64, output: &mut BenchOutput) -
                     (tile.bbox.2, tile.bbox.3).into(),
                 )
                 .expect("tile bbox");
-                meta.search_bbox(items_url, bbox, time)
-                    .await
-                    .expect("baseline STAC search succeeds")
-                    .into_iter()
-                    .map(|file| file.file)
-                    .filter(|file| {
-                        file.time.intersects(&time) && file.spatial_partition.intersects(&spatial)
-                    })
-                    .map(|file| file.params.file_path.to_string_lossy().into_owned())
-                    .collect::<BTreeSet<_>>()
+                meta.search_bbox(
+                    items_url,
+                    bbox,
+                    time,
+                    &geoengine_operators::source::gdal_worker_process::noop_read_status_listener(),
+                )
+                .await
+                .expect("baseline STAC search succeeds")
+                .into_iter()
+                .map(|file| file.file)
+                .filter(|file| {
+                    file.time.intersects(&time) && file.spatial_partition.intersects(&spatial)
+                })
+                .map(|file| file.params.file_path.to_string_lossy().into_owned())
+                .collect::<BTreeSet<_>>()
             } else {
                 let query = MultiBandGdalLoadingInfoQueryRectangle::new(
                     spatial,
                     time,
                     BandSelection::first(),
-                    true,
                 );
-                let info = meta
-                    .loading_info(query)
+                let info = first_part(meta, query)
                     .await
                     .expect("production loading_info succeeds");
                 info.tile_files(time, tile_information(&tile), 0)

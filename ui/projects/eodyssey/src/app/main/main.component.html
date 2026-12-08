@@ -103,38 +103,57 @@
     <mat-drawer-content>
         <geoengine-map-container #map [grid]="false">
             @if (sessionToken()) {
-                @let activeLayer = mapTileLayer();
+                @let activeLayer = tileLayer();
                 @let currentSessionToken = sessionToken();
                 @let currentSpatialReference = spatialReference();
                 @let mapTileDate = currentTime();
                 @if (activeLayer && currentSessionToken && currentSpatialReference && mapTileDate) {
                     <geoengine-ol-ogc-api-map-tile-layer
-                        [layerId]="0"
+                        [layerId]="activeLayer.layerId"
                         [dataConnectorId]="activeLayer.dataConnectorId"
-                        [dataLayerId]="activeLayer.layerId"
                         [sessionToken]="currentSessionToken"
                         [spatialReference]="currentSpatialReference"
                         [time]="mapTileDate"
                         [tmsId]="tileMatrixSet()"
-                        [minTileMatrixIndex]="minTileMatrixIndex()"
-                        [minTileMatrixSetId]="'CustomWebMercator'"
-                        [isVisible]="testIsVisible()"
+                        [maxResolution]="maxResolution()"
+                        [isVisible]="activeLayer.isVisible"
                         (loading)="onTileLoading($event)"
                         (zoomRequired)="zoomRequired.set($event)"
+                        (tilesLoadable)="tilesLoadable.set($event)"
                     ></geoengine-ol-ogc-api-map-tile-layer>
                 }
             }
         </geoengine-map-container>
 
-        @if (mapTileLayer() && zoomRequired()) {
-            <div class="zoom-prompt" role="status">
-                <mat-icon aria-hidden="true">zoom_in</mat-icon>
-                <span>Zoom in further to load the selected layer.</span>
+        @if (mapNotice(); as notice) {
+            <div class="map-notice" role="status">
+                <mat-icon aria-hidden="true">{{ notice.icon }}</mat-icon>
+                <div class="notice-text">
+                    <span class="notice-title">{{ notice.title }}</span>
+                    @if (notice.detail) {
+                        <span class="notice-detail">{{ notice.detail }}</span>
+                    }
+                </div>
+                @if (notice.action; as action) {
+                    <button mat-stroked-button type="button" class="notice-action" (click)="action.run()">{{ action.label }}</button>
+                }
+                @if (notice.close; as close) {
+                    <button mat-icon-button type="button" class="notice-close" aria-label="Close" (click)="close()">
+                        <mat-icon>close</mat-icon>
+                    </button>
+                }
             </div>
         }
 
         @if (isLoading()) {
             <mat-progress-bar class="loading-indicator" mode="query"></mat-progress-bar>
+        }
+
+        @if (tilesRateLimited()) {
+            <div class="map-notice rate-limit-prompt" role="status">
+                <mat-icon aria-hidden="true">hourglass_empty</mat-icon>
+                <span>The data source is limiting requests right now. Tiles will load with a delay.</span>
+            </div>
         }
 
         <div class="side-buttons">

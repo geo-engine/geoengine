@@ -6,9 +6,11 @@ import {
     Component,
     ElementRef,
     HostListener,
+    Injector,
     OnInit,
     ViewContainerRef,
     inject,
+    runInInjectionContext,
     viewChild,
 } from '@angular/core';
 import {MatButton} from '@angular/material/button';
@@ -41,6 +43,7 @@ import {
     CoreModule,
 } from '@geoengine/core';
 import {AppConfig} from '../app-config.service';
+import {APP_FLAVOR} from '../flavor';
 
 @Component({
     selector: 'geoengine-main',
@@ -70,6 +73,7 @@ export class MainComponent implements OnInit, AfterViewInit {
     private readonly layerService = inject(LayersService);
     private readonly changeDetectorRef = inject(ChangeDetectorRef);
     private readonly mapService = inject(MapService);
+    private readonly injector = inject(Injector);
 
     readonly mapComponent = viewChild.required(MapContainerComponent);
     readonly bottomTabs = viewChild.required(MatTabGroup);
@@ -150,6 +154,8 @@ export class MainComponent implements OnInit, AfterViewInit {
         // emit window height once to resize components if necessary
         this.windowHeight();
 
+        runInInjectionContext(this.injector, () => APP_FLAVOR.initialize?.(this.config.FLAVOR));
+
         // set the stored tab index
         // this.layoutService.getLayerDetailViewTabIndexStream().subscribe(tabIndex => {
         //     if (this.bottomTabs.selectedIndex !== tabIndex) {
@@ -166,7 +172,7 @@ export class MainComponent implements OnInit, AfterViewInit {
         this.layoutService.setLayerDetailViewVisibility(true);
     }
 
-    idFromLayer(index: number, layer: Layer): number {
+    idFromLayer(index: number, layer: Layer): string {
         return layer.id;
     }
 
@@ -193,14 +199,18 @@ export class MainComponent implements OnInit, AfterViewInit {
                     },
                     tooltip: 'Plots',
                 },
-                {
-                    sidenavConfig: {component: TaskListComponent},
-                    icon: {
-                        type: 'icon',
-                        name: 'assignment',
-                    },
-                    tooltip: 'Tasks',
-                },
+                ...(this.config.COMPONENTS.TASKS.AVAILABLE
+                    ? [
+                          {
+                              sidenavConfig: {component: TaskListComponent},
+                              icon: {
+                                  type: 'icon',
+                                  name: 'assignment',
+                              },
+                              tooltip: 'Tasks',
+                          } satisfies NavigationButton,
+                      ]
+                    : []),
                 {
                     sidenavConfig: {component: TimeConfigComponent},
                     icon: {
@@ -217,11 +227,7 @@ export class MainComponent implements OnInit, AfterViewInit {
                     },
                     tooltip: 'Workspace',
                 },
-                // {
-                //     sidenavConfig: {component: HelpComponent},
-                //     icon: 'help',
-                //     tooltip: 'Help',
-                // },
+                ...APP_FLAVOR.additionalNavigationButtons,
             ]),
         );
     }

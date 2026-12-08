@@ -450,6 +450,19 @@ where
             .map(Ok);
         Ok(futures::stream::iter(ti_iter).boxed())
     }
+
+    async fn _footprint_query<'a>(
+        &'a self,
+        query: RasterQueryRectangle,
+        _detail: crate::engine::FootprintDetail,
+        ctx: &'a dyn crate::engine::QueryContext,
+    ) -> Result<futures::stream::BoxStream<'a, Result<crate::engine::Footprint>>> {
+        // shortcut: data anywhere, a window would have to combine the footprints of the source
+        // steps in it; do that with a footprint test
+        Ok(crate::engine::unknown_footprints(
+            self.time_query(query.time_interval(), ctx).await?,
+        ))
+    }
 }
 
 #[cfg(test)]

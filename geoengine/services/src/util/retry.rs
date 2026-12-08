@@ -124,6 +124,7 @@ where
         operation_name,
         policy,
         extract_status,
+        |_| {},
     )
     .await
 }
@@ -142,11 +143,14 @@ pub(crate) enum RetryAction {
 /// Retry with one shared attempt budget and an action chosen by each attempt.
 /// Terminal checks, logging and backoff are identical to [`retry_http`]. Attempts
 /// whose delay is managed externally still consume the same retry budget.
+///
+/// `on_backoff` gets the delay of each backoff before it starts.
 pub(crate) async fn retry_http_with_action<F, Fut, T, E>(
     mut operation: F,
     operation_name: &str,
     policy: &RetryPolicy,
     extract_status: impl Fn(&E) -> Option<u16>,
+    mut on_backoff: impl FnMut(Duration),
 ) -> Result<T, E>
 where
     F: FnMut() -> Fut,
@@ -186,6 +190,7 @@ where
                     warn!(
                         "{operation_name} failed (attempt {attempt}/{max_attempts}): {err}. Retrying in {delay:?}..."
                     );
+                    on_backoff(delay);
                     tokio::time::sleep_until(deadline).await;
                     delay = delay.saturating_mul(2);
                 }
@@ -293,6 +298,7 @@ mod tests {
             "aborted request",
             &RetryPolicy::new(),
             |_| None,
+            |_| {},
         )
         .await;
         assert_eq!(result.unwrap_err(), "coordinator stopped");
@@ -315,6 +321,7 @@ mod tests {
                         .max_retries(max_retries)
                         .initial_delay_ms(10_000),
                     |_| None,
+                    |_| {},
                 ),
             )
             .await
@@ -327,6 +334,7 @@ mod tests {
     #[tokio::test]
     async fn it_only_advances_backoff_for_attempts_using_policy_delays() {
         let mut starts = Vec::new();
+        let mut backoffs = Vec::new();
         tokio::time::timeout(
             Duration::from_millis(700),
             retry_http_with_action(
@@ -344,12 +352,17 @@ mod tests {
                 "mixed failures",
                 &RetryPolicy::new().max_retries(5).initial_delay_ms(100),
                 |_| None,
+                |delay| backoffs.push(delay),
             ),
         )
         .await
         .expect("scheduled retries must not increase exponential backoff")
         .unwrap();
         assert_eq!(starts.len(), 5);
+        assert_eq!(
+            backoffs,
+            [Duration::from_millis(100), Duration::from_millis(200)]
+        );
         assert!(starts[2].duration_since(starts[1]) >= Duration::from_millis(100));
         assert!(starts[4].duration_since(starts[3]) >= Duration::from_millis(200));
     }
