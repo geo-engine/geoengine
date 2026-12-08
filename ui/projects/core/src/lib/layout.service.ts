@@ -62,20 +62,6 @@ export class LayoutService extends CommonLayoutService {
     /** The content of the sidenav that is visible: none while the map mode hides the sidenav. */
     readonly visibleSidenavContent = computed(() => (this.mapMode() ? undefined : this.sidenavContent()));
 
-    static getToolbarHeightPx(): number {
-        const mobileLandscape = window.matchMedia('(max-width: 960px) and (orientation: landscape)').matches;
-        if (mobileLandscape) {
-            return 48;
-        }
-
-        const mobilePortrait = window.matchMedia('(max-width: 600px) and (orientation: portrait)').matches;
-        if (mobilePortrait) {
-            return 56;
-        }
-
-        return 64;
-    }
-
     /**
      * Calculate the height of the expanded layer detail view.
      * It is a share of the map height, but at least `LAYER_DETAIL_VIEW_MIN_HEIGHT_PX`
