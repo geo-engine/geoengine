@@ -208,7 +208,7 @@ impl RasterFile for Jp2 {
     /// [`Error::Unsupported`] also for a store without a tile decoder. The positions of the
     /// file's tiles are kept with its header as reads find them.
     async fn open(store: &RasterStore, location: &Location) -> Result<Arc<Self>> {
-        if store.decoder.is_none() {
+        if store.jp2_decoder.is_none() {
             return UnsupportedSnafu {
                 what: format!("JPEG 2000 without a tile decoder ({location})"),
             }
@@ -236,7 +236,7 @@ impl RasterFile for Jp2 {
         if band != 0 {
             return invalid(&location, &format!("no band {band}"));
         }
-        let Some(decoder) = &store.decoder else {
+        let Some(decoder) = &store.jp2_decoder else {
             return UnsupportedSnafu {
                 what: format!("JPEG 2000 without a tile decoder ({location})"),
             }

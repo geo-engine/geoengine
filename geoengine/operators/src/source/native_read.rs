@@ -131,7 +131,7 @@ impl NativeRasterReader {
             );
             &[]
         };
-        let store = RasterStore::new(config.store).with_tile_decoder(Arc::new(
+        let store = RasterStore::new(config.store).with_jp2_decoder(Arc::new(
             OpenJpeg::with_threads(config.jp2_decoding.threads),
         ));
         Self {
