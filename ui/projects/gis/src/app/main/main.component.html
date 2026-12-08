@@ -1,9 +1,11 @@
-<mat-toolbar class="topbar" #topbar>
-    <img [src]="config.BRANDING.LOGO_URL" class="logo" alt="" />
+<mat-toolbar class="topbar" [class.minimal]="topbarLevel() === TopbarLevel.Minimal" #topbar>
+    @if (topbarLevel() < TopbarLevel.Minimal) {
+        <img [src]="config.BRANDING.LOGO_URL" class="logo" alt="" />
 
-    <div class="divider"></div>
+        <div class="divider"></div>
+    }
 
-    <geoengine-small-time-interaction></geoengine-small-time-interaction>
+    <geoengine-small-time-interaction [showSteps]="topbarLevel() < TopbarLevel.Minimal"></geoengine-small-time-interaction>
 
     <geoengine-topbar-search
         class="search"
@@ -11,13 +13,13 @@
         [isInputVisible]="topbarLevel() === TopbarLevel.Labelled"
     ></geoengine-topbar-search>
 
-    <geoengine-navigation
-        class="tools"
-        [buttons]="navigationButtons | async | valueDefault: []"
-        [labelled]="topbarLevel() < TopbarLevel.Icons"
-    ></geoengine-navigation>
+    @if (topbarLevel() < TopbarLevel.Menu) {
+        <geoengine-navigation class="tools" [buttons]="toolButtons()" [labelled]="topbarLevel() < TopbarLevel.Icons"></geoengine-navigation>
 
-    <geoengine-navigation class="utilities" [buttons]="utilityButtons"></geoengine-navigation>
+        <geoengine-navigation class="utilities" [buttons]="utilityButtons"></geoengine-navigation>
+    } @else {
+        <geoengine-navigation class="tools" [buttons]="menuButtons()" [collapsed]="true"></geoengine-navigation>
+    }
 
     <!-- the workspace and the account belong together -->
     <div class="workspace-pill">
@@ -25,10 +27,23 @@
     </div>
 
     @if (config.BRANDING.HOMEPAGE; as homepage) {
-        <a [href]="homepage.URL" mat-flat-button class="homepage-button" [matTooltip]="homepage.BUTTON_TOOLTIP_TEXT">
-            <mat-icon>keyboard_return</mat-icon>
-            <img [src]="homepage.BUTTON_IMAGE_URL" [alt]="homepage.BUTTON_ALT_TEXT" />
-        </a>
+        @if (topbarLevel() < TopbarLevel.Minimal) {
+            <a [href]="homepage.URL" mat-flat-button class="homepage-button" [matTooltip]="homepage.BUTTON_TOOLTIP_TEXT">
+                <mat-icon>keyboard_return</mat-icon>
+                <img [src]="homepage.BUTTON_IMAGE_URL" [alt]="homepage.BUTTON_ALT_TEXT" />
+            </a>
+        } @else {
+            <!-- without its image, e.g., on phones -->
+            <a
+                [href]="homepage.URL"
+                mat-icon-button
+                class="homepage-button"
+                [attr.aria-label]="homepage.BUTTON_ALT_TEXT"
+                [matTooltip]="homepage.BUTTON_TOOLTIP_TEXT"
+            >
+                <mat-icon>keyboard_return</mat-icon>
+            </a>
+        }
     }
 </mat-toolbar>
 

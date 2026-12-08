@@ -2,6 +2,7 @@ import {NgTemplateOutlet} from '@angular/common';
 import {Component, ChangeDetectionStrategy, Signal, computed, effect, inject, input, isSignal, signal} from '@angular/core';
 import {MatButton, MatIconButton} from '@angular/material/button';
 import {MatIcon} from '@angular/material/icon';
+import {MatMenu, MatMenuItem, MatMenuTrigger} from '@angular/material/menu';
 import {MatProgressSpinner} from '@angular/material/progress-spinner';
 import {MatTooltip} from '@angular/material/tooltip';
 import {UserService} from '@geoengine/common';
@@ -51,7 +52,7 @@ export interface NavigationButtonIconLoading {
     templateUrl: './navigation.component.html',
     styleUrls: ['./navigation.component.scss'],
     changeDetection: ChangeDetectionStrategy.OnPush,
-    imports: [MatButton, MatIconButton, MatTooltip, MatIcon, MatProgressSpinner, NgTemplateOutlet],
+    imports: [MatButton, MatIconButton, MatTooltip, MatIcon, MatProgressSpinner, NgTemplateOutlet, MatMenu, MatMenuItem, MatMenuTrigger],
 })
 export class NavigationComponent {
     private layoutService = inject(LayoutService);
@@ -65,6 +66,15 @@ export class NavigationComponent {
      * Whether the buttons show their tooltip as a label next to the icon, and mark the button of the open panel.
      */
     readonly labelled = input(false);
+
+    /** Whether the navigation shows its buttons in a menu behind one button, e.g., in a narrow top bar */
+    readonly collapsed = input(false);
+
+    /** The name of the button of the menu of a collapsed navigation */
+    readonly menuLabel = input('More');
+
+    /** Whether the panel shows the component of one of the buttons, so that the button of the menu marks it */
+    readonly isAnyActive = computed(() => this.buttons().some((button) => this.isActive(button.panelConfig)));
 
     /**
      * Load a component into the panel, or close the panel if it shows exactly this component.

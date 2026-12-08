@@ -8,7 +8,7 @@ button {
     flex: none;
 }
 
-button:not(.labelled-button) {
+.mat-mdc-icon-button {
     mat-icon {
         margin: 0;
     }
@@ -53,4 +53,10 @@ mat-icon[data-mat-icon-type='svg'] {
         width: 20px;
         height: 20px;
     }
+}
+
+// the button of the open panel in the menu of a collapsed navigation, as in the labelled navigation
+.mat-mdc-menu-item.active {
+    background-color: var(--mat-sys-secondary-container);
+    color: var(--mat-sys-on-secondary-container);
 }

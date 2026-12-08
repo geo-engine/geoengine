@@ -1,4 +1,4 @@
-import {Component, ChangeDetectionStrategy, Signal, computed, inject} from '@angular/core';
+import {Component, ChangeDetectionStrategy, Signal, computed, inject, input} from '@angular/core';
 import {toSignal} from '@angular/core/rxjs-interop';
 import {MatIconButton, MatButton} from '@angular/material/button';
 import {MatIcon} from '@angular/material/icon';
@@ -19,6 +19,9 @@ import {TimeConfigComponent} from '../time-config/time-config.component';
 export class SmallTimeInteractionComponent {
     private readonly projectService = inject(ProjectService);
     private readonly layoutService = inject(LayoutService);
+
+    /** Whether it shows the buttons that step the time, which the time configuration also offers, e.g., not on phones */
+    readonly showSteps = input(true);
 
     private readonly time: Signal<Time | undefined> = toSignal(this.projectService.getTimeStream());
 

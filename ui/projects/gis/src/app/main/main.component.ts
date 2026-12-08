@@ -109,10 +109,15 @@ export class MainComponent implements OnInit, AfterViewInit {
 
     readonly addDataConfig = new BehaviorSubject<PanelConfig | undefined>(undefined);
     readonly navigationButtons = new ReplaySubject<Array<NavigationButton>>(1);
+    /** The tools of the top bar, e.g., the data and the operators */
+    readonly toolButtons = toSignal(this.navigationButtons, {initialValue: []});
     /** The workspace and the account, which the top bar shows together */
     readonly accountButtons: Array<NavigationButton>;
     /** Buttons that the top bar always shows as icons, next to the account */
     readonly utilityButtons: Array<NavigationButton>;
+
+    /** The tools and the utilities in the menu of a narrow top bar */
+    readonly menuButtons = computed(() => [...this.toolButtons(), ...this.utilityButtons]);
 
     readonly mapIsGrid$: Observable<boolean>;
 

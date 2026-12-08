@@ -1,13 +1,15 @@
 @if (timeRepresentation(); as timeRepresentation) {
     <div class="container">
-        <button
-            mat-icon-button
-            (click)="timeBackwards()"
-            [attr.aria-label]="'Backwards ' + timeStepDuration().durationAmount + ' ' + timeStepDuration().durationUnit"
-            matTooltip="Backwards {{ timeStepDuration().durationAmount }} {{ timeStepDuration().durationUnit }}"
-        >
-            <mat-icon>navigate_before</mat-icon>
-        </button>
+        @if (showSteps()) {
+            <button
+                mat-icon-button
+                (click)="timeBackwards()"
+                [attr.aria-label]="'Backwards ' + timeStepDuration().durationAmount + ' ' + timeStepDuration().durationUnit"
+                matTooltip="Backwards {{ timeStepDuration().durationAmount }} {{ timeStepDuration().durationUnit }}"
+            >
+                <mat-icon>navigate_before</mat-icon>
+            </button>
+        }
         <button
             class="time-button"
             mat-button
@@ -20,13 +22,15 @@
             <mat-icon>schedule</mat-icon>
             {{ timeRepresentation }}
         </button>
-        <button
-            mat-icon-button
-            (click)="timeForward()"
-            [attr.aria-label]="'Forward ' + timeStepDuration().durationAmount + ' ' + timeStepDuration().durationUnit"
-            matTooltip="Forward {{ timeStepDuration().durationAmount }} {{ timeStepDuration().durationUnit }}"
-        >
-            <mat-icon>navigate_next</mat-icon>
-        </button>
+        @if (showSteps()) {
+            <button
+                mat-icon-button
+                (click)="timeForward()"
+                [attr.aria-label]="'Forward ' + timeStepDuration().durationAmount + ' ' + timeStepDuration().durationUnit"
+                matTooltip="Forward {{ timeStepDuration().durationAmount }} {{ timeStepDuration().durationUnit }}"
+            >
+                <mat-icon>navigate_next</mat-icon>
+            </button>
+        }
     </div>
 }

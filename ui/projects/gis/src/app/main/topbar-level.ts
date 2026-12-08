@@ -9,9 +9,13 @@ export enum TopbarLevel {
     SearchIcon = 1,
     /** Navigation buttons with icons only and a search button */
     Icons = 2,
+    /** The navigation buttons besides the account in a menu, and a search button */
+    Menu = 3,
+    /** As `Menu`, but also without the logo and the step buttons of the time, e.g., on phones */
+    Minimal = 4,
 }
 
-const MOST_COMPACT_LEVEL = TopbarLevel.Icons;
+const MOST_COMPACT_LEVEL = TopbarLevel.Minimal;
 
 /**
  * Chooses the level of the top bar that fits its width.
