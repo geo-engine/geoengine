@@ -7,9 +7,10 @@
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
 
-    // like the active buttons of the navigation
+    // Like the active buttons of the navigation. In a toolbar, Material sets the label color of text buttons from the
+    // text color of the toolbar, with a selector that outweighs this one, so it takes that variable.
     &.active {
-        --mat-button-text-label-text-color: var(--mat-sys-on-secondary-container);
+        --mat-toolbar-container-text-color: var(--mat-sys-on-secondary-container);
         background-color: var(--mat-sys-secondary-container);
     }
 }

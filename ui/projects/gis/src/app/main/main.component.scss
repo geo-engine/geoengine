@@ -33,10 +33,9 @@ mat-toolbar.topbar {
     geoengine-small-time-interaction {
         flex: none;
 
-        // a touch target of 44px for the button of the time, round and in the color of the navigation next to it
+        // a touch target of 44px for the button of the time, round like the buttons of the navigation next to it
         --mat-button-text-container-height: 44px;
         --mat-button-text-container-shape: var(--mat-sys-corner-full);
-        --mat-button-text-label-text-color: var(--mat-sys-on-surface-variant);
     }
 
     .search {
