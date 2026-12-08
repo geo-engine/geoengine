@@ -11,58 +11,108 @@ use crate::models;
 use serde::{Deserialize, Serialize};
 
 /// RasterOperator : An operator that produces raster data.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(untagged)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum RasterOperator {
-    #[serde(rename="BandFilter")]
     BandFilter(Box<models::BandFilter>),
-    #[serde(rename="BandNeighborhoodAggregate")]
     BandNeighborhoodAggregate(Box<models::BandNeighborhoodAggregate>),
-    #[serde(rename="BandwiseExpression")]
     BandwiseExpression(Box<models::BandwiseExpression>),
-    #[serde(rename="Downsampling")]
     Downsampling(Box<models::Downsampling>),
-    #[serde(rename="Expression")]
     Expression(Box<models::Expression>),
-    #[serde(rename="GdalSource")]
     GdalSource(Box<models::GdalSource>),
-    #[serde(rename="Interpolation")]
     Interpolation(Box<models::Interpolation>),
-    #[serde(rename="MultiBandGdalSource")]
     MultiBandGdalSource(Box<models::MultiBandGdalSource>),
-    #[serde(rename="NeighborhoodAggregate")]
     NeighborhoodAggregate(Box<models::NeighborhoodAggregate>),
-    #[serde(rename="Onnx")]
     Onnx(Box<models::Onnx>),
-    #[serde(rename="PolygonRasterization")]
     PolygonRasterization(Box<models::PolygonRasterization>),
-    #[serde(rename="RasterScaling")]
     RasterScaling(Box<models::RasterScaling>),
-    #[serde(rename="RasterStacker")]
     RasterStacker(Box<models::RasterStacker>),
-    #[serde(rename="RasterTypeConversion")]
     RasterTypeConversion(Box<models::RasterTypeConversion>),
-    #[serde(rename="Rasterization")]
     Rasterization(Box<models::Rasterization>),
-    #[serde(rename="Reprojection")]
     Reprojection(Box<models::Reprojection>),
-    #[serde(rename="Reflectance")]
     Reflectance(Box<models::Reflectance>),
-    #[serde(rename="Radiance")]
     Radiance(Box<models::Radiance>),
-    #[serde(rename="TemporalRasterAggregation")]
     TemporalRasterAggregation(Box<models::TemporalRasterAggregation>),
-    #[serde(rename="Temperature")]
     Temperature(Box<models::Temperature>),
-    #[serde(rename="TimeShift")]
     TimeShift(Box<models::TimeShift>),
-    #[serde(rename="Warp")]
     Warp(Box<models::Warp>),
 }
 
 impl Default for RasterOperator {
     fn default() -> Self {
         Self::BandFilter(Default::default())
+    }
+}
+
+impl Serialize for RasterOperator {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        let (tag, value) = match self {
+            Self::BandFilter(x) => ("BandFilter", serde_json::to_value(x)),
+            Self::BandNeighborhoodAggregate(x) => ("BandNeighborhoodAggregate", serde_json::to_value(x)),
+            Self::BandwiseExpression(x) => ("BandwiseExpression", serde_json::to_value(x)),
+            Self::Downsampling(x) => ("Downsampling", serde_json::to_value(x)),
+            Self::Expression(x) => ("Expression", serde_json::to_value(x)),
+            Self::GdalSource(x) => ("GdalSource", serde_json::to_value(x)),
+            Self::Interpolation(x) => ("Interpolation", serde_json::to_value(x)),
+            Self::MultiBandGdalSource(x) => ("MultiBandGdalSource", serde_json::to_value(x)),
+            Self::NeighborhoodAggregate(x) => ("NeighborhoodAggregate", serde_json::to_value(x)),
+            Self::Onnx(x) => ("Onnx", serde_json::to_value(x)),
+            Self::PolygonRasterization(x) => ("PolygonRasterization", serde_json::to_value(x)),
+            Self::RasterScaling(x) => ("RasterScaling", serde_json::to_value(x)),
+            Self::RasterStacker(x) => ("RasterStacker", serde_json::to_value(x)),
+            Self::RasterTypeConversion(x) => ("RasterTypeConversion", serde_json::to_value(x)),
+            Self::Rasterization(x) => ("Rasterization", serde_json::to_value(x)),
+            Self::Reprojection(x) => ("Reprojection", serde_json::to_value(x)),
+            Self::Reflectance(x) => ("Reflectance", serde_json::to_value(x)),
+            Self::Radiance(x) => ("Radiance", serde_json::to_value(x)),
+            Self::TemporalRasterAggregation(x) => ("TemporalRasterAggregation", serde_json::to_value(x)),
+            Self::Temperature(x) => ("Temperature", serde_json::to_value(x)),
+            Self::TimeShift(x) => ("TimeShift", serde_json::to_value(x)),
+            Self::Warp(x) => ("Warp", serde_json::to_value(x)),
+        };
+        let mut value = value.map_err(serde::ser::Error::custom)?;
+        // the union variant decides the tag, as serde(tag) would, even if the variant left it unset or set another value
+        if let Some(map) = value.as_object_mut() {
+            map.insert("type".to_owned(), serde_json::Value::String(tag.to_owned()));
+        }
+        value.serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for RasterOperator {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        match value.get("type").and_then(serde_json::Value::as_str) {
+            Some("BandFilter") => serde_json::from_value(value).map(Self::BandFilter).map_err(serde::de::Error::custom),
+            Some("BandNeighborhoodAggregate") => serde_json::from_value(value).map(Self::BandNeighborhoodAggregate).map_err(serde::de::Error::custom),
+            Some("BandwiseExpression") => serde_json::from_value(value).map(Self::BandwiseExpression).map_err(serde::de::Error::custom),
+            Some("Downsampling") => serde_json::from_value(value).map(Self::Downsampling).map_err(serde::de::Error::custom),
+            Some("Expression") => serde_json::from_value(value).map(Self::Expression).map_err(serde::de::Error::custom),
+            Some("GdalSource") => serde_json::from_value(value).map(Self::GdalSource).map_err(serde::de::Error::custom),
+            Some("Interpolation") => serde_json::from_value(value).map(Self::Interpolation).map_err(serde::de::Error::custom),
+            Some("MultiBandGdalSource") => serde_json::from_value(value).map(Self::MultiBandGdalSource).map_err(serde::de::Error::custom),
+            Some("NeighborhoodAggregate") => serde_json::from_value(value).map(Self::NeighborhoodAggregate).map_err(serde::de::Error::custom),
+            Some("Onnx") => serde_json::from_value(value).map(Self::Onnx).map_err(serde::de::Error::custom),
+            Some("PolygonRasterization") => serde_json::from_value(value).map(Self::PolygonRasterization).map_err(serde::de::Error::custom),
+            Some("RasterScaling") => serde_json::from_value(value).map(Self::RasterScaling).map_err(serde::de::Error::custom),
+            Some("RasterStacker") => serde_json::from_value(value).map(Self::RasterStacker).map_err(serde::de::Error::custom),
+            Some("RasterTypeConversion") => serde_json::from_value(value).map(Self::RasterTypeConversion).map_err(serde::de::Error::custom),
+            Some("Rasterization") => serde_json::from_value(value).map(Self::Rasterization).map_err(serde::de::Error::custom),
+            Some("Reprojection") => serde_json::from_value(value).map(Self::Reprojection).map_err(serde::de::Error::custom),
+            Some("Reflectance") => serde_json::from_value(value).map(Self::Reflectance).map_err(serde::de::Error::custom),
+            Some("Radiance") => serde_json::from_value(value).map(Self::Radiance).map_err(serde::de::Error::custom),
+            Some("TemporalRasterAggregation") => serde_json::from_value(value).map(Self::TemporalRasterAggregation).map_err(serde::de::Error::custom),
+            Some("Temperature") => serde_json::from_value(value).map(Self::Temperature).map_err(serde::de::Error::custom),
+            Some("TimeShift") => serde_json::from_value(value).map(Self::TimeShift).map_err(serde::de::Error::custom),
+            Some("Warp") => serde_json::from_value(value).map(Self::Warp).map_err(serde::de::Error::custom),
+            Some(tag) => Err(serde::de::Error::unknown_variant(tag, &["BandFilter", "BandNeighborhoodAggregate", "BandwiseExpression", "Downsampling", "Expression", "GdalSource", "Interpolation", "MultiBandGdalSource", "NeighborhoodAggregate", "Onnx", "PolygonRasterization", "RasterScaling", "RasterStacker", "RasterTypeConversion", "Rasterization", "Reprojection", "Reflectance", "Radiance", "TemporalRasterAggregation", "Temperature", "TimeShift", "Warp"])),
+            None => Err(serde::de::Error::missing_field("type")),
+        }
     }
 }
 

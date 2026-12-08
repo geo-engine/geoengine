@@ -10,28 +10,63 @@
 use crate::models;
 use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(untagged)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum MetaDataDefinition {
-    #[serde(rename="MockMetaData")]
     MockMetaData(Box<models::MockMetaData>),
-    #[serde(rename="OgrMetaData")]
     OgrMetaData(Box<models::OgrMetaData>),
-    #[serde(rename="GdalMetaDataRegular")]
     GdalMetaDataRegular(Box<models::GdalMetaDataRegular>),
-    #[serde(rename="GdalStatic")]
     GdalStatic(Box<models::GdalMetaDataStatic>),
-    #[serde(rename="GdalMetaDataNetCdfCf")]
     GdalMetaDataNetCdfCf(Box<models::GdalMetadataNetCdfCf>),
-    #[serde(rename="GdalMetaDataList")]
     GdalMetaDataList(Box<models::GdalMetaDataList>),
-    #[serde(rename="GdalMultiBand")]
     GdalMultiBand(Box<models::GdalMultiBand>),
 }
 
 impl Default for MetaDataDefinition {
     fn default() -> Self {
         Self::MockMetaData(Default::default())
+    }
+}
+
+impl Serialize for MetaDataDefinition {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        let (tag, value) = match self {
+            Self::MockMetaData(x) => ("MockMetaData", serde_json::to_value(x)),
+            Self::OgrMetaData(x) => ("OgrMetaData", serde_json::to_value(x)),
+            Self::GdalMetaDataRegular(x) => ("GdalMetaDataRegular", serde_json::to_value(x)),
+            Self::GdalStatic(x) => ("GdalStatic", serde_json::to_value(x)),
+            Self::GdalMetaDataNetCdfCf(x) => ("GdalMetaDataNetCdfCf", serde_json::to_value(x)),
+            Self::GdalMetaDataList(x) => ("GdalMetaDataList", serde_json::to_value(x)),
+            Self::GdalMultiBand(x) => ("GdalMultiBand", serde_json::to_value(x)),
+        };
+        let mut value = value.map_err(serde::ser::Error::custom)?;
+        // the union variant decides the tag, as serde(tag) would, even if the variant left it unset or set another value
+        if let Some(map) = value.as_object_mut() {
+            map.insert("type".to_owned(), serde_json::Value::String(tag.to_owned()));
+        }
+        value.serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for MetaDataDefinition {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        match value.get("type").and_then(serde_json::Value::as_str) {
+            Some("MockMetaData") => serde_json::from_value(value).map(Self::MockMetaData).map_err(serde::de::Error::custom),
+            Some("OgrMetaData") => serde_json::from_value(value).map(Self::OgrMetaData).map_err(serde::de::Error::custom),
+            Some("GdalMetaDataRegular") => serde_json::from_value(value).map(Self::GdalMetaDataRegular).map_err(serde::de::Error::custom),
+            Some("GdalStatic") => serde_json::from_value(value).map(Self::GdalStatic).map_err(serde::de::Error::custom),
+            Some("GdalMetaDataNetCdfCf") => serde_json::from_value(value).map(Self::GdalMetaDataNetCdfCf).map_err(serde::de::Error::custom),
+            Some("GdalMetaDataList") => serde_json::from_value(value).map(Self::GdalMetaDataList).map_err(serde::de::Error::custom),
+            Some("GdalMultiBand") => serde_json::from_value(value).map(Self::GdalMultiBand).map_err(serde::de::Error::custom),
+            Some(tag) => Err(serde::de::Error::unknown_variant(tag, &["MockMetaData", "OgrMetaData", "GdalMetaDataRegular", "GdalStatic", "GdalMetaDataNetCdfCf", "GdalMetaDataList", "GdalMultiBand"])),
+            None => Err(serde::de::Error::missing_field("type")),
+        }
     }
 }
 

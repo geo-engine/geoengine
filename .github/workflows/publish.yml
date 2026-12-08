@@ -31,7 +31,7 @@ on:
         default: "main"
 
 env:
-  python-version: "3.10" # use lowest supported Python version
+  python-version: "3.11" # use lowest supported Python version
   node-version: "22.12.x" # use lowest supported Node version
   rust-version: "1.85.1" # use lowest supported Rust version
   # retry transient network failures when downloading dependencies
@@ -154,7 +154,7 @@ jobs:
     container: quay.io/geoengine/devcontainer:latest
 
     env:
-      python-version: "3.10" # use lowest supported Python version
+      python-version: "3.11" # use lowest supported Python version
 
     environment:
       name: pypi

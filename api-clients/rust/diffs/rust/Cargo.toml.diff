@@ -1,6 +1,6 @@
 --- rust/Cargo.toml
 +++ rust/Cargo.toml
-@@ -24,3 +24,4 @@
+@@ -25,3 +25,4 @@
  default = ["native-tls"]
  native-tls = ["reqwest/native-tls"]
  rustls = ["reqwest/rustls"]

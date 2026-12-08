@@ -10,18 +10,48 @@
 use crate::models;
 use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "type")]
+#[derive(Clone, Debug, PartialEq)]
 pub enum DownsamplingResolution {
-    #[serde(rename="resolution")]
     Resolution(Box<models::DownsamplingResolutionResolution>),
-    #[serde(rename="fraction")]
     Fraction(Box<models::DownsamplingResolutionFraction>),
 }
 
 impl Default for DownsamplingResolution {
     fn default() -> Self {
         Self::Resolution(Default::default())
+    }
+}
+
+impl Serialize for DownsamplingResolution {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        let (tag, value) = match self {
+            Self::Resolution(x) => ("resolution", serde_json::to_value(x)),
+            Self::Fraction(x) => ("fraction", serde_json::to_value(x)),
+        };
+        let mut value = value.map_err(serde::ser::Error::custom)?;
+        // the union variant decides the tag, as serde(tag) would, even if the variant left it unset or set another value
+        if let Some(map) = value.as_object_mut() {
+            map.insert("type".to_owned(), serde_json::Value::String(tag.to_owned()));
+        }
+        value.serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for DownsamplingResolution {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        match value.get("type").and_then(serde_json::Value::as_str) {
+            Some("resolution") => serde_json::from_value(value).map(Self::Resolution).map_err(serde::de::Error::custom),
+            Some("fraction") => serde_json::from_value(value).map(Self::Fraction).map_err(serde::de::Error::custom),
+            Some(tag) => Err(serde::de::Error::unknown_variant(tag, &["resolution", "fraction"])),
+            None => Err(serde::de::Error::missing_field("type")),
+        }
     }
 }
 

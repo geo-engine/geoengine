@@ -11,38 +11,78 @@ use crate::models;
 use serde::{Deserialize, Serialize};
 
 /// VectorOperator : An operator that produces vector data.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(untagged)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum VectorOperator {
-    #[serde(rename="ColumnRangeFilter")]
     ColumnRangeFilter(Box<models::ColumnRangeFilter>),
-    #[serde(rename="LineSimplification")]
     LineSimplification(Box<models::LineSimplification>),
-    #[serde(rename="MockPointSource")]
     MockPointSource(Box<models::MockPointSource>),
-    #[serde(rename="OgrSource")]
     OgrSource(Box<models::OgrSource>),
-    #[serde(rename="PointInPolygonFilter")]
     PointInPolygonFilter(Box<models::PointInPolygonFilter>),
-    #[serde(rename="RasterVectorJoin")]
     RasterVectorJoin(Box<models::RasterVectorJoin>),
-    #[serde(rename="Reprojection")]
     Reprojection(Box<models::Reprojection>),
-    #[serde(rename="TimeProjection")]
     TimeProjection(Box<models::TimeProjection>),
-    #[serde(rename="TimeShift")]
     TimeShift(Box<models::TimeShift>),
-    #[serde(rename="VectorExpression")]
     VectorExpression(Box<models::VectorExpression>),
-    #[serde(rename="VectorJoin")]
     VectorJoin(Box<models::VectorJoin>),
-    #[serde(rename="VisualPointClustering")]
     VisualPointClustering(Box<models::VisualPointClustering>),
 }
 
 impl Default for VectorOperator {
     fn default() -> Self {
         Self::ColumnRangeFilter(Default::default())
+    }
+}
+
+impl Serialize for VectorOperator {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        let (tag, value) = match self {
+            Self::ColumnRangeFilter(x) => ("ColumnRangeFilter", serde_json::to_value(x)),
+            Self::LineSimplification(x) => ("LineSimplification", serde_json::to_value(x)),
+            Self::MockPointSource(x) => ("MockPointSource", serde_json::to_value(x)),
+            Self::OgrSource(x) => ("OgrSource", serde_json::to_value(x)),
+            Self::PointInPolygonFilter(x) => ("PointInPolygonFilter", serde_json::to_value(x)),
+            Self::RasterVectorJoin(x) => ("RasterVectorJoin", serde_json::to_value(x)),
+            Self::Reprojection(x) => ("Reprojection", serde_json::to_value(x)),
+            Self::TimeProjection(x) => ("TimeProjection", serde_json::to_value(x)),
+            Self::TimeShift(x) => ("TimeShift", serde_json::to_value(x)),
+            Self::VectorExpression(x) => ("VectorExpression", serde_json::to_value(x)),
+            Self::VectorJoin(x) => ("VectorJoin", serde_json::to_value(x)),
+            Self::VisualPointClustering(x) => ("VisualPointClustering", serde_json::to_value(x)),
+        };
+        let mut value = value.map_err(serde::ser::Error::custom)?;
+        // the union variant decides the tag, as serde(tag) would, even if the variant left it unset or set another value
+        if let Some(map) = value.as_object_mut() {
+            map.insert("type".to_owned(), serde_json::Value::String(tag.to_owned()));
+        }
+        value.serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for VectorOperator {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        match value.get("type").and_then(serde_json::Value::as_str) {
+            Some("ColumnRangeFilter") => serde_json::from_value(value).map(Self::ColumnRangeFilter).map_err(serde::de::Error::custom),
+            Some("LineSimplification") => serde_json::from_value(value).map(Self::LineSimplification).map_err(serde::de::Error::custom),
+            Some("MockPointSource") => serde_json::from_value(value).map(Self::MockPointSource).map_err(serde::de::Error::custom),
+            Some("OgrSource") => serde_json::from_value(value).map(Self::OgrSource).map_err(serde::de::Error::custom),
+            Some("PointInPolygonFilter") => serde_json::from_value(value).map(Self::PointInPolygonFilter).map_err(serde::de::Error::custom),
+            Some("RasterVectorJoin") => serde_json::from_value(value).map(Self::RasterVectorJoin).map_err(serde::de::Error::custom),
+            Some("Reprojection") => serde_json::from_value(value).map(Self::Reprojection).map_err(serde::de::Error::custom),
+            Some("TimeProjection") => serde_json::from_value(value).map(Self::TimeProjection).map_err(serde::de::Error::custom),
+            Some("TimeShift") => serde_json::from_value(value).map(Self::TimeShift).map_err(serde::de::Error::custom),
+            Some("VectorExpression") => serde_json::from_value(value).map(Self::VectorExpression).map_err(serde::de::Error::custom),
+            Some("VectorJoin") => serde_json::from_value(value).map(Self::VectorJoin).map_err(serde::de::Error::custom),
+            Some("VisualPointClustering") => serde_json::from_value(value).map(Self::VisualPointClustering).map_err(serde::de::Error::custom),
+            Some(tag) => Err(serde::de::Error::unknown_variant(tag, &["ColumnRangeFilter", "LineSimplification", "MockPointSource", "OgrSource", "PointInPolygonFilter", "RasterVectorJoin", "Reprojection", "TimeProjection", "TimeShift", "VectorExpression", "VectorJoin", "VisualPointClustering"])),
+            None => Err(serde::de::Error::missing_field("type")),
+        }
     }
 }
 

@@ -2685,6 +2685,7 @@ name = "geoengine-api-client"
 version = "0.10.0"
 dependencies = [
  "chrono",
+ "percent-encoding",
  "reqwest 0.13.5",
  "serde",
  "serde_json",

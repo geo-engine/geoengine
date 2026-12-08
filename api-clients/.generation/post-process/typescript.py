@@ -97,7 +97,7 @@ def typed_operator_ts(file_contents: list[str]) -> Generator[str, None, None]:
 def runtime_ts(file_contents: list[str]) -> Generator[str, None, None]:
     """Modify the runtime.ts file."""
     for line in file_contents:
-        if line.startswith("export const DefaultConfig ="):
+        if line.startswith("export const DefaultConfig"):
             line = dedent(f"""\
             export const DefaultConfig = new Configuration({{
                 headers: {{

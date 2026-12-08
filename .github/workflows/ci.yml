@@ -31,7 +31,7 @@ env:
   npm_config_fetch_retry_mintimeout: 20000
   npm_config_fetch_retry_maxtimeout: 120000
   # all supported versions from https://devguide.python.org/versions/, the first one is the minimum version
-  PYTHON_VERSIONS: '["3.10", "3.11", "3.12", "3.13", "3.14"]'
+  PYTHON_VERSIONS: '["3.11", "3.12", "3.13", "3.14"]'
 
 jobs:
   # Decides which projects a pull request touches. Everything else (merge queue, `main`, manual runs,
