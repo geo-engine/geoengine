@@ -12,6 +12,11 @@
             [matAutocomplete]="auto"
             [matAutocompleteConnectedTo]="origin"
         />
+        @if (query()) {
+            <button mat-icon-button type="button" class="clear" aria-label="Clear search" matTooltip="Clear search" (click)="clear()">
+                <mat-icon>close</mat-icon>
+            </button>
+        }
     </label>
     <mat-autocomplete
         #auto="matAutocomplete"

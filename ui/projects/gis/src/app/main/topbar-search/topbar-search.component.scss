@@ -37,6 +37,21 @@
         &::placeholder {
             color: var(--mat-sys-on-surface-variant);
         }
+
+        // the clear button below replaces the one of the browser, which has its own color
+        &::-webkit-search-cancel-button {
+            display: none;
+        }
+    }
+
+    // the trailing icon, at the end of the field like the leading icon at its start
+    &:has(.clear) {
+        padding-inline-end: 0.25rem;
+    }
+
+    .clear {
+        flex: none;
+        color: var(--mat-sys-on-surface-variant);
     }
 }
 

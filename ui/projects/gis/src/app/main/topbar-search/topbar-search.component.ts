@@ -195,6 +195,12 @@ export class TopbarSearchComponent {
         return center ? (toLonLat(center, view.getProjection()) as [number, number]) : undefined;
     }
 
+    /** Clears the search and keeps the focus in its field, like the trailing icon of a search bar in Material 3 */
+    clear(): void {
+        this.query.set('');
+        this.input()?.nativeElement.focus();
+    }
+
     clearOrClose(): void {
         if (this.query()) {
             this.query.set('');
