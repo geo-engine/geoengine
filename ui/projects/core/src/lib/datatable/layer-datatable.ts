@@ -1,16 +1,16 @@
 import {Observable, combineLatest, last, map, startWith} from 'rxjs';
 import {Layer, VectorData} from '@geoengine/common';
 import {ProjectService} from '../project/project.service';
-import {TabContent, TabsService} from '../tabs/tabs.service';
+import {SheetContent, TabsService} from '../tabs/tabs.service';
 import {DataTableComponent} from './table/table.component';
 
 /**
- * Shows the data table of `layer` in the tab panel, instead of its current content.
+ * Shows the data table of `layer` in the sheet below the map, instead of its current content.
  */
 export function openLayerDatatable(tabsService: TabsService, projectService: ProjectService, layer: Layer): void {
     const layerChanges = projectService.getLayerChangesStream(layer);
 
-    tabsService.addComponent({
+    tabsService.show({
         name: layerChanges.pipe(map((l) => l.name)),
         subtitle: layerDatatableSubtitle(projectService, layer),
         component: DataTableComponent,
@@ -24,10 +24,10 @@ export function openLayerDatatable(tabsService: TabsService, projectService: Pro
 }
 
 /**
- * Whether `tabContent` is the data table of the layer with the id `layerId`.
+ * Whether `content` is the data table of the layer with the id `layerId`.
  */
-export function isLayerDatatable(tabContent: TabContent | undefined, layerId: string): boolean {
-    return tabContent?.component === DataTableComponent && (tabContent.inputs.layer as Layer | undefined)?.id === layerId;
+export function isLayerDatatable(content: SheetContent | undefined, layerId: string): boolean {
+    return content?.component === DataTableComponent && (content.inputs.layer as Layer | undefined)?.id === layerId;
 }
 
 /**

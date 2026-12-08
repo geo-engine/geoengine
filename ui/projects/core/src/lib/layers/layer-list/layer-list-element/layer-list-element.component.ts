@@ -158,7 +158,7 @@ export class LayerListElementComponent {
             last(),
             map(() => undefined),
         );
-        this.tabsService.addComponent({
+        this.tabsService.show({
             name,
             component: ProvenanceTableComponent,
             inputs: {layer},

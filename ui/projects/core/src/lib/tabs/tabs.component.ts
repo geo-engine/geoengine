@@ -1,13 +1,12 @@
 import {CdkPortalOutlet, ComponentPortal} from '@angular/cdk/portal';
 import {AsyncPipe} from '@angular/common';
 import {ChangeDetectionStrategy, Component, effect, inject, input, untracked, viewChild} from '@angular/core';
-import {toSignal} from '@angular/core/rxjs-interop';
 import {MatIconButton} from '@angular/material/button';
 import {MatIcon} from '@angular/material/icon';
 import {MatTooltip} from '@angular/material/tooltip';
 import {LayoutService} from '../layout.service';
+import {SheetContent, TabsService} from './tabs.service';
 import {clamp} from '../util/math';
-import {TabContent, TabsService} from './tabs.service';
 
 /** How far the pointer moves before a press on the handle resizes instead of collapsing */
 const RESIZE_THRESHOLD_PX = 4;
@@ -63,7 +62,7 @@ export class TabsComponent {
      */
     private skipPointerClick = false;
 
-    readonly activeTab = toSignal(this.tabsService.getActiveTabChanges());
+    readonly activeTab = this.tabsService.content;
 
     private readonly portalOutlet = viewChild(CdkPortalOutlet);
 
@@ -133,8 +132,8 @@ export class TabsComponent {
         this.layoutService.setLayerDetailViewVisibility(false);
     }
 
-    close(tabContent: TabContent): void {
-        this.tabsService.removeComponent(tabContent);
+    close(): void {
+        this.tabsService.close();
     }
 
     private resizeTo(height: number): void {
@@ -144,7 +143,7 @@ export class TabsComponent {
         }
     }
 
-    protected renderTabContent(portalOutlet: CdkPortalOutlet, tabContent: TabContent): void {
+    protected renderTabContent(portalOutlet: CdkPortalOutlet, tabContent: SheetContent): void {
         if (portalOutlet.hasAttached()) {
             portalOutlet.detach();
         }

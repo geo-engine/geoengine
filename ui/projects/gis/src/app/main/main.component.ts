@@ -253,7 +253,7 @@ export class MainComponent implements OnInit, AfterViewInit {
      */
     private showDatatableOfSelection(selection: FeatureSelection): void {
         const layerId = selection.layerId;
-        if (selection.feature === undefined || layerId === undefined || isLayerDatatable(this.tabsService.activeTab, layerId)) {
+        if (selection.feature === undefined || layerId === undefined || isLayerDatatable(this.tabsService.content(), layerId)) {
             return;
         }
 

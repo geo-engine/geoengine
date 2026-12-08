@@ -15,7 +15,6 @@ import {AddDataComponent} from '../../datasets/add-data/add-data.component';
 import {LayoutService, SidenavConfig} from '../../layout.service';
 import {MapService} from '../../map/map.service';
 import {ProjectService} from '../../project/project.service';
-import {TabsService} from '../../tabs/tabs.service';
 
 /**
  * The layer list component displays active layers, legends and other controlls.
@@ -44,7 +43,6 @@ export class LayerListComponent implements OnDestroy {
     mapService = inject(MapService);
     config = inject(CoreConfig);
     changeDetectorRef = inject(ChangeDetectorRef);
-    protected readonly tabsService = inject(TabsService);
     protected readonly clipboard = inject(Clipboard);
     protected readonly notificationService = inject(NotificationService);
 

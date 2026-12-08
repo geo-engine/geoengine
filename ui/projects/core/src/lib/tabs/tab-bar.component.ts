@@ -1,11 +1,10 @@
 import {AsyncPipe} from '@angular/common';
 import {ChangeDetectionStrategy, Component, inject} from '@angular/core';
-import {toSignal} from '@angular/core/rxjs-interop';
 import {MatIconButton} from '@angular/material/button';
 import {MatIcon} from '@angular/material/icon';
 import {MatTooltip} from '@angular/material/tooltip';
 import {LayoutService} from '../layout.service';
-import {TabContent, TabsService} from './tabs.service';
+import {TabsService} from './tabs.service';
 
 /**
  * A small bar with the name of the content of the `TabsService`, e.g., the data table of a layer.
@@ -22,13 +21,13 @@ export class TabBarComponent {
     private readonly tabsService = inject(TabsService);
     private readonly layoutService = inject(LayoutService);
 
-    readonly activeTab = toSignal(this.tabsService.getActiveTabChanges());
+    readonly activeTab = this.tabsService.content;
 
     expand(): void {
         this.layoutService.setLayerDetailViewVisibility(true);
     }
 
-    close(tabContent: TabContent): void {
-        this.tabsService.removeComponent(tabContent);
+    close(): void {
+        this.tabsService.close();
     }
 }
