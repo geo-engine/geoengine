@@ -45,6 +45,14 @@ export function mapOverlayEndWidth(topEndWidth: number, gap: number): number {
     return topEndWidth > 0 ? topEndWidth + gap : 0;
 }
 
+/**
+ * Whether the panels at the bottom end don't fit between the left edge and the panel at the top end, e.g., on a phone,
+ * where the panel at the top end covers almost the whole map.
+ */
+export function isMapOverlayBottomEndCovered(topEndWidth: number, bottomEndWidth: number, gap: number, mapWidth: number): boolean {
+    return topEndWidth > 0 && mapOverlayEndWidth(topEndWidth, gap) + bottomEndWidth + 2 * gap > mapWidth;
+}
+
 /** The height that the panel at the bottom covers, including its distance to the edge. */
 export function mapOverlayBottomHeight(bottomHeight: number, gap: number): number {
     return bottomHeight > 0 ? bottomHeight + gap : 0;
@@ -59,7 +67,8 @@ export function mapOverlayBottomHeight(bottomHeight: number, gap: number): numbe
  * - `[geoengineOverlayBottomEnd]`: bottom right, left of the top end panel and above the bottom panel
  * - `[geoengineOverlayBottom]`: the full width at the bottom
  *
- * The panels give way to each other. `viewPadding` is the area that the panels at the top end and at the bottom cover,
+ * The panels give way to each other, and the panels at the bottom end hide if there is no room next to the panel at the
+ * top end. `viewPadding` is the area that the panels at the top end and at the bottom cover,
  * for the padding of the map view.
  */
 @Component({
@@ -74,6 +83,8 @@ export function mapOverlayBottomHeight(bottomHeight: number, gap: number): numbe
         '[style.--overlay-end-width.px]': 'endWidth()',
         // eslint-disable-next-line @typescript-eslint/naming-convention
         '[style.--overlay-bottom-height.px]': 'bottomCoverHeight()',
+        // eslint-disable-next-line @typescript-eslint/naming-convention
+        '[class.bottom-end-covered]': 'isBottomEndCovered()',
     },
 })
 export class MapOverlayComponent {
@@ -82,12 +93,17 @@ export class MapOverlayComponent {
 
     private readonly topEnd = viewChild.required<ElementRef<HTMLElement>>('topEnd');
     private readonly bottom = viewChild.required<ElementRef<HTMLElement>>('bottom');
+    private readonly bottomEnd = viewChild.required<ElementRef<HTMLElement>>('bottomEnd');
 
     private readonly topEndWidth = signal(0);
     readonly bottomHeight = signal(0);
+    private readonly bottomEndWidth = signal(0);
     private readonly mapSize = signal<MapOverlaySize>({width: 0, height: 0});
 
     readonly endWidth = computed(() => mapOverlayEndWidth(this.topEndWidth(), this.gap()));
+    readonly isBottomEndCovered = computed(() =>
+        isMapOverlayBottomEndCovered(this.topEndWidth(), this.bottomEndWidth(), this.gap(), this.mapSize().width),
+    );
     readonly bottomCoverHeight = computed(() => mapOverlayBottomHeight(this.bottomHeight(), this.gap()));
 
     readonly viewPadding = computed<ViewPadding>(
@@ -108,17 +124,20 @@ export class MapOverlayComponent {
 
             const topEnd = this.topEnd().nativeElement;
             const bottom = this.bottom().nativeElement;
+            const bottomEnd = this.bottomEnd().nativeElement;
 
             // layout sizes, which ignore transformations, e.g., of animations
             const measure = (): void => {
                 this.topEndWidth.set(topEnd.offsetWidth);
                 this.bottomHeight.set(bottom.offsetHeight);
+                this.bottomEndWidth.set(bottomEnd.offsetWidth);
                 this.mapSize.set({width: host.offsetWidth, height: host.offsetHeight});
             };
 
             const resizeObserver = new ResizeObserver(measure);
             resizeObserver.observe(topEnd);
             resizeObserver.observe(bottom);
+            resizeObserver.observe(bottomEnd);
             resizeObserver.observe(host);
             measure();
 

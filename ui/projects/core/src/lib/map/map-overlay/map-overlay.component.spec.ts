@@ -1,5 +1,11 @@
 import {describe, expect, it} from 'vitest';
-import {mapOverlayBottomHeight, mapOverlayEndWidth, MapOverlaySize, mapOverlayViewPadding} from './map-overlay.component';
+import {
+    isMapOverlayBottomEndCovered,
+    mapOverlayBottomHeight,
+    mapOverlayEndWidth,
+    MapOverlaySize,
+    mapOverlayViewPadding,
+} from './map-overlay.component';
 
 describe('mapOverlayViewPadding', () => {
     const map: MapOverlaySize = {width: 1600, height: 900};
@@ -31,5 +37,20 @@ describe('mapOverlayEndWidth', () => {
 describe('mapOverlayBottomHeight', () => {
     it('is zero without a bottom panel', () => {
         expect(mapOverlayBottomHeight(0, 12)).toBe(0);
+    });
+});
+
+describe('isMapOverlayBottomEndCovered', () => {
+    it('keeps the panels at the bottom end next to the panel at the top end if they fit', () => {
+        expect(isMapOverlayBottomEndCovered(400, 44, 12, 1440)).toBe(false);
+    });
+
+    it('hides them if they do not fit next to the panel at the top end', () => {
+        // the panel covers 332px of 360px, the controls need 44px and the gaps on both sides
+        expect(isMapOverlayBottomEndCovered(320, 44, 12, 360)).toBe(true);
+    });
+
+    it('keeps them without a panel at the top end', () => {
+        expect(isMapOverlayBottomEndCovered(0, 44, 12, 40)).toBe(false);
     });
 });

@@ -92,6 +92,11 @@
         bottom var(--overlay-transition);
 }
 
+// hidden, but still measured, while it does not fit next to the panel at the top end
+:host(.bottom-end-covered) .bottom-end {
+    visibility: hidden;
+}
+
 .bottom {
     position: absolute;
     left: var(--overlay-gap);
