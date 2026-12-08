@@ -7,6 +7,7 @@ use async_trait::async_trait;
 use oauth2::AccessToken;
 use serde::Deserialize;
 use std::{collections::HashSet, sync::Arc};
+use tracing::{debug, warn};
 use url::Url;
 
 use super::StacDataProviderDefinition;
@@ -253,13 +254,26 @@ impl FileAccess {
         &self,
         params: &geoengine_operators::source::gdal_worker_process::GdalDatasetParameters,
     ) -> Result<(), Error> {
-        if !self.grant_revision.is_current()
-            || matches!(self.access.mode, AccessMode::Unavailable)
-            || !params
-                .file_path
-                .to_str()
-                .is_some_and(|href| self.access.permits_asset(href))
+        if !self.grant_revision.is_current() {
+            debug!("delegated read refused: the provider definition changed");
+            return Err(Error::StacDelegationUnavailable);
+        }
+        if matches!(self.access.mode, AccessMode::Unavailable) {
+            debug!(
+                "delegated read refused: the session is no OIDC login of the configured issuer and not anonymous"
+            );
+            return Err(Error::StacDelegationUnavailable);
+        }
+        // the path is not logged, since a URL may carry a signature
+        if !params
+            .file_path
+            .to_str()
+            .is_some_and(|href| self.access.permits_asset(href))
         {
+            warn!(
+                buckets = ?self.access.policy.s3_buckets,
+                "delegated read refused: the asset is outside the approved buckets or not a plain URL"
+            );
             return Err(Error::StacDelegationUnavailable);
         }
         Ok(())
@@ -300,6 +314,10 @@ impl FileAccess {
             }) && endpoints.next().is_none()
         });
         if !endpoint_matches {
+            warn!(
+                approved = %self.access.policy.s3_endpoint,
+                "delegated read refused: the provider's S3 endpoint is not the approved one"
+            );
             return Err(Error::StacDelegationUnavailable);
         }
 
@@ -320,10 +338,10 @@ impl FileAccess {
                     .await;
             }
             AccessMode::Anonymous(session) => {
-                session
-                    .validate()
-                    .await
-                    .map_err(|_| Error::StacDelegationUnavailable)?;
+                session.validate().await.map_err(|_| {
+                    debug!("delegated read refused: the anonymous session is no longer valid");
+                    Error::StacDelegationUnavailable
+                })?;
             }
             AccessMode::Unavailable => return Err(Error::StacDelegationUnavailable),
             AccessMode::Service => {}
@@ -332,7 +350,10 @@ impl FileAccess {
             .static_s3
             .as_ref()
             .and_then(|config| Some((config.access_key.clone()?, config.secret_key.clone()?)))
-            .ok_or(Error::StacDelegationUnavailable)?;
+            .ok_or_else(|| {
+                warn!("S3 read refused: the provider has no S3 keys for anonymous reads");
+                Error::StacDelegationUnavailable
+            })?;
         Ok(S3ReadCredentials {
             access_key: keys.0,
             secret_key: keys.1,

@@ -16,6 +16,7 @@ use std::{
     time::{Duration, Instant},
 };
 use tokio::sync::Mutex;
+use tracing::{debug, warn};
 use uuid::Uuid;
 
 type GrantKey = (SessionId, Arc<DelegationPolicy>, Arc<GrantRevision>);
@@ -37,6 +38,26 @@ impl IssuanceFailure {
         Self {
             delay: Duration::from_secs(1),
         }
+    }
+}
+
+/// The error that TED answers with, e.g. `{"code":"DAT-TED-010","message":"token audience is not
+/// accepted"}`. It names no credentials, so it is logged to tell why delegated reads fail.
+#[derive(Debug, Default, Deserialize)]
+struct TedRejection {
+    #[serde(default)]
+    code: String,
+    #[serde(default)]
+    message: String,
+}
+
+impl TedRejection {
+    async fn from_response(response: reqwest::Response) -> Self {
+        let mut rejection = response.json::<Self>().await.unwrap_or_default();
+        for text in [&mut rejection.code, &mut rejection.message] {
+            *text = text.chars().filter(|c| !c.is_control()).take(200).collect();
+        }
+        rejection
     }
 }
 
@@ -227,6 +248,7 @@ impl TedGrants {
                 .ok_or(unavailable);
         }
         if retry_after.is_some_and(|until| Instant::now() < until) {
+            debug!("TED grant not requested: waiting after a failed issuance");
             return Err(unavailable);
         }
 
@@ -281,10 +303,10 @@ impl TedGrants {
         let mut rejected = None;
         let mut refreshed = false;
         for attempt in 0..3 {
-            let token = session
-                .token(rejected.as_ref())
-                .await
-                .map_err(|_| IssuanceFailure::terminal())?;
+            let token = session.token(rejected.as_ref()).await.map_err(|_| {
+                warn!("TED grant not requested: the session has no valid access token");
+                IssuanceFailure::terminal()
+            })?;
             rejected = None;
             let response = client
                 .post(policy.ted_credentials_url.clone())
@@ -294,11 +316,14 @@ impl TedGrants {
                 .await;
             let delay = match response {
                 Ok(response) if response.status().is_success() => {
-                    let result: TedResponse = response
-                        .json()
-                        .await
-                        .map_err(|_| IssuanceFailure::terminal())?;
-                    return Grant::from_response(result).map_err(|_| IssuanceFailure::terminal());
+                    let result: TedResponse = response.json().await.map_err(|_| {
+                        warn!("TED grant not issued: the answer is not a grant");
+                        IssuanceFailure::terminal()
+                    })?;
+                    return Grant::from_response(result).map_err(|_| {
+                        warn!("TED grant not issued: the grant is incomplete or expires too soon");
+                        IssuanceFailure::terminal()
+                    });
                 }
                 Ok(response) if response.status() == StatusCode::UNAUTHORIZED && !refreshed => {
                     refreshed = true;
@@ -314,9 +339,27 @@ impl TedGrants {
                 Err(error) if error.is_timeout() || error.is_connect() => {
                     Duration::from_millis(250 << attempt)
                 }
-                _ => return Err(IssuanceFailure::terminal()),
+                Ok(response) => {
+                    let status = response.status().as_u16();
+                    let rejection = TedRejection::from_response(response).await;
+                    warn!(
+                        status,
+                        code = rejection.code,
+                        message = rejection.message,
+                        "TED refused to issue a grant"
+                    );
+                    return Err(IssuanceFailure::terminal());
+                }
+                Err(error) => {
+                    warn!(error = %error.without_url(), "TED grant not issued: the request failed");
+                    return Err(IssuanceFailure::terminal());
+                }
             };
             if attempt == 2 || delay > Duration::from_secs(10) {
+                warn!(
+                    retry_in_secs = delay.as_secs(),
+                    "TED grant not issued: TED is unavailable or limits the requests"
+                );
                 return Err(IssuanceFailure { delay });
             }
             tokio::time::sleep(delay).await;
@@ -439,6 +482,50 @@ mod tests {
             "session_token": "test-session-token",
             "expiration": Utc::now() + TimeDelta::minutes(1),
         }))
+    }
+
+    #[tokio::test]
+    async fn it_reads_the_error_of_a_ted_rejection_for_the_log() {
+        let server = Server::run();
+        server.expect(
+            Expectation::matching(request::method_path("POST", "/rejected")).respond_with(
+                httptest::responders::status_code(401).body(
+                    serde_json::json!({
+                        "code": "DAT-TED-010",
+                        "message": format!("token audience\nis not accepted{}", "!".repeat(300)),
+                    })
+                    .to_string(),
+                ),
+            ),
+        );
+        server.expect(
+            Expectation::matching(request::method_path("POST", "/not-json"))
+                .respond_with(httptest::responders::status_code(403).body("<html>denied</html>")),
+        );
+        let client = Client::new();
+
+        let response = client
+            .post(server.url_str("/rejected"))
+            .send()
+            .await
+            .unwrap();
+        let rejection = TedRejection::from_response(response).await;
+        assert_eq!(rejection.code, "DAT-TED-010");
+        // a log line cannot be split or flooded by the answer
+        assert!(
+            rejection
+                .message
+                .starts_with("token audienceis not accepted!")
+        );
+        assert_eq!(rejection.message.chars().count(), 200);
+
+        let response = client
+            .post(server.url_str("/not-json"))
+            .send()
+            .await
+            .unwrap();
+        let rejection = TedRejection::from_response(response).await;
+        assert!(rejection.code.is_empty() && rejection.message.is_empty());
     }
 
     #[tokio::test]
