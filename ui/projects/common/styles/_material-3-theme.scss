@@ -18,17 +18,21 @@
 // Generate the palettes with `ng generate @angular/material:theme-color` from the brand colors.
 
 @use 'sass:map';
+@use 'sass:math';
 @use '@angular/material' as mat;
 
-// The shape scale of Material 3 with smaller radii, so that dialogs and cards are not much rounder than with Material 2.
-// It still grows from step to step, as the spec intends: the larger a container, the rounder its corners.
-// `corner-extra-small` keeps its default of 4px. Elements that are round in Material 2 as well, like icon buttons,
-// checkboxes or sliders, keep `corner-full`.
+// The shape scale of Material 3, scaled down so that dialogs and cards are not much rounder than with Material 2.
+// The steps from small to extra large are those of Material 3 (8, 12, 16 and 28px) times 4/7, rounded to whole pixels,
+// so the largest step, which dialogs use, has 16px and the steps keep the proportions of the spec: the larger a
+// container, the rounder its corners. `corner-extra-small` keeps its default of 4px, since 4/7 of it would leave buttons
+// and form fields almost square. Elements that are round in Material 2 as well, like icon buttons, checkboxes or
+// sliders, keep `corner-full`.
+$_corner-scale: math.div(4, 7);
 $_corners: (
-    corner-small: 6px,
-    corner-medium: 8px,
-    corner-large: 12px,
-    corner-extra-large: 16px,
+    corner-small: math.round(8px * $_corner-scale),
+    corner-medium: math.round(12px * $_corner-scale),
+    corner-large: math.round(16px * $_corner-scale),
+    corner-extra-large: math.round(28px * $_corner-scale),
 );
 
 /// Emits the Material theme and its overrides. Styles use the system variables of Material 3, e.g. `--mat-sys-primary`.
