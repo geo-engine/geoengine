@@ -1,6 +1,6 @@
 import {describe, expect, it} from 'vitest';
 import {Basemaps, DEFAULT_CORE_CONFIG, FALLBACK_BASEMAP, VectorTiles, Wms} from '../config.service';
-import {allowedBasemapProjections, checkBasemaps} from './basemap.service';
+import {FALLBACK_BASEMAP_NAME, allowedBasemapProjections, checkBasemaps, shownBasemap} from './basemap.service';
 
 const VALID_CRS = ['EPSG:4326', 'EPSG:3857', 'EPSG:32632'];
 
@@ -36,6 +36,20 @@ describe('allowedBasemapProjections', () => {
 
     it('allows every valid projection for a FlatGeobuf, which the browser reprojects', () => {
         expect(allowedBasemapProjections(FALLBACK_BASEMAP, VALID_CRS)).toEqual(VALID_CRS);
+    });
+});
+
+describe('shownBasemap', () => {
+    it('shows the selected basemap in a projection that it is available in', () => {
+        expect(shownBasemap('Tiles', MVT, 'EPSG:3857', VALID_CRS)).toEqual({name: 'Tiles', basemap: MVT});
+    });
+
+    it('shows the fallback in a projection that the selected basemap is not available in, and names the selected one', () => {
+        expect(shownBasemap('Tiles', MVT, 'EPSG:4326', VALID_CRS)).toEqual({
+            name: FALLBACK_BASEMAP_NAME,
+            basemap: FALLBACK_BASEMAP,
+            unavailableName: 'Tiles',
+        });
     });
 });
 

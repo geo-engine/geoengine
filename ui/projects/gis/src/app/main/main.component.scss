@@ -215,36 +215,3 @@ mat-toolbar.topbar {
         margin: auto;
     }
 }
-
-// the attribution of OpenLayers is positioned over the map by default, and it looks like the other controls instead
-.attribution ::ng-deep .ol-attribution {
-    position: static;
-    max-width: min(30rem, 60vw);
-    padding: 0;
-    border-radius: var(--mat-sys-corner-large);
-    background-color: var(--mat-sys-surface);
-    box-shadow: var(--mat-sys-level2);
-    color: var(--mat-sys-on-surface-variant);
-    font: var(--mat-sys-body-small);
-
-    // as large as the buttons of the map controls above
-    button {
-        width: 44px;
-        height: 44px;
-        margin: 0;
-        border-radius: var(--mat-sys-corner-large);
-        background: none;
-        color: inherit;
-        font: inherit;
-        font-size: var(--mat-sys-title-medium-size);
-        font-weight: 500;
-    }
-
-    ul {
-        padding: 0 0.5rem;
-    }
-
-    &.ol-collapsed {
-        background-color: var(--mat-sys-surface);
-    }
-}

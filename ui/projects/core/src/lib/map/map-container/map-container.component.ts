@@ -99,10 +99,10 @@ export class MapContainerComponent implements AfterContentInit, AfterViewInit, O
     readonly viewPadding = input<ViewPadding>(NO_VIEW_PADDING);
 
     /**
-     * An element outside the map for the attribution of the map, e.g., next to other controls.
-     * By default, the attribution is in the bottom right corner of the map.
+     * Whether the map shows the attribution of the basemap in its bottom right corner.
+     * Turn it off if the app shows the attribution elsewhere, e.g., the GIS in the basemap row of the layer list.
      */
-    readonly attributionTarget = input<HTMLElement>();
+    readonly showAttribution = input(true);
 
     private readonly effectiveViewPadding = computed<ViewPadding>(() => (this.grid() ? NO_VIEW_PADDING : this.viewPadding()), {
         equal: viewPaddingEquals,
@@ -458,14 +458,9 @@ export class MapContainerComponent implements AfterContentInit, AfterViewInit, O
     }
 
     private initOpenlayersMap(projection: SpatialReference): void {
-        const attributionTarget = this.attributionTarget();
-        if (attributionTarget) {
-            this.attributions = new OlAttribution({collapsible: true, target: attributionTarget});
-        }
-
         this.maps = [
             new OlMap({
-                controls: [this.attributions, ...this.additionalControls],
+                controls: [...(this.showAttribution() ? [this.attributions] : []), ...this.additionalControls],
             }),
         ];
         this.createAndSetView(projection);

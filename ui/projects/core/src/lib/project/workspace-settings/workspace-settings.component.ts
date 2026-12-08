@@ -7,7 +7,6 @@ import {LayoutService} from '../../layout.service';
 import {PanelHeaderComponent} from '../../panel/panel-header/panel-header.component';
 import {IfGuestDirective} from '../../util/directives/if-guest.directive';
 import {IfLoggedInDirective} from '../../util/directives/if-logged-in.directive';
-import {BasemapSelectorComponent} from '../basemap-selector/basemap-selector.component';
 import {ChangeSpatialReferenceComponent} from '../change-spatial-reference/change-spatial-reference.component';
 import {LoadProjectComponent} from '../load-project/load-project.component';
 import {NewProjectComponent} from '../new-project/new-project.component';
@@ -46,9 +45,5 @@ export class WorkspaceSettingsComponent {
 
     loadNotificationsDialog(): void {
         this.layoutService.setPanel({component: NotificationsComponent, keepParent: true});
-    }
-
-    loadBasemapDialog(): void {
-        this.layoutService.setPanel({component: BasemapSelectorComponent, keepParent: true});
     }
 }

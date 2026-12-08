@@ -1,0 +1,34 @@
+// a row like a layer, with the attribution of the basemap as a second line
+:host {
+    display: flex;
+    align-items: center;
+    min-height: 44px;
+    border-top: solid 1px var(--mat-sys-outline-variant);
+    color: var(--mat-sys-on-surface);
+}
+
+// in the place of the legend toggle of a layer, as wide as its icon button at the density of -1
+.basemap-icon {
+    flex: none;
+    width: 36px;
+    color: var(--mat-sys-on-surface-variant);
+    text-align: center;
+}
+
+.text {
+    flex: 1;
+    min-width: 0;
+    padding: 0.25rem 0;
+}
+
+.name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 14px;
+}
+
+.attribution {
+    color: var(--mat-sys-on-surface-variant);
+    font: var(--mat-sys-body-small);
+}

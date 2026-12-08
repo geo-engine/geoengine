@@ -37,7 +37,7 @@
         #map
         [grid]="mapIsGrid$ | async | valueDefault: false"
         [viewPadding]="overlay.viewPadding()"
-        [attributionTarget]="attribution"
+        [showAttribution]="false"
     >
         @if (userService.getSessionTokenStream() | async; as sessionToken) {
             @for (layer of layersReverse$ | async; track idFromLayer($index, layer)) {
@@ -139,7 +139,6 @@
                     }
                 </button>
             </geoengine-zoom-handles>
-            <div class="attribution" #attribution></div>
         </div>
 
         <geoengine-sheet
