@@ -54,6 +54,14 @@
     }
 }
 
+// A card below the field, like the popup. Material squares the top corners of a panel below its field; the class
+// `-visible` outweighs that rule.
+::ng-deep .cdk-overlay-pane .topbar-search-panel.mat-mdc-autocomplete-panel.mat-mdc-autocomplete-visible {
+    margin-top: 8px;
+    border-radius: var(--mat-sys-corner-large);
+    box-shadow: var(--mat-sys-level2);
+}
+
 ::ng-deep .topbar-search-panel .mdc-list-item__primary-text {
     // lets the results fill the option, so that their descriptions can be cut off
     flex: 1;
