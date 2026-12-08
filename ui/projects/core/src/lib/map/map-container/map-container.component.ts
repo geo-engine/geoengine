@@ -297,11 +297,12 @@ export class MapContainerComponent implements AfterContentInit, AfterViewInit, O
     /**
      * Zoom to and focus a bounding box
      */
-    zoomTo(boundingBox: Extent): void {
+    zoomTo(boundingBox: Extent, duration?: number): void {
         this.maps[0].updateSize();
         this.view.fit(boundingBox, {
             nearest: true,
             maxZoom: MAX_ZOOM_LEVEL,
+            duration,
         });
     }
 

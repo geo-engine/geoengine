@@ -1,7 +1,7 @@
 import {Injectable} from '@angular/core';
 import {mergeDeepOverrideLists} from '@geoengine/common';
 import {CoreConfig, DEFAULT_CORE_CONFIG} from '@geoengine/core';
-import {AppConfigStructure, Components, Routes} from './app-config-structure';
+import {AppConfigStructure, Components, Geocoder, Routes} from './app-config-structure';
 import {APP_FLAVOR} from './flavor';
 
 const GIS_CONFIG_DEFAULTS = mergeDeepOverrideLists(DEFAULT_CORE_CONFIG, {
@@ -28,6 +28,12 @@ const GIS_CONFIG_DEFAULTS = mergeDeepOverrideLists(DEFAULT_CORE_CONFIG, {
     ROUTES: {
         MANAGER: true,
     },
+    GEOCODER: {
+        URL: 'https://basemap.geoengine.io/geocode/functions/geo.search/items',
+        API_KEY: '',
+        LANGUAGE: 'en',
+        LIMIT: 5,
+    },
 }) as AppConfigStructure;
 
 /** The configuration that only the flavor of this build uses, see {@link AppFlavor.flavorConfigDefaults}. */
@@ -48,6 +54,10 @@ export class AppConfig extends CoreConfig {
 
     get ROUTES(): Routes {
         return this.config.ROUTES;
+    }
+
+    get GEOCODER(): Geocoder {
+        return this.config.GEOCODER;
     }
 
     get FLAVOR(): FlavorConfig {

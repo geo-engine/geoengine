@@ -4,8 +4,8 @@
         <input
             #input
             type="search"
-            placeholder="Search operators"
-            aria-label="Search operators"
+            [placeholder]="label"
+            [attr.aria-label]="label"
             [value]="query()"
             (input)="query.set($any($event.target).value)"
             (keydown.escape)="clearOrClose()"
@@ -20,23 +20,59 @@
         [displayWith]="displayNothing"
         (optionSelected)="open($event)"
     >
-        @for (result of results(); track result.operator) {
-            <mat-option [value]="result">
-                <span class="result">
-                    <img [src]="result.operator.type.ICON_URL" alt="" />
-                    <span class="text">
-                        <span class="name">{{ result.operator.type.NAME }}</span>
-                        <span class="description">{{ result.operator.description }}</span>
-                    </span>
-                    <span class="group">{{ result.group }}</span>
-                </span>
-            </mat-option>
-        } @empty {
-            @if (query().trim()) {
-                <mat-option disabled>No operator matches “{{ query().trim() }}”</mat-option>
+        @for (group of groups(); track group.label) {
+            @if (findsPlaces) {
+                <mat-optgroup [label]="group.label">
+                    @for (result of group.results; track result) {
+                        <mat-option [value]="result">
+                            <ng-container [ngTemplateOutlet]="option" [ngTemplateOutletContext]="{$implicit: result}"></ng-container>
+                        </mat-option>
+                    }
+                </mat-optgroup>
+            } @else {
+                @for (result of group.results; track result) {
+                    <mat-option [value]="result">
+                        <ng-container [ngTemplateOutlet]="option" [ngTemplateOutletContext]="{$implicit: result}"></ng-container>
+                    </mat-option>
+                }
             }
         }
+        @if (query().trim() && !groups().length && !searchingPlaces()) {
+            <mat-option disabled>
+                @if (findsPlaces) {
+                    No operator or place matches “{{ query().trim() }}”
+                } @else {
+                    No operator matches “{{ query().trim() }}”
+                }
+            </mat-option>
+        }
     </mat-autocomplete>
+</ng-template>
+
+<ng-template #option let-option>
+    @let result = asResult(option);
+    @switch (result.kind) {
+        @case ('operator') {
+            <span class="result">
+                <img [src]="result.operator.type.ICON_URL" alt="" />
+                <span class="text">
+                    <span class="name">{{ result.operator.type.NAME }}</span>
+                    <span class="description">{{ result.operator.description }}</span>
+                </span>
+                <span class="group">{{ result.group }}</span>
+            </span>
+        }
+        @case ('place') {
+            <span class="result">
+                <mat-icon aria-hidden="true">place</mat-icon>
+                <span class="text">
+                    <span class="name">{{ result.name }}</span>
+                    <span class="description">{{ result.label }}</span>
+                </span>
+                <span class="group">{{ result.type }}</span>
+            </span>
+        }
+    }
 </ng-template>
 
 @if (field()) {

@@ -188,14 +188,14 @@ export class MapService {
     }
 
     /**
-     * Trigger a zoom event at the map to an extent
+     * Trigger a zoom event at the map to an extent, animated over `duration` milliseconds if given
      */
-    zoomTo(boundingBox: Extent): void {
+    zoomTo(boundingBox: Extent, duration?: number): void {
         if (!this.mapComponent) {
             return;
         }
 
-        this.mapComponent.zoomTo(boundingBox);
+        this.mapComponent.zoomTo(boundingBox, duration);
     }
 
     /**

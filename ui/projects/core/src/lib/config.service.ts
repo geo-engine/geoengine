@@ -9,6 +9,8 @@ interface Delays extends CommonDelays {
     readonly DEBOUNCE: number;
     readonly STORAGE_DEBOUNCE: number;
     readonly GUEST_LOGIN_HINT: number;
+    /** How long the map takes to zoom to a chosen place, in milliseconds */
+    readonly ZOOM_ANIMATION: number;
     /** When to ask the backend whether a loading layer waits for rate limited reads, see `ReadStatusService`. */
     readonly READ_STATUS: {
         /** How long a layer must load before the first request, in milliseconds. */
@@ -145,6 +147,7 @@ export const DEFAULT_CORE_CONFIG: CoreConfigStructure = {
         DEBOUNCE: 400,
         STORAGE_DEBOUNCE: 1500,
         GUEST_LOGIN_HINT: 5000,
+        ZOOM_ANIMATION: 1000,
         READ_STATUS: {
             AFTER_LOADING: 3000,
             POLL_INTERVAL: 3000,
