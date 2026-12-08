@@ -1,8 +1,8 @@
-<h2 mat-dialog-title>Confirmation</h2>
+<h2 mat-dialog-title>{{ data.title }}</h2>
 <mat-dialog-content>
     <p>{{ data.message }}</p>
 </mat-dialog-content>
-<mat-dialog-actions>
-    <button class="geoengine-error" mat-flat-button [mat-dialog-close]="true">Ok</button>
-    <button mat-raised-button [mat-dialog-close]="false" cdkFocusInitial>Cancel</button>
+<mat-dialog-actions align="end">
+    <button mat-button [mat-dialog-close]="false" cdkFocusInitial>Cancel</button>
+    <button class="geoengine-error" mat-button [mat-dialog-close]="true">{{ data.confirmLabel }}</button>
 </mat-dialog-actions>

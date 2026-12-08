@@ -4,7 +4,6 @@ import {AfterViewInit, Component, OnChanges, SimpleChanges, inject, input, viewC
 import {FormControl, FormGroup, Validators, FormsModule, ReactiveFormsModule} from '@angular/forms';
 import {MatOption} from '@angular/material/autocomplete';
 import {MatIconButton, MatButton} from '@angular/material/button';
-import {MatDialog} from '@angular/material/dialog';
 import {MatIcon} from '@angular/material/icon';
 import {MatFormField, MatLabel, MatInput} from '@angular/material/input';
 import {MatPaginator} from '@angular/material/paginator';
@@ -23,9 +22,9 @@ import {
     MatRowDef,
     MatRow,
 } from '@angular/material/table';
-import {BehaviorSubject, firstValueFrom, Observable, Subject, tap} from 'rxjs';
+import {BehaviorSubject, Observable, Subject, tap} from 'rxjs';
 import {Permission, PermissionListing} from '@geoengine/api-client';
-import {ConfirmationComponent, PermissionsService, ResourceType, UserService, errorToText} from '@geoengine/common';
+import {ConfirmationService, PermissionsService, ResourceType, UserService, errorToText} from '@geoengine/common';
 import {AppConfig} from '../app-config.service';
 
 export interface PermissionForm {
@@ -68,7 +67,7 @@ export class PermissionsComponent implements AfterViewInit, OnChanges {
     private readonly permissionsService = inject(PermissionsService);
     private readonly userService = inject(UserService);
     private readonly snackBar = inject(MatSnackBar);
-    private readonly dialog = inject(MatDialog);
+    private readonly confirmationService = inject(ConfirmationService);
     private readonly config = inject(AppConfig);
 
     readonly resourceType = input.required<ResourceType>();
@@ -100,11 +99,7 @@ export class PermissionsComponent implements AfterViewInit, OnChanges {
     }
 
     async removePermission(permission: PermissionListing): Promise<void> {
-        const dialogRef = this.dialog.open<ConfirmationComponent, {message: string}, boolean>(ConfirmationComponent, {
-            data: {message: 'Confirm the deletion of the permission. This cannot be undone.'},
-        });
-
-        const confirm = await firstValueFrom(dialogRef.afterClosed());
+        const confirm = await this.confirmationService.confirm({action: 'delete', subject: 'permission'});
 
         if (!confirm) {
             return;

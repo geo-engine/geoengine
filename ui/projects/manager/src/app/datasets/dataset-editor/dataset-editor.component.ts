@@ -13,14 +13,13 @@ import {
 import {MatButton} from '@angular/material/button';
 import {MatCard, MatCardHeader, MatCardTitle, MatCardContent} from '@angular/material/card';
 import {MatChipInput, MatChipGrid, MatChipRow, MatChipRemove} from '@angular/material/chips';
-import {MatDialog} from '@angular/material/dialog';
 import {MatIcon} from '@angular/material/icon';
 import {MatFormField, MatLabel, MatInput, MatError} from '@angular/material/input';
 import {MatSnackBar} from '@angular/material/snack-bar';
-import {BehaviorSubject, firstValueFrom} from 'rxjs';
+import {BehaviorSubject} from 'rxjs';
 import {Dataset, DatasetListing, GdalMetaDataList, MetaDataDefinition, OgrMetaData, TypedResultDescriptor} from '@geoengine/api-client';
 import {
-    ConfirmationComponent,
+    ConfirmationService,
     DatasetsService,
     OgrDatasetComponent,
     RasterSymbology,
@@ -91,7 +90,7 @@ export class DatasetEditorComponent {
     private readonly datasetsService = inject(DatasetsService);
     private readonly processingGraphsService = inject(ProcessingGraphsService);
     private readonly snackBar = inject(MatSnackBar);
-    private readonly dialog = inject(MatDialog);
+    private readonly confirmationService = inject(ConfirmationService);
     private readonly config = inject(AppConfig);
     private readonly changeDetectorRef = inject(ChangeDetectorRef);
 
@@ -241,11 +240,7 @@ export class DatasetEditorComponent {
     }
 
     async deleteDataset(): Promise<void> {
-        const dialogRef = this.dialog.open<ConfirmationComponent, {message: string}, boolean>(ConfirmationComponent, {
-            data: {message: 'Confirm the deletion of the dataset. This cannot be undone.'},
-        });
-
-        const confirm = await firstValueFrom(dialogRef.afterClosed());
+        const confirm = await this.confirmationService.confirm({action: 'delete', subject: 'dataset'});
 
         if (!confirm) {
             return;

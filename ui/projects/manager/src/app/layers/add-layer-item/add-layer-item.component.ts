@@ -3,15 +3,15 @@ import {FormControl, FormGroup, Validators, FormsModule, ReactiveFormsModule} fr
 import {MatButton} from '@angular/material/button';
 import {MatButtonToggleGroup, MatButtonToggle} from '@angular/material/button-toggle';
 import {MatCard, MatCardHeader, MatCardTitle, MatCardContent} from '@angular/material/card';
-import {MAT_DIALOG_DATA, MatDialog, MatDialogRef, MatDialogTitle} from '@angular/material/dialog';
+import {MAT_DIALOG_DATA, MatDialogRef, MatDialogTitle} from '@angular/material/dialog';
 import {MatIcon} from '@angular/material/icon';
 import {MatFormField, MatLabel, MatInput, MatError} from '@angular/material/input';
 import {MatSnackBar} from '@angular/material/snack-bar';
-import {filter, firstValueFrom, merge} from 'rxjs';
+import {filter, merge} from 'rxjs';
 import {LayerCollectionListing, LayerListing, ProcessingGraph, ProviderLayerCollectionId} from '@geoengine/api-client';
 import {
     CollectionNavigation,
-    ConfirmationComponent,
+    ConfirmationService,
     errorToText,
     geoengineValidators,
     LAYER_DB_PROVIDER_ID,
@@ -66,7 +66,7 @@ export class AddLayerItemComponent {
     private readonly layersService = inject(LayersService);
     private readonly snackBar = inject(MatSnackBar);
     private readonly dialogRef = inject<MatDialogRef<AddLayerItemComponent, ItemId>>(MatDialogRef);
-    private readonly dialog = inject(MatDialog);
+    private readonly confirmationService = inject(ConfirmationService);
 
     ItemType = ItemType;
     ChildType = ChildType;
@@ -112,11 +112,7 @@ export class AddLayerItemComponent {
                     return;
                 }
 
-                const confirmDialogRef = this.dialog.open<ConfirmationComponent, {message: string}, boolean>(ConfirmationComponent, {
-                    data: {message: 'Do you really want to stop creating the item? All changes will be lost.'},
-                });
-
-                const confirm = await firstValueFrom(confirmDialogRef.afterClosed());
+                const confirm = await this.confirmationService.confirm({action: 'discard', subject: 'new item'});
 
                 if (confirm) {
                     this.dialogRef.close();

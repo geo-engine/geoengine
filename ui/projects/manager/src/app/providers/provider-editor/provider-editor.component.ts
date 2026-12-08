@@ -1,10 +1,8 @@
 import {Component, inject, output, input, ChangeDetectionStrategy, Signal, computed, resource, effect, signal} from '@angular/core';
 import {MatButton} from '@angular/material/button';
 import {MatCard, MatCardContent, MatCardHeader, MatCardSubtitle, MatCardTitle} from '@angular/material/card';
-import {MatDialog} from '@angular/material/dialog';
 import {MatHint} from '@angular/material/form-field';
 import {MatSnackBar} from '@angular/material/snack-bar';
-import {firstValueFrom} from 'rxjs';
 import {
     LayerProviderListing,
     Permission,
@@ -12,7 +10,7 @@ import {
     TypedDataProviderDefinitionToJSON,
     WildliveDataConnectorDefinitionTypeEnum,
 } from '@geoengine/api-client';
-import {ConfirmationComponent, errorToText, LayersService, PermissionsService} from '@geoengine/common';
+import {ConfirmationService, errorToText, LayersService, PermissionsService} from '@geoengine/common';
 import {AppConfig} from '../../app-config.service';
 import {PermissionsComponent} from '../../permissions/permissions.component';
 import {ProviderInputComponent} from '../provider-input/provider-input.component';
@@ -76,7 +74,7 @@ export class ProviderEditorComponent {
 
     private readonly layersService = inject(LayersService);
     private readonly permissionsService = inject(PermissionsService);
-    private readonly dialog = inject(MatDialog);
+    private readonly confirmationService = inject(ConfirmationService);
     private readonly snackBar = inject(MatSnackBar);
     private readonly config = inject(AppConfig);
 
@@ -108,11 +106,7 @@ export class ProviderEditorComponent {
     }
 
     async delete(): Promise<void> {
-        const dialogRef = this.dialog.open<ConfirmationComponent, {message: string}, boolean>(ConfirmationComponent, {
-            data: {message: 'Confirm the deletion of the provider. This cannot be undone.'},
-        });
-
-        const confirm = await firstValueFrom(dialogRef.afterClosed());
+        const confirm = await this.confirmationService.confirm({action: 'delete', subject: 'provider'});
 
         if (!confirm) {
             return;
