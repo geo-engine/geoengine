@@ -17,13 +17,22 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    height: 20px;
+    position: relative;
+    height: 32px;
     padding: 0;
 
     border: none;
     background: none;
     cursor: ns-resize;
     touch-action: none; // the pointer resizes instead of scrolling the page
+
+    // The touch area of 48px of a drag handle in Material 3: the handle and 16px of the header below it,
+    // whose buttons lie above it. It can't reach upwards, since the sheet cuts off what reaches out of it.
+    &::before {
+        content: '';
+        position: absolute;
+        inset: 0 0 -16px;
+    }
 
     &:hover span,
     &:focus-visible span {
@@ -52,6 +61,11 @@ header {
     padding: 0 0.5rem 0 1rem;
 
     border-bottom: 1px solid var(--mat-sys-outline-variant);
+
+    // above the touch area of the handle
+    button {
+        position: relative;
+    }
 
     .name {
         overflow: hidden;
