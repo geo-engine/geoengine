@@ -414,8 +414,20 @@ impl NativeRasterReader {
         location: Location,
         params: &GdalDatasetParameters,
     ) -> LevelReadError {
+        let reason = "it kept changing while it was read";
+        self.turn_down(location, &reason).await;
+        LevelReadError::not_read(file_name(params), reason)
+    }
+
+    /// Leaves `location` to GDAL until it is forgotten, and says why, once per file.
+    async fn turn_down(&self, location: Location, reason: &(dyn std::fmt::Display + Sync)) {
+        tracing::info!(
+            target: "native_raster_read",
+            file = %location,
+            %reason,
+            "left to GDAL for a while"
+        );
         self.turned_down.insert(location, ()).await;
-        LevelReadError::not_read(file_name(params), "it kept changing while it was read")
     }
 }
 
@@ -739,7 +751,7 @@ impl NativeRasterReader {
             | ReaderError::InvalidUrl { .. }
             | ReaderError::InvalidPath { .. }
             | ReaderError::InvalidStore { .. } => {
-                self.turned_down.insert(location.clone(), ()).await;
+                self.turn_down(location.clone(), &error).await;
                 Err(LevelReadError::not_read(file, error))
             }
             ReaderError::Changed { .. }
