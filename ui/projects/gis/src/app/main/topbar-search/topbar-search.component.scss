@@ -54,56 +54,8 @@
     }
 }
 
-::ng-deep .topbar-search-panel {
-    .mdc-list-item__primary-text {
-        flex: 1;
-        min-width: 0;
-    }
-
-    .result {
-        display: flex;
-        align-items: center;
-        gap: 0.75rem;
-        min-width: 0;
-    }
-
-    img,
-    mat-icon {
-        flex: none;
-        width: 24px;
-        height: 24px;
-        border-radius: 50%;
-    }
-
-    mat-icon {
-        margin: 0;
-        color: var(--mat-sys-on-surface-variant);
-    }
-
-    .text {
-        flex: 1;
-        display: flex;
-        flex-direction: column;
-        min-width: 0;
-    }
-
-    .name {
-        font: var(--mat-sys-body-medium);
-        color: var(--mat-sys-on-surface);
-    }
-
-    .description {
-        overflow: hidden;
-        text-overflow: ellipsis;
-        white-space: nowrap;
-        font: var(--mat-sys-body-small);
-        color: var(--mat-sys-on-surface-variant);
-    }
-
-    .group {
-        flex: none;
-        margin-left: auto;
-        font: var(--mat-sys-label-small);
-        color: var(--mat-sys-on-surface-variant);
-    }
+::ng-deep .topbar-search-panel .mdc-list-item__primary-text {
+    // lets the results fill the option, so that their descriptions can be cut off
+    flex: 1;
+    min-width: 0;
 }

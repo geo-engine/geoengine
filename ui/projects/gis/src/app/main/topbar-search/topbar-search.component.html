@@ -4,7 +4,7 @@
         <input
             #input
             type="search"
-            [placeholder]="label"
+            placeholder="Search"
             [attr.aria-label]="label"
             [value]="query()"
             (input)="query.set($any($event.target).value)"
@@ -16,35 +16,22 @@
     <mat-autocomplete
         #auto="matAutocomplete"
         class="topbar-search-panel"
+        panelWidth="min(25rem, calc(100vw - 2rem))"
         [autoActiveFirstOption]="true"
         [displayWith]="displayNothing"
         (optionSelected)="open($event)"
     >
         @for (group of groups(); track group.label) {
-            @if (findsPlaces) {
-                <mat-optgroup [label]="group.label">
-                    @for (result of group.results; track result) {
-                        <mat-option [value]="result">
-                            <ng-container [ngTemplateOutlet]="option" [ngTemplateOutletContext]="{$implicit: result}"></ng-container>
-                        </mat-option>
-                    }
-                </mat-optgroup>
-            } @else {
+            <mat-optgroup [label]="group.label">
                 @for (result of group.results; track result) {
                     <mat-option [value]="result">
                         <ng-container [ngTemplateOutlet]="option" [ngTemplateOutletContext]="{$implicit: result}"></ng-container>
                     </mat-option>
                 }
-            }
+            </mat-optgroup>
         }
-        @if (query().trim() && !groups().length && !searchingPlaces()) {
-            <mat-option disabled>
-                @if (findsPlaces) {
-                    No operator or place matches “{{ query().trim() }}”
-                } @else {
-                    No operator matches “{{ query().trim() }}”
-                }
-            </mat-option>
+        @if (query().trim() && !groups().length && !isSearching()) {
+            <mat-option disabled>No result for “{{ query().trim() }}”</mat-option>
         }
     </mat-autocomplete>
 </ng-template>
@@ -53,29 +40,23 @@
     @let result = asResult(option);
     @switch (result.kind) {
         @case ('operator') {
-            <span class="result">
-                <img [src]="result.operator.type.ICON_URL" alt="" />
-                <span class="text">
-                    <span class="name">{{ result.operator.type.NAME }}</span>
-                    <span class="description">{{ result.operator.description }}</span>
-                </span>
-                <span class="group">{{ result.group }}</span>
-            </span>
+            <geoengine-search-result
+                [iconUrl]="result.operator.type.ICON_URL"
+                [name]="result.operator.type.NAME"
+                [description]="result.operator.description"
+                [group]="result.group"
+            />
+        }
+        @case ('layer') {
+            <geoengine-search-result icon="layers" [name]="result.name" [description]="result.description" group="Data Catalog" />
         }
         @case ('place') {
-            <span class="result">
-                <mat-icon aria-hidden="true">place</mat-icon>
-                <span class="text">
-                    <span class="name">{{ result.name }}</span>
-                    <span class="description">{{ result.label }}</span>
-                </span>
-                <span class="group">{{ result.type }}</span>
-            </span>
+            <geoengine-search-result icon="place" [name]="result.name" [description]="result.label" [group]="result.type" />
         }
     }
 </ng-template>
 
-@if (field()) {
+@if (isInputVisible()) {
     <ng-container [ngTemplateOutlet]="searchField"></ng-container>
 } @else {
     <button
@@ -84,20 +65,20 @@
         #trigger="cdkOverlayOrigin"
         aria-label="Search"
         matTooltip="Search"
-        [attr.aria-expanded]="popupOpen()"
-        (click)="popupOpen.set(!popupOpen())"
+        [attr.aria-expanded]="isPopupOpen()"
+        (click)="isPopupOpen.set(!isPopupOpen())"
     >
         <mat-icon>search</mat-icon>
     </button>
     <ng-template
         cdkConnectedOverlay
         [cdkConnectedOverlayOrigin]="trigger"
-        [cdkConnectedOverlayOpen]="popupOpen()"
+        [cdkConnectedOverlayOpen]="isPopupOpen()"
         [cdkConnectedOverlayPositions]="popupPositions"
         [cdkConnectedOverlayHasBackdrop]="true"
         cdkConnectedOverlayBackdropClass="cdk-overlay-transparent-backdrop"
-        (backdropClick)="popupOpen.set(false)"
-        (detach)="popupOpen.set(false)"
+        (backdropClick)="isPopupOpen.set(false)"
+        (detach)="isPopupOpen.set(false)"
         (attach)="focusInput()"
     >
         <div class="topbar-search-popup">

@@ -21,7 +21,7 @@ const groups: OperatorListButtonGroups = [
     },
 ];
 
-const names = (query: string, limit?: number): Array<string> => searchOperators(groups, query, limit).map((r) => r.operator.type.NAME);
+const names = (query: string, limit = 8): Array<string> => searchOperators(groups, query, limit).map((r) => r.operator.type.NAME);
 
 describe('searchOperators', () => {
     it('finds nothing for an empty query', () => {
@@ -33,7 +33,7 @@ describe('searchOperators', () => {
     });
 
     it('keeps the group of an operator', () => {
-        expect(searchOperators(groups, 'box')).toEqual([{group: 'Plots', operator: groups[0].list[1]}]);
+        expect(searchOperators(groups, 'box', 8)).toEqual([{group: 'Plots', operator: groups[0].list[1]}]);
     });
 
     it('limits the results', () => {

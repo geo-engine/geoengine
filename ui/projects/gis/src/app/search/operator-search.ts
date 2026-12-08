@@ -8,7 +8,7 @@ export interface OperatorSearchResult {
 /**
  * The operators whose name or description contains the query, ignoring the case: those that match by name first.
  */
-export function searchOperators(groups: OperatorListButtonGroups, query: string, limit = 8): Array<OperatorSearchResult> {
+export function searchOperators(groups: OperatorListButtonGroups, query: string, limit: number): Array<OperatorSearchResult> {
     const needle = query.trim().toLowerCase();
     if (!needle) {
         return [];

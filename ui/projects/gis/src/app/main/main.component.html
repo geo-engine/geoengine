@@ -8,7 +8,7 @@
     <geoengine-topbar-search
         class="search"
         [operators]="operatorListButtons"
-        [field]="topbarLevel() === TopbarLevel.Labelled"
+        [isInputVisible]="topbarLevel() === TopbarLevel.Labelled"
     ></geoengine-topbar-search>
 
     <geoengine-navigation

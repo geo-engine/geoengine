@@ -12,11 +12,34 @@ export interface Components {
     };
 }
 
-/** The place search of the [Geo Engine basemaps](https://github.com/geo-engine/basemaps) server, which needs an API key. */
-export interface Geocoder {
+/** The search of the top bar */
+export interface Search {
+    readonly OPERATORS: OperatorSearch;
+    readonly LAYERS: LayerSearch;
+    readonly PLACES: PlaceSearch;
+}
+
+export interface OperatorSearch {
+    /** The maximum number of operators */
+    readonly LIMIT: number;
+}
+
+/** The search of layers in all collections of the Data Catalog */
+export interface LayerSearch {
+    /** The maximum number of layers */
+    readonly LIMIT: number;
+    /**
+     * How many matching items of the catalog to ask the backend for.
+     * The backend lists matching collections before matching layers, so this should be larger than `LIMIT`.
+     */
+    readonly REQUEST_LIMIT: number;
+}
+
+/** The geocoder of the [Geo Engine basemaps](https://github.com/geo-engine/basemaps) server, which needs an API key. */
+export interface PlaceSearch {
     /** The `geo.search/items` endpoint */
     readonly URL: string;
-    /** Without a key, the search of the top bar only finds operators. */
+    /** Without a key, the search does not find places. */
     readonly API_KEY: string;
     /** The language of the names of places */
     readonly LANGUAGE: 'de' | 'en';
@@ -32,5 +55,5 @@ export interface Routes {
 export interface AppConfigStructure extends CoreConfigStructure {
     readonly COMPONENTS: Components;
     readonly ROUTES: Routes;
-    readonly GEOCODER: Geocoder;
+    readonly SEARCH: Search;
 }

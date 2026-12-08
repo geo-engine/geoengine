@@ -116,10 +116,13 @@ export class LayersService {
      *
      * @returns a virtual layer collection of matching layers and layer collections
      */
-    async search(request: SearchHandlerRequest, options?: {abortController?: AbortController}): Promise<LayerCollection> {
+    async search(
+        request: SearchHandlerRequest,
+        options?: {abortController?: AbortController; signal?: AbortSignal},
+    ): Promise<LayerCollection> {
         const layersApi = await firstValueFrom(this.layersApi);
         return await layersApi.searchHandler(request, {
-            signal: options?.abortController?.signal,
+            signal: options?.signal ?? options?.abortController?.signal,
         });
     }
 
