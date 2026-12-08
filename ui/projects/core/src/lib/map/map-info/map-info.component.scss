@@ -7,9 +7,10 @@
     min-height: 28px;
     padding: 0.25rem 0.75rem;
 
-    border-radius: var(--mat-sys-corner-medium);
+    // like the other cards and controls on the map
+    border-radius: var(--mat-sys-corner-large);
     background-color: var(--mat-sys-surface);
-    box-shadow: var(--mat-sys-level1);
+    box-shadow: var(--mat-sys-level2);
     color: var(--mat-sys-on-surface-variant);
 
     font: var(--mat-sys-body-small);
@@ -18,7 +19,8 @@
     cursor: pointer;
 
     &:hover {
-        background-color: color-mix(in srgb, var(--mat-sys-on-surface) 4%, var(--mat-sys-surface));
+        // the state layer of a hover in Material 3
+        background-color: color-mix(in srgb, var(--mat-sys-on-surface) 8%, var(--mat-sys-surface));
     }
 }
 
