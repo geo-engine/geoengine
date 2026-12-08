@@ -1,7 +1,9 @@
 import {Injectable} from '@angular/core';
 import {mergeDeepOverrideLists} from '@geoengine/common';
 import {CoreConfig, DEFAULT_CORE_CONFIG} from '@geoengine/core';
-const APP_CONFIG_DEFAULTS = mergeDeepOverrideLists(DEFAULT_CORE_CONFIG, {
+import {AppConfigStructure, DataSourceNavigation} from './app-config-structure';
+
+export const APP_CONFIG_DEFAULTS = mergeDeepOverrideLists(DEFAULT_CORE_CONFIG, {
     BRANDING: {
         LOGO_URL: 'assets/eodyssey-logo.svg',
         LOGO_ICON_URL: 'assets/eodyssey-icon.svg',
@@ -38,10 +40,20 @@ const APP_CONFIG_DEFAULTS = mergeDeepOverrideLists(DEFAULT_CORE_CONFIG, {
             },
         },
     },
-});
+    DATA_SOURCE_NAVIGATION: {
+        VISIBLE_SOURCES: 5,
+        MIN_HIDDEN_SOURCES: 3,
+    },
+}) as AppConfigStructure;
 
 @Injectable()
 export class AppConfig extends CoreConfig {
+    protected override config!: AppConfigStructure;
+
+    get DATA_SOURCE_NAVIGATION(): DataSourceNavigation {
+        return this.config.DATA_SOURCE_NAVIGATION;
+    }
+
     override load(): Promise<void> {
         return super.load(APP_CONFIG_DEFAULTS);
     }
