@@ -1,12 +1,12 @@
-//! Block reads of remote rasters without GDAL, through `geoengine-raster-reader`.
+//! Block reads of rasters without GDAL, through `geoengine-raster-reader`.
 //!
 //! [`NativeRasterReader`] is one of the two [`LevelSource`]s of block reads, next to the GDAL
-//! workers; it knows nothing of them and uses none of their types. It reads remote files whose
-//! extension is listed in the settings, with options it understands. It builds grids and
-//! properties by the rules the workers follow, so the result does not depend on who read a file;
-//! tests compare the two. A file it cannot read (a feature the reader does not support, another
-//! sample type than the read's) it turns down with [`LevelReadError::NotRead`]; who routes the
-//! reads decides what reads it instead.
+//! workers; it knows nothing of them and uses none of their types. It reads remote files, and
+//! local ones if the settings say so, whose extension is listed in the settings, with options it
+//! understands. It builds grids and properties by the rules the workers follow, so the result
+//! does not depend on who read a file; tests compare the two. A file it cannot read (a feature
+//! the reader does not support, another sample type than the read's) it turns down with
+//! [`LevelReadError::NotRead`]; who routes the reads decides what reads it instead.
 //!
 //! A read is in three layers, so that little code is compiled per format and per pixel type, and
 //! none per pair of them. The format is picked once per file, by its extension, where a header or
@@ -75,9 +75,13 @@ pub struct NativeReaderConfig {
     pub store: RasterStoreConfig,
     /// how long a file the reader cannot read is read with GDAL before it is tried again
     pub fallback_ttl: Duration,
+    /// Whether it also reads local files (plain absolute paths). Block reads send it local files
+    /// only if they read them through blocks (`block_reads = "on"`).
+    pub local_files: bool,
 }
 
-/// Reads remote rasters for block reads without the GDAL workers. One per server.
+/// Reads rasters for block reads without the GDAL workers: remote ones, and local ones if the
+/// settings say so. One per server.
 pub struct NativeRasterReader {
     store: RasterStore,
     formats: Vec<NativeFormat>,
@@ -85,6 +89,8 @@ pub struct NativeRasterReader {
     base: S3Options,
     /// files it turned down, which it does not try again for a while
     turned_down: moka::future::Cache<Location, ()>,
+    /// whether it reads local files
+    local_files: bool,
 }
 
 impl NativeRasterReader {
@@ -123,6 +129,7 @@ impl NativeRasterReader {
                 // moka's default keeps a new entry out of a full cache
                 .eviction_policy(moka::policy::EvictionPolicy::lru())
                 .build(),
+            local_files: config.local_files,
         }
     }
 
@@ -172,8 +179,8 @@ impl NativeRasterReader {
         }
     }
 
-    /// Whether it reads the file of `params`: a remote file with a listed extension and options
-    /// it understands, which it has not turned down lately.
+    /// Whether it reads the file of `params`: a remote file (or a local one, if it reads those)
+    /// with a listed extension and options it understands, which it has not turned down lately.
     pub fn reads(&self, params: &GdalDatasetParameters) -> bool {
         match self.target_or_reason(params) {
             Ok((location, _)) => !self.turned_down.contains_key(&location),
@@ -542,8 +549,8 @@ fn cog_left_to_gdal(params: &GdalDatasetParameters) -> Option<&'static str> {
 const MAPPED_METADATA: &str = "mapped metadata it does not read";
 
 impl NativeRasterReader {
-    /// The location of the file of `params`, if this reader reads it: a remote file with a listed
-    /// extension, the open options its format accepts, and config options it understands.
+    /// The location of the file of `params`, if this reader reads it: a remote file (or a local
+    /// one, if it reads those) with a listed extension, the open options its format accepts, and config options it understands.
     fn location(&self, params: &GdalDatasetParameters) -> Option<Location> {
         self.target_or_reason(params)
             .ok()
@@ -571,9 +578,15 @@ impl NativeRasterReader {
         } else {
             path.to_string()
         };
-        if !(url.starts_with("s3://") || url.starts_with("http://") || url.starts_with("https://"))
-        {
-            return Err(other_file("not a remote file"));
+        let remote =
+            url.starts_with("s3://") || url.starts_with("http://") || url.starts_with("https://");
+        // a plain absolute path; GDAL's other file systems (`/vsizip/`, ...) stay with GDAL
+        let local = url.starts_with('/') && !url.starts_with("/vsi");
+        if local && !self.local_files {
+            return Err(other_file("a local file"));
+        }
+        if !remote && !local {
+            return Err(other_file("not a remote or local file"));
         }
         let format = url
             .split(['?', '#'])
@@ -827,7 +840,7 @@ fn data_type(data_type: DataType) -> RasterDataType {
 /// Why the native reader leaves a file to GDAL.
 struct LeftToGdal {
     reason: &'static str,
-    /// whether it is a remote file of a listed format, i.e. one the reader is meant for
+    /// whether it is a file of a listed format that it reaches, i.e. one the reader is meant for
     candidate: bool,
 }
 
@@ -1034,6 +1047,7 @@ mod tests {
                 decode_threads: 0,
             },
             fallback_ttl: Duration::from_secs(60),
+            local_files: false,
         }
     }
 
@@ -1183,6 +1197,46 @@ mod tests {
                 assert_eq!(natively.len(), with_gdal.len());
             }
         }
+    }
+
+    /// With `local_files`, local COGs are read natively as the workers read them, and a missing
+    /// one as no data; without, they are left to GDAL.
+    #[tokio::test]
+    async fn it_reads_local_files_only_if_the_settings_say_so() {
+        let path = test_data!("raster/geotiff_with_mask_from_stream_compressed.tiff").to_path_buf();
+        let params = at(path.to_str().unwrap(), (600, 600));
+        assert!(!native().reads(&params));
+        let local = Arc::new(NativeRasterReader::new(
+            &NativeReaderConfig {
+                local_files: true,
+                ..config()
+            },
+            std::iter::empty(),
+        ));
+        assert!(local.reads(&params));
+
+        let with_gdal = tiles(&params, 1, &pool(), None).await;
+        let natively_pool = pool();
+        let natively = tiles(&params, 1, &natively_pool, Some(local.clone())).await;
+        assert_eq!(
+            natively_pool.request_stats().headers,
+            0,
+            "no worker read it"
+        );
+        assert_eq!(natively.len(), with_gdal.len());
+        for (native_tile, gdal_tile) in natively.iter().zip(&with_gdal) {
+            assert_eq!(native_tile.grid_array, gdal_tile.grid_array);
+            assert_eq!(native_tile.properties, gdal_tile.properties);
+        }
+
+        let missing = at(
+            &path.with_file_name("missing.tif").to_string_lossy(),
+            (600, 600),
+        );
+        let missing_pool = pool();
+        let natively = tiles(&missing, 1, &missing_pool, Some(local)).await;
+        assert!(natively.iter().all(|tile| tile.grid_array.is_empty()));
+        assert_eq!(missing_pool.request_stats().headers, 0);
     }
 
     /// Counts the calls of a [`ReadStatusListener`].
@@ -1697,7 +1751,7 @@ mod tests {
             properties_mapping: None,
             ..at("/data/a.tif", (1, 1))
         };
-        assert_eq!(why(&local), (false, "not a remote file"));
+        assert_eq!(why(&local), (false, "a local file"));
         let other = GdalDatasetParameters {
             properties_mapping: None,
             ..at("https://h.example/a.nc", (1, 1))

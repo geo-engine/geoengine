@@ -46,8 +46,9 @@ clear_database_on_start = false
 tile_shape_pixels_x = 512
 tile_shape_pixels_y = 512
 
-# Block reads (see `[cache] block_reads`) of remote files without the GDAL workers: the server reads
-# byte ranges itself, with one cache and one connection limit for all reads, and decodes the blocks.
+# Block reads (see `[cache] block_reads`) of remote files, and of local ones with `local_files`,
+# without the GDAL workers: the server reads byte ranges itself, with one cache and one connection
+# limit for all reads, and decodes the blocks.
 # Files with features this reader does not support are read with GDAL as before.
 [raster.native_reader]
 # Tracing: each native read is a span (native_raster_read, native_raster_read_header) with what it
@@ -72,6 +73,11 @@ decode_threads = 0
 fallback_ttl_seconds = 3600
 # files whose header is kept in memory, and files the reader turned down that it remembers
 remembered_files = 4096
+# whether it also reads local files (plain paths, not GDAL's /vsizip/ and the like) of the listed
+# formats. Block reads send it local files only with `[cache] block_reads = "on"`; with "auto",
+# local files are read in windows by GDAL. Local files are read from the disk, without the cache
+# of downloaded bytes.
+local_files = false
 
 # the cache of downloaded bytes, shared by all reads
 [raster.native_reader.cache]

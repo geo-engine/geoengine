@@ -73,6 +73,7 @@ fn config() -> NativeReaderConfig {
             decode_threads: 0,
         },
         fallback_ttl: Duration::from_secs(60),
+        local_files: false,
     }
 }
 

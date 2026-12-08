@@ -851,6 +851,8 @@ pub struct NativeRasterReader {
     pub decode_threads: usize,
     /// how long a file the reader cannot read is read with GDAL before it is tried again
     pub fallback_ttl_seconds: u64,
+    /// whether it also reads local files, which block reads send it with `block_reads = "on"`
+    pub local_files: bool,
     /// files whose header is kept, and files the reader turned down that it remembers
     pub remembered_files: u64,
     pub cache: NativeReaderCache,
@@ -1011,6 +1013,7 @@ impl NativeRasterReader {
                 decode_threads: self.decode_threads,
             },
             fallback_ttl: Duration::from_secs(self.fallback_ttl_seconds),
+            local_files: self.local_files,
         };
         Some(Arc::new(native_read::NativeRasterReader::new(
             &config,
