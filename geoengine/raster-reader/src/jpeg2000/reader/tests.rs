@@ -1,10 +1,12 @@
 //! The JPEG 2000 reader against GDAL: the levels it lists, and the pixels of every level.
 
+use super::Jp2;
 use super::index::{self, MainHeader, Parse};
 use crate::bytes::{ByteSourceConfig, Fetch};
 use crate::test_data::{location, serve, write_jpeg2000};
 use crate::{
-    DecodedTile, Error, HeaderLimits, RasterStore, RasterStoreConfig, Result, TileDecoder,
+    DecodedTile, Error, HeaderLimits, RasterFile, RasterStore, RasterStoreConfig, Result,
+    TileDecoder,
 };
 use gdal::Dataset;
 use std::ops::Range;
@@ -94,7 +96,7 @@ async fn it_lists_the_levels_and_blocks_gdal_does() {
     let store = store(Arc::new(NoDecoder));
     for path in &paths {
         let name = path.file_name().and_then(|n| n.to_str()).unwrap();
-        let jp2 = store.open_jp2(&location(&server, name)).await.unwrap();
+        let jp2 = Jp2::open(&store, &location(&server, name)).await.unwrap();
         let levels: Vec<_> = jp2
             .header()
             .levels
@@ -117,8 +119,7 @@ async fn it_opens_a_small_file_with_one_request() {
         &["BLOCKXSIZE=128", "BLOCKYSIZE=128", "TLM=YES"],
     );
     let (_served, server) = serve(&[&path]);
-    store(Arc::new(NoDecoder))
-        .open_jp2(&location(&server, "a.jp2"))
+    Jp2::open(&store(Arc::new(NoDecoder)), &location(&server, "a.jp2"))
         .await
         .unwrap();
     assert_eq!(server.totals().0, 1);
@@ -135,15 +136,13 @@ async fn it_refuses_what_it_does_not_read() {
         &["BLOCKXSIZE=128", "BLOCKYSIZE=128"],
     );
     let (_served, server) = serve(&[&rgb]);
-    let error = store(Arc::new(NoDecoder))
-        .open_jp2(&location(&server, "rgb.jp2"))
+    let error = Jp2::open(&store(Arc::new(NoDecoder)), &location(&server, "rgb.jp2"))
         .await
         .unwrap_err();
     assert!(matches!(error, Error::Unsupported { .. }), "{error}");
 
     let without_decoder = RasterStore::new(RasterStoreConfig::default());
-    let error = without_decoder
-        .open_jp2(&location(&server, "rgb.jp2"))
+    let error = Jp2::open(&without_decoder, &location(&server, "rgb.jp2"))
         .await
         .unwrap_err();
     assert!(matches!(error, Error::Unsupported { .. }), "{error}");
@@ -256,11 +255,8 @@ async fn it_refuses_tiles_whose_parts_it_cannot_find() {
     let (_served, server) = serve(&[&open_ended, &interleaved]);
     let store = store(Arc::new(NoDecoder));
     for name in ["open.jp2", "interleaved.jp2"] {
-        let jp2 = store.open_jp2(&location(&server, name)).await.unwrap();
-        let error = store
-            .read_jp2_blocks(&jp2, 0, 0, 0..1, 0..1)
-            .await
-            .unwrap_err();
+        let jp2 = Jp2::open(&store, &location(&server, name)).await.unwrap();
+        let error = jp2.read_blocks(&store, 0, 0, 0..1, 0..1).await.unwrap_err();
         assert!(
             matches!(error, Error::Unsupported { .. }),
             "{name}: {error}"
@@ -387,14 +383,10 @@ async fn it_gives_up_on_a_tile_out_of_order_after_a_few_windows() {
     let size = std::fs::metadata(&path).unwrap().len();
     let (_served, server) = serve(&[&path]);
     let store = store(Arc::new(NoDecoder));
-    let jp2 = store
-        .open_jp2(&location(&server, "moved.jp2"))
+    let jp2 = Jp2::open(&store, &location(&server, "moved.jp2"))
         .await
         .unwrap();
-    let error = store
-        .read_jp2_blocks(&jp2, 0, 0, 3..4, 4..5)
-        .await
-        .unwrap_err();
+    let error = jp2.read_blocks(&store, 0, 0, 3..4, 4..5).await.unwrap_err();
     assert!(matches!(error, Error::Unsupported { .. }), "{error}");
     let read = server.totals().1;
     // 475 KB of 1.45 MB when this was written
@@ -431,11 +423,11 @@ mod decoded {
         path: &Path,
     ) {
         let name = path.file_name().and_then(|n| n.to_str()).unwrap();
-        let jp2 = store.open_jp2(&location(server, name)).await.unwrap();
+        let jp2 = Jp2::open(store, &location(server, name)).await.unwrap();
         for (level, info) in jp2.header().levels.iter().enumerate() {
             let (columns, rows) = info.blocks();
-            let (block, _) = store
-                .read_jp2_blocks(&jp2, 0, level, 0..columns, 0..rows)
+            let (block, _) = jp2
+                .read_blocks(store, 0, level, 0..columns, 0..rows)
                 .await
                 .unwrap();
             assert_eq!(
@@ -476,14 +468,14 @@ mod decoded {
         width: usize,
     ) {
         let name = path.file_name().and_then(|n| n.to_str()).unwrap();
-        let jp2 = store.open_jp2(&location(server, name)).await.unwrap();
+        let jp2 = Jp2::open(store, &location(server, name)).await.unwrap();
         let level = &jp2.header().levels[0];
         let (columns, rows) = level.blocks();
         let full = gdal_level(path, 0);
         for ty in (0..rows).rev() {
             for tx in (0..columns).rev().step_by(3) {
-                let (block, _) = store
-                    .read_jp2_blocks(&jp2, 0, 0, tx..tx + 1, ty..ty + 1)
+                let (block, _) = jp2
+                    .read_blocks(store, 0, 0, tx..tx + 1, ty..ty + 1)
                     .await
                     .unwrap();
                 let want: Vec<f64> = (0..block.height)
@@ -530,15 +522,14 @@ mod decoded {
         swap_tiles(&path, 20, 40);
         let (_served, server) = serve(&[&path]);
         let store = store(Arc::new(OpenJpeg::default()));
-        let jp2 = store
-            .open_jp2(&location(&server, "swapped.jp2"))
+        let jp2 = Jp2::open(&store, &location(&server, "swapped.jp2"))
             .await
             .unwrap();
         // the search for tile 40 (column 0, row 5) finds tile 20 among tiles 37 to 43
-        let _ = store.read_jp2_blocks(&jp2, 0, 0, 0..1, 5..6).await;
+        let _ = jp2.read_blocks(&store, 0, 0, 0..1, 5..6).await;
         // so for tile 25 (column 1, row 3), the nearest known tile below starts after the
         // nearest known tile above
-        let (block, _) = store.read_jp2_blocks(&jp2, 0, 0, 1..2, 3..4).await.unwrap();
+        let (block, _) = jp2.read_blocks(&store, 0, 0, 1..2, 3..4).await.unwrap();
         let full = gdal_level(&path, 0);
         let want: Vec<f64> = (0..128)
             .flat_map(|y| {
@@ -564,8 +555,7 @@ mod decoded {
         add_false_tile_part_to_tile(&path, 10, 50);
         let (_served, server) = serve(&[&path]);
         let store = store(Arc::new(OpenJpeg::default()));
-        let jp2 = store
-            .open_jp2(&location(&server, "comment.jp2"))
+        let jp2 = Jp2::open(&store, &location(&server, "comment.jp2"))
             .await
             .unwrap();
         // a search window that starts in the header of tile 10's tile-part, before the comment
@@ -577,8 +567,8 @@ mod decoded {
         let full = gdal_level(&path, 0);
         // tile 11, which the window found, then tile 50, which it did not
         for (tx, ty) in [(3, 1), (2, 6)] {
-            let (block, _) = store
-                .read_jp2_blocks(&jp2, 0, 0, tx..tx + 1, ty..ty + 1)
+            let (block, _) = jp2
+                .read_blocks(&store, 0, 0, tx..tx + 1, ty..ty + 1)
                 .await
                 .unwrap();
             let want: Vec<f64> = (0..128)
@@ -700,9 +690,9 @@ mod decoded {
             let location = location(&server, name);
             async move {
                 let store = store(Arc::new(OpenJpeg::default()));
-                let jp2 = store.open_jp2(&location).await.unwrap();
-                let (_, stats) = store
-                    .read_jp2_blocks(&jp2, 0, level, tile..tile + 1, tile..tile + 1)
+                let jp2 = Jp2::open(&store, &location).await.unwrap();
+                let (_, stats) = jp2
+                    .read_blocks(&store, 0, level, tile..tile + 1, tile..tile + 1)
                     .await
                     .unwrap();
                 stats
