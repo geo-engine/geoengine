@@ -8,6 +8,7 @@ import {
     inject,
     input,
     output,
+    Signal,
     signal,
     untracked,
     viewChild,
@@ -94,6 +95,11 @@ export class LayerCollectionListComponent {
     readonly showLayerToggle = input(true);
     readonly highlightSelection = input(false);
 
+    /**
+     * Show the description of the collection above its items, e.g. how a data connector accesses its data source.
+     */
+    readonly showDescription = input(false);
+
     readonly navigateCollection = output<LayerCollectionListing>();
 
     readonly selectCollection = output<LayerCollectionListing>();
@@ -107,12 +113,19 @@ export class LayerCollectionListComponent {
     /** Changes to load the items of the collection again */
     private readonly refreshes = signal(0);
 
-    /** The items of the collection, loaded page by page while scrolling */
-    readonly items = computed(() => {
+    private readonly loadedCollection = computed((): LoadedCollection => {
         this.refreshes();
+        const description = signal<string | undefined>(undefined);
+        const fetchPage = collectionItemsFetcher(this.layersService, this.collection(), (loaded) => description.set(loaded));
         // cannot increase the page size, since it is limited by the server
-        return new PagedItems(collectionItemsFetcher(this.layersService, this.collection()), 20);
+        return {items: new PagedItems(fetchPage, 20), description: description.asReadonly()};
     });
+
+    /** The items of the collection, loaded page by page while scrolling */
+    readonly items = computed(() => this.loadedCollection().items);
+
+    /** The description of the collection, once its first items are loaded. Not set for the root collection and search results. */
+    readonly description = computed(() => this.loadedCollection().description());
 
     selectedCollection?: LayerCollectionListing;
     selectedLayer?: LayerListing;
@@ -193,6 +206,12 @@ export class LayerCollectionListComponent {
     }
 }
 
+/** The items of a collection and its description, which arrives with the items */
+interface LoadedCollection {
+    readonly items: PagedItems<LayerCollectionItemDict>;
+    readonly description: Signal<string | undefined>;
+}
+
 /**
  * Loads a page of the items of
  * - the root collection if `undefined`
@@ -202,10 +221,14 @@ export class LayerCollectionListComponent {
 function collectionItemsFetcher(
     layersService: LayersService,
     collection: ProviderLayerCollectionIdDict | LayerCollectionSearch | undefined,
+    onDescription: (description: string) => void,
 ): (offset: number, limit: number) => Promise<Array<LayerCollectionItemDict>> {
     if (collection && 'providerId' in collection && 'collectionId' in collection) {
-        return async (offset, limit) =>
-            (await layersService.getLayerCollectionItems(collection.providerId, collection.collectionId, offset, limit)).items;
+        return async (offset, limit) => {
+            const page = await layersService.getLayerCollectionItems(collection.providerId, collection.collectionId, offset, limit);
+            onDescription(page.description);
+            return page.items;
+        };
     }
     if (collection && 'type' in collection && collection.type === 'search') {
         return async (offset, limit) =>

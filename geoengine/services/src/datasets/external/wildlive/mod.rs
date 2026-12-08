@@ -6,7 +6,7 @@ use crate::{
         listing::{Provenance, ProvenanceOutput},
     },
     layers::{
-        external::{DataProvider, DataProviderDefinition},
+        external::{DataConnectorSession, DataProvider, DataProviderDefinition},
         layer::{
             CollectionItem, Layer, LayerCollection, LayerCollectionListOptions,
             LayerCollectionListing, LayerListing, ProviderLayerCollectionId, ProviderLayerId,
@@ -50,12 +50,15 @@ use geoengine_operators::{
         OgrSourceParameters, OgrSourceTimeFormat,
     },
 };
-use oauth2::AccessToken;
 use postgres_protocol::escape::escape_literal;
 use postgres_types::{FromSql, ToSql};
+use request_auth::{
+    AnonymousReason, CachedTokens, TokenCacheKey, WildliveAuthScope, WildliveRequestAuth,
+    WildliveTokenCache,
+};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
-use tracing::error;
+use tracing::{debug, warn};
 use url::Url;
 
 use crate::layers::external::TypedDataProviderDefinition;
@@ -66,6 +69,7 @@ mod auth;
 mod cache;
 mod datasets;
 mod error;
+mod request_auth;
 
 type Result<T, E = WildliveError> = std::result::Result<T, E>;
 
@@ -89,20 +93,26 @@ pub struct WildliveDataConnectorAuth {
     pub expiry_date: DateTime,
 }
 
-impl WildliveDataConnectorDefinition {
-    fn refresh_token_option(&self) -> Option<&RefreshToken> {
-        self.auth.as_ref().map(|a| a.refresh_token.as_ref())
-    }
-}
-
+/// The connector, shared by all users that may use it.
+///
+/// Without a refresh token in its definition, it queries the `WildLIVE!` portal with the
+/// `WildLIVE!` login of the user of each request (see [`WildliveSessionConnector`]), or
+/// anonymously.
 #[derive(Debug)]
 pub struct WildliveDataConnector<D: GeoEngineDb> {
     definition: WildliveDataConnectorDefinition,
-    #[allow(dead_code)]
     local_oidc_config: config::Oidc,
     wildlive_config: config::Wildlive,
     user: Option<UserId>,
     db: Arc<D>,
+    token_cache: WildliveTokenCache,
+}
+
+/// The connector for the requests of one session.
+#[derive(Debug)]
+pub struct WildliveSessionConnector<D: GeoEngineDb> {
+    connector: Arc<WildliveDataConnector<D>>,
+    session: Arc<dyn DataConnectorSession>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -154,6 +164,7 @@ impl<D: GeoEngineDb> DataProviderDefinition<D> for WildliveDataConnectorDefiniti
             wildlive_config: config::get_config_element::<config::Wildlive>()
                 .boxed_context(error::MissingConfiguration)?,
             db: Arc::new(db),
+            token_cache: WildliveTokenCache::default(),
         }))
     }
 
@@ -227,44 +238,179 @@ impl<D: GeoEngineDb> DataProviderDefinition<D> for WildliveDataConnectorDefiniti
 
 #[async_trait]
 impl<D: GeoEngineDb> DataProvider for WildliveDataConnector<D> {
+    fn for_session(
+        self: Arc<Self>,
+        session: Arc<dyn DataConnectorSession>,
+    ) -> Option<Box<dyn DataProvider>> {
+        Some(Box::new(WildliveSessionConnector {
+            connector: self,
+            session,
+        }))
+    }
+
     async fn provenance(&self, id: &DataId) -> crate::error::Result<ProvenanceOutput> {
-        Ok(ProvenanceOutput {
-            data: id.clone(),
-            provenance: Some(vec![
-                // TODO: check if this is correct
-                Provenance {
-                    citation: "WildLIVE! Portal".to_string(),
-                    license: "CC-BY-4.0 (https://spdx.org/licenses/CC-BY-4.0)".to_string(),
-                    uri: "https://wildlive.senckenberg.de".to_string(),
-                },
-            ]),
-        })
+        Ok(provenance(id))
+    }
+}
+
+#[async_trait]
+impl<D: GeoEngineDb> DataProvider for WildliveSessionConnector<D> {
+    async fn provenance(&self, id: &DataId) -> crate::error::Result<ProvenanceOutput> {
+        Ok(provenance(id))
+    }
+}
+
+fn provenance(id: &DataId) -> ProvenanceOutput {
+    ProvenanceOutput {
+        data: id.clone(),
+        provenance: Some(vec![
+            // TODO: check if this is correct
+            Provenance {
+                citation: "WildLIVE! Portal".to_string(),
+                license: "CC-BY-4.0 (https://spdx.org/licenses/CC-BY-4.0)".to_string(),
+                uri: "https://wildlive.senckenberg.de".to_string(),
+            },
+        ]),
+    }
+}
+
+/// Implements the listing and metadata traits by asking the connector with the auth of the
+/// request.
+macro_rules! impl_wildlive_traits {
+    ($connector:ident, $self:ident => $request_auth:expr) => {
+        #[async_trait]
+        impl<D: GeoEngineDb> LayerCollectionProvider for $connector<D> {
+            fn capabilities(&self) -> ProviderCapabilities {
+                ProviderCapabilities {
+                    listing: true,
+                    search: SearchCapabilities::none(),
+                }
+            }
+
+            fn name(&self) -> &str {
+                &self.connector().definition.name
+            }
+
+            fn description(&self) -> &str {
+                &self.connector().definition.description
+            }
+
+            async fn load_layer_collection(
+                &$self,
+                collection_id: &LayerCollectionId,
+                options: LayerCollectionListOptions,
+            ) -> crate::error::Result<LayerCollection> {
+                let auth = $request_auth.await?;
+                Ok($self
+                    .connector()
+                    .load_layer_collection_as(&auth, collection_id, options)
+                    .await?)
+            }
+
+            async fn get_root_layer_collection_id(
+                &self,
+            ) -> crate::error::Result<LayerCollectionId> {
+                Ok(WildliveCollectionId::Projects.try_into()?)
+            }
+
+            async fn load_layer(&$self, id: &LayerId) -> crate::error::Result<Layer> {
+                let auth = $request_auth.await?;
+                Ok($self.connector().load_layer_as(&auth, id).await?)
+            }
+        }
+
+        #[async_trait]
+        impl<D: GeoEngineDb>
+            MetaDataProvider<OgrSourceDataset, VectorResultDescriptor, VectorQueryRectangle>
+            for $connector<D>
+        {
+            async fn meta_data(
+                &$self,
+                id: &DataId,
+            ) -> Result<
+                Box<dyn MetaData<OgrSourceDataset, VectorResultDescriptor, VectorQueryRectangle>>,
+                geoengine_operators::error::Error,
+            > {
+                let auth = $request_auth
+                    .await
+                    .map_err(|error| geoengine_operators::error::Error::MetaData {
+                        source: Box::new(error),
+                    })?;
+                $self.connector().ogr_meta_data_as(&auth, id).await
+            }
+        }
+
+        #[async_trait]
+        impl<D: GeoEngineDb>
+            MetaDataProvider<
+                MockDatasetDataSourceLoadingInfo,
+                VectorResultDescriptor,
+                VectorQueryRectangle,
+            > for $connector<D>
+        {
+            async fn meta_data(
+                &self,
+                _id: &geoengine_datatypes::dataset::DataId,
+            ) -> Result<
+                Box<
+                    dyn MetaData<
+                            MockDatasetDataSourceLoadingInfo,
+                            VectorResultDescriptor,
+                            VectorQueryRectangle,
+                        >,
+                >,
+                geoengine_operators::error::Error,
+            > {
+                Err(geoengine_operators::error::Error::NotYetImplemented)
+            }
+        }
+
+        #[async_trait]
+        impl<D: GeoEngineDb>
+            MetaDataProvider<GdalLoadingInfo, RasterResultDescriptor, RasterQueryRectangle>
+            for $connector<D>
+        {
+            async fn meta_data(
+                &self,
+                _id: &geoengine_datatypes::dataset::DataId,
+            ) -> Result<
+                Box<dyn MetaData<GdalLoadingInfo, RasterResultDescriptor, RasterQueryRectangle>>,
+                geoengine_operators::error::Error,
+            > {
+                Err(geoengine_operators::error::Error::NotYetImplemented)
+            }
+        }
+
+        impl<D: GeoEngineDb> MultiBandGdalMetaDataProvider for $connector<D> {}
+    };
+}
+
+impl_wildlive_traits!(WildliveDataConnector, self => self.request_auth(None));
+impl_wildlive_traits!(
+    WildliveSessionConnector,
+    self => self.connector.request_auth(Some(self.session.as_ref()))
+);
+
+impl<D: GeoEngineDb> WildliveDataConnector<D> {
+    fn connector(&self) -> &Self {
+        self
+    }
+}
+
+impl<D: GeoEngineDb> WildliveSessionConnector<D> {
+    fn connector(&self) -> &WildliveDataConnector<D> {
+        &self.connector
     }
 }
 
 #[allow(clippy::too_many_lines)] // TODO: refactor
-#[async_trait]
-impl<D: GeoEngineDb> LayerCollectionProvider for WildliveDataConnector<D> {
-    fn capabilities(&self) -> ProviderCapabilities {
-        ProviderCapabilities {
-            listing: true,
-            search: SearchCapabilities::none(),
-        }
-    }
-
-    fn name(&self) -> &str {
-        &self.definition.name
-    }
-
-    fn description(&self) -> &str {
-        &self.definition.description
-    }
-
-    async fn load_layer_collection(
+impl<D: GeoEngineDb> WildliveDataConnector<D> {
+    async fn load_layer_collection_as(
         &self,
+        auth: &WildliveRequestAuth,
         collection_id: &LayerCollectionId,
         options: LayerCollectionListOptions,
-    ) -> crate::error::Result<LayerCollection> {
+    ) -> Result<LayerCollection> {
         match WildliveCollectionId::try_from(collection_id.clone())? {
             WildliveCollectionId::Projects => {
                 let mut items: Vec<_> = vec![
@@ -284,14 +430,8 @@ impl<D: GeoEngineDb> LayerCollectionProvider for WildliveDataConnector<D> {
                     }),
                 ];
 
-                let api_token = update_and_get_token_for_request(
-                    &self.definition,
-                    &self.wildlive_config.oidc,
-                    self.db.as_ref(),
-                )
-                .await?;
                 let projects =
-                    datasets::projects(&self.wildlive_config.api_endpoint, api_token.as_ref())
+                    datasets::projects(&self.wildlive_config.api_endpoint, auth.access_token())
                         .await?;
 
                 for project in projects {
@@ -309,7 +449,7 @@ impl<D: GeoEngineDb> LayerCollectionProvider for WildliveDataConnector<D> {
                 Ok(LayerCollection {
                     id: self.collection_id(WildliveCollectionId::Projects)?,
                     name: "WildLIVE! Projects".to_string(),
-                    description: "List of all projects".to_string(),
+                    description: auth.status_description(),
                     // TODO: paginate request instead of loading all projects
                     items: items
                         .drain(subset_range(options.offset, options.limit, items.len()))
@@ -343,7 +483,7 @@ impl<D: GeoEngineDb> LayerCollectionProvider for WildliveDataConnector<D> {
                 Ok(LayerCollection {
                     id: self.collection_id(WildliveCollectionId::Project { project_id })?,
                     name: "WildLIVE! Projects".to_string(),
-                    description: "List of all projects".to_string(),
+                    description: auth.status_description(),
                     items: items
                         .drain(subset_range(options.offset, options.limit, items.len()))
                         .collect(),
@@ -354,11 +494,7 @@ impl<D: GeoEngineDb> LayerCollectionProvider for WildliveDataConnector<D> {
         }
     }
 
-    async fn get_root_layer_collection_id(&self) -> crate::error::Result<LayerCollectionId> {
-        Ok(WildliveCollectionId::Projects.try_into()?)
-    }
-
-    async fn load_layer(&self, id: &LayerId) -> crate::error::Result<Layer> {
+    async fn load_layer_as(&self, auth: &WildliveRequestAuth, id: &LayerId) -> Result<Layer> {
         match WildliveLayerId::try_from(id.clone())? {
             WildliveLayerId::Projects => Ok(Layer {
                 id: self.layer_id(WildliveLayerId::Projects)?,
@@ -451,8 +587,8 @@ impl<D: GeoEngineDb> LayerCollectionProvider for WildliveDataConnector<D> {
                 let project_name = project_name_by_db_or_request(
                     self.db.as_ref(),
                     &self.wildlive_config,
-                    &self.definition,
                     self.definition.id,
+                    auth,
                     &project_id,
                 )
                 .await?;
@@ -482,8 +618,8 @@ impl<D: GeoEngineDb> LayerCollectionProvider for WildliveDataConnector<D> {
                 let project_name = project_name_by_db_or_request(
                     self.db.as_ref(),
                     &self.wildlive_config,
-                    &self.definition,
                     self.definition.id,
+                    auth,
                     &project_id,
                 )
                 .await?;
@@ -519,19 +655,20 @@ impl<D: GeoEngineDb> LayerCollectionProvider for WildliveDataConnector<D> {
 async fn project_name_by_db_or_request(
     db: &impl GeoEngineDb,
     wildlive_config: &config::Wildlive,
-    definition: &WildliveDataConnectorDefinition,
     provider_id: DataProviderId,
+    auth: &WildliveRequestAuth,
     project_id: &str,
 ) -> Result<String> {
-    if let Some(name) = db.project_name_by_id(provider_id, project_id).await? {
+    if let Some(name) = db
+        .project_name_by_id(provider_id, &auth.scope(), project_id)
+        .await?
+    {
         return Ok(name);
     }
 
-    let api_token = update_and_get_token_for_request(definition, &wildlive_config.oidc, db).await?;
-
     if let Ok(project) = datasets::project(
         &wildlive_config.api_endpoint,
-        api_token.as_ref(),
+        auth.access_token(),
         project_id,
     )
     .await
@@ -552,79 +689,6 @@ fn subset_range(offset: u32, limit: u32, length: usize) -> std::ops::Range<usize
 
     offset..(offset + limit).min(length)
 }
-
-#[async_trait]
-impl<D: GeoEngineDb>
-    MetaDataProvider<OgrSourceDataset, VectorResultDescriptor, VectorQueryRectangle>
-    for WildliveDataConnector<D>
-{
-    async fn meta_data(
-        &self,
-        id: &DataId,
-    ) -> Result<
-        Box<dyn MetaData<OgrSourceDataset, VectorResultDescriptor, VectorQueryRectangle>>,
-        geoengine_operators::error::Error,
-    > {
-        let layer_id = if let DataId::External(data_id) = id {
-            data_id.layer_id.clone()
-        } else {
-            return Err(geoengine_operators::error::Error::InvalidDataId);
-        };
-
-        let layer_id = WildliveLayerId::try_from(layer_id)
-            .map_err(|_| geoengine_operators::error::Error::InvalidDataId)?;
-
-        meta_data(
-            &self.definition,
-            &self.wildlive_config,
-            self.db.clone(),
-            layer_id,
-        )
-        .await
-        .map_err(|error| geoengine_operators::error::Error::MetaData {
-            source: Box::new(error),
-        })
-    }
-}
-
-#[async_trait]
-impl<D: GeoEngineDb>
-    MetaDataProvider<MockDatasetDataSourceLoadingInfo, VectorResultDescriptor, VectorQueryRectangle>
-    for WildliveDataConnector<D>
-{
-    async fn meta_data(
-        &self,
-        _id: &geoengine_datatypes::dataset::DataId,
-    ) -> Result<
-        Box<
-            dyn MetaData<
-                    MockDatasetDataSourceLoadingInfo,
-                    VectorResultDescriptor,
-                    VectorQueryRectangle,
-                >,
-        >,
-        geoengine_operators::error::Error,
-    > {
-        Err(geoengine_operators::error::Error::NotYetImplemented)
-    }
-}
-
-#[async_trait]
-impl<D: GeoEngineDb> MetaDataProvider<GdalLoadingInfo, RasterResultDescriptor, RasterQueryRectangle>
-    for WildliveDataConnector<D>
-{
-    async fn meta_data(
-        &self,
-        _id: &geoengine_datatypes::dataset::DataId,
-    ) -> Result<
-        Box<dyn MetaData<GdalLoadingInfo, RasterResultDescriptor, RasterQueryRectangle>>,
-        geoengine_operators::error::Error,
-    > {
-        Err(geoengine_operators::error::Error::NotYetImplemented)
-    }
-}
-
-impl<D: GeoEngineDb> MultiBandGdalMetaDataProvider for WildliveDataConnector<D> {}
 
 impl<D: GeoEngineDb> WildliveDataConnector<D> {
     fn layer_id(&self, id: WildliveLayerId) -> Result<ProviderLayerId> {
@@ -648,325 +712,497 @@ impl<D: GeoEngineDb> WildliveDataConnector<D> {
             name: LayerId::try_from(id)?.0,
         })
     }
-}
 
-async fn update_and_get_token_for_request(
-    definition: &WildliveDataConnectorDefinition,
-    config: &config::WildliveOidc,
-    _db: &impl GeoEngineDb,
-) -> Result<Option<AccessToken>> {
-    let Some(refresh_token) = definition.refresh_token_option() else {
-        return Ok(None);
-    };
+    async fn ogr_meta_data_as(
+        &self,
+        auth: &WildliveRequestAuth,
+        id: &DataId,
+    ) -> Result<
+        Box<dyn MetaData<OgrSourceDataset, VectorResultDescriptor, VectorQueryRectangle>>,
+        geoengine_operators::error::Error,
+    > {
+        let layer_id = if let DataId::External(data_id) = id {
+            data_id.layer_id.clone()
+        } else {
+            return Err(geoengine_operators::error::Error::InvalidDataId);
+        };
 
-    let http_client = reqwest::ClientBuilder::new()
-        // Following redirects opens the client up to SSRF vulnerabilities.
-        .redirect(reqwest::redirect::Policy::none())
-        .build()
-        .boxed_context(error::UnexpectedExecution)?;
+        let layer_id = WildliveLayerId::try_from(layer_id)
+            .map_err(|_| geoengine_operators::error::Error::InvalidDataId)?;
 
-    let tokens =
-        auth::retrieve_access_and_refresh_token(&http_client, config, refresh_token).await?;
+        self.meta_data(layer_id, auth).await.map_err(|error| {
+            geoengine_operators::error::Error::MetaData {
+                source: Box::new(error),
+            }
+        })
+    }
 
-    let mut definition = definition.clone();
-    definition.auth = Some(WildliveDataConnectorAuth {
-        user: tokens
-            .user
-            .clone()
-            .unwrap_or_else(|| "<unknown user>".to_string()),
-        refresh_token: Secret::new(tokens.refresh_token.clone().into()),
-        expiry_date: DateTime::now() + Duration::seconds(tokens.refresh_expires_in as i64),
-    });
+    /// Selects the rows cached today that requests with the given scope may see.
+    fn cached_rows_filter(&self, scope: &WildliveAuthScope, project_id: Option<&str>) -> String {
+        let project_filter = project_id
+            .map(|project_id| format!(" AND project_id = {}", escape_literal(project_id)))
+            .unwrap_or_default();
 
-    // TODO: update here in case the old one becomes invalid
-    // db.update_layer_provider_definition(definition.id, definition.into())
-    //     .await
-    //     .boxed_context(error::UnexpectedExecution)?;
+        format!(
+            "cache_date = current_date AND provider_id = {}{project_filter} AND auth_scope = {}",
+            escape_literal(&self.definition.id.to_string()),
+            escape_literal(scope.as_str())
+        )
+    }
 
-    Ok(Some(tokens.access_token))
-}
-
-async fn meta_data<D: GeoEngineDb>(
-    definition: &WildliveDataConnectorDefinition,
-    config: &config::Wildlive,
-    db: Arc<D>,
-    layer_id: WildliveLayerId,
-) -> Result<Box<dyn MetaData<OgrSourceDataset, VectorResultDescriptor, VectorQueryRectangle>>> {
-    let db_config = DatabaseConnectionConfig::from(
-        // TODO: - is there a way to get the current connection config?
-        //       - handle error
-        config::get_config_element::<config::Postgres>().expect("configuration is there"),
-    );
-    let layer_name = layer_id.table_name().to_string();
-
-    match layer_id {
-        WildliveLayerId::Projects | WildliveLayerId::ProjectBounds => {
-            project_metadata(definition, config, db, db_config, layer_name).await
-        }
-        WildliveLayerId::Stations { project_id } => {
-            stations_metadata(definition, config, db, db_config, layer_name, &project_id).await
-        }
-        WildliveLayerId::Captures { project_id } => {
-            captures_metadata(definition, config, db, db_config, layer_name, project_id).await
+    /// How long query results may be cached.
+    ///
+    /// Without a refresh token in the definition, results depend on who asks, but the result
+    /// cache does not tell users apart, so they must not be cached.
+    fn cache_ttl(&self) -> CacheTtlSeconds {
+        if self.definition.auth.is_some() {
+            CacheTtlSeconds::new(60 * 60)
+        } else {
+            CacheTtlSeconds::new(0)
         }
     }
-}
 
-async fn project_metadata<D: GeoEngineDb>(
-    definition: &WildliveDataConnectorDefinition,
-    config: &config::Wildlive,
-    db: Arc<D>,
-    db_config: DatabaseConnectionConfig,
-    layer_name: String,
-) -> Result<Box<dyn MetaData<OgrSourceDataset, VectorResultDescriptor, VectorQueryRectangle>>> {
-    if !db.has_projects(definition.id).await? {
-        let api_token: Option<AccessToken> =
-            update_and_get_token_for_request(definition, &config.oidc, db.as_ref()).await?;
-        let dataset = projects_dataset(&config.api_endpoint, api_token.as_ref()).await?;
-        db.insert_projects(definition.id, &dataset).await?;
+    /// Determines how to query the `WildLIVE!` API for a request in the given session.
+    ///
+    /// A refresh token in the definition takes precedence over the login of the user.
+    async fn request_auth(
+        &self,
+        session: Option<&dyn DataConnectorSession>,
+    ) -> Result<WildliveRequestAuth> {
+        if let Some(auth) = &self.definition.auth {
+            return self.connector_auth(auth).await;
+        }
+
+        let Some(session) = session else {
+            return Ok(WildliveRequestAuth::Anonymous { reason: None });
+        };
+
+        Ok(self.session_auth(session).await)
     }
 
-    let unitless_column_info = VectorColumnInfo {
-        data_type: FeatureDataType::Text,
-        measurement: Measurement::Unitless,
-    };
+    async fn connector_auth(
+        &self,
+        auth: &WildliveDataConnectorAuth,
+    ) -> Result<WildliveRequestAuth> {
+        let access_token = if let CachedTokens::Valid { access_token, .. } =
+            self.token_cache.get(TokenCacheKey::Connector)
+        {
+            access_token
+        } else {
+            let tokens = self.refreshed_tokens(auth.refresh_token.as_ref()).await?;
+            self.token_cache
+                .insert_tokens(TokenCacheKey::Connector, &tokens, auth.user.clone());
+            tokens.access_token
+        };
 
-    let columns: [(String, VectorColumnInfo); 3] = [
-        ("project_id".to_string(), unitless_column_info.clone()),
-        ("name".to_string(), unitless_column_info.clone()),
-        ("description".to_string(), unitless_column_info.clone()),
-    ];
-
-    Ok(Box::new(StaticMetaData {
-        loading_info: OgrSourceDataset {
-            file_name: db_config.ogr_pg_config().into(),
-            layer_name,
-            data_type: Some(VectorDataType::MultiPolygon),
-            time: OgrSourceDatasetTimeType::None,
-            default_geometry: None,
-            columns: Some(OgrSourceColumnSpec {
-                format_specifics: None,
-                x: String::new(),
-                y: None,
-                int: vec![],
-                float: vec![],
-                text: columns
-                    .iter()
-                    .filter_map(|(name, info)| {
-                        if info.data_type == FeatureDataType::Text {
-                            Some(name.clone())
-                        } else {
-                            None
-                        }
-                    })
-                    .collect(),
-                bool: vec![],
-                datetime: vec![],
-                rename: None,
-            }),
-            force_ogr_time_filter: false,
-            force_ogr_spatial_filter: false,
-            on_error: OgrSourceErrorSpec::Abort,
-            sql_query: None,
-            attribute_query: Some(format!(
-                "cache_date = current_date AND provider_id = {}",
-                escape_literal(&definition.id.to_string())
-            )),
-            cache_ttl: Some(CacheTtlSeconds::new(60 * 60)),
-        },
-        result_descriptor: VectorResultDescriptor {
-            data_type: VectorDataType::MultiPolygon,
-            spatial_reference: SpatialReference::epsg_4326().into(),
-            columns: columns.iter().cloned().collect(),
-            time: None, // TODO
-            bbox: None, // TODO
-        },
-        phantom: std::marker::PhantomData,
-    }))
-}
-
-async fn stations_metadata<D: GeoEngineDb>(
-    definition: &WildliveDataConnectorDefinition,
-    config: &config::Wildlive,
-    db: Arc<D>,
-    db_config: DatabaseConnectionConfig,
-    layer_name: String,
-    project_id: &str,
-) -> Result<Box<dyn MetaData<OgrSourceDataset, VectorResultDescriptor, VectorQueryRectangle>>> {
-    if !db.has_stations(definition.id, project_id).await? {
-        let api_token =
-            update_and_get_token_for_request(definition, &config.oidc, db.as_ref()).await?;
-        let dataset =
-            project_stations_dataset(&config.api_endpoint, api_token.as_ref(), project_id).await?;
-        db.insert_stations(definition.id, project_id, &dataset)
-            .await?;
+        Ok(WildliveRequestAuth::Connector {
+            access_token,
+            user: auth.user.clone(),
+        })
     }
 
-    let unitless_column_info = VectorColumnInfo {
-        data_type: FeatureDataType::Text,
-        measurement: Measurement::Unitless,
-    };
+    /// Uses the `WildLIVE!` login of the user of the session, or falls back to anonymous access.
+    async fn session_auth(&self, session: &dyn DataConnectorSession) -> WildliveRequestAuth {
+        let key = TokenCacheKey::Session(session.session_id());
 
-    let columns: [(String, VectorColumnInfo); 5] = [
-        ("station_id".to_string(), unitless_column_info.clone()),
-        ("project_id".to_string(), unitless_column_info.clone()),
-        ("name".to_string(), unitless_column_info.clone()),
-        ("description".to_string(), unitless_column_info.clone()),
-        ("location".to_string(), unitless_column_info.clone()),
-    ];
+        match self.token_cache.get(key) {
+            CachedTokens::Valid { access_token, user } => {
+                return WildliveRequestAuth::User { access_token, user };
+            }
+            CachedTokens::Anonymous { reason } => {
+                return WildliveRequestAuth::Anonymous { reason };
+            }
+            CachedTokens::Refreshable { refresh_token } => {
+                match self.refreshed_tokens(&refresh_token).await {
+                    Ok(tokens) => return self.remember_session_tokens(key, &tokens),
+                    Err(error) => {
+                        debug!("Refreshing the WildLIVE! tokens of the session failed: {error}");
+                    }
+                }
+            }
+            CachedTokens::Missing => {}
+        }
 
-    Ok(Box::new(StaticMetaData {
-        loading_info: OgrSourceDataset {
-            file_name: db_config.ogr_pg_config().into(),
-            layer_name,
-            data_type: Some(VectorDataType::MultiPoint),
-            time: OgrSourceDatasetTimeType::None,
-            default_geometry: None,
-            columns: Some(OgrSourceColumnSpec {
-                format_specifics: None,
-                x: String::new(),
-                y: None,
-                int: vec![],
-                float: vec![],
-                text: columns
-                    .iter()
-                    .filter_map(|(name, info)| {
-                        if info.data_type == FeatureDataType::Text {
-                            Some(name.clone())
-                        } else {
-                            None
-                        }
-                    })
-                    .collect(),
-                bool: vec![],
-                datetime: vec![],
-                rename: None,
-            }),
-            force_ogr_time_filter: false,
-            force_ogr_spatial_filter: false,
-            on_error: OgrSourceErrorSpec::Abort,
-            sql_query: None,
-            attribute_query: Some(format!(
-                "cache_date = current_date AND provider_id = {} AND project_id = {}",
-                escape_literal(&definition.id.to_string()),
-                escape_literal(project_id)
-            )),
-            cache_ttl: Some(CacheTtlSeconds::new(60 * 60)),
-        },
-        result_descriptor: VectorResultDescriptor {
-            data_type: VectorDataType::MultiPoint,
-            spatial_reference: SpatialReference::epsg_4326().into(),
-            columns: columns.iter().cloned().collect(),
-            time: None, // TODO
-            bbox: None, // TODO
-        },
-        phantom: std::marker::PhantomData,
-    }))
-}
+        let local_access_token = match session.oidc_access_token().await {
+            Ok(Some(access_token)) => access_token,
+            Ok(None) => return self.remember_anonymous(key, None),
+            Err(error) => {
+                warn!("Unable to get the access token of the login session: {error}");
+                return self.remember_anonymous(key, Some(AnonymousReason::LoginUnavailable));
+            }
+        };
 
-async fn captures_metadata<D: GeoEngineDb>(
-    definition: &WildliveDataConnectorDefinition,
-    config: &config::Wildlive,
-    db: Arc<D>,
-    db_config: DatabaseConnectionConfig,
-    layer_name: String,
-    project_id: String,
-) -> Result<Box<dyn MetaData<OgrSourceDataset, VectorResultDescriptor, VectorQueryRectangle>>> {
-    if !db.has_captures(definition.id, &project_id).await? {
-        let api_token =
-            update_and_get_token_for_request(definition, &config.oidc, db.as_ref()).await?;
-        let dataset =
-            captures_dataset(&config.api_endpoint, api_token.as_ref(), &project_id).await?;
-
-        db.insert_captures(definition.id, &project_id, &dataset)
-            .await?;
+        match self.brokered_tokens(&local_access_token).await {
+            Ok(tokens) => self.remember_session_tokens(key, &tokens),
+            Err(error) => {
+                warn!(
+                    "Unable to get the WildLIVE! tokens of user {}, falling back to anonymous access: {error}",
+                    session.user_id()
+                );
+                self.remember_anonymous(key, Some(AnonymousReason::BrokerFailed))
+            }
+        }
     }
 
-    let unitless_column_info = VectorColumnInfo {
-        data_type: FeatureDataType::Text,
-        measurement: Measurement::Unitless,
-    };
+    fn remember_session_tokens(
+        &self,
+        key: TokenCacheKey,
+        tokens: &auth::TokenResponse,
+    ) -> WildliveRequestAuth {
+        let Some(user) = tokens.user.clone() else {
+            warn!("The WildLIVE! tokens do not name a user, falling back to anonymous access");
+            return self.remember_anonymous(key, Some(AnonymousReason::MissingUserName));
+        };
 
-    let columns: [(String, VectorColumnInfo); 8] = [
-        ("image_object_id".to_string(), unitless_column_info.clone()),
-        ("project_id".to_string(), unitless_column_info.clone()),
-        ("station_setup_id".to_string(), unitless_column_info.clone()),
-        (
-            "capture_time_stamp".to_string(),
-            VectorColumnInfo {
-                data_type: FeatureDataType::DateTime,
-                measurement: Measurement::Unitless,
+        self.token_cache.insert_tokens(key, tokens, user.clone());
+
+        WildliveRequestAuth::User {
+            access_token: tokens.access_token.clone(),
+            user,
+        }
+    }
+
+    fn remember_anonymous(
+        &self,
+        key: TokenCacheKey,
+        reason: Option<AnonymousReason>,
+    ) -> WildliveRequestAuth {
+        self.token_cache.insert_anonymous(key, reason);
+        WildliveRequestAuth::Anonymous { reason }
+    }
+
+    async fn refreshed_tokens(
+        &self,
+        refresh_token: &oauth2::RefreshToken,
+    ) -> Result<auth::TokenResponse> {
+        auth::retrieve_access_and_refresh_token(
+            &auth::http_client()?,
+            &self.wildlive_config.oidc,
+            refresh_token,
+        )
+        .await
+    }
+
+    /// The `WildLIVE!` tokens of the user of the local access token, from the local identity
+    /// provider, refreshed to get a valid access token and the user name.
+    async fn brokered_tokens(
+        &self,
+        local_access_token: &oauth2::AccessToken,
+    ) -> Result<auth::TokenResponse> {
+        let http_client = auth::http_client()?;
+
+        let brokered = auth::retrieve_brokered_wildlive_tokens(
+            &http_client,
+            &self.local_oidc_config.issuer,
+            &self.wildlive_config.oidc.broker_provider,
+            local_access_token,
+        )
+        .await?;
+
+        auth::retrieve_access_and_refresh_token(
+            &http_client,
+            &self.wildlive_config.oidc,
+            &brokered.refresh_token,
+        )
+        .await
+    }
+}
+
+impl<D: GeoEngineDb> WildliveDataConnector<D> {
+    async fn meta_data(
+        &self,
+        layer_id: WildliveLayerId,
+        auth: &WildliveRequestAuth,
+    ) -> Result<Box<dyn MetaData<OgrSourceDataset, VectorResultDescriptor, VectorQueryRectangle>>>
+    {
+        let db_config = DatabaseConnectionConfig::from(
+            // TODO: - is there a way to get the current connection config?
+            //       - handle error
+            config::get_config_element::<config::Postgres>().expect("configuration is there"),
+        );
+        let layer_name = layer_id.table_name().to_string();
+
+        match layer_id {
+            WildliveLayerId::Projects | WildliveLayerId::ProjectBounds => {
+                self.project_metadata(db_config, layer_name, auth).await
+            }
+            WildliveLayerId::Stations { project_id } => {
+                self.stations_metadata(db_config, layer_name, auth, &project_id)
+                    .await
+            }
+            WildliveLayerId::Captures { project_id } => {
+                self.captures_metadata(db_config, layer_name, auth, project_id)
+                    .await
+            }
+        }
+    }
+
+    async fn project_metadata(
+        &self,
+        db_config: DatabaseConnectionConfig,
+        layer_name: String,
+        auth: &WildliveRequestAuth,
+    ) -> Result<Box<dyn MetaData<OgrSourceDataset, VectorResultDescriptor, VectorQueryRectangle>>>
+    {
+        let scope = auth.scope();
+
+        if !self.db.has_projects(self.definition.id, &scope).await? {
+            let dataset =
+                projects_dataset(&self.wildlive_config.api_endpoint, auth.access_token()).await?;
+            self.db
+                .insert_projects(self.definition.id, &scope, &dataset)
+                .await?;
+        }
+
+        let unitless_column_info = VectorColumnInfo {
+            data_type: FeatureDataType::Text,
+            measurement: Measurement::Unitless,
+        };
+
+        let columns: [(String, VectorColumnInfo); 3] = [
+            ("project_id".to_string(), unitless_column_info.clone()),
+            ("name".to_string(), unitless_column_info.clone()),
+            ("description".to_string(), unitless_column_info.clone()),
+        ];
+
+        Ok(Box::new(StaticMetaData {
+            loading_info: OgrSourceDataset {
+                file_name: db_config.ogr_pg_config().into(),
+                layer_name,
+                data_type: Some(VectorDataType::MultiPolygon),
+                time: OgrSourceDatasetTimeType::None,
+                default_geometry: None,
+                columns: Some(OgrSourceColumnSpec {
+                    format_specifics: None,
+                    x: String::new(),
+                    y: None,
+                    int: vec![],
+                    float: vec![],
+                    text: columns
+                        .iter()
+                        .filter_map(|(name, info)| {
+                            if info.data_type == FeatureDataType::Text {
+                                Some(name.clone())
+                            } else {
+                                None
+                            }
+                        })
+                        .collect(),
+                    bool: vec![],
+                    datetime: vec![],
+                    rename: None,
+                }),
+                force_ogr_time_filter: false,
+                force_ogr_spatial_filter: false,
+                on_error: OgrSourceErrorSpec::Abort,
+                sql_query: None,
+                attribute_query: Some(self.cached_rows_filter(&scope, None)),
+                cache_ttl: Some(self.cache_ttl()),
             },
-        ),
-        (
-            "accepted_name_usage_id".to_string(),
-            unitless_column_info.clone(),
-        ),
-        ("vernacular_name".to_string(), unitless_column_info.clone()),
-        ("scientific_name".to_string(), unitless_column_info.clone()),
-        ("content_url".to_string(), unitless_column_info.clone()),
-    ];
-
-    Ok(Box::new(StaticMetaData {
-        loading_info: OgrSourceDataset {
-            file_name: db_config.ogr_pg_config().into(),
-            layer_name,
-            data_type: Some(VectorDataType::MultiPoint),
-            time: OgrSourceDatasetTimeType::Start {
-                start_field: "capture_time_stamp".into(),
-                start_format: OgrSourceTimeFormat::Auto,
-                duration: OgrSourceDurationSpec::Zero,
+            result_descriptor: VectorResultDescriptor {
+                data_type: VectorDataType::MultiPolygon,
+                spatial_reference: SpatialReference::epsg_4326().into(),
+                columns: columns.iter().cloned().collect(),
+                time: None, // TODO
+                bbox: None, // TODO
             },
-            default_geometry: None,
-            columns: Some(OgrSourceColumnSpec {
-                format_specifics: None,
-                x: String::new(),
-                y: None,
-                int: vec![],
-                float: vec![],
-                text: columns
-                    .iter()
-                    .filter_map(|(name, info)| {
-                        if info.data_type == FeatureDataType::Text {
-                            Some(name.clone())
-                        } else {
-                            None
-                        }
-                    })
-                    .collect(),
-                bool: vec![],
-                datetime: columns
-                    .iter()
-                    .filter_map(|(name, info)| {
-                        if info.data_type == FeatureDataType::DateTime {
-                            Some(name.clone())
-                        } else {
-                            None
-                        }
-                    })
-                    .collect(),
-                rename: None,
-            }),
-            force_ogr_time_filter: false,
-            force_ogr_spatial_filter: false,
-            on_error: OgrSourceErrorSpec::Abort,
-            sql_query: None,
-            attribute_query: Some(format!(
-                "cache_date = current_date AND provider_id = {} AND project_id = {}",
-                escape_literal(&definition.id.to_string()),
-                escape_literal(&project_id)
-            )),
-            cache_ttl: Some(CacheTtlSeconds::new(60 * 60)),
-        },
-        result_descriptor: VectorResultDescriptor {
-            data_type: VectorDataType::MultiPoint,
-            spatial_reference: SpatialReference::epsg_4326().into(),
-            columns: columns.iter().cloned().collect(),
-            time: None, // TODO
-            bbox: None, // TODO
-        },
-        phantom: std::marker::PhantomData,
-    }))
+            phantom: std::marker::PhantomData,
+        }))
+    }
+
+    async fn stations_metadata(
+        &self,
+        db_config: DatabaseConnectionConfig,
+        layer_name: String,
+        auth: &WildliveRequestAuth,
+        project_id: &str,
+    ) -> Result<Box<dyn MetaData<OgrSourceDataset, VectorResultDescriptor, VectorQueryRectangle>>>
+    {
+        let scope = auth.scope();
+
+        if !self
+            .db
+            .has_stations(self.definition.id, &scope, project_id)
+            .await?
+        {
+            let dataset = project_stations_dataset(
+                &self.wildlive_config.api_endpoint,
+                auth.access_token(),
+                project_id,
+            )
+            .await?;
+            self.db
+                .insert_stations(self.definition.id, &scope, project_id, &dataset)
+                .await?;
+        }
+
+        let unitless_column_info = VectorColumnInfo {
+            data_type: FeatureDataType::Text,
+            measurement: Measurement::Unitless,
+        };
+
+        let columns: [(String, VectorColumnInfo); 5] = [
+            ("station_id".to_string(), unitless_column_info.clone()),
+            ("project_id".to_string(), unitless_column_info.clone()),
+            ("name".to_string(), unitless_column_info.clone()),
+            ("description".to_string(), unitless_column_info.clone()),
+            ("location".to_string(), unitless_column_info.clone()),
+        ];
+
+        Ok(Box::new(StaticMetaData {
+            loading_info: OgrSourceDataset {
+                file_name: db_config.ogr_pg_config().into(),
+                layer_name,
+                data_type: Some(VectorDataType::MultiPoint),
+                time: OgrSourceDatasetTimeType::None,
+                default_geometry: None,
+                columns: Some(OgrSourceColumnSpec {
+                    format_specifics: None,
+                    x: String::new(),
+                    y: None,
+                    int: vec![],
+                    float: vec![],
+                    text: columns
+                        .iter()
+                        .filter_map(|(name, info)| {
+                            if info.data_type == FeatureDataType::Text {
+                                Some(name.clone())
+                            } else {
+                                None
+                            }
+                        })
+                        .collect(),
+                    bool: vec![],
+                    datetime: vec![],
+                    rename: None,
+                }),
+                force_ogr_time_filter: false,
+                force_ogr_spatial_filter: false,
+                on_error: OgrSourceErrorSpec::Abort,
+                sql_query: None,
+                attribute_query: Some(self.cached_rows_filter(&scope, Some(project_id))),
+                cache_ttl: Some(self.cache_ttl()),
+            },
+            result_descriptor: VectorResultDescriptor {
+                data_type: VectorDataType::MultiPoint,
+                spatial_reference: SpatialReference::epsg_4326().into(),
+                columns: columns.iter().cloned().collect(),
+                time: None, // TODO
+                bbox: None, // TODO
+            },
+            phantom: std::marker::PhantomData,
+        }))
+    }
+
+    async fn captures_metadata(
+        &self,
+        db_config: DatabaseConnectionConfig,
+        layer_name: String,
+        auth: &WildliveRequestAuth,
+        project_id: String,
+    ) -> Result<Box<dyn MetaData<OgrSourceDataset, VectorResultDescriptor, VectorQueryRectangle>>>
+    {
+        let scope = auth.scope();
+
+        if !self
+            .db
+            .has_captures(self.definition.id, &scope, &project_id)
+            .await?
+        {
+            let dataset = captures_dataset(
+                &self.wildlive_config.api_endpoint,
+                auth.access_token(),
+                &project_id,
+            )
+            .await?;
+
+            self.db
+                .insert_captures(self.definition.id, &scope, &project_id, &dataset)
+                .await?;
+        }
+
+        let unitless_column_info = VectorColumnInfo {
+            data_type: FeatureDataType::Text,
+            measurement: Measurement::Unitless,
+        };
+
+        let columns: [(String, VectorColumnInfo); 8] = [
+            ("image_object_id".to_string(), unitless_column_info.clone()),
+            ("project_id".to_string(), unitless_column_info.clone()),
+            ("station_setup_id".to_string(), unitless_column_info.clone()),
+            (
+                "capture_time_stamp".to_string(),
+                VectorColumnInfo {
+                    data_type: FeatureDataType::DateTime,
+                    measurement: Measurement::Unitless,
+                },
+            ),
+            (
+                "accepted_name_usage_id".to_string(),
+                unitless_column_info.clone(),
+            ),
+            ("vernacular_name".to_string(), unitless_column_info.clone()),
+            ("scientific_name".to_string(), unitless_column_info.clone()),
+            ("content_url".to_string(), unitless_column_info.clone()),
+        ];
+
+        Ok(Box::new(StaticMetaData {
+            loading_info: OgrSourceDataset {
+                file_name: db_config.ogr_pg_config().into(),
+                layer_name,
+                data_type: Some(VectorDataType::MultiPoint),
+                time: OgrSourceDatasetTimeType::Start {
+                    start_field: "capture_time_stamp".into(),
+                    start_format: OgrSourceTimeFormat::Auto,
+                    duration: OgrSourceDurationSpec::Zero,
+                },
+                default_geometry: None,
+                columns: Some(OgrSourceColumnSpec {
+                    format_specifics: None,
+                    x: String::new(),
+                    y: None,
+                    int: vec![],
+                    float: vec![],
+                    text: columns
+                        .iter()
+                        .filter_map(|(name, info)| {
+                            if info.data_type == FeatureDataType::Text {
+                                Some(name.clone())
+                            } else {
+                                None
+                            }
+                        })
+                        .collect(),
+                    bool: vec![],
+                    datetime: columns
+                        .iter()
+                        .filter_map(|(name, info)| {
+                            if info.data_type == FeatureDataType::DateTime {
+                                Some(name.clone())
+                            } else {
+                                None
+                            }
+                        })
+                        .collect(),
+                    rename: None,
+                }),
+                force_ogr_time_filter: false,
+                force_ogr_spatial_filter: false,
+                on_error: OgrSourceErrorSpec::Abort,
+                sql_query: None,
+                attribute_query: Some(self.cached_rows_filter(&scope, Some(&project_id))),
+                cache_ttl: Some(self.cache_ttl()),
+            },
+            result_descriptor: VectorResultDescriptor {
+                data_type: VectorDataType::MultiPoint,
+                spatial_reference: SpatialReference::epsg_4326().into(),
+                columns: columns.iter().cloned().collect(),
+                time: None, // TODO
+                bbox: None, // TODO
+            },
+            phantom: std::marker::PhantomData,
+        }))
+    }
 }
 
 impl TryFrom<WildliveCollectionId> for LayerCollectionId {
@@ -1194,6 +1430,7 @@ mod tests {
                 },
             },
             db: Arc::new(ctx.db()),
+            token_cache: WildliveTokenCache::default(),
         };
 
         let layer = connector
@@ -1365,9 +1602,9 @@ mod tests {
                 on_error: OgrSourceErrorSpec::Abort,
                 sql_query: None,
                 attribute_query: Some(
-                    "cache_date = current_date AND provider_id = '0000009b-d30a-3c64-5943-dd1690a03a14'".to_string()
+                    "cache_date = current_date AND provider_id = '0000009b-d30a-3c64-5943-dd1690a03a14' AND auth_scope = ''".to_string()
                 ),
-                cache_ttl: Some(CacheTtlSeconds::new(3600)),
+                cache_ttl: Some(CacheTtlSeconds::new(0)),
             }
         );
 
@@ -1405,6 +1642,297 @@ mod tests {
                 time: None,
                 bbox: None,
             }
+        );
+    }
+
+    #[derive(Debug)]
+    struct MockSession {
+        id: crate::contexts::SessionId,
+        local_access_token: Option<&'static str>,
+    }
+
+    #[async_trait]
+    impl DataConnectorSession for MockSession {
+        fn session_id(&self) -> crate::contexts::SessionId {
+            self.id
+        }
+
+        fn user_id(&self) -> UserId {
+            UserId::from_u128(1)
+        }
+
+        async fn oidc_access_token(&self) -> crate::error::Result<Option<oauth2::AccessToken>> {
+            Ok(self
+                .local_access_token
+                .map(|token| oauth2::AccessToken::new(token.to_string())))
+        }
+    }
+
+    #[ge_context::test]
+    #[allow(clippy::too_many_lines)]
+    async fn it_queries_with_the_login_of_the_session(ctx: PostgresSessionContext<NoTls>) {
+        use crate::util::tests::mock_oidc::{MockTokenConfig, mock_jwks, mock_token_response};
+
+        let mock_server = httptest::Server::run();
+        let server_url = Url::parse(&mock_server.url_str("/")).unwrap();
+        let api_endpoint = server_url.join("api/").unwrap();
+        let local_issuer = server_url.join("realms/local/").unwrap();
+        let wildlive_issuer = server_url.join("realms/wildlive/").unwrap();
+
+        // the local identity provider hands out the stored WildLIVE! tokens of the logged-in user
+        mock_server.expect(
+            Expectation::matching(all_of![
+                request::method("GET"),
+                request::path("/realms/local/broker/wildlive-portal/token"),
+                request::headers(matchers::contains(("authorization", "Bearer local-token"))),
+            ])
+            .times(1)
+            .respond_with(
+                responders::status_code(200)
+                    .append_header("Content-Type", "application/json")
+                    .body(
+                        serde_json::json!({
+                            "access_token": "stale-wildlive-access-token",
+                            "expires_in": 300,
+                            "refresh_token": "wildlive-refresh-token",
+                            "refresh_expires_in": 1800,
+                            "token_type": "Bearer",
+                        })
+                        .to_string(),
+                    ),
+            ),
+        );
+
+        // but not for a user that did not log in through the WildLIVE! portal
+        mock_server.expect(
+            Expectation::matching(all_of![
+                request::method("GET"),
+                request::path("/realms/local/broker/wildlive-portal/token"),
+                request::headers(matchers::contains((
+                    "authorization",
+                    "Bearer other-local-token"
+                ))),
+            ])
+            .times(1)
+            .respond_with(responders::status_code(400)),
+        );
+
+        mock_server.expect(
+            Expectation::matching(all_of![
+                request::method("GET"),
+                request::path("/realms/wildlive/protocol/openid-connect/certs"),
+            ])
+            .times(1)
+            .respond_with(
+                responders::status_code(200)
+                    .append_header("Content-Type", "application/json")
+                    .body(serde_json::to_string(&mock_jwks()).unwrap()),
+            ),
+        );
+
+        let mut token_config = MockTokenConfig::create_from_tokens(
+            wildlive_issuer.clone(),
+            "geoengine".into(),
+            std::time::Duration::from_mins(5),
+            "user-access-token".into(),
+            "rotated-wildlive-refresh-token".into(),
+        );
+        token_config.signing_alg =
+            Some(openidconnect::core::CoreJwsSigningAlgorithm::RsaSsaPkcs1V15Sha256);
+        token_config.preferred_username = Some("alice".into());
+        let mut token_response = serde_json::to_value(mock_token_response(token_config)).unwrap();
+        token_response["refresh_expires_in"] = serde_json::json!(1800);
+
+        // refreshing the brokered tokens, only once thanks to the token cache
+        mock_server.expect(
+            Expectation::matching(all_of![
+                request::method("POST"),
+                request::path("/realms/wildlive/protocol/openid-connect/token"),
+                request::body(matchers::url_decoded(matchers::contains((
+                    "refresh_token",
+                    "wildlive-refresh-token"
+                )))),
+            ])
+            .times(1)
+            .respond_with(
+                responders::status_code(200)
+                    .append_header("Content-Type", "application/json")
+                    .body(token_response.to_string()),
+            ),
+        );
+
+        mock_server.expect(
+            Expectation::matching(all_of![
+                request::method("GET"),
+                request::path("/api/search"),
+                request::headers(matchers::contains((
+                    "authorization",
+                    "Bearer user-access-token"
+                ))),
+            ])
+            .times(3)
+            .respond_with(json_responder(test_data!(
+                "wildlive/responses/projects.json"
+            ))),
+        );
+
+        mock_server.expect(
+            Expectation::matching(all_of![
+                request::method("GET"),
+                request::path("/api/search"),
+                request::headers(matchers::not(matchers::contains(matchers::key(
+                    "authorization"
+                )))),
+            ])
+            .times(3)
+            .respond_with(json_responder(test_data!(
+                "wildlive/responses/projects.json"
+            ))),
+        );
+
+        // the station coordinates for the project bounds of the metadata
+        mock_server.expect(
+            Expectation::matching(all_of![
+                request::method("POST"),
+                request::path("/api/search"),
+            ])
+            .times(2)
+            .respond_with(json_responder(test_data!(
+                "wildlive/responses/station_coordinates.json"
+            ))),
+        );
+
+        let connector = Arc::new(WildliveDataConnector {
+            definition: WildliveDataConnectorDefinition {
+                id: DataProviderId::from_u128(12_345_678_901_234_567_890_123_456_789_012_u128),
+                name: "WildLIVE! Portal Connector".to_string(),
+                description: "WildLIVE! Portal Connector".to_string(),
+                auth: None,
+                priority: None,
+            },
+            user: None,
+            local_oidc_config: config::Oidc {
+                enabled: true,
+                issuer: local_issuer,
+                client_id: "geoengine".to_string(),
+                client_secret: None,
+                scopes: Vec::new(),
+                token_encryption_password: None,
+            },
+            wildlive_config: config::Wildlive {
+                api_endpoint,
+                oidc: config::WildliveOidc {
+                    issuer: wildlive_issuer,
+                    client_id: "geoengine".to_string(),
+                    client_secret: None,
+                    broker_provider: "wildlive-portal".to_string(),
+                },
+            },
+            db: Arc::new(ctx.db()),
+            token_cache: WildliveTokenCache::default(),
+        });
+
+        let root_collection_description = async |local_access_token, session_id| {
+            let session_connector = connector
+                .clone()
+                .for_session(Arc::new(MockSession {
+                    id: crate::contexts::SessionId::from_u128(session_id),
+                    local_access_token,
+                }))
+                .unwrap();
+            let root_collection_id = session_connector
+                .get_root_layer_collection_id()
+                .await
+                .unwrap();
+            session_connector
+                .load_layer_collection(
+                    &root_collection_id,
+                    LayerCollectionListOptions {
+                        offset: 0,
+                        limit: 10,
+                    },
+                )
+                .await
+                .unwrap()
+                .description
+        };
+
+        let logged_in = root_collection_description(Some("local-token"), 1).await;
+        assert_eq!(logged_in, "Access to the WildLIVE! portal as alice.");
+
+        // uses the cached tokens
+        let logged_in_again = root_collection_description(Some("local-token"), 1).await;
+        assert_eq!(logged_in_again, logged_in);
+
+        let anonymous = root_collection_description(None, 2).await;
+        assert!(
+            anonymous.starts_with("Anonymous access") && !anonymous.contains("could not be used"),
+            "{anonymous}"
+        );
+
+        let without_wildlive_login =
+            root_collection_description(Some("other-local-token"), 3).await;
+        assert!(
+            without_wildlive_login.starts_with("Anonymous access")
+                && without_wildlive_login.contains("could not be used"),
+            "{without_wildlive_login}"
+        );
+
+        // the cached API results are kept apart per scope
+        let db = ctx.db();
+        let provider_id = connector.definition.id;
+        let mut metadata_scopes = Vec::new();
+        for (local_access_token, session_id) in [(Some("local-token"), 1), (None, 2)] {
+            let session_connector = connector
+                .clone()
+                .for_session(Arc::new(MockSession {
+                    id: crate::contexts::SessionId::from_u128(session_id),
+                    local_access_token,
+                }))
+                .unwrap();
+            let metadata: Box<
+                dyn MetaData<OgrSourceDataset, VectorResultDescriptor, VectorQueryRectangle>,
+            > = session_connector
+                .meta_data(&DataId::External(ExternalDataId {
+                    provider_id,
+                    layer_id: WildliveLayerId::Projects.try_into().unwrap(),
+                }))
+                .await
+                .unwrap();
+            let loading_info = metadata
+                .loading_info(VectorQueryRectangle::new(
+                    BoundingBox2D::new(
+                        Coordinate2D { x: 0.0, y: 0.0 },
+                        Coordinate2D { x: 1.0, y: 1.0 },
+                    )
+                    .unwrap(),
+                    TimeInterval::new(0, 1).unwrap(),
+                    ColumnSelection::all(),
+                ))
+                .await
+                .unwrap();
+            assert_eq!(loading_info.cache_ttl, Some(CacheTtlSeconds::new(0)));
+            metadata_scopes.push(loading_info.attribute_query.unwrap());
+        }
+        assert!(metadata_scopes[0].ends_with("AND auth_scope = 'user:alice'"));
+        assert!(metadata_scopes[1].ends_with("AND auth_scope = ''"));
+
+        assert!(
+            db.has_projects(
+                provider_id,
+                &WildliveRequestAuth::User {
+                    access_token: oauth2::AccessToken::new(String::new()),
+                    user: "alice".to_string(),
+                }
+                .scope()
+            )
+            .await
+            .unwrap()
+        );
+        assert!(
+            db.has_projects(provider_id, &WildliveAuthScope::anonymous())
+                .await
+                .unwrap()
         );
     }
 
@@ -1552,6 +2080,7 @@ mod tests {
                 },
             },
             db: Arc::new(ctx.db()),
+            token_cache: WildliveTokenCache::default(),
         };
 
         let project_id = "wildlive/ef7833589d61b2d2a905";
@@ -1673,9 +2202,9 @@ mod tests {
                 on_error: OgrSourceErrorSpec::Abort,
                 sql_query: None,
                 attribute_query: Some(format!(
-                    "cache_date = current_date AND provider_id = '0000009b-d30a-3c64-5943-dd1690a03a14' AND project_id = '{project_id}'"
+                    "cache_date = current_date AND provider_id = '0000009b-d30a-3c64-5943-dd1690a03a14' AND project_id = '{project_id}' AND auth_scope = ''"
                 )),
-                cache_ttl: Some(CacheTtlSeconds::new(3600)),
+                cache_ttl: Some(CacheTtlSeconds::new(0)),
             }
         );
 
