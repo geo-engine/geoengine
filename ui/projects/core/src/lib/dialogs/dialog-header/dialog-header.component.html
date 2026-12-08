@@ -1,8 +1,8 @@
-<mat-toolbar fxLayout="row" fxLayoutGap="1rem">
-    <span fxFlex>
+<div class="dialog-header">
+    <h2 mat-dialog-title>
         <ng-content></ng-content>
-    </span>
-    <button mat-button mat-dialog-close>
-        <mat-icon>clear</mat-icon>
+    </h2>
+    <button mat-icon-button mat-dialog-close type="button" aria-label="Close">
+        <mat-icon>close</mat-icon>
     </button>
-</mat-toolbar>
+</div>

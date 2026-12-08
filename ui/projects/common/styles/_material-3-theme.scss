@@ -1,7 +1,7 @@
 // The Material 3 theme of the Geo Engine apps.
 //
 // It keeps the look of the former Material 2 themes where Material 3 would change the layout or the branding:
-// the brand colors instead of the tones that Material 3 derives from them, white surfaces and small corner radii.
+// the brand colors instead of the tones that Material 3 derives from them, and smaller corner radii.
 //
 // Material 3 has no `color` input. To give a component another color role, put one of the classes `geoengine-primary`,
 // `geoengine-tertiary` or `geoengine-error` on it, e.g. `<button mat-flat-button class="geoengine-error">`.
@@ -20,17 +20,21 @@
 // Generate the palettes with `ng generate @angular/material:theme-color` from the brand colors.
 
 @use 'sass:map';
+@use 'sass:math';
 @use '@angular/material' as mat;
 
-// The shape scale of Material 3 with smaller radii, so that dialogs and cards are not much rounder than with Material 2.
-// It still grows from step to step, as the spec intends: the larger a container, the rounder its corners.
-// `corner-extra-small` keeps its default of 4px. Elements that are round in Material 2 as well, like icon buttons,
-// checkboxes or sliders, keep `corner-full`.
+// The shape scale of Material 3, scaled down so that dialogs and cards are not much rounder than with Material 2.
+// The steps from small to extra large are those of Material 3 (8, 12, 16 and 28px) times 4/7, rounded to whole pixels,
+// so the largest step, which dialogs use, has 16px and the steps keep the proportions of the spec: the larger a
+// container, the rounder its corners. `corner-extra-small` keeps its default of 4px, since 4/7 of it would leave buttons
+// and form fields almost square. Elements that are round in Material 2 as well, like icon buttons, checkboxes or
+// sliders, keep `corner-full`.
+$_corner-scale: math.div(4, 7);
 $_corners: (
-    corner-small: 6px,
-    corner-medium: 8px,
-    corner-large: 12px,
-    corner-extra-large: 16px,
+    corner-small: math.round(8px * $_corner-scale),
+    corner-medium: math.round(12px * $_corner-scale),
+    corner-large: math.round(16px * $_corner-scale),
+    corner-extra-large: math.round(28px * $_corner-scale),
 );
 
 /// Emits the Material theme and its overrides. Styles use the system variables of Material 3, e.g. `--mat-sys-primary`.
@@ -82,18 +86,7 @@ $_corners: (
         // `mat.theme` leaves out the shadows of the `mat-elevation-z*` classes, which then have none
         @include mat.core-color($theme);
 
-        @include mat.theme-overrides(
-            map.merge(
-                map.merge($brand-colors, $_corners),
-                (
-                    // white instead of the tinted surfaces of top bars, side navigations, cards and menus
-                    surface: #ffffff,
-                    surface-container-lowest: #ffffff,
-                    surface-container-low: #ffffff,
-                    surface-container: #ffffff
-                )
-            )
-        );
+        @include mat.theme-overrides(map.merge($brand-colors, $_corners));
 
         // Rectangular buttons and toggles instead of pills, so that they fit into toolbars and button rows.
         // Outlined and raised buttons have the text color, as in Material 2, not the primary color.
@@ -125,18 +118,6 @@ $_corners: (
                 shape: var(--mat-sys-corner-extra-small),
                 selected-state-background-color: color-mix(in srgb, var(--mat-sys-on-surface) 12%, transparent),
                 selected-state-text-color: var(--mat-sys-on-surface),
-            )
-        );
-
-        // round, white floating action buttons, as in Material 2, instead of rounded squares in the primary container color
-        @include mat.fab-overrides(
-            (
-                container-shape: var(--mat-sys-corner-full),
-                container-color: var(--mat-sys-surface),
-                foreground-color: var(--mat-sys-on-surface),
-                small-container-shape: var(--mat-sys-corner-full),
-                small-container-color: var(--mat-sys-surface),
-                small-foreground-color: var(--mat-sys-on-surface),
             )
         );
 
@@ -181,12 +162,36 @@ $_corners: (
             )
         );
 
-        // the active list item is a rectangle, as in Material 2, instead of a pill
+        // Disabled list items only fade their icon and text, as the spec of Material 3 describes it for components
+        // without a container. Angular Material would also lay its focus state layer over them, which looks like a grey box.
         @include mat.list-overrides(
             (
-                active-indicator-shape: 0,
+                list-item-disabled-state-layer-opacity: 0,
             )
         );
+
+        // The surface variant of the floating action buttons of Material 3 instead of the primary container color,
+        // so that the buttons on the map are neutral instead of tinted with the primary color. They lie on the lightest
+        // surface container instead of the high one of the spec, since that grey looks disabled on top of a map.
+        @include mat.fab-overrides(
+            (
+                container-color: var(--mat-sys-surface-container-lowest),
+                foreground-color: var(--mat-sys-primary),
+                small-container-color: var(--mat-sys-surface-container-lowest),
+                small-foreground-color: var(--mat-sys-primary),
+            )
+        );
+    }
+
+    // The pills of the active, hovered and focused items of navigation lists keep a distance to the edges and to each
+    // other, as the items of a navigation drawer in Material 3. The element selector outweighs the padding of `.mdc-list`.
+    mat-nav-list.mdc-list {
+        padding-inline: 8px;
+
+        > [mat-list-item],
+        > mat-list-item {
+            margin-block: 2px;
+        }
     }
 
     // Typography classes of the type scale, like `mat-body-medium` or `mat-title-large`
@@ -223,11 +228,15 @@ $_corners: (
                     )
                 );
             }
-            @include mat.icon-overrides(
-                (
-                    color: var(--mat-sys-#{$role}),
-                )
-            );
+            // only an icon with the class itself, since the icon color is inherited, and an icon inside a filled button
+            // or floating action button would get its fill color and be invisible
+            &:is(mat-icon) {
+                @include mat.icon-overrides(
+                    (
+                        color: var(--mat-sys-#{$role}),
+                    )
+                );
+            }
             @include mat.icon-button-overrides(
                 (
                     icon-color: var(--mat-sys-#{$role}),

@@ -69,7 +69,12 @@
         <div class="list-element-inner-container layer-list-element" fxLayout="column" fxLayoutAlign="space-between none">
             <div fxLayout="row" fxLayoutAlign="space-between center">
                 @if ((projectService.getLayerStatusStream(layer()) | async) === LoadingState.ERROR) {
-                    <button mat-icon-button class="mat-warn error-button" aria-label="Reload" (click)="projectService.reloadLayer(layer())">
+                    <button
+                        mat-icon-button
+                        class="geoengine-error error-button"
+                        aria-label="Reload"
+                        (click)="projectService.reloadLayer(layer())"
+                    >
                         <mat-icon>replay</mat-icon>
                     </button>
                 }

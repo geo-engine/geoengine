@@ -1,8 +1,21 @@
 import OlPolygon from 'ol/geom/Polygon';
-import {describe, expect, it} from 'vitest';
-import {boxFeatures, boxRing, viewCoverage} from './footprint-overlay';
+import {afterEach, describe, expect, it} from 'vitest';
+import {boxFeatures, boxRing, overlayStyle, viewCoverage} from './footprint-overlay';
 
 describe('footprint overlay', () => {
+    afterEach(() => document.documentElement.style.removeProperty('--mat-sys-tertiary'));
+
+    it('outlines the boxes in the tertiary color of the theme', () => {
+        document.documentElement.style.setProperty('--mat-sys-tertiary', '#ff8225');
+
+        expect(overlayStyle(false).getStroke()?.getColor()).toBe('#ff8225');
+        expect(overlayStyle(true).getStroke()?.getColor()).toBe('#ff8225');
+    });
+
+    it('outlines the boxes in amber without a theme', () => {
+        expect(overlayStyle(false).getStroke()?.getColor()).toBe('#ffc107');
+    });
+
     it('puts points along the edges of a box, from its corner around back to it', () => {
         const ring = boxRing([0, 0, 16, 8]);
 
