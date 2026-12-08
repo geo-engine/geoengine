@@ -288,6 +288,19 @@ describe('EOdyssey debug reprojection', () => {
         expect(element.querySelector('.map-notice .notice-action')?.textContent?.trim()).toBe('Switch to UTM 33N');
     });
 
+    it('tells nothing about zooming while the presets of a newly selected region load', () => {
+        const layers = TestBed.inject(EOdysseyLayerService) as unknown as {mapTileLayer: Mock; selectedPreset: Mock};
+        layers.mapTileLayer.mockReturnValue(undefined);
+        // no preset yet, so no layer to load the availability of
+        layers.selectedPreset.mockReturnValue(undefined);
+        const footprints = TestBed.inject(FootprintsService);
+        footprints.overlayVisible.set(true);
+        fixture.detectChanges();
+        TestBed.tick();
+        expect(footprints.overlayBlocked()).toBe(true);
+        expect((fixture.nativeElement as HTMLElement).querySelector('.map-notice')).toBeNull();
+    });
+
     it('starts observing the real map after asynchronous project initialization replaces the placeholder', async () => {
         map.setSize(undefined);
         fixture.detectChanges();

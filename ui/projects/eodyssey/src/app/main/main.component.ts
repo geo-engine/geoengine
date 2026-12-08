@@ -227,7 +227,8 @@ export class MainComponent {
                 action: zoomIn,
             };
         }
-        if (footprints.overlayVisible() && (footprints.overlayTooLarge() || footprints.overlayBlocked())) {
+        // without a layer, e.g. while the presets of a newly selected region load, no zoom limit blocks the availability
+        if (footprints.overlayVisible() && this.tileLayer() && (footprints.overlayTooLarge() || footprints.overlayBlocked())) {
             return {
                 icon: 'zoom_in',
                 title: 'The data availability shows from a closer zoom',
