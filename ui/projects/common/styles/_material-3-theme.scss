@@ -226,11 +226,15 @@ $_corners: (
                     )
                 );
             }
-            @include mat.icon-overrides(
-                (
-                    color: var(--mat-sys-#{$role}),
-                )
-            );
+            // only an icon with the class itself, since the icon color is inherited, and an icon inside a filled button
+            // or floating action button would get its fill color and be invisible
+            &:is(mat-icon) {
+                @include mat.icon-overrides(
+                    (
+                        color: var(--mat-sys-#{$role}),
+                    )
+                );
+            }
             @include mat.icon-button-overrides(
                 (
                     icon-color: var(--mat-sys-#{$role}),
