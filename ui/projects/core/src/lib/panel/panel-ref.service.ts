@@ -1,116 +1,34 @@
-import {Injectable, ElementRef, OutputEmitterRef} from '@angular/core';
-import {BehaviorSubject, Observable, Subject, Subscription} from 'rxjs';
-import {map} from 'rxjs/operators';
-import {PanelConfig} from '../layout.service';
+import {Injectable, OutputEmitterRef, signal} from '@angular/core';
 
 /**
- * This service provides means to interact with the panel container component.
+ * This service lets the content of the panel set the title and the search of the panel container.
  */
 @Injectable()
 export class PanelRef {
-    private title$ = new BehaviorSubject<string | undefined>(undefined);
-    private backButtonComponent$ = new BehaviorSubject<PanelConfig | undefined>(undefined);
+    private readonly _title = signal<string | undefined>(undefined);
+    private readonly _search = signal<OutputEmitterRef<string> | undefined>(undefined);
 
-    private searchElements$ = new BehaviorSubject<readonly ElementRef[] | undefined>(undefined);
-    private searchElementsSubscription?: Subscription;
-    private searchString$?: OutputEmitterRef<string>;
+    /** The title of the panel, from the `PanelHeaderComponent` of its content */
+    readonly title = this._title.asReadonly();
 
-    private close$ = new Subject<void>();
+    /** The output that receives the search term, from the `PanelSearchComponent` of the content, if it has one */
+    readonly search = this._search.asReadonly();
 
-    /**
-     * Set the toolbar title
-     */
     setTitle(title: string | undefined): void {
-        this.title$.next(title);
+        this._title.set(title);
     }
 
     /**
-     * Get events of title changes
+     * Shows the search field in the panel container, which emits its term to `searchString`
      */
-    getTitleStream(): Observable<string> {
-        return this.title$.pipe(map((title) => title ?? ''));
+    setSearch(searchString: OutputEmitterRef<string> | undefined): void {
+        this._search.set(searchString);
     }
 
     /**
-     * Set the component that should be loaded upon clicking "back"
-     */
-    setBackButtonComponent(component: PanelConfig | undefined): void {
-        this.backButtonComponent$.next(component);
-    }
-
-    /**
-     * Get events upon back button component changes
-     */
-    getBackButtonComponentStream(): Observable<PanelConfig | undefined> {
-        return this.backButtonComponent$;
-    }
-
-    /**
-     * Retrieve the current back button component
-     */
-    getBackButtonComponent(): PanelConfig | undefined {
-        return this.backButtonComponent$.getValue();
-    }
-
-    /**
-     * Setup the search via the `PanelSearchComponent`
-     *
-     * @param contentChildren provides a reference to a `QueryList`
-     * @param searchString$ this emits search inputs to upon changes to the query list
-     */
-    setSearch(contentChildren: readonly ElementRef[], searchString$: OutputEmitterRef<string>): void {
-        this.removeSearch();
-
-        this.searchElements$.next(contentChildren);
-        this.searchString$ = searchString$;
-    }
-
-    /**
-     * Unset the search setup
-     */
-    removeSearch(): void {
-        if (this.searchElementsSubscription) {
-            this.searchElementsSubscription.unsubscribe();
-        }
-        if (this.searchString$) {
-            this.searchString$ = undefined;
-        }
-
-        this.searchElements$.next(undefined);
-    }
-
-    /**
-     * Retrieve the current `PanelSearchComponent` as a stream
-     */
-    getSearchComponentStream(): Observable<readonly ElementRef[] | undefined> {
-        return this.searchElements$;
-    }
-
-    /**
-     * Retrieve the existence of a `PanelSearchComponent` as a stream of indicators
-     */
-    hasSearchComponentStream(): Observable<boolean> {
-        return this.searchElements$.pipe(map((elements) => elements !== undefined));
-    }
-
-    /**
-     * Function that safely emits the search term via `searchString$` if it is specified
+     * Emits the search term to the search of the content, if it has one
      */
     searchTerm(term: string): void {
-        this.searchString$?.emit(term);
-    }
-
-    /**
-     * Close the panel
-     */
-    close(): void {
-        this.close$.next();
-    }
-
-    /**
-     * Get a stream to react on panel close actions.
-     */
-    getCloseStream(): Observable<void> {
-        return this.close$;
+        this._search()?.emit(term);
     }
 }

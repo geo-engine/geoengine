@@ -19,6 +19,36 @@ describe('LayoutService', () => {
         });
     });
 
+    describe('back panel', () => {
+        const panelConfig: PanelConfig = {component: DummyPanelComponent};
+
+        it('returns to the panel before if the panel keeps it', () => {
+            const layoutService = new LayoutService();
+            layoutService.setPanel(panelConfig);
+
+            layoutService.setPanel({component: DummyPanelComponent, keepParent: true});
+
+            expect(layoutService.backPanel()).toBe(panelConfig);
+        });
+
+        it('returns to the parent of the panel', () => {
+            const layoutService = new LayoutService();
+
+            layoutService.setPanel({component: DummyPanelComponent, parent: panelConfig});
+
+            expect(layoutService.backPanel()).toBe(panelConfig);
+        });
+
+        it('has none for a panel without parent', () => {
+            const layoutService = new LayoutService();
+            layoutService.setPanel(panelConfig);
+
+            layoutService.setPanel({component: DummyPanelComponent});
+
+            expect(layoutService.backPanel()).toBeUndefined();
+        });
+    });
+
     describe('map mode', () => {
         const panelConfig: PanelConfig = {component: DummyPanelComponent};
 

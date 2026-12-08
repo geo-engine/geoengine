@@ -12,9 +12,9 @@ import {
     computed,
     effect,
     inject,
+    inputBinding,
     runInInjectionContext,
     signal,
-    untracked,
     viewChild,
 } from '@angular/core';
 import {takeUntilDestroyed, toSignal} from '@angular/core/rxjs-interop';
@@ -31,7 +31,6 @@ import {Layer, LayersService, UserService, AsyncValueDefault} from '@geoengine/c
 import {
     AddDataComponent,
     AddDataButton,
-    PanelContainerComponent,
     LayoutService,
     ProjectService,
     NavigationButton,
@@ -93,7 +92,6 @@ export class MainComponent implements OnInit, AfterViewInit {
     private readonly sheetService = inject(SheetService);
 
     readonly mapComponent = viewChild.required(MapContainerComponent);
-    readonly panelContainer = viewChild.required(PanelContainerComponent);
     private readonly topbar = viewChild.required<MatToolbar, ElementRef<HTMLElement>>(MatToolbar, {read: ElementRef});
     private readonly mapArea = viewChild.required<ElementRef<HTMLElement>>('mapArea');
 
@@ -183,13 +181,6 @@ export class MainComponent implements OnInit, AfterViewInit {
     }
 
     ngAfterViewInit(): void {
-        effect(
-            () => {
-                const panelConfig = this.layoutService.panel();
-                untracked(() => this.panelContainer().load(panelConfig));
-            },
-            {injector: this.injector},
-        );
         this.projectService.getNewPlotStream().subscribe(() => this.layoutService.setPanel({component: PlotListComponent}));
 
         runInInjectionContext(this.injector, () => APP_FLAVOR.initialize?.(this.config.FLAVOR));
@@ -309,7 +300,7 @@ export class MainComponent implements OnInit, AfterViewInit {
             map((addDataConfig) => [
                 addDataConfig ? NavigationComponent.createAddDataButton(addDataConfig) : NavigationComponent.createLoadingButton('Data'),
                 {
-                    panelConfig: {component: OperatorListComponent, config: {operators: this.operatorListButtons}},
+                    panelConfig: {component: OperatorListComponent, bindings: [inputBinding('operators', () => this.operatorListButtons)]},
                     icon: {
                         type: 'icon',
                         name: 'account_tree',
@@ -336,7 +327,7 @@ export class MainComponent implements OnInit, AfterViewInit {
                     this.createAddDataListButtons(),
                 ),
             ),
-            map((buttons) => (buttons ? {component: AddDataComponent, config: {buttons}} : undefined)),
+            map((buttons) => (buttons ? {component: AddDataComponent, bindings: [inputBinding('buttons', () => buttons)]} : undefined)),
         );
     }
 

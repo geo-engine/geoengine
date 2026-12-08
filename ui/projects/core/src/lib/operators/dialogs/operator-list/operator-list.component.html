@@ -4,7 +4,7 @@
     @for (group of operatorGroups$ | async; track group) {
         <h3 matSubheader>{{ group.name }}</h3>
         @for (operator of group.list; track operator) {
-            <mat-list-item (click)="load(operator.component, operator.config)">
+            <mat-list-item (click)="load(operator)">
                 <img matListItemIcon [src]="operator.type.ICON_URL" [alt]="operator.type.NAME" />
                 <h4
                     matListItemTitle

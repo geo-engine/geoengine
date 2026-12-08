@@ -8,7 +8,6 @@ import {UserService} from '@geoengine/common';
 import {CoreConfig} from '../../config.service';
 import {LayoutService, PanelConfig} from '../../layout.service';
 import {OidcComponent} from '../../users/oidc/oidc.component';
-import {PanelRef} from '../panel-ref.service';
 
 /** The color role of a navigation button, set as the class `geoengine-<role>` */
 export type NavigationButtonColor = 'primary' | 'tertiary' | 'error';
@@ -56,7 +55,6 @@ export interface NavigationButtonIconLoading {
 })
 export class NavigationComponent {
     private layoutService = inject(LayoutService);
-    private panelRef = inject(PanelRef);
 
     /**
      * The navigation shows this array of buttons.
@@ -88,7 +86,7 @@ export class NavigationComponent {
         }
 
         const currentComponent = visiblePanelConfig.component;
-        const parentComponent = this.panelRef.getBackButtonComponent()?.component;
+        const parentComponent = this.layoutService.backPanel()?.component;
         return currentComponent === panelConfig.component || parentComponent === panelConfig.component;
     }
 

@@ -1,6 +1,9 @@
-import {Component, ChangeDetectionStrategy, ElementRef, AfterViewInit, AfterViewChecked, inject} from '@angular/core';
+import {Component, ChangeDetectionStrategy, DestroyRef, ElementRef, AfterViewChecked, inject} from '@angular/core';
 import {PanelRef} from '../panel-ref.service';
 
+/**
+ * Shows its text as the title of the panel container while the content of the panel contains this component.
+ */
 @Component({
     selector: 'geoengine-panel-header',
     templateUrl: './panel-header.component.html',
@@ -8,12 +11,12 @@ import {PanelRef} from '../panel-ref.service';
     changeDetection: ChangeDetectionStrategy.OnPush,
     imports: [],
 })
-export class PanelHeaderComponent implements AfterViewInit, AfterViewChecked {
-    private elementRef = inject<ElementRef<HTMLElement>>(ElementRef);
-    private panelRef = inject(PanelRef);
+export class PanelHeaderComponent implements AfterViewChecked {
+    private readonly elementRef = inject<ElementRef<HTMLElement>>(ElementRef);
+    private readonly panelRef = inject(PanelRef);
 
-    ngAfterViewInit(): void {
-        this.panelRef.setTitle(this.elementRef.nativeElement.textContent ?? undefined);
+    constructor() {
+        inject(DestroyRef).onDestroy(() => this.panelRef.setTitle(undefined));
     }
 
     ngAfterViewChecked(): void {

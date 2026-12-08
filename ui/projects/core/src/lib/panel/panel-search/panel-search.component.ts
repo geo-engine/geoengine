@@ -1,9 +1,9 @@
-import {Component, ChangeDetectionStrategy, ElementRef, Directive, inject, output, contentChildren, effect} from '@angular/core';
+import {Component, ChangeDetectionStrategy, DestroyRef, inject, output} from '@angular/core';
 import {PanelRef} from '../panel-ref.service';
 
-@Directive({selector: '[geoenginePanelSearchRight]'})
-export class PanelSearchRightDirective {}
-
+/**
+ * Shows a search field in the panel container while the content of the panel contains this component, and emits its term.
+ */
 @Component({
     selector: 'geoengine-panel-search',
     templateUrl: './panel-search.component.html',
@@ -11,15 +11,11 @@ export class PanelSearchRightDirective {}
     changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class PanelSearchComponent {
-    private panelRef = inject(PanelRef);
-
-    readonly children = contentChildren(PanelSearchRightDirective, {read: ElementRef});
-
     readonly searchString = output<string>();
 
     constructor() {
-        effect(() => {
-            this.panelRef.setSearch(this.children(), this.searchString);
-        });
+        const panelRef = inject(PanelRef);
+        panelRef.setSearch(this.searchString);
+        inject(DestroyRef).onDestroy(() => panelRef.setSearch(undefined));
     }
 }

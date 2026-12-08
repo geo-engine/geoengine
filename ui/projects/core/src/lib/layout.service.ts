@@ -1,13 +1,15 @@
-import {Injectable, Type, computed, signal} from '@angular/core';
+import {ComponentType} from '@angular/cdk/portal';
+import {Binding, Injectable, computed, signal} from '@angular/core';
 import {LayoutService as CommonLayoutService} from '@geoengine/common';
 
+/** The content of the panel: a component and the bindings of its inputs, e.g. `inputBinding('layer', () => layer)` */
 export interface PanelConfig {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    component: Type<any>;
-    keepParent?: boolean;
-    parent?: PanelConfig;
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    config?: Record<string, any>;
+    readonly component: ComponentType<unknown>;
+    readonly bindings?: Array<Binding>;
+    /** Whether the back button of the panel returns to the panel before */
+    readonly keepParent?: boolean;
+    /** The panel that the back button returns to */
+    readonly parent?: PanelConfig;
 }
 
 /**
@@ -34,6 +36,7 @@ export class LayoutService extends CommonLayoutService {
     private readonly _isLayerDetailViewVisible = signal(true);
     private readonly _layerDetailViewHeightPercentage = signal(1 / 3);
     private readonly _panel = signal<PanelConfig | undefined>(undefined);
+    private readonly _backPanel = signal<PanelConfig | undefined>(undefined);
 
     /** The state of the panels before the map mode hid them, if the map mode is active. */
     private readonly panelStateBeforeMapMode = signal<PanelState | undefined>(undefined);
@@ -56,6 +59,9 @@ export class LayoutService extends CommonLayoutService {
     /** The content of the panel that is visible: none while the map mode hides the panel. */
     readonly visiblePanel = computed(() => (this.mapMode() ? undefined : this._panel()));
 
+    /** The panel that the back button of the panel returns to: its parent, or the panel before if it keeps it */
+    readonly backPanel = this._backPanel.asReadonly();
+
     /**
      * Calculate the height of the expanded layer detail view.
      * It is a share of the map height, but at least `LAYER_DETAIL_VIEW_MIN_HEIGHT_PX`
@@ -74,6 +80,7 @@ export class LayoutService extends CommonLayoutService {
         if (panelConfig) {
             this.leaveMapMode();
         }
+        this._backPanel.set(panelConfig?.parent ?? (panelConfig?.keepParent ? this._panel() : undefined));
         this._panel.set(panelConfig);
     }
 

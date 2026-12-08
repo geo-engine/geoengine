@@ -103,7 +103,7 @@ import {VectorExpressionComponent} from './operators/dialogs/vector-expression/v
 import {NavigationComponent} from './panel/navigation/navigation.component';
 import {PanelContainerComponent} from './panel/panel-container/panel-container.component';
 import {PanelHeaderComponent} from './panel/panel-header/panel-header.component';
-import {PanelSearchComponent, PanelSearchRightDirective} from './panel/panel-search/panel-search.component';
+import {PanelSearchComponent} from './panel/panel-search/panel-search.component';
 import {PlotDetailViewComponent} from './plots/plot-detail-view/plot-detail-view.component';
 import {PlotListComponent} from './plots/plot-list/plot-list.component';
 import {PlotListEntryComponent} from './plots/plot-list-entry/plot-list-entry.component';
@@ -244,7 +244,6 @@ const CORE_COMPONENTS = [
     ScatterplotOperatorComponent,
     PanelContainerComponent,
     PanelSearchComponent,
-    PanelSearchRightDirective,
     SmallTimeInteractionComponent,
     StatisticsPlotComponent,
     SymbologyCreatorComponent,

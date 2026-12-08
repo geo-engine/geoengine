@@ -1,24 +1,23 @@
 <header class="header">
-    @if (panelRef.getBackButtonComponentStream() | async) {
+    @if (backPanel()) {
         <button mat-icon-button aria-label="Back" matTooltip="Back" (click)="back()">
             <mat-icon>arrow_back</mat-icon>
         </button>
     }
-    <h2>{{ panelRef.getTitleStream() | async }}</h2>
+    <h2>{{ panelRef.title() }}</h2>
     <button mat-icon-button aria-label="Close" matTooltip="Close" (click)="close()">
         <mat-icon>close</mat-icon>
     </button>
 </header>
-@if (panelRef.hasSearchComponentStream() | async) {
+@if (panelRef.search()) {
     <mat-toolbar>
         <mat-form-field class="search-form" subscriptSizing="dynamic">
             <mat-icon matPrefix>search</mat-icon>
             <mat-label>Search</mat-label>
             <input matInput type="text" [(ngModel)]="searchTerm" (ngModelChange)="panelRef.searchTerm($event)" />
         </mat-form-field>
-        <span #searchElements></span>
     </mat-toolbar>
 }
 <div class="content">
-    <ng-template #target></ng-template>
+    <ng-template [cdkPortalOutlet]="portal()"></ng-template>
 </div>

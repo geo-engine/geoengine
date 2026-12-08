@@ -74,7 +74,6 @@ export class LayerListComponent implements OnDestroy {
      * The component constructor. It injects angular and geoengine services.
      */
     constructor() {
-
         this.subscriptions.push(
             this.projectService.getLayerStream().subscribe((layerList) => {
                 if (layerList !== this.layerList) {

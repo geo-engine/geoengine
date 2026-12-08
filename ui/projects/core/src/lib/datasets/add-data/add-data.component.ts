@@ -1,4 +1,4 @@
-import {Component, ChangeDetectionStrategy, inject, input} from '@angular/core';
+import {Component, ChangeDetectionStrategy, inject, input, inputBinding} from '@angular/core';
 import {MatIcon} from '@angular/material/icon';
 import {MatNavList, MatListItem, MatListItemIcon, MatListItemTitle, MatListItemLine} from '@angular/material/list';
 import {concatMap, first, from, Observable, range, reduce, takeWhile} from 'rxjs';
@@ -62,7 +62,7 @@ export class AddDataComponent {
                     panelConfig: {
                         component: LayerCollectionSelectionComponent,
                         keepParent: true,
-                        config: {collectionId: item.id, collectionName: item.name},
+                        bindings: [inputBinding('collectionId', () => item.id), inputBinding('collectionName', () => item.name)],
                     },
                 }));
                 return acc.concat(buttons);

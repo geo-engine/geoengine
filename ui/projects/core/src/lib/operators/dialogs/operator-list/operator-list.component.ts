@@ -1,5 +1,6 @@
+import {ComponentType} from '@angular/cdk/portal';
 import {AsyncPipe} from '@angular/common';
-import {ChangeDetectionStrategy, Component, OnChanges, OnInit, SimpleChanges, Type, inject, input} from '@angular/core';
+import {Binding, ChangeDetectionStrategy, Component, OnChanges, OnInit, SimpleChanges, inject, input} from '@angular/core';
 import {
     MatNavList,
     MatListSubheaderCssMatStyler,
@@ -50,10 +51,8 @@ import {VectorExpressionComponent} from '../vector-expression/vector-expression.
  *  * a short description text.
  */
 export interface OperatorListType {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    component: Type<any>;
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    config?: Record<string, any>;
+    component: ComponentType<unknown>;
+    bindings?: Array<Binding>;
     type: {NAME: string; ICON_URL: string};
     description: string;
 }
@@ -394,8 +393,7 @@ export class OperatorListComponent implements OnInit, OnChanges {
     /**
      * Load a selected dialog into the panel
      */
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    load(component: Type<any>, config?: Record<string, any>): void {
-        this.layoutService.setPanel({component, config, keepParent: true});
+    load(operator: OperatorListType): void {
+        this.layoutService.setPanel({component: operator.component, bindings: operator.bindings, keepParent: true});
     }
 }
