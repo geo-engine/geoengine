@@ -15,7 +15,7 @@ const ACCESS_TOKEN_EXPIRY_MARGIN: Duration = Duration::from_secs(30);
 /// How a request queries the `WildLIVE!` API.
 #[derive(Debug, Clone)]
 pub enum WildliveRequestAuth {
-    /// Without a token: the portal returns data in reduced resolution.
+    /// Without a token: the portal returns what it shows to the public.
     Anonymous {
         /// Why the login of the user could not be used. `None` if there is no login to use.
         reason: Option<AnonymousReason>,
@@ -54,14 +54,14 @@ impl WildliveRequestAuth {
     pub fn status_description(&self) -> String {
         match self {
             Self::Anonymous { reason: None } => {
-                "Anonymous access to the WildLIVE! portal: data is shown in reduced resolution. \
+                "Anonymous access to the WildLIVE! portal. \
                  Log in with your WildLIVE! account to see the data you have access to."
                     .to_string()
             }
             Self::Anonymous {
                 reason: Some(reason),
             } => format!(
-                "Anonymous access to the WildLIVE! portal: data is shown in reduced resolution, \
+                "Anonymous access to the WildLIVE! portal, \
                  because your WildLIVE! login could not be used ({reason}). \
                  Please log out and log in again."
             ),

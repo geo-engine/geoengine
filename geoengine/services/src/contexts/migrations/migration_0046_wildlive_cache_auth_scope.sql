@@ -1,9 +1,8 @@
--- The WildLIVE! portal returns different data depending on who asks:
--- anonymous users get reduced resolution, logged-in users get what their
--- portal rights allow. The cached API results are therefore kept per auth
--- scope ('' for anonymous access, otherwise derived from the WildLIVE! user).
--- The tables only cache today's API responses, so their rows are dropped
--- instead of being assigned to a scope.
+-- The WildLIVE! portal returns different data depending on who asks and
+-- their rights in the portal. The cached API results are therefore kept per
+-- auth scope ('' for anonymous access, otherwise derived from the WildLIVE!
+-- user). The tables only cache today's API responses, so their rows are
+-- dropped instead of being assigned to a scope.
 
 TRUNCATE wildlive_projects, wildlive_stations, wildlive_captures;
 
