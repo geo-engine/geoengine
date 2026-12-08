@@ -12,7 +12,7 @@
                 (pointercancel)="endResize($event)"
                 (keydown.arrowup)="resizeBy($event, keyboardResizeStepPx)"
                 (keydown.arrowdown)="resizeBy($event, -keyboardResizeStepPx)"
-                (click)="clickHandle()"
+                (click)="clickHandle($event)"
             >
                 <span aria-hidden="true"></span>
             </button>

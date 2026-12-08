@@ -56,8 +56,11 @@ export class TabsComponent {
     readonly keyboardResizeStepPx = 32;
 
     private currentResize?: Resize;
-    /** A press on the handle that resized the sheet ends with a click, which must not collapse it */
-    private resizedSinceClick = false;
+    /**
+     * A press on the handle that resized the sheet ends with a click, which must not collapse it. A cancelled press
+     * ends without a click, and keyboard clicks never follow a press, so only a pointer click consumes it.
+     */
+    private skipPointerClick = false;
 
     readonly activeTab = toSignal(this.tabsService.getActiveTabChanges());
 
@@ -81,7 +84,7 @@ export class TabsComponent {
         }
         (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
         this.currentResize = {pointerId: event.pointerId, startY: event.clientY, startHeight: this.height(), moved: false};
-        this.resizedSinceClick = false;
+        this.skipPointerClick = false;
     }
 
     resize(event: PointerEvent): void {
@@ -104,7 +107,7 @@ export class TabsComponent {
         if (this.currentResize?.pointerId !== event.pointerId) {
             return;
         }
-        this.resizedSinceClick = this.currentResize.moved;
+        this.skipPointerClick = event.type === 'pointerup' && this.currentResize.moved;
         this.currentResize = undefined;
     }
 
@@ -113,12 +116,16 @@ export class TabsComponent {
         this.resizeTo(this.height() + deltaPx);
     }
 
-    clickHandle(): void {
-        if (this.resizedSinceClick) {
-            this.resizedSinceClick = false;
-            return;
+    clickHandle(event: MouseEvent): void {
+        // keyboard clicks have no detail, i.e., no count of pointer clicks
+        const pointerClick = event.detail > 0;
+        const skip = pointerClick && this.skipPointerClick;
+        if (pointerClick) {
+            this.skipPointerClick = false;
         }
-        this.collapse();
+        if (!skip) {
+            this.collapse();
+        }
     }
 
     collapse(): void {
