@@ -3,15 +3,6 @@ import {combineLatest, BehaviorSubject, Observable} from 'rxjs';
 import {distinctUntilChanged, map} from 'rxjs/operators';
 import {LayoutService as CommonLayoutService} from '@geoengine/common';
 
-/**
- * Layout settings serialization format.
- */
-export interface LayoutDict {
-    layerListVisible: boolean;
-    layerDetailViewVisible: boolean;
-    layerDetailViewHeightPercentage: number;
-}
-
 export interface SidenavConfig {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     component: Type<any>;
@@ -234,33 +225,6 @@ export class LayoutService extends CommonLayoutService {
 
         this.layerListVisible$.next(panelState.layerListVisible);
         this.layerDetailViewVisible$.next(panelState.layerDetailViewVisible);
-    }
-
-    getLayoutDict(): LayoutDict {
-        const panelState = this.panelStateBeforeMapMode();
-        return {
-            layerListVisible: panelState?.layerListVisible ?? this.getLayerListVisibility(),
-            layerDetailViewVisible: panelState?.layerDetailViewVisible ?? this.getLayerDetailViewVisibility(),
-            layerDetailViewHeightPercentage: this.layerDetailViewHeightPercentage$.getValue(),
-        };
-    }
-
-    getLayoutDictStream(): Observable<LayoutDict> {
-        return combineLatest([this.layerListVisible$, this.layerDetailViewVisible$, this.layerDetailViewHeightPercentage$]).pipe(
-            map(() => this.getLayoutDict()),
-        );
-    }
-
-    setLayoutDict(dict: LayoutDict): void {
-        if (typeof dict.layerListVisible === 'boolean') {
-            this.setLayerListVisibility(dict.layerListVisible);
-        }
-        if (typeof dict.layerDetailViewVisible === 'boolean') {
-            this.setLayerDetailViewVisibility(dict.layerDetailViewVisible);
-        }
-        if (typeof dict.layerDetailViewHeightPercentage === 'number') {
-            this.setLayerDetailViewHeightPercentage(dict.layerDetailViewHeightPercentage);
-        }
     }
 
     /**

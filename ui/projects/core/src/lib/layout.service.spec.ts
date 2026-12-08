@@ -89,14 +89,5 @@ describe('LayoutService', () => {
 
             expect(layoutService.getSidenavContentComponent()).toBe(sidenavConfig);
         });
-
-        it('stores the layout from before the map mode', () => {
-            const layoutService = new LayoutService();
-            layoutService.setLayerListVisibility(true);
-
-            layoutService.enterMapMode();
-
-            expect(layoutService.getLayoutDict().layerListVisible).toBe(true);
-        });
     });
 });
