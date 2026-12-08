@@ -21,13 +21,18 @@
     padding: 0.25rem 0;
 }
 
-.name {
+.name,
+.attribution {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+}
+
+.name {
     font-size: 14px;
 }
 
+// one line, the tooltip and the dialog of the menu show the full text
 .attribution {
     color: var(--mat-sys-on-surface-variant);
     font: var(--mat-sys-body-small);

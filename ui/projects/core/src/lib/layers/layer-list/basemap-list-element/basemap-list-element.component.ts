@@ -36,11 +36,15 @@ export class BasemapListElementComponent {
         return srsString ? shownBasemap(name, basemap, srsString, this.config.MAP.VALID_CRS) : {name, basemap};
     });
 
-    /** Explains why the map shows the fallback, if it does */
-    readonly fallbackHint = computed(() => {
-        const {unavailableName} = this.basemap();
+    /** The full attribution, which the row shortens to one line, and why the map shows the fallback, if it does */
+    readonly tooltip = computed(() => {
+        const {basemap, unavailableName} = this.basemap();
+        if (!unavailableName) {
+            return basemap.ATTRIBUTION;
+        }
+
         const srsString = this.projectService.projectSpatialReference()?.srsString;
-        return unavailableName ? `${unavailableName} is not available in ${srsString}` : '';
+        return `${unavailableName} is not available in ${srsString}. ${basemap.ATTRIBUTION}`;
     });
 
     changeBasemap(): void {

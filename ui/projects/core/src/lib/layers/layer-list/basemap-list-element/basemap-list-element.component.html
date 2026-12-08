@@ -9,8 +9,16 @@
     </button>
 </mat-menu>
 
-<mat-icon class="basemap-icon" aria-hidden="true">public</mat-icon>
-<div class="text" [matTooltip]="fallbackHint()" matTooltipPosition="after" [matTooltipShowDelay]="config.DELAYS.TOOLTIP">
+<mat-icon
+    class="basemap-icon"
+    role="img"
+    aria-label="Basemap"
+    matTooltip="Basemap"
+    matTooltipPosition="after"
+    [matTooltipShowDelay]="config.DELAYS.TOOLTIP"
+    >public</mat-icon
+>
+<div class="text" [matTooltip]="tooltip()" matTooltipPosition="after" [matTooltipShowDelay]="config.DELAYS.TOOLTIP">
     <div class="name">{{ basemap().name }}</div>
     <div class="attribution">{{ basemap().basemap.ATTRIBUTION }}</div>
 </div>
