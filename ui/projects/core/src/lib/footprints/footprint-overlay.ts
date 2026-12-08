@@ -1,3 +1,4 @@
+import {asArray, asString} from 'ol/color';
 import OlFeature from 'ol/Feature';
 import OlGeometry from 'ol/geom/Geometry';
 import OlPolygon from 'ol/geom/Polygon';
@@ -42,15 +43,18 @@ function stripePattern(fill: string | undefined, stripe: string, stripeAlpha: nu
     return pattern ?? undefined;
 }
 
+/** Opacity of the faded accent color below the stripes. */
+const FADED_ALPHA = 0.32;
+
 /**
- * The theme's accent colors, which are CSS variables of the app. The light style has faint stripes without the
- * faded fill, so imagery below the boxes stays readable.
+ * The theme's tertiary (accent) color, the CSS variable `--mat-sys-tertiary` of the app. The faded color is computed
+ * here, since the canvas of the map needs a resolved color and does not reliably support `color-mix`. The light style
+ * has faint stripes without the faded fill, so imagery below the boxes stays readable.
  */
 export function overlayStyle(light: boolean): Style {
-    const css = getComputedStyle(document.documentElement);
-    const color = (name: string, fallback: string): string => css.getPropertyValue(name).trim() || fallback;
-    const accent = color('--geoengine-accent-color', '#ffc107');
-    const faded = color('--geoengine-faded-accent-color', 'rgba(255, 193, 7, 0.32)');
+    const accent = getComputedStyle(document.documentElement).getPropertyValue('--mat-sys-tertiary').trim() || '#ffc107';
+    const [red, green, blue] = asArray(accent);
+    const faded = asString([red, green, blue, FADED_ALPHA]);
     // alone, the boxes may cover the whole view, so fill and stripes stay light enough to read the map below them
     const fill = light ? (stripePattern(undefined, accent, 0.85) ?? 'transparent') : (stripePattern(faded, accent, 0.6, 0.55) ?? faded);
     return new Style({fill: new Fill({color: fill}), stroke: new Stroke({color: accent, width: 2})});
