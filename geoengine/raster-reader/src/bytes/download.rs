@@ -1,0 +1,184 @@
+//! One download of a run of chunks: a request under the byte budget and the host's connection
+//! limit, whose chunks go into the cache and which other reads can wait for. While it waits for a
+//! connection, reads of neighbouring chunks extend it. Once its request is sent it finishes, even if
+//! no read waits for it any more.
+
+use super::host::Host;
+use super::location::Location;
+use super::source::{ChunkKey, FileId, kib, millis};
+use crate::error::{Error, Result, TransientSnafu};
+use crate::to_usize;
+use bytes::Bytes;
+use dashmap::DashMap;
+use dashmap::mapref::entry::Entry;
+use futures::future::{BoxFuture, Shared, WeakShared};
+use object_store::{GetOptions, GetRange, ObjectStore, path::Path};
+use std::collections::HashMap;
+use std::ops::Range;
+use std::sync::Arc;
+use std::time::Instant;
+use tokio::sync::Semaphore;
+
+/// A running download of a run of chunks: the offset of its first byte and its bytes, or `None`
+/// if its task panicked.
+pub(super) type Download = BoxFuture<'static, Option<Result<(u64, Bytes)>>>;
+
+/// The downloads by file. A read decides which chunks it downloads while it holds its file's
+/// entry, so two reads never decide for the same chunk at once.
+pub(super) type Downloads = DashMap<Arc<FileId>, FileDownloads>;
+
+/// The downloads of one file.
+#[derive(Default)]
+pub(super) struct FileDownloads {
+    /// the chunks being downloaded
+    pub chunks: HashMap<u64, InFlight>,
+    /// by id, the downloads that still wait for a connection
+    pub waiting: HashMap<u64, Waiting>,
+    /// By id, the downloads whose request is sent. They are held here, so that they stay shared
+    /// until they end: the request is paid for, and its bytes go into the cache.
+    pub sent: HashMap<u64, Shared<Download>>,
+}
+
+impl FileDownloads {
+    pub fn is_empty(&self) -> bool {
+        self.chunks.is_empty() && self.waiting.is_empty() && self.sent.is_empty()
+    }
+}
+
+/// A chunk being downloaded. While the download waits for a connection, only the reads that wait
+/// for it hold it, so it sends no request if the last of them is gone by then.
+pub(super) struct InFlight {
+    pub id: u64,
+    pub download: WeakShared<Download>,
+}
+
+/// A download that has not sent its request yet. A read whose chunks touch `chunks` widens them
+/// and joins the download, so that it is one request once a connection is free.
+pub(super) struct Waiting {
+    /// the chunks it will request
+    pub chunks: Range<u64>,
+    pub download: WeakShared<Download>,
+}
+
+/// One request and what to do with its bytes. What it requests is in the table of downloads until
+/// it has a connection.
+pub(super) struct DownloadJob {
+    pub store: Result<Arc<dyn ObjectStore>>,
+    pub location: Location,
+    pub path: Path,
+    pub file: Arc<FileId>,
+    pub file_size: u64,
+    /// the conditions under which the request still reads the version of `file`
+    pub unchanged: Arc<GetOptions>,
+    pub budget: Arc<Semaphore>,
+    /// all permits of `budget`: a request asks for at most these
+    pub budget_kib: u32,
+    pub host: Arc<Host>,
+    pub chunks: moka::future::Cache<ChunkKey, Bytes>,
+    pub in_flight: Arc<Downloads>,
+    pub id: u64,
+    pub chunk_size: u64,
+}
+
+impl DownloadJob {
+    pub async fn run(self) -> Result<(u64, Bytes)> {
+        // dropped last: the chunks are in the cache before they leave the table of downloads,
+        // so a read that misses both finds them
+        let _registered = Registered {
+            in_flight: self.in_flight.clone(),
+            file: self.file.clone(),
+            id: self.id,
+        };
+        let store = self.store?;
+        let waiting = Instant::now();
+        let connection = self.host.connection().await;
+        // with the connection, the request is fixed: it leaves the waiting downloads
+        let claimed = self
+            .in_flight
+            .get_mut(&self.file)
+            .and_then(|mut downloads| {
+                let waiting = downloads.waiting.remove(&self.id)?;
+                // no request if no read waits for it any more
+                downloads.sent.insert(self.id, waiting.download.upgrade()?);
+                let chunks = waiting.chunks;
+                let mine = downloads.chunks.iter().filter(|(_, c)| c.id == self.id);
+                Some((chunks, mine.map(|(&index, _)| index).collect::<Vec<u64>>()))
+            });
+        let Some((chunks, keys)) = claimed else {
+            return TransientSnafu {
+                location: self.location.to_string(),
+                message: "a download lost its chunks".to_string(),
+            }
+            .fail();
+        };
+        let range =
+            chunks.start * self.chunk_size..(chunks.end * self.chunk_size).min(self.file_size);
+        let span = tracing::Span::current();
+        span.record("offset", range.start);
+        span.record("bytes", range.end - range.start);
+
+        let store_error = |e: object_store::Error| Error::from_store(&self.location, e);
+        let request = || {
+            let options = GetOptions {
+                range: Some(GetRange::Bounded(range.clone())),
+                ..(*self.unchanged).clone()
+            };
+            async {
+                // The budget is taken with a connection and given back with it: a request that
+                // waits for a connection (again, at a host that rate limits) holds none, so it
+                // never waits for requests that wait for the budget.
+                let budget = self
+                    .budget
+                    .clone()
+                    .acquire_many_owned(kib(range.end - range.start).min(self.budget_kib))
+                    .await
+                    .ok();
+                // the time it waited for a connection to the host and for the byte budget
+                tracing::Span::current().record("wait_ms", millis(waiting));
+                let answer = store.get_opts(&self.path, options).await;
+                let bytes = answer
+                    .map_err(store_error)?
+                    .bytes()
+                    .await
+                    .map_err(store_error)?;
+                Ok((budget, bytes))
+            }
+        };
+        let (_budget, bytes) = self.host.send(connection, request).await?;
+
+        for index in keys {
+            let from = to_usize(index * self.chunk_size - range.start).min(bytes.len());
+            let to = (from + to_usize(self.chunk_size)).min(bytes.len());
+            if from < to {
+                // its own buffer, so a cached chunk does not keep the whole response alive
+                self.chunks
+                    .insert(
+                        (self.file.clone(), index),
+                        Bytes::copy_from_slice(&bytes[from..to]),
+                    )
+                    .await;
+            }
+        }
+        Ok((range.start, bytes))
+    }
+}
+
+/// Removes a download from the table of downloads when it ends or is aborted.
+struct Registered {
+    pub in_flight: Arc<Downloads>,
+    pub file: Arc<FileId>,
+    pub id: u64,
+}
+
+impl Drop for Registered {
+    fn drop(&mut self) {
+        if let Entry::Occupied(mut downloads) = self.in_flight.entry(self.file.clone()) {
+            downloads.get_mut().chunks.retain(|_, c| c.id != self.id);
+            downloads.get_mut().waiting.remove(&self.id);
+            downloads.get_mut().sent.remove(&self.id);
+            if downloads.get().is_empty() {
+                downloads.remove();
+            }
+        }
+    }
+}

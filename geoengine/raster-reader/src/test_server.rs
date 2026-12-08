@@ -1,9 +1,15 @@
 //! A local HTTP server for `/vsicurl/` that answers `HEAD` and `GET` with `Range: bytes=a-b` from
 //! files of one directory. It counts requests and bytes per path and can wait a fixed time
-//! before each answer, so that local files behave like an object store. With a [`RateLimit`], it
-//! answers requests beyond it with HTTP 429, like an object store under load.
+//! before each answer, so that local files behave like an object store. It also records the most
+//! requests it served at the same time, to check connection limits. Answers carry an `ETag` from the
+//! file's size and modification time, and `If-Match` is honoured, as an object store does. With a
+//! [`RateLimit`], it answers requests beyond it with HTTP 429, like an object store under load.
 
-#![allow(clippy::print_stdout, reason = "the coverage is printed by a bench")]
+#![allow(
+    clippy::missing_panics_doc,
+    clippy::print_stdout,
+    reason = "a helper of tests and benches: it panics where a test would, and a bench prints the coverage"
+)]
 
 use std::collections::HashMap;
 use std::fmt::Write as _;
@@ -16,25 +22,59 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 #[derive(Default)]
+/// What the server was asked for one path.
 pub struct PathCounters {
+    /// requests, `HEAD` included
     pub requests: AtomicU64,
+    /// `GET` requests
     pub gets: AtomicU64,
+    /// bytes sent
     pub bytes: AtomicU64,
+    /// the first and last byte of each range sent
     pub ranges: Mutex<Vec<(u64, u64)>>,
 }
 
+/// A local HTTP server of the files of one directory, see the module.
 pub struct RangeServer {
     port: u16,
     counters: Arc<Mutex<HashMap<String, Arc<PathCounters>>>>,
+    concurrency: Arc<Concurrency>,
     limiter: Option<Arc<Limiter>>,
+}
+
+/// Requests being answered now, and the most at once since the last reset.
+#[derive(Default)]
+struct Concurrency {
+    active: AtomicU64,
+    peak: AtomicU64,
+}
+
+/// Counts one request as active while it lives.
+struct Active<'a>(&'a Concurrency);
+
+impl<'a> Active<'a> {
+    fn new(concurrency: &'a Concurrency) -> Self {
+        let now = concurrency.active.fetch_add(1, Ordering::SeqCst) + 1;
+        concurrency.peak.fetch_max(now, Ordering::SeqCst);
+        Self(concurrency)
+    }
+}
+
+impl Drop for Active<'_> {
+    fn drop(&mut self) {
+        self.0.active.fetch_sub(1, Ordering::SeqCst);
+    }
 }
 
 /// The requests a server answers at most: `requests` per `per` on average, and `burst` at once
 /// after a pause. It answers the others with HTTP 429.
 #[derive(Debug, Clone, Copy)]
 pub struct RateLimit {
+    /// requests answered per `per` on average
     pub requests: NonZeroU32,
+    /// the time `requests` counts in
     pub per: Duration,
+    /// requests answered at once after a pause
     pub burst: NonZeroU32,
 }
 
@@ -117,18 +157,28 @@ impl RangeServer {
         let listener = TcpListener::bind("127.0.0.1:0").expect("a free local port");
         let port = listener.local_addr().expect("a bound address").port();
         let counters: Arc<Mutex<HashMap<String, Arc<PathCounters>>>> = Arc::default();
-        let limiter = limit.map(|limit| Arc::new(Limiter::new(limit)));
+        let concurrency: Arc<Concurrency> = Arc::default();
 
         let server_counters = counters.clone();
+        let server_concurrency = concurrency.clone();
+        let limiter = limit.map(|limit| Arc::new(Limiter::new(limit)));
         let server_limiter = limiter.clone();
         std::thread::spawn(move || {
             for stream in listener.incoming().flatten() {
                 let root = root.clone();
                 let counters = server_counters.clone();
+                let concurrency = server_concurrency.clone();
                 let limiter = server_limiter.clone();
                 std::thread::spawn(move || {
                     // a broken connection only ends this connection
-                    let _ = serve_connection(stream, &root, &counters, latency, limiter.as_deref());
+                    let _ = serve_connection(
+                        stream,
+                        &root,
+                        &counters,
+                        &concurrency,
+                        latency,
+                        limiter.as_deref(),
+                    );
                 });
             }
         });
@@ -136,8 +186,19 @@ impl RangeServer {
         Self {
             port,
             counters,
+            concurrency,
             limiter,
         }
+    }
+
+    /// The HTTP URL of a file in the served directory, for clients other than GDAL.
+    pub fn url(&self, file_name: &str) -> String {
+        format!("http://127.0.0.1:{}/{file_name}", self.port)
+    }
+
+    /// The most requests answered at the same time since the start or the last reset.
+    pub fn peak_concurrent_requests(&self) -> u64 {
+        self.concurrency.peak.load(Ordering::SeqCst)
     }
 
     /// The requests answered with HTTP 429 since the last reset.
@@ -213,8 +274,10 @@ impl RangeServer {
         }
     }
 
+    /// Sets all counters back to zero.
     pub fn reset(&self) {
         self.counters.lock().expect("counter lock").clear();
+        self.concurrency.peak.store(0, Ordering::SeqCst);
         if let Some(limiter) = &self.limiter {
             limiter
                 .requests_answered_with_429
@@ -227,42 +290,22 @@ fn serve_connection(
     stream: TcpStream,
     root: &std::path::Path,
     counters: &Mutex<HashMap<String, Arc<PathCounters>>>,
+    concurrency: &Concurrency,
     latency: Duration,
     limiter: Option<&Limiter>,
 ) -> std::io::Result<()> {
     let mut reader = BufReader::new(stream.try_clone()?);
     let mut writer = stream;
 
-    loop {
-        let mut request_line = String::new();
-        if reader.read_line(&mut request_line)? == 0 {
-            return Ok(());
-        }
-        let mut parts = request_line.split_whitespace();
-        let method = parts.next().unwrap_or_default().to_string();
-        let path = parts
-            .next()
-            .unwrap_or_default()
-            .trim_start_matches('/')
-            .to_string();
-
-        let mut range = None;
-        loop {
-            let mut header = String::new();
-            if reader.read_line(&mut header)? == 0 {
-                return Ok(());
-            }
-            let header = header.trim_end();
-            if header.is_empty() {
-                break;
-            }
-            if let Some((name, value)) = header.split_once(':')
-                && name.eq_ignore_ascii_case("range")
-            {
-                range = parse_range(value.trim());
-            }
-        }
-
+    while let Some(Request {
+        method,
+        path,
+        range,
+        if_match,
+    }) = read_request(&mut reader)?
+    {
+        // from the whole request to the last byte of the answer, as a client's connection limit counts
+        let _active = Active::new(concurrency);
         if !latency.is_zero() {
             std::thread::sleep(latency);
         }
@@ -280,7 +323,14 @@ fn serve_connection(
             writer.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n")?;
             continue;
         };
-        let size = file.metadata()?.len();
+        let metadata = file.metadata()?;
+        let size = metadata.len();
+        let modified = metadata
+            .modified()?
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let etag = format!("\"{size:x}-{modified:x}\"");
 
         let counter = counters
             .lock()
@@ -293,10 +343,18 @@ fn serve_connection(
             counter.gets.fetch_add(1, Ordering::Relaxed);
         }
 
+        if if_match
+            .as_deref()
+            .is_some_and(|tag| tag != "*" && tag != etag)
+        {
+            writer.write_all(b"HTTP/1.1 412 Precondition Failed\r\nContent-Length: 0\r\n\r\n")?;
+            continue;
+        }
+
         if method == "HEAD" {
             write!(
                 writer,
-                "HTTP/1.1 200 OK\r\nContent-Length: {size}\r\nAccept-Ranges: bytes\r\n\r\n"
+                "HTTP/1.1 200 OK\r\nContent-Length: {size}\r\nETag: {etag}\r\nAccept-Ranges: bytes\r\n\r\n"
             )?;
             continue;
         }
@@ -317,17 +375,16 @@ fn serve_connection(
         if range.is_some() {
             write!(
                 writer,
-                "HTTP/1.1 206 Partial Content\r\nContent-Length: {length}\r\nContent-Range: bytes {start}-{end}/{size}\r\nAccept-Ranges: bytes\r\n\r\n"
+                "HTTP/1.1 206 Partial Content\r\nContent-Length: {length}\r\nContent-Range: bytes {start}-{end}/{size}\r\nETag: {etag}\r\nAccept-Ranges: bytes\r\n\r\n"
             )?;
         } else {
             write!(
                 writer,
-                "HTTP/1.1 200 OK\r\nContent-Length: {length}\r\nAccept-Ranges: bytes\r\n\r\n"
+                "HTTP/1.1 200 OK\r\nContent-Length: {length}\r\nETag: {etag}\r\nAccept-Ranges: bytes\r\n\r\n"
             )?;
         }
 
-        file.seek(SeekFrom::Start(start))?;
-        std::io::copy(&mut (&mut file).take(length), &mut writer)?;
+        // counted before the body is sent, so a client that has read it sees the count
         counter.bytes.fetch_add(length, Ordering::Relaxed);
         if length > 0 {
             counter
@@ -335,6 +392,56 @@ fn serve_connection(
                 .lock()
                 .expect("range lock")
                 .push((start, end));
+        }
+        file.seek(SeekFrom::Start(start))?;
+        std::io::copy(&mut (&mut file).take(length), &mut writer)?;
+    }
+    Ok(())
+}
+
+/// What the server answers to in a request.
+struct Request {
+    method: String,
+    path: String,
+    range: Option<(u64, Option<u64>)>,
+    if_match: Option<String>,
+}
+
+/// The next request on a connection, or `None` when the client closed it.
+fn read_request(reader: &mut impl BufRead) -> std::io::Result<Option<Request>> {
+    let mut request_line = String::new();
+    if reader.read_line(&mut request_line)? == 0 {
+        return Ok(None);
+    }
+    let mut parts = request_line.split_whitespace();
+    let method = parts.next().unwrap_or_default().to_string();
+    let path = parts
+        .next()
+        .unwrap_or_default()
+        .trim_start_matches('/')
+        .to_string();
+
+    let mut request = Request {
+        method,
+        path,
+        range: None,
+        if_match: None,
+    };
+    loop {
+        let mut header = String::new();
+        if reader.read_line(&mut header)? == 0 {
+            return Ok(None);
+        }
+        let header = header.trim_end();
+        if header.is_empty() {
+            return Ok(Some(request));
+        }
+        if let Some((name, value)) = header.split_once(':') {
+            if name.eq_ignore_ascii_case("range") {
+                request.range = parse_range(value.trim());
+            } else if name.eq_ignore_ascii_case("if-match") {
+                request.if_match = Some(value.trim().to_string());
+            }
         }
     }
 }
@@ -350,4 +457,77 @@ fn parse_range(value: &str) -> Option<(u64, Option<u64>)> {
         Some(end.parse().ok()?)
     };
     Some((start, end))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::RangeServer;
+    use std::io::{BufRead, Read, Write};
+    use std::time::Duration;
+
+    /// Bytes `start..=end` of `file` from the server, with one raw HTTP/1.1 request.
+    fn get_range(server: &RangeServer, file: &str, start: u64, end: u64) -> Vec<u8> {
+        let url = server.url(file);
+        let (authority, path) = url.trim_start_matches("http://").split_once('/').unwrap();
+        let mut stream = std::net::TcpStream::connect(authority).unwrap();
+        write!(
+            stream,
+            "GET /{path} HTTP/1.1\r\nHost: {authority}\r\nRange: bytes={start}-{end}\r\n\r\n"
+        )
+        .unwrap();
+        // the server keeps the connection open, so the answer ends after its Content-Length
+        let mut reader = std::io::BufReader::new(stream);
+        let mut length = 0;
+        loop {
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            let line = line.trim_end();
+            if line.is_empty() {
+                break;
+            }
+            if let Some((name, value)) = line.split_once(':')
+                && name.eq_ignore_ascii_case("content-length")
+            {
+                length = value.trim().parse().unwrap();
+            }
+        }
+        let mut body = vec![0; length];
+        reader.read_exact(&mut body).unwrap();
+        body
+    }
+
+    fn served_file() -> (tempfile::TempDir, Vec<u8>) {
+        let dir = tempfile::tempdir().unwrap();
+        let bytes: Vec<u8> = (0..10_000_u32).map(|i| (i % 251) as u8).collect();
+        std::fs::write(dir.path().join("a.bin"), &bytes).unwrap();
+        (dir, bytes)
+    }
+
+    #[test]
+    fn it_serves_byte_ranges_and_counts_them() {
+        let (dir, bytes) = served_file();
+        let server = RangeServer::start(dir.path().into(), Duration::ZERO);
+
+        assert_eq!(get_range(&server, "a.bin", 100, 199), bytes[100..200]);
+        assert_eq!(server.totals(), (1, 100));
+    }
+
+    #[test]
+    fn it_records_the_most_requests_served_at_once() {
+        let (dir, _) = served_file();
+        let server = RangeServer::start(dir.path().into(), Duration::from_millis(200));
+
+        std::thread::scope(|scope| {
+            for _ in 0..4 {
+                scope.spawn(|| get_range(&server, "a.bin", 0, 9));
+            }
+        });
+        assert_eq!(server.peak_concurrent_requests(), 4);
+
+        server.reset();
+        for _ in 0..2 {
+            get_range(&server, "a.bin", 0, 9);
+        }
+        assert_eq!(server.peak_concurrent_requests(), 1);
+    }
 }

@@ -5,6 +5,7 @@ members = [
     "expression",
     "macros",
     "operators",
+    "raster-reader",
     "server",
     "services",
 ]
@@ -109,6 +110,7 @@ arrow-ord = "60.0"
 arrow-schema = { version = "60.0", features = ["serde"] }
 assert_cmd = "2.2"
 async-stream = "0.3"
+async-tiff = { version = "0.4.0", default-features = false }
 async-trait = "0.1"
 base64 = "0.23"
 bb8-postgres = { version = "0.9", features = ["with-uuid-1", "with-chrono-0_4", "with-serde_json-1"] }
@@ -124,6 +126,7 @@ csv = "1.4"
 dashmap = "6.2"
 erased-serde = "0.4"
 fallible-iterator = "=0.2.0" # only for postgres-protocol
+flate2 = { version = "1.1", features = ["zlib-rs"] }
 flexi_logger = { version = "0.31", features = ["trc"] }
 float-cmp = "0.10"
 futures = "0.3"
@@ -148,6 +151,7 @@ ndarray = { version = "0.17", features = ["approx"] } # has to match with `ort`
 num = "0.4"
 num-traits = "0.2"
 oauth2 = "5.0"
+object_store = { version = "0.14.2", default-features = false, features = ["aws", "fs", "http"] }
 ogcapi-types = { git = "https://github.com/georust/ogcapi", branch = "main", features = ["common", "tiles"], default-features = false }
 openidconnect = "4.0"
 opentelemetry = { version = "0.33", default-features = false, features = ["trace"] } # version has to be compatible with `tracing-opentelemetry` & `opentelemetry-*`

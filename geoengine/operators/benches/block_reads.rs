@@ -74,7 +74,7 @@
 
 mod common;
 
-use common::{Env, range_server::RangeServer};
+use common::Env;
 use criterion::{Criterion, criterion_group, criterion_main};
 use futures::StreamExt;
 use gdal::{DriverManager, raster::Buffer, raster::RasterCreationOptions, spatial_ref::SpatialRef};
@@ -98,6 +98,7 @@ use geoengine_operators::{
     },
     util::gdal::{gdal_open_dataset, gdal_parameters_from_dataset, raster_descriptor_from_dataset},
 };
+use geoengine_raster_reader::test_server::RangeServer;
 use std::{
     collections::{BTreeMap, HashSet},
     hash::{DefaultHasher, Hash, Hasher},

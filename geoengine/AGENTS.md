@@ -21,7 +21,7 @@ Inside this directory, drop the module prefix (`just test` instead of `just back
   - SQL only: `just backend lint-sql`.
 - Before committing: `just ci backend` runs the same install → lint → build → test sequence as CI.
 - Tests: `just backend test [filter]`.
-  Per crate: `just backend test-services <filter>`, `test-operators`, `test-datatypes`, `test-macros` (lib tests only).
+  Per crate: `just backend test-services <filter>`, `test-operators`, `test-datatypes`, `test-macros`, `test-raster-reader` (lib tests only).
   Integration tests live in `server` and `operators`: `cargo test -p geoengine-server --test integration`.
   - Doctests: `just backend test-doc`.
   - Single test, e.g.: `cargo test -p geoengine-operators --lib -- processing::expression::tests::it_works --nocapture`
@@ -58,7 +58,7 @@ If port 3030 is taken, also set `GEOENGINE__WEB__BIND_ADDRESS=127.0.0.1:3031` (t
 
 Core layering: `server` depends on `services`, which depends on `operators`, which depends on `datatypes`; lower crates never depend on higher ones.
 `server` only holds the `geoengine-server` and `geoengine-cli` binaries, their integration tests and the build-info `build.rs`, so a new commit does not recompile `services`.
-Supporting crates: `expression` (used by `operators` and `services`), `macros` (used by `services`) and `crs-constants` (used by `datatypes`).
+Supporting crates: `expression` (used by `operators` and `services`), `macros` (used by `services`), `crs-constants` (used by `datatypes`) and `raster-reader` (used by `operators`).
 
 - **`datatypes`**: primitives (time intervals, bounding boxes, spatial references), feature collections (Arrow-backed), raster tiles/grids, plots.
 - **`operators`**: the processing engine.
@@ -88,6 +88,11 @@ Supporting crates: `expression` (used by `operators` and `services`), `macros` (
 - **`macros`** (`geoengine-macros`): `#[ge_context::test]` spins up a DB-backed app/context for service tests, with options like `user = "admin"`, `test_execution = "serial"`, `tiling_spec = …`.
   Also `#[api_operator]` and `#[type_tag]` for OpenAPI-friendly tagged types.
 - **`crs-constants`**: zero-dependency static CRS metadata (EPSG bounds), generated from PROJ's EPSG database.
+- **`raster-reader`** (`geoengine-raster-reader`): reads whole blocks of remote COG and JPEG 2000 files without GDAL, in the server process.
+  It depends on no other Geo Engine crate and not on GDAL (only its tests compare against GDAL).
+  A byte source on `object_store` downloads ranges once for concurrent reads, caches them in chunks and limits the connections per host; `async-tiff` reads COGs; JPEG 2000 tiles are cut out by the crate's own index and decoded by the system's OpenJPEG (`libopenjp2`).
+  Its modules follow the layers: `bytes/` (locations, stores, byte source), `cog/` and `jpeg2000/` (one format each, index and decode), `raster/` (the header and pixels a read returns), `store.rs` (the entry point).
+  Nothing reads rasters with it yet; the operators' benches use its test range server (`test_server`).
 
 ## Processing internals
 

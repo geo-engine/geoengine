@@ -34,10 +34,7 @@
 
 mod common;
 
-use common::{
-    Env,
-    range_server::{RangeServer, RateLimit},
-};
+use common::Env;
 use futures::{StreamExt, future::join_all};
 use gdal::{DriverManager, raster::Buffer, raster::RasterCreationOptions, spatial_ref::SpatialRef};
 use geoengine_datatypes::{
@@ -56,6 +53,7 @@ use geoengine_operators::{
     },
     util::gdal::{gdal_open_dataset, gdal_parameters_from_dataset, raster_descriptor_from_dataset},
 };
+use geoengine_raster_reader::test_server::{RangeServer, RateLimit};
 use std::{
     num::NonZeroU32,
     path::{Path, PathBuf},

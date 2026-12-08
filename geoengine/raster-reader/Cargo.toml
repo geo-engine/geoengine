@@ -1,0 +1,36 @@
+[package]
+name = "geoengine-raster-reader"
+description = "Reads blocks of remote raster files (COG, JPEG 2000) without GDAL: range requests, a shared chunk cache and decoding."
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+publish.workspace = true
+license-file.workspace = true
+documentation.workspace = true
+repository.workspace = true
+
+[dependencies]
+async-tiff = { workspace = true }
+async-trait = { workspace = true }
+bytes = { workspace = true }
+dashmap = { workspace = true }
+flate2 = { workspace = true }
+futures = { workspace = true }
+moka = { workspace = true }
+object_store = { workspace = true }
+snafu = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+url = { workspace = true }
+
+[features]
+# the local range server of the tests, for the tests and benches of other crates
+test-server = []
+
+[dev-dependencies]
+gdal = { workspace = true }
+httptest = { workspace = true }
+tempfile = { workspace = true }
+
+[lints]
+workspace = true
