@@ -7,7 +7,7 @@ import OlGeometry from 'ol/geom/Geometry';
 import OlLayerVector from 'ol/layer/Vector';
 import OlSourceVector from 'ol/source/Vector';
 import {Style} from 'ol/style';
-import {connect, debounce, distinctUntilChanged, firstValueFrom, merge, skip, take, timer} from 'rxjs';
+import {connect, debounce, distinctUntilChanged, firstValueFrom, merge, of, skip, take, timer} from 'rxjs';
 import {TimeInterval, TimeStepFootprint, TimeStepFootprintStatus} from '@geoengine/api-client';
 import {
     LayersService,
@@ -136,14 +136,17 @@ export class FootprintsService {
                     time$.pipe(take(1)),
                     time$.pipe(
                         skip(1),
-                        debounce(() => timer(this.mapService.requestDebounceMs())),
+                        debounce(() => {
+                            const delay = this.mapService.requestDebounceMs();
+                            return delay > 0 ? timer(delay) : of(0);
+                        }),
                     ),
                 ),
             ),
         ),
     );
-    /** A date is picked whose boxes wait, see `requestTime`. */
-    private readonly requestTimePending = computed(() => {
+    /** A date is picked whose requests wait, see `requestTime`. */
+    readonly requestTimePending = computed(() => {
         const time = this.time();
         const requestTime = this.requestTime();
         return !!time && !(requestTime && time.isSame(requestTime));

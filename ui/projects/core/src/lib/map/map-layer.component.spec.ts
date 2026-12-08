@@ -1,3 +1,4 @@
+import {signal, WritableSignal} from '@angular/core';
 import {ComponentFixture, TestBed} from '@angular/core/testing';
 import ImageTile from 'ol/ImageTile';
 import {FrameState} from 'ol/Map';
@@ -8,7 +9,7 @@ import Tile from 'ol/Tile';
 import TileQueue, {getTilePriority} from 'ol/TileQueue';
 import TileState from 'ol/TileState';
 import View from 'ol/View';
-import {NEVER, of} from 'rxjs';
+import {NEVER, of, Subject} from 'rxjs';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {NotificationService, SpatialReference, Time} from '@geoengine/common';
 import {BackendService} from '../backend/backend.service';
@@ -47,6 +48,10 @@ describe('OGC map tile resolution cutoff', () => {
     let view: View;
     let source: OGCMapTile;
     let tileRequests: AbortSignal[];
+    /** What `ProjectService.createQueryAbortStream` emits, e.g. `time changed` when a date is picked. */
+    let queryAborts: Subject<string>;
+    /** What the app passes as `holdRequests`, e.g. while a picked date waits. */
+    let hold: WritableSignal<boolean>;
     const zoomRequired = vi.fn();
     const tilesLoadable = vi.fn();
 
@@ -73,6 +78,7 @@ describe('OGC map tile resolution cutoff', () => {
             time: new Time(new Date('2026-04-01T00:00:00Z')),
             tmsId: 'CustomWebMercator',
             maxResolution: 1000,
+            holdRequests: hold,
         })) {
             fixture.componentRef.setInput(key, value);
         }
@@ -101,6 +107,8 @@ describe('OGC map tile resolution cutoff', () => {
     beforeEach(async () => {
         zoomRequired.mockReset();
         tileRequests = [];
+        queryAborts = new Subject();
+        hold = signal(false);
         // OpenLayers reads the metadata object URL with XHR; retain its real grid parsing.
         vi.stubGlobal(
             'XMLHttpRequest',
@@ -134,9 +142,9 @@ describe('OGC map tile resolution cutoff', () => {
             imports: [OlOgcApiMapTileLayerComponent],
             providers: [
                 MapService,
-                {provide: CoreConfig, useValue: {...DEFAULT_CORE_CONFIG, DELAYS: {...DEFAULT_CORE_CONFIG.DELAYS, ZOOM_DEBOUNCE: 0}}},
+                {provide: CoreConfig, useValue: DEFAULT_CORE_CONFIG},
                 {provide: BackendService, useValue: {ogcApiBaseUrl: 'https://tiles.test/ogc'}},
-                {provide: ProjectService, useValue: {createQueryAbortStream: (): typeof NEVER => NEVER}},
+                {provide: ProjectService, useValue: {createQueryAbortStream: (): Subject<string> => queryAborts}},
                 {provide: NotificationService, useValue: {error: (): void => undefined}},
                 {provide: SpatialReferenceService, useValue: {}},
             ],
@@ -220,6 +228,25 @@ describe('OGC map tile resolution cutoff', () => {
         await vi.advanceTimersByTimeAsync(1);
         enqueueTiles(4).queue.loadMoreTiles(16, 16);
         expect(tileRequests).toHaveLength(1);
+    });
+
+    it('does not request the tiles of the date before again while a picked date waits', async () => {
+        await enableZoomDebounce();
+        enqueueTiles(4).queue.loadMoreTiles(16, 16);
+        expect(tileRequests).toHaveLength(1);
+        // picking a date aborts the tiles of the date before at once, while the source of that date stays
+        hold.set(true);
+        queryAborts.next('time changed');
+        expect(tileRequests[0].aborted).toBe(true);
+        await vi.advanceTimersByTimeAsync(0);
+        enqueueTiles(4).queue.loadMoreTiles(16, 16);
+        expect(tileRequests).toHaveLength(1);
+
+        hold.set(false);
+        fixture.detectChanges();
+        await vi.advanceTimersByTimeAsync(0);
+        enqueueTiles(4).queue.loadMoreTiles(16, 16);
+        expect(tileRequests).toHaveLength(2);
     });
 
     it('keeps an in-flight request of a tile when panning starts', async () => {
@@ -619,7 +646,7 @@ describe('OGC map tile projection switching', () => {
             providers: [
                 MapService,
                 {provide: BackendService, useValue: {ogcApiBaseUrl: 'https://example.com/ogc'}},
-                {provide: CoreConfig, useValue: {...DEFAULT_CORE_CONFIG, DELAYS: {...DEFAULT_CORE_CONFIG.DELAYS, ZOOM_DEBOUNCE: 0}}},
+                {provide: CoreConfig, useValue: DEFAULT_CORE_CONFIG},
                 {provide: ProjectService, useValue: {createQueryAbortStream: vi.fn().mockReturnValue(NEVER)}},
                 {provide: NotificationService, useValue: {error: vi.fn()}},
                 {provide: SpatialReferenceService, useValue: {getSpatialReferenceSpecification: vi.fn().mockReturnValue(of(undefined))}},

@@ -108,6 +108,7 @@ describe('EOdyssey debug reprojection', () => {
                         timeStep: signal({durationAmount: 1, durationUnit: 'day'}),
                         time: signal(new Time(Date.UTC(2026, 3, 10))),
                         requestTime: signal(new Time(Date.UTC(2026, 3, 9))),
+                        requestTimePending: signal(false),
                         dateWithData: vi.fn(),
                     },
                 },
@@ -167,6 +168,16 @@ describe('EOdyssey debug reprojection', () => {
         fixture.detectChanges();
         const time = fixture.debugElement.query(By.css('geoengine-ol-ogc-api-map-tile-layer')).properties['time'] as Time;
         expect(time.start.valueOf()).toBe(Date.UTC(2026, 3, 9));
+    });
+
+    it('holds the imagery and shows that it loads while a picked date waits', () => {
+        fixture.detectChanges();
+        const pending = TestBed.inject(FootprintsService).requestTimePending as WritableSignal<boolean>;
+        const layer = fixture.debugElement.query(By.css('geoengine-ol-ogc-api-map-tile-layer'));
+        expect(layer.properties['holdRequests']).toBe(pending);
+        expect(fixture.componentInstance.isLoading()).toBe(false);
+        pending.set(true);
+        expect(fixture.componentInstance.isLoading()).toBe(true);
     });
 
     function selectFrontend(): void {

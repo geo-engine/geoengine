@@ -98,6 +98,8 @@ export class MainComponent {
     readonly currentTime = toSignal(this.projectService.getTimeStream());
     /** The date of the imagery, which waits until picking dates has rested, see `FootprintsService.requestTime`. */
     readonly imageryTime = this.footprintsService.requestTime;
+    /** A date is picked whose imagery waits: no tiles of the date before load meanwhile, see `imageryTime`. */
+    readonly imageryTimePending = this.footprintsService.requestTimePending;
 
     // Temporary comparison controls, enabled by the router's `debug` query parameter.
     readonly debug = input(false, {transform: booleanAttribute});
@@ -210,7 +212,7 @@ export class MainComponent {
     readonly isLoading = computed(
         () =>
             this.eodysseyLayerService.catalogueLoading() ||
-            (this.tileLoading() && !this.zoomRequired()) ||
+            ((this.tileLoading() || this.imageryTimePending()) && !this.zoomRequired()) ||
             this.footprintsService.overlayLoading(),
     );
 
@@ -345,11 +347,12 @@ export class MainComponent {
     async downloadMapImage(): Promise<void> {
         if (this.mapImageLoading()) return;
 
-        const [currentDate] = (this.currentTime()?.toString() ?? new Date().toISOString()).split('T');
+        // the date of the imagery on the map, which waits for a picked date, see `imageryTime`
+        const [currentDate] = (this.imageryTime()?.toString() ?? new Date().toISOString()).split('T');
         const currentLayer = this.layersReverse().at(-1)?.name ?? 'eodyssey-map';
         const citation = replaceCitationPlaceholders(
             this.eodysseyLayerService.appliedDataSource()?.citation ?? '',
-            this.currentTime() ?? new Date(),
+            this.imageryTime() ?? new Date(),
         );
 
         this.mapImageLoading.set(true);

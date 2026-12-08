@@ -125,6 +125,16 @@ describe('ViewDebounce', () => {
         expect(onPause).toHaveBeenLastCalledWith(undefined);
     });
 
+    it('keeps the pause through an animation that starts just before the delay ends', async () => {
+        view.setCenter([100, 100]);
+        await vi.advanceTimersByTimeAsync(399);
+        view.animate({zoom: 7, duration: 800});
+        await vi.advanceTimersByTimeAsync(1);
+        expect(onPause).not.toHaveBeenCalledWith(undefined);
+        await vi.advanceTimersByTimeAsync(1300);
+        expect(onPause).toHaveBeenLastCalledWith(undefined);
+    });
+
     it('waits through a zoom animation and the delay after its final frame', async () => {
         view.animate({zoom: 7, duration: 800});
         await vi.advanceTimersByTimeAsync(800);

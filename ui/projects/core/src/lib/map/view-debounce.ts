@@ -44,11 +44,12 @@ export class ViewDebounce {
                 moved();
                 if (started) onChange('pan');
             }),
-            // View hints emit change when a gesture or animation ends, even without a new center or resolution.
+            // View hints emit change when a gesture or animation starts or ends, even without a new center or resolution.
             view.on('change', () => {
                 const interactionEnded = this.interaction && !view.getInteracting();
-                this.interaction &&= view.getInteracting();
-                this.animation &&= view.getAnimating();
+                // also a gesture or an animation that starts while paused, before it changes the view
+                this.interaction = view.getInteracting();
+                this.animation = view.getAnimating();
                 if (interactionEnded) {
                     // endInteraction clears its hint before starting the constrained zoom or kinetic pan animation.
                     // Keep the gate closed until that synchronous transition has finished.
