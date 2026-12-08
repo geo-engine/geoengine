@@ -180,13 +180,6 @@ $_corners: (
                 container-shape: 0,
             )
         );
-
-        // the active list item is a rectangle, as in Material 2, instead of a pill
-        @include mat.list-overrides(
-            (
-                active-indicator-shape: 0,
-            )
-        );
     }
 
     // Keep `color="primary|accent|warn"` of the shared libraries working: accent maps to tertiary, warn to error
