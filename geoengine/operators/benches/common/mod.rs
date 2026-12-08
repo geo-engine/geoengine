@@ -866,6 +866,7 @@ pub fn native_reader() -> Arc<geoengine_operators::source::native_read::NativeRa
             trusted_hosts: vec!["*".to_string()],
         },
         fallback_ttl: Duration::from_secs(3600),
+        local_files: false,
     };
     Arc::new(NativeRasterReader::new(&config, std::iter::empty()))
 }

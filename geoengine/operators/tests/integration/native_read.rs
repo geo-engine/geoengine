@@ -77,6 +77,7 @@ fn config() -> NativeReaderConfig {
             trusted_hosts: Vec::new(),
         },
         fallback_ttl: Duration::from_secs(60),
+        local_files: false,
     }
 }
 
