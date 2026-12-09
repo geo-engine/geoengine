@@ -656,7 +656,10 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - name: Install Dependencies
-        run: just ui install --with-deps
+        run: |
+          # Playwright calls apt itself, so `-o Acquire::Retries` cannot be passed on the command line
+          echo 'Acquire::Retries "5";' > /etc/apt/apt.conf.d/80-retries
+          just ui install --with-deps
       - run: just ui test --ci
       # TODO: coverage for UI tests
       - name: Download binaries
