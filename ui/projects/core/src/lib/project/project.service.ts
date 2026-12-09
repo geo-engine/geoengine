@@ -43,6 +43,7 @@ import {
     ProcessingGraphsService,
     PlotsService,
     PROJECTS_PROVIDER_ID,
+    Session,
 } from '@geoengine/common';
 import {LoadingState} from './loading-state.model';
 import {LayerState, LayerStateContext, ProjectLayerState} from './project-layer-state';
@@ -54,7 +55,6 @@ import {CoreConfig} from '../config.service';
 import {MapService} from '../map/map.service';
 import type {TileLoadState} from '../map/tile-loader';
 import {SpatialReferenceService} from '../spatial-references/spatial-reference.service';
-import {Session} from '../users/session.model';
 import {getProjectionTarget} from '../util/spatial_reference';
 
 export type FeatureId = string | number;
