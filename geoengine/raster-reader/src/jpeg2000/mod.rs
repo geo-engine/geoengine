@@ -2,7 +2,7 @@
 //! the tile's tile-parts, up to the resolutions it needs) and hands the bytes to a
 //! [`TileDecoder`].
 //!
-//! What it reads: one quality layer, progression LRCP or RLCP, tiles that halve evenly at every
+//! What it reads: the progressions and layers of the index module's doc, tiles that halve evenly at every
 //! level, and one component or several of the same precision without subsampling, each a band. A tile may be one tile-part or several; the reader's module says how
 //! it finds them and when a file is left to GDAL.
 

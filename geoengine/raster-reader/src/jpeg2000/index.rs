@@ -4,12 +4,13 @@
 //! does no I/O: each step takes the bytes read so far, starting at a known file offset, and either
 //! returns its result or how many bytes it needs, so the reader fetches exactly those.
 //!
-//! Supported is the layout of Sentinel-2: one quality layer, progression LRCP or RLCP, and one
-//! component or several of the same precision without subsampling (the true colour image).
+//! Supported is the layout of Sentinel-2 and similar ones: progression LRCP with one quality
+//! layer, RLCP or RPCL with any, PCRL and CPRL with one component and one precinct per resolution;
+//! one component or several of the same precision without subsampling (the true colour image).
 //! Anything else is `Unsupported`, so the file is read with GDAL.
 //!
-//! With one layer, both progressions store a tile's packets by resolution, coarsest first, with
-//! the packets of all components of a resolution together. So a decode that drops resolutions needs only the first packets of the tile,
+//! These store a tile's packets by resolution, coarsest first, with the packets of all layers and
+//! components of a resolution together. So a decode that drops resolutions needs only the first packets of the tile,
 //! and the packet lengths in PLT markers say how many bytes those are. A tile may be stored in
 //! several tile-parts, e.g. one per resolution: its packets are those of its parts, in the order
 //! of the parts. Which parts a read needs is decided in the reader; [`cut_out`] joins them.
@@ -28,6 +29,11 @@ const PPM: u16 = 0xFF60;
 const PPT: u16 = 0xFF61;
 const SOT: u16 = 0xFF90;
 const SOD: u16 = 0xFF93;
+
+/// Progression orders: layer, resolution, position or component first.
+const LRCP: u8 = 0;
+const RPCL: u8 = 2;
+const CPRL: u8 = 4;
 const EOC: u16 = 0xFFD9;
 
 /// The most bytes a main header or tile-part header may take.
@@ -58,6 +64,8 @@ pub struct MainHeader {
     pub components: u16,
     pub precision: u8,
     pub signed: bool,
+    /// quality layers, all of which a read decodes
+    pub layers: u16,
     /// decomposition levels; a decode can drop up to this many resolutions
     pub levels: u8,
     /// `(PPx, PPy)` per resolution, coarsest first
@@ -97,7 +105,7 @@ impl MainHeader {
     }
 
     /// Packets of the resolutions `0..=resolution` of `tile`, of all components: with one layer,
-    /// LRCP and RLCP both store them first.
+    /// the progressions read here store them first.
     pub fn packets_up_to(&self, tile: u32, resolution: u8) -> u64 {
         let (x0, y0, x1, y1) = self.tile_area(tile);
         (0..=resolution.min(self.levels))
@@ -117,6 +125,7 @@ impl MainHeader {
             })
             .sum::<u64>()
             * u64::from(self.components)
+            * u64::from(self.layers)
     }
 }
 
@@ -333,9 +342,10 @@ pub fn main_header(
         let Some(siz) = siz else {
             return Err(b.invalid("no SIZ marker"));
         };
-        let Some((levels, precincts)) = cod else {
+        let Some(cod) = cod else {
             return Err(b.invalid("no COD marker"));
         };
+        cod.check_by_resolution(location, &siz)?;
         // a decode holds the samples of all components
         let tile_samples =
             u64::from(siz.tile.0) * u64::from(siz.tile.1) * u64::from(siz.components);
@@ -360,8 +370,9 @@ pub fn main_header(
             components: siz.components,
             precision: siz.precision,
             signed: siz.signed,
-            levels,
-            precincts,
+            layers: cod.layers,
+            levels: cod.levels,
+            precincts: cod.precincts,
             tile_parts,
             segments,
             first_tile_part: position,
@@ -447,8 +458,47 @@ fn parse_siz(b: &Window, body: &[u8]) -> Result<Siz, Stop> {
     Ok(siz)
 }
 
-/// Decomposition levels and precinct sizes.
-fn parse_cod(b: &Window, body: &[u8]) -> Result<(u8, Vec<(u8, u8)>), Stop> {
+/// What the reader needs of the COD marker.
+struct Cod {
+    order: u8,
+    layers: u16,
+    levels: u8,
+    /// `(PPx, PPy)` per resolution, coarsest first
+    precincts: Vec<(u8, u8)>,
+}
+
+impl Cod {
+    /// Whether the tiles store their packets by resolution, so that a level needs only the first
+    /// ones: LRCP goes by layer first, PCRL and CPRL by position or component, so these only with
+    /// one of each.
+    fn check_by_resolution(&self, location: &str, siz: &Siz) -> Result<(), Stop> {
+        if self.order == LRCP && self.layers != 1 {
+            return Err(unsupported(
+                location,
+                &format!("progression LRCP with {} quality layers", self.layers),
+            ));
+        }
+        let one_precinct = |(r, &(ppx, ppy)): (usize, &(u8, u8))| {
+            let d = 1_u64 << (usize::from(self.levels) - r);
+            u64::from(siz.size.0).div_ceil(d) <= 1 << ppx
+                && u64::from(siz.size.1).div_ceil(d) <= 1 << ppy
+        };
+        if self.order > RPCL
+            && (siz.components > 1 || !self.precincts.iter().enumerate().all(one_precinct))
+        {
+            return Err(unsupported(
+                location,
+                &format!(
+                    "progression order {} with several components or precincts",
+                    self.order
+                ),
+            ));
+        }
+        Ok(())
+    }
+}
+
+fn parse_cod(b: &Window, body: &[u8]) -> Result<Cod, Stop> {
     if body.len() < 10 {
         return Err(b.invalid("a short COD marker"));
     }
@@ -458,14 +508,14 @@ fn parse_cod(b: &Window, body: &[u8]) -> Result<(u8, Vec<(u8, u8)>), Stop> {
         u16::from_be_bytes([body[2], body[3]]),
         body[5],
     );
-    if order > 1 {
+    if order > CPRL {
         return Err(unsupported(
             b.location,
             &format!("progression order {order}"),
         ));
     }
-    if layers != 1 {
-        return Err(unsupported(b.location, &format!("{layers} quality layers")));
+    if layers == 0 {
+        return Err(b.invalid("no quality layers"));
     }
     if levels > MAX_LEVELS {
         return Err(b.invalid("more decomposition levels than the standard allows"));
@@ -479,7 +529,12 @@ fn parse_cod(b: &Window, body: &[u8]) -> Result<(u8, Vec<(u8, u8)>), Stop> {
             .ok_or_else(|| b.invalid("a COD marker without its precinct sizes"))?;
         sizes.iter().map(|p| (p & 0x0F, p >> 4)).collect()
     };
-    Ok((levels, precincts))
+    Ok(Cod {
+        order,
+        layers,
+        levels,
+        precincts,
+    })
 }
 
 /// `(tile, length)` of every tile-part, from the TLM marker bodies in index order.

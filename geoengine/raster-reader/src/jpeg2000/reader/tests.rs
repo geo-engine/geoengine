@@ -134,12 +134,20 @@ async fn it_opens_a_small_file_with_one_request() {
 #[tokio::test]
 async fn it_refuses_what_it_does_not_read() {
     let dir = tempfile::tempdir().unwrap();
-    let rpcl = write(
+    // the packets of a resolution are not together in these
+    let pcrl = write(
         dir.path(),
-        "rpcl.jp2",
+        "pcrl.jp2",
+        (300, 260),
+        3,
+        &["BLOCKXSIZE=128", "BLOCKYSIZE=128", "PROGRESSION=PCRL"],
+    );
+    let layers = write(
+        dir.path(),
+        "layers.jp2",
         (300, 260),
         1,
-        &["BLOCKXSIZE=128", "BLOCKYSIZE=128", "PROGRESSION=RPCL"],
+        &["BLOCKXSIZE=128", "BLOCKYSIZE=128", "QUALITY=50,100"],
     );
     // GDAL reads tiles under 32 pixels as one block, and the alpha band as a mask
     let small_tiles = write(
@@ -156,8 +164,8 @@ async fn it_refuses_what_it_does_not_read() {
         4,
         &["BLOCKXSIZE=128", "BLOCKYSIZE=128", "ALPHA=YES"],
     );
-    let (_served, server) = serve(&[&rpcl, &small_tiles, &alpha]);
-    for name in ["rpcl.jp2", "small_tiles.jp2", "alpha.jp2"] {
+    let (_served, server) = serve(&[&pcrl, &layers, &small_tiles, &alpha]);
+    for name in ["pcrl.jp2", "layers.jp2", "small_tiles.jp2", "alpha.jp2"] {
         let error = Jp2::open(&store(Arc::new(NoDecoder)), &location(&server, name))
             .await
             .unwrap_err();
@@ -486,10 +494,42 @@ mod decoded {
             &[&tiles[..], &["TLM=YES"]].concat(),
         );
         let plain = write(dir.path(), "plain.jp2", (700, 520), 1, &tiles);
-        let (_served, server) = serve(&[&indexed, &plain]);
+        // resolution first, so a level needs the first packets also with several layers
+        let rpcl = write(
+            dir.path(),
+            "rpcl.jp2",
+            (700, 520),
+            3,
+            &[&tiles[..], &["PROGRESSION=RPCL", "QUALITY=50,100"]].concat(),
+        );
+        let rlcp = write(
+            dir.path(),
+            "rlcp.jp2",
+            (700, 520),
+            1,
+            &[&tiles[..], &["PROGRESSION=RLCP", "QUALITY=20,50,100"]].concat(),
+        );
+        let pcrl = write(
+            dir.path(),
+            "pcrl.jp2",
+            (700, 520),
+            1,
+            &[
+                &tiles[..],
+                &[
+                    "PROGRESSION=PCRL",
+                    "QUALITY=50,100",
+                    // one precinct per resolution, GDAL's are 512 pixels
+                    "PRECINCTS={1024,1024}",
+                ],
+            ]
+            .concat(),
+        );
+        let (_served, server) = serve(&[&indexed, &plain, &rpcl, &rlcp, &pcrl]);
         let store = store(Arc::new(OpenJpeg::default()));
-        assert_levels_equal_gdal(&store, &server, &indexed).await;
-        assert_levels_equal_gdal(&store, &server, &plain).await;
+        for path in [&indexed, &plain, &rpcl, &rlcp, &pcrl] {
+            assert_levels_equal_gdal(&store, &server, path).await;
+        }
     }
 
     /// Files of three components, as Sentinel-2's true colour image: every band of every level

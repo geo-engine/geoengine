@@ -61,7 +61,7 @@ tile_shape_pixels_y = 512
 # the formats of the remote files read this way: "tif" (COG; files named .tif or .tiff; of files
 # with several bands, a read of one band downloads only its blocks if each band has blocks of its
 # own, INTERLEAVE=BAND or TILE, and all bands if they are interleaved by pixel) and "jp2" (JPEG
-# 2000 in the layout of Sentinel-2: one band, one quality layer, packet lengths in PLT markers;
+# 2000 in layouts like Sentinel-2's: packets stored by resolution, packet lengths in PLT markers;
 # tiles may be split into tile-parts, e.g. one per resolution, of which a coarse level then
 # downloads only the first; without a tile index (TLM), the parts of a tile must follow each
 # other); empty: none, every file is read with GDAL. A file of a listed format that the reader

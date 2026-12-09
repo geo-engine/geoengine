@@ -77,10 +77,11 @@ pub(crate) fn write_jpeg2000<T: GdalType + Copy>(
             .unwrap();
     }
     let path = dir.join(name);
+    // GDAL takes the first value of an option, so those of the caller come first
     let options = RasterCreationOptions::from_iter(
-        ["REVERSIBLE=YES", "QUALITY=100"]
+        options
             .iter()
-            .chain(options)
+            .chain(&["REVERSIBLE=YES", "QUALITY=100"])
             .map(|o| (*o).to_string()),
     );
     dataset
