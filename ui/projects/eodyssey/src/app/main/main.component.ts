@@ -38,6 +38,8 @@ import {
     SpatialReferenceService,
     TMSId,
     WGS_84,
+    mapImageDownload,
+    mapImageFilename,
 } from '@geoengine/core';
 import {mapExtentMaxResolution, zoomBelowResolution} from './map-extent';
 import {MeasureDirective, MeasurementType} from './measure.directive';
@@ -271,7 +273,7 @@ export class MainComponent {
 
     readonly MeasurementType = MeasurementType;
 
-    readonly mapImageLoading = signal(false);
+    readonly mapImage = mapImageDownload();
 
     constructor() {
         // The selected preset, so availability is shown before the visualization is applied. None while the presets of a
@@ -399,28 +401,11 @@ export class MainComponent {
      * Downloads the current map view as an image.
      */
     async downloadMapImage(): Promise<void> {
-        if (this.mapImageLoading()) return;
+        const time = this.currentTime();
+        const citation = replaceCitationPlaceholders(this.eodysseyLayerService.appliedDataSource()?.citation ?? '', time ?? new Date());
+        const filename = mapImageFilename(time?.toString(), this.layersReverse().at(-1)?.name, 'eodyssey-map');
 
-        const [currentDate] = (this.currentTime()?.toString() ?? new Date().toISOString()).split('T');
-        const currentLayer = this.layersReverse().at(-1)?.name ?? 'eodyssey-map';
-        const citation = replaceCitationPlaceholders(
-            this.eodysseyLayerService.appliedDataSource()?.citation ?? '',
-            this.currentTime() ?? new Date(),
-        );
-
-        this.mapImageLoading.set(true);
-
-        try {
-            const mapImage = await this.mapComponent().mapAsImage();
-            const mapImageWithCitation = await addCitationToMapImage(mapImage, citation);
-            const link = document.createElement('a');
-            link.href = mapImageWithCitation;
-            link.download = `${currentDate}_${currentLayer.replace(/[^\p{L}\p{N}._-]+/gu, '_')}.png`;
-            link.click();
-            link.remove();
-        } finally {
-            this.mapImageLoading.set(false);
-        }
+        await this.mapImage.download(this.mapComponent(), filename, (mapImage) => addCitationToMapImage(mapImage, citation));
     }
 
     /** The loaded date with scenes nearest to the selected one, the later one of two as near. */

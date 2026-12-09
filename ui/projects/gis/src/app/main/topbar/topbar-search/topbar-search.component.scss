@@ -1,7 +1,12 @@
 :host {
     display: flex;
     justify-content: flex-end;
-    min-width: 0;
+    min-width: min-content; // the search button keeps its size, so that the top bar becomes more compact instead
+}
+
+:host(.with-input) {
+    min-width: 12rem;
+    justify-content: center;
 }
 
 .search-field {

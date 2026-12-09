@@ -49,6 +49,7 @@ export * from './lib/layers/symbology/symbology-creator/symbology-creator.compon
 export * from './lib/layers/symbology/symbology-editor/symbology-editor.component';
 export * from './lib/logo.component';
 export * from './lib/map/map-container/map-container.component';
+export * from './lib/map/map-image/map-image';
 export type {ViewPadding} from './lib/map/map-container/map-utils';
 export * from './lib/map/map-overlay/map-overlay.component';
 export * from './lib/map/map-info/map-info.component';

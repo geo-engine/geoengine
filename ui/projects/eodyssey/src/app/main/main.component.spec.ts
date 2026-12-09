@@ -15,7 +15,7 @@ import {fromLonLat} from 'ol/proj';
 import View from 'ol/View';
 import {of} from 'rxjs';
 import {afterEach, beforeEach, describe, expect, it, Mock, vi} from 'vitest';
-import {LayersService, SpatialReference, Time, UserService} from '@geoengine/common';
+import {LayersService, NotificationService, SpatialReference, Time, UserService} from '@geoengine/common';
 import {
     CoreModule,
     DEFAULT_CORE_CONFIG,
@@ -66,6 +66,7 @@ describe('EOdyssey debug reprojection', () => {
             providers: [
                 provideRouter([]),
                 {provide: AppConfig, useValue: DEFAULT_CORE_CONFIG},
+                {provide: NotificationService, useValue: {error: vi.fn()}},
                 {
                     provide: MapService,
                     useValue: {

@@ -1,31 +1,31 @@
+@use '../../../../styles/card';
+
 :host {
     display: flex;
     flex-direction: column;
     height: 100%;
     min-height: 0;
+
+    // the lists of the panels are as dense as the layer list, instead of the large default of M3
+    --mat-list-list-item-label-text-size: var(--mat-sys-body-medium-size);
+    --mat-list-list-item-label-text-line-height: var(--mat-sys-body-medium-line-height);
+    --mat-list-list-item-label-text-tracking: var(--mat-sys-body-medium-tracking);
+    --mat-list-list-item-supporting-text-size: var(--mat-sys-body-small-size);
+    --mat-list-list-item-supporting-text-line-height: var(--mat-sys-body-small-line-height);
+    --mat-list-list-item-supporting-text-tracking: var(--mat-sys-body-small-tracking);
+    --mat-list-list-item-one-line-container-height: 44px;
+    --mat-list-list-item-two-line-container-height: 56px;
+    --mat-list-list-item-leading-icon-size: 20px;
+    // e.g., the breadcrumbs of the data catalog, which would not fit into the panel
+    --mat-button-outlined-horizontal-padding: 12px;
 }
 
 // the same header as the other cards over the map
 .header {
-    flex: none;
-    display: flex;
-    align-items: center;
-    gap: 0.25rem;
-    height: 56px;
-    padding: 0 10px 0 1rem; // the title and the icons 16px from the edge, with icon buttons of 36px
+    @include card.card-header;
 
     &:has(> button:first-child) {
         padding-left: 10px;
-    }
-
-    h2 {
-        flex: 1;
-        min-width: 0;
-        margin: 0;
-        overflow: hidden;
-        text-overflow: ellipsis;
-        white-space: nowrap;
-        font: var(--mat-sys-title-medium);
     }
 }
 
@@ -42,6 +42,43 @@ mat-toolbar {
     min-height: 0;
     width: 100%;
     overflow: auto;
+
+    // Material places the two lines of a list item on fixed baselines, for its large rows. In the smaller rows, the two
+    // lines are a block in the middle instead, with the same space above and below.
+    ::ng-deep .mdc-list-item--with-two-lines {
+        .mdc-list-item__content {
+            align-self: center;
+        }
+
+        .mdc-list-item__primary-text {
+            margin-bottom: 0;
+            line-height: var(--mat-sys-body-medium-line-height);
+
+            &::before,
+            &::after {
+                display: none;
+            }
+        }
+
+        .mdc-list-item__secondary-text {
+            margin: 0;
+            line-height: var(--mat-sys-body-small-line-height);
+
+            &::before {
+                display: none;
+            }
+        }
+
+        .mdc-list-item__start {
+            margin-top: calc((var(--mat-list-list-item-two-line-container-height) - var(--mat-list-list-item-leading-icon-size)) / 2);
+        }
+    }
+
+    ::ng-deep .mat-mdc-subheader {
+        margin: 1rem 1rem 0.25rem;
+        font: var(--mat-sys-title-small);
+        color: var(--mat-sys-on-surface-variant);
+    }
 }
 
 .search-form {

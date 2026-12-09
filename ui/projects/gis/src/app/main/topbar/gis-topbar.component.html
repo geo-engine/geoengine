@@ -1,0 +1,48 @@
+<mat-toolbar [class.minimal]="isMinimal()">
+    @if (!isMinimal()) {
+        <img [src]="config.BRANDING.LOGO_URL" class="logo" alt="" />
+
+        <div class="divider"></div>
+    }
+
+    <geoengine-small-time-interaction [showSteps]="!isMinimal()"></geoengine-small-time-interaction>
+
+    <geoengine-topbar-search
+        class="search"
+        [operators]="navigation().operators"
+        [isInputVisible]="isSearchInputVisible()"
+    ></geoengine-topbar-search>
+
+    @if (areToolsCollapsed()) {
+        <geoengine-navigation class="tools" [buttons]="navigation().menuButtons()" [collapsed]="true"></geoengine-navigation>
+    } @else {
+        <geoengine-navigation class="tools" [buttons]="navigation().toolButtons()" [labelled]="areToolsLabelled()"></geoengine-navigation>
+
+        <geoengine-navigation class="utilities" [buttons]="navigation().utilityButtons"></geoengine-navigation>
+    }
+
+    <!-- the workspace and the account belong together -->
+    <div class="workspace-pill">
+        <geoengine-navigation class="account" [buttons]="navigation().accountButtons"></geoengine-navigation>
+    </div>
+
+    @if (config.BRANDING.HOMEPAGE; as homepage) {
+        @if (!isMinimal()) {
+            <a [href]="homepage.URL" mat-flat-button class="homepage-button" [matTooltip]="homepage.BUTTON_TOOLTIP_TEXT">
+                <mat-icon>keyboard_return</mat-icon>
+                <img [src]="homepage.BUTTON_IMAGE_URL" [alt]="homepage.BUTTON_ALT_TEXT" />
+            </a>
+        } @else {
+            <!-- without its image, e.g., on phones -->
+            <a
+                [href]="homepage.URL"
+                mat-icon-button
+                class="homepage-button"
+                [attr.aria-label]="homepage.BUTTON_ALT_TEXT"
+                [matTooltip]="homepage.BUTTON_TOOLTIP_TEXT"
+            >
+                <mat-icon>keyboard_return</mat-icon>
+            </a>
+        }
+    }
+</mat-toolbar>

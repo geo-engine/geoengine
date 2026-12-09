@@ -1,4 +1,4 @@
-import {DestroyRef, inject} from '@angular/core';
+import {DestroyRef, afterNextRender, inject} from '@angular/core';
 import {takeUntilDestroyed} from '@angular/core/rxjs-interop';
 import {MatDialog} from '@angular/material/dialog';
 import {ActivatedRoute, ParamMap} from '@angular/router';
@@ -100,10 +100,14 @@ function openCollectionOrSplashDialog(config: VatConfig): void {
         }
     };
 
-    route.queryParamMap
-        .pipe(
-            mergeMap((params) => openDialog(params)),
-            takeUntilDestroyed(inject(DestroyRef)),
-        )
-        .subscribe();
+    const destroyRef = inject(DestroyRef);
+
+    afterNextRender(() => {
+        route.queryParamMap
+            .pipe(
+                mergeMap((params) => openDialog(params)),
+                takeUntilDestroyed(destroyRef),
+            )
+            .subscribe();
+    });
 }

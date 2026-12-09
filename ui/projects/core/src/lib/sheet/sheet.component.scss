@@ -1,3 +1,4 @@
+@use '../../../styles/card';
 @use '../../../styles/motion';
 
 :host {
@@ -9,9 +10,7 @@
     flex-direction: column;
     overflow: hidden;
 
-    border-radius: var(--mat-sys-corner-large);
-    background-color: var(--mat-sys-surface);
-    box-shadow: var(--mat-sys-level2);
+    @include card.card;
 
     // it slides up from the bottom edge of the map, and the panels above it make room at the same time
     @include motion.hidden-transition(0 calc(100% + var(--overlay-gap, 0px)), auto 0 0 0);

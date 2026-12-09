@@ -1,0 +1,27 @@
+<geoengine-zoom-handles class="map-controls" orientation="vertical" (zoomIn)="map().zoomIn()" (zoomOut)="map().zoomOut()">
+    @let mapMode = layoutService.mapMode();
+    <button
+        mat-icon-button
+        [attr.aria-label]="mapMode ? 'Exit map mode' : 'Map mode'"
+        [attr.aria-pressed]="mapMode"
+        [matTooltip]="mapMode ? 'Exit map mode' : 'Map mode: hide all panels'"
+        matTooltipPosition="before"
+        (click)="toggleMapMode()"
+    >
+        <mat-icon>{{ mapMode ? 'fullscreen_exit' : 'fullscreen' }}</mat-icon>
+    </button>
+    <button
+        mat-icon-button
+        aria-label="Download the map as an image"
+        matTooltip="Download the map as an image"
+        matTooltipPosition="before"
+        [disabled]="mapImage.loading()"
+        (click)="downloadMapImage()"
+    >
+        @if (mapImage.loading()) {
+            <mat-spinner diameter="20"></mat-spinner>
+        } @else {
+            <mat-icon>download</mat-icon>
+        }
+    </button>
+</geoengine-zoom-handles>

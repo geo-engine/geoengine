@@ -31,6 +31,8 @@ describe('VAT flavor', () => {
         const initializeFlavor = APP_FLAVOR.initialize;
         expect(initializeFlavor).toBeDefined();
         TestBed.runInInjectionContext(() => initializeFlavor?.(config));
+        expect(open).not.toHaveBeenCalled(); // the dialogs wait for the view to be rendered
+        TestBed.tick();
 
         return {open, getLayerCollectionItems, error};
     }
