@@ -135,6 +135,15 @@ impl Location {
         }
     }
 
+    /// The file whose name is this one's with `suffix` after it, in the same store.
+    pub(crate) fn with_suffix(&self, suffix: &str) -> Option<Self> {
+        let path = Path::parse(format!("{}{suffix}", self.path)).ok()?;
+        Some(Self {
+            store: self.store.clone(),
+            path,
+        })
+    }
+
     pub(crate) fn is_local(&self) -> bool {
         self.store.kind == StoreKind::Local
     }

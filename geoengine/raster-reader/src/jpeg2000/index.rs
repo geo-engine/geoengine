@@ -71,8 +71,9 @@ pub struct MainHeader {
     pub one_bit: Option<u16>,
     /// quality layers, all of which a read decodes
     pub layers: u16,
-    /// whether packet headers end with EPH markers
-    pub eph: bool,
+    /// whether a read of a coarse level also needs all of a tile: its packets are not stored by
+    /// resolution, the progression changes (POC), or packet headers end with EPH markers
+    pub whole_tiles: bool,
     /// decomposition levels; a decode can drop up to this many resolutions
     pub levels: u8,
     /// `(PPx, PPy)` per resolution, coarsest first
@@ -151,6 +152,9 @@ pub struct TilePart {
     pub packets: Vec<u32>,
     /// file offset of its first packet, after SOD
     pub data: u64,
+    /// whether it states a coding style or progression of the tile's own, so that a read needs
+    /// all of the tile
+    pub own_coding: bool,
 }
 
 impl TilePart {
@@ -315,6 +319,7 @@ pub fn main_header(
         let mut siz = None;
         let mut cod = None;
         let mut tlm = Vec::new();
+        let mut changes_progression = false;
         let mut segments = Vec::new();
         loop {
             if position - start > MAX_HEADER_BYTES {
@@ -343,7 +348,7 @@ pub fn main_header(
                         "a component's own coding style (COC)",
                     ));
                 }
-                POC => return Err(unsupported(location, "progression order changes (POC)")),
+                POC => changes_progression = true,
                 PPM => return Err(unsupported(location, "packed packet headers (PPM)")),
                 _ => {}
             }
@@ -358,7 +363,7 @@ pub fn main_header(
         let Some(cod) = cod else {
             return Err(b.invalid("no COD marker"));
         };
-        cod.check_by_resolution(location, &siz)?;
+        let whole_tiles = changes_progression || cod.eph || !cod.by_resolution(&siz);
         // a decode holds the samples of all components
         let tile_samples =
             u64::from(siz.tile.0) * u64::from(siz.tile.1) * u64::from(siz.components);
@@ -385,7 +390,7 @@ pub fn main_header(
             one_bit: siz.one_bit,
             signed: siz.signed,
             layers: cod.layers,
-            eph: cod.eph,
+            whole_tiles,
             levels: cod.levels,
             precincts: cod.precincts,
             tile_parts,
@@ -498,30 +503,17 @@ impl Cod {
     /// Whether the tiles store their packets by resolution, so that a level needs only the first
     /// ones: LRCP goes by layer first, PCRL and CPRL by position or component, so these only with
     /// one of each.
-    fn check_by_resolution(&self, location: &str, siz: &Siz) -> Result<(), Stop> {
-        if self.order == LRCP && self.layers != 1 {
-            return Err(unsupported(
-                location,
-                &format!("progression LRCP with {} quality layers", self.layers),
-            ));
-        }
+    fn by_resolution(&self, siz: &Siz) -> bool {
         let one_precinct = |(r, &(ppx, ppy)): (usize, &(u8, u8))| {
             let d = 1_u64 << (usize::from(self.levels) - r);
             u64::from(siz.size.0).div_ceil(d) <= 1 << ppx
                 && u64::from(siz.size.1).div_ceil(d) <= 1 << ppy
         };
-        if self.order > RPCL
-            && (siz.components > 1 || !self.precincts.iter().enumerate().all(one_precinct))
-        {
-            return Err(unsupported(
-                location,
-                &format!(
-                    "progression order {} with several components or precincts",
-                    self.order
-                ),
-            ));
+        match self.order {
+            LRCP => self.layers == 1,
+            order if order <= RPCL => true,
+            _ => siz.components == 1 && self.precincts.iter().enumerate().all(one_precinct),
         }
-        Ok(())
     }
 }
 
@@ -642,6 +634,7 @@ pub fn tile_part(
     finish((|| {
         let (tile, length, index, count) = sot(&b, start, eoc)?;
         let mut packets = Vec::new();
+        let mut own_coding = false;
         let mut position = start + 12;
         loop {
             if position - start > MAX_HEADER_BYTES || position - start >= u64::from(length) {
@@ -657,6 +650,7 @@ pub fn tile_part(
                     count,
                     packets,
                     data: position + 2,
+                    own_coding,
                 });
             }
             let segment = u64::from(b.u16(position + 2)?);
@@ -678,10 +672,11 @@ pub fn tile_part(
                         }
                     }
                 }
-                COD | COC | POC => {
+                COD | POC => own_coding = true,
+                COC => {
                     return Err(unsupported(
                         location,
-                        "coding styles or progressions of a tile's own",
+                        "a component's own coding style in a tile (COC)",
                     ));
                 }
                 PPT => return Err(unsupported(location, "packed packet headers (PPT)")),

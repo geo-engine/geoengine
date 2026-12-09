@@ -9,7 +9,7 @@ mod tiff_reader;
 
 use crate::bytes::{ByteSource, Location, OpenFile, ReadStats};
 use crate::decode::DecodePool;
-use crate::error::{InvalidSnafu, LimitExceededSnafu, Result};
+use crate::error::{Error, InvalidSnafu, LimitExceededSnafu, Result};
 use crate::raster::{Block, Header, HeaderLimits, Pixels};
 use crate::to_usize;
 use crate::{RasterFile, RasterStore};
@@ -23,6 +23,7 @@ use blocks::{
     into_pixels,
 };
 use futures::FutureExt;
+use header::{Image, Role};
 use std::ops::Range;
 use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
@@ -34,19 +35,39 @@ use tiff_reader::{TiffReader, from_tiff};
 struct LevelIfds {
     data: ImageFileDirectory,
     mask: Option<ImageFileDirectory>,
-    /// from its first to the end of its last stored block, data and mask; a read of the level
-    /// reads ahead only within it
+    /// from its first to the end of its last stored block, data and the mask in the data's file;
+    /// a read of the level reads ahead only within it
     span: Option<Range<u64>>,
+    /// the files of the data and of the mask, as indices into the raster's files
+    data_file: usize,
+    mask_file: usize,
+    /// the bands a mask in a file of its own is for; `None` is all
+    mask_bands: Option<Vec<u16>>,
+}
+
+/// A file of a raster: the raster's own, or one next to it with its overviews or masks.
+#[derive(Debug)]
+struct TiffFile {
+    file: OpenFile,
+    endianness: Endianness,
 }
 
 /// An opened COG: its header and the IFDs of its levels and masks.
 #[derive(Debug)]
 pub struct Cog {
-    file: OpenFile,
+    /// the raster's own file first
+    files: Vec<TiffFile>,
     header: Header,
     ifds: Vec<LevelIfds>,
-    endianness: Endianness,
 }
+
+/// The files GDAL reads with a local `GeoTIFF` if they lie next to it: its overviews, its mask and
+/// the mask's overviews.
+const SIDECARS: [(&str, Role); 3] = [
+    (".ovr", Role::Overviews),
+    (".msk", Role::Masks),
+    (".msk.ovr", Role::Masks),
+];
 
 impl Cog {
     /// The raster's header.
@@ -56,12 +77,51 @@ impl Cog {
 
     /// The file it was opened from, in the version it had then.
     pub fn file(&self) -> &OpenFile {
-        &self.file
+        &self.files[0].file
     }
 
-    /// Reads and checks the header of `file`. The byte source fetched the file's start when it
-    /// was opened, so a COG's header usually costs no request of its own.
+    /// Reads and checks the header of `file`, and of the files next to a local one that GDAL
+    /// reads with it. The byte source fetched the file's start when it was opened, so a COG's
+    /// header usually costs no request of its own.
     async fn parse(source: Arc<ByteSource>, file: OpenFile, limits: HeaderLimits) -> Result<Self> {
+        let location = file.location().clone();
+        let mut opened = vec![(Role::Raster, file)];
+        // shortcut: a file that is added next to an opened raster is not seen before the raster
+        // changes or leaves the header cache
+        for (suffix, role) in SIDECARS.iter().filter(|_| location.is_local()) {
+            let Some(sidecar) = location.with_suffix(suffix) else {
+                continue;
+            };
+            match source.open(&sidecar, opened[0].1.fetch()).await {
+                Ok(file) => opened.push((*role, file)),
+                Err(Error::NotFound { .. }) => {}
+                Err(error) => return Err(error),
+            }
+        }
+        let (mut files, mut images) = (Vec::new(), Vec::new());
+        for (role, file) in opened {
+            let (endianness, ifds) = Self::read_ifds(source.clone(), file.clone()).await?;
+            let images_of_file = ifds.into_iter().map(|ifd| Image {
+                file: files.len(),
+                role,
+                ifd,
+            });
+            images.extend(images_of_file);
+            files.push(TiffFile { file, endianness });
+        }
+        let (header, ifds) = header::check(&location.to_string(), images, limits)?;
+        Ok(Self {
+            files,
+            header,
+            ifds,
+        })
+    }
+
+    /// The images (IFDs) of `file`.
+    async fn read_ifds(
+        source: Arc<ByteSource>,
+        file: OpenFile,
+    ) -> Result<(Endianness, Vec<ImageFileDirectory>)> {
         // reads ahead as much as the open fetched, so a header that fits costs no request
         let open_bytes = file.fetch().open_bytes;
         let reader = TiffReader::new(source, file.clone());
@@ -76,35 +136,30 @@ impl Cog {
         })
         .catch_unwind()
         .await;
-        let (meta, ifds) = match read {
-            Ok(read) => read.map_err(|e| from_tiff(&location, e))?,
-            Err(_) => {
-                return InvalidSnafu {
-                    location,
-                    message: "a header the TIFF parser panicked on".to_string(),
-                }
-                .fail();
+        match read {
+            Ok(read) => {
+                let (meta, ifds) = read.map_err(|e| from_tiff(&location, e))?;
+                Ok((meta.endianness(), ifds))
             }
-        };
-        let (header, ifds) = header::check(&location, ifds, limits)?;
-        Ok(Self {
-            file,
-            header,
-            ifds,
-            endianness: meta.endianness(),
-        })
+            Err(_) => InvalidSnafu {
+                location,
+                message: "a header the TIFF parser panicked on".to_string(),
+            }
+            .fail(),
+        }
     }
 
-    /// The decoded `blocks` of `band` (from 0) of the level in `ifd`.
+    /// The decoded `blocks` of `band` (from 0) of `level`.
     async fn fetch_band(
         &self,
         reader: &TiffReader,
         decode: &DecodePool,
-        ifd: &ImageFileDirectory,
+        level: &LevelIfds,
         band: u16,
         blocks: &[(u64, u64)],
         location: &str,
     ) -> Result<Vec<((u64, u64), TypedArray)>> {
+        let ifd = &level.data;
         let bands = self.header.bands;
         if bands == 1 {
             return fetch_and_decode(reader, decode, ifd, blocks, location).await;
@@ -121,7 +176,7 @@ impl Cog {
         }
         let band = Band {
             index: band,
-            endianness: self.endianness,
+            endianness: self.files[level.data_file].endianness,
             data_type: self.header.data_type,
         };
         fetch_and_decode_band(reader, decode, ifd, &band, blocks, location).await
@@ -148,8 +203,27 @@ impl RasterFile for Cog {
         x: Range<u64>,
         y: Range<u64>,
     ) -> Result<(Block, ReadStats)> {
+        let read = self.read(store, band, level, x, y).await;
+        if matches!(read, Err(Error::Changed { .. })) && self.files.len() > 1 {
+            // a file next to the raster may be the one that changed, which the next open of the
+            // raster would not see
+            store.cogs.forget(self.file()).await;
+        }
+        read
+    }
+}
+
+impl Cog {
+    async fn read(
+        &self,
+        store: &RasterStore,
+        band: u16,
+        level: usize,
+        x: Range<u64>,
+        y: Range<u64>,
+    ) -> Result<(Block, ReadStats)> {
         let (source, decode, limits) = (store.source.clone(), &store.decode, store.limits);
-        let location = self.file.location().to_string();
+        let location = self.file().location().to_string();
         let (Some(info), Some(ifds)) = (self.header.levels.get(level), self.ifds.get(level)) else {
             return InvalidSnafu {
                 location,
@@ -185,33 +259,39 @@ impl RasterFile for Cog {
         }
 
         // what the level's neighbouring blocks need is read ahead, nothing of other levels
+        let file = &self.files[ifds.data_file].file;
         let file = match &ifds.span {
-            Some(span) => self.file.reading_ahead_within(span.clone()),
-            None => self.file.clone(),
+            Some(span) => file.reading_ahead_within(span.clone()),
+            None => file.clone(),
         };
-        let reader = TiffReader::new(source, file);
+        let reader = TiffReader::new(source.clone(), file);
+        // a mask in a file of its own
+        let mask_reader = (ifds.mask_file != ifds.data_file)
+            .then(|| TiffReader::new(source, self.files[ifds.mask_file].file.clone()));
         let blocks: Vec<(u64, u64)> = y
             .clone()
             .flat_map(|by| x.clone().map(move |bx| (bx, by)))
             .collect();
-        let data = self.fetch_band(&reader, decode, &ifds.data, band, &blocks, &location);
+        let data = self.fetch_band(&reader, decode, ifds, band, &blocks, &location);
         // the alpha band, the last one, is the mask of the others and has none itself
         let alpha = self.header.bands - 1;
         let mask = async {
-            match &ifds.mask {
-                Some(ifd) => fetch_and_decode(&reader, decode, ifd, &blocks, &location)
-                    .await
-                    .map(Some),
+            let for_band = ifds.mask_bands.as_ref().is_none_or(|b| b.contains(&band));
+            match ifds.mask.as_ref().filter(|_| for_band) {
+                Some(ifd) => {
+                    let reader = mask_reader.as_ref().unwrap_or(&reader);
+                    fetch_and_decode(reader, decode, ifd, &blocks, &location)
+                        .await
+                        .map(Some)
+                }
                 None if self.header.mask_is_alpha && band != alpha => self
-                    .fetch_band(&reader, decode, &ifds.data, alpha, &blocks, &location)
+                    .fetch_band(&reader, decode, ifds, alpha, &blocks, &location)
                     .await
                     .map(Some),
                 None => Ok(None),
             }
         };
-        let (mut data, mask) = futures::future::try_join(data, mask).await?;
-        let stored = !data.is_empty() || mask.as_ref().is_some_and(|tiles| !tiles.is_empty());
-
+        let (data, mask) = futures::future::try_join(data, mask).await?;
         let area = Area {
             x0,
             y0,
@@ -220,16 +300,31 @@ impl RasterFile for Cog {
             block_width: info.block_width,
             block_height: info.block_height,
         };
+        let block = self.compose(data, mask, &area, &location)?;
+        let stats = mask_reader.map_or(reader.stats(), |mask| reader.stats() + mask.stats());
+        Ok((block, stats))
+    }
+
+    /// The pixels and the mask of `area` from the decoded blocks of the data and of the mask.
+    fn compose(
+        &self,
+        mut data: Vec<((u64, u64), TypedArray)>,
+        mask: Option<Vec<((u64, u64), TypedArray)>>,
+        area: &Area,
+        location: &str,
+    ) -> Result<Block> {
+        let (width, height) = (area.width, area.height);
+        let stored = !data.is_empty() || mask.as_ref().is_some_and(|tiles| !tiles.is_empty());
         // a read of one whole block, the common case, is the decoded block itself
-        let whole = (width, height) == (info.block_width, info.block_height) && data.len() == 1;
+        let whole = (width, height) == (area.block_width, area.block_height) && data.len() == 1;
         let pixels = match whole.then(|| data.pop()).flatten() {
-            Some((_, decoded)) => into_pixels(decoded, self.header.data_type, &location)?,
+            Some((_, decoded)) => into_pixels(decoded, self.header.data_type, location)?,
             None => {
                 let fill = self.header.nodata.unwrap_or(0.0);
                 let mut pixels =
                     Pixels::filled(self.header.data_type, to_usize(width * height), fill);
                 for (block, decoded) in &data {
-                    copy_block(&mut pixels, decoded, *block, &area, &location)?;
+                    copy_block(&mut pixels, decoded, *block, area, location)?;
                 }
                 pixels
             }
@@ -238,20 +333,17 @@ impl RasterFile for Cog {
             // missing mask blocks are invalid
             let mut valid = vec![false; to_usize(width * height)];
             for (block, decoded) in &tiles {
-                copy_mask(&mut valid, decoded, *block, &area);
+                copy_mask(&mut valid, decoded, *block, area);
             }
             valid
         });
-        Ok((
-            Block {
-                width: to_usize(width),
-                height: to_usize(height),
-                pixels,
-                mask,
-                stored,
-            },
-            reader.stats(),
-        ))
+        Ok(Block {
+            width: to_usize(width),
+            height: to_usize(height),
+            pixels,
+            mask,
+            stored,
+        })
     }
 }
 

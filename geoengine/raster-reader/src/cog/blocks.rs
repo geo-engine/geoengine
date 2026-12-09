@@ -93,9 +93,14 @@ impl Decoder for Bounded {
     }
 }
 
-/// Unpacks a `PackBits` block (a TIFF run-length encoding), into at most the block's size.
+/// Unpacks a `PackBits` block (a TIFF run-length encoding), into the block's `size`. Some
+/// writers end a block of the last row of blocks with the image's last row: from `rows_end` on, a
+/// short block is filled with zeros, as libtiff does.
 #[derive(Debug)]
-struct PackBits(usize);
+struct PackBits {
+    size: usize,
+    rows_end: usize,
+}
 
 impl Decoder for PackBits {
     fn decode_tile(
@@ -107,10 +112,10 @@ impl Decoder for PackBits {
         _: u16,
         _: Option<&[u32]>,
     ) -> AsyncTiffResult<Vec<u8>> {
-        let mut out = Vec::with_capacity(self.0);
+        let mut out = Vec::with_capacity(self.size);
         let mut rest = &buffer[..];
         while let [header, tail @ ..] = rest
-            && out.len() < self.0
+            && out.len() < self.size
         {
             // n + 1 literal bytes, the next byte 1 - n times, or nothing for -128
             let n = i8::from_ne_bytes([*header]);
@@ -130,7 +135,9 @@ impl Decoder for PackBits {
                 -128 => tail,
             };
         }
-        out.truncate(self.0);
+        if out.len() >= self.rows_end {
+            out.resize(self.size, 0);
+        }
         Ok(out)
     }
 }
@@ -141,10 +148,14 @@ fn decoders(ifd: &ImageFileDirectory, samples: usize) -> DecoderRegistry {
         .bits_per_sample()
         .first()
         .map_or(1, |bits| bits.div_ceil(8) as usize);
-    let block = ifd.tile_width().unwrap_or(0) as usize
-        * ifd.tile_height().unwrap_or(0) as usize
-        * bytes_per_sample
-        * samples.max(1);
+    let row = ifd.tile_width().unwrap_or(0) as usize * bytes_per_sample * samples.max(1);
+    let rows = ifd.tile_height().unwrap_or(0) as usize;
+    let block = row * rows;
+    // the image's rows in a block of the last row of blocks
+    let last_rows = match ifd.image_height() as usize % rows.max(1) {
+        0 => rows,
+        some => some,
+    };
     let mut registry = DecoderRegistry::default();
     for compression in [Compression::Deflate, Compression::OldDeflate] {
         registry
@@ -152,7 +163,13 @@ fn decoders(ifd: &ImageFileDirectory, samples: usize) -> DecoderRegistry {
             .insert(compression, Box::new(SizedDeflate(block)));
     }
     let bounded: [(Compression, Box<dyn Decoder>); 4] = [
-        (Compression::PackBits, Box::new(PackBits(block))),
+        (
+            Compression::PackBits,
+            Box::new(PackBits {
+                size: block,
+                rows_end: row * last_rows,
+            }),
+        ),
         (Compression::LZW, Box::new(Bounded::Lzw(block))),
         (Compression::ZSTD, Box::new(Bounded::Zstd(block))),
         (Compression::LZMA, Box::new(Bounded::Lzma(block))),
@@ -525,6 +542,27 @@ mod tests {
     use super::*;
     use std::io::Write;
 
+    /// A `PackBits` block that ends with the image's last row is filled with zeros; a shorter
+    /// one stays short, which fails the read.
+    #[test]
+    fn it_fills_a_packbits_block_that_ends_with_the_image() {
+        let decoder = PackBits {
+            size: 8,
+            rows_end: 4,
+        };
+        let unpack = |packed: &'static [u8]| {
+            let photometric = PhotometricInterpretation::BlackIsZero;
+            decoder
+                .decode_tile(packed.into(), photometric, None, 1, 8, None)
+                .unwrap()
+        };
+        // 7 repeated 4 times; 3 literal bytes
+        assert_eq!(unpack(&[0xfd, 7]), [7, 7, 7, 7, 0, 0, 0, 0]);
+        assert_eq!(unpack(&[2, 1, 2, 3]), [1, 2, 3]);
+        // no more than the block
+        assert_eq!(unpack(&[0x81, 9]).len(), 8);
+    }
+
     /// A block that unpacks to far more than its size is cut at the size or fails; it never
     /// takes the memory of what it would unpack to.
     #[test]
@@ -548,7 +586,13 @@ mod tests {
             (Box::new(Bounded::Lzw(SIZE)), lzw),
             (Box::new(Bounded::Zstd(SIZE)), zstd),
             (Box::new(Bounded::Lzma(SIZE)), lzma),
-            (Box::new(PackBits(SIZE)), packbits),
+            (
+                Box::new(PackBits {
+                    size: SIZE,
+                    rows_end: SIZE,
+                }),
+                packbits,
+            ),
             (Box::new(SizedDeflate(SIZE)), deflate),
         ];
         for (decoder, bomb) in bombs {

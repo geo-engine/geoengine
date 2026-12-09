@@ -24,13 +24,30 @@ const USER_DEFINED: u16 = 32767;
 /// The `GTRasterTypeGeoKey` value of rasters whose pixels are points, not areas.
 const PIXEL_IS_POINT: u16 = 2;
 
-/// The header of a COG from its IFDs, or why the native reader does not read it.
+/// What a file is to a raster: the raster itself, or a file next to it with its overviews (`.ovr`)
+/// or its masks (`.msk` and `.msk.ovr`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Role {
+    Raster,
+    Overviews,
+    Masks,
+}
+
+/// An image (IFD) of the file `file` (an index into the raster's files).
+pub(super) struct Image {
+    pub file: usize,
+    pub role: Role,
+    pub ifd: ImageFileDirectory,
+}
+
+/// The header of a COG from the images of its files, the raster's own first, or why the native
+/// reader does not read it.
 pub(super) fn check(
     location: &str,
-    ifds: Vec<ImageFileDirectory>,
+    images: Vec<Image>,
     limits: HeaderLimits,
 ) -> Result<(Header, Vec<LevelIfds>)> {
-    let Some(first) = ifds.first() else {
+    let Some(first) = images.first().map(|image| &image.ifd) else {
         return InvalidSnafu {
             location: location.to_string(),
             message: "no image".to_string(),
@@ -47,36 +64,20 @@ pub(super) fn check(
         .fail();
     }
 
-    let mut levels: Vec<(Level, ImageFileDirectory)> = Vec::new();
-    let mut masks: Vec<ImageFileDirectory> = Vec::new();
-    for (index, ifd) in ifds.into_iter().enumerate() {
-        if ifd
-            .other_tags()
-            .contains_key(&Tag::from_u16_exhaustive(SUB_IFDS))
-        {
-            // GDAL lists the images of SubIFDs as overviews, async-tiff does not read them
-            return Err(unsupported(location, "SubIFDs"));
+    let as_level = |ifd: &ImageFileDirectory| {
+        if data_type(ifd) != Some(sample_type) {
+            return Err(unsupported(location, "levels of different sample types"));
         }
-        if let (Some(offsets), Some(counts)) = (ifd.tile_offsets(), ifd.tile_byte_counts())
-            && offsets.iter().zip(counts).any(|(&o, &c)| o != 0 && c == 0)
-        {
-            // GDAL reads such blocks by the size in front of their bytes, this reader as empty
-            return Err(unsupported(location, "a stored block without a byte count"));
+        if ifd.samples_per_pixel() != bands {
+            return Err(unsupported(location, "levels with other bands"));
         }
-        let kind = ifd.new_subfile_type().unwrap_or(0);
-        if kind & MASK != 0 {
-            masks.push(ifd);
-        } else if index == 0 || kind & REDUCED != 0 {
-            if data_type(&ifd) != Some(sample_type) {
-                return Err(unsupported(location, "levels of different sample types"));
-            }
-            if ifd.samples_per_pixel() != bands {
-                return Err(unsupported(location, "levels with other bands"));
-            }
-            levels.push((level_of(location, &ifd, limits)?, ifd));
-        }
-        // other images, e.g. thumbnails of another kind, are ignored as GDAL does
-    }
+        level_of(location, ifd, limits)
+    };
+    let Images {
+        mut levels,
+        mut masks,
+        mask_bands,
+    } = levels_and_masks(location, images, as_level)?;
     if levels.is_empty() {
         return InvalidSnafu {
             location: location.to_string(),
@@ -84,13 +85,13 @@ pub(super) fn check(
         }
         .fail();
     }
-    levels[1..].sort_by_key(|(level, _)| std::cmp::Reverse(level.width));
+    levels[1..].sort_by_key(|(level, _, _)| std::cmp::Reverse(level.width));
 
-    let first = &levels[0].1;
+    let first = &levels[0].2;
     let nodata: Option<f64> = first.gdal_nodata().and_then(|v| v.trim().parse().ok());
     let mask_is_alpha = masks.is_empty() && nodata.is_none() && ends_with_alpha(first, sample_type);
     let header = Header {
-        levels: levels.iter().map(|(level, _)| *level).collect(),
+        levels: levels.iter().map(|(level, _, _)| *level).collect(),
         data_type: sample_type,
         nodata,
         geo_transform: geo_transform(first),
@@ -107,16 +108,16 @@ pub(super) fn check(
     };
     let ifds = levels
         .into_iter()
-        .map(|(level, ifd)| {
+        .map(|(level, data_file, ifd)| {
             let mask = masks
                 .iter()
-                .position(|m| {
+                .position(|(_, m)| {
                     u64::from(m.image_width()) == level.width
                         && u64::from(m.image_height()) == level.height
                 })
                 .map(|i| masks.swap_remove(i));
             // mask blocks are read and placed by the data's block grid
-            if let Some(mask) = &mask
+            if let Some((_, mask)) = &mask
                 && level_of(location, mask, limits)? != level
             {
                 return Err(unsupported(
@@ -124,10 +125,21 @@ pub(super) fn check(
                     "a mask with other blocks than its data",
                 ));
             }
+            let (mask_file, mask) = mask.unzip();
+            let mask_file = mask_file.unwrap_or(data_file);
+            // of the data's file
+            let same_file = mask.as_ref().filter(|_| mask_file == data_file);
+            let mask_bands = mask_bands
+                .iter()
+                .find(|(file, _)| *file == mask_file)
+                .map(|(_, bands)| bands.clone());
             Ok(LevelIfds {
-                span: span(std::iter::once(&ifd).chain(&mask)),
+                span: span(std::iter::once(&ifd).chain(same_file)),
                 data: ifd,
                 mask,
+                data_file,
+                mask_file,
+                mask_bands,
             })
         })
         .collect::<Result<_>>()?;
@@ -162,6 +174,94 @@ fn ends_with_alpha(ifd: &ImageFileDirectory, sample_type: DataType) -> bool {
             ifd.extra_samples().and_then(<[_]>::last),
             Some(ExtraSamples::AssociatedAlpha | ExtraSamples::UnassociatedAlpha)
         )
+}
+
+/// The images of a raster by what they are, each with the index of its file.
+struct Images {
+    levels: Vec<(Level, usize, ImageFileDirectory)>,
+    masks: Vec<(usize, ImageFileDirectory)>,
+    /// the bands that the masks of a mask file are for, by the file
+    mask_bands: Vec<(usize, Vec<u16>)>,
+}
+
+/// The levels and masks among `images`, each with its file, and the bands that the masks of a
+/// mask file are for, by the file. `as_level` gives the level of an image of the raster's data.
+fn levels_and_masks(
+    location: &str,
+    images: Vec<Image>,
+    as_level: impl Fn(&ImageFileDirectory) -> Result<Level>,
+) -> Result<Images> {
+    let mut levels: Vec<(Level, usize, ImageFileDirectory)> = Vec::new();
+    let mut masks: Vec<(usize, ImageFileDirectory)> = Vec::new();
+    // of the files next to the raster
+    let (mut overviews, mut overview_masks, mut mask_file) = (Vec::new(), Vec::new(), Vec::new());
+    for (index, Image { file, role, ifd }) in images.into_iter().enumerate() {
+        if ifd
+            .other_tags()
+            .contains_key(&Tag::from_u16_exhaustive(SUB_IFDS))
+        {
+            // GDAL lists the images of SubIFDs as overviews, async-tiff does not read them
+            return Err(unsupported(location, "SubIFDs"));
+        }
+        if let (Some(offsets), Some(counts)) = (ifd.tile_offsets(), ifd.tile_byte_counts())
+            && offsets.iter().zip(counts).any(|(&o, &c)| o != 0 && c == 0)
+        {
+            // GDAL reads such blocks by the size in front of their bytes, this reader as empty
+            return Err(unsupported(location, "a stored block without a byte count"));
+        }
+        let kind = ifd.new_subfile_type().unwrap_or(0);
+        match role {
+            Role::Raster if kind & MASK != 0 => masks.push((file, ifd)),
+            Role::Raster if index == 0 || kind & REDUCED != 0 => {
+                levels.push((as_level(&ifd)?, file, ifd));
+            }
+            // other images, e.g. thumbnails of another kind, are ignored as GDAL does
+            Role::Raster => {}
+            Role::Overviews if kind & MASK != 0 => overview_masks.push((file, ifd)),
+            Role::Overviews => overviews.push((as_level(&ifd)?, file, ifd)),
+            Role::Masks => mask_file.push((file, ifd)),
+        }
+    }
+    // GDAL reads the overview file only of a raster without overviews of its own, and the mask
+    // file only of one without a mask of its own
+    if levels.len() == 1 {
+        levels.append(&mut overviews);
+        masks.append(&mut overview_masks);
+    }
+    // the bands a file of masks is for, by its index
+    let mut mask_bands: Vec<(usize, Vec<u16>)> = Vec::new();
+    if masks.is_empty() {
+        for (file, ifd) in &mask_file {
+            // the first image of a file says it
+            if mask_bands.iter().all(|(known, _)| known != file) {
+                mask_bands.push((*file, bands_of_mask_file(location, ifd)?));
+            }
+        }
+        masks = mask_file;
+    }
+    Ok(Images {
+        levels,
+        masks,
+        mask_bands,
+    })
+}
+
+/// The bands (from 0) that the masks of a mask file are for. GDAL writes it into the file as
+/// `INTERNAL_MASK_FLAGS_<band>`, 2 for one mask for all bands, and reads the mask only for the
+/// bands named there: the overviews of a mask name the first band only.
+fn bands_of_mask_file(location: &str, first: &ImageFileDirectory) -> Result<Vec<u16>> {
+    let items = first.gdal_metadata().map_or_default(metadata_items);
+    let mut bands = Vec::new();
+    for item in &items {
+        if let Some(band) = item.name.strip_prefix("INTERNAL_MASK_FLAGS_") {
+            let band = band.parse::<u16>().ok().and_then(|b| b.checked_sub(1));
+            let (Some(band), "2") = (band, item.value.as_str()) else {
+                return Err(unsupported(location, "a mask file with a mask per band"));
+            };
+            bands.push(band);
+        }
+    }
+    Ok(bands)
 }
 
 fn unsupported(location: &str, what: &str) -> Error {

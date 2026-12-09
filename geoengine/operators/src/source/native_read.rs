@@ -913,12 +913,13 @@ fn band_of(header: &Header, params: &GdalDatasetParameters) -> Result<u16, Level
 }
 
 /// The header as the workers report it.
-/// GDAL reads files next to a local file as part of it: overviews, masks, nodata values and the
-/// georeference. This reader does not, so a local file with one of them is the workers'.
+/// GDAL reads files next to a local file as part of it. The reader reads the overviews and masks
+/// of a `GeoTIFF` (`.ovr`, `.msk`), but no others, e.g. with nodata values or the georeference: a
+/// local file with one of them is the workers'.
 async fn without_sidecars(params: &GdalDatasetParameters) -> Result<(), LevelReadError> {
     // shortcut: the names GDAL's GeoTIFF and JPEG 2000 drivers and its metadata files have, in
     // lower case; list the directory as GDAL does if files with other names turn up
-    const AFTER_NAME: [&str; 4] = ["ovr", "msk", "aux.xml", "wld"];
+    const AFTER_NAME: [&str; 2] = ["aux.xml", "wld"];
     const FOR_EXTENSION: [&str; 10] = [
         "aux", "rrd", "tfw", "tifw", "wld", "j2w", "xml", "prj", "tab", "imd",
     ];
