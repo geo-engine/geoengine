@@ -1,3 +1,4 @@
+import {WritableSignal, signal} from '@angular/core';
 import {TestBed} from '@angular/core/testing';
 import {BehaviorSubject, Observable, of} from 'rxjs';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
@@ -24,7 +25,7 @@ describe('FootprintsService overlay', () => {
     const getMetadata = vi.fn<(id: string) => Promise<unknown>>();
     let viewport: BehaviorSubject<unknown>;
     /** The selected time of the project. */
-    let projectTime: BehaviorSubject<Time>;
+    let projectTime: WritableSignal<Time>;
     /** The time of the layer's data in its metadata. */
     let dataTime: Time | undefined;
 
@@ -34,7 +35,7 @@ describe('FootprintsService overlay', () => {
         vi.setSystemTime(Date.UTC(2027, 0, 1));
         dataTime = undefined;
         viewport = new BehaviorSubject<unknown>({extent: [0, 0, 1, 1], resolution: 1});
-        projectTime = new BehaviorSubject(new Time(Date.UTC(2026, 3, 1)));
+        projectTime = signal(new Time(Date.UTC(2026, 3, 1)));
         getFootprints.mockReset().mockResolvedValue(FOOTPRINTS);
         getMetadata.mockReset();
         registerLayer.mockReset().mockResolvedValue('graph');
@@ -57,9 +58,9 @@ describe('FootprintsService overlay', () => {
                 {
                     provide: ProjectService,
                     useValue: {
-                        getSpatialReferenceStream: (): Observable<unknown> => of({srsString: 'EPSG:3857'}),
-                        getTimeStream: (): Observable<Time> => projectTime,
-                        getTimeStepDurationStream: (): Observable<unknown> => of({durationAmount: 1, durationUnit: 'days'}),
+                        spatialReference: signal({srsString: 'EPSG:3857'}),
+                        time: projectTime,
+                        timeStepDuration: signal({durationAmount: 1, durationUnit: 'days'}),
                     },
                 },
                 {
@@ -169,9 +170,9 @@ describe('FootprintsService overlay', () => {
 
     it('aborts polygon searches when zoom becomes blocked without aborting temporal availability', async () => {
         const coverageSignals: AbortSignal[] = [];
-        getFootprints.mockImplementation((_id, query, signal) => {
+        getFootprints.mockImplementation((_id, query, abortSignal) => {
             if (query.includeAreas === true) {
-                coverageSignals.push(signal!);
+                coverageSignals.push(abortSignal!);
                 return new Promise(() => undefined);
             }
             return Promise.resolve(FOOTPRINTS);
@@ -187,7 +188,7 @@ describe('FootprintsService overlay', () => {
         expect(coverageSignals[0].aborted).toBe(true);
         expect(service.overlayLoading()).toBe(false);
         expect(service.overlayLayer.getSource()?.getFeatures()).toHaveLength(0);
-        expect(getFootprints.mock.calls.some(([, query, signal]) => query.includeAreas === false && !signal?.aborted)).toBe(true);
+        expect(getFootprints.mock.calls.some(([, query, abortSignal]) => query.includeAreas === false && !abortSignal?.aborted)).toBe(true);
     });
 
     it('asks the calendar for time steps only', async () => {
@@ -504,7 +505,7 @@ describe('FootprintsService overlay', () => {
             // a day of it is picked: the calendar closes first, then the time changes
             service.calendarOpen.set(false);
             await settle();
-            projectTime.next(new Time(Date.UTC(2025, 10, 20)));
+            projectTime.set(new Time(Date.UTC(2025, 10, 20)));
             await settle();
             answerLate();
             await settle();

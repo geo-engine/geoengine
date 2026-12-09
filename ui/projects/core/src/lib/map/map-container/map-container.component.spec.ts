@@ -4,7 +4,6 @@ import {By} from '@angular/platform-browser';
 import {defaults as defaultInteractions, DoubleClickZoom} from 'ol/interaction';
 import OlMap from 'ol/Map';
 import OlView from 'ol/View';
-import {Observable, of} from 'rxjs';
 import {describe, expect, it, beforeAll, vi} from 'vitest';
 import {SpatialReference} from '@geoengine/common';
 import {CoreConfig, DEFAULT_CORE_CONFIG} from '../../config.service';
@@ -77,7 +76,7 @@ describe('MapContainerComponent', () => {
                 {provide: MapService, useValue: {}},
                 {
                     provide: ProjectService,
-                    useValue: {getSpatialReferenceStream: (): Observable<SpatialReference> => of(new SpatialReference('EPSG:3857'))},
+                    useValue: {spatialReference: signal(new SpatialReference('EPSG:3857')), selectedFeature: signal({feature: undefined})},
                 },
                 {provide: SpatialReferenceService, useValue: {}},
                 {provide: BasemapService, useValue: {basemap: signal(undefined)}},

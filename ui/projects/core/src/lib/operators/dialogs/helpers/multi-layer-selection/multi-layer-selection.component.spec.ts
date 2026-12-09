@@ -1,7 +1,6 @@
 import {inputBinding, provideZonelessChangeDetection, signal, WritableSignal} from '@angular/core';
 import {ComponentFixture, TestBed} from '@angular/core/testing';
 import {By} from '@angular/platform-browser';
-import {of} from 'rxjs';
 import {beforeEach, describe, expect, it, vi, type Mock} from 'vitest';
 import {
     GeoTransform,
@@ -109,31 +108,28 @@ describe('MultiLayerSelectionComponent', () => {
 
     /** Mock project Service **/
     let projectServiceSpy: {
-        getLayerStream: Mock;
-        getLayerMetadata: Mock;
+        layers: WritableSignal<Array<Layer>>;
+        layerMetadata: Mock;
     };
 
     beforeEach(async () => {
         projectServiceSpy = {
-            getLayerStream: vi.fn().mockName('ProjectService.getLayerStream'),
-            getLayerMetadata: vi.fn().mockName('ProjectService.getLayerMetadata'),
+            layers: signal<Array<Layer>>(mockLayers),
+            layerMetadata: vi.fn().mockName('ProjectService.layerMetadata'),
         };
 
         /** ProjectService returns Mock Layers **/
-        projectServiceSpy.getLayerStream.mockReturnValue(of<Array<Layer>>(mockLayers));
-        projectServiceSpy.getLayerMetadata.mockReturnValue(
-            of<RasterLayerMetadata>(
-                new RasterLayerMetadata(
-                    RasterDataTypes.Byte,
-                    WGS_84.spatialReference,
-                    [{name: 'band', measurement: new UnitlessMeasurement().toDict()}],
-                    new SpatialGridDescriptor(
-                        new SpatialGridDefinition(
-                            new GeoTransform(new Coordinate2D([0.0, 0.0]), 1.0, -1.0),
-                            new GridBoundingBox2D(new GridIdx2D(0, 0), new GridIdx2D(100, 100)),
-                        ),
-                        'source',
+        projectServiceSpy.layerMetadata.mockResolvedValue(
+            new RasterLayerMetadata(
+                RasterDataTypes.Byte,
+                WGS_84.spatialReference,
+                [{name: 'band', measurement: new UnitlessMeasurement().toDict()}],
+                new SpatialGridDescriptor(
+                    new SpatialGridDefinition(
+                        new GeoTransform(new Coordinate2D([0.0, 0.0]), 1.0, -1.0),
+                        new GridBoundingBox2D(new GridIdx2D(0, 0), new GridIdx2D(100, 100)),
                     ),
+                    'source',
                 ),
             ),
         );

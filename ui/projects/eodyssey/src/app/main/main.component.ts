@@ -15,6 +15,7 @@ import {
     resource,
     signal,
     viewChild,
+    untracked,
 } from '@angular/core';
 import {toSignal} from '@angular/core/rxjs-interop';
 import {MatButtonModule} from '@angular/material/button';
@@ -96,8 +97,8 @@ export class MainComponent {
     readonly sessionToken = toSignal(this.userService.getSessionTokenStream());
     readonly isGuestUser = toSignal(this.userService.isGuestUserStream(), {initialValue: true});
 
-    readonly spatialReference = toSignal(this.projectService.getSpatialReferenceStream());
-    readonly currentTime = toSignal(this.projectService.getTimeStream());
+    readonly spatialReference = this.projectService.spatialReference;
+    readonly currentTime = this.projectService.time;
 
     // Temporary comparison controls, enabled by the router's `debug` query parameter.
     readonly debug = input(false, {transform: booleanAttribute});
@@ -360,14 +361,22 @@ export class MainComponent {
      * reprojected into the map's projection before fitting the view.
      */
     private zoomToGermany(): void {
-        this.projectService.getSpatialReferenceOnce().subscribe((projection) => {
-            const extent = this.spatialReferenceService.reprojectExtent(
-                this.config.DEFAULTS.FOCUS_EXTENT,
-                WGS_84.spatialReference,
-                projection,
-            );
-            this.mapService.zoomTo(extent);
-        });
+        const zoom = effect(
+            () => {
+                const projection = this.spatialReference();
+                if (!projection) return;
+                untracked(() => {
+                    const extent = this.spatialReferenceService.reprojectExtent(
+                        this.config.DEFAULTS.FOCUS_EXTENT,
+                        WGS_84.spatialReference,
+                        projection,
+                    );
+                    this.mapService.zoomTo(extent);
+                });
+                zoom.destroy();
+            },
+            {injector: this.injector},
+        );
     }
 
     onTileLoading(loading: boolean): void {

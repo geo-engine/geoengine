@@ -140,7 +140,7 @@ export class RasterVectorJoinComponent implements OnDestroy {
                         return EMPTY;
                     }
 
-                    const metaData = rasterLayers.map((l) => this.projectService.getRasterLayerMetadata(l));
+                    const metaData = rasterLayers.map((l) => from(this.projectService.layerMetadata(l)));
                     return combineLatest(metaData);
                 }),
             )
@@ -154,7 +154,7 @@ export class RasterVectorJoinComponent implements OnDestroy {
         const vectorLayerSubscription = this.form.controls['vectorLayer'].valueChanges
             .pipe(
                 filter((vectorLayer): vectorLayer is VectorLayer => !!vectorLayer),
-                mergeMap((vectorLayer: VectorLayer) => this.projectService.getLayerMetadata(vectorLayer)),
+                mergeMap((vectorLayer: VectorLayer) => from(this.projectService.layerMetadata(vectorLayer))),
                 map((metadata) => {
                     if (!(metadata instanceof VectorLayerMetadata)) {
                         throw Error('expected to get vector metadata');

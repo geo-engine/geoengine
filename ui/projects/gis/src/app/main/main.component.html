@@ -55,7 +55,7 @@
         [showAttribution]="false"
     >
         @if (userService.getSessionTokenStream() | async; as sessionToken) {
-            @for (layer of layersReverse$ | async; track idFromLayer($index, layer)) {
+            @for (layer of layersReverse(); track idFromLayer($index, layer)) {
                 @if (layer.layerType === 'vector') {
                     <geoengine-ol-vector-layer
                         [layerId]="layer.id"
@@ -66,8 +66,8 @@
                     ></geoengine-ol-vector-layer>
                 }
                 @if (layer.layerType === 'raster') {
-                    @let projectTime = projectService.projectTime();
-                    @let projectSpatialReference = projectService.projectSpatialReference();
+                    @let projectTime = projectService.time();
+                    @let projectSpatialReference = projectService.spatialReference();
                     @if (projectTime && projectSpatialReference) {
                         <geoengine-ol-ogc-api-map-tile-layer
                             [layerId]="layer.id"

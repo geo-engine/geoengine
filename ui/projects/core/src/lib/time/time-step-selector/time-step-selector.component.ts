@@ -1,9 +1,6 @@
-import {AsyncPipe} from '@angular/common';
-import {ChangeDetectionStrategy, ChangeDetectorRef, Component, OnChanges, SimpleChanges, inject, input} from '@angular/core';
+import {ChangeDetectionStrategy, Component, computed, inject, input, linkedSignal} from '@angular/core';
 import {FormsModule} from '@angular/forms';
 import {MatSlider, MatSliderThumb} from '@angular/material/slider';
-import {Observable, combineLatest, BehaviorSubject} from 'rxjs';
-import {map} from 'rxjs/operators';
 import {Time, FxLayoutDirective, FxLayoutAlignDirective} from '@geoengine/common';
 import {ProjectService} from '../../project/project.service';
 
@@ -12,11 +9,10 @@ import {ProjectService} from '../../project/project.service';
     templateUrl: './time-step-selector.component.html',
     styleUrls: ['./time-step-selector.component.scss'],
     changeDetection: ChangeDetectionStrategy.OnPush,
-    imports: [FxLayoutDirective, FxLayoutAlignDirective, MatSlider, MatSliderThumb, FormsModule, AsyncPipe],
+    imports: [FxLayoutDirective, FxLayoutAlignDirective, MatSlider, MatSliderThumb, FormsModule],
 })
-export class TimeStepSelectorComponent implements OnChanges {
+export class TimeStepSelectorComponent {
     private readonly projectService = inject(ProjectService);
-    private readonly changeDetectorRef = inject(ChangeDetectorRef);
 
     readonly timeSteps = input<Array<Time>>();
     readonly timeFormat = input('YYYY');
@@ -25,56 +21,17 @@ export class TimeStepSelectorComponent implements OnChanges {
     readonly step = 1;
     readonly tickInterval = 1;
 
-    public currentTimeFormatted: Observable<string>;
+    readonly currentTimeFormatted = computed(() => this.projectService.time()?.start.format(this.timeFormat()) ?? '');
 
-    public currentTimeIndex: number | null = 0;
-    public max = 0;
+    /** The step of the time of the project, which the slider changes until the time changes */
+    readonly currentTimeIndex = linkedSignal(() => {
+        const time = this.projectService.time();
+        const timeSteps = this.timeSteps();
+        return time && timeSteps ? timeSteps.findIndex((t) => time.isSame(t)) : 0;
+    });
 
-    private timeFormat$ = new BehaviorSubject<string>(this.timeFormat());
-
-    /**
-     * Require services by using DI
-     */
-    constructor() {
-        this.currentTimeFormatted = combineLatest([this.projectService.getTimeStream(), this.timeFormat$]).pipe(
-            map(([time, format]) => {
-                const timeSteps = this.timeSteps();
-                if (timeSteps) {
-                    this.currentTimeIndex = timeSteps.findIndex((t) => time.isSame(t));
-
-                    setTimeout(() => this.changeDetectorRef.detectChanges());
-                }
-
-                return time.start.format(format);
-            }),
-        );
-    }
-
-    // eslint-disable-next-line @typescript-eslint/no-misused-promises
-    async ngOnChanges(changes: SimpleChanges): Promise<void> {
-        if (changes.timeSteps) {
-            const timeSteps = this.timeSteps();
-            if (timeSteps) {
-                // this way min always stays `0` and step always stays `1`
-                this.max = timeSteps.length - 1;
-            } else {
-                this.max = 0;
-            }
-
-            const time = await this.projectService.getTimeOnce();
-            if (!timeSteps) {
-                return;
-            }
-
-            this.currentTimeIndex = timeSteps.findIndex((t) => time.isSame(t));
-
-            setTimeout(() => this.changeDetectorRef.detectChanges());
-        }
-
-        if (changes.timeFormat) {
-            this.timeFormat$.next(this.timeFormat());
-        }
-    }
+    /** The last step, so that `min` always stays `0` and `step` always stays `1` */
+    readonly max = computed(() => Math.max((this.timeSteps()?.length ?? 1) - 1, 0));
 
     /**
      * On a slider event, calculate the timestamp and set the new time for the app layers

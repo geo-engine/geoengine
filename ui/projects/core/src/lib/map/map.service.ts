@@ -1,4 +1,5 @@
 import {Injectable, signal, Signal} from '@angular/core';
+import {toSignal} from '@angular/core/rxjs-interop';
 import OlControl from 'ol/control/Control';
 import {containsExtent as olExtentContainsExtent, getIntersection as olExtentGetIntersection} from 'ol/extent';
 import OlFeature from 'ol/Feature';
@@ -55,6 +56,9 @@ export class MapService {
         extent: [0, 0, 0, 0],
         resolution: 1,
     });
+
+    /** The visible extent and the resolution of the map, which changes when the map leaves the last extent or zooms */
+    readonly viewportSize: Signal<ViewportSize> = toSignal(this.getViewportSizeStream(), {requireSync: true});
 
     private mapComponent?: MapContainerComponent;
     private isGridStream = new BehaviorSubject(false);

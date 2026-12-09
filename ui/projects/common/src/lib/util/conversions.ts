@@ -3,7 +3,6 @@ import {Feature as OlFeature} from 'ol';
 import {Extent as OlExtent} from 'ol/extent';
 import OlFormatGeoJson from 'ol/format/GeoJSON';
 import OlGeometry from 'ol/geom/Geometry';
-import {Observable, ReplaySubject} from 'rxjs';
 import {BoundingBox2D as BBoxDict, ResponseError} from '@geoengine/api-client';
 import {Time} from '../time/time.model';
 
@@ -60,22 +59,6 @@ export function featureToHash(feature: OlFeature<OlGeometry>): number {
     const json = JSON.stringify(properties ? jsonObjWithoutProperties : jsonObj);
 
     return hashCode(json);
-}
-
-/**
- * Subscribes to the observable and consumes it completely.
- * Returns a new observable to listen to the values.
- */
-export function subscribeAndProvide<T>(observable: Observable<T>): Observable<T> {
-    const subject = new ReplaySubject<T>();
-
-    observable.subscribe({
-        next: (value) => subject.next(value),
-        error: (error) => subject.error(error),
-        complete: () => subject.complete(),
-    });
-
-    return subject.asObservable();
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any

@@ -11,14 +11,13 @@ import {
     signal,
     untracked,
 } from '@angular/core';
-import {toSignal} from '@angular/core/rxjs-interop';
 import {ControlValueAccessor, FormsModule, NG_VALUE_ACCESSOR} from '@angular/forms';
 import {MatButtonModule} from '@angular/material/button';
 import {MatFormFieldModule} from '@angular/material/form-field';
 import {MatIconModule} from '@angular/material/icon';
 import {MatInputModule} from '@angular/material/input';
 import {MatSelectModule} from '@angular/material/select';
-import {firstValueFrom} from 'rxjs';
+import {firstValueFrom, from} from 'rxjs';
 import {Layer, LayerCollectionLayerDetailsComponent, LayerMetadata, ResultType, ResultTypes} from '@geoengine/common';
 import {ProjectService} from '../../../../project/project.service';
 
@@ -51,7 +50,7 @@ export class LayerSelectionComponent implements ControlValueAccessor {
         // eslint-disable-next-line @angular-eslint/no-input-rename
         alias: 'layers',
     });
-    readonly defaultLayers = toSignal(this.projectService.getLayerStream(), {initialValue: []});
+    readonly defaultLayers = this.projectService.layers;
     layers = resource({
         params: () => ({inputLayers: this._layers(), defaultLayers: this.defaultLayers(), types: this.types()}),
         defaultValue: [],
@@ -61,7 +60,7 @@ export class LayerSelectionComponent implements ControlValueAccessor {
             const filteredLayers = [];
 
             for (const layer of layers) {
-                const metadata = await firstValueFrom(this.projectService.getLayerMetadata(layer));
+                const metadata = await firstValueFrom(from(this.projectService.layerMetadata(layer)));
                 if (params.types.includes(metadata.resultType)) {
                     filteredLayers.push(layer);
                 }
@@ -123,7 +122,7 @@ export class LayerSelectionComponent implements ControlValueAccessor {
             if (!selectedLayer) {
                 return undefined;
             }
-            return await firstValueFrom(this.projectService.getLayerMetadata(selectedLayer));
+            return await firstValueFrom(from(this.projectService.layerMetadata(selectedLayer)));
         },
     });
 

@@ -1,7 +1,7 @@
 import {SelectionModel} from '@angular/cdk/collections';
 import {CdkScrollable} from '@angular/cdk/scrolling';
 import {AsyncPipe} from '@angular/common';
-import {Component, inject, ChangeDetectionStrategy} from '@angular/core';
+import {Component, inject, ChangeDetectionStrategy, computed} from '@angular/core';
 import {MatButton} from '@angular/material/button';
 import {MatCheckbox} from '@angular/material/checkbox';
 import {MAT_DIALOG_DATA, MatDialogRef, MatDialogContent} from '@angular/material/dialog';
@@ -18,8 +18,7 @@ import {
     MatRowDef,
     MatRow,
 } from '@angular/material/table';
-import {BehaviorSubject, Observable} from 'rxjs';
-import {map, mergeMap} from 'rxjs/operators';
+import {BehaviorSubject} from 'rxjs';
 import {CollectionItem, LayerCollection} from '@geoengine/api-client';
 import {LayerCollectionItem, LayersService, NotificationService} from '@geoengine/common';
 import {LayerCollectionItemDict, LayerCollectionLayerDict, ProjectService, CoreModule} from '@geoengine/core';
@@ -65,7 +64,7 @@ export class GfBioCollectionDialogComponent {
     }>(MAT_DIALOG_DATA);
 
     collection: LayerCollection;
-    projectHasLayers$: Observable<boolean>;
+    readonly projectHasLayers = computed(() => this.projectService.layers().length > 0);
 
     readonly okLayersInCollection$ = new BehaviorSubject(false);
     readonly addingLayers$ = new BehaviorSubject(false);
@@ -76,7 +75,6 @@ export class GfBioCollectionDialogComponent {
         const config = this.config;
 
         this.collection = config.result;
-        this.projectHasLayers$ = this.projectService.getLayerStream().pipe(map((layers) => layers.length > 0));
         this.okLayersInCollection$.next(this.getFilteredLayers().length > 0);
 
         for (const layer of this.getErrorLayers()) {
@@ -98,23 +96,19 @@ export class GfBioCollectionDialogComponent {
         }
     }
 
-    appendLayers(): void {
+    async appendLayers(): Promise<void> {
         this.addingLayers$.next(true);
 
-        const filteredLayers = this.getFilteredLayers();
-
-        this.projectService.addCollectionLayersToProject(filteredLayers).subscribe(() => this.dialogRef.close());
+        await this.projectService.addCollectionLayersToProject(this.getFilteredLayers());
+        this.dialogRef.close();
     }
 
-    replaceLayers(): void {
+    async replaceLayers(): Promise<void> {
         this.addingLayers$.next(true);
 
-        const filteredLayers = this.getFilteredLayers();
-
-        this.projectService
-            .clearLayers()
-            .pipe(mergeMap(() => this.projectService.addCollectionLayersToProject(filteredLayers)))
-            .subscribe(() => this.dialogRef.close());
+        await this.projectService.clearLayers();
+        await this.projectService.addCollectionLayersToProject(this.getFilteredLayers());
+        this.dialogRef.close();
     }
 
     isAllSelected(): boolean {

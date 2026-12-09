@@ -1,6 +1,6 @@
 <geoengine-panel-header>Neighborhood Aggregate</geoengine-panel-header>
 
-@if (projectHasRasterLayers$ | async) {
+@if (projectHasRasterLayers()) {
     <form [formGroup]="form" (ngSubmit)="add()">
         <geoengine-operator-dialog-container [loading]="loading$ | async | valueDefault: false">
             <a mat-icon-button operatorInputIcon href="https://docs.geoengine.io/operators/neighborhoodaggregate.html" target="_blank">

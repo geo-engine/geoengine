@@ -83,7 +83,7 @@ export class FeatureAttributeOvertimeComponent implements AfterViewInit, OnDestr
                     }),
                     mergeMap((layer: Layer) => {
                         if (layer instanceof VectorLayer) {
-                            return this.projectService.getVectorLayerMetadata(layer).pipe(
+                            return from(this.projectService.layerMetadata(layer)).pipe(
                                 map((metadata: VectorLayerMetadata) => {
                                     const candidates: AttributeCandidates = {
                                         id: [],

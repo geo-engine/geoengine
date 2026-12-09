@@ -1,7 +1,7 @@
+import {WritableSignal, signal} from '@angular/core';
 import {TestBed} from '@angular/core/testing';
 import moment from 'moment';
-import {firstValueFrom, NEVER, of, BehaviorSubject} from 'rxjs';
-import {first, map, mergeMap, tap} from 'rxjs/operators';
+import {NEVER, of} from 'rxjs';
 import {afterEach, beforeEach, describe, expect, it, vi, type Mock, type MockInstance} from 'vitest';
 import {Configuration, DefaultConfig, Project as ProjectDict, ProjectsApi, SessionApi} from '@geoengine/api-client';
 import {
@@ -29,7 +29,7 @@ describe('test project methods in projectService', () => {
         error: Mock;
     };
     let mapServiceSpy: {
-        getViewportSizeStream: Mock;
+        viewportSize: WritableSignal<ViewportSize>;
     };
     let backendSpy: {
         getWorkflowMetadata: Mock;
@@ -59,7 +59,7 @@ describe('test project methods in projectService', () => {
             error: vi.fn().mockName('NotificationService.error'),
         };
         mapServiceSpy = {
-            getViewportSizeStream: vi.fn().mockName('MapService.getViewportSizeStream'),
+            viewportSize: signal<ViewportSize>({extent: [0, 0, 100, 100], resolution: 10}),
         };
         backendSpy = {
             getWorkflowMetadata: vi.fn().mockName('BackendService.getWorkflowMetadata'),
@@ -171,7 +171,7 @@ describe('test project methods in projectService', () => {
     });
 
     it('#createDefaultProject should create a default project', async () => {
-        const project = await firstValueFrom(projectService.createDefaultProject());
+        const project = await projectService.createDefaultProject();
         expect(project.toDict()).toEqual(
             new Project({
                 id: 'dddddddd-dddd-4ddd-addd-dddddddddddd',
@@ -220,19 +220,17 @@ describe('test project methods in projectService', () => {
     });
 
     it('#createProject should create a project', async () => {
-        const project = await firstValueFrom(
-            projectService.createProject({
-                name: 'testProject',
-                description: 'testDescription',
-                spatialReference: WGS_84.spatialReference,
-                time: new Time(moment.utc('2021-07-04 11:00:00')),
-                bounds: {lowerLeftCoordinate: {x: -180, y: -90}, upperRightCoordinate: {x: 180, y: 90}},
-                timeStepDuration: {
-                    durationAmount: 1,
-                    durationUnit: 'month',
-                },
-            }),
-        );
+        const project = await projectService.createProject({
+            name: 'testProject',
+            description: 'testDescription',
+            spatialReference: WGS_84.spatialReference,
+            time: new Time(moment.utc('2021-07-04 11:00:00')),
+            bounds: {lowerLeftCoordinate: {x: -180, y: -90}, upperRightCoordinate: {x: 180, y: 90}},
+            timeStepDuration: {
+                durationAmount: 1,
+                durationUnit: 'month',
+            },
+        });
         expect(project.toDict()).toEqual(
             new Project({
                 id: 'dddddddd-dddd-4ddd-addd-dddddddddddd',
@@ -257,12 +255,10 @@ describe('test project methods in projectService', () => {
 
     it('#cloneProject should clone a project', async () => {
         // create project instance
-        projectService.createDefaultProject().subscribe((project) => {
-            projectService.setProject(project);
-        });
+        projectService.setProject(await projectService.createDefaultProject());
 
         // clone the current project and test
-        const project = await firstValueFrom(projectService.cloneProject('newTestName'));
+        const project = await projectService.cloneProject('newTestName');
         expect(project.toDict()).toEqual(
             new Project({
                 id: 'dddddddd-dddd-4ddd-addd-dddddddddddd',
@@ -285,144 +281,30 @@ describe('test project methods in projectService', () => {
         );
     });
 
-    it('#getProjectStream should return project stream', async () => {
-        const project = await firstValueFrom(
-            projectService.createDefaultProject().pipe(
-                tap((theProject) => projectService.setProject(theProject)),
-                mergeMap(() => projectService.getProjectStream().pipe(first())),
-                map((theProject) => {
-                    expect(theProject.toDict()).toEqual(
-                        new Project({
-                            id: 'dddddddd-dddd-4ddd-addd-dddddddddddd',
-                            name: 'Default',
-                            description: 'Default project',
-                            spatialReference: WGS_84.spatialReference,
-                            time: new Time(moment.utc('2014-04-01 00:00:00')),
-                            bbox: {lowerLeftCoordinate: {x: -180, y: -90}, upperRightCoordinate: {x: 180, y: 90}},
-                            plots: [],
-                            layers: [],
-                            timeStepDuration: {
-                                durationAmount: 1,
-                                durationUnit: 'month',
-                            },
-                            version: {
-                                changed: theProject.version.changed,
-                                id: '0',
-                            },
-                        }).toDict(),
-                    );
+    it('#project should be the project that #setProject set', async () => {
+        const defaultProject = await projectService.createDefaultProject();
+        projectService.setProject(defaultProject);
+        expect(projectService.project()?.toDict()).toEqual(defaultProject.toDict());
 
-                    return theProject;
-                }),
-                mergeMap(() =>
-                    projectService.createProject({
-                        name: 'testProject',
-                        description: 'testDescription',
-                        spatialReference: WGS_84.spatialReference,
-                        time: new Time(moment.utc('2021-07-04 11:00:00')),
-                        bounds: {lowerLeftCoordinate: {x: -180, y: -90}, upperRightCoordinate: {x: 180, y: 90}},
-                        timeStepDuration: {
-                            durationAmount: 1,
-                            durationUnit: 'month',
-                        },
-                    }),
-                ),
-                tap((theProject) => projectService.setProject(theProject)),
-                mergeMap(() => projectService.getProjectOnce()),
-            ),
-        );
-        expect(project.toDict()).toEqual(
-            new Project({
-                id: 'dddddddd-dddd-4ddd-addd-dddddddddddd',
-                name: 'testProject',
-                description: 'testDescription',
-                spatialReference: WGS_84.spatialReference,
-                time: new Time(moment.utc('2021-07-04 11:00:00')),
-                bbox: {lowerLeftCoordinate: {x: -180, y: -90}, upperRightCoordinate: {x: 180, y: 90}},
-                plots: [],
-                layers: [],
-                timeStepDuration: {
-                    durationAmount: 1,
-                    durationUnit: 'month',
-                },
-                version: {
-                    changed: project.version.changed,
-                    id: '0',
-                },
-            }).toDict(),
-        );
-    });
-
-    it('#getProjectOnce should return current project and #setProject should set a project', async () => {
-        const project = await firstValueFrom(
-            projectService.createDefaultProject().pipe(
-                tap((theProject) => projectService.setProject(theProject)),
-                mergeMap(() => projectService.getProjectOnce()),
-                map((theProject) => {
-                    expect(theProject.toDict()).toEqual(
-                        new Project({
-                            id: 'dddddddd-dddd-4ddd-addd-dddddddddddd',
-                            name: 'Default',
-                            description: 'Default project',
-                            spatialReference: WGS_84.spatialReference,
-                            time: new Time(moment.utc('2014-04-01 00:00:00')),
-                            bbox: {lowerLeftCoordinate: {x: -180, y: -90}, upperRightCoordinate: {x: 180, y: 90}},
-                            plots: [],
-                            layers: [],
-                            timeStepDuration: {
-                                durationAmount: 1,
-                                durationUnit: 'month',
-                            },
-                            version: {
-                                changed: theProject.version.changed,
-                                id: '0',
-                            },
-                        }).toDict(),
-                    );
-
-                    return theProject;
-                }),
-                mergeMap(() =>
-                    projectService.createProject({
-                        name: 'testProject',
-                        description: 'testDescription',
-                        spatialReference: WGS_84.spatialReference,
-                        time: new Time(moment.utc('2021-07-04 11:00:00')),
-                        bounds: {lowerLeftCoordinate: {x: -180, y: -90}, upperRightCoordinate: {x: 180, y: 90}},
-                        timeStepDuration: {
-                            durationAmount: 1,
-                            durationUnit: 'month',
-                        },
-                    }),
-                ),
-                tap((theProject) => projectService.setProject(theProject)),
-                mergeMap(() => projectService.getProjectOnce()),
-            ),
-        );
-        expect(project.toDict()).toEqual(
-            new Project({
-                id: 'dddddddd-dddd-4ddd-addd-dddddddddddd',
-                name: 'testProject',
-                description: 'testDescription',
-                spatialReference: WGS_84.spatialReference,
-                time: new Time(moment.utc('2021-07-04 11:00:00')),
-                bbox: {lowerLeftCoordinate: {x: -180, y: -90}, upperRightCoordinate: {x: 180, y: 90}},
-                plots: [],
-                layers: [],
-                timeStepDuration: {
-                    durationAmount: 1,
-                    durationUnit: 'month',
-                },
-                version: {
-                    changed: project.version.changed,
-                    id: '0',
-                },
-            }).toDict(),
-        );
+        const project = await projectService.createProject({
+            name: 'testProject',
+            description: 'testDescription',
+            spatialReference: WGS_84.spatialReference,
+            time: new Time(moment.utc('2021-07-04 11:00:00')),
+            bounds: {lowerLeftCoordinate: {x: -180, y: -90}, upperRightCoordinate: {x: 180, y: 90}},
+            timeStepDuration: {
+                durationAmount: 1,
+                durationUnit: 'month',
+            },
+        });
+        projectService.setProject(project);
+        expect(projectService.project()?.toDict()).toEqual(project.toDict());
+        expect(projectService.name()).toBe('testProject');
+        expect(projectService.time()?.isSame(new Time(moment.utc('2021-07-04 11:00:00')))).toBe(true);
     });
 
     it('#addLayer should return the layer with the id the server assigned', async () => {
-        const project = await firstValueFrom(projectService.createDefaultProject());
+        const project = await projectService.createDefaultProject();
         projectService.setProject(project);
 
         const layer = new RasterLayer({
@@ -441,7 +323,7 @@ describe('test project methods in projectService', () => {
             }),
         );
 
-        const savedLayer = await firstValueFrom(projectService.addLayer(layer));
+        const savedLayer = await projectService.addLayer(layer);
 
         expect(savedLayer.id).toBe('stored-layer-id');
         expect(savedLayer.name).toBe('test');
@@ -449,13 +331,10 @@ describe('test project methods in projectService', () => {
         const layerUpdate = updateProjectSpy.mock.lastCall?.[0].updateProject.layers?.[0];
         expect(typeof layerUpdate === 'object' ? layerUpdate.id : 'not a layer').toBeUndefined();
 
-        const storedProject = await firstValueFrom(projectService.getProjectOnce());
-        expect(storedProject.layers.map((l) => l.id)).toEqual(['stored-layer-id']);
+        expect(projectService.layers().map((l) => l.id)).toEqual(['stored-layer-id']);
     });
 
-    describe('#createQueryAbortStream', () => {
-        let viewportSize$: BehaviorSubject<ViewportSize>;
-
+    describe('#createQueryAbortSignal', () => {
         const makeProject = (time: Time, layers: Array<RasterLayer> = []): Project =>
             new Project({
                 id: 'dddddddd-dddd-4ddd-addd-dddddddddddd',
@@ -487,49 +366,51 @@ describe('test project methods in projectService', () => {
             });
 
         beforeEach(() => {
-            viewportSize$ = new BehaviorSubject<ViewportSize>({
-                extent: [0, 0, 100, 100],
-                resolution: 10,
-            });
-            mapServiceSpy.getViewportSizeStream.mockReturnValue(viewportSize$);
-
             projectService.setProject(makeProject(new Time(moment.utc('2014-04-01 12:00:00'))));
         });
 
         it('does not abort on a viewport change, which is watched per rendered frame instead', () => {
-            let aborted = false;
-            const subscription = projectService.createQueryAbortStream('layer-1').subscribe(() => (aborted = true));
+            const abortSignal = projectService.createQueryAbortSignal('layer-1');
 
             // neither a pan that moves the tile away nor a zoom may abort here: `TileLoader.cancelUnwanted`
             // decides that per tile, because the viewport alone cannot tell whether a tile is still wanted
-            viewportSize$.next({extent: [100, 100, 200, 200], resolution: 10});
-            viewportSize$.next({extent: [100, 100, 200, 200], resolution: 20});
+            mapServiceSpy.viewportSize.set({extent: [100, 100, 200, 200], resolution: 10});
+            TestBed.tick();
+            mapServiceSpy.viewportSize.set({extent: [100, 100, 200, 200], resolution: 20});
+            TestBed.tick();
 
-            expect(aborted).toBe(false);
-            subscription.unsubscribe();
+            expect(abortSignal.aborted).toBe(false);
+            expect(projectService.createQueryAbortSignal('layer-1')).toBe(abortSignal);
         });
 
         it('aborts when the project time changes', () => {
-            let aborted = false;
-            const subscription = projectService.createQueryAbortStream('layer-1').subscribe(() => (aborted = true));
+            const abortSignal = projectService.createQueryAbortSignal('layer-1');
 
             projectService.setProject(makeProject(new Time(moment.utc('2014-04-02 12:00:00'))));
+            TestBed.tick();
 
-            expect(aborted).toBe(true);
-            subscription.unsubscribe();
+            expect(abortSignal.aborted).toBe(true);
+            expect(abortSignal.reason).toBe('time changed');
+        });
+
+        it('hands out a fresh signal when the time changed before its queries were aborted', () => {
+            const abortSignal = projectService.createQueryAbortSignal('layer-1');
+
+            projectService.setProject(makeProject(new Time(moment.utc('2014-04-02 12:00:00'))));
+            const nextAbortSignal = projectService.createQueryAbortSignal('layer-1');
+
+            expect(abortSignal.aborted).toBe(true);
+            expect(nextAbortSignal.aborted).toBe(false);
         });
 
         it('aborts when the layer is removed from the project', () => {
             projectService.setProject(makeProject(new Time(moment.utc('2014-04-01 12:00:00')), [makeLayer()]));
 
-            let aborted = false;
-            const subscription = projectService.createQueryAbortStream('layer-1').subscribe(() => (aborted = true));
+            const abortSignal = projectService.createQueryAbortSignal('layer-1');
 
-            // setting a project without the layer completes its layer stream
             projectService.setProject(makeProject(new Time(moment.utc('2014-04-01 12:00:00'))));
 
-            expect(aborted).toBe(true);
-            subscription.unsubscribe();
+            expect(abortSignal.aborted).toBe(true);
         });
     });
 });

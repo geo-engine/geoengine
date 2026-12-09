@@ -61,9 +61,9 @@ export class RenameLayerComponent implements OnInit {
             return;
         }
 
-        this.projectService.changeLayer(this.layer, {name: layerName}).subscribe(
+        this.projectService.changeLayer(this.layer, {name: layerName}).then(
             () => this.dialogRef.close(),
-            (_error) => {
+            (_error: unknown) => {
                 // TODO: handle error
             },
         );

@@ -1,7 +1,7 @@
 <div class="container">
     @if (isLayerListVisible()) {
         <div cdkDropList class="layer-list" (cdkDropListDropped)="drop($event)">
-            @if ((projectService.getLayerStream() | async)?.length === 0) {
+            @if (projectService.project() && layerList().length === 0) {
                 <div class="layer-list-box">
                     @if (addAFirstLayerPanelConfig(); as addAFirstLayerPanelConfig) {
                         <button
@@ -21,7 +21,7 @@
                     }
                 </div>
             }
-            @for (layer of layerList; track layer) {
+            @for (layer of layerList(); track layer) {
                 <div class="layer-list-box" cdkDrag cdkDragLockAxis="y">
                     <div class="layer-list-element-custom-placeholder" *cdkDragPlaceholder></div>
                     <geoengine-layer-list-element [layer]="layer"></geoengine-layer-list-element>

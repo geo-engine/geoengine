@@ -9,8 +9,8 @@ import {MatIcon} from '@angular/material/icon';
 import {MatFormField, MatLabel, MatInput, MatHint} from '@angular/material/input';
 import {MatSelect} from '@angular/material/select';
 import moment, {Moment} from 'moment';
-import {firstValueFrom, of} from 'rxjs';
-import {map, switchMap} from 'rxjs/operators';
+import {firstValueFrom, of, from} from 'rxjs';
+import {switchMap} from 'rxjs/operators';
 import {
     PolygonRasterizationAggregation,
     PolygonRasterizationParameters,
@@ -240,7 +240,7 @@ export class PolygonRasterizationComponent {
 
     readonly layerMetadata = toSignal(
         toObservable(this.layer).pipe(
-            switchMap((layer) => (layer instanceof VectorLayer ? this.projectService.getVectorLayerMetadata(layer) : of(undefined))),
+            switchMap((layer) => (layer instanceof VectorLayer ? from(this.projectService.layerMetadata(layer)) : of(undefined))),
         ),
         {initialValue: undefined},
     );
@@ -255,17 +255,12 @@ export class PolygonRasterizationComponent {
     );
 
     /** The raster layers of the project, whose grid the output can be aligned with */
-    readonly rasterLayers = toSignal(
-        this.projectService.getLayerStream().pipe(map((layers) => layers.filter((layer) => layer instanceof RasterLayer))),
-        {initialValue: []},
-    );
+    readonly rasterLayers = computed(() => this.projectService.layers().filter((layer) => layer instanceof RasterLayer));
 
     readonly gridLayer = toSignal(this.form.controls.gridLayer.valueChanges, {initialValue: this.form.controls.gridLayer.value});
 
     readonly gridMetadata = toSignal(
-        toObservable(this.gridLayer).pipe(
-            switchMap((layer) => (layer ? this.projectService.getRasterLayerMetadata(layer) : of(undefined))),
-        ),
+        toObservable(this.gridLayer).pipe(switchMap((layer) => (layer ? from(this.projectService.layerMetadata(layer)) : of(undefined)))),
         {initialValue: undefined},
     );
 
@@ -325,7 +320,7 @@ export class PolygonRasterizationComponent {
             if (polygons.type !== 'Vector') {
                 throw new Error('Expected a vector processing graph for polygon rasterization.');
             }
-            const polygonMetadata = await firstValueFrom(this.projectService.getVectorLayerMetadata(inputLayer));
+            const polygonMetadata = await firstValueFrom(from(this.projectService.layerMetadata(inputLayer)));
             const gridMetadata = this.gridMetadata();
 
             const workflowId = await this.projectService.registerProcessingGraph({
@@ -345,16 +340,14 @@ export class PolygonRasterizationComponent {
 
             const symbology = await firstValueFrom(this.symbologyCreator().symbologyForRasterLayer(workflowId));
 
-            await firstValueFrom(
-                this.projectService.addLayer(
-                    new RasterLayer({
-                        processingGraphId: workflowId,
-                        name: layerName,
-                        symbology,
-                        isLegendVisible: false,
-                        isVisible: true,
-                    }),
-                ),
+            await this.projectService.addLayer(
+                new RasterLayer({
+                    processingGraphId: workflowId,
+                    name: layerName,
+                    symbology,
+                    isLegendVisible: false,
+                    isVisible: true,
+                }),
             );
         } catch (error) {
             this.notificationService.error(errorMessage(error));

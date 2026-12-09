@@ -6,7 +6,7 @@ import {MatIconButton, MatButton} from '@angular/material/button';
 import {MatIcon} from '@angular/material/icon';
 import {MatFormField, MatHint} from '@angular/material/input';
 import {MatSelect} from '@angular/material/select';
-import {Observable, of} from 'rxjs';
+import {Observable, of, from} from 'rxjs';
 import {map} from 'rxjs/operators';
 import {AttributeSelection, Statistics, StatisticsParameters} from '@geoengine/api-client';
 import {
@@ -114,7 +114,7 @@ export class StatisticsPlotComponent {
             if (!(params.layer instanceof VectorLayer)) {
                 return of([]);
             }
-            return this.projectService.getVectorLayerMetadata(params.layer).pipe(
+            return from(this.projectService.layerMetadata(params.layer)).pipe(
                 map((metadata: VectorLayerMetadata) =>
                     metadata.dataTypes
                         .filter((columnType) => columnType === VectorColumnDataTypes.Float || columnType === VectorColumnDataTypes.Int)

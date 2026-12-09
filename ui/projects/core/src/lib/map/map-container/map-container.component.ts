@@ -8,6 +8,7 @@ import {
     effect,
     ElementRef,
     inject,
+    Injector,
     OnChanges,
     OnDestroy,
     SimpleChange,
@@ -49,8 +50,8 @@ import OlStyleStroke from 'ol/style/Stroke';
 import OlStyleStyle, {StyleLike as OlStyleLike} from 'ol/style/Style';
 import OlView from 'ol/View';
 import {applyBackground, stylefunction} from 'ol-mapbox-style';
-import {combineLatest, Observable, Subscription} from 'rxjs';
-import {filter, first, map as rxMap, mergeMap, startWith} from 'rxjs/operators';
+import {combineLatest, Subscription} from 'rxjs';
+import {filter, mergeMap} from 'rxjs/operators';
 import {olExtentToTuple, SpatialReference, Symbology, VectorSymbology} from '@geoengine/common';
 import {Basemap, CoreConfig, DrawSettingsStyle, FALLBACK_BASEMAP, VectorTiles, withApiKey, Wms} from '../../config.service';
 import {FeatureSelection, ProjectService} from '../../project/project.service';
@@ -92,6 +93,7 @@ export class MapContainerComponent implements AfterContentInit, AfterViewInit, O
     private changeDetectorRef = inject(ChangeDetectorRef);
     private mapService = inject(MapService);
     private projectService = inject(ProjectService);
+    private readonly injector = inject(Injector);
     private spatialReferenceService = inject(SpatialReferenceService);
 
     /**
@@ -132,8 +134,6 @@ export class MapContainerComponent implements AfterContentInit, AfterViewInit, O
 
     numberOfColumns = 1;
     rowHeight = 'fit';
-
-    private projection$: Observable<SpatialReference> = this.projectService.getSpatialReferenceStream();
 
     private maps: Array<OlMap>;
     private view: OlView;
@@ -186,16 +186,13 @@ export class MapContainerComponent implements AfterContentInit, AfterViewInit, O
             }),
         ];
 
-        // `projection$` emits at once, so a redraw would run inside the effect and track the layers and their
-        // visibility it reads: untracked, so each effect only reruns for what it names
+        // a redraw reads the layers and their visibility: untracked, so each effect only reruns for what it names
         effect(() => {
             this.basemapService.basemap();
-            untracked(() =>
-                this.projection$.pipe(first()).subscribe((projection) => {
-                    this.backgroundLayerSource = undefined; // reset source to force recreation
-                    this.redrawLayers(projection);
-                }),
-            );
+            untracked(() => {
+                this.backgroundLayerSource = undefined; // reset source to force recreation
+                this.redraw();
+            });
         });
 
         effect(() => {
@@ -206,11 +203,7 @@ export class MapContainerComponent implements AfterContentInit, AfterViewInit, O
         effect(() => {
             this.overlayLayer();
             this.dataOverlayLayer();
-            untracked(() =>
-                this.projection$.pipe(first()).subscribe((projection) => {
-                    this.redrawLayers(projection);
-                }),
-            );
+            untracked(() => this.redraw());
         });
 
         // A redraw adds only the visible layers, see `redrawLayers`, so one shown later needs a redraw. A hidden layer
@@ -218,11 +211,7 @@ export class MapContainerComponent implements AfterContentInit, AfterViewInit, O
         effect(() => {
             const shown = this.mapLayersRaw().filter((layer) => layer.isVisible());
             if (shown.every((layer) => this.mapLayers.includes(layer))) return;
-            untracked(() =>
-                this.projection$.pipe(first()).subscribe((projection) => {
-                    this.redrawLayers(projection);
-                }),
-            );
+            untracked(() => this.redraw());
         });
     }
 
@@ -239,30 +228,30 @@ export class MapContainerComponent implements AfterContentInit, AfterViewInit, O
         const initialLayers = this.mapLayersRaw();
         const layerChanges$ = this.mapLayersRaw$.pipe(filter((layers) => layers !== initialLayers));
 
-        this.projection$.pipe(first()).subscribe((projection) => {
-            this.maps.forEach((map) => map.setTarget(undefined)); // initially reset all DOM bindings
-
-            this.initOpenlayersMap(projection);
-
-            // since all viewports are linked and there will always be the first map, we link the event only to map 0
-            this.maps[0].on('moveend', (_event) => this.emitViewportSize());
-
-            this.initUserSelect();
-            this.redrawOnGridResize();
-
-            this.subscriptions.push(
-                combineLatest([layerChanges$.pipe(startWith(initialLayers)), this.projection$])
-                    .pipe(rxMap(([_changes, newProjection]) => newProjection))
-                    .subscribe((newProjection: SpatialReference) => {
-                        this.redrawLayers(newProjection);
-                    }),
-            );
-        });
+        // the map starts with the first projection of the project, and redraws its layers for each change of them
+        let isMapInitialized = false;
+        effect(
+            () => {
+                this.mapLayersRaw();
+                const projection = this.projectService.spatialReference();
+                if (!projection) {
+                    return;
+                }
+                untracked(() => {
+                    if (!isMapInitialized) {
+                        isMapInitialized = true;
+                        this.initMap(projection);
+                    }
+                    this.redrawLayers(projection);
+                });
+            },
+            {injector: this.injector},
+        );
 
         this.subscriptions.push(
             layerChanges$.pipe(mergeMap((layers) => combineLatest(layers.map((l) => l.loadedData$)))).subscribe(() => {
                 this.resetSelection();
-                this.performSelection(this.projectService.getSelectedFeature());
+                this.performSelection(this.projectService.selectedFeature());
             }),
         );
     }
@@ -270,7 +259,7 @@ export class MapContainerComponent implements AfterContentInit, AfterViewInit, O
     ngOnChanges(changes: Record<string, SimpleChange>): void {
         for (const propName in changes) {
             if (propName === 'grid') {
-                this.projection$.pipe(first()).subscribe((projection) => this.redrawLayers(projection));
+                this.redraw();
             }
         }
     }
@@ -371,7 +360,7 @@ export class MapContainerComponent implements AfterContentInit, AfterViewInit, O
      * Force a redraw for each map layer
      */
     public layerForcesRedraw(): void {
-        this.projection$.pipe(first()).subscribe((projection) => this.redrawLayers(projection));
+        this.redraw();
     }
 
     public getMap(index = 0): OlMap {
@@ -457,12 +446,32 @@ export class MapContainerComponent implements AfterContentInit, AfterViewInit, O
         const gridList = this.gridListElement().nativeElement;
         const resizeObserver = new ResizeObserver(() => {
             if (gridColumns(this.desiredNumberOfMaps(), gridList.clientWidth, gridList.clientHeight) !== this.numberOfColumns) {
-                this.projection$.pipe(first()).subscribe((projection) => this.redrawLayers(projection));
+                this.redraw();
             }
         });
         resizeObserver.observe(gridList);
 
         this.subscriptions.push(new Subscription(() => resizeObserver.disconnect()));
+    }
+
+    private initMap(projection: SpatialReference): void {
+        this.maps.forEach((map) => map.setTarget(undefined)); // initially reset all DOM bindings
+
+        this.initOpenlayersMap(projection);
+
+        // since all viewports are linked and there will always be the first map, we link the event only to map 0
+        this.maps[0].on('moveend', (_event) => this.emitViewportSize());
+
+        this.initUserSelect();
+        this.redrawOnGridResize();
+    }
+
+    /** Redraws the layers in the projection of the project, once it is loaded */
+    private redraw(): void {
+        const projection = this.projectService.spatialReference();
+        if (projection) {
+            this.redrawLayers(projection);
+        }
     }
 
     private initOpenlayersMap(projection: SpatialReference): void {
@@ -495,10 +504,16 @@ export class MapContainerComponent implements AfterContentInit, AfterViewInit, O
             }
         });
 
-        this.projectService.getSelectedFeatureStream().subscribe((selection) => {
-            this.resetSelection();
-            this.performSelection(selection);
-        });
+        effect(
+            () => {
+                const selection = this.projectService.selectedFeature();
+                untracked(() => {
+                    this.resetSelection();
+                    this.performSelection(selection);
+                });
+            },
+            {injector: this.injector},
+        );
     }
 
     private performSelection(selection: FeatureSelection): void {

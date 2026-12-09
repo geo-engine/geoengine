@@ -8,7 +8,7 @@ import {MatButtonToggleGroup, MatButtonToggle} from '@angular/material/button-to
 import {MatIcon} from '@angular/material/icon';
 import {MatFormField, MatLabel, MatInput, MatError, MatHint} from '@angular/material/input';
 import {MatSelect} from '@angular/material/select';
-import {BehaviorSubject, of, firstValueFrom, merge} from 'rxjs';
+import {BehaviorSubject, of, firstValueFrom, merge, from} from 'rxjs';
 import {Coordinate2D, ProcessingGraph, RasterOperator, RenameBands, TypedRasterOperator} from '@geoengine/api-client';
 import {
     RasterDataType,
@@ -296,7 +296,7 @@ export class RasterStackerComponent implements AfterViewInit {
                 return;
             }
 
-            const metadataPromises = rasterLayers.map((l) => firstValueFrom(this.projectService.getRasterLayerMetadata(l)));
+            const metadataPromises = rasterLayers.map((l) => firstValueFrom(from(this.projectService.layerMetadata(l))));
             const workflowPromises = rasterLayers.map((l) => this.projectService.getProcessingGraph(l.workflowId));
 
             void Promise.all([Promise.all(metadataPromises), Promise.all(workflowPromises)]).then(
@@ -553,16 +553,14 @@ export class RasterStackerComponent implements AfterViewInit {
             const workflowId = await this.projectService.registerProcessingGraph(workflow);
 
             // Add the layer to the project
-            await firstValueFrom(
-                this.projectService.addLayer(
-                    new RasterLayer({
-                        processingGraphId: workflowId,
-                        name,
-                        symbology: rasterLayers[0].symbology.clone(),
-                        isLegendVisible: false,
-                        isVisible: true,
-                    }),
-                ),
+            await this.projectService.addLayer(
+                new RasterLayer({
+                    processingGraphId: workflowId,
+                    name,
+                    symbology: rasterLayers[0].symbology.clone(),
+                    isLegendVisible: false,
+                    isVisible: true,
+                }),
             );
 
             this.loading$.next(false);

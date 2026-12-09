@@ -143,8 +143,8 @@ export class PlotListEntryComponent {
         }
     }
 
-    removePlot(): void {
-        this.projectService.removePlot(this.plot());
+    async removePlot(): Promise<void> {
+        await this.projectService.removePlot(this.plot());
     }
 
     reloadPlot(): void {

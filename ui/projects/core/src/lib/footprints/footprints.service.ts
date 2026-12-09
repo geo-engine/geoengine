@@ -123,10 +123,10 @@ export class FootprintsService {
     private readonly mapService = inject(MapService);
     private readonly spatialReferenceService = inject(SpatialReferenceService);
 
-    private readonly mapSpatialReference = toSignal(this.projectService.getSpatialReferenceStream());
+    private readonly mapSpatialReference = this.projectService.spatialReference;
     /** The time the footprints are for. */
-    readonly time = toSignal(this.projectService.getTimeStream());
-    private readonly projectTimeStep = toSignal(this.projectService.getTimeStepDurationStream());
+    readonly time = this.projectService.time;
+    private readonly projectTimeStep = this.projectService.timeStepDuration;
     /** The layer to show the footprints of. Set by the app. */
     readonly layer = signal<FootprintLayer | undefined>(undefined, {
         // an app sets a new object for the layer it has set already, which must not ask again

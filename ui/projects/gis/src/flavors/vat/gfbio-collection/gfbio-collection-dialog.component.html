@@ -59,7 +59,7 @@
     </div>
     <div class="actions">
         <button
-            [disabled]="(projectHasLayers$ | async) === false || (okLayersInCollection$ | async) === false || (addingLayers$ | async)"
+            [disabled]="!projectHasLayers() || (okLayersInCollection$ | async) === false || (addingLayers$ | async)"
             mat-flat-button
             (click)="replaceLayers()"
         >

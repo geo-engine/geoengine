@@ -32,7 +32,7 @@ export class BasemapListElementComponent {
     readonly basemap = computed<ShownBasemap>(() => {
         const name = this.basemapService.selectedBasemapName();
         const basemap = this.basemapService.basemap();
-        const srsString = this.projectService.projectSpatialReference()?.srsString;
+        const srsString = this.projectService.spatialReference()?.srsString;
         return srsString ? shownBasemap(name, basemap, srsString, this.config.MAP.VALID_CRS) : {name, basemap};
     });
 
@@ -43,7 +43,7 @@ export class BasemapListElementComponent {
             return basemap.ATTRIBUTION;
         }
 
-        const srsString = this.projectService.projectSpatialReference()?.srsString;
+        const srsString = this.projectService.spatialReference()?.srsString;
         return `${unavailableName} is not available in ${srsString}. ${basemap.ATTRIBUTION}`;
     });
 

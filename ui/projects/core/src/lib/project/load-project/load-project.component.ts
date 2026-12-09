@@ -71,13 +71,9 @@ export class LoadProjectComponent implements AfterViewInit {
     projects$ = new ReplaySubject<Array<ProjectListing>>(1);
     loading$ = new BehaviorSubject<boolean>(true);
 
-    currentProjectId: UUID = '';
+    currentProjectId: UUID = this.projectService.project()?.id ?? '';
 
     constructor() {
-        this.projectService.getProjectOnce().subscribe((project) => {
-            this.currentProjectId = project.id;
-        });
-
         this.form = this.formBuilder.group({
             projectId: this.formBuilder.control(
                 this.currentProjectId,
@@ -113,13 +109,13 @@ export class LoadProjectComponent implements AfterViewInit {
         setTimeout(() => this.form.updateValueAndValidity());
     }
 
-    load(): void {
+    async load(): Promise<void> {
         const newProjectId = this.form.controls.projectId.value;
-        this.projectService.loadAndSetProject(newProjectId).subscribe((project) => {
-            this.currentProjectId = newProjectId;
-            setTimeout(() => this.form.controls.projectId.updateValueAndValidity({emitEvent: true}));
+        const project = await this.projectService.loadAndSetProject(newProjectId);
 
-            this.notificationService.info(`Switched to project »${project.name}«`);
-        });
+        this.currentProjectId = newProjectId;
+        setTimeout(() => this.form.controls.projectId.updateValueAndValidity({emitEvent: true}));
+
+        this.notificationService.info(`Switched to project »${project.name}«`);
     }
 }

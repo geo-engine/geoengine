@@ -1,18 +1,19 @@
 <geoengine-panel-header>Plots</geoengine-panel-header>
-@if ((projectService.getPlotStream() | async)?.length === 0) {
+@if (projectService.project() && projectService.plots().length === 0) {
     <p class="no-plots">
         no plots available
         <br />
         <button mat-button (click)="goToOperatorsTab()">⇢ go to operators tab to create a plot ⇢</button>
     </p>
 }
-@for (plot of projectService.getPlotStream() | async; track idOfPlot($index, plot)) {
+@for (plot of projectService.plots(); track plot.id) {
+    @let state = projectService.plotState(plot.id);
     <geoengine-plot-list-entry
         [plot]="plot"
-        [plotData]="projectService.getPlotDataStream(plot) | async"
-        [plotError]="projectService.getPlotErrorStream(plot) | async | valueDefault: undefined"
-        [plotStatus]="projectService.getPlotDataStatusStream(plot) | async | valueDefault: defaultLoadingState"
-        [width]="cardWidth$ | async | numberSanitizer"
+        [plotData]="state?.data()"
+        [plotError]="state?.error()"
+        [plotStatus]="state?.status() ?? defaultLoadingState"
+        [width]="cardWidth()"
     >
     </geoengine-plot-list-entry>
 }

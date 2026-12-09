@@ -223,7 +223,7 @@ export class VectorExpressionComponent implements AfterViewInit, OnDestroy {
 
                         const usedColumns = inputColumns.filter((column) => column !== null);
 
-                        return this.projectService.getVectorLayerMetadata(source).pipe(
+                        return from(this.projectService.layerMetadata(source)).pipe(
                             map<VectorLayerMetadata, [Array<VectorColumn>, Immutable.Map<string, VectorColumnDataType>]>(
                                 (metadata: VectorLayerMetadata) => [
                                     metadata.dataTypes

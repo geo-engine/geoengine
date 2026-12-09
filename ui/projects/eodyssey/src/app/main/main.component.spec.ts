@@ -78,9 +78,8 @@ describe('EOdyssey debug reprojection', () => {
                 {
                     provide: ProjectService,
                     useValue: {
-                        getSpatialReferenceStream: vi.fn().mockReturnValue(of(new SpatialReference('EPSG:3857'))),
-                        getSpatialReferenceOnce: vi.fn().mockReturnValue(of(new SpatialReference('EPSG:3857'))),
-                        getTimeStream: vi.fn().mockReturnValue(of(new Time(new Date('2026-04-01T00:00:00Z')))),
+                        spatialReference: signal(new SpatialReference('EPSG:3857')),
+                        time: signal(new Time(new Date('2026-04-01T00:00:00Z'))),
                         setTime: vi.fn().mockResolvedValue(undefined),
                     },
                 },

@@ -1,24 +1,21 @@
 <geoengine-dialog-header>{{ plot.name }}</geoengine-dialog-header>
 <mat-dialog-content>
-    @if (plotData.isLoading()) {
+    @let data = plotData();
+    @if (!data) {
         <mat-progress-bar mode="indeterminate"></mat-progress-bar>
     } @else {
-        @switch (plotData.value().outputFormat) {
+        @switch (data.outputFormat) {
             @case ('ImagePng') {
-                <img [src]="plotData.value().data" [alt]="plot.name" />
+                <img [src]="data.data" [alt]="plot.name" />
             }
             @case ('JsonPlain') {
-                <pre>{{ plotData.value().data | json }}</pre>
+                <pre>{{ data.data | json }}</pre>
             }
             @case ('JsonVega') {
-                <geoengine-vega-viewer
-                    [chartData]="plotData.value().data"
-                    [width]="maxWidth()"
-                    [height]="maxHeight()"
-                ></geoengine-vega-viewer>
+                <geoengine-vega-viewer [chartData]="data.data" [width]="maxWidth()" [height]="maxHeight()"></geoengine-vega-viewer>
             }
             @default {
-                <pre>{{ plotData.value().data }}</pre>
+                <pre>{{ data.data }}</pre>
             }
         }
     }

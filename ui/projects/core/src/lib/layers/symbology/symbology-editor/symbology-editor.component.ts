@@ -1,8 +1,9 @@
 import {AsyncPipe} from '@angular/common';
 import {ChangeDetectionStrategy, Component, OnDestroy, OnInit, inject, input, viewChild} from '@angular/core';
+import {toObservable} from '@angular/core/rxjs-interop';
 import {MatButton} from '@angular/material/button';
 import {BehaviorSubject, Subject, Subscription, combineLatest} from 'rxjs';
-import {debounceTime} from 'rxjs/operators';
+import {debounceTime, filter} from 'rxjs/operators';
 import {
     Layer,
     RasterLayer,
@@ -15,6 +16,7 @@ import {
     extentToBboxDict,
     CommonModule,
     AsyncValueDefault,
+    isDefined,
 } from '@geoengine/common';
 import {CoreConfig} from '../../../config.service';
 import {DialogHelpComponent} from '../../../dialogs/dialog-help/dialog-help.component';
@@ -31,6 +33,8 @@ import {ProjectService} from '../../../project/project.service';
 })
 export class SymbologyEditorComponent implements OnInit, OnDestroy {
     private readonly projectService = inject(ProjectService);
+    private readonly time$ = toObservable(this.projectService.time).pipe(filter(isDefined));
+    private readonly spatialReference$ = toObservable(this.projectService.spatialReference).pipe(filter(isDefined));
     private readonly mapService = inject(MapService);
     private readonly config = inject(CoreConfig);
 
@@ -56,7 +60,7 @@ export class SymbologyEditorComponent implements OnInit, OnDestroy {
     private readonly vectorSymbologyChanges$ = new Subject<VectorSymbology>();
     private readonly vectorSymbologySubscription = this.vectorSymbologyChanges$
         .pipe(debounceTime(this.config.DELAYS.DEBOUNCE))
-        .subscribe((vectorSymbology) => this.projectService.changeLayer(this.layer(), {symbology: vectorSymbology}));
+        .subscribe((vectorSymbology) => void this.projectService.changeLayer(this.layer(), {symbology: vectorSymbology}));
 
     ngOnInit(): void {
         this.setUp();
@@ -75,7 +79,7 @@ export class SymbologyEditorComponent implements OnInit, OnDestroy {
             return;
         }
         const layer = this.layer();
-        this.projectService.changeLayer(layer, {symbology: this.rasterSymbology});
+        void this.projectService.changeLayer(layer, {symbology: this.rasterSymbology});
         this.rasterSymbologyWorkflow$.next({workflowId: layer.workflowId, symbology: this.rasterSymbology});
         this.unappliedRasterChanges = false;
     }
@@ -99,9 +103,9 @@ export class SymbologyEditorComponent implements OnInit, OnDestroy {
 
     private createHistogramParamsSubscription(): void {
         this.queryParamsSubscription = combineLatest([
-            this.projectService.getTimeStream(),
+            this.time$,
             this.mapService.getViewportSizeStream(),
-            this.projectService.getSpatialReferenceStream(),
+            this.spatialReference$,
         ]).subscribe(([time, viewport, spatialReference]) => {
             this.queryParams$.next({
                 time,

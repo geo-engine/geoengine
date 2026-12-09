@@ -15,9 +15,10 @@ import {
     inputBinding,
     runInInjectionContext,
     signal,
+    untracked,
     viewChild,
 } from '@angular/core';
-import {takeUntilDestroyed, toSignal} from '@angular/core/rxjs-interop';
+import {toSignal} from '@angular/core/rxjs-interop';
 import {MatButton, MatIconButton} from '@angular/material/button';
 import {MatIcon} from '@angular/material/icon';
 import {MatProgressSpinner} from '@angular/material/progress-spinner';
@@ -106,14 +107,15 @@ export class MainComponent implements OnInit, AfterViewInit {
     readonly TopbarLevel = TopbarLevel;
     readonly topbarLevel = signal(TopbarLevel.Labelled);
 
-    readonly layersReverse$: Observable<Array<Layer>>;
+    /** The layers from the bottom one to the top one, as the layer components of the map stack them */
+    readonly layersReverse = computed(() => this.projectService.layers().slice().reverse());
     readonly isLayerDetailViewVisible = this.layoutService.isLayerDetailViewVisible;
-    private readonly layers = toSignal(this.projectService.getLayerStream(), {initialValue: []});
+    private readonly layers = this.projectService.layers;
     readonly isLayerListVisible = this.layoutService.isLayerListVisible;
     readonly panelOpen = computed(() => this.layoutService.panel() !== undefined);
 
-    readonly projectName = toSignal(this.projectService.getProjectStream().pipe(map((project) => project.name)));
-    readonly layerCount = toSignal(this.projectService.getLayerStream().pipe(map((layers) => layers.length)), {initialValue: 0});
+    readonly projectName = this.projectService.name;
+    readonly layerCount = computed(() => this.layers().length);
 
     readonly addDataConfig = new BehaviorSubject<PanelConfig | undefined>(undefined);
     readonly navigationButtons = new ReplaySubject<Array<NavigationButton>>(1);
@@ -140,8 +142,6 @@ export class MainComponent implements OnInit, AfterViewInit {
     );
 
     constructor() {
-        this.layersReverse$ = this.projectService.getLayerStream().pipe(map((layers) => layers.slice(0).reverse()));
-
         this.mapIsGrid$ = this.mapService.isGrid$;
 
         this.accountButtons = [
@@ -175,16 +175,18 @@ export class MainComponent implements OnInit, AfterViewInit {
             setTimeout(() => this.changeDetectorRef.detectChanges());
         });
 
-        this.projectService
-            .getSelectedFeatureStream()
-            .pipe(takeUntilDestroyed())
-            .subscribe((selection) => this.showDatatableOfSelection(selection));
+        effect(() => {
+            const selection = this.projectService.selectedFeature();
+            untracked(() => this.showDatatableOfSelection(selection));
+        });
 
         afterNextRender(() => this.observeSizes());
 
         this.exitMapModeOnEscape();
 
         this.showProjectNameInPageTitle();
+
+        this.openPlotListOnNewPlot();
     }
 
     ngOnInit(): void {
@@ -194,8 +196,6 @@ export class MainComponent implements OnInit, AfterViewInit {
     }
 
     ngAfterViewInit(): void {
-        this.projectService.getNewPlotStream().subscribe(() => this.layoutService.setPanel({component: PlotListComponent}));
-
         runInInjectionContext(this.injector, () => APP_FLAVOR.initialize?.(this.config.FLAVOR));
     }
 
@@ -228,7 +228,7 @@ export class MainComponent implements OnInit, AfterViewInit {
             const mapImage = await this.mapComponent().mapAsImage();
             const link = document.createElement('a');
             link.href = mapImage;
-            link.download = mapImageFilename(this.projectService.projectTime()?.toString(), this.projectName());
+            link.download = mapImageFilename(this.projectService.time()?.toString(), this.projectName());
             link.click();
             link.remove();
         } catch (error) {
@@ -245,6 +245,15 @@ export class MainComponent implements OnInit, AfterViewInit {
         effect(() => titleService.setTitle(pageTitle(appTitle, this.projectName(), this.config.DEFAULTS.PROJECT.NAME)));
 
         this.destroyRef.onDestroy(() => titleService.setTitle(appTitle));
+    }
+
+    private openPlotListOnNewPlot(): void {
+        const plotAdditionsBefore = untracked(this.projectService.plotAdditions);
+
+        effect(() => {
+            if (this.projectService.plotAdditions() === plotAdditionsBefore) return;
+            untracked(() => this.layoutService.setPanel({component: PlotListComponent}));
+        });
     }
 
     private exitMapModeOnEscape(): void {

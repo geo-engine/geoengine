@@ -6,7 +6,6 @@ import {
     DestroyRef,
     OnChanges,
     OnDestroy,
-    OnInit,
     SimpleChange,
     SimpleChanges,
     effect,
@@ -14,8 +13,8 @@ import {
     input,
     output,
     resource,
+    untracked,
 } from '@angular/core';
-import {toSignal} from '@angular/core/rxjs-interop';
 import type {EventsKey} from 'ol/events';
 import OlFeature from 'ol/Feature';
 import OlImageTile from 'ol/ImageTile';
@@ -24,7 +23,7 @@ import {unByKey} from 'ol/Observable';
 import {get as olGetProj} from 'ol/proj';
 import {Source as OlSource, TileWMS as OlTileWmsSource, Vector as OlVectorSource, OGCMapTile, TileDebug, ImageTile} from 'ol/source';
 import TileGrid from 'ol/tilegrid/TileGrid';
-import {Observable, Subject, Subscription, firstValueFrom} from 'rxjs';
+import {Observable, Subject, firstValueFrom} from 'rxjs';
 import {NotificationService} from '@geoengine/common';
 import {
     RasterColorizer,
@@ -52,7 +51,6 @@ import {
     tileExtentInViewProjection,
 } from './tile-loader';
 import {BackendService} from '../backend/backend.service';
-import {LoadingState} from '../project/loading-state.model';
 import {ProjectService} from '../project/project.service';
 import {SpatialReferenceService} from '../spatial-references/spatial-reference.service';
 
@@ -175,6 +173,23 @@ export abstract class MapLayerComponent<OL extends OlLayer<OS, any>, OS extends 
      */
     abstract getExtent(): [number, number, number, number];
 
+    /** Emits, with the reason, when the queries of this layer are obsolete, see {@link ProjectService.createQueryAbortSignal} */
+    protected queryAbortion(): Observable<string> {
+        return new Observable<string>((subscriber) => {
+            const signal = this.projectService.createQueryAbortSignal(this.layerId());
+            const onAbort = (): void => {
+                subscriber.next(String(signal.reason));
+                subscriber.complete();
+            };
+            if (signal.aborted) {
+                onAbort();
+                return undefined;
+            }
+            signal.addEventListener('abort', onAbort, {once: true});
+            return (): void => signal.removeEventListener('abort', onAbort);
+        });
+    }
+
     protected extractChange<T>(change: SimpleChange): T | undefined {
         if (!change) {
             return undefined;
@@ -199,11 +214,9 @@ export abstract class MapLayerComponent<OL extends OlLayer<OS, any>, OS extends 
 })
 export class OlVectorLayerComponent
     extends MapLayerComponent<OlLayerVector<OlVectorSource<OlFeature>>, OlVectorSource<OlFeature>, VectorSymbology>
-    implements OnInit, OnDestroy, OnChanges
+    implements OnChanges
 {
     override readonly symbology = input<VectorSymbology>();
-
-    protected dataSubscription?: Subscription;
 
     constructor() {
         super(
@@ -214,23 +227,21 @@ export class OlVectorLayerComponent
                     updateWhileAnimating: true,
                 }),
         );
-    }
 
-    ngOnInit(): void {
-        this.dataSubscription = this.projectService.getLayerDataStream({id: this.layerId()}).subscribe((x) => {
-            this.source.clear(); // TODO: check if this is needed always...
-            if (!(x === null || x === undefined) && x instanceof VectorData) {
-                this.source.addFeatures(x.data);
+        effect(() => {
+            const data = this.projectService.layerState(this.layerId())?.data();
+            if (data === undefined) {
+                return;
             }
-            this.updateOlLayer({symbology: this.symbology()}); // FIXME: HACK until data is a part of a layer
-            this.loadedData$.next();
+            untracked(() => {
+                this.source.clear(); // TODO: check if this is needed always...
+                if (data instanceof VectorData) {
+                    this.source.addFeatures(data.data);
+                }
+                this.updateOlLayer({symbology: this.symbology()}); // FIXME: HACK until data is a part of a layer
+                this.loadedData$.next();
+            });
         });
-    }
-
-    ngOnDestroy(): void {
-        if (this.dataSubscription) {
-            this.dataSubscription.unsubscribe();
-        }
     }
 
     getExtent(): [number, number, number, number] {
@@ -278,7 +289,7 @@ export class OlVectorLayerComponent
 })
 export class OlWmsLayerComponent
     extends MapLayerComponent<OlLayerTile<OlTileWmsSource>, OlTileWmsSource, RasterSymbology>
-    implements OnInit, OnDestroy, OnChanges
+    implements OnDestroy, OnChanges
 {
     protected backend = inject(BackendService);
     protected notificationService = inject(NotificationService);
@@ -289,10 +300,6 @@ export class OlWmsLayerComponent
 
     /** Loads the tiles of the current source. */
     private loader?: TileLoader;
-
-    protected dataSubscription?: Subscription;
-    protected layerChangesSubscription?: Subscription;
-    protected timeSubscription?: Subscription;
 
     protected spatialReference?: SpatialReference;
     protected time?: Time;
@@ -309,24 +316,24 @@ export class OlWmsLayerComponent
                     opacity: 1,
                 }),
         );
-    }
 
-    ngOnInit(): void {
-        this.dataSubscription = this.projectService.getLayerDataStream({id: this.layerId()}).subscribe((rasterData) => {
-            if (!rasterData || !(rasterData instanceof RasterData)) {
+        effect(() => {
+            const rasterData = this.projectService.layerState(this.layerId())?.data();
+            if (!(rasterData instanceof RasterData)) {
                 return;
             }
+            untracked(() => {
+                this.updateTime(rasterData.time);
+                this.updateProjection(rasterData.spatialReference);
 
-            this.updateTime(rasterData.time);
-            this.updateProjection(rasterData.spatialReference);
+                if (!this.source) {
+                    this.initializeOrReplaceOlSource();
+                }
 
-            if (!this.source) {
-                this.initializeOrReplaceOlSource();
-            }
-
-            if (this.config.MAP.REFRESH_LAYERS_ON_CHANGE) {
-                this.source.refresh();
-            }
+                if (this.config.MAP.REFRESH_LAYERS_ON_CHANGE) {
+                    this.source.refresh();
+                }
+            });
         });
     }
 
@@ -341,16 +348,6 @@ export class OlWmsLayerComponent
     }
 
     ngOnDestroy(): void {
-        if (this.dataSubscription) {
-            this.dataSubscription.unsubscribe();
-        }
-        if (this.layerChangesSubscription) {
-            this.layerChangesSubscription.unsubscribe();
-        }
-        if (this.timeSubscription) {
-            this.timeSubscription.unsubscribe();
-        }
-
         // abort all WMS tile requests that are still in flight
         this.unwatchViewportFrames();
         this.loader?.abortAll();
@@ -445,7 +442,7 @@ export class OlWmsLayerComponent
 
         const loader: TileLoader = new TileLoader({
             authHeaders: (): Record<string, string> => ({Authorization: `Bearer ${this.sessionToken()}`}),
-            abortWhen: (): Observable<string> => this.projectService.createQueryAbortStream(this.layerId()),
+            abortWhen: (): Observable<string> => this.queryAbortion(),
             onTileError: (tile): void => this.invalidateTileReprojection(tile),
             onStateChange: (state): void => {
                 if (state === 'loading') {
@@ -472,8 +469,7 @@ export class OlWmsLayerComponent
     }
 
     private reportDataStatus(state: TileLoadState): void {
-        const loadingState = {idle: LoadingState.OK, loading: LoadingState.LOADING, error: LoadingState.ERROR};
-        this.projectService.changeRasterLayerDataStatus({id: this.layerId(), layerType: 'raster'}, loadingState[state]);
+        this.projectService.reportRasterLayerLoadState(this.layerId(), state);
     }
 
     private stylesFromColorizer(colorizer: RasterColorizer): string {
@@ -552,7 +548,7 @@ export class OlOgcApiMapTileLayerComponent
     readonly tilesLoadable = output<boolean>();
     private readonly mapService = inject(MapService);
     private readonly destroyRef = inject(DestroyRef);
-    private readonly viewport = toSignal(this.mapService.getViewportSizeStream(), {requireSync: true});
+    private readonly viewport = this.mapService.viewportSize;
 
     // Show tile debug info instead of the actual layer. This is useful for debugging tile loading issues.
     readonly debug = input(false);
@@ -608,7 +604,7 @@ export class OlOgcApiMapTileLayerComponent
                     return view.isDef() && this._mapLayer.isVisible(view);
                 },
                 authHeaders: (): Record<string, string> => ({Authorization: `Bearer ${this.sessionToken()}`}),
-                abortWhen: (): Observable<string> => this.projectService.createQueryAbortStream(this.layerId()),
+                abortWhen: (): Observable<string> => this.queryAbortion(),
                 onTileError: (tile): void => this.invalidateTileReprojection(tile),
                 onStateChange: (state): void => {
                     if (this.destroyRef.destroyed) return;

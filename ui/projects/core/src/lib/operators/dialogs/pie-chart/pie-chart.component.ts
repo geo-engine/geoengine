@@ -117,9 +117,9 @@ export class PieChartComponent implements AfterViewInit, OnDestroy {
                             return of([]);
                         }
 
-                        return this.projectService
-                            .getVectorLayerMetadata(layer)
-                            .pipe(map((metadata: VectorLayerMetadata) => metadata.dataTypes.keySeq().toArray()));
+                        return from(this.projectService.layerMetadata(layer)).pipe(
+                            map((metadata: VectorLayerMetadata) => metadata.dataTypes.keySeq().toArray()),
+                        );
                     }),
                 )
                 .subscribe((attributes) => this.attributes$.next(attributes)),

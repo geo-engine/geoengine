@@ -5,14 +5,13 @@ import {MatOption} from '@angular/material/autocomplete';
 import {MatButton} from '@angular/material/button';
 import {MatFormField, MatInput, MatHint} from '@angular/material/input';
 import {MatSelect} from '@angular/material/select';
-import {BehaviorSubject, zip} from 'rxjs';
+import {BehaviorSubject} from 'rxjs';
 import {first, mergeMap} from 'rxjs/operators';
 import {
     NamedSpatialReference,
     NotificationService,
     SpatialReference,
     SpatialReferenceSpecification,
-    Time,
     extentToBboxDict,
     FxLayoutDirective,
     FxFlexDirective,
@@ -62,14 +61,11 @@ export class NewProjectComponent implements AfterViewInit {
                 // TODO: check for uniqueness
                 // geoengineValidators.uniqueProjectName(this.storageService),
             ),
-            spatialReference: this.formBuilder.control(WEB_MERCATOR.spatialReference, Validators.required),
+            spatialReference: this.formBuilder.control(
+                this.projectService.spatialReference() ?? WEB_MERCATOR.spatialReference,
+                Validators.required,
+            ),
         });
-        this.projectService
-            .getSpatialReferenceStream()
-            .pipe(first())
-            .subscribe((spatialReference) => {
-                this.form.controls.spatialReference.setValue(spatialReference);
-            });
     }
 
     ngAfterViewInit(): void {
@@ -81,11 +77,16 @@ export class NewProjectComponent implements AfterViewInit {
      */
     create(): void {
         const spatialReference = this.form.controls.spatialReference.value;
+        const time = this.projectService.time();
+        if (!time) {
+            return;
+        }
 
-        zip(this.projectService.getTimeStream(), this.spatialReferenceService.getSpatialReferenceSpecification(spatialReference.srsString))
+        this.spatialReferenceService
+            .getSpatialReferenceSpecification(spatialReference.srsString)
             .pipe(
                 first(),
-                mergeMap(([time, spec]: [Time, SpatialReferenceSpecification]) => {
+                mergeMap((spec: SpatialReferenceSpecification) => {
                     const projectName = this.form.controls.name.value;
 
                     return this.projectService.createProject({

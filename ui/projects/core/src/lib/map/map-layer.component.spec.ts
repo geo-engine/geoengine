@@ -7,7 +7,7 @@ import Tile from 'ol/Tile';
 import TileQueue, {getTilePriority} from 'ol/TileQueue';
 import TileState from 'ol/TileState';
 import View from 'ol/View';
-import {NEVER, of} from 'rxjs';
+import {of} from 'rxjs';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {NotificationService, SpatialReference, Time} from '@geoengine/common';
 import {BackendService} from '../backend/backend.service';
@@ -133,7 +133,7 @@ describe('OGC map tile resolution cutoff', () => {
                 MapService,
                 {provide: CoreConfig, useValue: {MAP: {DEBUG_TILES: false}}},
                 {provide: BackendService, useValue: {ogcApiBaseUrl: 'https://tiles.test/ogc'}},
-                {provide: ProjectService, useValue: {createQueryAbortStream: (): typeof NEVER => NEVER}},
+                {provide: ProjectService, useValue: {createQueryAbortSignal: (): AbortSignal => new AbortController().signal}},
                 {provide: NotificationService, useValue: {error: (): void => undefined}},
                 {provide: SpatialReferenceService, useValue: {}},
             ],
@@ -414,7 +414,7 @@ describe('OGC map tile projection switching', () => {
                 MapService,
                 {provide: BackendService, useValue: {ogcApiBaseUrl: 'https://example.com/ogc'}},
                 {provide: CoreConfig, useValue: DEFAULT_CORE_CONFIG},
-                {provide: ProjectService, useValue: {createQueryAbortStream: vi.fn().mockReturnValue(NEVER)}},
+                {provide: ProjectService, useValue: {createQueryAbortSignal: vi.fn().mockReturnValue(new AbortController().signal)}},
                 {provide: NotificationService, useValue: {error: vi.fn()}},
                 {provide: SpatialReferenceService, useValue: {getSpatialReferenceSpecification: vi.fn().mockReturnValue(of(undefined))}},
             ],

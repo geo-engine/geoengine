@@ -104,7 +104,7 @@ export class BoxPlotOperatorComponent implements AfterViewInit, OnDestroy {
                     }),
                     mergeMap((layer: Layer | null) => {
                         if (layer instanceof VectorLayer) {
-                            return this.projectService.getVectorLayerMetadata(layer).pipe(
+                            return from(this.projectService.layerMetadata(layer)).pipe(
                                 map((metadata: VectorLayerMetadata) =>
                                     metadata.dataTypes
                                         .filter(

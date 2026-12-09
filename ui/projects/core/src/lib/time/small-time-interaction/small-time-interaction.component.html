@@ -4,8 +4,8 @@
             <button
                 mat-icon-button
                 (click)="timeBackwards()"
-                [attr.aria-label]="'Backwards ' + timeStepDuration().durationAmount + ' ' + timeStepDuration().durationUnit"
-                matTooltip="Backwards {{ timeStepDuration().durationAmount }} {{ timeStepDuration().durationUnit }}"
+                [attr.aria-label]="'Backwards ' + timeStepLabel()"
+                matTooltip="Backwards {{ timeStepLabel() }}"
             >
                 <mat-icon>navigate_before</mat-icon>
             </button>
@@ -26,8 +26,8 @@
             <button
                 mat-icon-button
                 (click)="timeForward()"
-                [attr.aria-label]="'Forward ' + timeStepDuration().durationAmount + ' ' + timeStepDuration().durationUnit"
-                matTooltip="Forward {{ timeStepDuration().durationAmount }} {{ timeStepDuration().durationUnit }}"
+                [attr.aria-label]="'Forward ' + timeStepLabel()"
+                matTooltip="Forward {{ timeStepLabel() }}"
             >
                 <mat-icon>navigate_next</mat-icon>
             </button>

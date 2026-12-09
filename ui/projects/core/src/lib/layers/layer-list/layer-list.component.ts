@@ -1,13 +1,12 @@
 import {Clipboard} from '@angular/cdk/clipboard';
 import {CdkDragDrop, moveItemInArray, CdkDropList, CdkDrag, CdkDragPlaceholder} from '@angular/cdk/drag-drop';
-import {AsyncPipe} from '@angular/common';
-import {Component, OnDestroy, ChangeDetectionStrategy, ChangeDetectorRef, inject, input} from '@angular/core';
+import {Component, ChangeDetectionStrategy, inject, input, linkedSignal} from '@angular/core';
 import {MatButton} from '@angular/material/button';
 import {MatDialog} from '@angular/material/dialog';
 import {MatIcon} from '@angular/material/icon';
 import {MatProgressSpinner} from '@angular/material/progress-spinner';
 import {MatTooltip} from '@angular/material/tooltip';
-import {Observable, Subscription} from 'rxjs';
+import {Observable} from 'rxjs';
 import {Layer, NotificationService} from '@geoengine/common';
 import {CoreConfig} from '../../config.service';
 import {BasemapListElementComponent} from './basemap-list-element/basemap-list-element.component';
@@ -35,16 +34,14 @@ import {ProjectService} from '../../project/project.service';
         CdkDragPlaceholder,
         LayerListElementComponent,
         BasemapListElementComponent,
-        AsyncPipe,
     ],
 })
-export class LayerListComponent implements OnDestroy {
+export class LayerListComponent {
     dialog = inject(MatDialog);
     layoutService = inject(LayoutService);
     projectService = inject(ProjectService);
     mapService = inject(MapService);
     config = inject(CoreConfig);
-    changeDetectorRef = inject(ChangeDetectorRef);
     protected readonly clipboard = inject(Clipboard);
     protected readonly notificationService = inject(NotificationService);
 
@@ -65,42 +62,23 @@ export class LayerListComponent implements OnDestroy {
     readonly mapIsGrid$: Observable<boolean>;
 
     /**
-     * The list of layers displayed in the layer list
+     * The list of layers displayed in the layer list, which a drop changes before the project stores it
      */
-    layerList: Array<Layer> = [];
+    readonly layerList = linkedSignal(() => this.projectService.layers());
 
-    // inventory of used subscriptions
-    private subscriptions: Array<Subscription> = [];
-
-    /**
-     * The component constructor. It injects angular and geoengine services.
-     */
     constructor() {
-        this.subscriptions.push(
-            this.projectService.getLayerStream().subscribe((layerList) => {
-                if (layerList !== this.layerList) {
-                    this.layerList = layerList;
-                }
-                this.changeDetectorRef.markForCheck();
-            }),
-        );
-
         this.mapIsGrid$ = this.mapService.isGrid$;
-    }
-
-    ngOnDestroy(): void {
-        this.subscriptions.forEach((s) => s.unsubscribe());
     }
 
     /**
      * the drop method is used by the dran and drop feature of the list
      */
     drop(event: CdkDragDrop<string[]>): void {
-        const layerList = this.layerList.slice(); // make a copy to not modify the current list
+        const layerList = this.layerList().slice(); // make a copy to not modify the current list
         moveItemInArray(layerList, event.previousIndex, event.currentIndex);
 
-        this.layerList = layerList; // change in advance to remove flickering
-        this.projectService.setLayers(layerList);
+        this.layerList.set(layerList); // change in advance to remove flickering
+        void this.projectService.setLayers(layerList);
     }
 
     /**

@@ -74,7 +74,7 @@
 
         <div class="list-element-inner-container layer-list-element" fxLayout="column" fxLayoutAlign="space-between none">
             <div fxLayout="row" fxLayoutAlign="space-between center">
-                @if ((projectService.getLayerStatusStream(layer()) | async) === LoadingState.ERROR) {
+                @if (state()?.status() === LoadingState.ERROR) {
                     <button
                         mat-icon-button
                         class="geoengine-error error-button"
@@ -85,7 +85,7 @@
                     </button>
                 }
 
-                @if ((projectService.getLayerStatusStream(layer()) | async) !== LoadingState.ERROR) {
+                @if (state()?.status() !== LoadingState.ERROR) {
                     <button
                         mat-icon-button
                         (click)="toggleLegend(layer())"
@@ -101,24 +101,22 @@
                             @switch (layer().symbology.symbologyType) {
                                 @case (ST.POINT) {
                                     <mat-icon>
-                                        <geoengine-point-icon [iconStyle]="$any(getIconStyleStream(layer()) | async)">
-                                        </geoengine-point-icon>
+                                        <geoengine-point-icon [iconStyle]="$any(iconStyle())"> </geoengine-point-icon>
                                     </mat-icon>
                                 }
                                 @case (ST.LINE) {
                                     <mat-icon>
-                                        <geoengine-line-icon [iconStyle]="$any(getIconStyleStream(layer()) | async)"> </geoengine-line-icon>
+                                        <geoengine-line-icon [iconStyle]="$any(iconStyle())"> </geoengine-line-icon>
                                     </mat-icon>
                                 }
                                 @case (ST.POLYGON) {
                                     <mat-icon>
-                                        <geoengine-polygon-icon [iconStyle]="$any(getIconStyleStream(layer()) | async)">
-                                        </geoengine-polygon-icon>
+                                        <geoengine-polygon-icon [iconStyle]="$any(iconStyle())"> </geoengine-polygon-icon>
                                     </mat-icon>
                                 }
                                 @case (ST.RASTER) {
                                     <mat-icon mat-list-icon>
-                                        @switch (projectService.getLayerDataStatusStream(layer()) | async) {
+                                        @switch (state()?.dataStatus()) {
                                             @case (LoadingState.NODATAFORGIVENTIME) {
                                                 <span class="lineThrough">access_time</span>
                                             }
@@ -225,7 +223,7 @@
             <!--                    </div>-->
 
             <mat-progress-bar
-                [mode]="(projectService.getLayerStatusStream(layer()) | async) === LoadingState.LOADING ? 'query' : 'determinate'"
+                [mode]="state()?.status() === LoadingState.LOADING ? 'query' : 'determinate'"
                 [value]="100"
             ></mat-progress-bar>
             @if (rateLimited()) {

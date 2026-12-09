@@ -121,7 +121,7 @@ export class HistogramOperatorComponent implements AfterViewInit, OnDestroy {
                     tap(() => this.form.controls['attribute'].setValue(undefined)),
                     mergeMap((layer: Layer) => {
                         if (layer instanceof VectorLayer) {
-                            return this.projectService.getVectorLayerMetadata(layer).pipe(
+                            return from(this.projectService.layerMetadata(layer)).pipe(
                                 map((metadata: VectorLayerMetadata) =>
                                     metadata.dataTypes
                                         .filter(
@@ -133,9 +133,9 @@ export class HistogramOperatorComponent implements AfterViewInit, OnDestroy {
                                 ),
                             );
                         } else if (layer instanceof RasterLayer) {
-                            return this.projectService
-                                .getRasterLayerMetadata(layer)
-                                .pipe(map((metadata: RasterLayerMetadata) => metadata.bands.map((band) => band.name)));
+                            return from(this.projectService.layerMetadata(layer)).pipe(
+                                map((metadata: RasterLayerMetadata) => metadata.bands.map((band) => band.name)),
+                            );
                         } else {
                             return of([]);
                         }

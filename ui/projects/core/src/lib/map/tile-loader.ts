@@ -139,7 +139,7 @@ export const transformExtentBetweenProjections = (extent: Extent, sourceProjecti
 
 /**
  * The extent of a tile in the projection the viewport is in, which is what
- * {@link ProjectService.createQueryAbortStream} compares against.
+ * {@link TileLoader.cancelUnwanted} compares against.
  *
  * The tile coordinate has to be read from the grid of the source projection. Asking for the grid of
  * the view projection silently hands out a default grid whenever the two differ, and the coordinate

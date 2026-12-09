@@ -1,5 +1,4 @@
-import {AsyncPipe} from '@angular/common';
-import {AfterViewInit, ChangeDetectionStrategy, ChangeDetectorRef, Component, OnDestroy, OnInit, inject} from '@angular/core';
+import {AfterViewInit, ChangeDetectionStrategy, ChangeDetectorRef, Component, effect, inject, untracked} from '@angular/core';
 import {FormControl, FormGroup, NonNullableFormBuilder, Validators, FormsModule, ReactiveFormsModule} from '@angular/forms';
 import {MatOption} from '@angular/material/autocomplete';
 import {MatButton} from '@angular/material/button';
@@ -7,7 +6,6 @@ import {MatCard, MatCardHeader, MatCardTitle, MatCardSubtitle, MatCardContent, M
 import {MatFormField} from '@angular/material/input';
 import {MatSelect} from '@angular/material/select';
 import moment from 'moment';
-import {Observable, Subscription} from 'rxjs';
 import {Time, TimeInterval, TimeStepDuration, CommonModule} from '@geoengine/common';
 import {CoreConfig} from '../../config.service';
 import {PanelHeaderComponent} from '../../panel/panel-header/panel-header.component';
@@ -37,10 +35,9 @@ export interface TimeConfigForm {
         MatFormField,
         MatSelect,
         MatOption,
-        AsyncPipe,
     ],
 })
-export class TimeConfigComponent implements OnInit, OnDestroy, AfterViewInit {
+export class TimeConfigComponent implements AfterViewInit {
     private projectService = inject(ProjectService);
     private changeDetectorRef = inject(ChangeDetectorRef);
     private formBuilder = inject(NonNullableFormBuilder);
@@ -48,7 +45,7 @@ export class TimeConfigComponent implements OnInit, OnDestroy, AfterViewInit {
 
     form: FormGroup<TimeConfigForm>;
 
-    timeStepDuration$: Observable<TimeStepDuration>;
+    readonly timeStepDuration = this.projectService.timeStepDuration;
     timeStepDurations: Array<TimeStepDuration> = [
         {durationAmount: 1, durationUnit: 'minute'},
         {durationAmount: 15, durationUnit: 'minutes'},
@@ -61,8 +58,6 @@ export class TimeConfigComponent implements OnInit, OnDestroy, AfterViewInit {
 
     protected time: Time;
 
-    private projectTimeSubscription?: Subscription;
-
     constructor() {
         // initialize with the current time to have a defined value
         this.time = new Time(moment.utc(), moment.utc());
@@ -71,7 +66,14 @@ export class TimeConfigComponent implements OnInit, OnDestroy, AfterViewInit {
             timeInterval: [{start: this.time.start, timeAsPoint: true, end: this.time.end}, [Validators.required]],
         });
 
-        this.timeStepDuration$ = this.projectService.getTimeStepDurationStream();
+        effect(() => {
+            const time = this.projectService.time();
+            if (!time) return;
+            untracked(() => {
+                this.time = time.clone();
+                this.reset();
+            });
+        });
     }
 
     timeStepComparator(option: TimeStepDuration, selectedElement: TimeStepDuration): boolean {
@@ -80,19 +82,8 @@ export class TimeConfigComponent implements OnInit, OnDestroy, AfterViewInit {
         return equalAmount && equalUnit;
     }
 
-    ngOnInit(): void {
-        this.projectTimeSubscription = this.projectService.getTimeStream().subscribe((time) => {
-            this.time = time.clone();
-            this.reset();
-        });
-    }
-
     ngAfterViewInit(): void {
         setTimeout(() => this.changeDetectorRef.markForCheck());
-    }
-
-    ngOnDestroy(): void {
-        this.projectTimeSubscription?.unsubscribe();
     }
 
     async applyTime(): Promise<void> {
@@ -119,8 +110,8 @@ export class TimeConfigComponent implements OnInit, OnDestroy, AfterViewInit {
         return this.formToTime().isSame(this.time);
     }
 
-    updateTimeStepDuration(timeStep: TimeStepDuration): void {
-        this.projectService.setTimeStepDuration(timeStep);
+    async updateTimeStepDuration(timeStep: TimeStepDuration): Promise<void> {
+        await this.projectService.setTimeStepDuration(timeStep);
     }
 
     protected formToTime(): Time {

@@ -84,7 +84,7 @@ export class ScatterplotOperatorComponent implements AfterViewInit, OnDestroy {
                             return of([]);
                         }
 
-                        return this.projectService.getVectorLayerMetadata(layer as VectorLayer).pipe(
+                        return from(this.projectService.layerMetadata(layer as VectorLayer)).pipe(
                             map((metadata: VectorLayerMetadata) =>
                                 metadata.dataTypes
                                     .filter(

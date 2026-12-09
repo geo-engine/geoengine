@@ -103,7 +103,7 @@ export class ClassHistogramOperatorComponent implements AfterViewInit, OnDestroy
                     tap(() => this.form.controls.attribute.setValue(undefined)),
                     mergeMap((layer: Layer | undefined) => {
                         if (layer instanceof VectorLayer) {
-                            return this.projectService.getVectorLayerMetadata(layer).pipe(
+                            return from(this.projectService.layerMetadata(layer)).pipe(
                                 map((metadata: VectorLayerMetadata) =>
                                     metadata.dataTypes
                                         .filter(
@@ -117,15 +117,11 @@ export class ClassHistogramOperatorComponent implements AfterViewInit, OnDestroy
                                 ),
                             );
                         } else if (layer instanceof RasterLayer) {
-                            return this.projectService
-                                .getRasterLayerMetadata(layer)
-                                .pipe(
-                                    map((metadata) =>
-                                        metadata.bands
-                                            .filter((band) => band.measurement.type === 'classification')
-                                            .map((band) => band.name),
-                                    ),
-                                );
+                            return from(this.projectService.layerMetadata(layer)).pipe(
+                                map((metadata) =>
+                                    metadata.bands.filter((band) => band.measurement.type === 'classification').map((band) => band.name),
+                                ),
+                            );
                         } else {
                             return of([]);
                         }
@@ -254,7 +250,7 @@ const categoricalInputValidator =
         if (layer instanceof RasterLayer) {
             const bandName: string | undefined = attributeControl.value;
 
-            return projectService.getRasterLayerMetadata(layer).pipe(
+            return from(projectService.layerMetadata(layer)).pipe(
                 first(),
                 map((metadata) => {
                     // without a selected band, check whether any band is categorical
@@ -275,7 +271,7 @@ const categoricalInputValidator =
                 return of({onlyWhitespace: true});
             }
 
-            return projectService.getVectorLayerMetadata(layer).pipe(
+            return from(projectService.layerMetadata(layer)).pipe(
                 first(),
                 map((metadata) => {
                     const measurement = metadata.measurements.get(attributeName);

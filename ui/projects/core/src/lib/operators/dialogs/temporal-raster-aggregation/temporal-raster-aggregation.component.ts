@@ -126,7 +126,7 @@ export class TemporalRasterAggregationComponent implements AfterViewInit {
                     return of(undefined);
                 }
 
-                return this.projectService.getRasterLayerMetadata(layer);
+                return from(this.projectService.layerMetadata(layer));
             }),
             map((metadata) => {
                 if (!metadata) {

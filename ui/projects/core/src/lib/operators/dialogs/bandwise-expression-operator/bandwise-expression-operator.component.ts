@@ -1,5 +1,5 @@
 import {AsyncPipe} from '@angular/common';
-import {AfterViewInit, ChangeDetectionStrategy, Component, inject, input, viewChild} from '@angular/core';
+import {AfterViewInit, ChangeDetectionStrategy, Component, computed, inject, input, viewChild} from '@angular/core';
 import {AbstractControl, FormControl, FormGroup, ValidationErrors, Validators, FormsModule, ReactiveFormsModule} from '@angular/forms';
 import {MatOption} from '@angular/material/autocomplete';
 import {MatIconButton, MatButton} from '@angular/material/button';
@@ -12,7 +12,6 @@ import {map, mergeMap} from 'rxjs/operators';
 import {ProcessingGraph, RasterDataType as ApiRasterDataType} from '@geoengine/api-client';
 import {
     GeoEngineError,
-    Layer,
     MeasurementComponent,
     RasterDataType,
     RasterDataTypes,
@@ -92,7 +91,7 @@ export class BandwiseExpressionOperatorComponent implements AfterViewInit {
     readonly outputDataTypes$: Observable<Array<[RasterDataType, string]>>;
 
     readonly lastError$ = new BehaviorSubject<string | undefined>(undefined);
-    readonly projectHasRasterLayers$: Observable<boolean>;
+    readonly projectHasRasterLayers = computed(() => this.projectService.layers().some((layer) => layer.layerType === 'raster'));
 
     readonly loading$ = new BehaviorSubject<boolean>(false);
 
@@ -137,7 +136,7 @@ export class BandwiseExpressionOperatorComponent implements AfterViewInit {
                     return of(undefined);
                 }
 
-                return this.projectService.getRasterLayerMetadata(rasterLayer);
+                return from(this.projectService.layerMetadata(rasterLayer));
             }),
             map((rasterLayer: RasterLayerMetadata | undefined) => {
                 const outputDataTypes: Array<[RasterDataType, string]> = RasterDataTypes.ALL_DATATYPES.map((dataType: RasterDataType) => [
@@ -165,10 +164,6 @@ export class BandwiseExpressionOperatorComponent implements AfterViewInit {
                 return outputDataTypes;
             }),
         );
-
-        this.projectHasRasterLayers$ = this.projectService
-            .getLayerStream()
-            .pipe(map((layers: Array<Layer>) => layers.filter((layer) => layer.layerType === 'raster').length > 0));
     }
 
     ngAfterViewInit(): void {
