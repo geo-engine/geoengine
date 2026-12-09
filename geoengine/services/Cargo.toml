@@ -37,7 +37,6 @@ harness = false
 
 [dependencies]
 actix-files = { workspace = true }
-axum = { workspace = true, optional = true }
 actix-http = { workspace = true }
 actix-multipart = { workspace = true }
 actix-rt = { workspace = true }
@@ -47,6 +46,7 @@ actix-ws = { workspace = true }
 aes-gcm = { workspace = true }
 anyhow = { workspace = true }
 async-trait = { workspace = true }
+axum = { workspace = true, optional = true }
 base64 = { workspace = true }
 bb8-postgres = { workspace = true }
 bytes = { workspace = true }
@@ -59,9 +59,6 @@ erased-serde = { workspace = true }
 flexi_logger = { workspace = true }
 float-cmp = { workspace = true }
 futures = { workspace = true }
-hyper = { workspace = true, optional = true }
-http-body-util = { workspace = true, optional = true }
-hyper-util = { workspace = true, optional = true }
 futures-util = { workspace = true }
 gdal = { workspace = true }
 geo = { workspace = true }
@@ -71,6 +68,9 @@ geoengine-expression = { path = "../expression" }
 geoengine-macros = { path = "../macros" }
 geoengine-operators = { path = "../operators" }
 geojson = { workspace = true }
+http-body-util = { workspace = true, optional = true }
+hyper = { workspace = true, optional = true }
+hyper-util = { workspace = true, optional = true }
 itertools = { workspace = true }
 mime = { workspace = true }
 moka = { workspace = true }
@@ -124,13 +124,13 @@ zip = { workspace = true }
 nix = { version = "0.32", features = ["socket"] }
 
 [dev-dependencies]
-tokio-tungstenite = { workspace = true }
 criterion = { workspace = true }
 csv = { workspace = true }
 httptest = { workspace = true }
 pretty_assertions = { workspace = true }
 serial_test = { workspace = true }
 tempfile = { workspace = true }
+tokio-tungstenite = { workspace = true }
 xml = { workspace = true }
 
 [features]
