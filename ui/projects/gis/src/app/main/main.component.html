@@ -89,7 +89,7 @@
 
     <geoengine-map-overlay #overlay>
         @if (isLayerListVisible()) {
-            <section class="layer-card" aria-labelledby="layer-card-title" geoengineOverlayTopStart>
+            <section class="layer-card" aria-labelledby="layer-card-title" animate.enter="grow-in" geoengineOverlayTopStart>
                 <header class="card-header">
                     <h2 id="layer-card-title">Layers</h2>
                     @if (addDataConfig | async; as addDataConfig) {
@@ -110,7 +110,13 @@
                 <geoengine-layer-list [addAFirstLayerPanelConfig]="addDataConfig | async | valueDefault: undefined"></geoengine-layer-list>
             </section>
         } @else if (!layoutService.mapMode()) {
-            <button mat-button class="layer-chip" geoengineOverlayTopStart (click)="layoutService.setLayerListVisibility(true)">
+            <button
+                mat-button
+                class="layer-chip"
+                animate.enter="grow-in"
+                geoengineOverlayTopStart
+                (click)="layoutService.setLayerListVisibility(true)"
+            >
                 <mat-icon>layers</mat-icon>
                 Layers · {{ layerCount() }}
             </button>
@@ -124,7 +130,7 @@
 
         @let sheetContent = sheetService.content();
         @if (sheetContent && !layoutService.mapMode() && !isLayerDetailViewVisible()) {
-            <geoengine-sheet-bar geoengineOverlayBottomStart [content]="sheetContent"></geoengine-sheet-bar>
+            <geoengine-sheet-bar geoengineOverlayBottomStart animate.enter="rise-in" [content]="sheetContent"></geoengine-sheet-bar>
         }
 
         <div class="map-controls-column" geoengineOverlayBottomEnd>

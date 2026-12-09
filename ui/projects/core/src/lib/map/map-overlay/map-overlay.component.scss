@@ -1,5 +1,10 @@
+@use '../../../../styles/motion';
+
+// The areas make room for a panel in the motion of the panel: as it enters, when a panel becomes larger,
+// and as it leaves, when a panel becomes smaller.
 :host {
-    --overlay-transition: 0.2s ease;
+    --overlay-end-transition: #{motion.$enter-transition};
+    --overlay-bottom-transition: #{motion.$enter-transition};
 
     position: absolute;
     inset: 0;
@@ -21,6 +26,19 @@
     isolation: isolate;
 }
 
+// the classes for the direction of the last change, see `MapOverlayComponent`
+:host(.end-shrinks) {
+    --overlay-end-transition: #{motion.$exit-transition};
+}
+
+:host(.bottom-shrinks) {
+    --overlay-bottom-transition: #{motion.$exit-transition};
+}
+
+:host(.bottom-follows) {
+    --overlay-bottom-transition: 0s;
+}
+
 .start {
     position: absolute;
     top: var(--overlay-gap);
@@ -33,7 +51,7 @@
     align-items: flex-start;
     gap: var(--overlay-gap);
 
-    transition: bottom var(--overlay-transition);
+    transition: bottom var(--overlay-bottom-transition);
 }
 
 .top-start {
@@ -74,7 +92,7 @@
     flex-direction: column;
     align-items: flex-end;
 
-    transition: bottom var(--overlay-transition);
+    transition: bottom var(--overlay-bottom-transition);
 
     ::ng-deep > * {
         min-height: 0;
@@ -88,8 +106,8 @@
     bottom: calc(var(--overlay-bottom-height) + var(--overlay-gap));
 
     transition:
-        right var(--overlay-transition),
-        bottom var(--overlay-transition);
+        right var(--overlay-end-transition),
+        bottom var(--overlay-bottom-transition);
 }
 
 // hidden, but still measured, while it does not fit next to the panel at the top end
@@ -106,6 +124,7 @@
 
 @media (prefers-reduced-motion: reduce) {
     :host {
-        --overlay-transition: 0s;
+        --overlay-end-transition: 0s;
+        --overlay-bottom-transition: 0s;
     }
 }

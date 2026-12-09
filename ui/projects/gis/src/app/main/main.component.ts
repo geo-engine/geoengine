@@ -50,6 +50,7 @@ import {
     SheetBarComponent,
     isLayerDatatable,
     openLayerDatatable,
+    panelMotionStyles,
 } from '@geoengine/core';
 import {AppConfig} from '../app-config.service';
 import {APP_FLAVOR} from '../flavor';
@@ -78,6 +79,10 @@ import {TopbarSearchComponent} from './topbar-search/topbar-search.component';
         AsyncPipe,
         AsyncValueDefault,
     ],
+    host: {
+        // eslint-disable-next-line @typescript-eslint/naming-convention
+        '[style]': 'panelMotionStyles',
+    },
 })
 export class MainComponent implements OnInit, AfterViewInit {
     readonly config = inject(AppConfig);
@@ -91,6 +96,8 @@ export class MainComponent implements OnInit, AfterViewInit {
     private readonly destroyRef = inject(DestroyRef);
     protected readonly sheetService = inject(SheetService);
     private readonly notificationService = inject(NotificationService);
+
+    protected readonly panelMotionStyles = panelMotionStyles(this.config.DELAYS);
 
     readonly mapComponent = viewChild.required(MapContainerComponent);
     private readonly topbar = viewChild.required<MatToolbar, ElementRef<HTMLElement>>(MatToolbar, {read: ElementRef});

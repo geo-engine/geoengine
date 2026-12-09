@@ -1,5 +1,5 @@
 import {CdkPortalOutlet, ComponentPortal} from '@angular/cdk/portal';
-import {ChangeDetectionStrategy, Component, effect, inject, input, untracked, viewChild} from '@angular/core';
+import {ChangeDetectionStrategy, Component, effect, inject, input, signal, untracked, viewChild} from '@angular/core';
 import {MatIconButton} from '@angular/material/button';
 import {MatIcon} from '@angular/material/icon';
 import {MatTooltip} from '@angular/material/tooltip';
@@ -58,6 +58,8 @@ export class SheetComponent {
     readonly keyboardResizeStepPx = 32;
 
     private currentResize?: Resize;
+    /** Whether a pointer drags the sheet to a new height, so that the panels above follow without a transition */
+    protected readonly isDragging = signal(false);
     /**
      * A press on the handle that resized the sheet ends with a click, which must not collapse it. A cancelled press
      * ends without a click, and keyboard clicks never follow a press, so only a pointer click consumes it.
@@ -104,6 +106,7 @@ export class SheetComponent {
         if (!resize.moved) {
             resize.area.setPointerCapture(event.pointerId);
             resize.moved = true;
+            this.isDragging.set(true);
         }
 
         // dragging up makes the sheet higher
@@ -116,6 +119,7 @@ export class SheetComponent {
         }
         this.skipPointerClick = event.type === 'pointerup' && this.currentResize.moved;
         this.currentResize = undefined;
+        this.isDragging.set(false);
     }
 
     resizeBy(event: Event, deltaPx: number): void {

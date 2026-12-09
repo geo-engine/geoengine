@@ -124,6 +124,7 @@ export * from './lib/util/components/not-found/not-found-page.component';
 export * from './lib/util/pipes/css-string-to-rgba.pipe';
 export * from './lib/util/pipes/highlight.pipe';
 export * from './lib/util/pipes/rgba-to-css-string.pipe';
+export * from './lib/util/motion';
 export * from './lib/util/pipes/safe-html.pipe';
 export * from './lib/util/pipes/safe-style.pipe';
 export * from './lib/util/pipes/trim.pipe';

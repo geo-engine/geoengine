@@ -1,3 +1,5 @@
+@use '../../../styles/motion';
+
 :host {
     display: block;
 }
@@ -11,9 +13,8 @@
     background-color: var(--mat-sys-surface);
     box-shadow: var(--mat-sys-level2);
 
-    &[hidden] {
-        display: none;
-    }
+    // it slides up from the bottom edge of the map, and the panels above it make room at the same time
+    @include motion.hidden-transition(0 calc(100% + var(--overlay-gap, 0px)), auto 0 0 0);
 }
 
 // The header is the drag area of the sheet, with the drag handle of Material 3 at its top edge. The handle is a button

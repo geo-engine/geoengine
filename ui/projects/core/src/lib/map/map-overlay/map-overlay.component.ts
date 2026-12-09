@@ -15,6 +15,12 @@ import {ViewPadding, viewPaddingEquals} from '../map-container/map-utils';
 /** The default distance in pixels between the panels and the edges of the map. */
 export const MAP_OVERLAY_GAP_PX = 12;
 
+/**
+ * The attribute of an element in a panel of the overlay while a pointer resizes the panel, e.g., by dragging. The other
+ * panels then follow its size right away instead of in the motion of the panels, which would lag behind the pointer.
+ */
+export const MAP_OVERLAY_FOLLOW_ATTRIBUTE = 'data-geoengine-overlay-follow';
+
 /** The size of the map below the overlay in pixels. */
 export interface MapOverlaySize {
     readonly width: number;
@@ -85,6 +91,12 @@ export function mapOverlayBottomHeight(bottomHeight: number, gap: number): numbe
         '[style.--overlay-bottom-height.px]': 'bottomCoverHeight()',
         // eslint-disable-next-line @typescript-eslint/naming-convention
         '[class.bottom-end-covered]': 'isBottomEndCovered()',
+        // eslint-disable-next-line @typescript-eslint/naming-convention
+        '[class.end-shrinks]': 'endShrinks()',
+        // eslint-disable-next-line @typescript-eslint/naming-convention
+        '[class.bottom-shrinks]': 'bottomShrinks()',
+        // eslint-disable-next-line @typescript-eslint/naming-convention
+        '[class.bottom-follows]': 'bottomFollows()',
     },
 })
 export class MapOverlayComponent {
@@ -99,6 +111,13 @@ export class MapOverlayComponent {
     readonly bottomHeight = signal(0);
     private readonly bottomEndWidth = signal(0);
     private readonly mapSize = signal<MapOverlaySize>({width: 0, height: 0});
+
+    /** Whether the panel at the top end became smaller with its last change, e.g., because it closed */
+    protected readonly endShrinks = signal(false);
+    /** Whether the panel at the bottom became smaller with its last change, e.g., because it collapsed */
+    protected readonly bottomShrinks = signal(false);
+    /** Whether a pointer resizes the panel at the bottom, see `MAP_OVERLAY_FOLLOW_ATTRIBUTE` */
+    protected readonly bottomFollows = signal(false);
 
     readonly endWidth = computed(() => mapOverlayEndWidth(this.topEndWidth(), this.gap()));
     readonly isBottomEndCovered = computed(() =>
@@ -128,10 +147,20 @@ export class MapOverlayComponent {
 
             // layout sizes, which ignore transformations, e.g., of animations
             const measure = (): void => {
-                this.topEndWidth.set(topEnd.offsetWidth);
-                this.bottomHeight.set(bottom.offsetHeight);
+                const topEndWidth = topEnd.offsetWidth;
+                const bottomHeight = bottom.offsetHeight;
+                if (topEndWidth !== this.topEndWidth()) {
+                    this.endShrinks.set(topEndWidth < this.topEndWidth());
+                }
+                if (bottomHeight !== this.bottomHeight()) {
+                    this.bottomShrinks.set(bottomHeight < this.bottomHeight());
+                }
+                this.bottomFollows.set(bottom.querySelector(`[${MAP_OVERLAY_FOLLOW_ATTRIBUTE}]`) !== null);
+                this.topEndWidth.set(topEndWidth);
+                this.bottomHeight.set(bottomHeight);
                 this.bottomEndWidth.set(bottomEnd.offsetWidth);
                 this.mapSize.set({width: host.offsetWidth, height: host.offsetHeight});
+                this.applyLayout(host);
             };
 
             const resizeObserver = new ResizeObserver(measure);
@@ -143,5 +172,19 @@ export class MapOverlayComponent {
 
             destroyRef.onDestroy(() => resizeObserver.disconnect());
         });
+    }
+
+    /**
+     * Writes the bindings of the host that depend on the sizes right away, before the browser paints the new sizes.
+     * The change detection would only write them a frame later, and the areas would start to make room for a panel
+     * after it started to move. The bindings of the host stay, e.g., for a change of the gap.
+     */
+    private applyLayout(host: HTMLElement): void {
+        host.style.setProperty('--overlay-end-width', `${this.endWidth()}px`);
+        host.style.setProperty('--overlay-bottom-height', `${this.bottomCoverHeight()}px`);
+        host.classList.toggle('bottom-end-covered', this.isBottomEndCovered());
+        host.classList.toggle('end-shrinks', this.endShrinks());
+        host.classList.toggle('bottom-shrinks', this.bottomShrinks());
+        host.classList.toggle('bottom-follows', this.bottomFollows());
     }
 }

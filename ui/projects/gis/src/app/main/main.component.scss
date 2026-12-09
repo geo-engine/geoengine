@@ -1,3 +1,5 @@
+@use '../../../../core/styles/motion';
+
 :host {
     display: flex;
     flex-direction: column;
@@ -200,8 +202,12 @@ mat-toolbar.topbar {
         color: var(--mat-sys-on-surface-variant);
     }
 
+    // it slides in from the right edge of the map, next to the map controls, which make room for it at the same time
+    @include motion.hidden-transition(calc(100% + var(--overlay-gap, 0px)) 0, 0 0 auto auto);
+
+    // as wide as before while it leaves, even though the area at the top end no longer counts it
     &[hidden] {
-        display: none;
+        max-width: none;
     }
 }
 
@@ -223,4 +229,28 @@ mat-toolbar.topbar {
     mat-spinner {
         margin: auto;
     }
+}
+
+// the layer card and its chip grow out of their corner when they replace each other, the sheet bar rises
+@keyframes grow-in {
+    from {
+        opacity: 0;
+        scale: 0.9;
+    }
+}
+
+@keyframes rise-in {
+    from {
+        opacity: 0;
+        translate: 0 1rem;
+    }
+}
+
+.grow-in {
+    transform-origin: top left;
+    @include motion.enter-animation(grow-in);
+}
+
+.rise-in {
+    @include motion.enter-animation(rise-in);
 }
