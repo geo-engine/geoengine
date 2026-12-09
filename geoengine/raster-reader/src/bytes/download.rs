@@ -152,8 +152,11 @@ impl DownloadJob {
             }
             .fail();
         };
-        let range =
-            chunks.start * self.chunk_size..(chunks.end * self.chunk_size).min(self.file_size);
+        let range = chunks.start * self.chunk_size
+            ..chunks
+                .end
+                .saturating_mul(self.chunk_size)
+                .min(self.file_size);
         let span = tracing::Span::current();
         span.record("offset", range.start);
         span.record("bytes", range.end - range.start);

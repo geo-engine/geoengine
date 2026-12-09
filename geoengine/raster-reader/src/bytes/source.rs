@@ -380,7 +380,9 @@ impl ByteSource {
             .iter()
             .map(|r| r.start.min(file.size)..r.end.clamp(r.start.min(file.size), file.size))
             .collect();
-        let total: u64 = ranges.iter().map(|r| r.end - r.start).sum();
+        let total = ranges
+            .iter()
+            .fold(0_u64, |sum, r| sum.saturating_add(r.end - r.start));
         if total > self.config.max_bytes_per_read {
             return LimitExceededSnafu {
                 what: format!("a read of {total} bytes"),
@@ -442,7 +444,7 @@ impl ByteSource {
                         .copied()
                         .filter(|i| request.contains(i))
                         .collect();
-                    let bytes = (request.end * cs).min(file.size) - request.start * cs;
+                    let bytes = request.end.saturating_mul(cs).min(file.size) - request.start * cs;
                     let (download, new) = self.start_download(file, &mut downloads, request);
                     stats.count_request(new, bytes);
                     pending.push((download, taken));

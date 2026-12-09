@@ -319,7 +319,9 @@ impl Cog {
         let y0 = y.start * info.block_height;
         let width = (x.end * info.block_width).min(info.width) - x0;
         let height = (y.end * info.block_height).min(info.height) - y0;
-        let decoded = width * height * self.header.data_type.size() as u64;
+        let decoded = width
+            .saturating_mul(height)
+            .saturating_mul(self.header.data_type.size() as u64);
         if decoded > limits.max_decoded_bytes_per_read {
             return LimitExceededSnafu {
                 what: format!("a read of {decoded} decoded bytes"),

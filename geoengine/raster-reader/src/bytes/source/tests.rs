@@ -930,3 +930,41 @@ async fn it_refuses_an_answer_of_another_length_than_asked_for() {
         assert!(matches!(result, Err(Error::Transient { .. })), "{result:?}");
     }
 }
+
+/// Without keys, the S3 client would sign with what it finds on the machine.
+#[tokio::test]
+async fn it_refuses_s3_without_keys_and_without_unsigned_requests() {
+    let source = ByteSource::new(config());
+    let location = Location::parse("s3://bucket/a.tif", StoreOptions::default()).unwrap();
+    let result = source.open(&location, FETCH).await;
+    assert!(
+        matches!(result, Err(Error::InvalidLocation { .. })),
+        "{result:?}"
+    );
+}
+
+/// The status of an answer is the first one in the error's text; the answer's body follows it.
+#[test]
+fn it_takes_the_status_of_a_rate_limit_and_not_one_in_the_body() {
+    let error = |text: &str| {
+        let source = object_store::Error::Generic {
+            store: "HTTP",
+            source: text.to_string().into(),
+        };
+        Error::from_store(
+            &Location::parse("https://example.org/a", StoreOptions::default()).unwrap(),
+            source,
+        )
+    };
+    let status = |text: &str| error(text).rate_limit_status();
+    assert_eq!(
+        status("Server returned non-2xx status code: 429: slow down"),
+        Some(429)
+    );
+    assert_eq!(status("non-2xx status code: 503: "), Some(503));
+    assert_eq!(
+        status("non-2xx status code: 500: upstream said status code: 429"),
+        None
+    );
+    assert_eq!(status("timed out"), None);
+}

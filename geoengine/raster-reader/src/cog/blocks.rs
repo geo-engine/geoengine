@@ -148,9 +148,12 @@ fn decoders(ifd: &ImageFileDirectory, samples: usize) -> DecoderRegistry {
         .bits_per_sample()
         .first()
         .map_or(1, |bits| bits.div_ceil(8) as usize);
-    let row = ifd.tile_width().unwrap_or(0) as usize * bytes_per_sample * samples.max(1);
+    // the header check bounds a block's pixels; this only keeps the sizes from wrapping
+    let row = (ifd.tile_width().unwrap_or(0) as usize)
+        .saturating_mul(bytes_per_sample)
+        .saturating_mul(samples.max(1));
     let rows = ifd.tile_height().unwrap_or(0) as usize;
-    let block = row * rows;
+    let block = row.saturating_mul(rows);
     // the image's rows in a block of the last row of blocks
     let last_rows = match ifd.image_height() as usize % rows.max(1) {
         0 => rows,

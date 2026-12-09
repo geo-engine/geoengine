@@ -743,9 +743,11 @@ impl NativeRasterReader {
                 .iter()
                 .any(|trusted| trusted == "local");
         }
-        let host = host
-            .split_once("://")
-            .map_or(host.as_str(), |(_, host)| host);
+        // a bucket is no host: one of a trusted host's name is not trusted with it
+        let host = match host.split_once("://") {
+            Some(("s3", _)) | None => host.as_str(),
+            Some((_, host)) => host,
+        };
         self.jp2_trusted_hosts
             .iter()
             .any(|trusted| trusted == "*" || trusted == host)
@@ -898,6 +900,8 @@ fn harmless(key: &str, value: &str) -> bool {
                 | "GDAL_HTTP_VERSION"
                 | "GDAL_HTTP_MERGE_CONSECUTIVE_RANGES"
                 | "CPL_VSIL_NETWORK_STATS_ENABLED"
+                | "GDAL_HTTP_RETRY_CODES"
+                | "CPL_DEBUG"
         )
 }
 
@@ -2071,12 +2075,16 @@ mod tests {
             Some("JPEG 2000 without the open option USE_TILE_AS_BLOCK=YES")
         );
         assert!(reads(&reader(&["*"]), &web));
-        let some = reader(&["data.example:8443", "EODATA.example", "bucket"]);
+        let some = reader(&["data.example:8443", "EODATA.example", "s3://bucket"]);
         assert!(reads(&some, &web), "host and port, in any case");
         assert!(!reads(&some, &other));
         assert!(reads(&some, &s3(Some("eodata.example"))), "an S3 endpoint");
         assert!(!reads(&some, &s3(Some("mirror.example"))));
         assert!(reads(&some, &s3(None)), "the bucket without an endpoint");
+        assert!(
+            !reads(&reader(&["bucket"]), &s3(None)),
+            "a host of its name"
+        );
         let local = |trusted: &[&str]| {
             let mut reader = reader(trusted);
             reader.local_files = true;
