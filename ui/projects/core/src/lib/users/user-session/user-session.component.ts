@@ -19,9 +19,9 @@ export class UserSessionComponent {
 
     copySessionTokenToClipboard(): void {
         const session = this.session();
-        if (session) {
-            this.clipboard.copy(session.sessionToken);
-            this.notificationService.info('Session token copied to clipboard: ' + session.sessionToken);
-        }
+        if (!session) return;
+
+        this.clipboard.copy(session.sessionToken);
+        this.notificationService.info('Session token copied to clipboard: ' + session.sessionToken);
     }
 }
