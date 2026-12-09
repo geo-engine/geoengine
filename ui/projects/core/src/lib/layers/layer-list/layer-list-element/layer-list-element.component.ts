@@ -9,8 +9,15 @@ import {MatMenu, MatMenuItem, MatMenuTrigger} from '@angular/material/menu';
 import {MatProgressBar} from '@angular/material/progress-bar';
 import {MatTooltip} from '@angular/material/tooltip';
 import {
+    ClusteredPointSymbology,
     Layer,
+    LineIconStyle,
+    LineSymbology,
     NotificationService,
+    PointIconStyle,
+    PointSymbology,
+    PolygonIconStyle,
+    PolygonSymbology,
     RasterSymbology,
     SymbologyType,
     ProcessingGraphsService,
@@ -93,7 +100,8 @@ export class LayerListElementComponent {
         () => this.layer().layerType === 'raster' && this.state()?.dataStatus() === LoadingState.LOADING,
     );
 
-    readonly iconStyle = computed(() => this.layer().symbology.getIconStyle());
+    /** What the icon of the layer shows, by the type of its symbology */
+    readonly icon = computed((): LayerIcon | undefined => layerIcon(this.layer()));
 
     /** Whether the tiles of this raster layer wait for reads that their data source rate limits. */
     readonly rateLimited = this.readStatusService.throttled(
@@ -177,8 +185,28 @@ export class LayerListElementComponent {
     showDownload(layer: Layer): void {
         this.layoutService.setPanel({component: DownloadLayerComponent, bindings: [inputBinding('layer', () => layer)]});
     }
+}
 
-    rasterSymbology(layer: Layer): RasterSymbology {
-        return layer.symbology as RasterSymbology;
+/** The icon of a layer: the style of a vector icon or the symbology of a raster icon, by the type of the symbology */
+type LayerIcon =
+    | {readonly type: SymbologyType.POINT; readonly style: PointIconStyle}
+    | {readonly type: SymbologyType.LINE; readonly style: LineIconStyle}
+    | {readonly type: SymbologyType.POLYGON; readonly style: PolygonIconStyle}
+    | {readonly type: SymbologyType.RASTER; readonly symbology: RasterSymbology};
+
+function layerIcon(layer: Layer): LayerIcon | undefined {
+    const symbology = layer.symbology;
+    if (symbology instanceof PointSymbology || symbology instanceof ClusteredPointSymbology) {
+        return {type: SymbologyType.POINT, style: symbology.getIconStyle()};
     }
+    if (symbology instanceof LineSymbology) {
+        return {type: SymbologyType.LINE, style: symbology.getIconStyle()};
+    }
+    if (symbology instanceof PolygonSymbology) {
+        return {type: SymbologyType.POLYGON, style: symbology.getIconStyle()};
+    }
+    if (symbology instanceof RasterSymbology) {
+        return {type: SymbologyType.RASTER, symbology};
+    }
+    return undefined;
 }

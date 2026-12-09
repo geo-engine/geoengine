@@ -98,20 +98,21 @@
                             <mat-icon mat-list-icon>visibility_off</mat-icon>
                         }
                         @if (layer().isVisible) {
-                            @switch (layer().symbology.symbologyType) {
+                            @let layerIcon = icon();
+                            @switch (layerIcon?.type) {
                                 @case (ST.POINT) {
                                     <mat-icon>
-                                        <geoengine-point-icon [iconStyle]="$any(iconStyle())"> </geoengine-point-icon>
+                                        <geoengine-point-icon [iconStyle]="layerIcon.style"> </geoengine-point-icon>
                                     </mat-icon>
                                 }
                                 @case (ST.LINE) {
                                     <mat-icon>
-                                        <geoengine-line-icon [iconStyle]="$any(iconStyle())"> </geoengine-line-icon>
+                                        <geoengine-line-icon [iconStyle]="layerIcon.style"> </geoengine-line-icon>
                                     </mat-icon>
                                 }
                                 @case (ST.POLYGON) {
                                     <mat-icon>
-                                        <geoengine-polygon-icon [iconStyle]="$any(iconStyle())"> </geoengine-polygon-icon>
+                                        <geoengine-polygon-icon [iconStyle]="layerIcon.style"> </geoengine-polygon-icon>
                                     </mat-icon>
                                 }
                                 @case (ST.RASTER) {
@@ -122,7 +123,7 @@
                                             }
                                             @default {
                                                 <geoengine-raster-icon
-                                                    [colorizer]="rasterSymbology(layer()).rasterColorizer"
+                                                    [colorizer]="layerIcon.symbology.rasterColorizer"
                                                     [xCells]="6"
                                                     [yCells]="6"
                                                 >
