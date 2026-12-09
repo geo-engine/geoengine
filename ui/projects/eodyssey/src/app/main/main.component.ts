@@ -25,9 +25,8 @@ import {MatSidenavModule} from '@angular/material/sidenav';
 import {MatToolbar, MatToolbarModule} from '@angular/material/toolbar';
 import {MatTooltipModule} from '@angular/material/tooltip';
 import {isActive, Router, RouterModule} from '@angular/router';
-import type {Extent} from 'ol/extent';
 import {unByKey} from 'ol/Observable';
-import {Layer, LayersService, ProcessingGraphsService, RasterLayerMetadata, Time, UserService, UUID} from '@geoengine/common';
+import {Layer, LayersService, Time, UserService, UUID} from '@geoengine/common';
 import {
     FootprintsService,
     ProjectService,
@@ -40,10 +39,10 @@ import {
     WGS_84,
 } from '@geoengine/core';
 import {AppConfig} from '../app-config.service';
+import {viewportOutsideCoverage} from '../layers/coverage';
+import type {MapViewport} from '../layers/coverage';
 import {formatDate} from '../layers/format-date';
 import {EOdysseyLayerService} from '../layers/layers.service';
-import {viewportOutsideBounds} from './data-bounds';
-import type {MapViewport} from './data-bounds';
 import {mapExtentMaxResolution, zoomBelowResolution} from './map-extent';
 import {addCitationToMapImage} from './map-image-export';
 import {MeasureDirective, MeasurementType} from './measure.directive';
@@ -82,7 +81,6 @@ export class MainComponent {
     private readonly router = inject(Router);
     private readonly eodysseyLayerService = inject(EOdysseyLayerService);
     private readonly layersService = inject(LayersService);
-    private readonly processingGraphsService = inject(ProcessingGraphsService);
 
     private readonly spatialReferenceService = inject(SpatialReferenceService);
 
@@ -140,38 +138,21 @@ export class MainComponent {
     private readonly mapRotation = signal(0);
     private readonly mapViewport = signal<MapViewport | undefined>(undefined);
     private readonly destroyRef = inject(DestroyRef);
-    /** The layer whose data the map shows, with its region: the imagery, or the selected one while only its data availability is shown. */
-    private readonly shownData = computed(() => {
-        const layer = this.tileLayer();
-        if (!layer || (!layer.isVisible && !this.footprintsService.overlayVisible())) return undefined;
-        const variant = layer.isVisible ? this.eodysseyLayerService.appliedVariant() : this.eodysseyLayerService.selectedVariant();
-        return variant && {dataConnectorId: layer.dataConnectorId, layerId: layer.layerId, variant};
-    });
-    private readonly dataBoundsRequest = computed(
-        () => {
-            const shown = this.shownData();
-            const projection = this.mapViewport()?.projection.getCode();
-            return shown && projection ? {dataConnectorId: shown.dataConnectorId, layerId: shown.layerId, projection} : undefined;
-        },
-        {equal: (a, b) => a?.dataConnectorId === b?.dataConnectorId && a?.layerId === b?.layerId && a?.projection === b?.projection},
-    );
-    /** Where the data of the shown layer can ever be on the map, see `loadDataBounds`. */
-    private readonly dataBounds = resource({
-        params: () => this.dataBoundsRequest(),
-        loader: async ({params}): Promise<{layerId: string; dataConnectorId: string; bounds?: Extent}> => ({
-            dataConnectorId: params.dataConnectorId,
-            layerId: params.layerId,
-            bounds: await this.loadDataBounds(params.dataConnectorId, params.layerId, params.projection),
-        }),
-    });
-    /** The region whose data the map shows, if no data of it can ever be in the view. */
+    /**
+     * The region whose data the map shows, if the view lies wholly outside its coverage: the region of the imagery, or the
+     * selected one while only its data availability is shown.
+     */
     private readonly outOfBoundsVariant = computed(() => {
-        const shown = this.shownData();
+        const layers = this.eodysseyLayerService;
+        const variant = this.mapTileLayer()
+            ? layers.appliedVariant()
+            : this.footprintsService.overlayVisible()
+              ? layers.selectedVariant()
+              : undefined;
         const viewport = this.mapViewport();
-        const bounds = this.dataBounds.hasValue() ? this.dataBounds.value() : undefined;
-        // the bounds of a layer shown before must not stand for the current one while its bounds load
-        if (!shown || !viewport || bounds?.layerId !== shown.layerId || bounds.dataConnectorId !== shown.dataConnectorId) return undefined;
-        return bounds.bounds && viewportOutsideBounds(bounds.bounds, viewport) ? shown.variant : undefined;
+        return variant?.coverage && viewport && viewportOutsideCoverage(variant.coverage, viewport, variant.coverageMargin)
+            ? variant
+            : undefined;
     });
     /** The exclusive map resolution cutoff shared by imagery and footprint polygons. */
     readonly maxResolution = computed(() => mapExtentMaxResolution(this.tileLayer()?.maxMapExtent, this.mapSize(), this.mapRotation()));
@@ -442,27 +423,6 @@ export class MainComponent {
         } finally {
             this.mapImageLoading.set(false);
         }
-    }
-
-    /**
-     * Where the data of a layer can ever be on the map: the bounds of the result descriptor of the layer reprojected to the map, as the tiles
-     * reproject it. Undefined for a layer without raster data.
-     */
-    private async loadDataBounds(dataConnectorId: string, layerId: string, mapProjection: string): Promise<Extent | undefined> {
-        const layer = await this.layersService.getLayer(dataConnectorId, layerId);
-        if (layer.processingGraph.type !== 'Raster') return undefined;
-        const processingGraphId = await this.processingGraphsService.registerProcessingGraph({
-            type: 'Raster',
-            operator: {
-                type: 'Reprojection',
-                params: {targetSpatialReference: mapProjection, deriveOutSpec: 'dataBounds'},
-                sources: {source: layer.processingGraph.operator},
-            },
-        });
-        const metadata = await this.layersService.getProcessingGraphIdMetadata(processingGraphId);
-        if (!(metadata instanceof RasterLayerMetadata)) return undefined;
-        const bounds = metadata.spatialGrid.bbox();
-        return [bounds.xmin, bounds.ymin, bounds.xmax, bounds.ymax];
     }
 
     /** The loaded date with scenes nearest to the selected one, the later one of two as near. */

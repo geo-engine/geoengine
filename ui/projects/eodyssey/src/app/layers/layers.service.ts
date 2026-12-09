@@ -366,11 +366,14 @@ export class EOdysseyLayerService {
 
     private loadVariant(item: Extract<CollectionItem, {type: 'collection'}>): DataSourceVariant {
         const crs = requiredProperty(item, 'edv:crs');
+        const properties = getProperties(item);
+        const coverageMargin = Number(properties.get('edv:coverageMargin'));
         return {
             key: crs,
             name: item.name,
             crs,
-            coverage: parseCoverage(getProperties(item).get('edv:coverage')),
+            coverage: parseCoverage(properties.get('edv:coverage')),
+            coverageMargin: Number.isFinite(coverageMargin) && coverageMargin > 0 ? coverageMargin : undefined,
             collectionId: item.id.collectionId,
         };
     }
