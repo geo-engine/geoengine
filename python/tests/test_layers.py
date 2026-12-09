@@ -103,6 +103,24 @@ class LayerTests(unittest.TestCase):
                             description="There is nothing here",
                         ),
                         ge.LayerListing(
+                            listing_id=ge.LayerId("b26bd496-df8a-4694-b440-066c659d6682"),
+                            provider_id=LAYER_DB_PROVIDER_ID,
+                            name="Land Cover",
+                            description="Land cover classes from MODIS without a time",
+                        ),
+                        ge.LayerListing(
+                            listing_id=ge.LayerId("cd1e7d80-dd84-488c-9440-cf7bac70a143"),
+                            provider_id=LAYER_DB_PROVIDER_ID,
+                            name="NDVI",
+                            description="Monthly NDVI from MODIS in the first half of 2014",
+                        ),
+                        ge.LayerListing(
+                            listing_id=ge.LayerId("7ce0e68e-59bc-48f3-a87b-69e781018ed6"),
+                            provider_id=LAYER_DB_PROVIDER_ID,
+                            name="NDVI UTM 32N",
+                            description="NDVI of April 2014 over Central Europe in EPSG:32632",
+                        ),
+                        ge.LayerListing(
                             listing_id=ge.LayerCollectionId("52ef9e16-acd1-4c61-9a80-7d5b335d0d5a"),
                             provider_id=LAYER_DB_PROVIDER_ID,
                             name="Natural Earth II – R",
@@ -113,6 +131,12 @@ class LayerTests(unittest.TestCase):
                             provider_id=LAYER_DB_PROVIDER_ID,
                             name="Natural Earth II – RGB",
                             description="A raster with three bands for RGB visualization",
+                        ),
+                        ge.LayerListing(
+                            listing_id=ge.LayerId("ecbbaca1-e804-493a-9e4c-79da1f8283b8"),
+                            provider_id=LAYER_DB_PROVIDER_ID,
+                            name="Points with Time",
+                            description="Points in Europe with a time each in 2014",
                         ),
                         ge.LayerListing(
                             listing_id=ge.LayerId("b75db46e-2b9a-4a86-b33f-bc06a73cd711"),

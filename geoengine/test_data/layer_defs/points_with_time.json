@@ -1,0 +1,16 @@
+{
+  "id": "ecbbaca1-e804-493a-9e4c-79da1f8283b8",
+  "name": "Points with Time",
+  "description": "Points in Europe with a time each in 2014",
+  "processingGraph": {
+    "type": "Vector",
+    "operator": {
+      "type": "OgrSource",
+      "params": {
+        "data": "points_with_time",
+        "attributeProjection": null,
+        "attributeFilters": null
+      }
+    }
+  }
+}
