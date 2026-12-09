@@ -1,7 +1,6 @@
 import {provideHttpClient, withInterceptorsFromDi} from '@angular/common/http';
 import {provideAppInitializer, inject, importProvidersFrom, provideZonelessChangeDetection} from '@angular/core';
 import {BrowserModule, bootstrapApplication} from '@angular/platform-browser';
-import {provideAnimations} from '@angular/platform-browser/animations';
 import {CommonConfig, NotificationService, RandomColorService, UserService} from '@geoengine/common';
 import {
     CoreConfig,
@@ -49,6 +48,5 @@ bootstrapApplication(AppComponent, {
         UserService,
         SheetService,
         provideHttpClient(withInterceptorsFromDi()),
-        provideAnimations(),
     ],
 }).catch((err) => console.error(err));

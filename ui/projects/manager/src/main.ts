@@ -30,7 +30,6 @@ import {MatTabsModule} from '@angular/material/tabs';
 import {MatToolbarModule} from '@angular/material/toolbar';
 import {MatTooltipModule} from '@angular/material/tooltip';
 import {BrowserModule, bootstrapApplication} from '@angular/platform-browser';
-import {provideAnimations} from '@angular/platform-browser/animations';
 import {CommonConfig, RandomColorService, NotificationService, CommonModule} from '@geoengine/common';
 import {AppConfig} from './app/app-config.service';
 import {AppRoutingModule} from './app/app-routing.module';
@@ -97,6 +96,5 @@ bootstrapApplication(AppComponent, {
             return initializerFn();
         }),
         {provide: MAT_CARD_CONFIG, useValue: {appearance: 'outlined'}},
-        provideAnimations(),
     ],
 }).catch((err) => console.error(err));
