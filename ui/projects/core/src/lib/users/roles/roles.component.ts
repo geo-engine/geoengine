@@ -26,10 +26,7 @@ export class RolesComponent {
     );
 
     protected readonly roleTable = computed(() => {
-        const roleNames = this.roleNames();
-        if (!roleNames) return undefined;
-
-        const roleTable = new MatTableDataSource(roleNames);
+        const roleTable = new MatTableDataSource(this.roleNames() ?? []);
         roleTable.paginator = this.paginator();
         return roleTable;
     });

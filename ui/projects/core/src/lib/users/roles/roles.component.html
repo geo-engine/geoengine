@@ -1,15 +1,14 @@
-@if (roleTable(); as roleTable) {
-    <table mat-table [dataSource]="roleTable">
+@if (numberOfRoles() > 0) {
+    <table mat-table [dataSource]="roleTable()">
         <ng-container matColumnDef="roleName">
             <td mat-cell *matCellDef="let roleName">{{ roleName }}</td>
         </ng-container>
         <tr mat-row *matRowDef="let row; columns: displayedColumns"></tr>
     </table>
+} @else {
+    <p>No roles available.</p>
 }
+<!-- outside of the `@if`, since the component requires the paginator as a view child -->
 <div [hidden]="numberOfRoles() <= 3">
     <mat-paginator [pageSizeOptions]="[3, 5]"> </mat-paginator>
 </div>
-
-@if (!roleNames()) {
-    <p>No roles available.</p>
-}
