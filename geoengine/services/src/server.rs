@@ -227,7 +227,7 @@ async fn start_postgres(
             cache_config,
             quota_config,
             gdal_process_pool_config,
-            OrtEnvironment::default(),
+            OrtEnvironment::new(config::get_config_element::<config::MachineLearning>()?.into()),
             expression_environment,
         )
         .await?;

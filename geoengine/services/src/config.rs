@@ -9,6 +9,7 @@ use geoengine_expression::ExpressionDependencies;
 use geoengine_operators::cache::new_raster_cache::{
     BlockReadMode, DEFAULT_MIN_BLOCK_TTL_SECONDS, NewRasterCacheEnum,
 };
+use geoengine_operators::machine_learning::onnx_util::OrtConfig;
 use geoengine_operators::processing::ExpressionCacheConfig;
 use geoengine_operators::util::WarpMethods;
 use geoengine_operators::util::raster_stream_to_geotiff::GdalCompressionNumThreads;
@@ -797,9 +798,29 @@ impl ConfigElement for Data {
 
 #[derive(Debug, Deserialize)]
 pub struct MachineLearning {
-    pub storage_volume: VolumeName,
-    pub model_path: PathBuf,
     pub list_limit: u32,
+    /// Threads of the ONNX Runtime thread pool of all models, 0 for one per physical core
+    pub intra_threads: usize,
+    /// Inferences of one model running at the same time
+    pub sessions_per_model: NonZeroUsize,
+    /// Models kept loaded
+    pub max_cached_models: u64,
+    /// Seconds a model stays loaded without being requested
+    pub session_idle_ttl_seconds: u64,
+    /// Seconds between cleanup runs
+    pub session_sweep_interval_seconds: NonZeroU64,
+}
+
+impl From<MachineLearning> for OrtConfig {
+    fn from(config: MachineLearning) -> Self {
+        Self {
+            intra_threads: config.intra_threads,
+            sessions_per_model: config.sessions_per_model,
+            max_cached_models: config.max_cached_models,
+            idle_ttl: Duration::from_secs(config.session_idle_ttl_seconds),
+            sweep_interval: Duration::from_secs(config.session_sweep_interval_seconds.get()),
+        }
+    }
 }
 
 impl ConfigElement for MachineLearning {
