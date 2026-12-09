@@ -1,35 +1,34 @@
 @if (content(); as current) {
-    @if (expanded()) {
-        <section class="sheet" [style.height.px]="height()" [attr.aria-label]="current.name()">
-            <header
-                (pointerdown)="startResize($event)"
-                (pointermove)="resize($event)"
-                (pointerup)="endResize($event)"
-                (pointercancel)="endResize($event)"
+    <!-- hidden instead of removed while collapsed, so that the content keeps its state -->
+    <section class="sheet" [hidden]="!expanded()" [style.height.px]="height()" [attr.aria-label]="current.name()">
+        <header
+            (pointerdown)="startResize($event)"
+            (pointermove)="resize($event)"
+            (pointerup)="endResize($event)"
+            (pointercancel)="endResize($event)"
+        >
+            <button
+                type="button"
+                class="handle"
+                aria-label="Resize with the arrow keys or by dragging, collapse with a click"
+                matTooltip="Drag to resize, click to collapse"
+                (keydown.arrowup)="resizeBy($event, keyboardResizeStepPx)"
+                (keydown.arrowdown)="resizeBy($event, -keyboardResizeStepPx)"
+                (click)="clickHandle($event)"
             >
-                <button
-                    type="button"
-                    class="handle"
-                    aria-label="Resize with the arrow keys or by dragging, collapse with a click"
-                    matTooltip="Drag to resize, click to collapse"
-                    (keydown.arrowup)="resizeBy($event, keyboardResizeStepPx)"
-                    (keydown.arrowdown)="resizeBy($event, -keyboardResizeStepPx)"
-                    (click)="clickHandle($event)"
-                >
-                    <span aria-hidden="true"></span>
-                </button>
-                <geoengine-sheet-title [content]="current" />
-                <span class="spacer"></span>
-                <button mat-icon-button aria-label="Collapse" matTooltip="Collapse" (click)="collapse()">
-                    <mat-icon>expand_more</mat-icon>
-                </button>
-                <button mat-icon-button aria-label="Close" matTooltip="Close" (click)="close()">
-                    <mat-icon>close</mat-icon>
-                </button>
-            </header>
-            <div class="content">
-                <ng-template cdkPortalOutlet></ng-template>
-            </div>
-        </section>
-    }
+                <span aria-hidden="true"></span>
+            </button>
+            <geoengine-sheet-title [content]="current" />
+            <span class="spacer"></span>
+            <button mat-icon-button aria-label="Collapse" matTooltip="Collapse" (click)="collapse()">
+                <mat-icon>expand_more</mat-icon>
+            </button>
+            <button mat-icon-button aria-label="Close" matTooltip="Close" (click)="close()">
+                <mat-icon>close</mat-icon>
+            </button>
+        </header>
+        <div class="content">
+            <ng-template cdkPortalOutlet></ng-template>
+        </div>
+    </section>
 }

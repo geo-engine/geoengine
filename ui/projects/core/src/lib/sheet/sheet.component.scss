@@ -10,6 +10,10 @@
     border-radius: var(--mat-sys-corner-large);
     background-color: var(--mat-sys-surface);
     box-shadow: var(--mat-sys-level2);
+
+    &[hidden] {
+        display: none;
+    }
 }
 
 // The header is the drag area of the sheet, with the drag handle of Material 3 at its top edge. The handle is a button

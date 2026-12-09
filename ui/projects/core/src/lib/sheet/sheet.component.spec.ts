@@ -1,5 +1,22 @@
-import {describe, expect, it} from 'vitest';
-import {sheetHeightPercentage} from './sheet.component';
+import {ChangeDetectionStrategy, Component} from '@angular/core';
+import {TestBed} from '@angular/core/testing';
+import {beforeEach, describe, expect, it} from 'vitest';
+import {LayoutService} from '../layout.service';
+import {SheetComponent, sheetHeightPercentage} from './sheet.component';
+import {SheetService} from './sheet.service';
+
+let createdContents = 0;
+
+@Component({
+    selector: 'geoengine-test-sheet-content',
+    template: 'content',
+    changeDetection: ChangeDetectionStrategy.OnPush,
+})
+class TestContentComponent {
+    constructor() {
+        createdContents++;
+    }
+}
 
 describe('sheetHeightPercentage', () => {
     it('is the percentage of the map height', () => {
@@ -13,5 +30,30 @@ describe('sheetHeightPercentage', () => {
 
     it('is zero without a map', () => {
         expect(sheetHeightPercentage(300, 0)).toBe(0);
+    });
+});
+
+describe('SheetComponent', () => {
+    beforeEach(() => {
+        createdContents = 0;
+        TestBed.configureTestingModule({providers: [LayoutService]});
+    });
+
+    it('keeps its content while it is collapsed', () => {
+        TestBed.inject(SheetService).show({component: TestContentComponent, name: 'Test'});
+        const fixture = TestBed.createComponent(SheetComponent);
+        const host = fixture.nativeElement as HTMLElement;
+        const section = (): HTMLElement | null => host.querySelector('section');
+        fixture.detectChanges();
+
+        fixture.componentRef.setInput('expanded', false);
+        fixture.detectChanges();
+        expect(section()?.hidden).toBe(true);
+
+        fixture.componentRef.setInput('expanded', true);
+        fixture.detectChanges();
+        expect(section()?.hidden).toBe(false);
+        expect(section()?.textContent).toContain('content');
+        expect(createdContents).toBe(1);
     });
 });

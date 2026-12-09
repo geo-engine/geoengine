@@ -69,7 +69,7 @@ export class SheetComponent {
     private readonly portalOutlet = viewChild(CdkPortalOutlet);
 
     constructor() {
-        // the outlet exists while the sheet is visible
+        // the outlet exists while there is a content, also while the sheet is collapsed
         effect(() => {
             const portalOutlet = this.portalOutlet();
             const content = this.content();
