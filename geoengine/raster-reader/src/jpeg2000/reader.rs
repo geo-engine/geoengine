@@ -32,6 +32,7 @@
 //! read at once; at full resolution of an indexed file with one read for all parts. One more
 //! read fetches what the headers' reads did not bring of the parts' bytes.
 
+use super::gml;
 use super::index::{self, CutPart, MainHeader, Parse, TilePart};
 use super::{DecodedTile, TileDecoder};
 use crate::bytes::{ByteSource, Location, OpenFile, ReadStats};
@@ -177,15 +178,16 @@ impl Jp2 {
             }
             None => None,
         };
+        // the boxes before the codestream are in what was read to find it
+        let georeference = gml::georeference(&have);
         let jp2 = Self {
             header: Header {
                 levels,
                 data_type,
-                // georeference and nodata come from the dataset; GMLJP2 and GeoJP2 boxes are not
-                // read. shortcut: RasterInfo reports none, upgrade when a reader of it needs it
+                // nodata comes from the dataset
                 nodata: None,
-                geo_transform: None,
-                epsg: None,
+                geo_transform: georeference.map(|g| g.geo_transform),
+                epsg: georeference.map(|g| g.epsg),
                 bands: main.components,
                 has_mask: false,
                 metadata: Vec::new(),

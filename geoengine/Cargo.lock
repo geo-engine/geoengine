@@ -2937,6 +2937,7 @@ dependencies = [
  "httptest",
  "moka",
  "object_store",
+ "quick-xml",
  "snafu",
  "tempfile",
  "tokio",
