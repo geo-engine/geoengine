@@ -143,10 +143,16 @@ impl AssetProber {
         let info = match cached {
             Some(info) => info,
             None => {
-                let info = LevelSources::new(reader.clone())
-                    .with_native(self.native.clone())
-                    .raster_info(&params)
-                    .await
+                let sources = LevelSources::new(reader.clone()).with_native(self.native.clone());
+                let mut info = sources.raster_info(&params).await;
+                // the native reader reads the georeference of JPEG 2000 files only in UTM
+                // zones; the workers read the others
+                if self.native.is_some()
+                    && matches!(&info, Ok(Some(info)) if info.geo_transform.is_none())
+                {
+                    info = sources.gdal_raster_info(&params).await;
+                }
+                let info = info
                     .map_err(GdalProcessPoolError::from)
                     .context(error::Read { path: &file_path })?
                     .context(error::Missing { path: &file_path })?;
@@ -275,16 +281,17 @@ mod tests {
     };
 
     /// A COG and a JPEG 2000 file in a UTM zone are probed natively, without workers, as the
-    /// workers probe them.
+    /// workers probe them. The georeference of a JPEG 2000 file in another reference system
+    /// is read by the workers.
     #[tokio::test]
-    async fn it_probes_cogs_and_jpeg_2000_without_workers() {
+    async fn it_probes_cogs_and_jpeg_2000_without_workers_where_it_reads_the_georeference() {
         use crate::config::{GdalProcessPoolWorkerConfig, NativeRasterReader, get_config_element};
         use crate::util::tests::gdal_process_pool_without_workers;
         use geoengine_operators::source::native_read::NativeFormat;
 
         let directory = tempfile::tempdir().unwrap();
-        let jp2 = directory.path().join("asset.jp2");
-        {
+        let write_jp2 = |name: &str, epsg: u32| {
+            let jp2 = directory.path().join(name);
             let mut dataset = gdal::DriverManager::get_driver_by_name("MEM")
                 .unwrap()
                 .create_with_band_type::<u16, _>("", 256, 256, 1)
@@ -293,7 +300,7 @@ mod tests {
                 .set_geo_transform(&[399_960., 10., 0., 5_900_040., 0., -10.])
                 .unwrap();
             dataset
-                .set_spatial_ref(&gdal::spatial_ref::SpatialRef::from_epsg(32632).unwrap())
+                .set_spatial_ref(&gdal::spatial_ref::SpatialRef::from_epsg(epsg).unwrap())
                 .unwrap();
             let options = gdal::raster::RasterCreationOptions::from_iter([
                 "GMLJP2=YES".to_string(),
@@ -303,20 +310,23 @@ mod tests {
             ]);
             let driver = gdal::DriverManager::get_driver_by_name("JP2OpenJPEG").unwrap();
             dataset.create_copy(&driver, &jp2, &options).unwrap();
-        }
+            jp2
+        };
         let mut settings = get_config_element::<NativeRasterReader>().unwrap();
         settings.formats = vec![NativeFormat::Tif, NativeFormat::Jp2];
         settings.local_files = true;
         settings.jp2.trusted_hosts = vec!["local".to_string()];
         let native = settings.reader(&GdalProcessPoolWorkerConfig::default());
 
-        for (file_path, epsg) in [
+        for (file_path, epsg, native_workers) in [
             (
                 crate::test_data!("raster/cloud_optimized_geotiff_from_stream_compressed.tiff")
                     .to_path_buf(),
                 4326,
+                0,
             ),
-            (jp2.clone(), 32632),
+            (write_jp2("utm.jp2", 32632), 32632, 0),
+            (write_jp2("laea.jp2", 3035), 3035, 1),
         ] {
             let probe = |prober: AssetProber| {
                 let file_path = file_path.clone();
@@ -327,11 +337,12 @@ mod tests {
                         .unwrap()
                 }
             };
-            let natively = probe(
-                AssetProber::new(gdal_process_pool_without_workers())
-                    .with_native_raster_reader(native.clone()),
-            )
-            .await;
+            let pool = match native_workers {
+                0 => gdal_process_pool_without_workers(),
+                workers => gdal_process_pool_with_workers(workers),
+            };
+            let natively =
+                probe(AssetProber::new(pool).with_native_raster_reader(native.clone())).await;
             let with_gdal = probe(AssetProber::new(gdal_process_pool_with_workers(1))).await;
 
             assert_eq!(natively, with_gdal, "{}", file_path.display());
