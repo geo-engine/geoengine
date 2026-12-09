@@ -494,6 +494,11 @@ pub(super) fn copy_mask(valid: &mut [bool], decoded: &TypedArray, block: (u64, u
             let values: Vec<bool> = values.iter().map(|&v| v != 0).collect();
             copy_rows(valid, &values, block, area);
         }
+        // an alpha band of 16 bits
+        TypedArray::UInt16(values) => {
+            let values: Vec<bool> = values.iter().map(|&v| v != 0).collect();
+            copy_rows(valid, &values, block, area);
+        }
         // a mask of another type is ignored: every pixel stays invalid
         _ => {}
     }

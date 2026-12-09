@@ -7,7 +7,7 @@ use crate::raster::HeaderLimits;
 use crate::test_data::{location, serve, values};
 use crate::test_server::RangeServer;
 use crate::{Cog, Error, RasterFile, RasterStore, RasterStoreConfig};
-use gdal::raster::{Buffer, GdalType, RasterCreationOptions};
+use gdal::raster::{Buffer, ColorEntry, ColorTable, GdalType, RasterCreationOptions};
 use gdal::spatial_ref::SpatialRef;
 use gdal::{Dataset, DriverManager, Metadata};
 use std::path::{Path, PathBuf};
@@ -608,6 +608,156 @@ async fn it_reads_each_band_of_a_file_of_bands_interleaved_by_pixel_as_gdal_does
     }
 }
 
+/// GDAL takes the last band as mask of the others if it is alpha, there are 2 or 4 bands of 8 or
+/// 16 bits and the file has no nodata value. Otherwise an alpha band is a band as the others.
+#[tokio::test]
+async fn it_reads_an_alpha_band_as_gdal_does() {
+    const TILED: [&str; 4] = ["TILED=YES", "BLOCKXSIZE=256", "BLOCKYSIZE=256", "ALPHA=YES"];
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    let size = (600, 400);
+    let options = |more: &[&'static str]| [&TILED[..], more].concat();
+    let cases = [
+        (
+            write_bands::<u8>(
+                d,
+                "rgba.tif",
+                "GTiff",
+                size,
+                4,
+                shifted(noise_u8),
+                &options(&["PHOTOMETRIC=RGB", "INTERLEAVE=PIXEL", "COMPRESS=DEFLATE"]),
+                None,
+                false,
+            ),
+            true,
+        ),
+        (
+            write_bands::<u8>(
+                d,
+                "rgba_planar.tif",
+                "GTiff",
+                size,
+                4,
+                shifted(noise_u8),
+                &options(&["PHOTOMETRIC=RGB", "INTERLEAVE=BAND"]),
+                None,
+                false,
+            ),
+            true,
+        ),
+        (
+            write_bands::<u16>(
+                d,
+                "gray_alpha_u16.tif",
+                "GTiff",
+                size,
+                2,
+                |band, x, y| noise_u16(x, y + band) % 3,
+                &options(&["INTERLEAVE=PIXEL", "COMPRESS=LZW", "PREDICTOR=2"]),
+                None,
+                false,
+            ),
+            true,
+        ),
+        (
+            write_bands::<u8>(
+                d,
+                "three_and_alpha.tif",
+                "GTiff",
+                size,
+                3,
+                shifted(noise_u8),
+                &options(&["INTERLEAVE=PIXEL"]),
+                None,
+                false,
+            ),
+            false,
+        ),
+        (
+            write_bands::<u8>(
+                d,
+                "rgba_nodata.tif",
+                "GTiff",
+                size,
+                4,
+                shifted(noise_u8),
+                &options(&["PHOTOMETRIC=RGB"]),
+                Some(7.0),
+                false,
+            ),
+            false,
+        ),
+    ];
+    let store = store();
+    for (path, alpha_is_mask) in &cases {
+        let (_served, server) = serve(&[path]);
+        let name = path.file_name().unwrap().to_str().unwrap();
+        let cog = Cog::open(&store, &location(&server, name)).await.unwrap();
+        assert_eq!(cog.header().mask_is_alpha, *alpha_is_mask, "{name}");
+        if *alpha_is_mask {
+            let (_, mask) = gdal_level(path, 0, 0);
+            let mask = mask.expect(name);
+            assert!(mask.contains(&true) && mask.contains(&false), "{name}");
+        }
+        assert_equal_to_gdal(path).await;
+    }
+}
+
+/// The pixels of a palette image are indices into its colours, for GDAL and for this reader.
+#[tokio::test]
+async fn it_reads_the_indices_of_a_palette_image() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("palette.tif");
+    let (width, height) = (600, 400);
+    let memory = DriverManager::get_driver_by_name("MEM").unwrap();
+    let dataset = memory
+        .create_with_band_type::<u8, _>("", width, height, 1)
+        .unwrap();
+    let mut band = dataset.rasterband(1).unwrap();
+    let colors = ColorTable::color_ramp(
+        0,
+        &ColorEntry::rgba(0, 0, 255, 255),
+        255,
+        &ColorEntry::rgba(255, 255, 255, 255),
+    )
+    .unwrap();
+    band.set_color_table(&colors);
+    let data: Vec<u8> = (0..height)
+        .flat_map(|y| (0..width).map(move |x| noise_u8(x, y)))
+        .collect();
+    band.write(
+        (0, 0),
+        (width, height),
+        &mut Buffer::new((width, height), data),
+    )
+    .unwrap();
+    let options = RasterCreationOptions::from_iter(
+        [
+            "TILED=YES",
+            "BLOCKXSIZE=256",
+            "BLOCKYSIZE=256",
+            "COMPRESS=DEFLATE",
+        ]
+        .map(String::from),
+    );
+    dataset
+        .create_copy(
+            &DriverManager::get_driver_by_name("GTiff").unwrap(),
+            &path,
+            &options,
+        )
+        .unwrap();
+    let written = Dataset::open(&path).unwrap();
+    assert!(written.rasterband(1).unwrap().color_table().is_some());
+    assert_equal_to_gdal(&path).await;
+    // a file of the test data, big-endian and with a nodata value
+    assert_equal_to_gdal(&test_data(
+        "raster/modis_ndvi/MOD13A2_M_NDVI_2014-01-01.TIFF",
+    ))
+    .await;
+}
+
 #[tokio::test]
 async fn it_downloads_only_the_blocks_of_the_band_it_reads() {
     let dir = tempfile::tempdir().unwrap();
@@ -720,45 +870,17 @@ async fn it_refuses_what_it_does_not_read() {
         None,
         false,
     );
-    let alpha = write_bands::<u8>(
-        d,
-        "alpha.tif",
-        "GTiff",
-        (300, 300),
-        4,
-        shifted(noise_u8),
-        &[
-            "TILED=YES",
-            "INTERLEAVE=BAND",
-            "PHOTOMETRIC=RGB",
-            "ALPHA=YES",
-        ],
-        None,
-        false,
-    );
     let strips = test_data("raster/landcover/landcover.tif");
-    let palette = test_data("raster/modis_ndvi/MOD13A2_M_NDVI_2014-01-01.TIFF");
-    let (_served, server) = serve(&[&jpeg, &alpha, &strips, &palette]);
+    let (_served, server) = serve(&[&jpeg, &strips]);
     let store = store();
 
-    for name in [
-        "jpeg.tif",
-        "alpha.tif",
-        "landcover.tif",
-        "MOD13A2_M_NDVI_2014-01-01.TIFF",
-    ] {
+    for name in ["jpeg.tif", "landcover.tif"] {
         let result = Cog::open(&store, &location(&server, name)).await;
         assert!(
             matches!(result, Err(Error::Unsupported { .. })),
             "{name}: {result:?}"
         );
     }
-
-    let result = Cog::open(&store, &location(&server, "alpha.tif")).await;
-    assert!(
-        matches!(&result, Err(Error::Unsupported { what }) if what.ends_with("an alpha band")),
-        "{result:?}"
-    );
 
     let small_blocks = store_with(HeaderLimits {
         max_block_pixels: 100,
