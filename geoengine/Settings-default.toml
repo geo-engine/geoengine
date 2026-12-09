@@ -310,7 +310,10 @@ layer_collection_defs_path = "./test_data/layer_collection_defs"
 [gdal_process_pool]
 # GDAL worker processes. Each keeps its last dataset open, so idle workers act as a cache: with
 # many files (e.g. one per scene and band), more processes reuse more open datasets, at the cost
-# of memory per process.
+# of memory per process. With 0, only the native reader reads rasters, through block reads
+# ([cache] enabled, enable_new_raster_cache, block_reads not "off", and a format in
+# [raster.native_reader] formats; the server does not start without them). Every other read
+# fails at once.
 number_of_processes = 32
 # Max. concurrent GDAL reads. More is not necessarily faster: parallel reads of one file spread
 # its cache over more processes, and fewer active reads leave more idle workers as cache.

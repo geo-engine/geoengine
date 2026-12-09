@@ -149,10 +149,13 @@ where
 
         Self::create_pro_database(pool.get().await?).await?;
 
+        // tests run the new raster cache and block reads when the settings enable them
+        let cache_config = get_config_element::<Cache>()?;
+        cache_config.validate()?;
         let provider_registry = Arc::new(DataConnectorRegistry::default());
-        gdal_process_pool_config.validate()?;
         let native_raster_reader = get_config_element::<crate::config::NativeRasterReader>()?;
         native_raster_reader.validate()?;
+        gdal_process_pool_config.validate(&cache_config, &native_raster_reader)?;
         let native_raster_reader = native_raster_reader.reader(&gdal_process_pool_config.worker);
         let gdal_process_pool: Arc<GdalProcessPool> = GdalProcessPool::new(
             gdal_process_pool_config.number_of_processes as usize,
@@ -176,9 +179,6 @@ where
             quota_config.increment_quota_buffer_timeout_seconds,
         );
 
-        // tests run the new raster cache and block reads when the settings enable them
-        let cache_config = get_config_element::<Cache>()?;
-        cache_config.validate()?;
         let new_raster_cache = cache_config.new_raster_cache();
 
         Ok(PostgresContext {
@@ -235,9 +235,9 @@ where
         Self::create_pro_database(pool.get().await?).await?;
 
         let provider_registry = Arc::new(DataConnectorRegistry::default());
-        gdal_process_pool_config.validate()?;
         let native_raster_reader = get_config_element::<crate::config::NativeRasterReader>()?;
         native_raster_reader.validate()?;
+        gdal_process_pool_config.validate(&cache_config, &native_raster_reader)?;
         let native_raster_reader = native_raster_reader.reader(&gdal_process_pool_config.worker);
         let gdal_process_pool: Arc<GdalProcessPool> = GdalProcessPool::new(
             gdal_process_pool_config.number_of_processes as usize,
@@ -332,9 +332,9 @@ where
         let created_schema = Self::create_pro_database(pool.get().await?).await?;
 
         let provider_registry = Arc::new(DataConnectorRegistry::default());
-        gdal_process_pool_config.validate()?;
         let native_raster_reader = get_config_element::<crate::config::NativeRasterReader>()?;
         native_raster_reader.validate()?;
+        gdal_process_pool_config.validate(&cache_config, &native_raster_reader)?;
         let native_raster_reader = native_raster_reader.reader(&gdal_process_pool_config.worker);
         let gdal_process_pool: Arc<GdalProcessPool> = GdalProcessPool::new(
             gdal_process_pool_config.number_of_processes as usize,

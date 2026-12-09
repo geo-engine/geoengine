@@ -654,19 +654,27 @@ pub struct GdalProcessPoolThrottling {
 }
 
 impl GdalProcessPool {
-    /// Rejects sizes of 0, with which GDAL reads would never be dispatched. Limits above the
+    /// Rejects limits of 0, with which GDAL reads would never be dispatched. Limits above the
     /// number of processes are allowed: they just have no effect.
-    pub fn validate(&self) -> Result<()> {
-        if self.number_of_processes == 0
-            || self.max_active_processes == 0
-            || self.max_dataset_processes == 0
-        {
-            return Err(crate::error::Error::InvalidConfig {
-                reason: format!(
-                    "gdal_process_pool sizes must be at least 1, got number_of_processes = {}, max_active_processes = {}, max_dataset_processes = {}",
-                    self.number_of_processes, self.max_active_processes, self.max_dataset_processes
-                ),
-            });
+    ///
+    /// No processes at all are allowed only if the native reader can read without them: through
+    /// block reads, which need the new raster cache, and with a listed format.
+    pub fn validate(&self, cache: &Cache, native: &NativeRasterReader) -> Result<()> {
+        let invalid = |reason: String| Err(crate::error::Error::InvalidConfig { reason });
+        if self.max_active_processes == 0 || self.max_dataset_processes == 0 {
+            return invalid(format!(
+                "gdal_process_pool limits must be at least 1, got max_active_processes = {}, max_dataset_processes = {}",
+                self.max_active_processes, self.max_dataset_processes
+            ));
+        }
+        let block_reads = cache.enabled
+            && cache.enable_new_raster_cache
+            && cache.block_reads != BlockReadMode::Off;
+        if self.number_of_processes == 0 && (!block_reads || native.formats.is_empty()) {
+            return invalid(
+                "gdal_process_pool.number_of_processes = 0 needs block reads ([cache] enabled, enable_new_raster_cache and block_reads other than \"off\") and a format in [raster.native_reader] formats"
+                    .to_string(),
+            );
         }
         Ok(())
     }
@@ -1363,23 +1371,53 @@ mod tests {
         }
     }
 
+    /// Validates `pool` with the default cache and native reader settings.
+    fn validate(pool: &GdalProcessPool) -> Result<()> {
+        pool.validate(
+            &Cache::test_default(),
+            &get_config_element::<NativeRasterReader>().unwrap(),
+        )
+    }
+
     #[test]
     fn it_accepts_valid_pool_sizes() {
-        assert!(pool(32, 16, 8).validate().is_ok());
-        assert!(pool(2, 2, 2).validate().is_ok());
+        assert!(validate(&pool(32, 16, 8)).is_ok());
+        assert!(validate(&pool(2, 2, 2)).is_ok());
     }
 
     #[test]
     fn it_rejects_zero_pool_sizes() {
-        assert!(pool(0, 0, 0).validate().is_err());
-        assert!(pool(32, 0, 0).validate().is_err());
-        assert!(pool(32, 16, 0).validate().is_err());
+        assert!(validate(&pool(0, 0, 0)).is_err());
+        assert!(validate(&pool(32, 0, 0)).is_err());
+        assert!(validate(&pool(32, 16, 0)).is_err());
     }
 
     #[test]
     fn it_accepts_limits_above_the_number_of_processes() {
-        assert!(pool(8, 16, 8).validate().is_ok());
-        assert!(pool(32, 8, 16).validate().is_ok());
+        assert!(validate(&pool(8, 16, 8)).is_ok());
+        assert!(validate(&pool(32, 8, 16)).is_ok());
+    }
+
+    #[test]
+    fn it_runs_without_workers_only_with_block_reads_and_the_native_reader() {
+        let block_reads = Cache {
+            enabled: true,
+            enable_new_raster_cache: true,
+            block_reads: BlockReadMode::Auto,
+            ..Cache::test_default()
+        };
+        let mut native = get_config_element::<NativeRasterReader>().unwrap();
+        native.formats = vec![NativeFormat::Tif];
+        assert!(pool(0, 16, 8).validate(&block_reads, &native).is_ok());
+
+        assert!(validate(&pool(0, 16, 8)).is_err(), "the defaults");
+        let off = Cache {
+            block_reads: BlockReadMode::Off,
+            ..block_reads.clone()
+        };
+        assert!(pool(0, 16, 8).validate(&off, &native).is_err());
+        native.formats.clear();
+        assert!(pool(0, 16, 8).validate(&block_reads, &native).is_err());
     }
 
     /// Every fetch size of the native reader can be set by an environment variable, which gives
