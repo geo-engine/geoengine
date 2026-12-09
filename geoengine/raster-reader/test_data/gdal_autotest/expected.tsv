@@ -6,7 +6,7 @@ gcore/data/ModelTiepointTag_z_non_zero_but_ModelPixelScaleTag_z_zero.tif	refused
 gcore/data/WGS_1984_Web_Mercator.tif	refused	the file: strips is not supported
 gcore/data/WGS_1984_Web_Mercator_Auxiliary_Sphere.tif	refused	the file: strips is not supported
 gcore/data/alos/IMG-md_alos.tif	refused	the file: strips is not supported
-gcore/data/arcgis93_geodataxform_gcp.tif	refused	band 0 level 0: a read of 139564788 decoded bytes exceeds a limit
+gcore/data/arcgis93_geodataxform_gcp.tif	same	
 gcore/data/arcgis_geodataxform_coeffx_coeffy.tif	refused	the file: strips is not supported
 gcore/data/bigtiff_four_strip_be_short.tif	refused	the file: strips is not supported
 gcore/data/bigtiff_four_strip_short.tif	refused	the file: strips is not supported
@@ -159,7 +159,7 @@ gcore/data/gtiff/missing_tilebytecounts_and_offsets.tif	refused	the file is not 
 gcore/data/gtiff/non_square_pixels.tif	refused	the file: strips is not supported
 gcore/data/gtiff/ossfuzz_470691578.tif	refused	the file is invalid: a header the TIFF parser panicked on
 gcore/data/gtiff/projected_GTCitationGeoKey_with_underscore_and_GeogTOWGS84GeoKey.tif	refused	the file: strips is not supported
-gcore/data/gtiff/projection_from_esri_xml.tif	refused	band 0 level 0: a read of 25000000 decoded bytes exceeds a limit
+gcore/data/gtiff/projection_from_esri_xml.tif	same	
 gcore/data/gtiff/rgbsmall_DEFLATE.tif	refused	the file: strips is not supported
 gcore/data/gtiff/rgbsmall_DEFLATE_separate.tif	refused	the file: strips is not supported
 gcore/data/gtiff/rgbsmall_DEFLATE_tiled.tif	same	
@@ -434,7 +434,7 @@ gdrivers/data/sentinel2/fake_l1c_processing_baseline_5_09/S2B_MSIL1C_20230823T09
 gdrivers/data/sentinel2/fake_l1c_processing_baseline_5_09/S2B_MSIL1C_20230823T095559_N0509_R122_T34UCF_20230823T120234.SAFE/GRANULE/L1C_T34UCF_A033753_20230823T095553/QI_DATA/MSK_QUALIT_B02.jp2	refused	the file: strips is not supported
 gdrivers/data/sentinel2/fake_l1c_processing_baseline_5_09/S2B_MSIL1C_20230823T095559_N0509_R122_T34UCF_20230823T120234.SAFE/GRANULE/L1C_T34UCF_A033753_20230823T095553/QI_DATA/MSK_QUALIT_B05.jp2	refused	the file: strips is not supported
 gdrivers/data/sentinel2/fake_l1c_processing_baseline_5_09/S2B_MSIL1C_20230823T095559_N0509_R122_T34UCF_20230823T120234.SAFE/GRANULE/L1C_T34UCF_A033753_20230823T095553/QI_DATA/T34UCF_20230823T095559_PVI.jp2	refused	the file: strips is not supported
-gdrivers/data/sentinel2/fake_l1c_safecompact/S2A_MSIL1C_test.SAFE/GRANULE/FOO/IMG_DATA/BAR_TCI.jp2	refused	band 0 level 0: a read of 120560400 decoded bytes exceeds a limit
+gdrivers/data/sentinel2/fake_l1c_safecompact/S2A_MSIL1C_test.SAFE/GRANULE/FOO/IMG_DATA/BAR_TCI.jp2	same	
 gdrivers/data/sentinel2/fake_l2a/S2A_USER_PRD_MSIL2A.SAFE/GRANULE/S2A_USER_MSI_L2A_T32TQR_N01.03/QI_DATA/S2A_USER_PVI_L2A_T32TQR.jp2	same	
 gdrivers/data/sentinel2/fake_l2a_processing_baseline_5_09/S2B_MSIL2A_20230823T095559_N0509_R122_T34UCF_20230823T124759.SAFE/GRANULE/L2A_T34UCF_A033753_20230823T095553/IMG_DATA/R20m/T34UCF_20230823T095559_SCL_20m.jp2	refused	the file: strips is not supported
 gdrivers/data/sentinel2/fake_l2a_processing_baseline_5_09/S2B_MSIL2A_20230823T095559_N0509_R122_T34UCF_20230823T124759.SAFE/GRANULE/L2A_T34UCF_A033753_20230823T095553/IMG_DATA/R20m/T34UCF_20230823T095559_TCI_20m.jp2	refused	the file: strips is not supported

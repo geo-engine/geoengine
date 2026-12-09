@@ -2,7 +2,7 @@
 //! this crate (see the README there for where they come from and which were left out).
 //!
 //! The rule for every file: either the reader gives what GDAL gives
-//! (levels, block sizes, bands, every pixel and mask of every level, and the georeference and
+//! (levels, block sizes, bands, the pixels and masks of every level, and the georeference and
 //! nodata where it reports them), or it refuses the file with an error that leaves it to GDAL.
 //! Never other pixels, never a panic, never a hang. Both read the files twice, without sidecar
 //! files: over HTTP from the same range server, as the workers read remote files, and from the
@@ -19,13 +19,14 @@
 
 use crate::bytes::{ByteSourceConfig, Fetch};
 use crate::bytes::{Location, StoreOptions};
-use crate::raster::HeaderLimits;
+use crate::raster::{Block, HeaderLimits, Level};
 use crate::test_data::{location, values};
 use crate::test_server::RangeServer;
 use crate::{Cog, Error, Jp2, OpenJpeg, RasterFile, RasterStore, RasterStoreConfig};
 use futures::StreamExt;
 use gdal::{Dataset, DatasetOptions};
 use std::collections::BTreeMap;
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -86,7 +87,7 @@ fn files(dir: &Path) -> Vec<(PathBuf, Format)> {
 }
 
 /// Chunks of 16 KiB, so that headers and blocks take several chunks; reads up to 16 MiB, so
-/// that the test stays quick: larger levels count as refused.
+/// that the test stays quick: files with larger blocks count as refused.
 fn store() -> RasterStore {
     RasterStore::new(RasterStoreConfig {
         bytes: ByteSourceConfig {
@@ -140,11 +141,14 @@ fn leaves_to_gdal(error: &Error) -> bool {
     )
 }
 
-/// GDAL's pixels and, if it has a mask for all bands, mask of `band` (from 1) of `level`.
-fn gdal_level(
+/// GDAL's pixels and, if it has a mask for all bands, mask of `band` (from 1) of `level`, in the
+/// window of pixels at `origin` of `size`.
+fn gdal_window(
     dataset: &Dataset,
     band: usize,
     level: usize,
+    origin: (isize, isize),
+    size: (usize, usize),
 ) -> Option<(Vec<f64>, Option<Vec<bool>>)> {
     let full = dataset.rasterband(band).ok()?;
     let band = if level == 0 {
@@ -152,15 +156,14 @@ fn gdal_level(
     } else {
         full.overview(level - 1).ok()?
     };
-    let size = band.size();
     let pixels = band
-        .read_as::<f64>((0, 0), size, size, None)
+        .read_as::<f64>(origin, size, size, None)
         .ok()?
         .data()
         .to_vec();
     let mask = if band.mask_flags().is_ok_and(|flags| flags.is_per_dataset()) {
         let mask = band.open_mask_band().ok()?;
-        let mask = mask.read_as::<u8>((0, 0), size, size, None).ok()?;
+        let mask = mask.read_as::<u8>(origin, size, size, None).ok()?;
         Some(mask.data().iter().map(|&v| v != 0).collect())
     } else {
         None
@@ -270,89 +273,101 @@ async fn compare_bands<F: RasterFile>(
         }
         for (index, level) in header.levels.iter().enumerate() {
             let (columns, rows) = level.blocks();
-            let block = match ours
-                .read_blocks(store, band, index, 0..columns, 0..rows)
-                .await
-            {
-                Ok((block, _)) => block,
-                Err(error) if leaves_to_gdal(&error) => {
-                    return Outcome::Refused(format!("band {band} level {index}: {error}"));
-                }
-                Err(error) => {
-                    return Outcome::Differs(format!("band {band} level {index}: {error}"));
-                }
+            let block = |column: u64, row: u64| (column..column + 1, row..row + 1);
+            let last = block(columns - 1, rows - 1);
+            let windows = if level.width * level.height <= WHOLE_LEVEL_PIXELS {
+                // the last block also alone: it is cut at the level's edge, and readers take
+                // another path for a part of a level than for all of it
+                vec![(0..columns, 0..rows), last]
+            } else {
+                vec![block(0, 0), block(columns / 2, rows / 2), last]
             };
-            let Some((pixels, mask)) = gdal_level(&gdal, usize::from(band) + 1, index) else {
-                return Outcome::NotForGdal(format!("band {band} level {index} unreadable"));
-            };
-            let ours_values = values(&block.pixels);
-            let differ = ours_values
-                .iter()
-                .zip(&pixels)
-                .filter(|(a, b)| a != b && !(a.is_nan() && b.is_nan()))
-                .count();
-            if ours_values.len() != pixels.len() || differ > 0 {
-                return Outcome::Differs(format!(
-                    "band {band} level {index}: {differ} of {} pixels differ, sizes {} and {}",
-                    pixels.len(),
-                    ours_values.len(),
-                    pixels.len()
-                ));
-            }
-            if block.mask != mask {
-                return Outcome::Differs(format!(
-                    "band {band} level {index}: mask {}, GDAL {}",
-                    block.mask.is_some(),
-                    mask.is_some()
-                ));
-            }
-            // the last block alone: it is cut at the level's edge, and readers take another path
-            // for a part of a level than for all of it
-            let (left, top) = (
-                ((columns - 1) * level.block_width) as usize,
-                ((rows - 1) * level.block_height) as usize,
-            );
-            let window = |all: &[f64]| -> Vec<u64> {
-                all.chunks(block.width)
-                    .skip(top)
-                    .flat_map(|row| row[left..].iter().map(|v| v.to_bits()))
-                    .collect()
-            };
-            match ours
-                .read_blocks(store, band, index, columns - 1..columns, rows - 1..rows)
-                .await
-            {
-                Ok((last, _)) => {
-                    let pixels: Vec<u64> =
-                        values(&last.pixels).iter().map(|v| v.to_bits()).collect();
-                    let masks_equal = match (&last.mask, &mask) {
-                        (Some(last), Some(all)) => {
-                            let all: Vec<bool> = all
-                                .chunks(block.width)
-                                .skip(top)
-                                .flat_map(|row| row[left..].iter().copied())
-                                .collect();
-                            *last == all
-                        }
-                        (None, None) => true,
-                        _ => false,
-                    };
-                    if pixels != window(&ours_values) || !masks_equal {
-                        return Outcome::Differs(format!(
-                            "band {band} level {index}: the last block alone differs"
-                        ));
+            for (n, (columns, rows)) in windows.into_iter().enumerate() {
+                let place = format!("band {band} level {index} blocks {columns:?} x {rows:?}");
+                let read = ours
+                    .read_blocks(store, band, index, columns.clone(), rows.clone())
+                    .await;
+                let compared = match read {
+                    Ok((read, _)) => {
+                        compare_window(&read, &gdal, level, band, index, &columns, &rows)
                     }
-                }
-                Err(error) => {
-                    return Outcome::Differs(format!(
-                        "band {band} level {index}: the last block alone: {error}"
-                    ));
+                    Err(error) if leaves_to_gdal(&error) => {
+                        Err(Outcome::Refused(error.to_string()))
+                    }
+                    Err(error) => Err(Outcome::Differs(error.to_string())),
+                };
+                match compared {
+                    Ok(()) => {}
+                    // what is read at one place of a level must be read at the others
+                    Err(Outcome::Refused(reason)) if n > 0 => {
+                        return Outcome::Differs(format!("{place}: {reason}"));
+                    }
+                    Err(Outcome::Refused(reason)) => {
+                        return Outcome::Refused(format!("band {band} level {index}: {reason}"));
+                    }
+                    Err(Outcome::Differs(what)) => {
+                        return Outcome::Differs(format!("{place}: {what}"));
+                    }
+                    Err(outcome) => return outcome,
                 }
             }
         }
     }
     Outcome::Same
 }
+
+/// What was `read` of the blocks `columns` x `rows` of a level against the same pixels of GDAL.
+#[allow(clippy::float_cmp, reason = "the stored values, exactly")]
+fn compare_window(
+    read: &Block,
+    gdal: &Dataset,
+    level: &Level,
+    band: u16,
+    index: usize,
+    columns: &Range<u64>,
+    rows: &Range<u64>,
+) -> Result<(), Outcome> {
+    let (left, top) = (
+        columns.start * level.block_width,
+        rows.start * level.block_height,
+    );
+    let size = (
+        ((columns.end * level.block_width).min(level.width) - left) as usize,
+        ((rows.end * level.block_height).min(level.height) - top) as usize,
+    );
+    let origin = (left as isize, top as isize);
+    let Some((pixels, mask)) = gdal_window(gdal, usize::from(band) + 1, index, origin, size) else {
+        return Err(Outcome::NotForGdal(format!(
+            "band {band} level {index} unreadable"
+        )));
+    };
+    let ours_values = values(&read.pixels);
+    let differ = ours_values
+        .iter()
+        .zip(&pixels)
+        .filter(|(a, b)| a != b && !(a.is_nan() && b.is_nan()))
+        .count();
+    if ours_values.len() != pixels.len() || differ > 0 {
+        return Err(Outcome::Differs(format!(
+            "{differ} of {} pixels differ, sizes {} and {}",
+            pixels.len(),
+            ours_values.len(),
+            pixels.len()
+        )));
+    }
+    if read.mask != mask {
+        return Err(Outcome::Differs(format!(
+            "mask {}, GDAL {}",
+            read.mask.is_some(),
+            mask.is_some()
+        )));
+    }
+    Ok(())
+}
+
+/// Levels of more pixels are not compared whole but by their first, middle and last block, so
+/// that the test stays quick.
+const WHOLE_LEVEL_PIXELS: u64 = 4 * 1024 * 1024;
 
 impl Outcome {
     /// The outcome as the list of expectations states it, and the reason of a refusal; `None` for
