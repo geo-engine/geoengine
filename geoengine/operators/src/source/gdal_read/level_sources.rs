@@ -1,6 +1,8 @@
 //! Who reads a file for block reads: the GDAL workers, or the native reader for the files it
 //! reads. The choice is made here, per file and before the read; the sources know nothing of
 //! each other.
+//!
+//! Without workers, a file the native reader does not read fails with its reason.
 
 use crate::source::gdal_worker_process::GdalDatasetParameters;
 use crate::source::gdal_worker_process::reader::GdalPoolReader;
@@ -39,6 +41,11 @@ impl LevelSources {
         self
     }
 
+    /// See [`GdalPoolReader::has_workers`].
+    pub fn has_workers(&self) -> bool {
+        self.gdal.has_workers()
+    }
+
     /// The cache of headers by file, whoever read them.
     pub fn headers(&self) -> &HeaderCache {
         &self.headers
@@ -58,7 +65,9 @@ impl LevelSources {
             let listener = &**self.gdal.read_status_listener();
             let read = Box::pin(native.raster_info(file));
             match native.reporting_rate_limits(file, listener, read).await {
-                Err(LevelReadError::NotRead { file, source }) => not_read(&file, &*source),
+                Err(LevelReadError::NotRead { file, source }) if self.gdal.has_workers() => {
+                    not_read(&file, &*source);
+                }
                 answer => return answer,
             }
         }
@@ -77,7 +86,9 @@ impl LevelSources {
             // boxed: the futures of block reads that hold it stay small
             let read = Box::pin(native.read_level(file, factor, window));
             match native.reporting_rate_limits(file, listener, read).await {
-                Err(LevelReadError::NotRead { file, source }) => not_read(&file, &*source),
+                Err(LevelReadError::NotRead { file, source }) if self.gdal.has_workers() => {
+                    not_read(&file, &*source);
+                }
                 answer => return answer,
             }
         }

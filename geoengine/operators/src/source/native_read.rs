@@ -1666,6 +1666,74 @@ mod tests {
         assert!(!native.reads(&params), "turned down, and remembered");
     }
 
+    /// Without GDAL workers, the files the reader reads are read natively, also for tiles whose
+    /// blocks are not kept, and a file it does not read fails at once with its reason.
+    #[tokio::test]
+    async fn it_reads_without_gdal_workers() {
+        let no_workers = GdalProcessPool::new(
+            0,
+            1,
+            1,
+            DEFAULT_HEADER_CACHE_ENTRIES,
+            WorkerConfig::default(),
+        );
+        let gdal_worker = no_workers.get_gdal_worker();
+        let server = RangeServer::start(test_data!("raster").into(), Duration::ZERO);
+        let params = remote(
+            &server,
+            "cloud_optimized_geotiff_from_stream_compressed.tiff",
+            (600, 600),
+        );
+        for level in [1, 2] {
+            let pixels = |tiles: Vec<RasterTile2D<u8>>| {
+                tiles
+                    .into_iter()
+                    .map(|tile| (tile.grid_array, tile.properties))
+                    .collect::<Vec<_>>()
+            };
+            let natively = tiles(&params, level, &no_workers, Some(native())).await;
+            let with_gdal = tiles(&params, level, &pool(), None).await;
+            assert!(pixels(natively) == pixels(with_gdal), "level {level}");
+        }
+
+        let tile = |params: &GdalDatasetParameters, cache_hint| {
+            let gdal_worker = gdal_worker.clone();
+            let plan = TilePlan {
+                tile: TileInformation::new(
+                    [0, 0].into(),
+                    GridShape2D::new([256, 256]),
+                    GeoTransform::new_unchecked(params.geo_transform.origin_coordinate, 0.1, -0.1),
+                ),
+                time: TimeInterval::default(),
+                band: 0,
+                files: vec![params.clone()],
+                cache_hint,
+            };
+            let mode = GdalReaderMode::OriginalResolution(ReaderState {
+                dataset_spatial_grid: params.spatial_grid_definition(),
+            });
+            async move {
+                let cache = Arc::new(NewRasterCacheEnum::new_lru(100_000_000));
+                let blocks = BlockIo::new(cache, gdal_worker.clone(), CacheTtlSeconds::new(0))
+                    .with_native_reader(Some(native()));
+                assemble_tile::<u8>(plan, mode, &gdal_worker, Some(&blocks)).await
+            }
+        };
+        let uncached = tile(&params, CacheHint::no_cache()).await.unwrap();
+        let cached = tile(&params, CacheHint::max_duration()).await.unwrap();
+        assert_eq!(uncached.grid_array, cached.grid_array);
+
+        let strips = RangeServer::start(test_data!("raster/landcover").into(), Duration::ZERO);
+        let mut params = remote(&strips, "landcover.tif", (3600, 1800));
+        params.geo_transform.origin_coordinate = (-180., 90.).into();
+        params.properties_mapping = None;
+        let error = tile(&params, CacheHint::max_duration()).await.unwrap_err();
+        assert!(
+            error.to_string().contains("does not read"),
+            "the reason, not only that there are no workers: {error}"
+        );
+    }
+
     /// A file that changes again while it is read once more is left to GDAL, and remembered.
     #[tokio::test]
     async fn it_leaves_a_file_that_keeps_changing_to_gdal() {

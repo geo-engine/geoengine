@@ -160,6 +160,11 @@ impl BlockIo {
         block_cache_hint(cache_hint, self.min_ttl).may_cache()
     }
 
+    /// Whether files the native reader does not read can be read by GDAL workers.
+    pub fn has_workers(&self) -> bool {
+        self.sources.has_workers()
+    }
+
     /// The file's header: its levels with their sizes and block sizes, which a block read needs
     /// to find the level and map the read onto whole blocks. `None` if the file does not exist
     /// and its dataset counts a missing file as no data.
@@ -490,6 +495,10 @@ impl BlockIo {
             return Ok(None);
         };
         let unit = Arc::new(data);
+        // without workers, block reads also serve tiles whose blocks are not kept
+        if !self.caches(cache_hint) {
+            return Ok(Some(unit));
+        }
 
         let units = std::slice::from_ref(&unit);
         let inserts = level_window.pieces_in(unit_bounds).map(|other| {

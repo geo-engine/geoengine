@@ -107,6 +107,11 @@ impl GdalPoolReader {
         self.0.read_status_listener()
     }
 
+    /// See [`GdalPoolDispatcher::has_workers`].
+    pub fn has_workers(&self) -> bool {
+        self.0.has_workers()
+    }
+
     /// Reads a tile via the worker process and applies the required post-processing
     /// (Y-axis flip) that is common to all GDAL-based raster sources.
     ///

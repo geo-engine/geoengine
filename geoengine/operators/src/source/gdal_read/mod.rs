@@ -69,14 +69,14 @@ enum ReadPath<'a> {
 }
 
 impl<'a> ReadPath<'a> {
-    /// Blocks, if there is a block reader, the blocks read for the tile stay cached, and the
-    /// reader reads every file of the tile: with `block_reads = "auto"` all are remote. A file
-    /// coarser than the dataset is read through blocks as well, from its own levels (see
-    /// [`BlockIo::read`]).
+    /// Blocks, if there is a block reader, the blocks read for the tile stay cached (or there
+    /// are no GDAL workers for a window read), and the reader reads every file of the tile: with
+    /// `block_reads = "auto"` all are remote. A file coarser than the dataset is read through
+    /// blocks as well, from its own levels (see [`BlockIo::read`]).
     fn of(blocks: Option<&'a BlockIo>, plan: &TilePlan) -> Self {
         match blocks {
             Some(blocks)
-                if blocks.caches(plan.cache_hint)
+                if (blocks.caches(plan.cache_hint) || !blocks.has_workers())
                     && plan.files.iter().all(|file| blocks.reads(file)) =>
             {
                 ReadPath::Blocks(blocks)

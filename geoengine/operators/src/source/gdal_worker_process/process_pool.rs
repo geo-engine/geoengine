@@ -94,6 +94,11 @@ pub enum GdalProcessPoolError {
 
     #[snafu(display("Timed out waiting for GDAL worker caches to be cleared"))]
     CacheClearTimeout,
+
+    #[snafu(display(
+        "There are no GDAL workers ([gdal_process_pool] number_of_processes = 0) to read this file"
+    ))]
+    NoWorkers,
 }
 
 impl From<IpcProcessError> for GdalProcessPoolError {
@@ -431,6 +436,8 @@ pub struct GdalProcessPool {
     /// shared with the block reads' sources, which fill it
     header_cache: Arc<HeaderCache>,
     counters: PoolCounters,
+    /// the number of worker processes; with none, every read fails at once
+    workers: usize,
 }
 
 /// Lets structs that hold the pool, such as `PostgresDb` and `StacDataProvider` in services,
@@ -583,6 +590,7 @@ impl GdalProcessPool {
             in_flight_tiles: DashMap::default(),
             header_cache: Arc::new(HeaderCache::new(header_cache_entries)),
             counters: PoolCounters::default(),
+            workers: number_of_processes,
         })
     }
 
@@ -1828,6 +1836,12 @@ impl GdalPoolDispatcher {
         &self.read_status_listener
     }
 
+    /// Whether the pool has worker processes; without, every read fails with
+    /// [`GdalProcessPoolError::NoWorkers`].
+    pub fn has_workers(&self) -> bool {
+        self.pool.workers > 0
+    }
+
     /// Read gdal tiles.
     ///
     /// Identical concurrent tile requests are coalesced via a leader/follower mechanism: the
@@ -1908,6 +1922,9 @@ impl GdalPoolDispatcher {
         )>,
         GdalProcessPoolError,
     > {
+        if !self.has_workers() {
+            return Err(GdalProcessPoolError::NoWorkers);
+        }
         let mut s = rustc_hash::FxHasher::default();
         request.full_hash(&mut s);
         let tile_key = s.finish();
@@ -2270,6 +2287,7 @@ mod tests {
                 in_flight_tiles: DashMap::default(),
                 header_cache: Arc::default(),
                 counters: PoolCounters::default(),
+                workers: 1,
             },
             broker_rx,
         )
@@ -3986,6 +4004,7 @@ mod tests {
             in_flight_tiles: DashMap::default(),
             header_cache: Arc::default(),
             counters: PoolCounters::default(),
+            workers: 1,
         });
         (pool, held_rx)
     }
@@ -4260,6 +4279,7 @@ mod tests {
             in_flight_tiles: DashMap::default(),
             header_cache: Arc::default(),
             counters: PoolCounters::default(),
+            workers: 1,
         });
 
         // Mock broker: respond to every Read with a fixed success result.
@@ -4313,6 +4333,7 @@ mod tests {
             in_flight_tiles: DashMap::default(),
             header_cache: Arc::default(),
             counters: PoolCounters::default(),
+            workers: 1,
         });
 
         // Mock broker: respond with a FileNotFound error.
