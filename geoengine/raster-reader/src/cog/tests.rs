@@ -395,6 +395,26 @@ async fn it_reads_written_variants_as_gdal_does() {
             Some(-30_000.0),
             false,
         ),
+        write::<u8>(
+            d,
+            "u8_packbits.tif",
+            "COG",
+            size,
+            noise_u8,
+            &["COMPRESS=PACKBITS", "BLOCKSIZE=256"],
+            None,
+            false,
+        ),
+        write::<u16>(
+            d,
+            "u16_lzma.tif",
+            "COG",
+            size,
+            noise_u16,
+            &["COMPRESS=LZMA", "PREDICTOR=2", "BLOCKSIZE=256"],
+            None,
+            false,
+        ),
     ];
     for path in &variants {
         assert_equal_to_gdal(path).await;
