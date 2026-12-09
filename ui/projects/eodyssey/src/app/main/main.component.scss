@@ -71,6 +71,11 @@ mat-toolbar {
         flex-shrink: 0;
         pointer-events: auto;
     }
+
+    // a region name like "UTM 35N" must not break across lines
+    .notice-action {
+        white-space: nowrap;
+    }
 }
 
 // next to the loading indicator, so the map stays visible while the tiles arrive

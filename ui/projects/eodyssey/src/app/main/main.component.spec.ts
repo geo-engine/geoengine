@@ -11,6 +11,7 @@ import {By, DomSanitizer} from '@angular/platform-browser';
 import {provideRouter} from '@angular/router';
 import OlLayerVector from 'ol/layer/Vector';
 import OlMap from 'ol/Map';
+import {fromLonLat} from 'ol/proj';
 import View from 'ol/View';
 import {of} from 'rxjs';
 import {afterEach, beforeEach, describe, expect, it, Mock, vi} from 'vitest';
@@ -26,6 +27,8 @@ import {
     SpatialReferenceService,
 } from '@geoengine/core';
 import {AppConfig} from '../app-config.service';
+import {parseCoverage} from '../layers/coverage';
+import type {DataSourceVariant} from '../layers/data-sources';
 import {EOdysseyLayerService} from '../layers/layers.service';
 import {MainComponent} from './main.component';
 
@@ -35,9 +38,11 @@ describe('EOdyssey debug reprojection', () => {
     let rateLimited: WritableSignal<boolean>;
     let map: OlMap;
     let view: View;
+    const selectMapCenterVariant = vi.fn();
 
     beforeEach(async () => {
         rateLimited = signal(false);
+        selectMapCenterVariant.mockClear();
         vi.stubGlobal(
             'ResizeObserver',
             class {
@@ -116,8 +121,17 @@ describe('EOdyssey debug reprojection', () => {
                         selectedMaxMapExtent: signal({width: 500000, height: 700000}),
                         selectedPreset: vi.fn().mockReturnValue(undefined),
                         selectedDataSource: vi.fn().mockReturnValue(undefined),
+                        selectedVariantKey: signal('EPSG:32632'),
                         appliedDataSource: vi.fn().mockReturnValue(undefined),
+                        appliedVariant: signal(undefined),
+                        selectedVariant: signal(undefined),
                         dataSourceOfTime: vi.fn().mockReturnValue(undefined),
+                        mapCenterVariantKey: signal(undefined),
+                        currentVariants: signal([
+                            {key: 'EPSG:32632', name: 'UTM 32N', crs: 'EPSG:32632', collectionId: 'region-32'},
+                            {key: 'EPSG:32633', name: 'UTM 33N', crs: 'EPSG:32633', collectionId: 'region-33'},
+                        ]),
+                        selectMapCenterVariant,
                         zoomRequired: signal(false),
                         dateMoved: signal(undefined),
                     },
@@ -210,6 +224,81 @@ describe('EOdyssey debug reprojection', () => {
         view.setRotation(Math.PI / 2);
         fixture.detectChanges();
         expect(fixture.componentInstance.maxResolution()).toBeCloseTo(1400);
+    });
+
+    it('uses the map notice for a disjoint view and offers a region covering the map center', () => {
+        const layers = TestBed.inject(EOdysseyLayerService);
+        const appliedVariant = layers.appliedVariant as WritableSignal<DataSourceVariant | undefined>;
+        const centerVariant = layers.mapCenterVariantKey as WritableSignal<string | undefined>;
+        appliedVariant.set({
+            key: 'EPSG:32632',
+            name: 'UTM 32N',
+            crs: 'EPSG:32632',
+            collectionId: 'region-32',
+            coverage: parseCoverage('{"type":"Polygon","coordinates":[[[6,0],[12,0],[12,84],[6,84],[6,0]]]}'),
+        });
+        const element = fixture.nativeElement as HTMLElement;
+        view.setCenter(fromLonLat([13, 51]));
+        fixture.detectChanges();
+        expect(element.querySelector('.map-notice')).toBeNull();
+
+        view.setResolution(100);
+        fixture.detectChanges();
+        expect(element.querySelector('.map-notice .notice-title')?.textContent).toBe('No imagery of UTM 32N here');
+        expect(element.querySelector('.map-notice .notice-detail')?.textContent).toBe('The selected region does not reach this view.');
+        expect(element.querySelector('.notice-action')).toBeNull();
+
+        centerVariant.set('EPSG:32633');
+        fixture.detectChanges();
+        const action = element.querySelector<HTMLButtonElement>('.map-notice .notice-action');
+        expect(action?.textContent?.trim()).toBe('Switch to UTM 33N');
+        action?.click();
+        expect(selectMapCenterVariant).toHaveBeenCalledOnce();
+
+        map.setSize([3000, 700]);
+        fixture.detectChanges();
+        expect(element.querySelector('.map-notice')).toBeNull();
+    });
+
+    it('uses the selected region for the notice while only the data availability is shown', () => {
+        const layers = TestBed.inject(EOdysseyLayerService) as unknown as {mapTileLayer: Mock};
+        layers.mapTileLayer.mockReturnValue(undefined);
+        const selectedVariant = TestBed.inject(EOdysseyLayerService).selectedVariant as WritableSignal<DataSourceVariant | undefined>;
+        selectedVariant.set({
+            key: 'EPSG:32629',
+            name: 'UTM 29N',
+            crs: 'EPSG:32629',
+            collectionId: 'region-29',
+            coverage: parseCoverage('{"type":"Polygon","coordinates":[[[-12,0],[-6,0],[-6,84],[-12,84],[-12,0]]]}'),
+        });
+        (TestBed.inject(EOdysseyLayerService).mapCenterVariantKey as WritableSignal<string | undefined>).set('EPSG:32633');
+        const footprints = TestBed.inject(FootprintsService);
+        // even where the dates say that there are no scenes
+        (footprints.selectedDateEmpty as WritableSignal<boolean>).set(true);
+        const element = fixture.nativeElement as HTMLElement;
+        view.setCenter(fromLonLat([9, 50]));
+        view.setResolution(100);
+        fixture.detectChanges();
+        // nothing of the data source on the map
+        expect(element.querySelector('.map-notice')).toBeNull();
+
+        footprints.overlayVisible.set(true);
+        fixture.detectChanges();
+        expect(element.querySelector('.map-notice .notice-title')?.textContent).toBe('No imagery of UTM 29N here');
+        expect(element.querySelector('.map-notice .notice-action')?.textContent?.trim()).toBe('Switch to UTM 33N');
+    });
+
+    it('tells nothing about zooming while the presets of a newly selected region load', () => {
+        const layers = TestBed.inject(EOdysseyLayerService) as unknown as {mapTileLayer: Mock; selectedPreset: Mock};
+        layers.mapTileLayer.mockReturnValue(undefined);
+        // no preset yet, so no layer to load the availability of
+        layers.selectedPreset.mockReturnValue(undefined);
+        const footprints = TestBed.inject(FootprintsService);
+        footprints.overlayVisible.set(true);
+        fixture.detectChanges();
+        TestBed.tick();
+        expect(footprints.overlayBlocked()).toBe(true);
+        expect((fixture.nativeElement as HTMLElement).querySelector('.map-notice')).toBeNull();
     });
 
     it('starts observing the real map after asynchronous project initialization replaces the placeholder', async () => {
