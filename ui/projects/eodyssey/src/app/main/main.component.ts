@@ -15,7 +15,6 @@ import {
     resource,
     signal,
     viewChild,
-    untracked,
 } from '@angular/core';
 import {MatButtonModule} from '@angular/material/button';
 import {MatButtonToggleModule} from '@angular/material/button-toggle';
@@ -39,6 +38,7 @@ import {
     WGS_84,
     mapImageDownload,
     mapImageFilename,
+    whenDefined,
 } from '@geoengine/core';
 import {AppConfig} from '../app-config.service';
 import {viewportOutsideCoverage} from '../layers/coverage';
@@ -370,20 +370,12 @@ export class MainComponent {
      * reprojected into the map's projection before fitting the view.
      */
     private zoomToGermany(): void {
-        const zoom = effect(
-            () => {
-                const projection = this.spatialReference();
-                if (!projection) return;
-                untracked(() => {
-                    const extent = this.spatialReferenceService.reprojectExtent(
-                        this.config.DEFAULTS.FOCUS_EXTENT,
-                        WGS_84.spatialReference,
-                        projection,
-                    );
-                    this.mapService.zoomTo(extent);
-                });
-                zoom.destroy();
-            },
+        whenDefined(
+            this.spatialReference,
+            (projection) =>
+                this.mapService.zoomTo(
+                    this.spatialReferenceService.reprojectExtent(this.config.DEFAULTS.FOCUS_EXTENT, WGS_84.spatialReference, projection),
+                ),
             {injector: this.injector},
         );
     }

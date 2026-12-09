@@ -1,10 +1,11 @@
-import {ChangeDetectionStrategy, Component, ElementRef, effect, inject, input, signal} from '@angular/core';
+import {ChangeDetectionStrategy, Component, ElementRef, inject, input, signal} from '@angular/core';
 import {MatButton} from '@angular/material/button';
 import {LayoutService} from '../../layout.service';
 import {OperatorListComponent} from '../../operators/dialogs/operator-list/operator-list.component';
 import {PanelHeaderComponent} from '../../panel/panel-header/panel-header.component';
 import {LoadingState} from '../../project/loading-state.model';
 import {ProjectService} from '../../project/project.service';
+import {whenDefined} from '../../util/signals';
 import {PlotListEntryComponent} from '../plot-list-entry/plot-list-entry.component';
 
 /**
@@ -33,18 +34,16 @@ export class PlotListComponent {
 
     constructor() {
         // measures the width of the cards once, as soon as there is a first one
-        const measureCardWidth = effect(() => {
-            if (this.projectService.plots().length === 0) {
-                return;
-            }
-            measureCardWidth.destroy();
-            setTimeout(() => {
-                const cardContent = this.elementRef.nativeElement.querySelector('mat-card-content');
-                if (!cardContent) return;
-                const width = parseInt(getComputedStyle(cardContent).width, 10);
-                this.cardWidth.set(width);
-            });
-        });
+        whenDefined(
+            () => this.projectService.plots().at(0),
+            () =>
+                setTimeout(() => {
+                    const cardContent = this.elementRef.nativeElement.querySelector('mat-card-content');
+                    if (!cardContent) return;
+                    const width = parseInt(getComputedStyle(cardContent).width, 10);
+                    this.cardWidth.set(width);
+                }),
+        );
     }
 
     /**
