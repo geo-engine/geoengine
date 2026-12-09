@@ -25,10 +25,9 @@ import {MatSidenavModule} from '@angular/material/sidenav';
 import {MatToolbar, MatToolbarModule} from '@angular/material/toolbar';
 import {MatTooltipModule} from '@angular/material/tooltip';
 import {isActive, Router, RouterModule} from '@angular/router';
-import type Polygon from 'ol/geom/Polygon';
+import type {Extent} from 'ol/extent';
 import {unByKey} from 'ol/Observable';
-import {firstValueFrom} from 'rxjs';
-import {Layer, LayersService, RasterLayerMetadata, Time, UserService, UUID} from '@geoengine/common';
+import {Layer, LayersService, ProcessingGraphsService, RasterLayerMetadata, Time, UserService, UUID} from '@geoengine/common';
 import {
     FootprintsService,
     ProjectService,
@@ -41,10 +40,10 @@ import {
     WGS_84,
 } from '@geoengine/core';
 import {AppConfig} from '../app-config.service';
-import {dataBoundsOutline, viewportOutsideBounds} from './data-bounds';
-import type {MapViewport} from './data-bounds';
 import {formatDate} from '../layers/format-date';
 import {EOdysseyLayerService} from '../layers/layers.service';
+import {viewportOutsideBounds} from './data-bounds';
+import type {MapViewport} from './data-bounds';
 import {mapExtentMaxResolution, zoomBelowResolution} from './map-extent';
 import {addCitationToMapImage} from './map-image-export';
 import {MeasureDirective, MeasurementType} from './measure.directive';
@@ -83,6 +82,7 @@ export class MainComponent {
     private readonly router = inject(Router);
     private readonly eodysseyLayerService = inject(EOdysseyLayerService);
     private readonly layersService = inject(LayersService);
+    private readonly processingGraphsService = inject(ProcessingGraphsService);
 
     private readonly spatialReferenceService = inject(SpatialReferenceService);
 
@@ -155,13 +155,13 @@ export class MainComponent {
         },
         {equal: (a, b) => a?.dataConnectorId === b?.dataConnectorId && a?.layerId === b?.layerId && a?.projection === b?.projection},
     );
-    /** Where the data of the shown layer can ever be on the map, see `dataBoundsOutline`. */
+    /** Where the data of the shown layer can ever be on the map, see `loadDataBounds`. */
     private readonly dataBounds = resource({
         params: () => this.dataBoundsRequest(),
-        loader: async ({params}): Promise<{layerId: string; dataConnectorId: string; outline?: Polygon}> => ({
+        loader: async ({params}): Promise<{layerId: string; dataConnectorId: string; bounds?: Extent}> => ({
             dataConnectorId: params.dataConnectorId,
             layerId: params.layerId,
-            outline: await this.loadDataBounds(params.dataConnectorId, params.layerId, params.projection),
+            bounds: await this.loadDataBounds(params.dataConnectorId, params.layerId, params.projection),
         }),
     });
     /** The region whose data the map shows, if no data of it can ever be in the view. */
@@ -171,7 +171,7 @@ export class MainComponent {
         const bounds = this.dataBounds.hasValue() ? this.dataBounds.value() : undefined;
         // the bounds of a layer shown before must not stand for the current one while its bounds load
         if (!shown || !viewport || bounds?.layerId !== shown.layerId || bounds.dataConnectorId !== shown.dataConnectorId) return undefined;
-        return bounds.outline && viewportOutsideBounds(bounds.outline, viewport) ? shown.variant : undefined;
+        return bounds.bounds && viewportOutsideBounds(bounds.bounds, viewport) ? shown.variant : undefined;
     });
     /** The exclusive map resolution cutoff shared by imagery and footprint polygons. */
     readonly maxResolution = computed(() => mapExtentMaxResolution(this.tileLayer()?.maxMapExtent, this.mapSize(), this.mapRotation()));
@@ -444,16 +444,25 @@ export class MainComponent {
         }
     }
 
-    /** The bounds of the layer's result descriptor as an outline in the map projection. */
-    private async loadDataBounds(dataConnectorId: string, layerId: string, mapProjection: string): Promise<Polygon | undefined> {
-        const processingGraphId = await this.layersService.registerAndGetLayerProcessingGraphId(dataConnectorId, layerId);
+    /**
+     * Where the data of a layer can ever be on the map: the bounds of the result descriptor of the layer reprojected to the map, as the tiles
+     * reproject it. Undefined for a layer without raster data.
+     */
+    private async loadDataBounds(dataConnectorId: string, layerId: string, mapProjection: string): Promise<Extent | undefined> {
+        const layer = await this.layersService.getLayer(dataConnectorId, layerId);
+        if (layer.processingGraph.type !== 'Raster') return undefined;
+        const processingGraphId = await this.processingGraphsService.registerProcessingGraph({
+            type: 'Raster',
+            operator: {
+                type: 'Reprojection',
+                params: {targetSpatialReference: mapProjection, deriveOutSpec: 'dataBounds'},
+                sources: {source: layer.processingGraph.operator},
+            },
+        });
         const metadata = await this.layersService.getProcessingGraphIdMetadata(processingGraphId);
         if (!(metadata instanceof RasterLayerMetadata)) return undefined;
-        const srs = metadata.spatialReference.srsString;
-        // also makes the layer's spatial reference known to OpenLayers
-        const specification = await firstValueFrom(this.spatialReferenceService.getSpatialReferenceSpecification(srs));
         const bounds = metadata.spatialGrid.bbox();
-        return dataBoundsOutline([bounds.xmin, bounds.ymin, bounds.xmax, bounds.ymax], specification.extent, srs, mapProjection);
+        return [bounds.xmin, bounds.ymin, bounds.xmax, bounds.ymax];
     }
 
     /** The loaded date with scenes nearest to the selected one, the later one of two as near. */

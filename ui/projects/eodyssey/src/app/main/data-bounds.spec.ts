@@ -1,48 +1,41 @@
 import {get as getProjection, transformExtent} from 'ol/proj';
-import {register} from 'ol/proj/proj4';
-import proj4 from 'proj4';
-import {beforeAll, describe, expect, it} from 'vitest';
-import {dataBoundsOutline, viewportOutsideBounds} from './data-bounds';
+import {describe, expect, it} from 'vitest';
+import {viewportOutsideBounds} from './data-bounds';
 
-/** The projected area of use that the backend reports for the extent of a northern UTM zone. */
-const NORTHERN_ZONE_AREA_OF_USE = [166_021.44, 0, 833_978.56, 9_329_005.18];
-/** The grid of the EDV mappings, which covers all UTM coordinates of a zone. */
-const FULL_UTM_GRID = [0, 0, 1_000_000, 10_000_000];
+const WEB_MERCATOR = getProjection('EPSG:3857')!;
+const WORLD_WIDTH = 2 * 20_037_508.342789244;
+
+/** Web Mercator bounds from longitudes and latitudes, without wrapping them. */
+const mercator = ([west, south, east, north]: number[]): number[] => {
+    const [, minY, , maxY] = transformExtent([0, south, 1, north], 'EPSG:4326', WEB_MERCATOR);
+    const x = (lon: number): number => (lon / 360) * WORLD_WIDTH;
+    return [x(west), minY, x(east), maxY];
+};
+
+const outside = (bounds: number[], lonLatView: number[]): boolean =>
+    viewportOutsideBounds(mercator(bounds), {extent: mercator(lonLatView), projection: WEB_MERCATOR});
 
 describe('data bounds', () => {
-    beforeAll(() => {
-        proj4.defs('EPSG:32601', '+proj=utm +zone=1 +datum=WGS84 +units=m +no_defs');
-        proj4.defs('EPSG:32632', '+proj=utm +zone=32 +datum=WGS84 +units=m +no_defs');
-        register(proj4);
+    // the result descriptor of the Sentinel-2 UTM 32N layer reprojected to EPSG:3857
+    const UTM_32N = [-17.58, 0, 35.58, 84.01];
+
+    it('finds views outside the bounds', () => {
+        expect(outside(UTM_32N, [12.5, 50.5, 13.4, 51.5])).toBe(false);
+        expect(outside(UTM_32N, [-10, 50, -9, 51])).toBe(false);
+        expect(outside(UTM_32N, [40, 50, 41, 51])).toBe(true);
+        expect(outside(UTM_32N, [8, -2, 10, -1])).toBe(true);
     });
 
-    const outsideIn = (srs: string, lonLatExtent: number[]): boolean => {
-        const projection = getProjection('EPSG:3857')!;
-        const outline = dataBoundsOutline(FULL_UTM_GRID, NORTHERN_ZONE_AREA_OF_USE, srs, projection)!;
-        return viewportOutsideBounds(outline, {extent: transformExtent(lonLatExtent, 'EPSG:4326', projection), projection});
-    };
-
-    it('reaches past the longitudes of the UTM zone away from the equator', () => {
-        // zone 32 spans 6° E to 12° E, and its area of use reaches 834 km easting, about 13.6° E at 51° N
-        expect(outsideIn('EPSG:32632', [12.5, 50.5, 13.4, 51.5])).toBe(false);
-        expect(outsideIn('EPSG:32632', [14.5, 50.5, 16, 51.5])).toBe(true);
-        expect(outsideIn('EPSG:32632', [4.5, 50.5, 5.5, 51.5])).toBe(false);
-        expect(outsideIn('EPSG:32632', [0, 50.5, 2, 51.5])).toBe(true);
-        // the projected area of use starts at the zone's own longitudes at the equator
-        expect(outsideIn('EPSG:32632', [12.05, 0.1, 12.5, 0.5])).toBe(true);
-        expect(outsideIn('EPSG:32632', [11.5, 0.1, 12.5, 0.5])).toBe(false);
-        // below the equator, where the northern zone has no data
-        expect(outsideIn('EPSG:32632', [8, -2, 10, -1])).toBe(true);
+    it('counts a touching edge as overlap', () => {
+        expect(outside(UTM_32N, [35.58, 50, 37, 51])).toBe(false);
     });
 
     it('finds the bounds in every world a wrapping map repeats', () => {
-        // zone 1 reaches past the antimeridian at high latitudes, to about 174° E at 70° N
-        expect(outsideIn('EPSG:32601', [176, 69.5, 178, 70.5])).toBe(false);
-        expect(outsideIn('EPSG:32601', [-185, 69.5, -183, 70.5])).toBe(false);
-        expect(outsideIn('EPSG:32601', [160, 69.5, 165, 70.5])).toBe(true);
-    });
-
-    it('has no bounds where the data lies outside the area of use', () => {
-        expect(dataBoundsOutline([900_000, 0, 1_000_000, 100_000], NORTHERN_ZONE_AREA_OF_USE, 'EPSG:32632', 'EPSG:3857')).toBeUndefined();
+        // a region that reaches past the antimeridian
+        const acrossAntimeridian = [170, 60, 190, 80];
+        expect(outside(acrossAntimeridian, [-175, 69, -174, 70])).toBe(false);
+        expect(outside(acrossAntimeridian, [185, 69, 186, 70])).toBe(false);
+        expect(outside(UTM_32N, [365, 50, 366, 51])).toBe(false);
+        expect(outside(acrossAntimeridian, [160, 69, 165, 70])).toBe(true);
     });
 });
