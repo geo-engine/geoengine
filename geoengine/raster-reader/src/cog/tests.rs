@@ -782,10 +782,13 @@ async fn it_reads_overview_and_mask_files_next_to_a_local_file_as_gdal_does() {
         assert_eq!(cog.header().has_mask, mask, "{name}");
         assert_cog_equal_to_gdal(&store, &cog, &path).await;
 
-        // over HTTP, GDAL's workers and this reader read the file alone
+        // alone, as GDAL reads it where it takes the directory as empty, and over HTTP
+        let levels = if inside { 3 } else { 1 };
+        let alone = Cog::open(&store, &local.clone().alone()).await.unwrap();
+        assert_eq!(alone.header().levels.len(), levels, "{name} alone");
+        assert!(!alone.header().has_mask, "{name} alone");
         let (_served, server) = serve(&[&path]);
         let remote = Cog::open(&store, &location(&server, name)).await.unwrap();
-        let levels = if inside { 3 } else { 1 };
         assert_eq!(remote.header().levels.len(), levels, "{name} over HTTP");
         assert!(!remote.header().has_mask, "{name} over HTTP");
     }

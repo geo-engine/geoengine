@@ -69,6 +69,8 @@ pub(crate) struct StoreKey {
 pub struct Location {
     pub(crate) store: Arc<StoreKey>,
     pub(crate) path: Path,
+    /// read without the files next to it, see [`Location::alone`]
+    alone: bool,
 }
 
 impl Location {
@@ -142,7 +144,22 @@ impl Location {
         Self {
             store: Arc::new(StoreKey { kind, options }),
             path,
+            alone: false,
         }
+    }
+
+    /// The file, read without the files next to it that are part of the raster (the overviews
+    /// and masks of a local TIFF), as GDAL reads it with `GDAL_DISABLE_READDIR_ON_OPEN=EMPTY_DIR`.
+    #[must_use]
+    pub fn alone(mut self) -> Self {
+        self.alone = true;
+        self
+    }
+
+    /// Whether the files next to this one are read as part of its raster: those of a local file,
+    /// unless it is read [alone](Self::alone).
+    pub fn with_neighbours(&self) -> bool {
+        self.is_local() && !self.alone
     }
 
     /// The file whose name is this one's with `suffix` after it, in the same store.
@@ -151,6 +168,7 @@ impl Location {
         Some(Self {
             store: self.store.clone(),
             path,
+            alone: self.alone,
         })
     }
 

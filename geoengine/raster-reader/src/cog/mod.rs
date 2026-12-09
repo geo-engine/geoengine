@@ -113,8 +113,8 @@ async fn tag_values(
     Ok((values <= max).then_some(values))
 }
 
-/// The files GDAL reads with a local `GeoTIFF` if they lie next to it: its overviews, its mask and
-/// the mask's overviews.
+/// The files GDAL reads with a local `GeoTIFF` if they lie next to it and it looks for them: its
+/// overviews, its mask and the mask's overviews.
 const SIDECARS: [(&str, Role); 3] = [
     (".ovr", Role::Overviews),
     (".msk", Role::Masks),
@@ -140,7 +140,7 @@ impl Cog {
         let mut opened = vec![(Role::Raster, file)];
         // shortcut: a file that is added next to an opened raster is not seen before the raster
         // changes or leaves the header cache
-        for (suffix, role) in SIDECARS.iter().filter(|_| location.is_local()) {
+        for (suffix, role) in SIDECARS.iter().filter(|_| location.with_neighbours()) {
             let Some(sidecar) = location.with_suffix(suffix) else {
                 continue;
             };
