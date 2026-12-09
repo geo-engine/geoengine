@@ -1090,11 +1090,22 @@ fn grid<T: Pixel>(
             MaskedGrid::new(data, valid).map_err(mismatch)?,
         ));
     }
-    Ok(match nodata {
+    // GDAL does not mask by a file's value that the type cannot hold; the dataset's own is cast,
+    // as the workers do
+    let of_file = read.nodata.filter(|&value| holds::<T>(value));
+    Ok(match params.no_data_value.or(of_file) {
         // converts all-nodata grids to empty ones
         Some(value) => NoDataValueGrid::new(data, Some(T::from_(value))).into(),
         None => GridOrEmpty::new_grid(MaskedGrid::new_with_data(data)),
     })
+}
+
+/// Whether rasters of `T` can hold `value`, by GDAL's rule for nodata values
+/// (`GDALNoDataMaskBand::IsNoDataInRange`): float types also hold what is not a finite number.
+fn holds<T: Pixel>(value: f64) -> bool {
+    let (min, max): (f64, f64) = (T::min_value().as_(), T::max_value().as_());
+    let float = matches!(T::TYPE, RasterDataType::F32 | RasterDataType::F64);
+    (min..=max).contains(&value) || (float && !value.is_finite())
 }
 
 /// The properties by the workers' rules (`read_raster_properties`): the scale, offset and
@@ -1210,6 +1221,7 @@ mod tests {
                 limits: HeaderLimits {
                     max_block_pixels: 4096 * 4096,
                     max_decoded_bytes_per_read: 512 * MIB,
+                    max_header_values: 1024 * 1024,
                 },
                 header_cache_entries: 4096,
                 decode_threads: 0,
@@ -1390,6 +1402,71 @@ mod tests {
                 assert_eq!(natively.len(), with_gdal.len());
             }
         }
+    }
+
+    /// The nodata value of the file, one that its type cannot hold (GDAL does not mask by it) and
+    /// the dataset's own instead of the file's.
+    #[tokio::test]
+    async fn it_masks_by_nodata_values_as_the_gdal_workers_do() {
+        use gdal::DriverManager;
+        use gdal::raster::{Buffer, RasterCreationOptions};
+        let dir = tempfile::tempdir().unwrap();
+        let memory = DriverManager::get_driver_by_name("MEM").unwrap();
+        for (file, nodata) in [("in_range.tif", 0.), ("out_of_range.tif", -9999.)] {
+            let mut dataset = memory
+                .create_with_band_type::<u8, _>("", 600, 600, 1)
+                .unwrap();
+            dataset
+                .set_geo_transform(&[-10., 0.1, 0., 80., 0., -0.1])
+                .unwrap();
+            let mut raster = dataset.rasterband(1).unwrap();
+            raster.set_no_data_value(Some(nodata)).unwrap();
+            // every third pixel is 0, and the last tile is all 0
+            let data: Vec<u8> = (0..600 * 600_usize)
+                .map(|i| {
+                    if i / 600 >= 512 && i % 600 >= 512 {
+                        0
+                    } else {
+                        (i % 3) as u8
+                    }
+                })
+                .collect();
+            raster
+                .write((0, 0), (600, 600), &mut Buffer::new((600, 600), data))
+                .unwrap();
+            let options = ["TILED=YES", "BLOCKXSIZE=256", "BLOCKYSIZE=256"].map(str::to_string);
+            dataset
+                .create_copy(
+                    &DriverManager::get_driver_by_name("GTiff").unwrap(),
+                    dir.path().join(file),
+                    &RasterCreationOptions::from_iter(options),
+                )
+                .unwrap();
+        }
+        let server = RangeServer::start(dir.path().into(), Duration::ZERO);
+        let mut masked = Vec::new();
+        for (file, of_dataset) in [
+            ("in_range.tif", None),
+            ("out_of_range.tif", None),
+            ("out_of_range.tif", Some(2.)),
+        ] {
+            let mut params = remote(&server, file, (600, 600));
+            params.properties_mapping = None;
+            params.no_data_value = of_dataset;
+            let with_gdal = tiles(&params, 1, &pool(), None).await;
+            let natively_pool = pool();
+            let natively = tiles(&params, 1, &natively_pool, Some(native())).await;
+            assert_eq!(natively_pool.request_stats().headers, 0, "{file}");
+            assert_eq!(natively.len(), with_gdal.len());
+            for (native_tile, gdal_tile) in natively.iter().zip(&with_gdal) {
+                assert_eq!(
+                    native_tile.grid_array, gdal_tile.grid_array,
+                    "{file} with {of_dataset:?}"
+                );
+            }
+            masked.push(natively.iter().filter(|tile| tile.is_empty()).count());
+        }
+        assert_eq!(masked, [1, 0, 0], "tiles without a valid pixel");
     }
 
     /// With `local_files`, local COGs are read natively as the workers read them, and a missing

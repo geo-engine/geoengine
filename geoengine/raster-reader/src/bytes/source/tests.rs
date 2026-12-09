@@ -900,3 +900,33 @@ async fn it_reads_ahead_only_within_the_bound_of_a_read() {
         "across its end"
     );
 }
+
+#[tokio::test]
+async fn it_refuses_an_answer_of_another_length_than_asked_for() {
+    use super::super::download::body;
+    use object_store::{Attributes, GetResult, GetResultPayload, ObjectMeta};
+
+    let location = Location::parse("https://example.org/a", StoreOptions::default()).unwrap();
+    // an answer of two parts of 3 bytes
+    let answer = || GetResult {
+        payload: GetResultPayload::Stream(Box::pin(futures::stream::iter([
+            Ok(Bytes::from_static(b"abc")),
+            Ok(Bytes::from_static(b"def")),
+        ]))),
+        meta: ObjectMeta {
+            location: "a".into(),
+            last_modified: Default::default(),
+            size: 6,
+            e_tag: None,
+            version: None,
+        },
+        range: 0..6,
+        attributes: Attributes::default(),
+        extensions: Default::default(),
+    };
+    assert_eq!(body(answer(), 6, &location).await.unwrap(), "abcdef");
+    for expected in [5, 7] {
+        let result = body(answer(), expected, &location).await;
+        assert!(matches!(result, Err(Error::Transient { .. })), "{result:?}");
+    }
+}

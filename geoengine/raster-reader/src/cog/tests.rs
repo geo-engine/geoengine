@@ -978,6 +978,64 @@ async fn it_refuses_what_it_does_not_read() {
     assert!(result.is_err(), "{result:?}");
 }
 
+/// Headers that would make `async-tiff` reserve memory without end, loop or panic.
+#[tokio::test]
+async fn it_refuses_broken_headers() {
+    const TILE_OFFSETS: u16 = 324;
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    let options = ["TILED=YES", "BLOCKXSIZE=256", "BLOCKYSIZE=256"];
+    let good = write::<u8>(
+        d,
+        "good.tif",
+        "GTiff",
+        (600, 600),
+        noise_u8,
+        &options,
+        None,
+        false,
+    );
+    let good = std::fs::read(good).unwrap();
+    // a classic little-endian TIFF: the first image's place, its number of tags, then 12 bytes
+    // per tag (number, type, count of values, place), then the next image's place
+    let u16_at = |at: usize| usize::from(u16::from_le_bytes([good[at], good[at + 1]]));
+    let ifd = u32::from_le_bytes(good[4..8].try_into().unwrap()) as usize;
+    let tags = u16_at(ifd);
+    let tag = (0..tags)
+        .map(|index| ifd + 2 + 12 * index)
+        .find(|&at| u16_at(at) == usize::from(TILE_OFFSETS))
+        .unwrap();
+    let next = ifd + 2 + 12 * tags;
+    let patched = |name: &str, at: usize, value: u32| {
+        let mut bytes = good.clone();
+        bytes[at..at + 4].copy_from_slice(&value.to_le_bytes());
+        let path = d.join(name);
+        std::fs::write(&path, bytes).unwrap();
+        path
+    };
+    let files = [
+        patched("circle.tif", next, ifd as u32),
+        patched("many_values.tif", tag + 4, u32::MAX),
+        patched("few_offsets.tif", tag + 4, 1),
+    ];
+    let files: Vec<&Path> = files.iter().map(PathBuf::as_path).collect();
+    let (_served, server) = serve(&files);
+    let store = store();
+
+    for name in ["circle.tif", "many_values.tif", "few_offsets.tif"] {
+        let place = location(&server, name);
+        let open = Cog::open(&store, &place);
+        let result = tokio::time::timeout(std::time::Duration::from_secs(20), open)
+            .await
+            .expect(name);
+        let refused = match name {
+            "many_values.tif" => matches!(result, Err(Error::LimitExceeded { .. })),
+            _ => matches!(result, Err(Error::Invalid { .. })),
+        };
+        assert!(refused, "{name}: {result:?}");
+    }
+}
+
 #[tokio::test]
 async fn it_refuses_a_read_beyond_the_decoded_limit() {
     let (_served, server) = serve(&[&test_data(

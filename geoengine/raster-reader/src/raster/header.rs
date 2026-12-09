@@ -4,11 +4,17 @@ use super::pixels::DataType;
 
 /// Limits on sizes read from a header, checked before anything is allocated.
 #[derive(Clone, Copy, Debug)]
+#[allow(
+    clippy::struct_field_names,
+    reason = "every limit is a maximum, and the names should say so"
+)]
 pub struct HeaderLimits {
     /// pixels of one block; of a block of bands interleaved by pixel, its samples
     pub max_block_pixels: u64,
     /// decoded bytes of one read
     pub max_decoded_bytes_per_read: u64,
+    /// values of all tags of a TIFF's header together; its block offsets are most of them
+    pub max_header_values: u64,
 }
 
 /// Values for tests; a server sets every field from its settings.
@@ -18,6 +24,7 @@ impl Default for HeaderLimits {
         Self {
             max_block_pixels: 4096 * 4096,
             max_decoded_bytes_per_read: 512 * 1024 * 1024,
+            max_header_values: 1024 * 1024,
         }
     }
 }

@@ -322,12 +322,32 @@ fn level_of(location: &str, ifd: &ImageFileDirectory, limits: HeaderLimits) -> R
         }
         .fail();
     }
-    Ok(Level {
+    let level = Level {
         width: u64::from(ifd.image_width()),
         height: u64::from(ifd.image_height()),
         block_width: u64::from(block_width),
         block_height: u64::from(block_height),
-    })
+    };
+    // async-tiff takes a block's place and the bits of a sample by index
+    let (columns, rows) = level.blocks();
+    let blocks = (columns * rows).saturating_mul(
+        u64::from(ifd.samples_per_pixel())
+            .checked_div(interleaved)
+            .unwrap_or(1),
+    );
+    let lists_all = |list: Option<&[u64]>| list.is_some_and(|list| list.len() as u64 >= blocks);
+    if !lists_all(ifd.tile_offsets())
+        || !lists_all(ifd.tile_byte_counts())
+        || ifd.bits_per_sample().is_empty()
+    {
+        return InvalidSnafu {
+            location,
+            message: "fewer block offsets or byte counts than blocks, or no bits per sample"
+                .to_string(),
+        }
+        .fail();
+    }
+    Ok(level)
 }
 
 /// The type of the samples, if all bands have it and the reader reads it.

@@ -71,6 +71,15 @@ impl LevelSources {
                 answer => return answer,
             }
         }
+        self.gdal_raster_info(file).await
+    }
+
+    /// The header as the GDAL workers read it, also of a file the native reader reads: GDAL
+    /// reads georeferences it does not.
+    pub async fn gdal_raster_info(
+        &self,
+        file: &GdalDatasetParameters,
+    ) -> Result<Option<RasterInfo>, LevelReadError> {
         self.gdal.raster_info(file).await
     }
 

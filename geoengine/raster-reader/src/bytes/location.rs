@@ -83,29 +83,39 @@ impl Location {
     /// # Errors
     /// Fails for other schemes and for URLs without a host or bucket.
     pub fn parse(location: &str, options: StoreOptions) -> Result<Self> {
+        // errors are logged, so they name the location without what may be secret
+        let shown = without_secrets(location);
         let invalid = |reason: &str| {
             InvalidLocationSnafu {
-                location: location.to_string(),
+                location: shown.clone(),
                 reason: reason.to_string(),
             }
             .build()
         };
-        let path_context = InvalidPathSnafu { location };
+        let path_context = || InvalidPathSnafu {
+            location: shown.clone(),
+        };
         if location.starts_with('/') {
             let path = Path::from_absolute_path(location)
                 .map_err(Arc::new)
-                .context(path_context)?;
+                .context(path_context())?;
             return Ok(Self::new(StoreKind::Local, options, path));
         }
-        let url = url::Url::parse(location).context(InvalidUrlSnafu { location })?;
+        let url = url::Url::parse(location).context(InvalidUrlSnafu {
+            location: shown.clone(),
+        })?;
         if url.query().is_some() || url.fragment().is_some() {
             // e.g. a signed URL: requests would need the query, which a location does not keep
             return Err(invalid("a query string or fragment"));
         }
+        if !url.username().is_empty() || url.password().is_some() {
+            // a location is logged, and it keeps the URL up to the path
+            return Err(invalid("a user name or password"));
+        }
         let host = url.host_str().unwrap_or_default();
         let path = Path::from_url_path(url.path())
             .map_err(Arc::new)
-            .context(path_context)?;
+            .context(path_context())?;
         let kind = match url.scheme() {
             "file" => {
                 let file = url
@@ -113,7 +123,7 @@ impl Location {
                     .map_err(|()| invalid("not a local path"))?;
                 let path = Path::from_absolute_path(file)
                     .map_err(Arc::new)
-                    .context(path_context)?;
+                    .context(path_context())?;
                 return Ok(Self::new(StoreKind::Local, options, path));
             }
             "s3" if !host.is_empty() => StoreKind::S3 {
@@ -164,6 +174,17 @@ impl Location {
     }
 }
 
+/// `location` without a query string, fragment, user name or password.
+fn without_secrets(location: &str) -> String {
+    let location = &location[..location.find(['?', '#']).unwrap_or(location.len())];
+    if let Some((scheme, rest)) = location.split_once("://")
+        && let Some(at) = rest[..rest.find('/').unwrap_or(rest.len())].rfind('@')
+    {
+        return format!("{scheme}://{}", &rest[at + 1..]);
+    }
+    location.to_string()
+}
+
 impl std::fmt::Display for Location {
     /// Without options, so it can be logged.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -180,16 +201,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn it_refuses_urls_with_a_query_string() {
+    fn it_refuses_urls_with_a_query_string_or_a_password_and_does_not_repeat_them() {
         for url in [
-            "https://host.example/a.tif?sig=abc",
+            "https://host.example/a.tif?sig=secret",
             "https://host.example/a.tif#x",
+            "https://user:secret@host.example/a.tif",
+            "https://secret@host.example/a.tif",
+            "ftp://user:secret@host.example/a.tif?sig=secret",
         ] {
             let error = Location::parse(url, StoreOptions::default()).unwrap_err();
             assert!(
                 matches!(error, crate::Error::InvalidLocation { .. }),
                 "{error}"
             );
+            assert!(!error.to_string().contains("secret"), "{error}");
         }
     }
 

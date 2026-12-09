@@ -13,8 +13,9 @@ use crate::error::{Error, InvalidSnafu, LimitExceededSnafu, Result};
 use crate::raster::{Block, Header, HeaderLimits, Pixels};
 use crate::to_usize;
 use crate::{RasterFile, RasterStore};
-use async_tiff::metadata::TiffMetadataReader;
+use async_tiff::error::AsyncTiffResult;
 use async_tiff::metadata::cache::ReadaheadMetadataCache;
+use async_tiff::metadata::{MetadataFetch, TiffMetadataReader};
 use async_tiff::reader::Endianness;
 use async_tiff::tags::PlanarConfiguration;
 use async_tiff::{ImageFileDirectory, TypedArray};
@@ -24,6 +25,7 @@ use blocks::{
 };
 use futures::FutureExt;
 use header::{Image, Role};
+use std::collections::HashSet;
 use std::ops::Range;
 use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
@@ -59,6 +61,56 @@ pub struct Cog {
     files: Vec<TiffFile>,
     header: Header,
     ifds: Vec<LevelIfds>,
+}
+
+/// The number of tags of the image (IFD) at `offset` and of their values, from its table of tags;
+/// `None` if they are more than `max` or the file ends within the table.
+async fn tag_values(
+    fetch: &impl MetadataFetch,
+    offset: u64,
+    meta: &TiffMetadataReader,
+    max: u64,
+) -> AsyncTiffResult<Option<u64>> {
+    // a tag is its number, its type, the count of its values and their place: 2 + 2 + 4 + 4
+    // bytes, in a BigTIFF 2 + 2 + 8 + 8; before the tags comes their number in 2 or 8 bytes
+    let (number_size, tag_size, count_size) = if meta.bigtiff() {
+        (8, 20, 8)
+    } else {
+        (2, 12, 4)
+    };
+    let number = |bytes: &[u8]| {
+        let mut eight = [0; 8];
+        match meta.endianness() {
+            Endianness::LittleEndian => {
+                eight[..bytes.len()].copy_from_slice(bytes);
+                u64::from_le_bytes(eight)
+            }
+            Endianness::BigEndian => {
+                eight[8 - bytes.len()..].copy_from_slice(bytes);
+                u64::from_be_bytes(eight)
+            }
+        }
+    };
+    let Some(table) = offset.checked_add(number_size) else {
+        return Ok(None);
+    };
+    let tags = fetch.fetch(offset..table).await?;
+    if tags.len() as u64 != number_size || number(&tags) > max {
+        return Ok(None);
+    }
+    let tags = number(&tags);
+    let Some(end) = table.checked_add(tags.saturating_mul(tag_size)) else {
+        return Ok(None);
+    };
+    let table = fetch.fetch(table..end).await?;
+    if table.len() as u64 != tags * tag_size {
+        return Ok(None);
+    }
+    let values = table
+        .chunks_exact(to_usize(tag_size))
+        .map(|tag| number(&tag[4..4 + count_size]))
+        .fold(tags, u64::saturating_add);
+    Ok((values <= max).then_some(values))
 }
 
 /// The files GDAL reads with a local `GeoTIFF` if they lie next to it: its overviews, its mask and
@@ -100,7 +152,7 @@ impl Cog {
         }
         let (mut files, mut images) = (Vec::new(), Vec::new());
         for (role, file) in opened {
-            let (endianness, ifds) = Self::read_ifds(source.clone(), file.clone()).await?;
+            let (endianness, ifds) = Self::read_ifds(source.clone(), file.clone(), limits).await?;
             let images_of_file = ifds.into_iter().map(|ifd| Image {
                 file: files.len(),
                 role,
@@ -117,10 +169,12 @@ impl Cog {
         })
     }
 
-    /// The images (IFDs) of `file`.
+    /// The images (IFDs) of `file`. The values of each one's tags are counted before `async-tiff`
+    /// reads it, as it reserves memory by the counts the file states.
     async fn read_ifds(
         source: Arc<ByteSource>,
         file: OpenFile,
+        limits: HeaderLimits,
     ) -> Result<(Endianness, Vec<ImageFileDirectory>)> {
         // reads ahead as much as the open fetched, so a header that fits costs no request
         let open_bytes = file.fetch().open_bytes;
@@ -129,24 +183,39 @@ impl Cog {
         let location = file.location().to_string();
         // shortcut: async-tiff 0.4 panics on some broken headers (missing required tags, unknown
         // tag types); a panic is an invalid file. Drop this once async-tiff returns errors.
+        let tiff = |error| from_tiff(&location, error);
+        let invalid = |message: &str| InvalidSnafu {
+            location: location.clone(),
+            message: message.to_string(),
+        };
         let read = AssertUnwindSafe(async {
-            let mut meta = TiffMetadataReader::try_open(&cache).await?;
-            let ifds = meta.read_all_ifds(&cache).await?;
-            Ok((meta, ifds))
+            let mut meta = TiffMetadataReader::try_open(&cache).await.map_err(tiff)?;
+            let (mut ifds, mut offsets, mut values) = (Vec::new(), HashSet::new(), 0);
+            while let Some(offset) = meta.next_ifd_offset() {
+                if !offsets.insert(offset) {
+                    return invalid("images that follow each other in a circle").fail();
+                }
+                let left = limits.max_header_values - values;
+                let Some(of_image) = tag_values(&cache, offset, &meta, left)
+                    .await
+                    .map_err(tiff)?
+                else {
+                    return LimitExceededSnafu {
+                        what: format!(
+                            "{location}: a header of more than {} values, or one that is cut off",
+                            limits.max_header_values
+                        ),
+                    }
+                    .fail();
+                };
+                values += of_image;
+                ifds.extend(meta.read_next_ifd(&cache).await.map_err(tiff)?);
+            }
+            Ok((meta.endianness(), ifds))
         })
         .catch_unwind()
         .await;
-        match read {
-            Ok(read) => {
-                let (meta, ifds) = read.map_err(|e| from_tiff(&location, e))?;
-                Ok((meta.endianness(), ifds))
-            }
-            Err(_) => InvalidSnafu {
-                location,
-                message: "a header the TIFF parser panicked on".to_string(),
-            }
-            .fail(),
-        }
+        read.unwrap_or_else(|_| invalid("a header the TIFF parser panicked on").fail())
     }
 
     /// The decoded `blocks` of `band` (from 0) of `level`.
