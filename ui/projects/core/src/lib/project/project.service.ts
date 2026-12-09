@@ -55,6 +55,7 @@ import {CoreConfig} from '../config.service';
 import {MapService} from '../map/map.service';
 import type {TileLoadState} from '../map/tile-loader';
 import {SpatialReferenceService} from '../spatial-references/spatial-reference.service';
+import {optionalEquals} from '../util/equality';
 import {getProjectionTarget} from '../util/spatial_reference';
 
 export type FeatureId = string | number;
@@ -63,11 +64,6 @@ export interface FeatureSelection {
     feature?: FeatureId;
     /** The layer of the feature, if known */
     layerId?: string;
-}
-
-/** Whether two optional values are the same, by `isSame` of their values */
-function optionalEquals<T>(isSame: (a: T, b: T) => boolean): (a: T | undefined, b: T | undefined) => boolean {
-    return (a, b) => a === b || (a !== undefined && b !== undefined && isSame(a, b));
 }
 
 /** The changes of a project that `changeProjectConfig` stores */
