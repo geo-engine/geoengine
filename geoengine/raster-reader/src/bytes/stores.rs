@@ -30,6 +30,8 @@ pub struct Retries {
 /// One store per store key, built on first use.
 #[derive(Debug, Default)]
 pub(crate) struct StoreRegistry {
+    // shortcut: one entry per store key, never removed, as the hosts of the byte source; bound
+    // both together when datasets of many hosts or credentials are common
     stores: DashMap<Arc<StoreKey>, Arc<dyn ObjectStore>>,
 }
 

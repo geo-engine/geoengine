@@ -185,6 +185,8 @@ pub struct ByteSource {
     chunks: moka::future::Cache<ChunkKey, Bytes>,
     versions: moka::future::Cache<Location, Arc<FileVersion>>,
     in_flight: Arc<Downloads>,
+    // shortcut: one entry per host, never removed; bound it (a moka cache with `time_to_idle`, its
+    // stores looking their host up by key) when datasets of many hosts are common
     hosts: DashMap<String, Arc<Host>>,
     /// in KiB, as permits are counted in `u32`
     bytes_in_flight: Arc<Semaphore>,
