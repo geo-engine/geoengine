@@ -1,9 +1,9 @@
-import {ChangeDetectionStrategy, Component} from '@angular/core';
+import {ChangeDetectionStrategy, Component, signal} from '@angular/core';
 import {TestBed} from '@angular/core/testing';
 import {beforeEach, describe, expect, it} from 'vitest';
 import {LayoutService} from '../layout.service';
 import {SheetComponent, sheetHeightPercentage} from './sheet.component';
-import {SheetService} from './sheet.service';
+import {SheetContent} from './sheet.service';
 
 let createdContents = 0;
 
@@ -40,8 +40,9 @@ describe('SheetComponent', () => {
     });
 
     it('keeps its content while it is collapsed', () => {
-        TestBed.inject(SheetService).show({component: TestContentComponent, name: 'Test'});
         const fixture = TestBed.createComponent(SheetComponent);
+        const content: SheetContent = {component: TestContentComponent, bindings: [], name: signal('Test'), subtitle: signal(undefined)};
+        fixture.componentRef.setInput('content', content);
         const host = fixture.nativeElement as HTMLElement;
         const section = (): HTMLElement | null => host.querySelector('section');
         fixture.detectChanges();

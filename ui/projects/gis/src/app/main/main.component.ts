@@ -89,7 +89,7 @@ export class MainComponent implements OnInit, AfterViewInit {
     private readonly mapService = inject(MapService);
     private readonly injector = inject(Injector);
     private readonly destroyRef = inject(DestroyRef);
-    private readonly sheetService = inject(SheetService);
+    protected readonly sheetService = inject(SheetService);
     private readonly notificationService = inject(NotificationService);
 
     readonly mapComponent = viewChild.required(MapContainerComponent);

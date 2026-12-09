@@ -122,8 +122,9 @@
 
         <geoengine-map-info geoengineOverlayBottomStart [defaultMode]="config.COMPONENTS.MAP_INFO.DEFAULT_MODE"></geoengine-map-info>
 
-        @if (!layoutService.mapMode() && !isLayerDetailViewVisible()) {
-            <geoengine-sheet-bar geoengineOverlayBottomStart></geoengine-sheet-bar>
+        @let sheetContent = sheetService.content();
+        @if (sheetContent && !layoutService.mapMode() && !isLayerDetailViewVisible()) {
+            <geoengine-sheet-bar geoengineOverlayBottomStart [content]="sheetContent"></geoengine-sheet-bar>
         }
 
         <div class="map-controls-column" geoengineOverlayBottomEnd>
@@ -156,11 +157,14 @@
             </geoengine-zoom-handles>
         </div>
 
-        <geoengine-sheet
-            geoengineOverlayBottom
-            [expanded]="isLayerDetailViewVisible()"
-            [height]="layerDetailViewHeight()"
-            [mapHeight]="mapHeight()"
-        ></geoengine-sheet>
+        @if (sheetContent) {
+            <geoengine-sheet
+                geoengineOverlayBottom
+                [content]="sheetContent"
+                [expanded]="isLayerDetailViewVisible()"
+                [height]="layerDetailViewHeight()"
+                [mapHeight]="mapHeight()"
+            ></geoengine-sheet>
+        }
     </geoengine-map-overlay>
 </div>

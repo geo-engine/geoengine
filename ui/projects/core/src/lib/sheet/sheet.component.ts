@@ -32,8 +32,8 @@ interface Resize {
 }
 
 /**
- * The sheet below the map that shows the content of the `SheetService`, e.g., the data table of a layer.
- * It is visible if it is expanded and has a content. Collapsed, the `SheetBarComponent` stands in for it.
+ * The sheet below the map that shows a content of the `SheetService`, e.g., the data table of a layer.
+ * It is visible if it is expanded. Collapsed, the `SheetBarComponent` stands in for it.
  */
 @Component({
     selector: 'geoengine-sheet',
@@ -64,17 +64,17 @@ export class SheetComponent {
      */
     private skipPointerClick = false;
 
-    readonly content = this.sheetService.content;
+    /** The content to show, e.g., the content of the `SheetService` */
+    readonly content = input.required<SheetContent>();
 
     private readonly portalOutlet = viewChild(CdkPortalOutlet);
 
     constructor() {
-        // the outlet exists while there is a content, also while the sheet is collapsed
         effect(() => {
             const portalOutlet = this.portalOutlet();
             const content = this.content();
 
-            if (portalOutlet && content) {
+            if (portalOutlet) {
                 untracked(() => this.renderContent(portalOutlet, content));
             }
         });
