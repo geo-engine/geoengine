@@ -7,7 +7,8 @@
 //! Never other pixels, never a panic, never a hang. GDAL reads the files over HTTP from the same
 //! range server, without sidecar files, as the workers read remote files.
 //!
-//! Ignored, as the files are not in this repository:
+//! Ignored, as the files are not in this repository. `just backend test-raster-reader-gdal-corpus`
+//! fetches them and runs it; with a checkout at hand:
 //! `GEOENGINE_GDAL_AUTOTEST=<gdal>/autotest cargo test -p geoengine-raster-reader --lib -- --ignored --nocapture gdal_corpus`
 
 use crate::bytes::{ByteSourceConfig, Fetch};

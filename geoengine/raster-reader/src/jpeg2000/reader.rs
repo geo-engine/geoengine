@@ -617,7 +617,7 @@ impl Jp2 {
             };
         // only packet lengths tell that the decode's packets are all there before the last part.
         // OpenJPEG reads on into the next packet's header and fails at a missing EPH marker, so
-        // files with them are read whole.
+        // files with them are read whole. It fails also where the read ends with a tile-part.
         let enough = !self.main.eph && tile.counted && tile.packets >= tile.want;
         let needed = if enough && reduce > 0 {
             part.needed(tile.want - before)

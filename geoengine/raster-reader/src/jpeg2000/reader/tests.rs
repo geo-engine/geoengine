@@ -513,7 +513,7 @@ mod decoded {
         }
     }
 
-    /// An alpha band, of 8 bits and of 1 bit, is a band and the mask of the others, as in GDAL.
+    /// An alpha band, of 8, 16 and of 1 bit, is a band and the mask of the others, as in GDAL.
     #[tokio::test]
     async fn it_reads_alpha_bands_as_gdal_does() {
         let dir = tempfile::tempdir().unwrap();
@@ -529,9 +529,11 @@ mod decoded {
             value,
             &[&tiles[..], &["1BIT_ALPHA=YES"]].concat(),
         );
-        let (_served, server) = serve(&[&alpha, &one_bit]);
+        let wide = |x: usize, y: usize| ((x * 7 + y * 13) % 23) as u16 * 1000;
+        let sixteen = write_jpeg2000(dir.path(), "sixteen.jp2", (300, 260), 2, wide, &tiles);
+        let (_served, server) = serve(&[&alpha, &one_bit, &sixteen]);
         let store = store(Arc::new(OpenJpeg::default()));
-        for path in [&alpha, &one_bit] {
+        for path in [&alpha, &one_bit, &sixteen] {
             let name = path.file_name().and_then(|n| n.to_str()).unwrap();
             let jp2 = Jp2::open(&store, &location(&server, name)).await.unwrap();
             assert!(jp2.header().mask_is_alpha, "{name}");
@@ -605,9 +607,28 @@ mod decoded {
             ]
             .concat(),
         );
-        let (_served, server) = serve(&[&indexed, &plain, &rpcl, &rlcp, &pcrl]);
+        // markers after each packet header: such tiles are read whole
+        let eph = ["PLT=YES", "EPH=YES", "PROGRESSION=RPCL"];
+        let eph_parts = write(
+            dir.path(),
+            "eph_parts.jp2",
+            (700, 520),
+            1,
+            &[&tiles[..], &eph[..], &["TILEPARTS=RESOLUTIONS"]].concat(),
+        );
+        let eph_whole = write(
+            dir.path(),
+            "eph_whole.jp2",
+            (700, 520),
+            1,
+            &[&tiles[..], &eph[..]].concat(),
+        );
+        let files: [&Path; 7] = [
+            &indexed, &plain, &rpcl, &rlcp, &pcrl, &eph_parts, &eph_whole,
+        ];
+        let (_served, server) = serve(&files);
         let store = store(Arc::new(OpenJpeg::default()));
-        for path in [&indexed, &plain, &rpcl, &rlcp, &pcrl] {
+        for path in files {
             assert_levels_equal_gdal(&store, &server, path).await;
         }
     }
