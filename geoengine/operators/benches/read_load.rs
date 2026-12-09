@@ -14,6 +14,8 @@
 //!
 //! - `GEOENGINE_BENCH_USERS`: the numbers of users, default `1,8,32`.
 //! - `GEOENGINE_BENCH_FILE`: `tif` (default) or `jp2`.
+//! - `GEOENGINE_BENCH_BANDS`: the bands each tile reads at once, default 1. Above 1 the file is
+//!   `RGB.<file>` of the data directory, a file of three bands, e.g. B04, B03 and B02 in one.
 //! - `GEOENGINE_BENCH_MODES`: `block` (GDAL workers with block reads) and `native`; default both.
 //! - `GEOENGINE_BENCH_STAGGER_MS`: user n starts n times this later, default 0: all at once.
 //! - `GEOENGINE_BENCH_NATIVE_CACHE_MB`, `GEOENGINE_BENCH_JP2_THREADS`,
@@ -71,8 +73,14 @@ fn env_or<T: std::str::FromStr>(name: &str, default: T) -> T {
         .unwrap_or(default)
 }
 
-/// Registers `file` of `directory`, served by `server`, as a `GdalSource` dataset.
-fn add_dataset(env: &mut Env, server: &RangeServer, directory: &Path, file: &str) -> NamedData {
+/// Registers `band` of `file` of `directory`, served by `server`, as a `GdalSource` dataset.
+fn add_dataset(
+    env: &mut Env,
+    server: &RangeServer,
+    directory: &Path,
+    file: &str,
+    band: usize,
+) -> NamedData {
     let path = directory.join(file);
     let dataset = gdal_open_dataset(&path).unwrap();
     // the option block reads need of a JPEG 2000 file, and the native reader reads it with
@@ -80,9 +88,10 @@ fn add_dataset(env: &mut Env, server: &RangeServer, directory: &Path, file: &str
         .extension()
         .is_some_and(|extension| extension == "jp2")
         .then(|| vec!["USE_TILE_AS_BLOCK=YES".to_string()]);
-    let mut params = gdal_parameters_from_dataset(&dataset, 1, &path, None, open_options).unwrap();
+    let mut params =
+        gdal_parameters_from_dataset(&dataset, band, &path, None, open_options).unwrap();
     params.file_path = server.vsicurl_path(file).into();
-    let result_descriptor = raster_descriptor_from_dataset(&dataset, 1).unwrap();
+    let result_descriptor = raster_descriptor_from_dataset(&dataset, band).unwrap();
     env.add_data(
         &format!("file_{}", DatasetId::new()),
         Box::new(GdalMetaDataStatic {
@@ -113,31 +122,40 @@ fn view_origins(user: usize, tiles_per_side: isize) -> Vec<(isize, isize)> {
         .collect()
 }
 
-/// The times of the tiles of all users, who each read the views of their file.
+/// The times of the tiles of all users, who each read the views of the bands of their file.
 async fn read_all(
     env: &Env,
-    datasets: &[NamedData],
+    datasets: &[Vec<NamedData>],
     cache: &Arc<NewRasterCacheEnum>,
     native: Option<&Arc<NativeRasterReader>>,
     stagger: Duration,
 ) -> Vec<Duration> {
     let mut users = Vec::new();
-    for (user, data) in datasets.iter().enumerate() {
-        let processor = GdalSource {
-            params: GdalSourceParameters::new(data.clone()),
+    for (user, bands) in datasets.iter().enumerate() {
+        let mut processors = Vec::new();
+        let mut grid = None;
+        for data in bands {
+            let processor = GdalSource {
+                params: GdalSourceParameters::new(data.clone()),
+            }
+            .typed()
+            .initialize(ProcessingGraphOperatorPath::initialize_root(), &env.exe_ctx)
+            .await
+            .unwrap();
+            grid = Some(
+                processor
+                    .result_descriptor()
+                    .tiling_grid_definition(env.exe_ctx.inner.tiling_specification)
+                    .tiling_grid_bounds(),
+            );
+            let TypedRasterQueryProcessor::U16(processor) = processor.query_processor().unwrap()
+            else {
+                panic!("the bench data is u16");
+            };
+            processors.push(Arc::new(processor));
         }
-        .typed()
-        .initialize(ProcessingGraphOperatorPath::initialize_root(), &env.exe_ctx)
-        .await
-        .unwrap();
-        let grid = processor
-            .result_descriptor()
-            .tiling_grid_definition(env.exe_ctx.inner.tiling_specification)
-            .tiling_grid_bounds();
-        let TypedRasterQueryProcessor::U16(processor) = processor.query_processor().unwrap() else {
-            panic!("the bench data is u16");
-        };
-        let processor = Arc::new(processor);
+        let grid = grid.expect("a band");
+        let processors = Arc::new(processors);
         let tiles_per_side = (grid.axis_size_x() as isize) / TILE_SIZE;
         let views: Vec<Vec<_>> = view_origins(user, tiles_per_side)
             .into_iter()
@@ -166,18 +184,22 @@ async fn read_all(
             let mut times = Vec::new();
             for view in views {
                 let tiles = view.into_iter().map(|(window, query_ctx)| {
-                    let processor = processor.clone();
+                    let processors = processors.clone();
                     tokio::spawn(async move {
                         let start = Instant::now();
-                        let query = RasterQueryRectangle::new(
-                            window,
-                            TimeInterval::default(),
-                            BandSelection::first(),
-                        );
-                        let mut stream = processor.query(query, &query_ctx).await.unwrap();
-                        while let Some(tile) = stream.next().await {
-                            std::hint::black_box(tile.unwrap());
-                        }
+                        // the bands of a tile at once, as the sources of an RGB layer read them
+                        join_all(processors.iter().map(|processor| async {
+                            let query = RasterQueryRectangle::new(
+                                window,
+                                TimeInterval::default(),
+                                BandSelection::first(),
+                            );
+                            let mut stream = processor.query(query, &query_ctx).await.unwrap();
+                            while let Some(tile) = stream.next().await {
+                                std::hint::black_box(tile.unwrap());
+                            }
+                        }))
+                        .await;
                         start.elapsed()
                     })
                 });
@@ -267,6 +289,8 @@ fn main() {
         .collect();
     let modes = env_or("GEOENGINE_BENCH_MODES", "block,native".to_string());
     let stagger = Duration::from_millis(env_or("GEOENGINE_BENCH_STAGGER_MS", 0));
+    let bands: usize = env_or("GEOENGINE_BENCH_BANDS", 1);
+    let name = if bands > 1 { "RGB" } else { "B04" };
 
     // one name per user for the one file
     let directory = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("read_load");
@@ -276,18 +300,22 @@ fn main() {
     for file in &files {
         let link = directory.join(file);
         let _ = std::fs::remove_file(&link);
-        std::os::unix::fs::symlink(data.join(format!("B04.{extension}")), link).unwrap();
+        std::os::unix::fs::symlink(data.join(format!("{name}.{extension}")), link).unwrap();
     }
     let server = RangeServer::start(directory.clone(), latency);
-    let datasets: Vec<NamedData> = files
+    let datasets: Vec<Vec<NamedData>> = files
         .iter()
-        .map(|file| add_dataset(&mut env, &server, &directory, file))
+        .map(|file| {
+            (1..=bands)
+                .map(|band| add_dataset(&mut env, &server, &directory, file, band))
+                .collect()
+        })
         .collect();
     let native_reader = common::native_reader();
     let pool = env.exe_ctx.inner.gdal_process_pool.clone();
 
     println!(
-        "{extension}, latency {latency:?}, {VIEWS} views of {} tiles per user",
+        "{extension}, {bands} band(s), latency {latency:?}, {VIEWS} views of {} tiles per user",
         VIEW.0 * VIEW.1
     );
     for mode in modes.split(',') {
