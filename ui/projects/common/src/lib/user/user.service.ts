@@ -20,6 +20,7 @@ import {
 import {CommonConfig} from '../config.service';
 import {UUID} from '../datasets/dataset.model';
 import {NotificationService} from '../notification.service';
+import {errorMessage} from '../util/conversions';
 import {Session} from './session.model';
 import {BackendStatus, Quota, User} from './user.model';
 
@@ -140,11 +141,16 @@ export class UserService {
         void this.triggerBackendStatusUpdate();
     }
 
+    /** Loads the info of an available backend; without it, the app still checks the session */
     async setBackendInfo(status: BackendStatus): Promise<void> {
         if (!status.available) return;
 
-        const info = await this.backendApi().serverInfoHandler();
-        this._backendInfo.set(info);
+        try {
+            const info = await this.backendApi().serverInfoHandler();
+            this._backendInfo.set(info);
+        } catch (error) {
+            this.notificationService.error(`Could not load the info of the backend: ${errorMessage(error)}`);
+        }
     }
 
     async tryLogin(
