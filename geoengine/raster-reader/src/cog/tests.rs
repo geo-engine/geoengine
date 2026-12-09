@@ -398,10 +398,16 @@ async fn it_reads_written_variants_as_gdal_does() {
         write::<u8>(
             d,
             "u8_packbits.tif",
-            "COG",
+            // the COG driver does not write PackBits
+            "GTiff",
             size,
             noise_u8,
-            &["COMPRESS=PACKBITS", "BLOCKSIZE=256"],
+            &[
+                "COMPRESS=PACKBITS",
+                "TILED=YES",
+                "BLOCKXSIZE=256",
+                "BLOCKYSIZE=256",
+            ],
             None,
             false,
         ),

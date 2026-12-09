@@ -17,6 +17,7 @@ dashmap = { workspace = true }
 flate2 = { workspace = true }
 futures = { workspace = true }
 http = { workspace = true }
+lzma-rust2 = { workspace = true }
 moka = { workspace = true }
 object_store = { workspace = true }
 quick-xml = { workspace = true }
@@ -24,6 +25,8 @@ snafu = { workspace = true }
 tokio = { workspace = true }
 tracing = { workspace = true }
 url = { workspace = true }
+weezl = { workspace = true }
+zstd = { workspace = true }
 
 [features]
 # the local range server of the tests, for the tests and benches of other crates
