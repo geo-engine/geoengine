@@ -31,8 +31,8 @@ enum Outcome {
     Differs(String),
     Panicked(String),
     Hung,
-    /// GDAL does not open it either
-    NotForGdal,
+    /// GDAL does not open or read it either, with GDAL's error
+    NotForGdal(String),
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -42,17 +42,21 @@ enum Format {
 }
 
 impl Format {
+    /// By the first bytes, as GDAL's tests name some TIFFs `.jp2` (the fake Sentinel-2 folders).
     fn of(path: &Path) -> Option<Self> {
-        let extension = path.extension()?.to_str()?.to_ascii_lowercase();
-        match extension.as_str() {
-            "tif" | "tiff" => Some(Format::Cog),
-            "jp2" | "j2k" | "jpx" => Some(Format::Jp2),
+        let mut start = [0; 12];
+        std::io::Read::read_exact(&mut std::fs::File::open(path).ok()?, &mut start).ok()?;
+        match start {
+            [b'I', b'I', 42 | 43, 0, ..] | [b'M', b'M', 0, 42 | 43, ..] => Some(Format::Cog),
+            [0, 0, 0, 12, b'j', b'P', b' ', b' ', ..] | [0xff, 0x4f, 0xff, 0x51, ..] => {
+                Some(Format::Jp2)
+            }
             _ => None,
         }
     }
 }
 
-/// The files of `dir` and its subdirectories, by format.
+/// The TIFF and JPEG 2000 files of `dir` and its subdirectories, whatever their names.
 fn files(dir: &Path) -> Vec<(PathBuf, Format)> {
     let mut found = Vec::new();
     let mut dirs = vec![dir.to_path_buf()];
@@ -95,7 +99,7 @@ fn store() -> RasterStore {
 }
 
 /// The file at `vsicurl_path` as GDAL opens it, with the driver and options of block reads.
-fn gdal_open(vsicurl_path: &str, format: Format) -> Option<Dataset> {
+fn gdal_open(vsicurl_path: &str, format: Format) -> Result<Dataset, gdal::errors::GdalError> {
     let (drivers, open_options): (&[&str], Option<&[&str]>) = match format {
         Format::Cog => (&["GTiff"], None),
         Format::Jp2 => (&["JP2OpenJPEG"], Some(&["USE_TILE_AS_BLOCK=YES"])),
@@ -108,7 +112,6 @@ fn gdal_open(vsicurl_path: &str, format: Format) -> Option<Dataset> {
             ..DatasetOptions::default()
         },
     )
-    .ok()
 }
 
 /// Whether the native reader leaves a file that fails with `error` to GDAL.
@@ -172,8 +175,9 @@ async fn compare<F: RasterFile>(
     name: &str,
     format: Format,
 ) -> Outcome {
-    let Some(gdal) = gdal_open(&server.vsicurl_path(name), format) else {
-        return Outcome::NotForGdal;
+    let gdal = match gdal_open(&server.vsicurl_path(name), format) {
+        Ok(gdal) => gdal,
+        Err(error) => return Outcome::NotForGdal(format!("open: {error}")),
     };
     let ours = match F::open(store, &location(server, name)).await {
         Ok(file) => file,
@@ -182,7 +186,7 @@ async fn compare<F: RasterFile>(
     };
     let header = ours.header();
     let Some(levels) = gdal_levels(&gdal) else {
-        return Outcome::NotForGdal;
+        return Outcome::NotForGdal("no levels".to_string());
     };
     let our_levels: Vec<_> = header
         .levels
@@ -262,7 +266,7 @@ async fn compare_bands<F: RasterFile>(
                 }
             };
             let Some((pixels, mask)) = gdal_level(&gdal, usize::from(band) + 1, index) else {
-                return Outcome::NotForGdal;
+                return Outcome::NotForGdal(format!("band {band} level {index} unreadable"));
             };
             let ours = values(&block.pixels);
             let differ = ours
@@ -305,9 +309,7 @@ async fn gdal_corpus() {
     let autotest = PathBuf::from(autotest);
     // as the workers read remote files: no listing of the directory, so no sidecar files
     gdal::config::set_config_option("GDAL_DISABLE_READDIR_ON_OPEN", "EMPTY_DIR").unwrap();
-    // the server serves plain file names: the files are links in one directory
-    let served = tempfile::tempdir().unwrap();
-    let server = Arc::new(RangeServer::start(served.path().into(), Duration::ZERO));
+    let server = Arc::new(RangeServer::start(autotest.clone(), Duration::ZERO));
     let store = Arc::new(store());
 
     let mut outcomes = Vec::new();
@@ -319,9 +321,7 @@ async fn gdal_corpus() {
                 .to_str()
                 .unwrap()
                 .to_string();
-            let task_name = name.replace('/', "__");
-            std::os::unix::fs::symlink(&path, served.path().join(&task_name)).unwrap();
-            let (store, server) = (store.clone(), server.clone());
+            let (store, server, task_name) = (store.clone(), server.clone(), name.clone());
             let task = tokio::spawn(async move {
                 match format {
                     Format::Cog => compare::<Cog>(&store, &server, &task_name, format).await,
@@ -351,13 +351,14 @@ async fn gdal_corpus() {
             count(format, |o| matches!(o, Outcome::Differs(_))),
             count(format, |o| matches!(o, Outcome::Panicked(_))),
             count(format, |o| matches!(o, Outcome::Hung)),
-            count(format, |o| matches!(o, Outcome::NotForGdal)),
+            count(format, |o| matches!(o, Outcome::NotForGdal(_))),
         );
     }
     let mut wrong = 0;
     for (name, _, outcome) in &outcomes {
         match outcome {
-            Outcome::Same | Outcome::NotForGdal => {}
+            Outcome::Same => {}
+            Outcome::NotForGdal(why) => println!("no GDAL  {name}: {why}"),
             Outcome::Refused(reason) => println!("refused  {name}: {reason}"),
             Outcome::Differs(what) => {
                 wrong += 1;
