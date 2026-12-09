@@ -10,20 +10,51 @@
 use crate::models;
 use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(untagged)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Measurement {
-    #[serde(rename="unitless")]
     Unitless(Box<models::UnitlessMeasurement>),
-    #[serde(rename="continuous")]
     Continuous(Box<models::ContinuousMeasurement>),
-    #[serde(rename="classification")]
     Classification(Box<models::ClassificationMeasurement>),
 }
 
 impl Default for Measurement {
     fn default() -> Self {
         Self::Unitless(Default::default())
+    }
+}
+
+impl Serialize for Measurement {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        let (tag, value) = match self {
+            Self::Unitless(x) => ("unitless", serde_json::to_value(x)),
+            Self::Continuous(x) => ("continuous", serde_json::to_value(x)),
+            Self::Classification(x) => ("classification", serde_json::to_value(x)),
+        };
+        let mut value = value.map_err(serde::ser::Error::custom)?;
+        // the union variant decides the tag, as serde(tag) would, even if the variant left it unset or set another value
+        if let Some(map) = value.as_object_mut() {
+            map.insert("type".to_owned(), serde_json::Value::String(tag.to_owned()));
+        }
+        value.serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for Measurement {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        match value.get("type").and_then(serde_json::Value::as_str) {
+            Some("unitless") => serde_json::from_value(value).map(Self::Unitless).map_err(serde::de::Error::custom),
+            Some("continuous") => serde_json::from_value(value).map(Self::Continuous).map_err(serde::de::Error::custom),
+            Some("classification") => serde_json::from_value(value).map(Self::Classification).map_err(serde::de::Error::custom),
+            Some(tag) => Err(serde::de::Error::unknown_variant(tag, &["unitless", "continuous", "classification"])),
+            None => Err(serde::de::Error::missing_field("type")),
+        }
     }
 }
 

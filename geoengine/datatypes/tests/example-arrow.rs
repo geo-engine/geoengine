@@ -217,9 +217,9 @@ fn fixed_size_list() {
     };
 
     assert_eq!(array.len(), 3);
-    assert_eq!(array.value_offset(0), 0);
-    assert_eq!(array.value_offset(1), 2);
-    assert_eq!(array.value_offset(2), 4);
+    assert_eq!(array.value_offset_at(0), 0);
+    assert_eq!(array.value_offset_at(1), 2);
+    assert_eq!(array.value_offset_at(2), 4);
     assert_eq!(array.value_length(), 2);
 
     assert_eq!(

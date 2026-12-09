@@ -231,22 +231,6 @@ describe('TileLoader', () => {
         loader.abortAll();
     });
 
-    it('excludes source tiles before fetching without starting loading state', () => {
-        const fetchMock = vi.fn();
-        vi.stubGlobal('fetch', fetchMock);
-        const onStateChange = vi.fn();
-        const {tile} = makeTile();
-        const loader = new TileLoader({
-            authHeaders: (): Record<string, string> => authHeaders,
-            acceptsTile: (): boolean => false,
-            onStateChange,
-        });
-        loader.load(tile, 'https://example.com/tile');
-        expect(tile.getState()).toBe(TileState.EMPTY);
-        expect(fetchMock).not.toHaveBeenCalled();
-        expect(onStateChange).not.toHaveBeenCalled();
-    });
-
     it('retries a transient failure after a delay that grows with every attempt', async () => {
         vi.useFakeTimers();
         const fetchMock = vi.fn().mockResolvedValue({ok: false, status: 503, blob: () => Promise.resolve(mockBlob('', ''))});

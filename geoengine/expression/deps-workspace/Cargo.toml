@@ -24,5 +24,9 @@ doc = false
 proc-macro = false
 
 [dependencies]
-geo = "0.33.1"
-geo-types = "0.7.20" # important for compatibility when linking
+geo = "0.34.0"
+geo-types = "0.7.21" # important for compatibility when linking
+
+[lints.cargo]
+# Not a member of the main workspace, so it does not inherit its lints.
+missing_lints_inheritance = "allow"

@@ -53,6 +53,7 @@ test ci="false" project="" include="" filter="": common::_clear
 [group("screenshots")]
 screenshot-backend prebuilt="false": common::_clear
     cd ../geoengine && \
+        GEOENGINE_JUST_NO_CLEAR=true \
         GEOENGINE__POSTGRES__SCHEMA=screenshots \
         GEOENGINE__POSTGRES__CLEAR_DATABASE_ON_START=true \
         GEOENGINE__WEB__EXTERNAL_ADDRESS=http://localhost:3030/api \

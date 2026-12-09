@@ -11,18 +11,48 @@ use crate::models;
 use serde::{Deserialize, Serialize};
 
 /// AttributeSelection : Selects all attributes, i.e., raster bands or vector columns, or the ones with the given names.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "type")]
+#[derive(Clone, Debug, PartialEq)]
 pub enum AttributeSelection {
-    #[serde(rename="all")]
     All(Box<models::AttributeSelectionAll>),
-    #[serde(rename="names")]
     Names(Box<models::AttributeSelectionNames>),
 }
 
 impl Default for AttributeSelection {
     fn default() -> Self {
         Self::All(Default::default())
+    }
+}
+
+impl Serialize for AttributeSelection {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        let (tag, value) = match self {
+            Self::All(x) => ("all", serde_json::to_value(x)),
+            Self::Names(x) => ("names", serde_json::to_value(x)),
+        };
+        let mut value = value.map_err(serde::ser::Error::custom)?;
+        // the union variant decides the tag, as serde(tag) would, even if the variant left it unset or set another value
+        if let Some(map) = value.as_object_mut() {
+            map.insert("type".to_owned(), serde_json::Value::String(tag.to_owned()));
+        }
+        value.serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for AttributeSelection {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        match value.get("type").and_then(serde_json::Value::as_str) {
+            Some("all") => serde_json::from_value(value).map(Self::All).map_err(serde::de::Error::custom),
+            Some("names") => serde_json::from_value(value).map(Self::Names).map_err(serde::de::Error::custom),
+            Some(tag) => Err(serde::de::Error::unknown_variant(tag, &["all", "names"])),
+            None => Err(serde::de::Error::missing_field("type")),
+        }
     }
 }
 
