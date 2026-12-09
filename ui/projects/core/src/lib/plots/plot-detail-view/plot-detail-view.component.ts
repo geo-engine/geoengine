@@ -33,7 +33,10 @@ export class PlotDetailViewComponent {
     // initially blank pixel
     // imagePlotData$ = new BehaviorSubject('data:image/gif;base64,R0lGODlhAQABAIAAAP///wAAACH5BAEAAAAALAAAAAABAAEAAAICRAEAOw==');
 
-    readonly plotData = computed<PlotDataDict | undefined>(() => this.projectService.plotState(this.plot.id)?.data());
+    private readonly plotState = computed(() => this.projectService.plotState(this.plot.id));
+    readonly plotData = computed<PlotDataDict | undefined>(() => this.plotState()?.data());
+    /** Why the plot could not be computed, while there is no data of it */
+    readonly plotError = computed(() => this.plotState()?.error());
 
     constructor() {
         afterNextRender({
