@@ -53,6 +53,7 @@ import {MapService} from '../map/map.service';
 import type {TileLoadState} from '../map/tile-loader';
 import {SpatialReferenceService} from '../spatial-references/spatial-reference.service';
 import {optionalEquals} from '../util/equality';
+import {AsyncSequencer} from '../util/sequencer';
 import {getProjectionTarget} from '../util/spatial_reference';
 import {LoadingState} from './loading-state.model';
 import {LayerState, LayerStateContext, ProjectLayerState} from './project-layer-state';
@@ -77,6 +78,9 @@ interface ProjectChanges {
     layers?: Array<Layer>;
     timeStepDuration?: TimeStepDuration;
 }
+
+/** The changes of a project, or what derives them from the latest project once the changes before are stored */
+type ProjectUpdate = ProjectChanges | ((project: Project) => ProjectChanges);
 
 /** A project that only lives as long as the session that created it, see `CREATE_TEMPORARY_PROJECT_AT_STARTUP` */
 interface TemporaryProject {
@@ -193,6 +197,8 @@ export class ProjectService implements OnDestroy {
 
     /** The temporary project of the current session, see `CREATE_TEMPORARY_PROJECT_AT_STARTUP` */
     private temporaryProject?: TemporaryProject;
+    /** Stores the changes of the project one after another, so that none overwrites another */
+    private readonly projectChanges = new AsyncSequencer();
 
     private readonly layerStateContext: LayerStateContext = {
         time: this.time,
@@ -504,10 +510,10 @@ export class ProjectService implements OnDestroy {
      * Add a plot to the project.
      */
     async addPlot(plot: Plot, notify = true): Promise<Plot> {
-        const project = await this.loadedProject();
         // the state of the new plot exists before it appears in the project
-        const savedProject = await this.changeProjectConfigAndGet({plots: [plot, ...project.plots]}, (stored) =>
-            this.addPlotStates([stored.plots[0]]),
+        const savedProject = await this.changeProjectConfigAndGet(
+            (project) => ({plots: [plot, ...project.plots]}),
+            (stored) => this.addPlotStates([stored.plots[0]]),
         );
 
         if (notify) {
@@ -563,12 +569,10 @@ export class ProjectService implements OnDestroy {
      * Remove a plot from the project.
      */
     async removePlot(plot: HasPlotId): Promise<void> {
-        const project = await this.loadedProject();
-        const plots = project.plots.filter((p) => p.id !== plot.id);
-        // avoid request if there is nothing to do
-        if (plots.length !== project.plots.length) {
-            await this.changeProjectConfig({plots});
-        }
+        // no changes, and so no request, if the project has no such plot
+        await this.changeProjectConfig((project) =>
+            project.plots.some((p) => p.id === plot.id) ? {plots: project.plots.filter((p) => p.id !== plot.id)} : {},
+        );
         this.removePlotStates([plot.id]);
     }
 
@@ -584,12 +588,10 @@ export class ProjectService implements OnDestroy {
      * Removes a layer from the current project.
      */
     async removeLayer(layer: Layer): Promise<void> {
-        const project = await this.loadedProject();
-        const layers = project.layers.filter((l) => l.id !== layer.id);
-        // nothing filtered, so no request
-        if (layers.length !== project.layers.length) {
-            await this.changeProjectConfig({layers});
-        }
+        // no changes, and so no request, if the project has no such layer
+        await this.changeProjectConfig((project) =>
+            project.layers.some((l) => l.id === layer.id) ? {layers: project.layers.filter((l) => l.id !== layer.id)} : {},
+        );
         this.removeLayerStates([layer.id]);
     }
 
@@ -597,9 +599,12 @@ export class ProjectService implements OnDestroy {
      * Remove all layers from the current project.
      */
     async clearLayers(): Promise<void> {
-        const project = await this.loadedProject();
-        await this.changeProjectConfig({layers: []});
-        this.removeLayerStates(project.layers.map((layer) => layer.id));
+        let removedLayerIds: Array<string> = [];
+        await this.changeProjectConfig((project) => {
+            removedLayerIds = project.layers.map((layer) => layer.id);
+            return {layers: []};
+        });
+        this.removeLayerStates(removedLayerIds);
     }
 
     /**
@@ -626,9 +631,10 @@ export class ProjectService implements OnDestroy {
             return;
         }
 
-        const changedLayer = layer.updateFields(changes);
-        const project = await this.loadedProject();
-        await this.changeProjectConfig({layers: project.layers.map((l) => (l.id === changedLayer.id ? changedLayer : l))});
+        // the changes apply to the latest version of the layer, e.g., after a rename that the caller does not know yet
+        await this.changeProjectConfig((project) => ({
+            layers: project.layers.map((l) => (l.id === layer.id ? l.updateFields(changes) : l)),
+        }));
     }
 
     /**
@@ -775,19 +781,25 @@ export class ProjectService implements OnDestroy {
         return new ProjectsApi(apiConfigurationWithAccessKey(sessionToken));
     }
 
-    protected async changeProjectConfig(changes: ProjectChanges): Promise<void> {
-        // don't request the server if there are no changes
-        if (Object.keys(changes).length > 0) {
-            await this.changeProjectConfigAndGet(changes);
-        }
+    protected async changeProjectConfig(update: ProjectUpdate): Promise<void> {
+        await this.changeProjectConfigAndGet(update);
     }
 
     /**
      * Stores the changes and returns the stored project, whose new layers and plots have ids.
      * `beforePropagation` is called with the stored project before it is propagated.
+     * The changes are stored after the ones before, and without changes, nothing is requested.
      */
-    protected async changeProjectConfigAndGet(changes: ProjectChanges, beforePropagation?: (project: Project) => void): Promise<Project> {
+    protected async changeProjectConfigAndGet(update: ProjectUpdate, beforePropagation?: (project: Project) => void): Promise<Project> {
+        return await this.projectChanges.enqueue(async () => await this.storeProjectChanges(update, beforePropagation));
+    }
+
+    private async storeProjectChanges(update: ProjectUpdate, beforePropagation?: (project: Project) => void): Promise<Project> {
         const [oldProject, sessionToken] = await Promise.all([this.loadedProject(), this.userService.getSessionToken()]);
+        const changes = typeof update === 'function' ? update(oldProject) : update;
+        if (Object.keys(changes).length === 0) {
+            return oldProject;
+        }
         const project: Project = oldProject.updateFields(changes);
 
         const stored: ProjectDict = await this.projectsApi(sessionToken).updateProjectHandler({
@@ -917,11 +929,13 @@ export class ProjectService implements OnDestroy {
      * Returns the stored layers, in the same order as `layers`.
      */
     private async addLayers(layers: Array<Layer>): Promise<Array<Layer>> {
-        const project = await this.loadedProject();
-        const savedProject = await this.changeProjectConfigAndGet({layers: [...layers].reverse().concat(project.layers)}, (stored) => {
-            // the new layers are at the front, in reverse order; their states exist before they appear in the project
-            this.addLayerStates(stored.layers.slice(0, layers.length));
-        });
+        const savedProject = await this.changeProjectConfigAndGet(
+            (project) => ({layers: [...layers].reverse().concat(project.layers)}),
+            (stored) => {
+                // the new layers are at the front, in reverse order; their states exist before they appear in the project
+                this.addLayerStates(stored.layers.slice(0, layers.length));
+            },
+        );
 
         return savedProject.layers.slice(0, layers.length).reverse();
     }

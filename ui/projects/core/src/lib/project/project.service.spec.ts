@@ -279,6 +279,29 @@ describe('test project methods in projectService', () => {
         });
     });
 
+    describe('#changeLayer', () => {
+        it('keeps the changes of a layer that are stored at the same time', async () => {
+            // a symbology that the request can serialize
+            const symbology = {opacity: 1, toDict: () => ({}), equals: () => true} as unknown as RasterSymbology;
+            const layer = makeLayer().updateFields({symbology});
+            projectService.setProject(makeProject(new Time(moment.utc('2014-04-01 12:00:00')), [layer]));
+            vi.spyOn(ProjectsApi.prototype, 'updateProjectHandler').mockImplementation(async () => {
+                // the second change is requested while the first one is stored
+                await new Promise((resolve) => setTimeout(resolve));
+                return {...makeProject(new Time(moment.utc('2014-04-01 12:00:00')), [layer]).toDict()};
+            });
+
+            await Promise.all([
+                projectService.changeLayer(layer, {name: 'renamed'}),
+                projectService.changeLayer(layer, {isVisible: false}),
+            ]);
+
+            const [changedLayer] = projectService.layers();
+            expect(changedLayer.name).toBe('renamed');
+            expect(changedLayer.isVisible).toBe(false);
+        });
+    });
+
     describe('#layerMetadata', () => {
         it('rejects if the metadata cannot be loaded', async () => {
             processingGraphsServiceSpy.getMetadata.mockRejectedValue(new Error('not found'));
