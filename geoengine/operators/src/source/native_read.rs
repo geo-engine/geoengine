@@ -419,15 +419,25 @@ impl NativeRasterReader {
         LevelReadError::not_read(file_name(params), reason)
     }
 
-    /// Leaves `location` to GDAL until it is forgotten, and says why, once per file.
-    async fn turn_down(&self, location: Location, reason: &(dyn std::fmt::Display + Sync)) {
-        tracing::info!(
-            target: "native_raster_read",
-            file = %location,
-            %reason,
-            "left to GDAL for a while"
-        );
-        self.turned_down.insert(location, ()).await;
+    /// Leaves `location` to GDAL until it is forgotten, and says why, once per file: of reads
+    /// that turn it down at the same time, only the one that remembers it logs. Says whether this
+    /// call did.
+    async fn turn_down(&self, location: Location, reason: &(dyn std::fmt::Display + Sync)) -> bool {
+        let fresh = self
+            .turned_down
+            .entry_by_ref(&location)
+            .or_insert(())
+            .await
+            .is_fresh();
+        if fresh {
+            tracing::info!(
+                target: "native_raster_read",
+                file = %location,
+                %reason,
+                "left to GDAL for a while"
+            );
+        }
+        fresh
     }
 }
 
@@ -1146,6 +1156,22 @@ mod tests {
 
     fn native() -> Arc<NativeRasterReader> {
         Arc::new(NativeRasterReader::new(&config(), std::iter::empty()))
+    }
+
+    /// Reads that turn a file down at the same time remember it once, and only that one logs.
+    #[tokio::test]
+    async fn it_turns_a_file_down_once_for_reads_at_the_same_time() {
+        let native = native();
+        let location =
+            Location::parse("http://127.0.0.1:1/f.jp2", StoreOptions::default()).unwrap();
+        let reason = "a test";
+        let calls = (0..16).map(|_| native.turn_down(location.clone(), &reason));
+        let fresh = futures::future::join_all(calls).await;
+        assert_eq!(fresh.iter().filter(|&&f| f).count(), 1);
+        assert!(
+            !native.turn_down(location, &reason).await,
+            "still remembered"
+        );
     }
 
     /// A file of `test_data/raster` on the range server, 0.1 degrees per pixel from (-10, 80).
