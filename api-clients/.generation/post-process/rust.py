@@ -16,24 +16,13 @@ HALF_INDENT = "  "
 def file_modifications() -> Generator[tuple[Path, FileModifier], None, None]:
     """Return a generator of file paths and their corresponding modification functions."""
 
+    yield Path("Cargo.toml"), cargo_toml
     yield Path("src/apis/tasks_api.rs"), tasks_api_rs
     yield Path("src/models/default.rs"), default_rs
     yield Path("src/models/geospatial_data_data_type.rs"), data_type_rs
     yield Path("src/models/tile_set_data_type.rs"), data_type_rs
     yield Path("src/apis/ogcwfs_api.rs"), ogcwfs_api_rs
     yield Path("src/models/spatial_partition2_d.rs"), spatial_partition2_d_rs
-
-    for file_path in [
-        Path("src/models/data_id.rs"),
-        Path("src/models/measurement.rs"),
-        Path("src/models/meta_data_definition.rs"),
-        Path("src/models/raster_operator.rs"),
-        Path("src/models/rename_bands.rs"),
-        Path("src/models/spatial_bounds_derive.rs"),
-        Path("src/models/typed_result_descriptor.rs"),
-        Path("src/models/vector_operator.rs"),
-    ]:
-        yield file_path, make_untagged
 
 
 def main():
@@ -43,17 +32,6 @@ def main():
         Path("rust"),
         Path("rust/diffs"),
     )
-
-
-# cf. <https://github.com/OpenAPITools/openapi-generator/issues/22344>
-def make_untagged(file_contents: list[str]) -> Generator[str, None, None]:
-    """Make the enum untagged by replacing the serde attribute."""
-    for line in file_contents:
-        dedented_line = dedent(line)
-        if dedented_line.startswith('#[serde(tag = "type")]'):
-            line = "#[serde(untagged)]" + "\n"
-
-        yield line
 
 
 def spatial_resolution_rs(file_contents: list[str]) -> Generator[str, None, None]:
@@ -223,6 +201,20 @@ def ogcwfs_api_rs(file_contents: list[str]) -> Generator[str, None, None]:
         """,
         ).strip()
         + "\n"
+    )
+
+
+def cargo_toml(file_contents: list[str]) -> Generator[str, None, None]:
+    """
+    Allow the missing lints inheritance, since the client is a path dependency of the backend
+    workspace without being a member of it.
+    """
+    yield from file_contents
+    yield dedent(
+        """
+        [lints.cargo]
+        missing_lints_inheritance = "allow"
+        """
     )
 
 

@@ -42,6 +42,8 @@ import {mapExtentMaxResolution, zoomBelowResolution} from './map-extent';
 import {MeasureDirective, MeasurementType} from './measure.directive';
 import {AppConfig} from '../app-config.service';
 import {addCitationToMapImage} from './map-image-export';
+import {viewportOutsideCoverage} from '../layers/coverage';
+import type {MapViewport} from '../layers/coverage';
 import {formatDate} from '../layers/format-date';
 import {EOdysseyLayerService} from '../layers/layers.service';
 
@@ -96,6 +98,10 @@ export class MainComponent {
 
     readonly spatialReference = toSignal(this.projectService.getSpatialReferenceStream());
     readonly currentTime = toSignal(this.projectService.getTimeStream());
+    /** The date of the imagery, which waits until picking dates has rested, see `FootprintsService.requestTime`. */
+    readonly imageryTime = this.footprintsService.requestTime;
+    /** A date is picked whose imagery waits: no tiles of the date before load meanwhile, see `imageryTime`. */
+    readonly imageryTimePending = this.footprintsService.requestTimePending;
 
     // Temporary comparison controls, enabled by the router's `debug` query parameter.
     readonly debug = input(false, {transform: booleanAttribute});
@@ -130,7 +136,22 @@ export class MainComponent {
     readonly zoomRequired = this.eodysseyLayerService.zoomRequired;
     private readonly mapSize = signal<readonly number[]>([0, 0]);
     private readonly mapRotation = signal(0);
+    private readonly mapViewport = signal<MapViewport | undefined>(undefined);
     private readonly destroyRef = inject(DestroyRef);
+    /**
+     * The region whose data the map shows, if the view lies wholly outside its coverage: the region of the imagery, or the
+     * selected one while only its data availability is shown.
+     */
+    private readonly outOfBoundsVariant = computed(() => {
+        const layers = this.eodysseyLayerService;
+        const variant = this.mapTileLayer()
+            ? layers.appliedVariant()
+            : this.footprintsService.overlayVisible()
+              ? layers.selectedVariant()
+              : undefined;
+        const viewport = this.mapViewport();
+        return variant?.coverage && viewport && viewportOutsideCoverage(variant.coverage, viewport) ? variant : undefined;
+    });
     /** The exclusive map resolution cutoff shared by imagery and footprint polygons. */
     readonly maxResolution = computed(() => mapExtentMaxResolution(this.tileLayer()?.maxMapExtent, this.mapSize(), this.mapRotation()));
     /** Loadability at the raster's exact cutoff, also when the imagery is hidden. */
@@ -156,6 +177,23 @@ export class MainComponent {
                     run: (): void => void this.moveBack(),
                 },
                 close: (): void => this.eodysseyLayerService.dateMoved.set(undefined),
+            };
+        }
+        const outOfBounds = this.outOfBoundsVariant();
+        if (outOfBounds) {
+            const layers = this.eodysseyLayerService;
+            const centerKey = layers.mapCenterVariantKey();
+            // a region of the imagery's data source, which another data source selected in the panel would not have
+            const ofSelectedSource = !this.mapTileLayer() || layers.appliedDataSource()?.key === layers.selectedDataSource()?.key;
+            const centerVariant =
+                centerKey !== layers.selectedVariantKey() && ofSelectedSource
+                    ? layers.currentVariants().find((variant) => variant.key === centerKey)
+                    : undefined;
+            return {
+                icon: 'location_off',
+                title: `No imagery of ${outOfBounds.name} here`,
+                detail: 'The selected region does not reach this view.',
+                action: centerVariant && {label: `Switch to ${centerVariant.name}`, run: (): void => layers.selectMapCenterVariant()},
             };
         }
         const shown = !!this.mapTileLayer() || footprints.overlayVisible();
@@ -193,7 +231,8 @@ export class MainComponent {
                 action: zoomIn,
             };
         }
-        if (footprints.overlayVisible() && (footprints.overlayTooLarge() || footprints.overlayBlocked())) {
+        // without a layer, e.g. while the presets of a newly selected region load, no zoom limit blocks the availability
+        if (footprints.overlayVisible() && this.tileLayer() && (footprints.overlayTooLarge() || footprints.overlayBlocked())) {
             return {
                 icon: 'zoom_in',
                 title: 'The data availability shows from a closer zoom',
@@ -208,7 +247,7 @@ export class MainComponent {
     readonly isLoading = computed(
         () =>
             this.eodysseyLayerService.catalogueLoading() ||
-            (this.tileLoading() && !this.zoomRequired()) ||
+            ((this.tileLoading() || this.imageryTimePending()) && !this.zoomRequired()) ||
             this.footprintsService.overlayLoading(),
     );
 
@@ -238,6 +277,10 @@ export class MainComponent {
     readonly mapImageLoading = signal(false);
 
     constructor() {
+        // imagery and footprints wait until panning, zooming and picking a date have rested; the other apps load at once
+        this.mapService.requestDebounceMs.set(this.config.DELAYS.MAP_REQUEST_DEBOUNCE);
+        this.destroyRef.onDestroy(() => this.mapService.requestDebounceMs.set(0));
+
         // The selected preset, so availability is shown before the visualization is applied. None while the presets of a
         // newly selected source or variant load: the layer on the map is still the previous one, whose dates must not stand
         // for the new one.
@@ -270,11 +313,29 @@ export class MainComponent {
                 // A new view signals that we must observe the current map instance again.
                 const view = this.mapService.view();
                 const map = this.mapComponent().getMap();
-                const updateSize = (): void => this.mapSize.set([...(map.getSize() ?? [0, 0])]);
-                const updateRotation = (): void => this.mapRotation.set(view.getRotation());
+                const updateViewport = (): void => {
+                    const size = map.getSize();
+                    this.mapViewport.set(
+                        size && size[0] > 0 && size[1] > 0 && view.isDef()
+                            ? {extent: view.calculateExtent(size), projection: view.getProjection()}
+                            : undefined,
+                    );
+                };
+                const updateSize = (): void => {
+                    this.mapSize.set([...(map.getSize() ?? [0, 0])]);
+                    updateViewport();
+                };
+                const updateRotation = (): void => {
+                    this.mapRotation.set(view.getRotation());
+                    updateViewport();
+                };
                 updateSize();
-                updateRotation();
-                const listeners = [map.on('change:size', updateSize), view.on('change:rotation', updateRotation)];
+                this.mapRotation.set(view.getRotation());
+                const listeners = [
+                    map.on('change:size', updateSize),
+                    view.on('change:rotation', updateRotation),
+                    ...view.on(['change:center', 'change:resolution'], updateViewport),
+                ];
                 onCleanup(() => unByKey(listeners));
             },
         });
@@ -339,11 +400,12 @@ export class MainComponent {
     async downloadMapImage(): Promise<void> {
         if (this.mapImageLoading()) return;
 
-        const [currentDate] = (this.currentTime()?.toString() ?? new Date().toISOString()).split('T');
+        // the date of the imagery on the map, which waits for a picked date, see `imageryTime`
+        const [currentDate] = (this.imageryTime()?.toString() ?? new Date().toISOString()).split('T');
         const currentLayer = this.layersReverse().at(-1)?.name ?? 'eodyssey-map';
         const citation = replaceCitationPlaceholders(
             this.eodysseyLayerService.appliedDataSource()?.citation ?? '',
-            this.currentTime() ?? new Date(),
+            this.imageryTime() ?? new Date(),
         );
 
         this.mapImageLoading.set(true);

@@ -4,7 +4,10 @@ use crate::{
     api::{
         handlers::{
             datasets::AddDatasetTile,
-            permissions::{LayerCollectionResource, LayerResource, PermissionRequest},
+            permissions::{
+                LayerCollectionResource, LayerCollectionResourceTypeTag, LayerResource,
+                LayerResourceTypeTag, PermissionRequest, Resource,
+            },
         },
         model::{
             datatypes::LayerId,
@@ -268,22 +271,18 @@ async fn add_dataset_to_collection(
     if share_layer {
         let permissions = vec![
             PermissionRequest {
-                resource: crate::api::handlers::permissions::Resource::Layer(
-                    LayerResource {
-                        id:response.id.clone(),
-                        r#type: crate::api::handlers::permissions::LayerResourceTypeTag::LayerResourceTypeTag
-                 },
-                ),
+                resource: Resource::Layer(LayerResource {
+                    id: response.id.clone(),
+                    r#type: LayerResourceTypeTag::LayerResourceTypeTag,
+                }),
                 role_id: Role::registered_user_role_id(),
                 permission: Permission::Read,
             },
             PermissionRequest {
-                resource: crate::api::handlers::permissions::Resource::Layer(
-                    LayerResource {
-                        id:response.id.clone(),
-                         r#type: crate::api::handlers::permissions::LayerResourceTypeTag::LayerResourceTypeTag 
-                    },
-                ),
+                resource: Resource::Layer(LayerResource {
+                    id: response.id.clone(),
+                    r#type: LayerResourceTypeTag::LayerResourceTypeTag,
+                }),
                 role_id: Role::anonymous_role_id(),
                 permission: Permission::Read,
             },
@@ -347,25 +346,24 @@ async fn create_layer_collection_if_not_exists(
     );
 
     if share_layer {
-        let permissions = vec![PermissionRequest {
-            resource: crate::api::handlers::permissions::Resource::LayerCollection(
-                LayerCollectionResource {
+        let permissions = vec![
+            PermissionRequest {
+                resource: Resource::LayerCollection(LayerCollectionResource {
                     id: response.id.clone(),
-                    r#type: crate::api::handlers::permissions::LayerCollectionResourceTypeTag::LayerCollectionResourceTypeTag,
-                },
-            ),
-            role_id: Role::registered_user_role_id(),
-            permission: Permission::Read,
-        }, PermissionRequest {
-            resource: crate::api::handlers::permissions::Resource::LayerCollection(
-                LayerCollectionResource {
+                    r#type: LayerCollectionResourceTypeTag::LayerCollectionResourceTypeTag,
+                }),
+                role_id: Role::registered_user_role_id(),
+                permission: Permission::Read,
+            },
+            PermissionRequest {
+                resource: Resource::LayerCollection(LayerCollectionResource {
                     id: response.id.clone(),
-                    r#type: crate::api::handlers::permissions::LayerCollectionResourceTypeTag::LayerCollectionResourceTypeTag,
-                },
-            ),
-            role_id: Role::anonymous_role_id(),
-            permission: Permission::Read,
-        }];
+                    r#type: LayerCollectionResourceTypeTag::LayerCollectionResourceTypeTag,
+                }),
+                role_id: Role::anonymous_role_id(),
+                permission: Permission::Read,
+            },
+        ];
 
         for permission in &permissions {
             let response = client
