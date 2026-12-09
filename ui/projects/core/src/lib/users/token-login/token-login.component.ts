@@ -58,11 +58,15 @@ export class TokenLoginComponent implements OnInit {
     readonly invalidCredentials = signal<boolean>(false);
 
     ngOnInit(): void {
-        void this.userService.waitForSessionCheck().then((session) => {
-            if (session) {
-                this.redirectRoute();
-            }
-        });
+        void this.redirectIfLoggedIn();
+    }
+
+    /** Leaves the login if the user already has a session */
+    private async redirectIfLoggedIn(): Promise<void> {
+        const session = await this.userService.waitForSessionCheck();
+        if (!session) return;
+
+        this.redirectRoute();
     }
 
     async login(): Promise<void> {
