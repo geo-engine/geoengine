@@ -149,7 +149,7 @@ async fn it_refuses_what_it_does_not_read() {
         1,
         &["BLOCKXSIZE=128", "BLOCKYSIZE=128", "QUALITY=50,100"],
     );
-    // GDAL reads tiles under 32 pixels as one block, and the alpha band as a mask
+    // GDAL reads tiles under 32 pixels as one block
     let small_tiles = write(
         dir.path(),
         "small_tiles.jp2",
@@ -157,15 +157,8 @@ async fn it_refuses_what_it_does_not_read() {
         1,
         &["BLOCKXSIZE=16", "BLOCKYSIZE=16", "BLOCKSIZE_STRICT=YES"],
     );
-    let alpha = write(
-        dir.path(),
-        "alpha.jp2",
-        (300, 260),
-        4,
-        &["BLOCKXSIZE=128", "BLOCKYSIZE=128", "ALPHA=YES"],
-    );
-    let (_served, server) = serve(&[&pcrl, &layers, &small_tiles, &alpha]);
-    for name in ["pcrl.jp2", "layers.jp2", "small_tiles.jp2", "alpha.jp2"] {
+    let (_served, server) = serve(&[&pcrl, &layers, &small_tiles]);
+    for name in ["pcrl.jp2", "layers.jp2", "small_tiles.jp2"] {
         let error = Jp2::open(&store(Arc::new(NoDecoder)), &location(&server, name))
             .await
             .unwrap_err();
@@ -191,7 +184,7 @@ fn tile_parts_of(file: &[u8]) -> (MainHeader, Vec<(u16, u8, Range<usize>)>) {
             Parse::Need(n) => panic!("the whole file should be enough, not {n} bytes"),
         }
     }
-    let start = done(index::codestream_start("file", file));
+    let start = done(index::codestream("file", file, file.len() as u64)).start;
     let header = done(index::main_header(
         "file",
         file,
@@ -202,7 +195,13 @@ fn tile_parts_of(file: &[u8]) -> (MainHeader, Vec<(u16, u8, Range<usize>)>) {
     let mut parts = Vec::new();
     let mut at = usize::try_from(header.first_tile_part).unwrap();
     while file[at..at + 2] == [0xFF, 0x90] {
-        let part = done(index::tile_part("file", file, 0, at as u64));
+        let part = done(index::tile_part(
+            "file",
+            file,
+            0,
+            at as u64,
+            file.len() as u64 - 2,
+        ));
         let end = at + part.length as usize;
         parts.push((part.tile, part.index, at..end));
         at = end;
@@ -322,8 +321,8 @@ fn add_false_tile_part(path: &Path, tile: u16) {
 
 /// Grows the box of the codestream (jp2c) of `file` by `added` bytes, unless it states no length.
 fn grow_codestream_box(file: &mut [u8], added: usize) {
-    let start = match index::codestream_start("file", file).unwrap() {
-        Parse::Done(start) => usize::try_from(start).unwrap(),
+    let start = match index::codestream("file", file, file.len() as u64).unwrap() {
+        Parse::Done(codestream) => usize::try_from(codestream.start).unwrap(),
         Parse::Need(_) => unreachable!("the whole file"),
     };
     assert_eq!(
@@ -438,15 +437,34 @@ mod decoded {
         gdal_band_level(path, level, 1)
     }
 
-    /// GDAL's pixels of `band` (from 1) of `level` of the file at `path`.
-    fn gdal_band_level(path: &Path, level: usize, band: usize) -> Vec<f64> {
+    /// The file at `path` as GDAL opens `level` (0: full resolution) of it.
+    fn gdal_open_level(path: &Path, level: usize) -> Dataset {
         let open_level = format!("OVERVIEW_LEVEL={}", level.saturating_sub(1));
         let open_level = [open_level.as_str()];
         let options = DatasetOptions {
             open_options: (level > 0).then_some(&open_level[..]),
             ..DatasetOptions::default()
         };
-        let dataset = Dataset::open_ex(path, options).unwrap();
+        Dataset::open_ex(path, options).unwrap()
+    }
+
+    /// Where GDAL's mask of `band` (from 1) of `level` says a pixel is valid.
+    fn gdal_band_mask(path: &Path, level: usize, band: usize) -> Vec<bool> {
+        let dataset = gdal_open_level(path, level);
+        let band = dataset.rasterband(band).unwrap();
+        let mask = band.open_mask_band().unwrap();
+        let size = mask.size();
+        mask.read_as::<u8>((0, 0), size, size, None)
+            .unwrap()
+            .data()
+            .iter()
+            .map(|&m| m != 0)
+            .collect()
+    }
+
+    /// GDAL's pixels of `band` (from 1) of `level` of the file at `path`.
+    fn gdal_band_level(path: &Path, level: usize, band: usize) -> Vec<f64> {
+        let dataset = gdal_open_level(path, level);
         let band = dataset.rasterband(band).unwrap();
         let size = band.size();
         band.read_as::<f64>((0, 0), size, size, None)
@@ -455,7 +473,7 @@ mod decoded {
             .to_vec()
     }
 
-    /// Reads every band and level of `name` whole and compares it with GDAL's pixels.
+    /// Reads every band and level of `name` whole and compares it with GDAL's pixels and mask.
     async fn assert_levels_equal_gdal(
         store: &RasterStore,
         server: &crate::test_server::RangeServer,
@@ -478,8 +496,64 @@ mod decoded {
                     values(&block.pixels) == gdal_band_level(path, level, usize::from(band) + 1),
                     "{name} band {band} level {level}"
                 );
+                let mask = block
+                    .mask
+                    .unwrap_or_else(|| vec![true; block.width * block.height]);
+                assert!(
+                    mask == gdal_band_mask(path, level, usize::from(band) + 1),
+                    "{name} band {band} level {level}: mask"
+                );
             }
         }
+    }
+
+    /// An alpha band, of 8 bits and of 1 bit, is a band and the mask of the others, as in GDAL.
+    #[tokio::test]
+    async fn it_reads_alpha_bands_as_gdal_does() {
+        let dir = tempfile::tempdir().unwrap();
+        // zero in places, so that the mask has holes
+        let value = |x: usize, y: usize| ((x * 7 + y * 13) % 23) as u8;
+        let tiles = ["BLOCKXSIZE=128", "BLOCKYSIZE=128", "PLT=YES", "ALPHA=YES"];
+        let alpha = write_jpeg2000(dir.path(), "alpha.jp2", (300, 260), 4, value, &tiles);
+        let one_bit = write_jpeg2000(
+            dir.path(),
+            "one_bit.jp2",
+            (300, 260),
+            4,
+            value,
+            &[&tiles[..], &["1BIT_ALPHA=YES"]].concat(),
+        );
+        let (_served, server) = serve(&[&alpha, &one_bit]);
+        let store = store(Arc::new(OpenJpeg::default()));
+        for path in [&alpha, &one_bit] {
+            let name = path.file_name().and_then(|n| n.to_str()).unwrap();
+            let jp2 = Jp2::open(&store, &location(&server, name)).await.unwrap();
+            assert!(jp2.header().mask_is_alpha, "{name}");
+            assert_levels_equal_gdal(&store, &server, path).await;
+        }
+    }
+
+    /// A last tile-part may state no length; it runs to the end of the codestream.
+    #[tokio::test]
+    async fn it_reads_a_last_tile_part_without_length() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = write(
+            dir.path(),
+            "open_ended.jp2",
+            (300, 260),
+            1,
+            &["BLOCKXSIZE=512", "BLOCKYSIZE=512"],
+        );
+        let mut file = std::fs::read(&path).unwrap();
+        let (_, parts) = tile_parts_of(&file);
+        let [(_, _, part)] = &parts[..] else {
+            panic!("one tile-part, not {}", parts.len());
+        };
+        // Psot, after the marker, its length and the tile's number
+        file[part.start + 6..part.start + 10].fill(0);
+        std::fs::write(&path, &file).unwrap();
+        let (_served, server) = serve(&[&path]);
+        assert_levels_equal_gdal(&store(Arc::new(OpenJpeg::default())), &server, &path).await;
     }
 
     #[tokio::test]

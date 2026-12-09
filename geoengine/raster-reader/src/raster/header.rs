@@ -77,6 +77,8 @@ pub struct Header {
     pub bands: u16,
     /// whether a mask says which pixels are valid, the same for all bands
     pub has_mask: bool,
+    /// whether that mask is an alpha band, which a dataset may not allow as mask
+    pub mask_is_alpha: bool,
     /// the metadata items of the dataset and its bands
     pub metadata: Vec<MetadataItem>,
 }

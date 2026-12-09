@@ -3,7 +3,8 @@
 //! [`TileDecoder`].
 //!
 //! What it reads: the progressions and layers of the index module's doc, tiles that halve evenly at every
-//! level, and one component or several of the same precision without subsampling, each a band. A tile may be one tile-part or several; the reader's module says how
+//! level, and one component or several of the same precision without subsampling, each a band; an
+//! alpha band, also of 1 bit, is a band and the mask of the others, as in GDAL. A tile may be one tile-part or several; the reader's module says how
 //! it finds them and when a file is left to GDAL.
 
 mod gml;
