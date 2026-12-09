@@ -232,6 +232,28 @@ async fn start_postgres(
         )
         .await?;
 
+        // RFC 24 spike: serve the ported routes with axum next to actix
+        #[cfg(feature = "axum-spike")]
+        if let Ok(bind_address) = std::env::var("GEOENGINE_AXUM_SPIKE_BIND") {
+            let app = crate::axum_spike::router::app(
+                &web_config.api_prefix,
+                crate::axum_spike::AppState {
+                    app_ctx: ctx.clone(),
+                    server_info,
+                },
+            );
+            let listener = tokio::net::TcpListener::bind(&bind_address).await?;
+            tracing::info!(%bind_address, "axum spike server listening");
+            crate::util::spawn(async move {
+                let shutdown = async {
+                    let _ = tokio::signal::ctrl_c().await;
+                };
+                if let Err(error) = crate::axum_spike::serve::serve(listener, app, shutdown).await {
+                    tracing::error!(%error, "axum spike server failed");
+                }
+            });
+        }
+
         start(static_files_dir, web_config, server_info, ctx).await
     }
 }

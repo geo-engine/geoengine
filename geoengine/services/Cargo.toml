@@ -37,6 +37,7 @@ harness = false
 
 [dependencies]
 actix-files = { workspace = true }
+axum = { workspace = true, optional = true }
 actix-http = { workspace = true }
 actix-multipart = { workspace = true }
 actix-rt = { workspace = true }
@@ -58,6 +59,9 @@ erased-serde = { workspace = true }
 flexi_logger = { workspace = true }
 float-cmp = { workspace = true }
 futures = { workspace = true }
+hyper = { workspace = true, optional = true }
+http-body-util = { workspace = true, optional = true }
+hyper-util = { workspace = true, optional = true }
 futures-util = { workspace = true }
 gdal = { workspace = true }
 geo = { workspace = true }
@@ -100,6 +104,8 @@ strum_macros = { workspace = true }
 tokio = { workspace = true }
 tokio-postgres = { workspace = true }
 tokio-util = { workspace = true }
+tower = { workspace = true, optional = true }
+tower-http = { workspace = true, optional = true }
 tracing = { workspace = true }
 tracing-actix-web = { workspace = true }
 tracing-appender = { workspace = true }
@@ -118,6 +124,7 @@ zip = { workspace = true }
 nix = { version = "0.32", features = ["socket"] }
 
 [dev-dependencies]
+tokio-tungstenite = { workspace = true }
 criterion = { workspace = true }
 csv = { workspace = true }
 httptest = { workspace = true }
@@ -125,6 +132,10 @@ pretty_assertions = { workspace = true }
 serial_test = { workspace = true }
 tempfile = { workspace = true }
 xml = { workspace = true }
+
+[features]
+# RFC 24 spike, see `src/axum_spike`
+axum-spike = ["dep:axum", "dep:hyper", "dep:http-body-util", "dep:hyper-util", "dep:tower", "dep:tower-http"]
 
 [lints]
 workspace = true

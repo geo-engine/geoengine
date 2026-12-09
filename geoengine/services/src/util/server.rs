@@ -328,6 +328,7 @@ pub async fn not_implemented_handler() -> HttpResponse {
 }
 
 #[cfg(target_os = "linux")]
+#[derive(Clone, Debug)]
 pub struct SocketFd {
     pub fd: std::os::unix::prelude::RawFd,
     /// Set to `false` when the fd number is re-used by a new connection; see [`connection_closed`].
@@ -361,28 +362,36 @@ static MONITORED_FDS: std::sync::LazyLock<
 #[cfg(target_os = "linux")]
 pub fn connection_init(connection: &dyn Any, data: &mut Extensions) {
     use actix_rt::net::TcpStream;
-    use std::num::NonZeroI32;
-    use std::os::unix::prelude::{AsRawFd, RawFd};
+    use std::os::unix::prelude::AsRawFd;
 
-    if let Some(sock) = connection.downcast_ref::<TcpStream>() {
-        let fd = sock.as_raw_fd();
-        if let Ok(fd) = NonZeroI32::try_from(fd) {
-            let fd = RawFd::from(fd);
-
-            // Register the connection under its fd. If a previous, now-closed connection is
-            // still registered under this fd number, the kernel re-used it for the new
-            // connection. Invalidate the old flag so its monitors report the close
-            // immediately instead of polling the fd of an unrelated, live connection forever
-            // (which would delay cancellation).
-            let still_open = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
-            if let Some(previous) = MONITORED_FDS.insert(fd, still_open.clone()) {
-                // the fd is re-used: the old connection is definitely gone
-                previous.store(false, std::sync::atomic::Ordering::SeqCst);
-            }
-
-            data.insert(SocketFd { fd, still_open });
-        }
+    if let Some(sock) = connection.downcast_ref::<TcpStream>()
+        && let Some(socket_fd) = register_connection_fd(sock.as_raw_fd())
+    {
+        data.insert(socket_fd);
     }
+}
+
+/// Register a newly accepted connection's socket fd in [`MONITORED_FDS`], independent of the
+/// web framework.
+#[cfg(target_os = "linux")]
+pub fn register_connection_fd(fd: std::os::unix::prelude::RawFd) -> Option<SocketFd> {
+    use std::num::NonZeroI32;
+    use std::os::unix::prelude::RawFd;
+
+    let fd = RawFd::from(NonZeroI32::try_from(fd).ok()?);
+
+    // Register the connection under its fd. If a previous, now-closed connection is
+    // still registered under this fd number, the kernel re-used it for the new
+    // connection. Invalidate the old flag so its monitors report the close
+    // immediately instead of polling the fd of an unrelated, live connection forever
+    // (which would delay cancellation).
+    let still_open = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+    if let Some(previous) = MONITORED_FDS.insert(fd, still_open.clone()) {
+        // the fd is re-used: the old connection is definitely gone
+        previous.store(false, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    Some(SocketFd { fd, still_open })
 }
 
 /// start a new task that monitors the request's socket file descriptor and tries to detect when the connection is closed.
@@ -398,13 +407,22 @@ pub fn connection_init(connection: &dyn Any, data: &mut Extensions) {
 /// the monitor then sees the flag already flipped.
 #[cfg(target_os = "linux")]
 pub fn connection_closed(req: &HttpRequest, timeout: Option<Duration>) -> BoxFuture<'static, ()> {
+    socket_closed(req.conn_data::<SocketFd>(), timeout)
+}
+
+/// [`connection_closed`] for a [`SocketFd`], independent of the web framework.
+#[cfg(target_os = "linux")]
+pub fn socket_closed(
+    socket_fd: Option<&SocketFd>,
+    timeout: Option<Duration>,
+) -> BoxFuture<'static, ()> {
     use futures::TryFutureExt;
     use nix::errno::Errno;
     use std::time::Instant;
 
     const CONNECTION_MONITOR_INTERVAL_SECONDS: u64 = 1;
 
-    if let Some(socket_fd) = req.conn_data::<SocketFd>() {
+    if let Some(socket_fd) = socket_fd {
         let fd = socket_fd.fd;
         let still_open = socket_fd.still_open.clone();
 
