@@ -40,14 +40,14 @@ import {
     TMSId,
     WGS_84,
 } from '@geoengine/core';
-import {mapExtentMaxResolution, zoomBelowResolution} from './map-extent';
-import {MeasureDirective, MeasurementType} from './measure.directive';
 import {AppConfig} from '../app-config.service';
 import {dataBoundsOutline, viewportOutsideBounds} from './data-bounds';
 import type {MapViewport} from './data-bounds';
-import {addCitationToMapImage} from './map-image-export';
 import {formatDate} from '../layers/format-date';
 import {EOdysseyLayerService} from '../layers/layers.service';
+import {mapExtentMaxResolution, zoomBelowResolution} from './map-extent';
+import {addCitationToMapImage} from './map-image-export';
+import {MeasureDirective, MeasurementType} from './measure.directive';
 
 @Component({
     selector: 'geoengine-main',

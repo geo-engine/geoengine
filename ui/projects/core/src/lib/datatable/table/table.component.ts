@@ -54,9 +54,9 @@ import {
     VectorLayerMetadata,
 } from '@geoengine/common';
 import {Measurement, ClassificationMeasurement} from '@geoengine/common';
-import {FullDisplayComponent} from './full-display/full-display.component';
 import {FeatureSelection, ProjectService} from '../../project/project.service';
 import {MediaviewComponent} from '../mediaview/mediaview.component';
+import {FullDisplayComponent} from './full-display/full-display.component';
 
 @Component({
     selector: 'geoengine-datatable',

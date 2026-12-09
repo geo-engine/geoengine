@@ -19,6 +19,9 @@ import {
     timeStepDurationToDurationInputArg2,
     UUID,
 } from '@geoengine/common';
+import {MapService, ViewportSize} from '../map/map.service';
+import {ProjectService} from '../project/project.service';
+import {SpatialReferenceService} from '../spatial-references/spatial-reference.service';
 import {boxFeatures, overlayStyle, viewCoverage, ViewCoverage} from './footprint-overlay';
 import {
     calendarCellRange,
@@ -37,9 +40,6 @@ import {
     visiblePeriod,
     windowSteps,
 } from './footprints';
-import {MapService, ViewportSize} from '../map/map.service';
-import {ProjectService} from '../project/project.service';
-import {SpatialReferenceService} from '../spatial-references/spatial-reference.service';
 
 /** One request covers at most this many time steps of the dataset; a window has fewer of long steps, see `windowSteps`. */
 const MAX_REQUEST_TIME_STEPS = 100;

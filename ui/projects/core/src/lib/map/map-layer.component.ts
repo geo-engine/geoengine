@@ -40,7 +40,11 @@ import {
     olExtentToTuple,
 } from '@geoengine/common';
 import {UUID} from '../backend/backend.model';
+import {BackendService} from '../backend/backend.service';
 import {CoreConfig} from '../config.service';
+import {LoadingState} from '../project/loading-state.model';
+import {ProjectService} from '../project/project.service';
+import {SpatialReferenceService} from '../spatial-references/spatial-reference.service';
 import {AbortableTileLayer} from './abortable-tile-layer';
 import {MapService} from './map.service';
 import {
@@ -53,10 +57,6 @@ import {
     currentViewport,
     tileExtentInViewProjection,
 } from './tile-loader';
-import {BackendService} from '../backend/backend.service';
-import {LoadingState} from '../project/loading-state.model';
-import {ProjectService} from '../project/project.service';
-import {SpatialReferenceService} from '../spatial-references/spatial-reference.service';
 
 /**
  * The `ol-layer` component represents a single layer object of open layers.
@@ -583,8 +583,15 @@ export class OlOgcApiMapTileLayerComponent
         () => this.tmsId() ?? (this.spatialReference().srsString === 'EPSG:3857' ? 'CustomWebMercator' : 'Custom'),
     );
 
-    /** Loads the tiles of the current source. The resource signal already aborts it, this keeps teardown local. */
+    /** Loads the tiles of the current source. */
     private loader?: TileLoader;
+
+    /**
+     * Ends the requests of the current source when the next one loads or the layer is destroyed.
+     * `resource` only aborts the signal of a load that is still pending, but the tile requests of a
+     * source start after its load has finished.
+     */
+    private sourceController?: AbortController;
 
     readonly tileSource = resource({
         params: () => ({
@@ -596,7 +603,10 @@ export class OlOgcApiMapTileLayerComponent
             tmsId: this.effectiveTmsId(),
             layerVersion: this.layerVersion(),
         }),
-        loader: async ({abortSignal, params}): Promise<OGCMapTile> => {
+        loader: async ({abortSignal: loadSignal, params}): Promise<OGCMapTile> => {
+            this.sourceController?.abort();
+            this.sourceController = new AbortController();
+            const abortSignal = AbortSignal.any([loadSignal, this.sourceController.signal]);
             // `source` is assigned after the await below, so the closures that read it must only
             // run once the source exists. Hoisting avoids a temporal-dead-zone reference.
             // eslint-disable-next-line prefer-const -- assigned after the await; `const` would move it before the closures that need it
@@ -763,9 +773,8 @@ export class OlOgcApiMapTileLayerComponent
     }
 
     ngOnDestroy(): void {
-        // the resource signal aborts the loader as well, but doing it here keeps the teardown of
-        // the in-flight tile requests in the component that started them
         this.unwatchViewportFrames();
+        this.sourceController?.abort();
         this.loader?.abortAll();
     }
 }
