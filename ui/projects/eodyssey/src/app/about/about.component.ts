@@ -14,7 +14,7 @@ import {MatDividerModule} from '@angular/material/divider';
             </p>
         </section>
 
-        <mat-divider></mat-divider>
+        <mat-divider />
 
         <section>
             <h2>Key capabilities</h2>
@@ -26,7 +26,7 @@ import {MatDividerModule} from '@angular/material/divider';
             </ul>
         </section>
 
-        <mat-divider></mat-divider>
+        <mat-divider />
 
         <section>
             <h2>CODE-DE Lab</h2>
@@ -36,7 +36,7 @@ import {MatDividerModule} from '@angular/material/divider';
             <p>EOdyssey is part of the CODE-DE Lab, the platform for Earth Observation data and services in Germany.</p>
         </section>
 
-        <mat-divider></mat-divider>
+        <mat-divider />
 
         <section>
             <h2>Geo Engine</h2>

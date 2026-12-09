@@ -1,18 +1,18 @@
-import {AsyncPipe} from '@angular/common';
 import {
     Component,
     ElementRef,
     ChangeDetectionStrategy,
     OnInit,
     ChangeDetectorRef,
-    OnChanges,
-    SimpleChanges,
-    OnDestroy,
     HostListener,
+    debounced,
     effect,
     inject,
     input,
     output,
+    resource,
+    ResourceRef,
+    signal,
     viewChild,
 } from '@angular/core';
 import {FormsModule} from '@angular/forms';
@@ -24,7 +24,6 @@ import {MatMenuTrigger, MatMenu} from '@angular/material/menu';
 import {MatSelect} from '@angular/material/select';
 import {MatToolbar} from '@angular/material/toolbar';
 import {MatTooltip} from '@angular/material/tooltip';
-import {BehaviorSubject, Observable, debounceTime, distinctUntilChanged, switchMap} from 'rxjs';
 import {
     LayerCollectionListing,
     LayerListing,
@@ -61,10 +60,9 @@ import {LayersService} from '../layers.service';
         MatLabel,
         MatSelect,
         LayerCollectionListComponent,
-        AsyncPipe,
     ],
 })
-export class LayerCollectionNavigationComponent implements OnInit, OnChanges, OnDestroy {
+export class LayerCollectionNavigationComponent implements OnInit {
     protected readonly config = inject(CommonConfig);
     protected readonly layerCollectionService = inject(LayersService);
     private readonly changeDetectorRef = inject(ChangeDetectorRef);
@@ -81,8 +79,9 @@ export class LayerCollectionNavigationComponent implements OnInit, OnChanges, On
 
     private readonly searchInput = viewChild('searchInput', {read: MatInput});
 
-    breadcrumbs: BreadcrumbNavigation = this.createBreadcrumbNavigation();
-    search: Search = this.createSearch();
+    readonly breadcrumbs: BreadcrumbNavigation = this.createBreadcrumbNavigation();
+    /** Created in the injection context, since it debounces and loads the autocompletion with signals */
+    readonly search: Search = this.createSearch();
 
     selectedCollection?: LayerCollectionItemOrSearch;
 
@@ -103,21 +102,9 @@ export class LayerCollectionNavigationComponent implements OnInit, OnChanges, On
         this.layerCollectionListComponent().refreshCollection();
     }
 
+    /** Renders the items again, e.g., after one of them changed */
     refresh(): void {
         this.layerCollectionListComponent().refresh();
-    }
-
-    ngOnChanges(changes: SimpleChanges): void {
-        if (changes.rootCollectionItem) {
-            this.breadcrumbs = this.createBreadcrumbNavigation();
-            this.search.onDestroy();
-            this.search = this.createSearch();
-            this.updateListView(undefined);
-        }
-    }
-
-    ngOnDestroy(): void {
-        this.search.onDestroy();
     }
 
     /** Cast method for the template */
@@ -235,17 +222,18 @@ class Search {
     };
     isSearching = false;
 
-    searchString = new BehaviorSubject<string>('');
-    autocompleteResults: Observable<Array<string>>;
+    /** The search string as the user types it */
+    readonly searchString = signal('');
+    readonly autocompleteResults: ResourceRef<Array<string>>;
 
     protected searchCapabilitiesProviderId: UUID = '';
-    protected autocompleteAbortController?: AbortController;
 
     protected layersService: LayersService;
     protected selectedCollection: () => ProviderLayerCollectionId;
     protected searchResult: (_: LayerCollectionSearch) => void;
     protected maxAutocompleteResults: number;
 
+    /** Must be called in an injection context */
     constructor({
         layersService,
         selectedCollection,
@@ -264,15 +252,15 @@ class Search {
         this.searchResult = searchResult;
         this.maxAutocompleteResults = maxAutocompleteResults;
 
-        this.autocompleteResults = this.searchString.pipe(
-            debounceTime(debounceTimeMs),
-            distinctUntilChanged(),
-            switchMap((searchString) => this.computeAutocompleteResults(searchString)),
-        );
-    }
-
-    onDestroy(): void {
-        this.searchString.complete();
+        const debouncedSearchString = debounced(this.searchString, debounceTimeMs);
+        this.autocompleteResults = resource({
+            params: () => {
+                const searchString = debouncedSearchString.isLoading() ? '' : debouncedSearchString.value();
+                return searchString.length > 0 && this.searchCapabilities.autocomplete ? searchString : undefined;
+            },
+            loader: async ({params, abortSignal}): Promise<Array<string>> => this.computeAutocompleteResults(params, abortSignal),
+            defaultValue: [],
+        });
     }
 
     get hasSearchCapabilities(): boolean {
@@ -287,28 +275,20 @@ class Search {
     }
 
     async toggleSearch(): Promise<void> {
-        if (this.isSearching && this.searchString.value) {
-            await this.search(this.searchString.value);
+        const searchString = this.searchString();
+        if (this.isSearching && searchString) {
+            await this.search(searchString);
         }
 
         this.isSearching = !this.isSearching;
     }
 
     exitSearch(): void {
-        this.searchString.next('');
+        this.searchString.set('');
         this.isSearching = false;
     }
 
-    async computeAutocompleteResults(searchString: string): Promise<Array<string>> {
-        if (searchString.length === 0 || this.searchCapabilities.autocomplete === false) {
-            return [];
-        }
-
-        this.searchString.next(searchString);
-
-        this.autocompleteAbortController?.abort();
-        this.autocompleteAbortController = new AbortController();
-
+    private async computeAutocompleteResults(searchString: string, abortSignal: AbortSignal): Promise<Array<string>> {
         const collection = this.selectedCollection();
 
         return await this.layersService.autocompleteSearch(
@@ -320,7 +300,7 @@ class Search {
                 limit: this.maxAutocompleteResults,
                 offset: 0,
             },
-            {abortController: this.autocompleteAbortController},
+            {signal: abortSignal},
         );
     }
 

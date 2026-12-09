@@ -1,38 +1,22 @@
-import {AsyncPipe} from '@angular/common';
-import {AfterViewInit, ChangeDetectionStrategy, Component, OnDestroy, computed, inject, input, viewChild} from '@angular/core';
-import {
-    AbstractControl,
-    FormArray,
-    FormBuilder,
-    FormControl,
-    FormGroup,
-    Validators,
-    FormsModule,
-    ReactiveFormsModule,
-} from '@angular/forms';
+import {ChangeDetectionStrategy, Component, computed, inject, input, signal, viewChild} from '@angular/core';
+import {form, FormField, FormRoot, required, validate} from '@angular/forms/signals';
 import {MatOption} from '@angular/material/autocomplete';
 import {MatIconButton, MatButton} from '@angular/material/button';
 import {MatIcon} from '@angular/material/icon';
 import {MatFormField, MatLabel, MatInput, MatError} from '@angular/material/input';
 import {MatMenuTrigger, MatMenu, MatMenuItem} from '@angular/material/menu';
 import {MatSelect} from '@angular/material/select';
-import {BehaviorSubject, combineLatest, Observable, of, Subscription} from 'rxjs';
-import {mergeMap} from 'rxjs/operators';
-import {NeighborhoodAggregate, NeighborhoodKernel, ProcessingGraph, RasterOperator} from '@geoengine/api-client';
+import {NeighborhoodAggregate, NeighborhoodKernel} from '@geoengine/api-client';
 import {
-    RasterLayer,
-    RasterSymbology,
-    ResultTypes,
+    errorToText,
     geoengineValidators,
+    RasterLayer,
+    ResultTypes,
     FxLayoutDirective,
     FxLayoutAlignDirective,
     FxLayoutGapDirective,
     FxFlexDirective,
-    AsyncValueDefault,
-    errorToText,
-    errorMessage,
 } from '@geoengine/common';
-import {UUID} from '../../../backend/backend.model';
 import {SymbologyCreatorComponent} from '../../../layers/symbology/symbology-creator/symbology-creator.component';
 import {LayoutService, PanelConfig} from '../../../layout.service';
 import {PanelHeaderComponent} from '../../../panel/panel-header/panel-header.component';
@@ -41,27 +25,21 @@ import {LayerSelectionComponent} from '../helpers/layer-selection/layer-selectio
 import {OperatorDialogContainerComponent} from '../helpers/operator-dialog-container/operator-dialog-container.component';
 import {OperatorOutputNameComponent} from '../helpers/operator-output-name/operator-output-name.component';
 
-interface NeighborhoodAggregateForm {
-    rasterLayer: FormControl<RasterLayer | undefined>;
-    neighborhood: FormGroup<WeightsMatrixNeighborhoodForm> | FormGroup<RectangleNeighborhoodForm>;
-    aggregateFunction: FormControl<'sum' | 'standardDeviation'>;
-    name: FormControl<string>;
-}
+/** A matrix of weights, whose cells are empty while the user edits them */
+type Weights = Array<Array<number | null>>;
 
-type NeighborhoodType = 'weightsMatrix' | 'rectangle';
+type NeighborhoodType = NeighborhoodKernel['type'];
+type AggregateFunction = NeighborhoodAggregate['params']['aggregateFunction']['type'];
 
-interface NeighborhoodForm {
-    type: FormControl<NeighborhoodType>;
-}
-
-interface WeightsMatrixNeighborhoodForm extends NeighborhoodForm {
-    type: FormControl<'weightsMatrix'>;
-    weights: FormArray<FormArray<FormControl<number>>>;
-}
-
-interface RectangleNeighborhoodForm extends NeighborhoodForm {
-    type: FormControl<'rectangle'>;
-    dimensions: FormArray<FormControl<number>>;
+interface NeighborhoodAggregateModel {
+    rasterLayer: RasterLayer | null;
+    neighborhoodType: NeighborhoodType;
+    /** for `weightsMatrix` */
+    weights: Weights;
+    /** for `rectangle` */
+    dimensions: {x: number | null; y: number | null};
+    aggregateFunction: AggregateFunction;
+    name: string;
 }
 
 /**
@@ -74,8 +52,8 @@ interface RectangleNeighborhoodForm extends NeighborhoodForm {
     changeDetection: ChangeDetectionStrategy.OnPush,
     imports: [
         PanelHeaderComponent,
-        FormsModule,
-        ReactiveFormsModule,
+        FormRoot,
+        FormField,
         OperatorDialogContainerComponent,
         MatIconButton,
         MatIcon,
@@ -96,14 +74,11 @@ interface RectangleNeighborhoodForm extends NeighborhoodForm {
         OperatorOutputNameComponent,
         MatError,
         SymbologyCreatorComponent,
-        AsyncPipe,
-        AsyncValueDefault,
     ],
 })
-export class NeighborhoodAggregateComponent implements AfterViewInit, OnDestroy {
+export class NeighborhoodAggregateComponent {
     protected readonly projectService = inject(ProjectService);
     protected readonly layoutService = inject(LayoutService);
-    protected readonly formBuilder = inject(FormBuilder);
 
     /**
      * If the inputs are empty, show the following button.
@@ -111,81 +86,55 @@ export class NeighborhoodAggregateComponent implements AfterViewInit, OnDestroy 
     readonly dataListConfig = input<PanelConfig>();
 
     readonly RASTER_TYPE = [ResultTypes.RASTER];
-    readonly form: FormGroup<NeighborhoodAggregateForm>;
 
-    readonly lastError$ = new BehaviorSubject<string | undefined>(undefined);
+    readonly model = signal<NeighborhoodAggregateModel>({
+        rasterLayer: null,
+        neighborhoodType: 'weightsMatrix',
+        weights: [
+            [1.0, 0.0, -1.0],
+            [2.0, 0.0, -2.0],
+            [1.0, 0.0, -1.0],
+        ],
+        dimensions: {x: 3, y: 3},
+        aggregateFunction: 'sum',
+        name: 'Neighborhood Aggregate',
+    });
+    readonly form = form(
+        this.model,
+        (path) => {
+            required(path.rasterLayer);
+            required(path.neighborhoodType);
+            validate(path.neighborhoodType, (ctx) => {
+                const message = neighborhoodError(ctx.value(), ctx.valueOf(path.weights), ctx.valueOf(path.dimensions));
+                return message ? {kind: 'invalidNeighborhood', message} : null;
+            });
+            required(path.aggregateFunction);
+            required(path.name);
+            geoengineValidators.notOnlyWhitespace2(path.name);
+        },
+        {submission: {action: async (): Promise<void> => this.add()}},
+    );
+
+    readonly lastError = signal<string | undefined>(undefined);
 
     readonly projectHasRasterLayers = computed(() => this.projectService.layers().some((layer) => layer.layerType === 'raster'));
 
-    readonly loading$ = new BehaviorSubject<boolean>(false);
-
     readonly symbologyCreator = viewChild.required(SymbologyCreatorComponent);
 
-    readonly subscriptions: Array<Subscription> = [];
-
-    /**
-     * DI of services and setup of observables for the template
-     */
-    constructor() {
-        this.form = new FormGroup<NeighborhoodAggregateForm>({
-            rasterLayer: new FormControl<RasterLayer | undefined>(undefined, {
-                nonNullable: true,
-                validators: [Validators.required],
-            }),
-            neighborhood: this.defaultWeightsMatrixNeighborhood(),
-            aggregateFunction: new FormControl<'sum' | 'standardDeviation'>('sum', {
-                nonNullable: true,
-                validators: [Validators.required],
-            }),
-            name: new FormControl('Neighborhood Aggregate', {
-                nonNullable: true,
-                validators: [Validators.required, geoengineValidators.notOnlyWhitespace],
-            }),
-        });
-    }
-
-    ngAfterViewInit(): void {
-        setTimeout(() =>
-            this.form.controls['rasterLayer'].updateValueAndValidity({
-                onlySelf: false,
-                emitEvent: true,
-            }),
-        );
-    }
-
-    ngOnDestroy(): void {
-        for (const subscription of this.subscriptions) {
-            subscription.unsubscribe();
-        }
-    }
-
-    changeNeighborhood(neighborhood: string): void {
-        if (neighborhood === 'weightsMatrix') {
-            this.form.setControl('neighborhood', this.defaultWeightsMatrixNeighborhood());
-        } else if (neighborhood === 'rectangle') {
-            this.form.setControl('neighborhood', this.defaultRectangleNeighborhood());
-        }
-    }
-
-    get weightsMatrixControls(): FormArray<FormArray<FormControl<number>>> {
-        const neighborhood = this.form.controls.neighborhood as FormGroup<WeightsMatrixNeighborhoodForm>;
-        return neighborhood.controls.weights;
-    }
-
     enlargeMatrix(): void {
-        this.setMatrix(increaseMatrix(this.getMatrix()));
+        this.updateMatrix(increaseMatrix);
     }
 
     smallenMatrix(): void {
-        this.setMatrix(decreaseMatrix(this.getMatrix()));
+        this.updateMatrix(decreaseMatrix);
     }
 
     rotate90(): void {
-        this.setMatrix(rotateMatrixClockwise(this.getMatrix()));
+        this.updateMatrix(rotateMatrixClockwise);
     }
 
     presetDerivativeForSobel(): void {
-        this.setMatrix([
+        this.updateMatrix(() => [
             [1.0, 0.0, -1.0],
             [2.0, 0.0, -2.0],
             [1.0, 0.0, -1.0],
@@ -193,7 +142,7 @@ export class NeighborhoodAggregateComponent implements AfterViewInit, OnDestroy 
     }
 
     presetMean(): void {
-        this.setMatrix([
+        this.updateMatrix(() => [
             [1 / 9, 1 / 9, 1 / 9],
             [1 / 9, 1 / 9, 1 / 9],
             [1 / 9, 1 / 9, 1 / 9],
@@ -201,7 +150,7 @@ export class NeighborhoodAggregateComponent implements AfterViewInit, OnDestroy 
     }
 
     presetGaussianBlur(): void {
-        this.setMatrix([
+        this.updateMatrix(() => [
             [0.003, 0.0133, 0.0219, 0.0133, 0.003],
             [0.0133, 0.0596, 0.0983, 0.0596, 0.0133],
             [0.0219, 0.0983, 0.1621, 0.0983, 0.0219],
@@ -211,90 +160,38 @@ export class NeighborhoodAggregateComponent implements AfterViewInit, OnDestroy 
     }
 
     /**
-     * Uses the user input and creates a new expression operator.
+     * Uses the user input and creates a new neighborhood aggregate operator.
      * The resulting layer is added to the map.
      */
-    add(): void {
-        if (this.loading$.value) {
-            return; // don't add while loading
-        }
-
-        const name: string = this.form.controls['name'].value;
-        const rasterLayer: RasterLayer | undefined = this.form.controls['rasterLayer'].value;
-        const neighborhood = this.form.controls.neighborhood.getRawValue();
-        const aggregateFunction: 'sum' | 'standardDeviation' = this.form.controls.aggregateFunction.value;
-
-        if (!rasterLayer) {
+    async add(): Promise<void> {
+        const {rasterLayer, aggregateFunction, name} = this.model();
+        const kernel = this.kernel();
+        if (!rasterLayer || !kernel) {
             return; // checked by form validator
         }
 
-        this.loading$.next(true);
+        try {
+            const [raster] = await this.projectService.getAutomaticallyProjectedOperatorsFromLayers([rasterLayer]);
+            if (raster?.type !== 'Raster') {
+                throw new Error('Expected a raster processing graph for neighborhood aggregate.');
+            }
 
-        this.projectService
-            .getAutomaticallyProjectedOperatorsFromLayers([rasterLayer])
-            .pipe(
-                mergeMap((projectedLayers) => {
-                    const raster = projectedLayers[0];
-                    if (raster?.type !== 'Raster') {
-                        throw new Error('Expected a raster processing graph for neighborhood aggregate.');
-                    }
-
-                    const rasterOperator: RasterOperator = raster.operator;
-                    const kernel: NeighborhoodKernel =
-                        neighborhood.type === 'weightsMatrix'
-                            ? {type: 'weightsMatrix', weights: neighborhood.weights}
-                            : {type: 'rectangle', dimensions: neighborhood.dimensions};
-
-                    const workflow: ProcessingGraph = {
-                        type: 'Raster',
-                        operator: {
-                            type: 'NeighborhoodAggregate',
-                            params: {
-                                neighborhood: kernel,
-                                aggregateFunction: {type: aggregateFunction},
-                            },
-                            sources: {
-                                raster: rasterOperator,
-                            },
-                        } as NeighborhoodAggregate,
-                    };
-
-                    return this.projectService.registerProcessingGraph(workflow);
-                }),
-                mergeMap((workflowId: UUID) => {
-                    const symbology$: Observable<RasterSymbology> = this.symbologyCreator().symbologyForRasterLayer(
-                        workflowId,
-                        rasterLayer,
-                    );
-                    return combineLatest([of(workflowId), symbology$]);
-                }),
-                mergeMap(([workflowId, symbology]: [UUID, RasterSymbology]) =>
-                    this.projectService.addLayer(
-                        new RasterLayer({
-                            processingGraphId: workflowId,
-                            name,
-                            symbology,
-                            isLegendVisible: false,
-                            isVisible: true,
-                        }),
-                    ),
-                ),
-            )
-            .subscribe({
-                next: () => {
-                    // everything worked well
-
-                    this.lastError$.next(undefined);
-
-                    this.loading$.next(false);
-                },
-                error: (error) => {
-                    void errorToText(error, errorMessage(error)).then((errorMsg) => {
-                        this.lastError$.next(errorMsg);
-                        this.loading$.next(false);
-                    });
-                },
+            const workflowId = await this.projectService.registerProcessingGraph({
+                type: 'Raster',
+                operator: {
+                    type: 'NeighborhoodAggregate',
+                    params: {neighborhood: kernel, aggregateFunction: {type: aggregateFunction}},
+                    sources: {raster: raster.operator},
+                } as NeighborhoodAggregate,
             });
+            const symbology = await this.symbologyCreator().symbologyForRasterLayer(workflowId, rasterLayer);
+            await this.projectService.addLayer(
+                new RasterLayer({processingGraphId: workflowId, name, symbology, isLegendVisible: false, isVisible: true}),
+            );
+            this.lastError.set(undefined);
+        } catch (error) {
+            this.lastError.set(await errorToText(error, 'Could not add the layer'));
+        }
     }
 
     goToAddDataTab(): void {
@@ -306,63 +203,21 @@ export class NeighborhoodAggregateComponent implements AfterViewInit, OnDestroy 
         this.layoutService.setPanel(dataListConfig);
     }
 
-    protected setMatrix(matrix: number[][]): void {
-        const matrixForm = this.matrixToFormArray(matrix);
-
-        const neighborhood = this.form.controls.neighborhood as FormGroup<WeightsMatrixNeighborhoodForm>;
-        neighborhood.setControl('weights', matrixForm);
+    private updateMatrix(update: (weights: Weights) => Weights): void {
+        this.form.weights().value.update(update);
     }
 
-    protected getMatrix(): Array<Array<number>> {
-        const neighborhood = this.form.controls.neighborhood as FormGroup<WeightsMatrixNeighborhoodForm>;
-        const value = neighborhood.value;
-
-        if (value.type !== 'weightsMatrix' || !value.weights) {
-            return [];
+    private kernel(): NeighborhoodKernel | undefined {
+        const {neighborhoodType, weights, dimensions} = this.model();
+        if (neighborhoodError(neighborhoodType, weights, dimensions)) {
+            return undefined;
         }
-
-        return value.weights;
-    }
-
-    protected defaultWeightsMatrixNeighborhood(): FormGroup<WeightsMatrixNeighborhoodForm> {
-        const fb = this.formBuilder.nonNullable;
-        return fb.group<WeightsMatrixNeighborhoodForm>(
-            {
-                type: this.createNeighborhoodType('weightsMatrix'),
-                weights: this.matrixToFormArray([
-                    [1.0, 0.0, -1.0],
-                    [2.0, 0.0, -2.0],
-                    [1.0, 0.0, -1.0],
-                ]),
-            },
-            {validators: [correctNeighborhoodDimensions]},
-        );
-    }
-
-    protected defaultRectangleNeighborhood(): FormGroup<RectangleNeighborhoodForm> {
-        const fb = this.formBuilder.nonNullable;
-        return fb.group<RectangleNeighborhoodForm>(
-            {
-                type: this.createNeighborhoodType('rectangle'),
-                dimensions: fb.array([3, 3]),
-            },
-            {validators: [correctNeighborhoodDimensions]},
-        );
-    }
-
-    protected createNeighborhoodType<T extends NeighborhoodType>(name: T): FormControl<T> {
-        const fb = this.formBuilder.nonNullable;
-        const neighborhoodType = fb.control<T>(name, Validators.required);
-        neighborhoodType.valueChanges.subscribe((value) => this.changeNeighborhood(value));
-        return neighborhoodType;
-    }
-
-    protected matrixToFormArray(matrix: Array<Array<number>>): FormArray<FormArray<FormControl<number>>> {
-        const fb = this.formBuilder.nonNullable;
-
-        const rows = matrix.map((row) => fb.array(row));
-
-        return fb.array(rows);
+        switch (neighborhoodType) {
+            case 'weightsMatrix':
+                return {type: 'weightsMatrix', weights: weights.map((row) => row.map((weight) => weight ?? 0))};
+            case 'rectangle':
+                return {type: 'rectangle', dimensions: [dimensions.x ?? 0, dimensions.y ?? 0]};
+        }
     }
 }
 
@@ -370,16 +225,16 @@ export class NeighborhoodAggregateComponent implements AfterViewInit, OnDestroy 
  * Increase matrix by one column and row.
  * Copy the previous matrix into the center, fill the rest with zeros.
  */
-export function increaseMatrix(matrix: Array<Array<number>>): Array<Array<number>> {
+export function increaseMatrix(matrix: Weights): Weights {
     const halfPadding = 1;
 
     const rows = matrix.length;
     const cols = rows > 0 ? matrix[0].length : 0;
 
-    const newMatrix: Array<Array<number>> = [];
+    const newMatrix: Weights = [];
 
     for (let r = 0; r < rows + 2 * halfPadding; ++r) {
-        const newRow: Array<number> = [];
+        const newRow: Array<number | null> = [];
 
         for (let c = 0; c < cols + 2 * halfPadding; ++c) {
             if (r < halfPadding || r > rows || c < halfPadding || c > cols) {
@@ -400,7 +255,7 @@ export function increaseMatrix(matrix: Array<Array<number>>): Array<Array<number
  *
  * Do nothing if matrix is already 1x1.
  */
-export function decreaseMatrix(matrix: Array<Array<number>>): Array<Array<number>> {
+export function decreaseMatrix(matrix: Weights): Weights {
     const halfPadding = 1;
 
     const rows = matrix.length;
@@ -410,7 +265,7 @@ export function decreaseMatrix(matrix: Array<Array<number>>): Array<Array<number
         return matrix;
     }
 
-    const newMatrix: Array<Array<number>> = [];
+    const newMatrix: Weights = [];
 
     for (let r = halfPadding; r < rows - halfPadding; ++r) {
         newMatrix.push([]);
@@ -424,7 +279,7 @@ export function decreaseMatrix(matrix: Array<Array<number>>): Array<Array<number
 /**
  * Rotate the matrix by 90 degrees.
  */
-export function rotateMatrixClockwise(matrix: Array<Array<number>>): Array<Array<number>> {
+export function rotateMatrixClockwise(matrix: Weights): Weights {
     const rows = matrix.length;
     const cols = rows > 0 ? matrix[0].length : 0;
 
@@ -432,7 +287,7 @@ export function rotateMatrixClockwise(matrix: Array<Array<number>>): Array<Array
         return matrix;
     }
 
-    const newMatrix: Array<Array<number>> = [];
+    const newMatrix: Weights = [];
 
     for (let c = 0; c < cols; ++c) {
         newMatrix.push([]);
@@ -444,80 +299,44 @@ export function rotateMatrixClockwise(matrix: Array<Array<number>>): Array<Array
     return newMatrix;
 }
 
-const correctNeighborhoodDimensions = (
-    control: AbstractControl,
-): {
-    emptyDimensions?: true;
-    dimensionsNotOdd?: true;
-    dimensionsNegative?: true;
-    dimensionsNotInteger?: true;
-    valuesMissing?: true;
-} | null => {
-    const neighborhoodType: AbstractControl<NeighborhoodType> | null = control.get('type');
-
-    if (!neighborhoodType) {
-        return null;
-    }
-
+/**
+ * The reason why the neighborhood is invalid, if it is.
+ */
+export function neighborhoodError(
+    neighborhoodType: NeighborhoodType,
+    weights: Weights,
+    dimensions: {x: number | null; y: number | null},
+): string | undefined {
     let rows: number;
     let cols: number;
-    let values: Array<number> = [];
+    let values: Array<number | null> = [];
 
-    switch (neighborhoodType.value) {
-        case 'weightsMatrix': {
-            const weightsMatrixForm: AbstractControl<FormArray<FormControl<number>>> | null = control.get('weights');
-
-            if (!weightsMatrixForm || !(weightsMatrixForm instanceof FormArray)) {
-                rows = cols = 0;
-                break;
-            }
-
-            const weights = weightsMatrixForm.value as Array<Array<number>>;
+    switch (neighborhoodType) {
+        case 'weightsMatrix':
             rows = weights.length;
             cols = rows > 0 ? weights[0].length : 0;
-
             values = weights.flat();
-
             break;
-        }
-        case 'rectangle': {
-            const dimensionsForm: AbstractControl<FormControl<number>> | null = control.get('dimensions');
-
-            if (!dimensionsForm || !(dimensionsForm instanceof FormArray)) {
-                rows = cols = 0;
-                break;
-            }
-
-            const dimensions = dimensionsForm.value as [number, number];
-            rows = dimensions[0];
-            cols = dimensions[1];
-
+        case 'rectangle':
+            rows = dimensions.x ?? 0;
+            cols = dimensions.y ?? 0;
             break;
-        }
-        default: {
-            rows = cols = 0;
-        }
     }
 
     if (!rows || !cols) {
-        return {emptyDimensions: true};
+        return 'Dimensions must not be empty';
     }
-
     if (rows < 0 || cols < 0) {
-        return {dimensionsNegative: true};
+        return 'Dimensions must be positive';
     }
-
     if (!Number.isInteger(rows) || !Number.isInteger(cols)) {
-        return {dimensionsNotInteger: true};
+        return 'Dimensions must be integer values';
     }
-
     if (rows % 2 === 0 || cols % 2 === 0) {
-        return {dimensionsNotOdd: true};
+        return 'Dimensions must be odd';
     }
-
-    if (values.some((value) => !Number.isFinite(value))) {
-        return {valuesMissing: true};
+    if (values.some((value) => value === null || !Number.isFinite(value))) {
+        return 'Some values are missing or no numbers';
     }
-
-    return null;
-};
+    return undefined;
+}

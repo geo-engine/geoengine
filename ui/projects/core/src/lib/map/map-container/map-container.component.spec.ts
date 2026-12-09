@@ -1,4 +1,4 @@
-import {Component, signal} from '@angular/core';
+import {Component, output, signal} from '@angular/core';
 import {TestBed} from '@angular/core/testing';
 import {By} from '@angular/platform-browser';
 import {defaults as defaultInteractions, DoubleClickZoom} from 'ol/interaction';
@@ -58,6 +58,7 @@ describe('setMapDoubleClickZoom', () => {
 })
 class TestLayerComponent {
     readonly isVisible = signal(false);
+    readonly dataLoaded = output<void>();
 }
 
 @Component({

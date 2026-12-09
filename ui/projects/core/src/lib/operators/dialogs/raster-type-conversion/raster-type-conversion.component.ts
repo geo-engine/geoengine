@@ -1,29 +1,32 @@
-import {AsyncPipe} from '@angular/common';
-import {AfterViewInit, ChangeDetectionStrategy, Component, inject} from '@angular/core';
-import {FormControl, FormBuilder, FormGroup, Validators, FormsModule, ReactiveFormsModule} from '@angular/forms';
+import {ChangeDetectionStrategy, Component, computed, inject, signal} from '@angular/core';
+import {form, FormField, FormRoot, required} from '@angular/forms/signals';
 import {MatOption} from '@angular/material/autocomplete';
 import {MatIconButton, MatButton} from '@angular/material/button';
 import {MatIcon} from '@angular/material/icon';
 import {MatFormField, MatLabel, MatHint} from '@angular/material/input';
 import {MatSelect} from '@angular/material/select';
-import {Layer} from 'ol/layer';
-import {from, Observable} from 'rxjs';
-import {map, mergeMap} from 'rxjs/operators';
-import {ProcessingGraph, RasterOperator} from '@geoengine/api-client';
+import {RasterOperator, RasterTypeConversionParameters} from '@geoengine/api-client';
 import {
+    errorToText,
+    geoengineValidators,
+    Layer,
     NotificationService,
     RasterDataType,
     RasterDataTypes,
     RasterLayer,
     ResultTypes,
-    geoengineValidators,
-    errorMessage,
 } from '@geoengine/common';
 import {PanelHeaderComponent} from '../../../panel/panel-header/panel-header.component';
 import {ProjectService} from '../../../project/project.service';
 import {LayerSelectionComponent} from '../helpers/layer-selection/layer-selection.component';
 import {OperatorDialogContainerComponent} from '../helpers/operator-dialog-container/operator-dialog-container.component';
 import {OperatorOutputNameComponent} from '../helpers/operator-output-name/operator-output-name.component';
+
+interface RasterTypeConversionModel {
+    layer: Layer | null;
+    dataType: RasterDataType;
+    name: string;
+}
 
 @Component({
     selector: 'geoengine-raster-type-conversion',
@@ -32,8 +35,8 @@ import {OperatorOutputNameComponent} from '../helpers/operator-output-name/opera
     changeDetection: ChangeDetectionStrategy.OnPush,
     imports: [
         PanelHeaderComponent,
-        FormsModule,
-        ReactiveFormsModule,
+        FormRoot,
+        FormField,
         OperatorDialogContainerComponent,
         MatIconButton,
         MatIcon,
@@ -45,80 +48,63 @@ import {OperatorOutputNameComponent} from '../helpers/operator-output-name/opera
         OperatorOutputNameComponent,
         MatHint,
         MatButton,
-        AsyncPipe,
     ],
 })
-export class RasterTypeConversionComponent implements AfterViewInit {
+export class RasterTypeConversionComponent {
     private readonly projectService = inject(ProjectService);
     private readonly notificationService = inject(NotificationService);
-    private readonly formBuilder = inject(FormBuilder);
 
     readonly inputTypes = [ResultTypes.RASTER];
     readonly rasterDataTypes = RasterDataTypes.ALL_DATATYPES;
 
-    form: FormGroup;
-    disallowSubmit: Observable<boolean>;
+    readonly model = signal<RasterTypeConversionModel>({layer: null, dataType: this.rasterDataTypes[0], name: ''});
+    readonly form = form(
+        this.model,
+        (path) => {
+            required(path.layer);
+            required(path.dataType);
+            required(path.name);
+            geoengineValidators.notOnlyWhitespace2(path.name);
+        },
+        {submission: {action: async (): Promise<void> => this.add()}},
+    );
 
-    constructor() {
-        this.form = this.formBuilder.group({
-            name: ['', [Validators.required, geoengineValidators.notOnlyWhitespace]],
-            layer: new FormControl<Layer | null>(null, {validators: Validators.required}),
-            dataType: new FormControl(this.rasterDataTypes[0], {
-                nonNullable: true,
-                validators: [Validators.required],
-            }),
-        });
-        this.disallowSubmit = this.form.statusChanges.pipe(map((status) => status !== 'VALID'));
-    }
+    readonly nameSuggestion = computed(() => {
+        const {layer, dataType} = this.model();
+        return layer ? `${layer.name} as ${dataType.toString()}` : '';
+    });
 
-    ngAfterViewInit(): void {
-        setTimeout(() => {
-            this.form.updateValueAndValidity();
-            this.form.controls['layer'].updateValueAndValidity();
-            this.form.controls['dataType'].updateValueAndValidity();
-        });
-    }
+    async add(): Promise<void> {
+        const {layer, dataType, name} = this.model();
+        if (!(layer instanceof RasterLayer)) {
+            return;
+        }
 
-    add(): void {
-        const inputLayer = this.form.controls['layer'].value as RasterLayer;
-        const outputName = this.form.controls['name'].value as string;
-
-        const outputDataType = this.form.controls['dataType'].value as RasterDataType;
-
-        from(this.projectService.getProcessingGraph(inputLayer.workflowId))
-            .pipe(
-                mergeMap((inputWorkflow: ProcessingGraph) =>
-                    this.projectService.registerProcessingGraph({
-                        type: 'Raster',
-                        operator: {
-                            type: 'RasterTypeConversion',
-                            params: {
-                                outputDataType: outputDataType.getCode() as
-                                    'U8' | 'U16' | 'U32' | 'U64' | 'I8' | 'I16' | 'I32' | 'I64' | 'F32' | 'F64',
-                            },
-                            sources: {
-                                raster: inputWorkflow.operator as RasterOperator,
-                            },
-                        },
-                    }),
-                ),
-                mergeMap((workflowId) =>
-                    this.projectService.addLayer(
-                        new RasterLayer({
-                            processingGraphId: workflowId,
-                            name: outputName,
-                            symbology: inputLayer.symbology.clone(),
-                            isLegendVisible: false,
-                            isVisible: true,
-                        }),
-                    ),
-                ),
-            )
-            .subscribe(
-                () => {
-                    // success
+        try {
+            const inputWorkflow = await this.projectService.getProcessingGraph(layer.workflowId);
+            const workflowId = await this.projectService.registerProcessingGraph({
+                type: 'Raster',
+                operator: {
+                    type: 'RasterTypeConversion',
+                    params: {
+                        outputDataType: dataType.getCode() as RasterTypeConversionParameters['outputDataType'],
+                    },
+                    sources: {
+                        raster: inputWorkflow.operator as RasterOperator,
+                    },
                 },
-                (error) => this.notificationService.error(errorMessage(error)),
+            });
+            await this.projectService.addLayer(
+                new RasterLayer({
+                    processingGraphId: workflowId,
+                    name,
+                    symbology: layer.symbology.clone(),
+                    isLegendVisible: false,
+                    isVisible: true,
+                }),
             );
+        } catch (error) {
+            this.notificationService.error(await errorToText(error, 'Could not add the layer'));
+        }
     }
 }

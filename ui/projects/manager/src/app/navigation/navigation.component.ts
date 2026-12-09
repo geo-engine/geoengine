@@ -1,12 +1,9 @@
-import {BreakpointObserver, Breakpoints} from '@angular/cdk/layout';
-import {AsyncPipe} from '@angular/common';
-import {Component, inject, input, ChangeDetectionStrategy} from '@angular/core';
+import {Breakpoints} from '@angular/cdk/layout';
+import {Component, DestroyRef, inject, input, ChangeDetectionStrategy, signal} from '@angular/core';
 import {MatNavList, MatListItem} from '@angular/material/list';
 import {MatSidenavContainer, MatSidenav, MatSidenavContent} from '@angular/material/sidenav';
 import {MatToolbar} from '@angular/material/toolbar';
 import {Router} from '@angular/router';
-import {Observable} from 'rxjs';
-import {map, shareReplay} from 'rxjs/operators';
 import {UserService} from '@geoengine/common';
 import {AppConfig} from '../app-config.service';
 import {DatasetsComponent} from '../datasets/datasets.component';
@@ -33,26 +30,29 @@ export enum NavigationType {
         MatSidenavContent,
         DatasetsComponent,
         LayersComponent,
-        AsyncPipe,
         ProvidersComponent,
     ],
 })
 export class NavigationComponent {
-    private breakpointObserver = inject(BreakpointObserver);
     private userService = inject(UserService);
     private router = inject(Router);
     readonly config = inject<AppConfig>(AppConfig);
 
     readonly logoutNavigation = input('/signin');
 
-    isHandset$: Observable<boolean> = this.breakpointObserver.observe(Breakpoints.Handset).pipe(
-        map((result) => result.matches),
-        shareReplay(),
-    );
+    private readonly handsetQuery = window.matchMedia(Breakpoints.Handset);
+    /** Whether the screen is the one of a phone */
+    readonly isHandset = signal(this.handsetQuery.matches);
 
     NavigationType = NavigationType;
 
     selectedType: NavigationType = NavigationType.Datasets;
+
+    constructor() {
+        const onChange = (event: MediaQueryListEvent): void => this.isHandset.set(event.matches);
+        this.handsetQuery.addEventListener('change', onChange);
+        inject(DestroyRef).onDestroy(() => this.handsetQuery.removeEventListener('change', onChange));
+    }
 
     async logout(): Promise<void> {
         await this.userService.logout();

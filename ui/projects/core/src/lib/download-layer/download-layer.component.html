@@ -34,7 +34,7 @@
                     </div>
                 </div>
 
-                <button class="geoengine-tertiary" mat-flat-button (click)="selectBox()" [disabled]="isSelectingBox">
+                <button type="button" class="geoengine-tertiary" mat-flat-button (click)="selectBox()" [disabled]="isSelectingBox">
                     Select region on the map
                 </button>
             </mat-card-content>
@@ -51,7 +51,7 @@
                     [allowRanges]="config.TIME.ALLOW_RANGES"
                     formControlName="timeInterval"
                     (input)="setEditedTime()"
-                ></geoengine-time-interval-input>
+                />
             </mat-card-content>
         </mat-card>
 
@@ -115,6 +115,6 @@
         </mat-card>
     </div>
     <div class="actions">
-        <button type="submit" mat-flat-button [disabled]="form.invalid" (click)="download()">Download</button>
+        <button type="submit" mat-flat-button [disabled]="form.invalid || isDownloading()" (click)="download()">Download</button>
     </div>
 </form>

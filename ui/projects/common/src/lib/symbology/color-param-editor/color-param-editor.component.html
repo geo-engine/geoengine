@@ -1,8 +1,4 @@
-<geoengine-color-attribute-input
-    [readonlyAttribute]="true"
-    attributePlaceholder="Default Color"
-    [(ngModel)]="defaultColorAttribute"
-></geoengine-color-attribute-input>
+<geoengine-color-attribute-input [readonlyAttribute]="true" attributePlaceholder="Default Color" [(ngModel)]="defaultColorAttribute" />
 
 <mat-form-field appearance="fill">
     <mat-label>Derive color from attribute</mat-label>
@@ -23,18 +19,14 @@
             <mat-option value="palette">palette</mat-option>
         </mat-select>
     </mat-form-field>
-    @for (breakpoint of colorizerBreakpoints; track identify(i, breakpoint); let i = $index) {
+    @for (breakpoint of colorizerBreakpoints; track identify($index, breakpoint)) {
         <div>
-            <geoengine-color-breakpoint
-                [ngModel]="breakpoint"
-                (ngModelChange)="updateBreakpointAt(i, $event)"
-                fxFlex
-            ></geoengine-color-breakpoint>
+            <geoengine-color-breakpoint [ngModel]="breakpoint" (ngModelChange)="updateBreakpointAt($index, $event)" fxFlex />
             <span>
-                <button mat-icon-button (click)="addBreakpointAt(i)">
+                <button type="button" mat-icon-button (click)="addBreakpointAt($index)">
                     <mat-icon aria-label="Add row">add_circle_outline</mat-icon>
                 </button>
-                <button mat-icon-button [disabled]="colorizerBreakpoints.length <= 1" (click)="removeBreakpointAt(i)">
+                <button type="button" mat-icon-button [disabled]="$count <= 1" (click)="removeBreakpointAt($index)">
                     <mat-icon aria-label="Delete row">remove_circle_outline</mat-icon>
                 </button>
             </span>

@@ -1,6 +1,4 @@
-import {HttpEventType} from '@angular/common/http';
-import {ChangeDetectionStrategy, Component, effect, inject, input, OnInit} from '@angular/core';
-import {toSignal} from '@angular/core/rxjs-interop';
+import {ChangeDetectionStrategy, Component, effect, inject, input, OnInit, signal} from '@angular/core';
 import {FormControl, FormGroup, ValidatorFn, Validators, FormsModule, ReactiveFormsModule} from '@angular/forms';
 import {MatOption} from '@angular/material/autocomplete';
 import {MatButton} from '@angular/material/button';
@@ -8,14 +6,19 @@ import {MatCard, MatCardHeader, MatCardTitle, MatCardSubtitle, MatCardContent} f
 import {MatFormField, MatLabel, MatInput, MatHint} from '@angular/material/input';
 import {MatSelect} from '@angular/material/select';
 import moment from 'moment';
-import {combineLatest, defer, mergeMap} from 'rxjs';
-import {TypedResultDescriptor} from '@geoengine/api-client';
+import {
+    OGCWCSApi,
+    OGCWFSApi,
+    RasterResultDescriptor,
+    TypedResultDescriptor,
+    WcsHandlerRequest,
+    WfsHandlerRequest,
+} from '@geoengine/api-client';
 import {
     Layer,
     SpatialReference,
     Time,
     olExtentToTuple,
-    extentToBboxDict,
     geoengineValidators,
     TimeInterval,
     UserService,
@@ -24,10 +27,9 @@ import {
     FxFlexDirective,
     FxLayoutGapDirective,
     CommonModule,
-    errorMessage,
+    errorToText,
+    unixTimestampToIsoString,
 } from '@geoengine/common';
-import {RasterResultDescriptorDict, WcsParamsDict, WfsParamsDict} from '../backend/backend.model';
-import {BackendService} from '../backend/backend.service';
 import {CoreConfig} from '../config.service';
 import {MapService} from '../map/map.service';
 import {PanelHeaderComponent} from '../panel/panel-header/panel-header.component';
@@ -77,7 +79,6 @@ export interface DownloadLayerForm {
     ],
 })
 export class DownloadLayerComponent implements OnInit {
-    protected readonly backend = inject(BackendService);
     protected readonly projectService = inject(ProjectService);
     protected readonly userService = inject(UserService);
     protected readonly mapService = inject(MapService);
@@ -95,13 +96,14 @@ export class DownloadLayerComponent implements OnInit {
     form: FormGroup<DownloadLayerForm>;
 
     isSelectingBox = false;
+    readonly isDownloading = signal(false);
 
     private editedExtent = false;
     private editedResolution = false;
     private editedTime = false;
 
     private readonly projectTime = this.projectService.time;
-    private readonly viewportSize = toSignal(this.mapService.getViewportSizeStream());
+    private readonly viewportSize = this.mapService.viewportSize;
 
     constructor() {
         // initialize with the current time to have a defined value
@@ -146,7 +148,7 @@ export class DownloadLayerComponent implements OnInit {
             }),
         });
 
-        this.updateRegionByExtent(olExtentToTuple(this.mapService.getViewportSize().extent));
+        this.updateRegionByExtent(olExtentToTuple(this.mapService.viewportSize().extent));
 
         effect(() => {
             const t = this.projectTime();
@@ -213,84 +215,39 @@ export class DownloadLayerComponent implements OnInit {
         });
     }
 
-    download(): void {
-        if (this.form.invalid) {
+    async download(): Promise<void> {
+        const sref = this.projectService.spatialReference();
+        if (this.form.invalid || !sref || this.isDownloading()) {
             return;
         }
 
-        if (this.layer().layerType === 'raster') {
-            this.rasterDownload();
-        } else if (this.layer().layerType === 'vector') {
-            this.vectorDownload();
+        const layer = this.layer();
+        this.isDownloading.set(true);
+        try {
+            const resultDescriptor = await this.projectService.getProcessingGraphMetaData(layer.workflowId);
+            const file =
+                layer.layerType === 'raster'
+                    ? await this.rasterFile(layer, sref, resultDescriptor)
+                    : await this.vectorFile(layer, sref, resultDescriptor);
+            downloadFile(file);
+        } catch (error) {
+            this.notificationService.error(`File download failed: ${await errorToText(error, 'Unknown error')}`);
+        } finally {
+            this.isDownloading.set(false);
         }
     }
 
-    private rasterDownload(): void {
-        const sref = this.projectService.spatialReference();
-        if (!sref) return;
-
-        combineLatest([
-            defer(() => this.userService.getSessionToken()),
-            this.projectService.getProcessingGraphMetaData(this.layer().workflowId),
-        ])
-            .pipe(
-                mergeMap(([sessionToken, resultDescriptor]) => {
-                    const params: WcsParamsDict = this.makeWcsParams(sref, resultDescriptor);
-
-                    return this.backend.downloadRasterLayer(this.layer().workflowId, sessionToken, params);
-                }),
-            )
-            .subscribe({
-                next: (event) => {
-                    if (event.type !== HttpEventType.Response || event.body === null) {
-                        return;
-                    }
-
-                    const tiffFile = new File([event.body], `${this.layer.name}.tiff`);
-                    const url = window.URL.createObjectURL(tiffFile);
-
-                    // trigger download
-                    const anchor = document.createElement('a');
-                    anchor.href = url;
-                    anchor.download = tiffFile.name;
-                    anchor.click();
-                },
-                error: (error) => {
-                    this.notificationService.error(`File download failed: ${errorMessage(error)}`);
-                },
-            });
+    private async rasterFile(layer: Layer, sref: SpatialReference, resultDescriptor: TypedResultDescriptor): Promise<File> {
+        const wcsApi = await this.userService.api(OGCWCSApi);
+        // the generated client reads the response as text, which would break the GeoTIFF
+        const response = await wcsApi.wcsHandlerRaw(this.makeWcsParams(layer, sref, resultDescriptor));
+        return new File([await response.raw.blob()], `${layer.name}.tiff`);
     }
 
-    private vectorDownload(): void {
-        const sref = this.projectService.spatialReference();
-        if (!sref) return;
-
-        combineLatest([
-            defer(() => this.userService.getSessionToken()),
-            this.projectService.getProcessingGraphMetaData(this.layer().workflowId),
-        ])
-            .pipe(
-                mergeMap(([sessionToken, resultDescriptor]) => {
-                    const params: WfsParamsDict = this.makeWfsParams(sref, resultDescriptor);
-
-                    return this.backend.wfsGetFeature(params, sessionToken);
-                }),
-            )
-            .subscribe({
-                next: (json) => {
-                    const jsonFile = new File([JSON.stringify(json)], `${this.layer.name}.json`);
-                    const url = window.URL.createObjectURL(jsonFile);
-
-                    // trigger download
-                    const anchor = document.createElement('a');
-                    anchor.href = url;
-                    anchor.download = jsonFile.name;
-                    anchor.click();
-                },
-                error: (error) => {
-                    this.notificationService.error(`File download failed: ${errorMessage(error)}`);
-                },
-            });
+    private async vectorFile(layer: Layer, sref: SpatialReference, resultDescriptor: TypedResultDescriptor): Promise<File> {
+        const wfsApi = await this.userService.api(OGCWFSApi);
+        const geoJson = await wfsApi.wfsHandler(this.makeWfsParams(layer, sref, resultDescriptor));
+        return new File([JSON.stringify(geoJson)], `${layer.name}.json`);
     }
 
     private updateRegionByExtent(extent: [number, number, number, number]): void {
@@ -305,18 +262,15 @@ export class DownloadLayerComponent implements OnInit {
         this.form.controls['inputResolutionY'].setValue(resolution);
     }
 
-    private makeWcsParams(sref: SpatialReference, resultDescriptor: TypedResultDescriptor): WcsParamsDict {
+    private makeWcsParams(layer: Layer, sref: SpatialReference, resultDescriptor: TypedResultDescriptor): WcsHandlerRequest {
         const wcsUrn = sref.wcsUrn();
         if (!wcsUrn) {
-            this.notificationService.error('Could not determine WCS URN for spatial reference');
             throw new Error('Could not determine WCS URN for spatial reference');
         }
 
         if (resultDescriptor.type !== 'raster') {
             throw new Error('Result descriptor is not of type raster');
         }
-
-        const rasterRd = resultDescriptor as RasterResultDescriptorDict;
 
         const [minX, maxX, minY, maxY] = [
             this.form.controls['bboxMinX'].value,
@@ -329,67 +283,57 @@ export class DownloadLayerComponent implements OnInit {
 
         const time = this.formToTime();
 
-        const resolution = this.formToResolution(rasterRd);
+        const resolution = this.formToResolution(sref, resultDescriptor);
 
-        const params: WcsParamsDict = {
+        return {
+            processingGraph: layer.workflowId,
             service: 'WCS',
             request: 'GetCoverage',
             version: '1.1.1',
-            identifier: this.layer().workflowId,
+            identifier: layer.workflowId,
             boundingbox: `${bboxOgc},${wcsUrn}`,
             format: 'image/tiff',
             gridbasecrs: wcsUrn,
-            gridcs: 'urn:ogc:def:cs:OGC:0.0:Grid2dSquareCS',
-            gridtype: 'urn:ogc:def:method:WCS:1.1:2dSimpleGrid',
             gridorigin: gridOriginAsOgcString(minX, maxY, sref.srsString),
             gridoffsets: gridOffsetsAsOgcString(resolution.x, resolution.y, sref.srsString),
             time: time.asRequestString(),
         };
-        return params;
     }
 
-    private makeWfsParams(sref: SpatialReference, resultDescriptor: TypedResultDescriptor): WfsParamsDict {
+    private makeWfsParams(layer: Layer, sref: SpatialReference, resultDescriptor: TypedResultDescriptor): WfsHandlerRequest {
         if (resultDescriptor.type !== 'vector') {
             throw new Error('Result descriptor is not of type vector');
         }
 
-        const extent: [number, number, number, number] = [
+        const bbox = [
             this.form.controls['bboxMinX'].value,
             this.form.controls['bboxMinY'].value,
             this.form.controls['bboxMaxX'].value,
             this.form.controls['bboxMaxY'].value,
-        ];
-
-        const bbox = extentToBboxDict(extent);
+        ].join(',');
 
         const time = this.formToTime().toDict();
 
         return {
-            bbox: bbox,
-            time: time,
+            processingGraph: layer.workflowId,
+            service: 'WFS',
+            version: '2.0.0',
+            request: 'GetFeature',
+            typeNames: layer.workflowId,
+            bbox,
+            time: `${unixTimestampToIsoString(time.start)}/${unixTimestampToIsoString(time.end)}`,
             srsName: sref.srsString,
-            workflowId: this.layer().workflowId,
         };
     }
 
-    private formToResolution(rasterRd?: RasterResultDescriptorDict): {x: number; y: number} {
-        const inputResolution = this.form.controls['inputResolution'].value;
-
-        let resolution = {x: 1.0, y: 1.0};
-
-        if (inputResolution === 'source' && rasterRd) {
-            if (!rasterRd.resolution) {
-                // TODO: do not allow selecting this in the first place, if no resolution is defined
-                throw new Error('Source resolution is not defined');
-            }
-            resolution = rasterRd.resolution;
-        } else if (inputResolution === 'value') {
-            resolution = {
-                x: this.form.controls['inputResolutionX'].value,
-                y: this.form.controls['inputResolutionY'].value,
-            };
+    private formToResolution(sref: SpatialReference, resultDescriptor: RasterResultDescriptor): {x: number; y: number} {
+        if (this.form.controls['inputResolution'].value === 'source') {
+            return sourceResolution(sref, resultDescriptor);
         }
-        return resolution;
+        return {
+            x: this.form.controls['inputResolutionX'].value,
+            y: this.form.controls['inputResolutionY'].value,
+        };
     }
 
     private formToTime(): Time {
@@ -415,4 +359,28 @@ export class DownloadLayerComponent implements OnInit {
 
         return geoengineValidators.conditionalValidator(validator, () => this.form?.get('inputResolution')?.value === 'value');
     }
+}
+
+/**
+ * The resolution of the source of a raster in the spatial reference of the download.
+ *
+ * It exists only if the raster is in the same spatial reference, since the backend does not tell the resolution in another one.
+ */
+export function sourceResolution(sref: SpatialReference, resultDescriptor: RasterResultDescriptor): {x: number; y: number} {
+    if (resultDescriptor.spatialReference !== sref.srsString) {
+        throw new Error(`The source resolution exists only in the projection of the layer (${resultDescriptor.spatialReference})`);
+    }
+    const {xPixelSize, yPixelSize} = resultDescriptor.spatialGrid.spatialGrid.geoTransform;
+    return {x: Math.abs(xPixelSize), y: Math.abs(yPixelSize)};
+}
+
+/** Lets the browser download a file */
+function downloadFile(file: File): void {
+    const url = window.URL.createObjectURL(file);
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = file.name;
+    anchor.click();
+    // the browser reads the file after the click
+    setTimeout(() => window.URL.revokeObjectURL(url));
 }

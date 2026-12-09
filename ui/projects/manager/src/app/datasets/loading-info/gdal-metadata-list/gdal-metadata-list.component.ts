@@ -97,8 +97,7 @@ export class GdalMetadataListComponent implements OnChanges {
 
     selectedTimeSlice = 0;
 
-    // eslint-disable-next-line @typescript-eslint/no-misused-promises, @typescript-eslint/require-await
-    async ngOnChanges(changes: SimpleChanges): Promise<void> {
+    ngOnChanges(changes: SimpleChanges): void {
         const metaData = this.metaData();
         if (changes.metaData && metaData) {
             this.setUpFormFromMetaData(metaData);

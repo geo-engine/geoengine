@@ -1,39 +1,56 @@
 import {TitleCasePipe} from '@angular/common';
-import {ChangeDetectionStrategy, Component, computed, effect, inject, input, OnDestroy, output, signal} from '@angular/core';
-import {FormBuilder, FormControl, FormGroup, Validators, FormsModule, ReactiveFormsModule} from '@angular/forms';
+import {ChangeDetectionStrategy, Component, computed, effect, inject, input, linkedSignal, output, signal, untracked} from '@angular/core';
+import {apply, disabled, form, FormField, max, min, required, schema, validate} from '@angular/forms/signals';
 import {MatButton} from '@angular/material/button';
 import {MatCard, MatCardHeader, MatCardTitleGroup, MatCardTitle, MatCardSubtitle, MatCardContent} from '@angular/material/card';
 import {MatIcon} from '@angular/material/icon';
 import {MatFormField, MatLabel, MatInput, MatError} from '@angular/material/input';
 import {MatProgressSpinner} from '@angular/material/progress-spinner';
-import {Subscription} from 'rxjs';
 import {Statistics} from '@geoengine/api-client';
-import {Color, TRANSPARENT} from '../../colors/color';
+import {Color} from '../../colors/color';
 import {UUID} from '../../datasets/dataset.model';
 import {VegaChartData} from '../../plots/plot.model';
 import {PlotsService} from '../../plots/plots.service';
 import {statisticsFromPlotData} from '../../plots/statistics';
 import {ProcessingGraphsService} from '../../processing-graphs/processing-graphs.service';
-import {geoengineValidators} from '../../util/form.validators';
 import {SymbologyQueryParams, MultiBandRasterColorizer} from '../symbology.model';
 
-interface RgbSettingsForm {
-    red: FormGroup<{
-        min: FormControl<number>;
-        max: FormControl<number>;
-        scale: FormControl<number>;
-    }>;
-    green: FormGroup<{
-        min: FormControl<number>;
-        max: FormControl<number>;
-        scale: FormControl<number>;
-    }>;
-    blue: FormGroup<{
-        min: FormControl<number>;
-        max: FormControl<number>;
-        scale: FormControl<number>;
-    }>;
-    noDataColor: FormControl<Color>;
+interface ChannelModel {
+    min: number | null;
+    max: number | null;
+    scale: number | null;
+}
+
+interface RgbSettingsModel {
+    red: ChannelModel;
+    green: ChannelModel;
+    blue: ChannelModel;
+    noDataColor: Color;
+}
+
+const channelSchema = schema<ChannelModel>((path) => {
+    required(path.min);
+    required(path.max);
+    validate(path.max, (ctx) => {
+        const minimum = ctx.valueOf(path.min);
+        const maximum = ctx.value();
+        return minimum !== null && maximum !== null && minimum >= maximum
+            ? {kind: 'minOverMax', message: 'The min value must be smaller than the max value.'}
+            : null;
+    });
+    required(path.scale);
+    const scaleMessage = 'The scaling factor must be between 0 and 1.';
+    min(path.scale, 0, {message: scaleMessage});
+    max(path.scale, 1, {message: scaleMessage});
+});
+
+function rgbSettings(colorizer: MultiBandRasterColorizer): RgbSettingsModel {
+    return {
+        red: {min: colorizer.redMin, max: colorizer.redMax, scale: colorizer.redScale},
+        green: {min: colorizer.greenMin, max: colorizer.greenMax, scale: colorizer.greenScale},
+        blue: {min: colorizer.blueMin, max: colorizer.blueMax, scale: colorizer.blueScale},
+        noDataColor: colorizer.noDataColor,
+    };
 }
 
 type RgbColorName = 'red' | 'green' | 'blue';
@@ -54,8 +71,7 @@ type RgbColorName = 'red' | 'green' | 'blue';
         MatCardSubtitle,
         MatIcon,
         MatCardContent,
-        FormsModule,
-        ReactiveFormsModule,
+        FormField,
         MatFormField,
         MatLabel,
         MatInput,
@@ -65,8 +81,7 @@ type RgbColorName = 'red' | 'green' | 'blue';
         TitleCasePipe,
     ],
 })
-export class RasterMultibandSymbologyEditorComponent implements OnDestroy {
-    private readonly formBuilder = inject(FormBuilder);
+export class RasterMultibandSymbologyEditorComponent {
     private readonly processingGraphsService = inject(ProcessingGraphsService);
     private readonly plotsService = inject(PlotsService);
 
@@ -99,119 +114,42 @@ export class RasterMultibandSymbologyEditorComponent implements OnDestroy {
         ];
     });
 
-    readonly form: FormGroup<RgbSettingsForm>;
-    readonly formSubscription: Subscription;
-
     readonly isLoadingRasterStats = signal(false);
 
-    /**
-     * Set up the form and disable it if the raster stats are loading
-     */
+    readonly model = linkedSignal(() => rgbSettings(this.colorizer()));
+    readonly form = form(this.model, (path) => {
+        for (const channel of [path.red, path.green, path.blue]) {
+            apply(channel, channelSchema);
+            disabled(channel, () => this.isLoadingRasterStats());
+        }
+    });
+
     constructor() {
-        const formBuilder = this.formBuilder.nonNullable;
-        this.form = new FormGroup<RgbSettingsForm>({
-            red: formBuilder.group(
-                {
-                    min: formBuilder.control(0, Validators.required),
-                    max: formBuilder.control(255, Validators.required),
-                    scale: formBuilder.control(1, [Validators.required, Validators.min(0), Validators.max(1)]),
-                },
-                {
-                    validators: geoengineValidators.minAndMax('min', 'max', {
-                        checkBothExist: true,
-                        mustNotEqual: true,
-                    }),
-                },
-            ),
-            green: formBuilder.group(
-                {
-                    min: formBuilder.control(0, Validators.required),
-                    max: formBuilder.control(255, Validators.required),
-                    scale: formBuilder.control(1, [Validators.required, Validators.min(0), Validators.max(1)]),
-                },
-                {
-                    validators: geoengineValidators.minAndMax('min', 'max', {
-                        checkBothExist: true,
-                        mustNotEqual: true,
-                    }),
-                },
-            ),
-            blue: formBuilder.group(
-                {
-                    min: formBuilder.control(0, Validators.required),
-                    max: formBuilder.control(255, Validators.required),
-                    scale: formBuilder.control(1, [Validators.required, Validators.min(0), Validators.max(1)]),
-                },
-                {
-                    validators: geoengineValidators.minAndMax('min', 'max', {
-                        checkBothExist: true,
-                        mustNotEqual: true,
-                    }),
-                },
-            ),
-            noDataColor: formBuilder.control<Color>(TRANSPARENT, Validators.required),
-        });
+        effect(() => {
+            const {red, green, blue, noDataColor} = this.model();
+            if (this.form().invalid()) {
+                return;
+            }
 
-        this.formSubscription = this.form.valueChanges.subscribe({
-            next: (_value) => {
-                if (this.form.invalid) {
-                    return;
-                }
-
-                const value = this.form.getRawValue();
+            untracked(() => {
                 const colorizer = this.colorizer().withParams(
-                    value.red.min,
-                    value.red.max,
-                    value.red.scale,
-                    value.green.min,
-                    value.green.max,
-                    value.green.scale,
-                    value.blue.min,
-                    value.blue.max,
-                    value.blue.scale,
-                    value.noDataColor,
+                    red.min ?? 0,
+                    red.max ?? 0,
+                    red.scale ?? 0,
+                    green.min ?? 0,
+                    green.max ?? 0,
+                    green.scale ?? 0,
+                    blue.min ?? 0,
+                    blue.max ?? 0,
+                    blue.scale ?? 0,
+                    noDataColor,
                 );
 
                 if (!this.colorizer().equals(colorizer)) {
                     this.colorizerChange.emit(colorizer);
                 }
-            },
-        });
-
-        effect(() => {
-            const colorizer = this.colorizer();
-
-            this.form.setValue({
-                red: {
-                    min: colorizer.redMin,
-                    max: colorizer.redMax,
-                    scale: colorizer.redScale,
-                },
-                green: {
-                    min: colorizer.greenMin,
-                    max: colorizer.greenMax,
-                    scale: colorizer.greenScale,
-                },
-                blue: {
-                    min: colorizer.blueMin,
-                    max: colorizer.blueMax,
-                    scale: colorizer.blueScale,
-                },
-                noDataColor: colorizer.noDataColor,
             });
         });
-
-        effect(() => {
-            if (this.isLoadingRasterStats()) {
-                this.form.disable();
-            } else {
-                this.form.enable();
-            }
-        });
-    }
-
-    ngOnDestroy(): void {
-        this.formSubscription.unsubscribe();
     }
 
     async calculateRasterStats(): Promise<void> {
@@ -224,48 +162,50 @@ export class RasterMultibandSymbologyEditorComponent implements OnDestroy {
         }
 
         this.isLoadingRasterStats.set(true);
+        try {
+            const workflow = await this.processingGraphsService.getProcessingGraph(this.workflowId());
 
-        const workflow = await this.processingGraphsService.getProcessingGraph(this.workflowId());
-
-        if (workflow.type !== 'Raster') {
-            throw new Error('Expected a raster processing graph for multiband statistics.');
-        }
-
-        const bands = {red: this.band1(), green: this.band2(), blue: this.band3()};
-
-        const statsWorkflowId = await this.processingGraphsService.registerProcessingGraph({
-            type: 'Plot',
-            operator: {
-                type: 'Statistics',
-                params: {attributes: {type: 'names', values: [...new Set(Object.values(bands).map((band) => band.name))]}},
-                sources: {
-                    source: workflow.operator,
-                },
-            } as Statistics,
-        });
-
-        const plot = await this.plotsService.getPlot(
-            statsWorkflowId,
-            queryParams.bbox,
-            queryParams.time,
-            queryParams.resolution,
-            queryParams.spatialReference,
-        );
-
-        const statistics = statisticsFromPlotData(plot.data as VegaChartData);
-
-        const colors: Array<RgbColorName> = ['red', 'green', 'blue'];
-        for (const color of colors) {
-            const bandStatistics = statistics.get(bands[color].name);
-            if (bandStatistics?.min == null || bandStatistics.max == null) {
-                throw new Error(`Band ${bands[color].name} has no valid min/max values in the statistics`);
+            if (workflow.type !== 'Raster') {
+                throw new Error('Expected a raster processing graph for multiband statistics.');
             }
-            this.form.controls[color].controls.min.setValue(bandStatistics.min);
-            this.form.controls[color].controls.max.setValue(bandStatistics.max);
+
+            const bands = {red: this.band1(), green: this.band2(), blue: this.band3()};
+
+            const statsWorkflowId = await this.processingGraphsService.registerProcessingGraph({
+                type: 'Plot',
+                operator: {
+                    type: 'Statistics',
+                    params: {attributes: {type: 'names', values: [...new Set(Object.values(bands).map((band) => band.name))]}},
+                    sources: {
+                        source: workflow.operator,
+                    },
+                } as Statistics,
+            });
+
+            const plot = await this.plotsService.getPlot(
+                statsWorkflowId,
+                queryParams.bbox,
+                queryParams.time,
+                queryParams.resolution,
+                queryParams.spatialReference,
+            );
+
+            const statistics = statisticsFromPlotData(plot.data as VegaChartData);
+
+            const model = {...this.model()};
+            const colors: Array<RgbColorName> = ['red', 'green', 'blue'];
+            for (const color of colors) {
+                const bandStatistics = statistics.get(bands[color].name);
+                if (bandStatistics?.min == null || bandStatistics.max == null) {
+                    throw new Error(`Band ${bands[color].name} has no valid min/max values in the statistics`);
+                }
+                model[color] = {...model[color], min: bandStatistics.min, max: bandStatistics.max};
+            }
+
+            // all channels at once, so that only the complete colorizer is emitted
+            this.model.set(model);
+        } finally {
+            this.isLoadingRasterStats.set(false);
         }
-
-        this.form.updateValueAndValidity();
-
-        this.isLoadingRasterStats.set(false);
     }
 }

@@ -1,13 +1,13 @@
 <geoengine-panel-header>Column Range Filter</geoengine-panel-header>
 
-<form [formGroup]="form" (ngSubmit)="$event.preventDefault(); add()">
-    <geoengine-operator-dialog-container>
+<form [formRoot]="form">
+    <geoengine-operator-dialog-container [loading]="form().submitting()">
         <a mat-icon-button operatorInputIcon href="https://docs.geoengine.io/operators/columnrangefilter.html" target="_blank">
             <mat-icon>help_center</mat-icon>
         </a>
 
         <ng-container operatorInput>
-            <geoengine-layer-selection [types]="inputTypes" formControlName="layer"></geoengine-layer-selection>
+            <geoengine-layer-selection [types]="inputTypes" [formField]="form.layer" />
         </ng-container>
 
         <a mat-icon-button operatorParametersIcon href="https://docs.geoengine.io/operators/columnrangefilter.html" target="_blank">
@@ -16,12 +16,9 @@
 
         <ng-container operatorParameters>
             <!--    Filter Selection-->
-            <div formArrayName="filters">
+            <div>
                 <div fxLayout="row">
-                    <geoengine-dialog-section-heading
-                        title="Filter Selection"
-                        subtitle="Please select the filters you want to use."
-                    ></geoengine-dialog-section-heading>
+                    <geoengine-dialog-section-heading title="Filter Selection" subtitle="Please select the filters you want to use." />
                     <div fxFlex fxLayout="row" fxLayoutAlign="end">
                         <button type="button" (click)="addFilter(); accordion.closeAll()" mat-button>
                             <mat-icon>add_circle_outline</mat-icon>
@@ -30,12 +27,14 @@
                 </div>
 
                 <mat-accordion #accordion="matAccordion" multi="true">
-                    @for (filter of filters.controls; track filter; let filterIndex = $index) {
+                    @for (filter of form.filters; track $index; let filterIndex = $index) {
+                        @let filterAttribute = filter.attribute().value();
+                        @let histogramData = histogram(filterAttribute);
                         <div>
-                            <mat-expansion-panel expanded="true" [formGroupName]="filterIndex">
+                            <mat-expansion-panel expanded="true">
                                 <mat-expansion-panel-header>
                                     <mat-panel-title>Filter {{ filterIndex + 1 }}</mat-panel-title>
-                                    @if (filters.length > 1) {
+                                    @if (model().filters.length > 1) {
                                         <button type="button" (click)="removeFilter(filterIndex)" mat-button>
                                             <mat-icon>remove_circle_outline</mat-icon>
                                         </button>
@@ -46,70 +45,67 @@
                                     <geoengine-dialog-section-heading
                                         title="Attribute Selection"
                                         subtitle="Please select the attribute to filter."
-                                    ></geoengine-dialog-section-heading>
+                                    />
                                 </div>
                                 <div fxLayout="row">
                                     <mat-form-field>
                                         <mat-select
                                             placeholder="Attribute"
-                                            formControlName="attribute"
-                                            (valueChange)="changeAttributeValue($event, filterIndex)"
+                                            [formField]="filter.attribute"
+                                            (selectionChange)="resetRanges(filterIndex)"
                                         >
-                                            @for (attribute of attributes$ | async; track attribute) {
+                                            @for (attribute of attributes(); track attribute) {
                                                 <mat-option [value]="attribute">{{ attribute }}</mat-option>
                                             }
                                         </mat-select>
                                     </mat-form-field>
                                 </div>
                                 <!--            Range Selection-->
-                                <div formArrayName="ranges">
+                                <div>
                                     <div fxLayout="row">
                                         <geoengine-dialog-section-heading
                                             title="Range Selection"
                                             subtitle="Please select the ranges you want to filter for."
-                                        ></geoengine-dialog-section-heading>
+                                        />
                                         <div fxFlex fxLayout="row" fxLayoutAlign="end">
-                                            <button type="button" (click)="addRange(filterIndex, undefined)" mat-button>
+                                            <button type="button" (click)="addRange(filterIndex)" mat-button>
                                                 <mat-icon>add_circle_outline</mat-icon>
                                             </button>
                                         </div>
                                     </div>
-                                    @for (range of ranges(filterIndex).controls; track range; let rangeIndex = $index) {
+                                    @for (range of filter.ranges; track $index; let rangeIndex = $index) {
                                         <div fxLayout="column">
-                                            <div [formGroupName]="rangeIndex" fxLayout="row" fxFlex>
+                                            <div fxLayout="row" fxFlex>
                                                 <mat-form-field fxFlex>
-                                                    <input matInput type="text" placeholder="Min" formControlName="min" />
-                                                    @if (range.errors?.noFilter || range.errors?.noFiniteNumber) {
-                                                        <mat-hint class="error"> Please specify the value. </mat-hint>
+                                                    <input matInput type="text" placeholder="Min" [formField]="range.min" />
+                                                    @if (range.min().touched()) {
+                                                        @for (error of range.min().errors(); track error.kind) {
+                                                            <mat-hint class="error">{{ error.message }}</mat-hint>
+                                                        }
                                                     }
                                                 </mat-form-field>
                                                 <div fxFlex="1rem"></div>
                                                 <mat-form-field fxFlex>
-                                                    <input matInput type="text" placeholder="Max" formControlName="max" />
-                                                    @if (range.errors?.minOverMax) {
-                                                        <mat-hint class="error">
-                                                            The maximum must be greater or equal to the minimum.
-                                                        </mat-hint>
-                                                    }
-                                                    @if (range.errors?.minOverMaxStr) {
-                                                        <mat-hint class="error">
-                                                            The minimum must be alphabetically before the maximum.
-                                                        </mat-hint>
+                                                    <input matInput type="text" placeholder="Max" [formField]="range.max" />
+                                                    @if (range.max().touched()) {
+                                                        @for (error of range.max().errors(); track error.kind) {
+                                                            <mat-hint class="error">{{ error.message }}</mat-hint>
+                                                        }
                                                     }
                                                 </mat-form-field>
                                                 <div fxFlex="1rem"></div>
-                                                @if (ranges(filterIndex).length > 1) {
+                                                @if (filter.ranges().value().length > 1) {
                                                     <button type="button" (click)="removeRange(filterIndex, rangeIndex)" mat-button>
                                                         <mat-icon>remove_circle_outline</mat-icon>
                                                     </button>
                                                 }
                                             </div>
-                                            @if (filter.controls.histogram.value | async; as histogramData) {
+                                            @if (histogramData) {
                                                 <ng-container class="histogram">
                                                     <geoengine-vega-viewer
                                                         [chartData]="histogramData"
                                                         (interactionChange)="updateBounds($any($event), filterIndex, rangeIndex)"
-                                                    ></geoengine-vega-viewer>
+                                                    />
                                                 </ng-container>
                                             }
                                         </div>
@@ -123,14 +119,11 @@
         </ng-container>
 
         <ng-container layerSpecification>
-            <geoengine-operator-output-name
-                formControlName="name"
-                [suggestion]="'Filtered ' + (form.controls.layer.valueChanges | async)?.name"
-            ></geoengine-operator-output-name>
+            <geoengine-operator-output-name [formField]="form.name" [suggestion]="nameSuggestion()" />
         </ng-container>
 
         <ng-container actions>
-            <button type="submit" mat-flat-button [disabled]="(form.statusChanges | async) !== 'VALID'">Create</button>
+            <button type="submit" mat-flat-button [disabled]="form().invalid() || form().submitting()">Create</button>
         </ng-container>
     </geoengine-operator-dialog-container>
 </form>

@@ -1,11 +1,11 @@
 <form [formGroup]="form">
-    @for (control of form.controls.provenance.controls; track control; let i = $index) {
+    @for (control of form.controls.provenance.controls; track control) {
         <div formArrayName="provenance">
-            @if (i > 0) {
-                <mat-divider></mat-divider>
+            @if (!$first) {
+                <mat-divider />
             }
             <div class="container">
-                <div [formGroupName]="i" class="content">
+                <div [formGroupName]="$index" class="content">
                     <mat-form-field appearance="fill">
                         <mat-label>Citation</mat-label>
                         <textarea matInput formControlName="citation"></textarea>
@@ -19,16 +19,15 @@
                         <input matInput formControlName="uri" />
                     </mat-form-field>
                 </div>
-                <button mat-icon-button (click)="removeEntry(i)"><mat-icon>delete</mat-icon></button>
+                <button type="button" mat-icon-button (click)="removeEntry($index)"><mat-icon>delete</mat-icon></button>
             </div>
         </div>
-    }
-    @if (form.controls.provenance.controls.length === 0) {
+    } @empty {
         <div>
             <i>No entries yet. Click "Add Entry" to add a first entry.</i>
         </div>
     }
     <div class="actions">
-        <button mat-raised-button (click)="addEntry()">Add Entry</button>
+        <button type="button" mat-raised-button (click)="addEntry()">Add Entry</button>
     </div>
 </form>

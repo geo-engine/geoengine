@@ -3,23 +3,23 @@ import {
     Component,
     computed,
     effect,
-    forwardRef,
     inject,
     input,
-    linkedSignal,
+    model,
+    output,
     resource,
     signal,
     untracked,
 } from '@angular/core';
-import {ControlValueAccessor, FormsModule, NG_VALUE_ACCESSOR} from '@angular/forms';
+import {FormValueControl} from '@angular/forms/signals';
 import {MatButtonModule} from '@angular/material/button';
 import {MatFormFieldModule} from '@angular/material/form-field';
 import {MatIconModule} from '@angular/material/icon';
 import {MatInputModule} from '@angular/material/input';
 import {MatSelectModule} from '@angular/material/select';
-import {firstValueFrom, from} from 'rxjs';
-import {Layer, LayerCollectionLayerDetailsComponent, LayerMetadata, ResultType, ResultTypes} from '@geoengine/common';
+import {Layer, LayerCollectionLayerDetailsComponent, ResultType, ResultTypes} from '@geoengine/common';
 import {ProjectService} from '../../../../project/project.service';
+import {layerMetadataResource} from '../layer-metadata';
 
 /**
  * This component allows selecting one layer.
@@ -29,18 +29,9 @@ import {ProjectService} from '../../../../project/project.service';
     templateUrl: './layer-selection.component.html',
     styleUrls: ['./layer-selection.component.scss'],
     changeDetection: ChangeDetectionStrategy.OnPush,
-    providers: [{provide: NG_VALUE_ACCESSOR, useExisting: forwardRef(() => LayerSelectionComponent), multi: true}],
-    imports: [
-        MatFormFieldModule,
-        MatButtonModule,
-        MatIconModule,
-        LayerCollectionLayerDetailsComponent,
-        MatSelectModule,
-        FormsModule,
-        MatInputModule,
-    ],
+    imports: [MatFormFieldModule, MatButtonModule, MatIconModule, LayerCollectionLayerDetailsComponent, MatSelectModule, MatInputModule],
 })
-export class LayerSelectionComponent implements ControlValueAccessor {
+export class LayerSelectionComponent implements FormValueControl<Layer | null> {
     private readonly projectService = inject(ProjectService);
 
     /**
@@ -95,79 +86,43 @@ export class LayerSelectionComponent implements ControlValueAccessor {
                 .join(', '),
     );
 
-    onTouched?: () => void;
-    // a signal, so that the effect also emits the current layer once the callback is registered
-    private readonly onChange = signal<((_: Layer | null) => void) | undefined>(undefined);
+    /** The selected layer, `null` if there is none to select */
+    readonly value = model<Layer | null>(null);
+    readonly touch = output<void>();
 
     readonly hasLayers = computed<boolean>(() => this.layers.value().length > 0);
-    readonly selectedLayer = linkedSignal<Array<Layer>, Layer | undefined>({
-        source: () => this.layers.value(),
-        computation: (newlayers, previous) => {
-            const previousValue = previous?.value;
-            const layers = newlayers.length ? newlayers : (previous?.source ?? []); // if newlayers is empty (aka loading), use the previous value
-
-            if (previousValue && layers.includes(previousValue)) {
-                return previousValue;
-            }
-
-            if (layers.length > 0) {
-                return layers[0];
-            }
-
-            return undefined;
-        },
-    });
     readonly expanded = signal<boolean>(false);
-    metadata = resource({
-        params: () => ({selectedLayer: this.selectedLayer()}),
-        defaultValue: undefined,
-        loader: async ({params}): Promise<LayerMetadata | undefined> => {
-            const selectedLayer = params.selectedLayer;
-            if (!selectedLayer) {
-                return undefined;
-            }
-            return await firstValueFrom(from(this.projectService.layerMetadata(selectedLayer)));
-        },
-    });
+    readonly metadata = layerMetadataResource(this.projectService, this.value);
+
+    readonly sameLayer = sameLayer;
 
     constructor() {
+        // select the first layer if the selected one is not available (anymore)
         effect(() => {
-            const selectedLayer = this.selectedLayer();
-            const onChange = this.onChange();
-            if (onChange) {
-                // emit `null` instead of `undefined`, since signal forms cannot handle `undefined` values
-                untracked(() => onChange(selectedLayer ?? null));
+            if (this.layers.isLoading()) {
+                return;
             }
+            const layers = this.layers.value();
+            untracked(() => {
+                const selectedLayer = this.value();
+                if (!selectedLayer || !layers.some((layer) => sameLayer(layer, selectedLayer))) {
+                    this.value.set(layers.at(0) ?? null);
+                }
+            });
         });
     }
 
-    onBlur(): void {
-        if (this.onTouched) {
-            this.onTouched();
-        }
-    }
-
-    writeValue(layer: Layer): void {
-        if (layer !== null) {
-            this.selectedLayer.set(layer);
-        }
-    }
-
-    registerOnChange(fn: (_: Layer | null) => void): void {
-        // don't call `fn` synchronously: signal forms' `FormField` registers it before its inputs are set
-        this.onChange.set(fn);
-    }
-
-    registerOnTouched(fn: () => void): void {
-        this.onTouched = fn;
-    }
-
     setSelectedLayer(layer: Layer): void {
-        this.selectedLayer.set(layer);
+        this.value.set(layer);
         this.expanded.set(false);
     }
 
     toggleExpand(): void {
         this.expanded.set(!this.expanded());
     }
+}
+
+/** A layer of the project changes when its symbology or name changes, but it stays the same layer */
+function sameLayer(a: Layer | null, b: Layer | null): boolean {
+    return a?.id === b?.id;
 }

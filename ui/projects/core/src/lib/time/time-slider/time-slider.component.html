@@ -1,6 +1,6 @@
 <div #timeline id="timeline" class="visualization"></div>
 <div fxLayout="row" fxLayoutGap="0.5rem" fxLayoutAlign="space-between baseline" appearance="fill">
-    <button mat-raised-button (click)="centerTimeline()">Center</button>
+    <button type="button" mat-raised-button (click)="centerTimeline()">Center</button>
     <mat-select
         placeholder="Timescale"
         [(ngModel)]="selectedScale"

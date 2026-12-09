@@ -6,6 +6,20 @@ import eslintConfigPrettier from 'eslint-config-prettier/flat';
 import {importX} from 'eslint-plugin-import-x';
 import {createTypeScriptImportResolver} from 'eslint-import-resolver-typescript';
 
+/** The backend is reached through the generated API client, and templates read signals instead of observables */
+const RESTRICTED_IMPORT_PATHS = [
+    {
+        name: '@angular/common/http',
+        importNames: ['HttpClient', 'HttpErrorResponse', 'HttpHeaders', 'HttpParams'],
+        message: 'Use the generated API client (`@geoengine/api-client`) instead.',
+    },
+    {
+        name: '@angular/common',
+        importNames: ['AsyncPipe'],
+        message: 'Use signals instead of the async pipe.',
+    },
+];
+
 const config = defineConfig([
     {
         files: ['**/*.ts'],
@@ -57,6 +71,15 @@ const config = defineConfig([
             ],
             '@angular-eslint/prefer-signals': 'error',
             '@angular-eslint/use-lifecycle-interface': 'error',
+            '@angular-eslint/computed-must-return': 'error',
+            '@angular-eslint/reactive-context-must-read-signal': 'error',
+            '@angular-eslint/prefer-output-emitter-ref': 'error',
+            '@angular-eslint/prefer-output-readonly': 'error',
+            '@angular-eslint/no-implicit-take-until-destroyed': 'error',
+            '@angular-eslint/no-uncalled-signals': 'error',
+            '@angular-eslint/no-async-lifecycle-method': 'error',
+
+            'no-restricted-imports': ['error', {paths: RESTRICTED_IMPORT_PATHS}],
 
             'import-x/order': [
                 'error',
@@ -145,11 +168,32 @@ const config = defineConfig([
         },
     },
     {
+        files: ['projects/common/**/*.ts'],
+
+        rules: {
+            'no-restricted-imports': [
+                'error',
+                {
+                    paths: [
+                        ...RESTRICTED_IMPORT_PATHS,
+                        {name: '@angular/core/rxjs-interop', message: 'The common library uses signals and promises instead of RxJS.'},
+                    ],
+                    patterns: [{group: ['rxjs', 'rxjs/*'], message: 'The common library uses signals and promises instead of RxJS.'}],
+                },
+            ],
+        },
+    },
+    {
         files: ['**/*.html'],
 
         extends: [angular.configs.templateRecommended, eslintConfigPrettier],
 
-        rules: {},
+        rules: {
+            '@angular-eslint/template/button-has-type': 'error',
+            '@angular-eslint/template/prefer-at-empty': 'error',
+            '@angular-eslint/template/prefer-contextual-for-variables': 'error',
+            '@angular-eslint/template/prefer-self-closing-tags': 'error',
+        },
     },
 ]);
 

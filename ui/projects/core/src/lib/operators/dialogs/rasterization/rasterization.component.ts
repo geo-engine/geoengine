@@ -1,25 +1,12 @@
-import {NgTemplateOutlet, AsyncPipe} from '@angular/common';
-import {ChangeDetectionStrategy, Component, OnDestroy, inject, viewChild} from '@angular/core';
-import {FormBuilder, FormControl, FormGroup, Validators, FormsModule, ReactiveFormsModule} from '@angular/forms';
+import {ChangeDetectionStrategy, Component, inject, signal, viewChild} from '@angular/core';
+import {form, FormField, FormRoot, hidden, required, validate} from '@angular/forms/signals';
 import {MatIconButton, MatButton} from '@angular/material/button';
 import {MatIcon} from '@angular/material/icon';
 import {MatFormField, MatLabel, MatInput, MatHint} from '@angular/material/input';
 import {MatRadioGroup, MatRadioButton} from '@angular/material/radio';
 import {MatTabGroup, MatTab} from '@angular/material/tabs';
-import {BehaviorSubject, combineLatest, from, Observable, of, Subscription} from 'rxjs';
-import {mergeMap} from 'rxjs/operators';
-import {ProcessingGraph, RasterizationParameters} from '@geoengine/api-client';
-import {
-    Layer,
-    NotificationService,
-    RasterLayer,
-    RasterSymbology,
-    ResultTypes,
-    geoengineValidators,
-    AsyncValueDefault,
-    errorMessage,
-} from '@geoengine/common';
-import {UUID} from '../../../backend/backend.model';
+import {RasterizationParameters} from '@geoengine/api-client';
+import {errorToText, geoengineValidators, NotificationService, RasterLayer, ResultTypes, VectorLayer} from '@geoengine/common';
 import {SymbologyCreatorComponent} from '../../../layers/symbology/symbology-creator/symbology-creator.component';
 import {PanelHeaderComponent} from '../../../panel/panel-header/panel-header.component';
 import {ProjectService} from '../../../project/project.service';
@@ -27,29 +14,27 @@ import {LayerSelectionComponent} from '../helpers/layer-selection/layer-selectio
 import {OperatorDialogContainerComponent} from '../helpers/operator-dialog-container/operator-dialog-container.component';
 import {OperatorOutputNameComponent} from '../helpers/operator-output-name/operator-output-name.component';
 
-interface RasterizationForm {
-    name: FormControl<string>;
-    layer: FormControl<Layer | undefined>;
-    rasterization: FormGroup<DensityForm> | FormGroup<GridForm>;
+/** The rasterizations, in the order of their tabs */
+const RASTERIZATIONS = ['grid', 'density'] as const;
+type Rasterization = (typeof RASTERIZATIONS)[number];
+
+interface RasterizationModel {
+    layer: VectorLayer | null;
+    rasterization: Rasterization;
+    grid: {
+        gridSizeMode: 'fixed' | 'relative';
+        resX: number | null;
+        resY: number | null;
+        originX: number | null;
+        originY: number | null;
+    };
+    density: {
+        cutoff: number | null;
+        stddev: number | null;
+    };
+    name: string;
 }
 
-interface GridForm {
-    gridOrDensity: FormControl<number>;
-    gridSizeMode: FormControl<'fixed' | 'relative'>;
-    resolution: FormGroup<{
-        resX: FormControl<number>;
-        resY: FormControl<number>;
-    }>;
-    origin: FormGroup<{
-        originX: FormControl<number>;
-        originY: FormControl<number>;
-    }>;
-}
-interface DensityForm {
-    gridOrDensity: FormControl<number>;
-    cutoff: FormControl<number>;
-    stddev: FormControl<number>;
-}
 /**
  * This component allows creating the rasterization operator.
  */
@@ -60,15 +45,14 @@ interface DensityForm {
     changeDetection: ChangeDetectionStrategy.OnPush,
     imports: [
         PanelHeaderComponent,
-        FormsModule,
-        ReactiveFormsModule,
+        FormRoot,
+        FormField,
         OperatorDialogContainerComponent,
         MatIconButton,
         MatIcon,
         LayerSelectionComponent,
         MatTabGroup,
         MatTab,
-        NgTemplateOutlet,
         MatRadioGroup,
         MatRadioButton,
         MatFormField,
@@ -78,187 +62,99 @@ interface DensityForm {
         OperatorOutputNameComponent,
         SymbologyCreatorComponent,
         MatButton,
-        AsyncPipe,
-        AsyncValueDefault,
     ],
 })
-export class RasterizationComponent implements OnDestroy {
-    private projectService = inject(ProjectService);
+export class RasterizationComponent {
+    private readonly projectService = inject(ProjectService);
     private readonly notificationService = inject(NotificationService);
-    private formBuilder = inject(FormBuilder);
-
-    selected = new FormControl(0, {validators: [Validators.required], nonNullable: true});
 
     readonly inputTypes = [ResultTypes.POINTS];
-
-    readonly form: FormGroup<RasterizationForm>;
-    readonly subscriptions: Array<Subscription> = [];
-
-    readonly loading$ = new BehaviorSubject<boolean>(false);
+    readonly rasterizations = RASTERIZATIONS;
 
     readonly symbologyCreator = viewChild.required(SymbologyCreatorComponent);
 
-    constructor() {
-        const layerControl = new FormControl<Layer | undefined>(undefined, {
-            nonNullable: true,
-            validators: [Validators.required],
-        });
-        this.form = new FormGroup<RasterizationForm>({
-            name: this.formBuilder.nonNullable.control<string>('Rasterized', [Validators.required, geoengineValidators.notOnlyWhitespace]),
-            layer: layerControl,
-            rasterization: this.initialGrid(),
-        });
+    readonly model = signal<RasterizationModel>({
+        layer: null,
+        rasterization: 'grid',
+        grid: {gridSizeMode: 'fixed', resX: 10.0, resY: 10.0, originX: 0.0, originY: 0.0},
+        density: {cutoff: 0.01, stddev: 1.0},
+        name: 'Rasterized',
+    });
+    readonly form = form(
+        this.model,
+        (path) => {
+            required(path.layer);
+
+            hidden(path.grid, (ctx) => ctx.valueOf(path.rasterization) !== 'grid');
+            required(path.grid.resX);
+            geoengineValidators.largerThan2(path.grid.resX, 0);
+            required(path.grid.resY);
+            geoengineValidators.largerThan2(path.grid.resY, 0);
+            required(path.grid.originX);
+            required(path.grid.originY);
+
+            hidden(path.density, (ctx) => ctx.valueOf(path.rasterization) !== 'density');
+            required(path.density.cutoff);
+            validate(path.density.cutoff, ({value}) => {
+                const cutoff = value();
+                return cutoff !== null && (cutoff < 0 || cutoff >= 1) ? {kind: 'valueNotInRange'} : null;
+            });
+            required(path.density.stddev);
+            geoengineValidators.largerThan2(path.density.stddev, 0);
+
+            required(path.name);
+            geoengineValidators.notOnlyWhitespace2(path.name);
+        },
+        {submission: {action: async (): Promise<void> => this.add()}},
+    );
+
+    selectRasterization(index: number): void {
+        this.form.rasterization().value.set(RASTERIZATIONS[index]);
     }
 
-    ngOnDestroy(): void {
-        for (const subscription of this.subscriptions) {
-            subscription.unsubscribe();
-        }
-    }
-
-    initialGrid(): FormGroup<GridForm> {
-        const fb = this.formBuilder.nonNullable;
-        const gridMode = fb.control<'fixed' | 'relative'>('fixed');
-        return fb.group<GridForm>({
-            gridOrDensity: this.createRasterizationType(0),
-            gridSizeMode: gridMode,
-            resolution: this.formBuilder.group({
-                resX: fb.control<number>(10.0, {validators: [Validators.required, geoengineValidators.largerThan(0)]}),
-                resY: fb.control<number>(10.0, {validators: [Validators.required, geoengineValidators.largerThan(0)]}),
-            }),
-            origin: this.formBuilder.group({
-                originX: fb.control<number>(0.0, Validators.required),
-                originY: fb.control<number>(0.0, Validators.required),
-            }),
-        });
-    }
-
-    initialDensity(): FormGroup<DensityForm> {
-        return this.formBuilder.nonNullable.group<DensityForm>({
-            gridOrDensity: this.createRasterizationType(1),
-            cutoff: this.formBuilder.nonNullable.control<number>(0.01, {
-                validators: [Validators.required, geoengineValidators.inRange(0, 1, true, false)],
-            }),
-            stddev: this.formBuilder.nonNullable.control<number>(1.0, {
-                validators: [Validators.required, geoengineValidators.largerThan(0)],
-            }),
-        });
-    }
-
-    add(): void {
-        if (this.loading$.value) {
-            return; // don't add while loading
-        }
-
-        const pointsLayer = this.form.controls['layer'].value!;
-        const layerName: string = this.form.controls['name'].value;
-        const params = this.rasterizationParams();
-
-        if (!params) {
+    async add(): Promise<void> {
+        const {layer, name} = this.model();
+        if (!layer) {
             return;
         }
 
-        this.loading$.next(true);
+        try {
+            const [points] = await this.projectService.getAutomaticallyProjectedOperatorsFromLayers([layer]);
+            if (points.type !== 'Vector') {
+                throw new Error('Expected a vector processing graph for rasterization.');
+            }
 
-        this.projectService
-            .getAutomaticallyProjectedOperatorsFromLayers([pointsLayer])
-            .pipe(
-                mergeMap(([points]) => {
-                    if (points.type !== 'Vector') {
-                        throw new Error('Expected a vector processing graph for rasterization.');
-                    }
-
-                    const workflow: ProcessingGraph = {
-                        type: 'Raster',
-                        operator: {
-                            type: 'Rasterization',
-                            params,
-                            sources: {
-                                vector: points.operator,
-                            },
-                        },
-                    };
-                    return from(this.projectService.registerProcessingGraph(workflow));
-                }),
-                mergeMap((workflowId: UUID) => {
-                    const symbology$: Observable<RasterSymbology> = this.symbologyCreator().symbologyForRasterLayer(workflowId);
-                    return combineLatest([of(workflowId), symbology$]);
-                }),
-                mergeMap(([workflowId, symbology]: [UUID, RasterSymbology]) =>
-                    this.projectService.addLayer(
-                        new RasterLayer({
-                            processingGraphId: workflowId,
-                            name: layerName,
-                            symbology,
-                            isLegendVisible: false,
-                            isVisible: true,
-                        }),
-                    ),
-                ),
-            )
-            .subscribe({
-                next: () => {
-                    // success
-                    this.loading$.next(false);
-                },
-                error: (error) => {
-                    this.notificationService.error(errorMessage(error));
-                    this.loading$.next(false);
+            const workflowId = await this.projectService.registerProcessingGraph({
+                type: 'Raster',
+                operator: {
+                    type: 'Rasterization',
+                    params: this.rasterizationParams(),
+                    sources: {vector: points.operator},
                 },
             });
-    }
-
-    protected createRasterizationType(selectedIndex: number): FormControl<number> {
-        this.selected = this.formBuilder.nonNullable.control<number>(selectedIndex);
-        const rasterType = this.selected;
-        this.subscriptions.push(rasterType.valueChanges.subscribe((value) => this.changeRasterization(value)));
-        return rasterType;
-    }
-
-    protected changeRasterization(rasterization: number): void {
-        if (rasterization === 0) {
-            this.form.setControl('rasterization', this.initialGrid());
-        } else if (rasterization === 1) {
-            this.form.setControl('rasterization', this.initialDensity());
+            const symbology = await this.symbologyCreator().symbologyForRasterLayer(workflowId);
+            await this.projectService.addLayer(
+                new RasterLayer({processingGraphId: workflowId, name, symbology, isLegendVisible: false, isVisible: true}),
+            );
+        } catch (error) {
+            this.notificationService.error(await errorToText(error, 'Could not add the layer'));
         }
     }
 
-    private rasterizationParams(): RasterizationParameters | null {
-        let params: RasterizationParameters | null = null;
-        let rasterization;
-
-        if (this.selected.value === 0) {
-            rasterization = this.form.controls.rasterization as FormGroup<GridForm>;
-
-            params = {
-                spatialResolution: {
-                    x: rasterization?.value.resolution?.resX ?? 10,
-                    y: rasterization?.value.resolution?.resY ?? 10,
-                },
-                originCoordinate: {
-                    x: rasterization?.value.origin?.originX ?? 0,
-                    y: rasterization?.value.origin?.originY ?? 0,
-                },
-            };
-        } else if (this.selected.value === 1) {
-            rasterization = this.form.controls.rasterization as FormGroup<DensityForm>;
-
-            params = {
-                spatialResolution: {
-                    x: 10,
-                    y: 10,
-                },
-                originCoordinate: {
-                    x: 0,
-                    y: 0,
-                },
-                densityParams: {
-                    cutoff: rasterization?.value.cutoff ?? 10,
-                    stddev: rasterization?.value.stddev ?? 10,
-                },
-            };
+    private rasterizationParams(): RasterizationParameters {
+        const {rasterization, grid, density} = this.model();
+        switch (rasterization) {
+            case 'grid':
+                return {
+                    spatialResolution: {x: grid.resX ?? 10, y: grid.resY ?? 10},
+                    originCoordinate: {x: grid.originX ?? 0, y: grid.originY ?? 0},
+                };
+            case 'density':
+                return {
+                    spatialResolution: {x: 10, y: 10},
+                    originCoordinate: {x: 0, y: 0},
+                    densityParams: {cutoff: density.cutoff ?? 0.01, stddev: density.stddev ?? 1},
+                };
         }
-
-        return params;
     }
 }

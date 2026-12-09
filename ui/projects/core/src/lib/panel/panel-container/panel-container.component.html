@@ -1,11 +1,11 @@
 <header class="header">
     @if (backPanel()) {
-        <button mat-icon-button aria-label="Back" matTooltip="Back" (click)="back()">
+        <button type="button" mat-icon-button aria-label="Back" matTooltip="Back" (click)="back()">
             <mat-icon>arrow_back</mat-icon>
         </button>
     }
     <h2>{{ panelRef.title() }}</h2>
-    <button mat-icon-button aria-label="Close" matTooltip="Close" (click)="close()">
+    <button type="button" mat-icon-button aria-label="Close" matTooltip="Close" (click)="close()">
         <mat-icon>close</mat-icon>
     </button>
 </header>
@@ -19,5 +19,5 @@
     </mat-toolbar>
 }
 <div class="content">
-    <ng-template [cdkPortalOutlet]="portal()"></ng-template>
+    <ng-template [cdkPortalOutlet]="portal()" />
 </div>

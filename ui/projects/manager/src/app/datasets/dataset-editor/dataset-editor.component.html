@@ -58,7 +58,7 @@
                 </form>
 
                 <div class="actions">
-                    <button mat-flat-button [disabled]="form.pristine || !form.valid" (click)="applyChanges()">Apply</button>
+                    <button type="button" mat-flat-button [disabled]="form.pristine || !form.valid" (click)="applyChanges()">Apply</button>
                 </div>
             </mat-card-content>
         </mat-card>
@@ -68,9 +68,10 @@
             </mat-card-header>
 
             <mat-card-content>
-                <geoengine-manager-provenance [provenance]="dataset.provenance | valueDefault: []"></geoengine-manager-provenance>
+                <geoengine-manager-provenance [provenance]="dataset.provenance ?? []" />
                 <div class="actions">
                     <button
+                        type="button"
                         mat-flat-button
                         [disabled]="!provenanceComponent() || provenanceComponent().form.pristine || provenanceComponent().form.invalid"
                         (click)="saveProvenance()"
@@ -88,17 +89,19 @@
 
             <mat-card-content>
                 @if (rasterSymbology || vectorSymbology) {
-                    @if (datasetWorkflowId$ | async; as workflowId) {
+                    @if (datasetWorkflowId(); as workflowId) {
                         <geoengine-manager-symbology-editor
                             [workflowId]="workflowId"
                             [datasetName]="dataset.name"
                             [rasterSymbology]="rasterSymbology"
                             [vectorSymbology]="vectorSymbology"
-                        ></geoengine-manager-symbology-editor>
+                        />
                     }
                 } @else {
                     <div>This dataset has no symbology yet and uses the default symbology.</div>
-                    <button mat-stroked-button class="symbologyButton" (click)="createSymbology(dataset)">Create custom symbology</button>
+                    <button type="button" mat-stroked-button class="symbologyButton" (click)="createSymbology(dataset)">
+                        Create custom symbology
+                    </button>
                 }
             </mat-card-content>
         </mat-card>
@@ -110,19 +113,21 @@
 
             <mat-card-content>
                 @if (gdalMetaDataList) {
-                    <geoengine-manager-gdal-metadata-list [metaData]="gdalMetaDataList"></geoengine-manager-gdal-metadata-list>
+                    <geoengine-manager-gdal-metadata-list [metaData]="gdalMetaDataList" />
                 } @else if (ogrMetaData) {
-                    <geoengine-ogr-dataset [metaData]="ogrMetaData"></geoengine-ogr-dataset>
+                    <geoengine-ogr-dataset [metaData]="ogrMetaData" />
                 } @else {
                     <geoengine-code-editor
                         [ngModel]="rawLoadingInfo"
                         (ngModelChange)="updateLoadingInfo($event)"
                         [ngModelOptions]="{standalone: true}"
                         language="JSON"
-                    ></geoengine-code-editor>
+                    />
                 }
                 <div class="actions">
-                    <button mat-flat-button [disabled]="isSaveLoadingInfoDisabled()" (click)="saveLoadingInfo()">Apply</button>
+                    <button type="button" mat-flat-button [disabled]="isSaveLoadingInfoDisabled()" (click)="saveLoadingInfo()">
+                        Apply
+                    </button>
                 </div>
             </mat-card-content>
         </mat-card>
@@ -134,15 +139,11 @@
 
             <mat-card-content>
                 @if (dataset.resultDescriptor.type === 'raster') {
-                    <geoengine-manager-raster-result-descriptor
-                        [resultDescriptor]="dataset.resultDescriptor"
-                    ></geoengine-manager-raster-result-descriptor>
+                    <geoengine-manager-raster-result-descriptor [resultDescriptor]="dataset.resultDescriptor" />
                 }
 
                 @if (dataset.resultDescriptor.type === 'vector') {
-                    <geoengine-manager-vector-result-descriptor
-                        [resultDescriptor]="dataset.resultDescriptor"
-                    ></geoengine-manager-vector-result-descriptor>
+                    <geoengine-manager-vector-result-descriptor [resultDescriptor]="dataset.resultDescriptor" />
                 }
             </mat-card-content>
         </mat-card>
@@ -153,12 +154,12 @@
             </mat-card-header>
 
             <mat-card-content>
-                <geoengine-manager-permissions resourceType="dataset" [resourceId]="dataset.name"></geoengine-manager-permissions>
+                <geoengine-manager-permissions resourceType="dataset" [resourceId]="dataset.name" />
             </mat-card-content>
         </mat-card>
 
         <div class="actions">
-            <button class="geoengine-error" mat-flat-button (click)="deleteDataset()">Delete dataset</button>
+            <button type="button" class="geoengine-error" mat-flat-button (click)="deleteDataset()">Delete dataset</button>
         </div>
     </div>
 }

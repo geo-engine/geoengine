@@ -18,11 +18,11 @@
                 <mat-label>MIN</mat-label>
                 <input matInput type="text" disabled="true" value="0.0" />
             </mat-form-field>
-            @for (control of percentiles.controls; track control; let i = $index) {
+            @for (control of percentiles.controls; track control) {
                 <div>
                     <mat-form-field>
-                        <mat-label>Percentile #{{ i + 1 }}</mat-label>
-                        <input matInput type="number" [formControlName]="i" />
+                        <mat-label>Percentile #{{ $index + 1 }}</mat-label>
+                        <input matInput type="number" [formControlName]="$index" />
                     </mat-form-field>
                 </div>
             }
@@ -35,7 +35,7 @@
         <mat-form-field>
             <mat-label>Colormap name</mat-label>
             <mat-select formControlName="colorMap">
-                @for (colorMap of colorMaps | keyvalue; track colorMap) {
+                @for (colorMap of colorMaps | keyvalue; track colorMap.key) {
                     <mat-option class="options" [value]="colorMap.value">
                         <div
                             class="colorizer_option_preview"
@@ -49,8 +49,8 @@
 
         <mat-checkbox formControlName="colorMapReverseColors">Reverse colormap</mat-checkbox>
 
-        @if (statisticsLoading$ | async) {
-            <mat-progress-bar mode="indeterminate"></mat-progress-bar>
+        @if (isLoadingStatistics()) {
+            <mat-progress-bar mode="indeterminate" />
         }
     </form>
 </div>

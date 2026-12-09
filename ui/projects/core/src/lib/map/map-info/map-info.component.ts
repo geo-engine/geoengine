@@ -11,7 +11,6 @@ import {
     linkedSignal,
     viewChild,
 } from '@angular/core';
-import {toSignal} from '@angular/core/rxjs-interop';
 import {MatIconButton} from '@angular/material/button';
 import {MatIcon} from '@angular/material/icon';
 import {MatTooltip} from '@angular/material/tooltip';
@@ -62,7 +61,7 @@ export class MapInfoComponent {
     readonly defaultMode = input<MapInfoMode>('scale');
     readonly mode = linkedSignal(() => this.defaultMode());
 
-    private readonly viewport = toSignal(this.mapService.getViewportSizeStream());
+    private readonly viewport = this.mapService.viewportSize;
     private readonly units = computed(() => {
         const spatialReference = this.projectService.spatialReference();
         return spatialReference ? this.spatialReferenceService.getOlProjection(spatialReference).getUnits() : undefined;

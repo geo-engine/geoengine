@@ -1,4 +1,4 @@
-<geoengine-gis-topbar [navigation]="navigation"></geoengine-gis-topbar>
+<geoengine-gis-topbar [navigation]="navigation" />
 
 <div class="map-area" #mapArea>
     <geoengine-map-container #map [grid]="isGrid()" [viewPadding]="overlay.viewPadding()" [showAttribution]="false">
@@ -13,7 +13,7 @@
                         [symbology]="$any(layer.symbology)"
                         [isVisible]="layer.isVisible"
                         (mapRedraw)="map.layerForcesRedraw()"
-                    ></geoengine-ol-vector-layer>
+                    />
                 }
                 @if (layer.layerType === 'raster' && projectTime && projectSpatialReference) {
                     <geoengine-ol-ogc-api-map-tile-layer
@@ -27,27 +27,27 @@
                         [time]="projectTime"
                         (loadState)="projectService.reportRasterLayerLoadState(layer.id, $event)"
                         (mapRedraw)="map.layerForcesRedraw()"
-                    ></geoengine-ol-ogc-api-map-tile-layer>
+                    />
                 }
             }
         }
     </geoengine-map-container>
 
     <geoengine-map-overlay #overlay>
-        <geoengine-layer-panel geoengineOverlayTopStart [addDataConfig]="navigation.addDataConfig()"></geoengine-layer-panel>
+        <geoengine-layer-panel geoengineOverlayTopStart [addDataConfig]="navigation.addDataConfig()" />
 
         <aside class="panel-card" aria-label="Panel" [hidden]="!panelOpen() || layoutService.mapMode()" geoengineOverlayTopEnd>
-            <geoengine-panel-container></geoengine-panel-container>
+            <geoengine-panel-container />
         </aside>
 
-        <geoengine-map-info geoengineOverlayBottomStart [defaultMode]="config.COMPONENTS.MAP_INFO.DEFAULT_MODE"></geoengine-map-info>
+        <geoengine-map-info geoengineOverlayBottomStart [defaultMode]="config.COMPONENTS.MAP_INFO.DEFAULT_MODE" />
 
         @let sheetContent = sheetService.content();
         @if (sheetContent && !layoutService.mapMode() && !layoutService.isLayerDetailViewVisible()) {
-            <geoengine-sheet-bar geoengineOverlayBottomStart animate.enter="rise-in" [content]="sheetContent"></geoengine-sheet-bar>
+            <geoengine-sheet-bar geoengineOverlayBottomStart animate.enter="rise-in" [content]="sheetContent" />
         }
 
-        <geoengine-map-controls geoengineOverlayBottomEnd [map]="map"></geoengine-map-controls>
+        <geoengine-map-controls geoengineOverlayBottomEnd [map]="map" />
 
         @if (sheetContent) {
             <geoengine-sheet
@@ -56,7 +56,7 @@
                 [expanded]="layoutService.isLayerDetailViewVisible()"
                 [height]="layerDetailViewHeight()"
                 [mapHeight]="mapHeight()"
-            ></geoengine-sheet>
+            />
         }
     </geoengine-map-overlay>
 </div>

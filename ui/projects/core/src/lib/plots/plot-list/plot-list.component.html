@@ -3,7 +3,7 @@
     <p class="no-plots">
         no plots available
         <br />
-        <button mat-button (click)="goToOperatorsTab()">⇢ go to operators tab to create a plot ⇢</button>
+        <button type="button" mat-button (click)="goToOperatorsTab()">⇢ go to operators tab to create a plot ⇢</button>
     </p>
 }
 @for (plot of projectService.plots(); track plot.id) {
@@ -14,6 +14,5 @@
         [plotError]="state?.error()"
         [plotStatus]="state?.status() ?? defaultLoadingState"
         [width]="cardWidth()"
-    >
-    </geoengine-plot-list-entry>
+    />
 }

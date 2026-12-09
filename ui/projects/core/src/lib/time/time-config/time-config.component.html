@@ -8,13 +8,10 @@
 
     <mat-card-content>
         <form [formGroup]="form">
-            <geoengine-time-interval-input
-                [allowRanges]="config.TIME.ALLOW_RANGES"
-                formControlName="timeInterval"
-            ></geoengine-time-interval-input>
+            <geoengine-time-interval-input [allowRanges]="config.TIME.ALLOW_RANGES" formControlName="timeInterval" />
 
             <mat-card-actions align="end">
-                <button mat-raised-button (click)="reset()" [disabled]="isNotResettable()">Reset</button>
+                <button type="button" mat-raised-button (click)="reset()" [disabled]="isNotResettable()">Reset</button>
                 <button mat-flat-button type="submit" [disabled]="!form.valid" (click)="applyTime()">Apply</button>
             </mat-card-actions>
         </form>

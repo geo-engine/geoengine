@@ -1,11 +1,9 @@
-import {HttpEvent} from '@angular/common/http';
 import {Injectable, inject} from '@angular/core';
-import {defer, from, Observable} from 'rxjs';
-import {map, mergeMap} from 'rxjs/operators';
 import {ProcessingGraph} from '@geoengine/api-client';
 import {
     ClusteredPointSymbology,
     Dataset,
+    DatasetsService,
     Layer,
     LineSymbology,
     PointSymbology,
@@ -13,88 +11,43 @@ import {
     RandomColorService,
     RasterLayer,
     RasterSymbology,
-    UserService,
     VectorDataTypes,
     VectorLayer,
     VectorResultDescriptor,
     VectorSymbology,
     colorToDict,
 } from '@geoengine/common';
-import {
-    AutoCreateDatasetDict,
-    DatasetNameResponseDict,
-    UploadFileLayersResponseDict,
-    UploadFilesResponseDict,
-    UploadResponseDict,
-    UUID,
-} from '../backend/backend.model';
-import {BackendService} from '../backend/backend.service';
 import {ProjectService} from '../project/project.service';
 
+/**
+ * Loads datasets as models of the UI and adds them to the map.
+ *
+ * The requests themselves are in the `DatasetsService` and the `UploadsService` of common.
+ */
 @Injectable({
     providedIn: 'root',
 })
 export class DatasetService {
-    protected backend = inject(BackendService);
-    protected userService = inject(UserService);
+    protected datasetsService = inject(DatasetsService);
     protected projectService = inject(ProjectService);
     protected randomColorService = inject(RandomColorService);
 
-    /** The token of the session for a request, once there is a session */
-    private sessionToken(): Observable<UUID> {
-        return defer(() => this.userService.getSessionToken());
+    async getDatasets(offset = 0, limit = 20): Promise<Array<Dataset>> {
+        const listings = await this.datasetsService.getDatasets(offset, limit);
+        return listings.map((listing) => Dataset.fromDict(listing));
     }
 
-    getDatasets(offset = 0, limit = 20): Observable<Array<Dataset>> {
-        return this.sessionToken().pipe(
-            mergeMap((token) => this.backend.getDatasets(token, offset, limit)),
-            map((datasetDicts) => datasetDicts.map((dict) => Dataset.fromDict(dict))),
-        );
+    async getDataset(name: string): Promise<Dataset> {
+        return Dataset.fromDict(await this.datasetsService.getDataset(name));
     }
 
-    getDataset(name: string): Observable<Dataset> {
-        return this.sessionToken().pipe(
-            mergeMap((token) => this.backend.getDataset(token, name)),
-            map((dict) => Dataset.fromDict(dict)),
-        );
-    }
-    upload(form: FormData): Observable<HttpEvent<UploadResponseDict>> {
-        return this.sessionToken().pipe(mergeMap((token) => this.backend.upload(token, form)));
+    async addDatasetToMap(dataset: Dataset): Promise<void> {
+        await this.addDatasetToMapWithSourceProcessingGraph(dataset, dataset.createSourceProcessingGraph());
     }
 
-    getUploadFiles(uploadId: UUID): Observable<UploadFilesResponseDict> {
-        return this.sessionToken().pipe(mergeMap((token) => this.backend.getUploadFiles(token, uploadId)));
-    }
-
-    getUploadFileLayers(uploadId: UUID, fileName: string): Observable<UploadFileLayersResponseDict> {
-        return this.sessionToken().pipe(mergeMap((token) => this.backend.getUploadFileLayers(token, uploadId, fileName)));
-    }
-
-    autoCreateDataset(create: AutoCreateDatasetDict): Observable<DatasetNameResponseDict> {
-        return this.sessionToken().pipe(mergeMap((token) => this.backend.autoCreateDataset(token, create)));
-    }
-
-    addDatasetToMap(dataset: Dataset): Observable<void> {
-        const processingGraph = dataset.createSourceProcessingGraph();
-        return this.addDatasetToMapWithSourceProcessingGraph(dataset, processingGraph);
-    }
-
-    addDatasetToMapWithSourceProcessingGraph(dataset: Dataset, processingGraph: ProcessingGraph): Observable<void> {
-        return this.createLayerFromDatasetWithProcessingGraph(dataset, processingGraph).pipe(
-            mergeMap((layer) => this.projectService.addLayer(layer)),
-            map(() => undefined),
-        );
-    }
-
-    createLayerFromDataset(dataset: Dataset): Observable<Layer> {
-        const processingGraph = dataset.createSourceProcessingGraph();
-        return this.createLayerFromDatasetWithProcessingGraph(dataset, processingGraph);
-    }
-
-    createLayerFromDatasetWithProcessingGraph(dataset: Dataset, processingGraph: ProcessingGraph): Observable<Layer> {
-        return from(this.projectService.registerProcessingGraph(processingGraph)).pipe(
-            map((processingGraphId) => this.createLayer(processingGraphId, dataset)),
-        );
+    async addDatasetToMapWithSourceProcessingGraph(dataset: Dataset, processingGraph: ProcessingGraph): Promise<void> {
+        const processingGraphId = await this.projectService.registerProcessingGraph(processingGraph);
+        await this.projectService.addLayer(this.createLayer(processingGraphId, dataset));
     }
 
     createLayer(processingGraphId: string, dataset: Dataset): Layer {

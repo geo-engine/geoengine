@@ -1,4 +1,3 @@
-import {HttpErrorResponse} from '@angular/common/http';
 import {ChangeDetectionStrategy, Component, input, OnInit, inject, signal} from '@angular/core';
 import {FormsModule} from '@angular/forms';
 import {email, required, form, FormField} from '@angular/forms/signals';
@@ -13,6 +12,7 @@ import {CommonConfig} from '../config.service';
 import {NotificationService} from '../notification.service';
 import {User} from '../user/user.model';
 import {UserService} from '../user/user.service';
+import {backendErrorCode, errorMessage} from '../util/conversions';
 import {
     FxLayoutDirective,
     FxLayoutAlignDirective,
@@ -177,14 +177,9 @@ export class LoginComponent implements OnInit {
             await this.userService.guestLogin();
             this.loginForm.password().value.set('');
         } catch (error) {
-            if (
-                error instanceof HttpErrorResponse &&
-                error.error &&
-                typeof error.error === 'object' &&
-                'error' in error.error &&
-                (error.error as {error?: string}).error !== 'AnonymousAccessDisabled'
-            ) {
-                this.notificationService.error(`The backend is currently unavailable (${error.message})`);
+            const code = await backendErrorCode(error);
+            if (code !== 'AnonymousAccessDisabled') {
+                this.notificationService.error(`The backend is currently unavailable (${errorMessage(error)})`);
             }
         }
     }

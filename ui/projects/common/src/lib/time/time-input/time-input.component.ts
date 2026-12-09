@@ -76,14 +76,19 @@ export class TimeInputComponent implements ControlValueAccessor, AfterViewInit, 
         }
     }
 
-    writeValue(time: Moment): void {
-        this.time = time;
+    writeValue(time: Moment | null): void {
+        if (!time) {
+            // e.g. on `reset()`: keep showing the current time
+            return;
+        }
+        // work on a copy, since the input changes its time in place, and don't report the written value back
+        this._time = time.clone();
         this.changeDetectorRef.markForCheck();
     }
 
     registerOnChange(fn: (_: Moment) => void): void {
+        // don't report the current time back: the form has its value already, and a signal form registers this before its field is set
         this.onChange = fn;
-        this.propagateChange();
     }
 
     registerOnTouched(fn: () => void): void {
@@ -118,7 +123,8 @@ export class TimeInputComponent implements ControlValueAccessor, AfterViewInit, 
 
     private propagateChange(): void {
         if (this.onChange) {
-            this.onChange(this.time);
+            // a new object, so that forms with signals notice the change
+            this.onChange(this.time.clone());
         }
     }
 }

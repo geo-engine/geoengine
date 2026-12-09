@@ -13,15 +13,13 @@
                 (ngModelChange)="updateNoDataColor($event)"
                 attributePlaceholder=""
                 [readonlyAttribute]="true"
-            >
-            </geoengine-color-attribute-input>
+            />
             <geoengine-color-attribute-input
                 [ngModel]="getDefaultColor()"
                 (ngModelChange)="updateDefaultColor($event)"
                 attributePlaceholder=""
                 [readonlyAttribute]="true"
-            >
-            </geoengine-color-attribute-input>
+            />
         </div>
     </mat-card-content>
 </mat-card>
@@ -39,6 +37,6 @@
             [colorTable]="colorTable"
             (colorTableChanged)="updateColorTable($event)"
             [measurement]="measurement()"
-        ></geoengine-color-table-editor>
+        />
     </mat-card-content>
 </mat-card>

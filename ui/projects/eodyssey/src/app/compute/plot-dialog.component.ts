@@ -8,7 +8,7 @@ import {DialogHeaderComponent, LayoutService} from '@geoengine/core';
     template: `
         <geoengine-dialog-header>Plot</geoengine-dialog-header>
         <mat-dialog-content>
-            <geoengine-vega-viewer [chartData]="chartData" [width]="plotWidth()" [height]="plotHeight()"></geoengine-vega-viewer>
+            <geoengine-vega-viewer [chartData]="chartData" [width]="plotWidth()" [height]="plotHeight()" />
         </mat-dialog-content>
     `,
     styles: [

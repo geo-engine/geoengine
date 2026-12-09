@@ -33,6 +33,7 @@ describe('MultiLayerSelectionComponent', () => {
 
     /** Mock Layers **/
     const layer1: Layer = new RasterLayer({
+        id: 'layer-1',
         name: 'test-layer1',
         processingGraphId: '1',
         isLegendVisible: true,
@@ -57,6 +58,7 @@ describe('MultiLayerSelectionComponent', () => {
         }),
     });
     const layer2: Layer = new RasterLayer({
+        id: 'layer-2',
         name: 'test-layer2',
         processingGraphId: '2',
         isLegendVisible: true,
@@ -81,6 +83,7 @@ describe('MultiLayerSelectionComponent', () => {
         }),
     });
     const layer3: Layer = new RasterLayer({
+        id: 'layer-3',
         name: 'test-layer3',
         processingGraphId: '3',
         isLegendVisible: true,
@@ -270,6 +273,35 @@ describe('MultiLayerSelectionComponent', () => {
             component.updateLayer(i, mockLayers[0]);
             await testInputs(numLayers);
         }
+    });
+
+    it('keeps at most max layers', async () => {
+        layersInput.set(mockLayers);
+        minLengthInput.set(1);
+        maxLengthInput.set(3);
+        await fixture.whenStable();
+
+        component.value.set([...mockLayers]);
+        maxLengthInput.set(2);
+        await fixture.whenStable();
+
+        expect(component.value()).toEqual([layer1, layer2]);
+    });
+
+    it('tracks the options without duplicate keys', async () => {
+        const consoleWarn = vi.spyOn(console, 'warn');
+        const consoleError = vi.spyOn(console, 'error');
+
+        layersInput.set(mockLayers);
+        minLengthInput.set(1);
+        maxLengthInput.set(3);
+        await fixture.whenStable();
+        component.add();
+        component.add();
+        await fixture.whenStable();
+
+        const messages = [...consoleWarn.mock.calls, ...consoleError.mock.calls].map((call) => String(call[0]));
+        expect(messages.filter((message) => message.includes('NG0955'))).toEqual([]);
     });
 });
 

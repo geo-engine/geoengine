@@ -19,14 +19,12 @@ import {MatFormField, MatLabel} from '@angular/material/input';
 import {MatDivider} from '@angular/material/list';
 import {MatSelect} from '@angular/material/select';
 import {MatSlider, MatSliderThumb} from '@angular/material/slider';
-import {BehaviorSubject} from 'rxjs';
 import {RasterBandDescriptor} from '@geoengine/api-client';
 import {BLACK, Color, TRANSPARENT, WHITE} from '../../colors/color';
 import {ColorBreakpoint} from '../../colors/color-breakpoint.model';
 import {Colorizer, ColorizerType, LinearGradient, LogarithmicGradient, PaletteColorizer} from '../../colors/colorizer.model';
 import {ProcessingGraphsService} from '../../processing-graphs/processing-graphs.service';
 import {FxLayoutDirective, FxFlexDirective} from '../../util/directives/flexbox-legacy.directive';
-import {AsyncValueDefault} from '../../util/pipes/async-converters.pipe';
 import {RasterGradientSymbologyEditorComponent} from '../raster-gradient-symbology-editor/raster-gradient-symbology-editor.component';
 import {RasterMultibandSymbologyEditorComponent} from '../raster-multiband-symbology-editor/raster-multiband-symbology-editor.component';
 import {RasterPaletteSymbologyEditorComponent} from '../raster-palette-symbology-editor/raster-palette-symbology-editor.component';
@@ -79,7 +77,6 @@ const FAUX_RASTER_SYMBOLOGY = new RasterSymbology(
         RasterGradientSymbologyEditorComponent,
         RasterPaletteSymbologyEditorComponent,
         RasterMultibandSymbologyEditorComponent,
-        AsyncValueDefault,
     ],
 })
 export class RasterSymbologyEditorComponent {
@@ -88,15 +85,16 @@ export class RasterSymbologyEditorComponent {
     readonly symbologyWorkflow = input.required<SymbologyWorkflow<RasterSymbology>>();
     readonly queryParams = input<SymbologyQueryParams>();
 
-    changedSymbology = output<RasterSymbology>();
+    readonly changedSymbology = output<RasterSymbology>();
 
     readonly symbology = signal(FAUX_RASTER_SYMBOLOGY);
+    /** The editors show the placeholder symbology until then and would report it as a change */
+    readonly isSetUp = signal(false);
 
     readonly linearGradientColorizerType = LinearGradient.TYPE_NAME;
     readonly logarithmicGradientColorizerType = LogarithmicGradient.TYPE_NAME;
     readonly paletteColorizerType = PaletteColorizer.TYPE_NAME;
     readonly multiBandType = 'multiBand';
-    readonly loading$ = new BehaviorSubject<boolean>(false);
 
     readonly bands = signal<Array<RasterBandDescriptor>>([]);
     readonly selectedBand = signal<RasterBandDescriptor | undefined>(undefined);
@@ -304,6 +302,9 @@ export class RasterSymbologyEditorComponent {
 
         // TODO: loading indicator
         const _resultDescriptor = await this.processingGraphsService.getMetadata(symbologyWorkflow.workflowId);
+        if (symbologyWorkflow !== this.symbologyWorkflow()) {
+            return;
+        }
 
         if (_resultDescriptor.type !== 'raster') {
             throw Error('expected raster result descriptor');
@@ -330,6 +331,7 @@ export class RasterSymbologyEditorComponent {
         this.selectedBand.set(selectedBand);
         this.selectedBand2.set(selectedBand2);
         this.selectedBand3.set(selectedBand3);
+        this.isSetUp.set(true);
     }
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any

@@ -10,7 +10,6 @@ import TileGrid from 'ol/tilegrid/TileGrid';
 import TileQueue, {getTilePriority} from 'ol/TileQueue';
 import TileState from 'ol/TileState';
 import View from 'ol/View';
-import {Observable, Subject} from 'rxjs';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {olExtentToTuple} from '@geoengine/common';
 import {AbortableTileLayer} from './abortable-tile-layer';
@@ -68,6 +67,18 @@ const stubHangingFetch = (signals: AbortSignal[]): void => {
 };
 
 const authHeaders = {Authorization: 'Bearer token'};
+
+/** Makes the requests of tiles obsolete like a layer does: the queries after an abort get a new signal */
+class Obsolescence {
+    private controller = new AbortController();
+
+    readonly signal = (): AbortSignal => this.controller.signal;
+
+    abort(reason: string): void {
+        this.controller.abort(reason);
+        this.controller = new AbortController();
+    }
+}
 
 /**
  * A stand-in for `Blob`, so that the tests do not depend on how a browser schedules its reads.
@@ -216,12 +227,13 @@ describe('TileLoader', () => {
         vi.useFakeTimers();
         const fetchMock = vi.fn().mockResolvedValue(unavailableResponse);
         vi.stubGlobal('fetch', fetchMock);
-        const unsubscribe = vi.fn();
+        const obsolescence = new AbortController().signal;
+        const unsubscribe = vi.spyOn(obsolescence, 'removeEventListener');
         const onStateChange = vi.fn();
         const {tile, load} = makeTile();
         const loader = new TileLoader({
             authHeaders: (): Record<string, string> => authHeaders,
-            abortWhen: (): Observable<string> => new Observable(() => unsubscribe),
+            abortWhen: (): AbortSignal => obsolescence,
             onStateChange,
         });
         load.mockImplementation(() => loader.load(tile, 'https://example.com/tile'));
@@ -248,13 +260,14 @@ describe('TileLoader', () => {
         const fetchMock = vi.fn().mockResolvedValue(unavailableResponse);
         vi.stubGlobal('fetch', fetchMock);
         let visible = true;
-        const unsubscribe = vi.fn();
+        const obsolescence = new AbortController().signal;
+        const unsubscribe = vi.spyOn(obsolescence, 'removeEventListener');
         const onStateChange = vi.fn();
         const {tile, load} = makeTile();
         const loader = new TileLoader({
             authHeaders: (): Record<string, string> => authHeaders,
             canLoad: (): boolean => visible,
-            abortWhen: (): Observable<string> => new Observable(() => unsubscribe),
+            abortWhen: (): AbortSignal => obsolescence,
             onStateChange,
         });
         load.mockImplementation(() => loader.load(tile, 'https://example.com/tile'));
@@ -396,11 +409,11 @@ describe('TileLoader', () => {
         vi.stubGlobal('fetch', fetchMock);
 
         const url = 'https://example.com/tile';
-        const obsolete = new Subject<string>();
+        const obsolete = new Obsolescence();
         const {tile, load} = makeTile();
         const loader = new TileLoader({
             authHeaders: (): Record<string, string> => authHeaders,
-            abortWhen: (): Observable<string> => obsolete,
+            abortWhen: obsolete.signal,
         });
         load.mockImplementation(() => loader.load(tile, url));
 
@@ -409,7 +422,7 @@ describe('TileLoader', () => {
         await vi.advanceTimersByTimeAsync(0);
         await vi.advanceTimersByTimeAsync(1000);
         expect(fetchMock).toHaveBeenCalledTimes(2);
-        obsolete.next('resolution changed');
+        obsolete.abort('resolution changed');
         expect(signals[0].aborted).toBe(true);
         await vi.advanceTimersByTimeAsync(0);
 
@@ -470,11 +483,11 @@ describe('TileLoader', () => {
         vi.stubGlobal('fetch', fetchMock);
 
         const url = 'https://example.com/tile';
-        const obsolete = new Subject<string>();
+        const obsolete = new Obsolescence();
         const {tile, load} = makeTile();
         const loader = new TileLoader({
             authHeaders: (): Record<string, string> => authHeaders,
-            abortWhen: (): Observable<string> => obsolete,
+            abortWhen: obsolete.signal,
         });
         load.mockImplementation(() => loader.load(tile, url));
 
@@ -484,7 +497,7 @@ describe('TileLoader', () => {
         expect(fetchMock).toHaveBeenCalledTimes(1);
 
         // the tile leaves the viewport while it waits, and the retry is given up on
-        obsolete.next('tile extent left the viewport');
+        obsolete.abort('tile extent left the viewport');
         await vi.advanceTimersByTimeAsync(10000);
         expect(fetchMock).toHaveBeenCalledTimes(1);
     });
@@ -494,10 +507,10 @@ describe('TileLoader', () => {
         const fetchMock = vi.fn().mockResolvedValue(unavailableResponse);
         vi.stubGlobal('fetch', fetchMock);
 
-        const obsolete = new Subject<string>();
+        const obsolete = new Obsolescence();
         const loader = new TileLoader({
             authHeaders: (): Record<string, string> => authHeaders,
-            abortWhen: (): Observable<string> => obsolete,
+            abortWhen: obsolete.signal,
         });
         const tile = new ImageTile([0, 0, 0], TileState.IDLE, 'https://example.com/tile', {}, loader.load);
 
@@ -505,7 +518,7 @@ describe('TileLoader', () => {
         await vi.advanceTimersByTimeAsync(0);
         expect(tile.getState()).toBe(TileState.ERROR);
 
-        obsolete.next('tile extent left the viewport');
+        obsolete.abort('tile extent left the viewport');
         await vi.advanceTimersByTimeAsync(10000);
         expect(fetchMock).toHaveBeenCalledTimes(1);
 
@@ -513,27 +526,30 @@ describe('TileLoader', () => {
         expect(tile.getState()).toBe(TileState.IDLE);
     });
 
-    it('releases its obsolescence subscription when a retry tile is evicted', async () => {
+    it('releases its obsolescence watch when a retry tile is evicted', async () => {
         vi.useFakeTimers();
         const fetchMock = vi.fn().mockResolvedValue(unavailableResponse);
         vi.stubGlobal('fetch', fetchMock);
 
-        const obsolete = new Subject<string>();
+        const obsolescence = new AbortController().signal;
+        const watch = vi.spyOn(obsolescence, 'addEventListener');
+        const unwatch = vi.spyOn(obsolescence, 'removeEventListener');
         const loader = new TileLoader({
             authHeaders: (): Record<string, string> => authHeaders,
-            abortWhen: (): Observable<string> => obsolete,
+            abortWhen: (): AbortSignal => obsolescence,
         });
         const tile = new ImageTile([0, 0, 0], TileState.IDLE, 'https://example.com/tile', {}, loader.load);
         tile.load();
         await vi.advanceTimersByTimeAsync(0);
         expect(tile.getState()).toBe(TileState.ERROR);
-        expect(obsolete.observers).toHaveLength(1);
+        expect(watch).toHaveBeenCalledOnce();
+        expect(unwatch).not.toHaveBeenCalled();
 
         tile.release();
         await vi.advanceTimersByTimeAsync(1000);
 
         expect(fetchMock).toHaveBeenCalledOnce();
-        expect(obsolete.observers).toHaveLength(0);
+        expect(unwatch).toHaveBeenCalledOnce();
         loader.abortAll();
     });
 
@@ -551,17 +567,17 @@ describe('TileLoader', () => {
         });
         vi.stubGlobal('fetch', fetchMock);
 
-        const obsolete = new Subject<string>();
+        const obsolete = new Obsolescence();
         const loader = new TileLoader({
             authHeaders: (): Record<string, string> => authHeaders,
-            abortWhen: (): Observable<string> => obsolete,
+            abortWhen: obsolete.signal,
         });
         const tile = new ImageTile([0, 0, 0], TileState.IDLE, 'https://example.com/tile', {}, loader.load);
         tile.load();
         await vi.advanceTimersByTimeAsync(0);
         expect(readText).toHaveBeenCalledOnce();
 
-        obsolete.next('resolution changed');
+        obsolete.abort('resolution changed');
         finish(JSON.stringify({error: 'QueryCanceled', message: 'canceled'}));
         await vi.advanceTimersByTimeAsync(10000);
 
@@ -640,12 +656,12 @@ describe('TileLoader', () => {
         const signals: AbortSignal[] = [];
         stubHangingFetch(signals);
 
-        const obsolete = new Subject<string>();
+        const obsolete = new Obsolescence();
         const source = new TileWMS({url: 'https://example.com/wms', params: {LAYERS: 'test'}, projection: 'EPSG:4326', wrapX: false});
         const layer = new AbortableTileLayer({source});
         const loader = new TileLoader({
             authHeaders: (): Record<string, string> => authHeaders,
-            abortWhen: (): Observable<string> => obsolete,
+            abortWhen: obsolete.signal,
             onTileError: (tile): void => layer.invalidateAbortedTile(tile),
         });
         source.setTileLoadFunction(loader.load);
@@ -662,7 +678,7 @@ describe('TileLoader', () => {
             displayTile().load();
             expect(signals.length).toBeGreaterThan(0);
 
-            obsolete.next('resolution changed');
+            obsolete.abort('resolution changed');
             await vi.advanceTimersByTimeAsync(0);
             expect(signals.every((signal) => signal.aborted)).toBe(true);
             renderer.getSourceTileCache().forEach((tile: Tile | null) => expect(tile?.getState()).toBe(TileState.IDLE));
@@ -802,15 +818,15 @@ describe('TileLoader', () => {
     it('cancels requests once the query of a tile is obsolete', () => {
         const signals: AbortSignal[] = [];
         stubHangingFetch(signals);
-        const obsolete = new Subject<string>();
+        const obsolete = new Obsolescence();
 
-        new TileLoader({authHeaders: (): Record<string, string> => authHeaders, abortWhen: (): Observable<string> => obsolete}).load(
+        new TileLoader({authHeaders: (): Record<string, string> => authHeaders, abortWhen: obsolete.signal}).load(
             makeTile().tile,
             'https://example.com/tile',
         );
 
         expect(signals[0].aborted).toBe(false);
-        obsolete.next('resolution changed');
+        obsolete.abort('resolution changed');
         expect(signals[0].aborted).toBe(true);
     });
 

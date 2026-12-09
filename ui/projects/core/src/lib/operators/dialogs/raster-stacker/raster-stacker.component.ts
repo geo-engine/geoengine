@@ -1,23 +1,20 @@
-import {AsyncPipe} from '@angular/common';
-import {AfterViewInit, ChangeDetectionStrategy, Component, inject, computed, effect, signal} from '@angular/core';
-import {toSignal} from '@angular/core/rxjs-interop';
-import {FormControl, FormBuilder, FormGroup, Validators, FormArray, FormsModule, ReactiveFormsModule} from '@angular/forms';
+import {ChangeDetectionStrategy, Component, computed, effect, inject, resource, signal, untracked} from '@angular/core';
+import {form, FormField, FormRoot, maxLength, minLength, required, validate} from '@angular/forms/signals';
 import {MatOption} from '@angular/material/autocomplete';
 import {MatIconButton, MatButton} from '@angular/material/button';
 import {MatButtonToggleGroup, MatButtonToggle} from '@angular/material/button-toggle';
 import {MatIcon} from '@angular/material/icon';
 import {MatFormField, MatLabel, MatInput, MatError, MatHint} from '@angular/material/input';
 import {MatSelect} from '@angular/material/select';
-import {BehaviorSubject, of, firstValueFrom, merge, from} from 'rxjs';
-import {Coordinate2D, ProcessingGraph, RasterOperator, RenameBands, TypedRasterOperator} from '@geoengine/api-client';
+import {Coordinate2D, RasterOperator, RenameBands} from '@geoengine/api-client';
 import {
+    errorToText,
+    geoengineValidators,
+    NotificationService,
     RasterDataType,
-    RasterDataTypes,
     RasterLayer,
     RasterLayerMetadata,
     ResultTypes,
-    geoengineValidators,
-    NotificationService,
     SpatialGridDefinition,
 } from '@geoengine/common';
 import {PanelHeaderComponent} from '../../../panel/panel-header/panel-header.component';
@@ -26,22 +23,7 @@ import {LetterNumberConverter, MultiLayerSelectionComponent} from '../helpers/mu
 import {OperatorDialogContainerComponent} from '../helpers/operator-dialog-container/operator-dialog-container.component';
 import {OperatorOutputNameComponent} from '../helpers/operator-output-name/operator-output-name.component';
 
-interface RasterStackerForm {
-    rasterLayers: FormControl<Array<RasterLayer> | undefined>;
-    name: FormControl<string>;
-    renameBands: FormControl<RenameBandsTypes>;
-    renameValues: FormArray<FormControl<string>>;
-    dataType: FormControl<RasterDataType | undefined>;
-    spatialReference: FormControl<string>;
-    regrid: FormControl<Regrid>;
-    // TODO: up/downsampling method for each input?
-}
-
-enum RenameBandsTypes {
-    Default,
-    Suffix,
-    Rename,
-}
+type RenameBandsType = RenameBands['type'];
 
 type SpatialReferenceString = string;
 
@@ -96,6 +78,44 @@ export function regriddedOperator(
     };
 }
 
+/** A choice for the output, with the inputs that already have it */
+export interface OutputOption<T> {
+    value: T;
+    /** like `(like layers A, C)`, or empty if no input has it */
+    likeLayers: string;
+}
+
+/**
+ * The distinct values of the inputs as options, each with the inputs that have it.
+ */
+export function outputOptions<T>(values: Array<T>, equals: (a: T, b: T) => boolean = (a, b) => a === b): Array<OutputOption<T>> {
+    const distinctValues = values.filter((value, i) => values.findIndex((other) => equals(other, value)) === i);
+    return distinctValues.map((value) => {
+        const letters = values
+            .map((other, index) => (equals(other, value) ? LetterNumberConverter.toLetters(index + 1) : undefined))
+            .filter((letter) => letter !== undefined);
+        return {value, likeLayers: `(like ${letters.length > 1 ? 'layers' : 'layer'} ${letters.join(', ')})`};
+    });
+}
+
+/** The metadata and operators of the inputs */
+interface StackerInputs {
+    metadata: Array<RasterLayerMetadata>;
+    operators: Array<RasterOperator>;
+}
+
+interface RasterStackerModel {
+    rasterLayers: Array<RasterLayer>;
+    renameBands: RenameBandsType;
+    /** a suffix per raster for `suffix`, a name per band for `rename` */
+    renameValues: Array<string>;
+    dataType: RasterDataType | null;
+    spatialReference: SpatialReferenceString;
+    regrid: Regrid | null;
+    // TODO: up/downsampling method for each input?
+    name: string;
+}
+
 @Component({
     selector: 'geoengine-raster-stacker',
     templateUrl: './raster-stacker.component.html',
@@ -103,8 +123,8 @@ export function regriddedOperator(
     changeDetection: ChangeDetectionStrategy.OnPush,
     imports: [
         PanelHeaderComponent,
-        FormsModule,
-        ReactiveFormsModule,
+        FormRoot,
+        FormField,
         OperatorDialogContainerComponent,
         MatIconButton,
         MatIcon,
@@ -120,362 +140,151 @@ export function regriddedOperator(
         OperatorOutputNameComponent,
         MatHint,
         MatButton,
-        AsyncPipe,
     ],
 })
-export class RasterStackerComponent implements AfterViewInit {
+export class RasterStackerComponent {
     private readonly projectService = inject(ProjectService);
     private readonly notificationService = inject(NotificationService);
-    private readonly formBuilder = inject(FormBuilder);
 
     readonly inputTypes = [ResultTypes.RASTER];
-    readonly rasterDataTypes = RasterDataTypes.ALL_DATATYPES;
+    readonly minNumberOfInputs = 2;
+    readonly maxNumberOfInputs = 8;
 
-    RenameBands = RenameBandsTypes;
-
-    readonly form: FormGroup<RasterStackerForm>;
-
-    readonly outputDataTypes = computed(() => {
-        const metadata = this.layerMetadata();
-        if (!metadata || metadata.length === 0) {
-            return [];
-        }
-
-        const outputDataTypes: Array<[RasterDataType, string]> = RasterDataTypes.ALL_DATATYPES.map((dataType: RasterDataType) => [
-            dataType,
-            '',
-        ]);
-
-        for (const output of outputDataTypes) {
-            const outputDataType = output[0];
-
-            const indices = metadata
-                .map((layer, index) => (layer.dataType === outputDataType ? index : -1))
-                .filter((index) => index >= 0)
-                .map((index) => LetterNumberConverter.toLetters(index + 1));
-
-            if (indices.length > 0) {
-                output[1] = `(like ${indices.length > 1 ? 'layers' : 'layer'} ${indices.join(', ')})`;
-            }
-        }
-        return outputDataTypes;
+    readonly model = signal<RasterStackerModel>({
+        rasterLayers: [],
+        renameBands: 'default',
+        renameValues: [],
+        dataType: null,
+        spatialReference: 'EPSG:4326',
+        regrid: null,
+        name: 'Stacked raster bands',
     });
 
-    readonly outputSpatialReferences = computed(() => {
-        const metadata = this.layerMetadata();
-        if (!metadata || metadata.length === 0) {
-            return [];
-        }
+    private readonly rasterLayers = computed(() => this.model().rasterLayers);
+    private readonly spatialReference = computed(() => this.model().spatialReference);
+    private readonly renameBandsType = computed(() => this.model().renameBands);
 
-        const outputSpatialReferences: Array<[SpatialReferenceString, string]> = metadata.map((layer: RasterLayerMetadata) => [
-            layer.spatialReference.srsString,
-            '',
-        ]);
-
-        const dedupedOutputSpatialReferences = outputSpatialReferences.reduce(
-            (acc, spatialReference) => {
-                if (!acc.find((p) => p[0] === spatialReference[0])) {
-                    acc.push(spatialReference);
+    private readonly inputs = resource({
+        defaultValue: {metadata: [], operators: []},
+        params: () => this.rasterLayers(),
+        loader: async ({params}): Promise<StackerInputs> => {
+            const [metadata, graphs] = await Promise.all([
+                Promise.all(params.map((layer) => this.projectService.layerMetadata(layer))),
+                Promise.all(params.map((layer) => this.projectService.getProcessingGraph(layer.workflowId))),
+            ]);
+            const operators = graphs.map((graph) => {
+                if (graph.type !== 'Raster') {
+                    throw new Error('Expected raster processing graphs for the raster stacker.');
                 }
-                return acc;
-            },
-            [] as Array<[SpatialReferenceString, string]>,
-        );
-
-        for (const output of dedupedOutputSpatialReferences) {
-            const outputSpatialReference = output[0];
-
-            const indices = metadata
-                .map((layer, index) => (layer.spatialReference.srsString === outputSpatialReference ? index : -1))
-                .filter((index) => index >= 0)
-                .map((index) => LetterNumberConverter.toLetters(index + 1));
-
-            if (indices.length > 0) {
-                output[1] = `(like ${indices.length > 1 ? 'layers' : 'layer'} ${indices.join(', ')})`;
-            }
-        }
-        return dedupedOutputSpatialReferences;
+                return graph.operator;
+            });
+            return {metadata, operators};
+        },
     });
+    private readonly inputMetadata = computed(() => (this.inputs.hasValue() ? this.inputs.value().metadata : []));
 
-    readonly outputRegrids = computed(() => {
-        const metadata = this.reprojectedLayerMetadata();
-        const spatialReference = this.spatialReferenceSignal();
-        const rasterLayers = this.rasterLayersSignal();
-
-        if (!metadata || metadata.length === 0 || !spatialReference || !rasterLayers) {
-            return [];
-        }
-
-        // Use the spatial grids from the reprojected metadata
-        const outputRegrids: Array<[Regrid, string]> = metadata.map((layer: RasterLayerMetadata) => [
-            this.spatialGridToRegrid(layer.spatialGrid.spatialGrid),
-            '',
-        ]);
-
-        // Deduplicate based on regrid equality
-        const dedupedOutputRegrids: Array<[Regrid, string]> = [];
-        for (const regrid of outputRegrids) {
-            if (!dedupedOutputRegrids.find((r) => this.areRegridsEqual(r[0], regrid[0]))) {
-                dedupedOutputRegrids.push(regrid);
+    /** The metadata of the inputs after the reprojection to the output spatial reference */
+    private readonly reprojectedMetadata = resource({
+        defaultValue: [] as Array<RasterLayerMetadata>,
+        params: () => ({inputs: this.inputs.hasValue() ? this.inputs.value() : undefined, spatialReference: this.spatialReference()}),
+        loader: async ({params: {inputs, spatialReference}}): Promise<Array<RasterLayerMetadata>> => {
+            if (!inputs) {
+                return [];
             }
-        }
-
-        for (const output of dedupedOutputRegrids) {
-            const outputRegrid = output[0];
-
-            const indices = metadata
-                .map((layer, index) =>
-                    this.areRegridsEqual(this.spatialGridToRegrid(layer.spatialGrid.spatialGrid), outputRegrid) ? index : -1,
-                )
-                .filter((index) => index >= 0)
-                .map((index) => LetterNumberConverter.toLetters(index + 1));
-
-            if (indices.length > 0) {
-                output[1] = `(like ${indices.length > 1 ? 'layers' : 'layer'} ${indices.join(', ')})`;
-            }
-        }
-        return dedupedOutputRegrids;
-    });
-
-    readonly loading$ = new BehaviorSubject<boolean>(false);
-
-    private readonly inputDataTypes = signal<Array<RasterDataType>>([]);
-    private readonly layerMetadata = signal<Array<RasterLayerMetadata>>([]);
-    private readonly reprojectedLayerMetadata = signal<Array<RasterLayerMetadata>>([]);
-    private readonly workflowOperators = signal<Array<RasterOperator>>([]);
-    private readonly rasterLayersSignal!: ReturnType<typeof toSignal<Array<RasterLayer> | undefined>>;
-    private readonly spatialReferenceSignal!: ReturnType<typeof toSignal<string | undefined>>;
-
-    constructor() {
-        this.form = new FormGroup<RasterStackerForm>({
-            rasterLayers: new FormControl<Array<RasterLayer> | undefined>([], {
-                nonNullable: true,
-                validators: [Validators.required],
-            }),
-            dataType: new FormControl(undefined, {
-                nonNullable: true,
-                validators: [Validators.required],
-            }),
-            name: new FormControl('Stacked raster bands', {
-                nonNullable: true,
-                validators: [Validators.required, geoengineValidators.notOnlyWhitespace],
-            }),
-            renameBands: new FormControl(RenameBandsTypes.Default, {
-                nonNullable: true,
-                validators: [Validators.required],
-            }),
-            renameValues: new FormArray<FormControl<string>>([], {validators: geoengineValidators.duplicateInFormArrayValidator()}),
-            spatialReference: new FormControl('EPSG:4326', {nonNullable: true, validators: [Validators.required]}),
-            regrid: new FormControl(
-                {
-                    origin: {x: 0, y: 0},
-                    resolution: {x: 1, y: 1},
-                },
-                {
-                    nonNullable: true,
-                    validators: [Validators.required],
-                },
-            ),
-        });
-
-        this.rasterLayersSignal = toSignal(merge(of(this.form.controls.rasterLayers.value), this.form.controls.rasterLayers.valueChanges), {
-            initialValue: undefined,
-        });
-        this.spatialReferenceSignal = toSignal(
-            merge(of(this.form.controls.spatialReference.value), this.form.controls.spatialReference.valueChanges),
-            {initialValue: undefined},
-        );
-
-        // Fetch metadata and workflows when raster layers change
-        effect(() => {
-            const rasterLayers = this.rasterLayersSignal();
-            if (!rasterLayers || rasterLayers.length === 0) {
-                this.layerMetadata.set([]);
-                this.inputDataTypes.set([]);
-                this.workflowOperators.set([]);
-                return;
-            }
-
-            const metadataPromises = rasterLayers.map((l) => firstValueFrom(from(this.projectService.layerMetadata(l))));
-            const workflowPromises = rasterLayers.map((l) => this.projectService.getProcessingGraph(l.workflowId));
-
-            void Promise.all([Promise.all(metadataPromises), Promise.all(workflowPromises)]).then(
-                ([metadata, workflows]: [Array<RasterLayerMetadata>, Array<ProcessingGraph>]) => {
-                    this.layerMetadata.set(metadata);
-                    this.inputDataTypes.set(metadata.map((layer: RasterLayerMetadata) => layer.dataType));
-                    this.workflowOperators.set(workflows.map((w) => w.operator as RasterOperator));
-                },
-            );
-        });
-
-        // Update form when layer metadata changes
-        effect(() => {
-            const metadata = this.layerMetadata();
-            if (!metadata || metadata.length === 0) {
-                return;
-            }
-
-            this.updateRenameType();
-
-            // datatypes
-            const dataTypeControl = this.form.controls.dataType;
-            const currentDataType: RasterDataType | undefined = dataTypeControl.value;
-            const rasterDataTypes = metadata.map((layer) => layer.dataType);
-
-            if (currentDataType && rasterDataTypes.includes(currentDataType)) {
-                // is already set at a meaningful type
-                return;
-            }
-
-            const outputDataTypes = this.outputDataTypes();
-            let selectedDataType: RasterDataType = currentDataType ?? outputDataTypes[0][0]; // use default
-            if (rasterDataTypes.length) {
-                selectedDataType = rasterDataTypes[0];
-            }
-
-            setTimeout(() => {
-                dataTypeControl.setValue(selectedDataType);
-            });
-
-            // spatial references
-            const spatialReferenceControl = this.form.controls.spatialReference;
-            const currentSpatialReference: string = spatialReferenceControl.value;
-            const rasterSpatialReferences = metadata.map((layer) => layer.spatialReference.srsString);
-
-            if (currentSpatialReference && rasterSpatialReferences.includes(currentSpatialReference)) {
-                // is already set at a meaningful spatial reference
-                return;
-            }
-
-            let selectedSpatialReference: string = currentSpatialReference; // use current
-            if (rasterSpatialReferences.length) {
-                selectedSpatialReference = rasterSpatialReferences[0];
-            }
-
-            setTimeout(() => {
-                spatialReferenceControl.setValue(selectedSpatialReference);
-            });
-        });
-
-        // Update regrid when output regrids change
-        effect(() => {
-            const outputRegrids = this.outputRegrids();
-
-            if (outputRegrids.length === 0) {
-                return;
-            }
-
-            const regridControl = this.form.controls.regrid;
-            const currentRegrid: Regrid = regridControl.value;
-
-            // Find the matching regrid from the new options (if it exists)
-            const matchingRegrid = outputRegrids.find((r) => this.areRegridsEqual(r[0], currentRegrid));
-
-            // Select the matching regrid or the first available one
-            const selectedRegrid: Regrid = matchingRegrid ? matchingRegrid[0] : outputRegrids[0][0];
-
-            setTimeout(() => {
-                regridControl.setValue(selectedRegrid);
-            });
-        });
-
-        // Fetch reprojected metadata when spatial reference or layers change
-        effect(() => {
-            const rasterLayers = this.rasterLayersSignal();
-            const spatialReference = this.spatialReferenceSignal() ?? this.form.controls.spatialReference.value;
-
-            if (!rasterLayers || rasterLayers.length === 0 || !spatialReference) {
-                this.reprojectedLayerMetadata.set([]);
-                return;
-            }
-
-            // Get workflows for all layers and create reprojected operators
-            const workflowPromises = rasterLayers.map((layer) => this.projectService.getProcessingGraph(layer.workflowId));
-
-            void Promise.all(workflowPromises).then((workflows) => {
-                // Create reprojected operators
-                const reprojectedOperators: Array<RasterOperator> = workflows.map((workflow, index) => {
-                    const layerSref = this.layerMetadata()[index]?.spatialReference.srsString;
-
-                    if (layerSref === spatialReference) {
-                        // No reprojection needed
-                        return workflow.operator as RasterOperator;
-                    } else {
-                        // Create reprojection operator
-                        return {
-                            type: 'Reprojection',
-                            params: {
-                                targetSpatialReference: spatialReference,
-                            },
-                            sources: {
-                                source: workflow.operator as RasterOperator,
-                            },
-                        };
+            return await Promise.all(
+                inputs.operators.map(async (operator, i) => {
+                    if (inputs.metadata[i].spatialReference.srsString === spatialReference) {
+                        return inputs.metadata[i];
                     }
-                });
-
-                // Register temporary workflows and fetch their metadata
-                const metadataPromises = reprojectedOperators.map((operator) => {
-                    const workflowPromise = this.projectService.registerProcessingGraph({
+                    const workflowId = await this.projectService.registerProcessingGraph({
                         type: 'Raster',
-                        operator,
+                        operator: {type: 'Reprojection', params: {targetSpatialReference: spatialReference}, sources: {source: operator}},
                     });
-
-                    return workflowPromise.then((workflowId) =>
-                        firstValueFrom(this.projectService.getProcessingGraphMetaData(workflowId)).then((descriptor) => {
-                            if (descriptor.type !== 'raster') {
-                                throw new Error('Expected raster result descriptor');
-                            }
-                            return RasterLayerMetadata.fromDict(descriptor);
-                        }),
-                    );
-                });
-
-                void Promise.all(metadataPromises).then((metadata) => {
-                    this.reprojectedLayerMetadata.set(metadata);
-                });
-            });
-        });
-    }
-
-    ngAfterViewInit(): void {
-        setTimeout(() => {
-            setTimeout(() =>
-                this.form.controls['rasterLayers'].updateValueAndValidity({
-                    onlySelf: false,
-                    emitEvent: true,
+                    const descriptor = await this.projectService.getProcessingGraphMetaData(workflowId);
+                    if (descriptor.type !== 'raster') {
+                        throw new Error('Expected raster result descriptor');
+                    }
+                    return RasterLayerMetadata.fromDict(descriptor);
                 }),
             );
+        },
+    });
+
+    /** Whether the metadata of the inputs, which the options and `add` need, is still loading */
+    readonly isLoadingMetadata = computed(() => this.inputs.isLoading() || this.reprojectedMetadata.isLoading());
+
+    readonly outputDataTypes = computed(() => outputOptions(this.inputMetadata().map((metadata) => metadata.dataType)));
+    readonly outputSpatialReferences = computed(() =>
+        outputOptions(this.inputMetadata().map((metadata) => metadata.spatialReference.srsString)),
+    );
+    readonly outputRegrids = computed(() =>
+        outputOptions(
+            (this.reprojectedMetadata.hasValue() ? this.reprojectedMetadata.value() : []).map((metadata) =>
+                spatialGridToRegrid(metadata.spatialGrid.spatialGrid),
+            ),
+            areRegridsEqual,
+        ),
+    );
+
+    readonly form = form(
+        this.model,
+        (path) => {
+            minLength(path.rasterLayers, this.minNumberOfInputs);
+            maxLength(path.rasterLayers, this.maxNumberOfInputs);
+            required(path.renameBands);
+            validate(path.renameValues, ({value}) => {
+                const values = value();
+                if (this.model().renameBands === 'rename' && values.some((name) => name.trim().length === 0)) {
+                    return {kind: 'emptyName', message: 'The names must be non-empty.'};
+                }
+                return new Set(values).size === values.length ? null : {kind: 'duplicate', message: 'Duplicate Name'};
+            });
+            required(path.dataType);
+            required(path.spatialReference);
+            required(path.regrid);
+            required(path.name);
+            geoengineValidators.notOnlyWhitespace2(path.name);
+        },
+        {submission: {action: async (): Promise<void> => this.add()}},
+    );
+
+    constructor() {
+        // propose the names of the inputs and choose the data type and spatial reference of an input
+        effect(() => {
+            const metadata = this.inputMetadata();
+            const renameBands = this.renameBandsType();
+            untracked(() => {
+                this.form.renameValues().value.set(defaultRenameValues(renameBands, metadata));
+
+                if (metadata.length === 0) {
+                    return;
+                }
+                const {dataType, spatialReference} = this.model();
+                if (!dataType || !metadata.some((input) => input.dataType === dataType)) {
+                    this.form.dataType().value.set(metadata[0].dataType);
+                }
+                if (!metadata.some((input) => input.spatialReference.srsString === spatialReference)) {
+                    this.form.spatialReference().value.set(metadata[0].spatialReference.srsString);
+                }
+            });
         });
-    }
 
-    updateRenameType(): void {
-        if (!this.form.controls.rasterLayers.value) {
-            return;
-        }
-
-        const renameControl = this.form.controls.renameValues;
-        renameControl.clear();
-
-        const renameType = this.form.controls.renameBands.value;
-
-        this.layerMetadata().forEach((layer, layerIndex) => {
-            if (renameType === RenameBandsTypes.Suffix) {
-                renameControl.push(
-                    new FormControl(`_${layerIndex}`, {
-                        nonNullable: true,
-                    }),
-                );
-            } else if (renameType === RenameBandsTypes.Rename) {
-                layer.bands.forEach((band) => {
-                    renameControl.push(
-                        new FormControl(band.name, {
-                            nonNullable: true,
-                            validators: [Validators.required, geoengineValidators.notOnlyWhitespace],
-                        }),
-                    );
-                });
+        // without the metadata, there are no options to choose from, so tell why
+        effect(() => {
+            const error = this.inputs.error() ?? this.reprojectedMetadata.error();
+            if (error) {
+                untracked(() => void this.notifyError(error, 'Could not load the metadata of the inputs'));
             }
+        });
+
+        // keep the chosen grid if it is still an option, otherwise choose the first one
+        effect(() => {
+            const outputRegrids = this.outputRegrids();
+            untracked(() => {
+                const currentRegrid = this.model().regrid;
+                const matchingRegrid = outputRegrids.find((option) => currentRegrid && areRegridsEqual(option.value, currentRegrid));
+                this.form.regrid().value.set(matchingRegrid?.value ?? outputRegrids.at(0)?.value ?? null);
+            });
         });
     }
 
@@ -483,76 +292,57 @@ export class RasterStackerComponent implements AfterViewInit {
         return `Origin: (${regrid.origin.x}, ${regrid.origin.y}), Resolution: (${regrid.resolution.x}, ${regrid.resolution.y})`;
     }
 
-    async add(): Promise<void> {
-        if (this.loading$.value) {
-            return; // don't add while loading
+    renameHint(i: number): string {
+        switch (this.model().renameBands) {
+            case 'default':
+                return '';
+            case 'suffix':
+                return `Suffix for input ${i}`;
+            case 'rename':
+                return `New name for band ${i}`;
         }
+    }
 
-        const name: string = this.form.controls['name'].value;
-        const dataType: RasterDataType | undefined = this.form.controls['dataType'].value;
-        const rasterLayers: Array<RasterLayer> | undefined = this.form.controls['rasterLayers'].value;
-        const targetSpatialReference: string = this.form.controls['spatialReference'].value;
-        const targetRegrid: Regrid = this.form.controls['regrid'].value;
-
-        if (!dataType || !rasterLayers) {
+    async add(): Promise<void> {
+        const {name, dataType, rasterLayers, spatialReference, regrid} = this.model();
+        const inputs = this.inputs.hasValue() ? this.inputs.value() : undefined;
+        const reprojectedMetadata = this.reprojectedMetadata.hasValue() ? this.reprojectedMetadata.value() : [];
+        if (!dataType || !regrid || !inputs) {
             return; // checked by form validator
         }
-
-        const renameBands = this.getRename();
-        const reprojectedMetadata = this.reprojectedLayerMetadata();
-        const originalMetadata = this.layerMetadata();
-        const workflowOperators = this.workflowOperators();
-
-        this.loading$.next(true);
+        if (this.isLoadingMetadata() || reprojectedMetadata.length !== inputs.operators.length) {
+            return; // the submit button is disabled while loading, and a failed loading is reported
+        }
 
         try {
-            // Process each layer: reproject and regrid, convert data type
-            const processedOperators: Array<RasterOperator> = workflowOperators.map((operator, index) => {
-                let processedOperator: RasterOperator = operator;
-                const originalSpatialReference = originalMetadata[index].spatialReference.srsString;
-
-                // Step 1: Reproject and regrid in one step if needed
-                processedOperator = regriddedOperator(
-                    processedOperator,
-                    originalSpatialReference,
-                    targetSpatialReference,
+            // reproject and regrid each layer in one step, and convert its data type
+            const processedOperators: Array<RasterOperator> = inputs.operators.map((operator, index) => {
+                const regridded = regriddedOperator(
+                    operator,
+                    inputs.metadata[index].spatialReference.srsString,
+                    spatialReference,
                     reprojectedMetadata[index].spatialGrid.spatialGrid,
-                    targetRegrid,
+                    regrid,
                 );
-
-                // Step 2: Convert data type if needed
-                const inputDataType = this.inputDataTypes()[index];
-                if (inputDataType !== dataType) {
-                    processedOperator = {
-                        type: 'RasterTypeConversion',
-                        params: {
-                            outputDataType: dataType.getCode(),
-                        },
-                        sources: {
-                            raster: processedOperator,
-                        },
-                    } as RasterOperator;
+                if (inputs.metadata[index].dataType === dataType) {
+                    return regridded;
                 }
-
-                return processedOperator;
+                return {
+                    type: 'RasterTypeConversion',
+                    params: {outputDataType: dataType.getCode()},
+                    sources: {raster: regridded},
+                } as RasterOperator;
             });
 
-            // Register the final stacked workflow
-            const workflow: TypedRasterOperator = {
+            const workflowId = await this.projectService.registerProcessingGraph({
                 type: 'Raster',
                 operator: {
                     type: 'RasterStacker',
-                    params: {
-                        renameBands,
-                    },
-                    sources: {
-                        rasters: processedOperators,
-                    },
+                    params: {renameBands: this.renameBands()},
+                    sources: {rasters: processedOperators},
                 },
-            };
-            const workflowId = await this.projectService.registerProcessingGraph(workflow);
+            });
 
-            // Add the layer to the project
             await this.projectService.addLayer(
                 new RasterLayer({
                     processingGraphId: workflowId,
@@ -562,65 +352,56 @@ export class RasterStackerComponent implements AfterViewInit {
                     isVisible: true,
                 }),
             );
-
-            this.loading$.next(false);
         } catch (error) {
-            const errorMsg = (error as {error?: {message?: string}}).error?.message ?? 'An error occurred';
-            this.notificationService.error(errorMsg);
-            this.loading$.next(false);
+            await this.notifyError(error, 'Could not add the layer');
         }
     }
 
-    get renameValues(): FormArray {
-        return this.form.get('renameValues') as FormArray;
+    private async notifyError(error: unknown, defaultMessage: string): Promise<void> {
+        this.notificationService.error(await errorToText(error, defaultMessage));
     }
 
-    renameHint(i: number): string {
-        switch (this.form.controls.renameBands.value) {
-            case RenameBandsTypes.Default:
-                return '';
-            case RenameBandsTypes.Suffix:
-                return `Suffix for input ${i}`;
-            case RenameBandsTypes.Rename:
-                return `New name for band ${i}`;
+    private renameBands(): RenameBands {
+        const {renameBands, renameValues} = this.model();
+        switch (renameBands) {
+            case 'default':
+                return {type: 'default'};
+            case 'suffix':
+            case 'rename':
+                return {type: renameBands, values: renameValues};
         }
     }
+}
 
-    private getRename(): RenameBands {
-        switch (this.form.controls.renameBands.value) {
-            case RenameBandsTypes.Default:
-                return {
-                    type: 'default',
-                };
-            case RenameBandsTypes.Suffix:
-                return {
-                    type: 'suffix',
-                    values: this.form.controls.renameValues.value,
-                };
-            case RenameBandsTypes.Rename:
-                return {
-                    type: 'rename',
-                    values: this.form.controls.renameValues.value,
-                };
-        }
+/**
+ * The names to start with: a suffix per raster or the names of their bands.
+ */
+function defaultRenameValues(renameBands: RenameBandsType, inputs: Array<RasterLayerMetadata>): Array<string> {
+    switch (renameBands) {
+        case 'default':
+            return [];
+        case 'suffix':
+            return inputs.map((_input, i) => `_${i}`);
+        case 'rename':
+            return inputs.flatMap((input) => input.bands.map((band) => band.name));
     }
+}
 
-    private spatialGridToRegrid(spatialGrid: SpatialGridDefinition): Regrid {
-        return {
-            origin: spatialGrid.geoTransform.originCoordinate,
-            resolution: {
-                x: Math.abs(spatialGrid.geoTransform.pixelSizeX),
-                y: Math.abs(spatialGrid.geoTransform.pixelSizeY),
-            },
-        };
-    }
+function spatialGridToRegrid(spatialGrid: SpatialGridDefinition): Regrid {
+    return {
+        origin: spatialGrid.geoTransform.originCoordinate,
+        resolution: {
+            x: Math.abs(spatialGrid.geoTransform.pixelSizeX),
+            y: Math.abs(spatialGrid.geoTransform.pixelSizeY),
+        },
+    };
+}
 
-    private areRegridsEqual(regrid1: Regrid, regrid2: Regrid): boolean {
-        return (
-            regrid1.origin.x === regrid2.origin.x &&
-            regrid1.origin.y === regrid2.origin.y &&
-            regrid1.resolution.x === regrid2.resolution.x &&
-            regrid1.resolution.y === regrid2.resolution.y
-        );
-    }
+function areRegridsEqual(regrid1: Regrid, regrid2: Regrid): boolean {
+    return (
+        regrid1.origin.x === regrid2.origin.x &&
+        regrid1.origin.y === regrid2.origin.y &&
+        regrid1.resolution.x === regrid2.resolution.x &&
+        regrid1.resolution.y === regrid2.resolution.y
+    );
 }

@@ -1,7 +1,7 @@
 <div class="container" fxLayout="row" fxLayoutAlign="center center">
     <mat-card appearance="outlined" class="info">
         <mat-card-header>
-            <mat-icon matCardTitle svgIcon="geoengine:logo-alt" aria-label="Geo Engine" [inline]="true"></mat-icon>
+            <mat-icon matCardTitle svgIcon="geoengine:logo-alt" aria-label="Geo Engine" [inline]="true" />
             @if (backendStatus().available) {
                 <mat-card-title>Backend Available</mat-card-title>
             } @else {
@@ -30,30 +30,32 @@
             </mat-card-content>
         }
 
-        @if (backendStatus().httpError; as httpError) {
+        @if (backendStatus().error; as error) {
             <mat-card-content>
-                <mat-list-item>
-                    <h3 matLine>Error status code</h3>
-                    <p class="error" matLine>{{ httpError.status }}</p>
-                </mat-list-item>
-                <mat-list-item>
-                    <h3 matLine>Error status</h3>
-                    <p class="error" matLine>{{ httpError.statusText }}</p>
-                </mat-list-item>
+                @if (error.status !== undefined) {
+                    <mat-list-item>
+                        <h3 matLine>Error status code</h3>
+                        <p class="error" matLine>{{ error.status }}</p>
+                    </mat-list-item>
+                    <mat-list-item>
+                        <h3 matLine>Error status</h3>
+                        <p class="error" matLine>{{ error.statusText }}</p>
+                    </mat-list-item>
+                }
                 <mat-list-item>
                     <h3 matLine>Error name</h3>
-                    <p class="error" matLine>{{ httpError.name }}</p>
+                    <p class="error" matLine>{{ error.name }}</p>
                 </mat-list-item>
                 <mat-list-item>
                     <h3 matLine>Error message</h3>
-                    <p class="error" matLine>{{ httpError.message }}</p>
+                    <p class="error" matLine>{{ error.message }}</p>
                 </mat-list-item>
             </mat-card-content>
         }
 
         <mat-card-actions>
-            <button mat-flat-button (click)="goBack()">Go to map</button>
-            <button mat-raised-button (click)="refresh()">Refresh status</button>
+            <button type="button" mat-flat-button (click)="goBack()">Go to map</button>
+            <button type="button" mat-raised-button (click)="refresh()">Refresh status</button>
         </mat-card-actions>
     </mat-card>
 </div>

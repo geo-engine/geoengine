@@ -3,8 +3,8 @@ import {JsonPipe} from '@angular/common';
 import {ChangeDetectionStrategy, Component, ElementRef, afterNextRender, computed, inject, signal, viewChild} from '@angular/core';
 import {MAT_DIALOG_DATA, MatDialogContent} from '@angular/material/dialog';
 import {MatProgressBar} from '@angular/material/progress-bar';
-import {Plot, CommonModule} from '@geoengine/common';
-import {PlotDataDict} from '../../backend/backend.model';
+import {WrappedPlotOutput} from '@geoengine/api-client';
+import {Plot, CommonModule, VegaChartData} from '@geoengine/common';
 import {DialogHeaderComponent} from '../../dialogs/dialog-header/dialog-header.component';
 import {LayoutService} from '../../layout.service';
 import {ProjectService} from '../../project/project.service';
@@ -34,7 +34,13 @@ export class PlotDetailViewComponent {
     // imagePlotData$ = new BehaviorSubject('data:image/gif;base64,R0lGODlhAQABAIAAAP///wAAACH5BAEAAAAALAAAAAABAAEAAAICRAEAOw==');
 
     private readonly plotState = computed(() => this.projectService.plotState(this.plot.id));
-    readonly plotData = computed<PlotDataDict | undefined>(() => this.plotState()?.data());
+    readonly plotData = computed<WrappedPlotOutput | undefined>(() => this.plotState()?.data());
+
+    /** The chart of a Vega plot */
+    readonly vegaChartData = computed(() => {
+        const plotData = this.plotData();
+        return plotData?.outputFormat === 'JsonVega' ? (plotData.data as VegaChartData) : undefined;
+    });
     /** Why the plot could not be computed, while there is no data of it */
     readonly plotError = computed(() => this.plotState()?.error());
 

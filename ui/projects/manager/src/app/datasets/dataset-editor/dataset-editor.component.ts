@@ -1,5 +1,15 @@
-import {AsyncPipe} from '@angular/common';
-import {ChangeDetectorRef, Component, effect, inject, input, linkedSignal, output, viewChild, ChangeDetectionStrategy} from '@angular/core';
+import {
+    ChangeDetectorRef,
+    Component,
+    effect,
+    inject,
+    input,
+    linkedSignal,
+    output,
+    signal,
+    viewChild,
+    ChangeDetectionStrategy,
+} from '@angular/core';
 import {
     AbstractControl,
     FormControl,
@@ -16,7 +26,6 @@ import {MatChipInput, MatChipGrid, MatChipRow, MatChipRemove} from '@angular/mat
 import {MatIcon} from '@angular/material/icon';
 import {MatFormField, MatLabel, MatInput, MatError} from '@angular/material/input';
 import {MatSnackBar} from '@angular/material/snack-bar';
-import {BehaviorSubject} from 'rxjs';
 import {Dataset, DatasetListing, GdalMetaDataList, MetaDataDefinition, OgrMetaData, TypedResultDescriptor} from '@geoengine/api-client';
 import {
     ConfirmationService,
@@ -31,7 +40,6 @@ import {
     createVectorSymbology as createDefaultVectorSymbology,
     errorToText,
     geoengineValidators,
-    AsyncValueDefault,
     CodeEditorComponent,
 } from '@geoengine/common';
 import {AppConfig} from '../../app-config.service';
@@ -81,8 +89,6 @@ export interface DatasetForm {
         RasterResultDescriptorComponent,
         VectorResultDescriptorComponent,
         PermissionsComponent,
-        AsyncPipe,
-        AsyncValueDefault,
         CodeEditorComponent,
     ],
 })
@@ -111,7 +117,7 @@ export class DatasetEditorComponent {
     dataset?: Dataset;
     form: FormGroup<DatasetForm> = this.placeholderForm();
 
-    datasetWorkflowId$ = new BehaviorSubject<UUID | undefined>(undefined);
+    readonly datasetWorkflowId = signal<UUID | undefined>(undefined);
 
     rasterSymbology?: RasterSymbology = undefined;
     vectorSymbology?: VectorSymbology = undefined;
@@ -131,7 +137,7 @@ export class DatasetEditorComponent {
         this.dataset = await this.datasetsService.getDataset(datasetListing.name);
         this.setUpForm(this.dataset);
         const workflowId = await this.getWorkflowId(this.dataset);
-        this.datasetWorkflowId$.next(workflowId);
+        this.datasetWorkflowId.set(workflowId);
         this.setUpColorizer(this.dataset);
 
         const loadingInfo = await this.datasetsService.getLoadingInfo(this.dataset.name);

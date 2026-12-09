@@ -1,14 +1,22 @@
-import {Component, ChangeDetectionStrategy, inject, input, computed, model, signal, forwardRef, effect, linkedSignal} from '@angular/core';
-import {rxResource} from '@angular/core/rxjs-interop';
-import {ControlValueAccessor, NG_VALUE_ACCESSOR} from '@angular/forms';
+import {
+    Component,
+    ChangeDetectionStrategy,
+    inject,
+    input,
+    computed,
+    model,
+    output,
+    resource,
+    signal,
+    effect,
+    untracked,
+} from '@angular/core';
 import {FormValueControl} from '@angular/forms/signals';
 import {MatOption} from '@angular/material/autocomplete';
 import {MatIconButton} from '@angular/material/button';
 import {MatIcon} from '@angular/material/icon';
 import {MatFormField, MatLabel} from '@angular/material/input';
 import {MatSelect} from '@angular/material/select';
-import {of, zip, forkJoin, firstValueFrom, from} from 'rxjs';
-import {map, mergeMap} from 'rxjs/operators';
 import {
     Layer,
     LayerMetadata,
@@ -20,7 +28,6 @@ import {
     LayerCollectionLayerDetailsComponent,
 } from '@geoengine/common';
 import {ProjectService} from '../../../../project/project.service';
-import {emptyOnError} from '../../../../util/observables';
 
 /**
  * Singleton for a letter to number converter for ids.
@@ -77,10 +84,9 @@ export interface LayerDetails {
         MatOption,
         LayerCollectionLayerDetailsComponent,
     ],
-    providers: [{provide: NG_VALUE_ACCESSOR, useExisting: forwardRef(() => MultiLayerSelectionComponent), multi: true}],
 })
-export class MultiLayerSelectionComponent implements FormValueControl<Array<Layer>>, ControlValueAccessor {
-    private projectService = inject(ProjectService);
+export class MultiLayerSelectionComponent implements FormValueControl<Array<Layer>> {
+    private readonly projectService = inject(ProjectService);
 
     /**
      * An array of possible layers.
@@ -107,13 +113,8 @@ export class MultiLayerSelectionComponent implements FormValueControl<Array<Laye
      */
     readonly inputNaming = input<(index: number) => string>((idx) => 'Input ' + this.toLetters(idx));
 
-    readonly touched = input<boolean>(false);
-
-    /**
-     * A combination from the `touched` input and the `touched` output.
-     * This is used to mark the control as touched when the user interacts with it.
-     */
-    readonly wasTouched = linkedSignal(() => this.touched());
+    /** Emits when the user leaves a selection, which marks the field as touched */
+    readonly touch = output<void>();
 
     /**
      * The title of the component (optional).
@@ -136,27 +137,19 @@ export class MultiLayerSelectionComponent implements FormValueControl<Array<Laye
 
     readonly allLayers = this.projectService.layers;
 
-    readonly filteredLayers = rxResource({
+    readonly filteredLayers = resource({
         defaultValue: [] as Array<Layer>,
         params: () => ({
-            layers: this.layers(),
+            layers: this.layers() ?? this.allLayers(),
             types: this.types(),
-            allLayers: this.allLayers(),
         }),
-        stream: ({params}) => {
-            const inputLayers = params.layers ?? params.allLayers;
-            if (inputLayers.length === 0) {
-                return of([]);
-            }
-            return of(inputLayers).pipe(
-                mergeMap((layers) => {
-                    const layersAndMetadata = layers.map((l) => zip(of(l), emptyOnError(this.projectService.layerMetadata(l))));
-                    return forkJoin(layersAndMetadata);
-                }),
-                map((layers: Array<[Layer, LayerMetadata]>) =>
-                    layers.filter(([_layer, meta]) => params.types.includes(meta.resultType)).map(([layer, _]) => layer),
-                ),
-            );
+        loader: async ({params}): Promise<Array<Layer>> => {
+            const metadata = await Promise.allSettled(params.layers.map((layer) => this.projectService.layerMetadata(layer)));
+            // the layers report the errors of their metadata already
+            return params.layers.filter((_layer, i) => {
+                const result = metadata[i];
+                return result.status === 'fulfilled' && params.types.includes(result.value.resultType);
+            });
         },
     });
 
@@ -172,48 +165,42 @@ export class MultiLayerSelectionComponent implements FormValueControl<Array<Laye
     readonly layerDetails = signal<LayerDetails[]>([]);
 
     constructor() {
-        // check min and max wrt. value
+        // keep the number of selected layers between min and max
         effect(() => {
             const selectedLayers = this.value();
             const min = this.minLength();
             const max = this.maxLength();
+            const filteredLayers = this.filteredLayers.value();
 
-            if (max !== undefined && selectedLayers.length > max) {
-                this.value.set(selectedLayers.slice(0, max - 1));
-                this.layerDetails.set(this.layerDetails().slice(0, max - 1));
-            } else if (min !== undefined && selectedLayers.length < min) {
-                // add selected layers
-                const difference = min - selectedLayers.length;
-                const newLayers = this.layersForInitialSelection(this.filteredLayers.value(), selectedLayers, difference);
-                if (newLayers.length === 0) return; // cannot add layers if there are no layers available
+            untracked(() => {
+                if (max !== undefined && selectedLayers.length > max) {
+                    this.value.set(selectedLayers.slice(0, max));
+                    this.layerDetails.update((layerDetails) => layerDetails.slice(0, max));
+                } else if (min !== undefined && selectedLayers.length < min) {
+                    const difference = min - selectedLayers.length;
+                    const newLayers = this.layersForInitialSelection(filteredLayers, selectedLayers, difference);
+                    if (newLayers.length === 0) return; // cannot add layers if there are no layers available
 
-                this.value.set(selectedLayers.concat(newLayers));
-                this.layerDetails.set(
-                    this.layerDetails().concat(
-                        Array(difference)
-                            .fill(null)
-                            .map(() => ({expanded: false})),
-                    ),
-                );
-            }
+                    this.value.set(selectedLayers.concat(newLayers));
+                }
+            });
         });
+    }
 
-        effect(() => {
-            this.onChange(this.value());
-        });
-        effect(() => {
-            this.wasTouched();
-            this.onTouched();
-        });
+    /** The details of the i-th selection */
+    details(i: number): LayerDetails {
+        return this.layerDetails()[i] ?? {expanded: false};
     }
 
     updateLayer(index: number, layer: Layer): void {
         const newSelectedLayers = [...this.value()];
-        const newLayerDetails = [...this.layerDetails()];
         newSelectedLayers[index] = layer;
-        newLayerDetails[index] = {expanded: false};
         this.value.set(newSelectedLayers);
-        this.layerDetails.set(newLayerDetails);
+        this.layerDetails.update((layerDetails) => {
+            const newLayerDetails = [...layerDetails];
+            newLayerDetails[index] = {expanded: false};
+            return newLayerDetails;
+        });
     }
 
     add(): void {
@@ -223,7 +210,6 @@ export class MultiLayerSelectionComponent implements FormValueControl<Array<Laye
             return;
         }
 
-        this.layerDetails.set([...this.layerDetails(), {expanded: false}]);
         const newLayers = this.layersForInitialSelection(this.filteredLayers.value(), selectedLayers, 1);
         this.value.set(selectedLayers.concat(newLayers));
     }
@@ -245,21 +231,17 @@ export class MultiLayerSelectionComponent implements FormValueControl<Array<Laye
     }
 
     async toggleExpand(i: number): Promise<void> {
-        const newLayerDetails = [...this.layerDetails()];
-
         const layer = this.value()[i];
-        const details = newLayerDetails[i];
-
         if (!layer) return;
 
-        if (!details.metadata) {
-            const resultDescriptor = await firstValueFrom(from(this.projectService.layerMetadata(layer)));
-            details.metadata = resultDescriptor;
-        }
+        const details = this.details(i);
+        const metadata = details.metadata ?? (await this.projectService.layerMetadata(layer));
 
-        details.expanded = !details.expanded;
-
-        this.layerDetails.set(newLayerDetails);
+        this.layerDetails.update((layerDetails) => {
+            const newLayerDetails = [...layerDetails];
+            newLayerDetails[i] = {...details, metadata, expanded: !details.expanded};
+            return newLayerDetails;
+        });
     }
 
     private layersForInitialSelection(layers: Array<Layer>, blacklist: Array<Layer>, amount: number): Array<Layer> {
@@ -274,25 +256,5 @@ export class MultiLayerSelectionComponent implements FormValueControl<Array<Laye
         }
 
         return layersForSelection.slice(0, amount);
-    }
-
-    // TODO: remove
-    writeValue(obj: Layer[]): void {
-        if (obj === this.value()) {
-            return;
-        }
-        this.value.set(obj);
-    }
-
-    // TODO: remove
-    onChange: (_: Array<Layer>) => void = () => ({});
-    registerOnChange(fn: (_: Array<Layer>) => void): void {
-        this.onChange = fn;
-    }
-
-    // TODO: remove
-    onTouched: () => void = () => ({});
-    registerOnTouched(fn: () => void): void {
-        this.onTouched = fn;
     }
 }

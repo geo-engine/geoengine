@@ -47,7 +47,7 @@
     } @else if (layer().symbology.rasterColorizer.isDiscrete() && bands[0]) {
         @if (bands[0].measurement | classificationMeasurement; as measurement) {
             <div class="classes with-labels">
-                @for (breakpoint of colorizerBreakpoints(); track breakpoint) {
+                @for (breakpoint of colorizerBreakpoints(); track $index) {
                     <div class="swatch" [style.background-color]="breakpoint | breakpointToCssStringPipe"></div>
                     <div class="value">{{ breakpoint.value }}</div>
                     <div class="label">{{ measurement.classes[breakpoint.value] }}</div>
@@ -55,7 +55,7 @@
             </div>
         } @else {
             <div class="classes">
-                @for (breakpoint of colorizerBreakpoints(); track breakpoint) {
+                @for (breakpoint of colorizerBreakpoints(); track $index) {
                     <div class="swatch" [style.background-color]="breakpoint | breakpointToCssStringPipe"></div>
                     <div class="label">{{ breakpoint.value }}</div>
                 }
@@ -64,5 +64,5 @@
     }
 } @else {
     <!-- loading spinner -->
-    <mat-spinner></mat-spinner>
+    <mat-spinner />
 }

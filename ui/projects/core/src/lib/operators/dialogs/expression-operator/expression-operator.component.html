@@ -1,13 +1,13 @@
 <geoengine-panel-header>Calculate Expression on Raster</geoengine-panel-header>
 
 @if (projectHasRasterLayers()) {
-    <form [formGroup]="form" (ngSubmit)="add()">
-        <geoengine-operator-dialog-container [loading]="loading()">
+    <form [formRoot]="form">
+        <geoengine-operator-dialog-container [loading]="form().submitting()">
             <a mat-icon-button operatorInputIcon href="https://docs.geoengine.io/operators/expression.html" target="_blank">
                 <mat-icon>help_center</mat-icon>
             </a>
             <ng-container operatorInput>
-                <geoengine-layer-selection [types]="RASTER_TYPE" formControlName="rasterLayer"></geoengine-layer-selection>
+                <geoengine-layer-selection [types]="RASTER_TYPE" [formField]="form.rasterLayer" />
             </ng-container>
             <a mat-icon-button operatorParametersIcon href="https://docs.geoengine.io/operators/expression.html" target="_blank">
                 <mat-icon>help_center</mat-icon>
@@ -18,39 +18,44 @@
                     Ctrl+Space for suggestions.
                 </p>
                 <geoengine-code-editor
-                    formControlName="expression"
+                    [formField]="form.expression"
                     language="Rust"
                     [header]="fnSignature()"
                     [completions]="completions()"
-                ></geoengine-code-editor>
+                />
                 @if (lastError(); as lastError) {
                     <p class="error">{{ lastError }}</p>
                 }
-                <mat-checkbox formControlName="mapNoData">Map No-Data with expression</mat-checkbox>
+                <mat-checkbox [formField]="form.mapNoData">Map No-Data with expression</mat-checkbox>
                 <mat-form-field>
                     <mat-label>Output Data Type</mat-label>
-                    <mat-select formControlName="dataType">
-                        @for (dataType of outputDataTypes(); track dataType[0].getCode()) {
-                            <mat-option [value]="dataType[0]"> {{ dataType[0] }} {{ dataType[1] }} </mat-option>
+                    <mat-select [formField]="form.dataType">
+                        @for (option of outputDataTypes(); track option.dataType.getCode()) {
+                            <mat-option [value]="option.dataType">
+                                {{ option.dataType }}
+                                @if (option.isLikeInput) {
+                                    (like input)
+                                }
+                            </mat-option>
                         }
                     </mat-select>
                 </mat-form-field>
                 <mat-form-field appearance="fill">
                     <mat-label>Output band name</mat-label>
-                    <input matInput type="text" formControlName="outputBandName" />
+                    <input matInput type="text" [formField]="form.outputBandName" />
                 </mat-form-field>
-                <geoengine-measurement></geoengine-measurement>
+                <geoengine-measurement />
             </ng-container>
             <ng-container layerSpecification>
-                <geoengine-operator-output-name formControlName="name">
-                    @if (form.controls.name.errors?.required || form.controls.name.errors?.onlyWhitespace) {
+                <geoengine-operator-output-name [formField]="form.name">
+                    @if (form.name().invalid()) {
                         <mat-error> The name must be non-empty. </mat-error>
                     }
                 </geoengine-operator-output-name>
-                <geoengine-symbology-creator #symbologyCreator></geoengine-symbology-creator>
+                <geoengine-symbology-creator #symbologyCreator />
             </ng-container>
             <ng-container actions>
-                <button type="submit" mat-flat-button [disabled]="form.invalid || symbologyCreator.form.invalid || loading()">
+                <button type="submit" mat-flat-button [disabled]="form().invalid() || symbologyCreator.invalid() || form().submitting()">
                     Create
                 </button>
             </ng-container>
@@ -61,7 +66,7 @@
         no raster input available
         <br />
         @if (dataListConfig()) {
-            <button mat-button (click)="goToAddDataTab()">⇢ add some data ⇢</button>
+            <button type="button" mat-button (click)="goToAddDataTab()">⇢ add some data ⇢</button>
         }
     </p>
 }

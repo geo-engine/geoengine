@@ -50,15 +50,16 @@ export class SheetService {
             return;
         }
 
+        const {component, bindings = [], id, name, subtitle = NO_SUBTITLE, isRemoved = NOT_REMOVED} = config;
         this.shown.set({
             content: {
-                component: config.component,
-                bindings: config.bindings ?? [],
-                id: config.id,
-                name: typeof config.name === 'string' ? signal(config.name).asReadonly() : config.name,
-                subtitle: config.subtitle ?? NO_SUBTITLE,
+                component,
+                bindings,
+                id,
+                name: typeof name === 'string' ? signal(name).asReadonly() : name,
+                subtitle,
             },
-            isRemoved: config.isRemoved ?? NOT_REMOVED,
+            isRemoved,
         });
     }
 

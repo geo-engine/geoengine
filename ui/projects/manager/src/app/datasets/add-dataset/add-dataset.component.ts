@@ -1,5 +1,4 @@
-import {AsyncPipe} from '@angular/common';
-import {Component, inject, viewChild, ChangeDetectionStrategy} from '@angular/core';
+import {Component, inject, signal, viewChild, ChangeDetectionStrategy} from '@angular/core';
 import {FormControl, FormGroup, Validators, FormsModule, ReactiveFormsModule} from '@angular/forms';
 import {MatOption} from '@angular/material/autocomplete';
 import {MatButton} from '@angular/material/button';
@@ -9,7 +8,7 @@ import {MatDialogRef, MatDialogTitle} from '@angular/material/dialog';
 import {MatFormField, MatLabel, MatInput} from '@angular/material/input';
 import {MatSelect} from '@angular/material/select';
 import {MatSnackBar} from '@angular/material/snack-bar';
-import {BehaviorSubject, filter, merge} from 'rxjs';
+import {filter, merge} from 'rxjs';
 import {DataPath, MetaDataDefinition, Volume as VolumeDict} from '@geoengine/api-client';
 import {ConfirmationService, DatasetsService, errorToText, OgrDatasetComponent} from '@geoengine/common';
 import {GdalMetadataListComponent} from '../loading-info/gdal-metadata-list/gdal-metadata-list.component';
@@ -57,7 +56,6 @@ export interface AddDatasetForm {
         GdalMetadataListComponent,
         OgrDatasetComponent,
         MatButton,
-        AsyncPipe,
     ],
 })
 export class AddDatasetComponent {
@@ -72,7 +70,7 @@ export class AddDatasetComponent {
     readonly gdalMetaDataList = viewChild(GdalMetadataListComponent);
     readonly ogrDatasetComponent = viewChild(OgrDatasetComponent);
 
-    volumes$ = new BehaviorSubject<VolumeDict[]>([]);
+    readonly volumes = signal<VolumeDict[]>([]);
 
     form: FormGroup<AddDatasetForm> = new FormGroup<AddDatasetForm>({
         name: new FormControl('', {
@@ -124,7 +122,7 @@ export class AddDatasetComponent {
         );
 
         void this.datasetsService.getVolumes().then((volumes) => {
-            this.volumes$.next(volumes);
+            this.volumes.set(volumes);
         });
     }
 

@@ -9,10 +9,8 @@ import Tile from 'ol/Tile';
 import TileQueue, {getTilePriority} from 'ol/TileQueue';
 import TileState from 'ol/TileState';
 import View from 'ol/View';
-import {of, Subject} from 'rxjs';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {NotificationService, SpatialReference, Time} from '@geoengine/common';
-import {BackendService} from '../backend/backend.service';
 import {CoreConfig, DEFAULT_CORE_CONFIG} from '../config.service';
 import {ProjectService} from '../project/project.service';
 import {SpatialReferenceService} from '../spatial-references/spatial-reference.service';
@@ -49,7 +47,8 @@ describe('OGC map tile resolution cutoff', () => {
     let source: OGCMapTile;
     let tileRequests: AbortSignal[];
     /** The reasons that abort the signals of `ProjectService.createQueryAbortSignal`, e.g. `time changed` when a date is picked. */
-    let queryAborts: Subject<string>;
+    /** The query abort signals handed out since the last abort */
+    let queryAborts: Array<AbortController>;
     /** What the app passes as `holdRequests`, e.g. while a picked date waits. */
     let hold: WritableSignal<boolean>;
     const zoomRequired = vi.fn();
@@ -107,7 +106,7 @@ describe('OGC map tile resolution cutoff', () => {
     beforeEach(async () => {
         zoomRequired.mockReset();
         tileRequests = [];
-        queryAborts = new Subject();
+        queryAborts = [];
         hold = signal(false);
         // OpenLayers reads the metadata object URL with XHR; retain its real grid parsing.
         vi.stubGlobal(
@@ -142,14 +141,13 @@ describe('OGC map tile resolution cutoff', () => {
             imports: [OlOgcApiMapTileLayerComponent],
             providers: [
                 MapService,
-                {provide: CoreConfig, useValue: DEFAULT_CORE_CONFIG},
-                {provide: BackendService, useValue: {ogcApiBaseUrl: 'https://tiles.test/ogc'}},
+                {provide: CoreConfig, useValue: {...DEFAULT_CORE_CONFIG, ogcApiBaseUrl: 'https://tiles.test/ogc'}},
                 {
                     provide: ProjectService,
                     useValue: {
                         createQueryAbortSignal: (): AbortSignal => {
                             const controller = new AbortController();
-                            queryAborts.subscribe((reason) => controller.abort(reason));
+                            queryAborts.push(controller);
                             return controller.signal;
                         },
                     },
@@ -245,7 +243,9 @@ describe('OGC map tile resolution cutoff', () => {
         expect(tileRequests).toHaveLength(1);
         // picking a date aborts the tiles of the date before at once, while the source of that date stays
         hold.set(true);
-        queryAborts.next('time changed');
+        const aborts = queryAborts;
+        queryAborts = [];
+        aborts.forEach((controller) => controller.abort('time changed'));
         expect(tileRequests[0].aborted).toBe(true);
         await vi.advanceTimersByTimeAsync(0);
         enqueueTiles(4).queue.loadMoreTiles(16, 16);
@@ -654,11 +654,10 @@ describe('OGC map tile projection switching', () => {
             imports: [OlOgcApiMapTileLayerComponent],
             providers: [
                 MapService,
-                {provide: BackendService, useValue: {ogcApiBaseUrl: 'https://example.com/ogc'}},
-                {provide: CoreConfig, useValue: DEFAULT_CORE_CONFIG},
+                {provide: CoreConfig, useValue: {...DEFAULT_CORE_CONFIG, ogcApiBaseUrl: 'https://example.com/ogc'}},
                 {provide: ProjectService, useValue: {createQueryAbortSignal: vi.fn().mockReturnValue(new AbortController().signal)}},
                 {provide: NotificationService, useValue: {error: vi.fn()}},
-                {provide: SpatialReferenceService, useValue: {getSpatialReferenceSpecification: vi.fn().mockReturnValue(of(undefined))}},
+                {provide: SpatialReferenceService, useValue: {getSpatialReferenceSpecification: vi.fn().mockResolvedValue(undefined)}},
             ],
         });
         fixture = TestBed.createComponent(OlOgcApiMapTileLayerComponent);

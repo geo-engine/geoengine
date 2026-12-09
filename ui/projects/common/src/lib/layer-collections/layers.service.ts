@@ -90,13 +90,13 @@ export class LayersService {
      * Returns an empty array…
      * - on success, when no results are found
      * - on error, e.g., when autocomplete is not supported by the backend
-     * - on abort, e.g., when `options.abortController` is aborted
+     * - on abort, e.g., when `options.signal` is aborted
      */
-    async autocompleteSearch(request: AutocompleteHandlerRequest, options?: {abortController?: AbortController}): Promise<Array<string>> {
+    async autocompleteSearch(request: AutocompleteHandlerRequest, options?: {signal?: AbortSignal}): Promise<Array<string>> {
         const layersApi = await this.sessionService.api(LayersApi);
         return await layersApi
             .autocompleteHandler(request, {
-                signal: options?.abortController?.signal,
+                signal: options?.signal,
             })
             // on error or abort, just return an empty result
             .catch(() => []);

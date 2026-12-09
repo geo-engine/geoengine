@@ -1,4 +1,3 @@
-import {AsyncPipe} from '@angular/common';
 import {
     Component,
     ChangeDetectionStrategy,
@@ -9,6 +8,7 @@ import {
     viewChild,
     effect,
     linkedSignal,
+    signal,
     untracked,
 } from '@angular/core';
 import {FormsModule} from '@angular/forms';
@@ -18,7 +18,6 @@ import {MatIcon} from '@angular/material/icon';
 import {MatDivider} from '@angular/material/list';
 import {MatProgressBar} from '@angular/material/progress-bar';
 import {MatTabGroup, MatTab} from '@angular/material/tabs';
-import {BehaviorSubject, ReplaySubject} from 'rxjs';
 import {Histogram, RasterOperator} from '@geoengine/api-client';
 import {Color} from '../../colors/color';
 import {ColorAttributeInput, ColorAttributeInputComponent} from '../../colors/color-attribute-input/color-attribute-input.component';
@@ -62,7 +61,6 @@ import {SymbologyQueryParams} from '../symbology.model';
         ColorMapSelectorComponent,
         PercentileBreakpointSelectorComponent,
         ColorTableEditorComponent,
-        AsyncPipe,
         ColorizerCssGradientPipe,
     ],
 })
@@ -97,8 +95,8 @@ export class RasterGradientSymbologyEditorComponent {
 
     scale: 'linear' | 'logarithmic' = 'linear';
 
-    histogramData = new ReplaySubject<VegaChartData>(1);
-    histogramLoading = new BehaviorSubject(false);
+    readonly histogramData = signal<VegaChartData | undefined>(undefined);
+    readonly isHistogramLoading = signal(false);
     histogramCreated = false;
 
     protected underColor?: ColorAttributeInput;
@@ -238,14 +236,12 @@ export class RasterGradientSymbologyEditorComponent {
         }
 
         this.histogramCreated = true;
-        this.histogramLoading.next(true);
+        this.isHistogramLoading.set(true);
         this.createHistogramWorkflowId()
             .then((histogramWorkflowId) => this.createHistogram(histogramWorkflowId, histogramParams))
-            .then((histogramData) => {
-                this.histogramData.next(histogramData);
-            })
+            .then((histogramData) => this.histogramData.set(histogramData))
             .catch((error) => console.error('Error:', error))
-            .finally(() => this.histogramLoading.next(false));
+            .finally(() => this.isHistogramLoading.set(false));
     }
 
     createColorTable(): void {

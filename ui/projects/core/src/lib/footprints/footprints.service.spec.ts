@@ -1,7 +1,6 @@
 import {WritableSignal, signal} from '@angular/core';
 import {TestBed} from '@angular/core/testing';
 import View from 'ol/View';
-import {BehaviorSubject, Observable, of} from 'rxjs';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {RasterFootprints, TimeStepFootprintStatus} from '@geoengine/api-client';
 import {LayersService, ProcessingGraphsService, RasterLayerMetadata, Time} from '@geoengine/common';
@@ -25,7 +24,7 @@ describe('FootprintsService overlay', () => {
         >();
 
     const getMetadata = vi.fn<(id: string) => Promise<unknown>>();
-    let viewport: BehaviorSubject<unknown>;
+    let viewport: WritableSignal<unknown>;
     /** The selected time of the project. */
     let projectTime: WritableSignal<Time>;
     /** The time of the layer's data in its metadata. */
@@ -36,7 +35,7 @@ describe('FootprintsService overlay', () => {
         vi.useFakeTimers({toFake: ['Date'], shouldAdvanceTime: true});
         vi.setSystemTime(Date.UTC(2027, 0, 1));
         dataTime = undefined;
-        viewport = new BehaviorSubject<unknown>({extent: [0, 0, 1, 1], resolution: 1});
+        viewport = signal<unknown>({extent: [0, 0, 1, 1], resolution: 1});
         projectTime = signal(new Time(Date.UTC(2026, 3, 1)));
         getFootprints.mockReset().mockResolvedValue(FOOTPRINTS);
         getMetadata.mockReset();
@@ -68,14 +67,14 @@ describe('FootprintsService overlay', () => {
                 {
                     provide: MapService,
                     useValue: {
-                        getSettledViewportStream: (): Observable<unknown> => viewport,
+                        settledViewport: viewport,
                         requestDebounceMs: signal(0),
                     },
                 },
                 {
                     provide: SpatialReferenceService,
                     useValue: {
-                        getSpatialReferenceSpecification: (): Observable<unknown> => of({}),
+                        getSpatialReferenceSpecification: (): Promise<unknown> => Promise.resolve({}),
                         clipBoundsIfAvailable: (extent: number[]): number[] => extent,
                         reprojectExtent: (extent: number[]): number[] => extent,
                     },
@@ -375,7 +374,7 @@ describe('FootprintsService overlay', () => {
         expect(service.overlayLayer.getSource()?.getFeatures()).toHaveLength(0);
         expect(service.steps()).toHaveLength(1);
         const availabilityBefore = getFootprints.mock.calls.filter(([, query]) => query.includeAreas === false).length;
-        viewport.next({extent: [-10, -10, 10, 10], resolution: 2});
+        viewport.set({extent: [-10, -10, 10, 10], resolution: 2});
         await settle();
         expect(boxesRequests()).toBe(1);
         expect(getFootprints.mock.calls.filter(([, query]) => query.includeAreas === false).length).toBeGreaterThan(availabilityBefore);
@@ -456,11 +455,11 @@ describe('FootprintsService overlay', () => {
         const asked = datesRequests();
         expect(asked).toBeGreaterThan(0);
 
-        viewport.next({extent: [0.04, -0.04, 1.04, 0.96], resolution: 1});
+        viewport.set({extent: [0.04, -0.04, 1.04, 0.96], resolution: 1});
         await settle();
         expect(datesRequests()).toBe(asked);
 
-        viewport.next({extent: [0.1, 0, 1.1, 1], resolution: 1});
+        viewport.set({extent: [0.1, 0, 1.1, 1], resolution: 1});
         await settle();
         expect(datesRequests()).toBeGreaterThan(asked);
     });
@@ -472,11 +471,11 @@ describe('FootprintsService overlay', () => {
         const asked = boxesRequests();
         expect(asked).toBe(1);
 
-        viewport.next({extent: [0.1, 0, 1.1, 1], resolution: 1});
+        viewport.set({extent: [0.1, 0, 1.1, 1], resolution: 1});
         await settle();
         expect(boxesRequests()).toBe(asked);
 
-        viewport.next({extent: [0.5, 0, 1.5, 1], resolution: 1});
+        viewport.set({extent: [0.5, 0, 1.5, 1], resolution: 1});
         await settle();
         expect(boxesRequests()).toBe(asked + 1);
     });
@@ -496,7 +495,7 @@ describe('FootprintsService overlay', () => {
 
         // the boxes of the moved view do not arrive
         getFootprints.mockReturnValue(new Promise(() => undefined));
-        viewport.next({extent: [0, 0, 2, 2], resolution: 1});
+        viewport.set({extent: [0, 0, 2, 2], resolution: 1});
         await settle();
 
         expect(boxesRequests()).toBe(2);
@@ -583,7 +582,7 @@ describe('FootprintsService overlay', () => {
         expect(service.datesFailed()).toBe(false);
 
         getFootprints.mockRejectedValue(new Error('server error'));
-        viewport.next({extent: [5, 5, 6, 6], resolution: 1});
+        viewport.set({extent: [5, 5, 6, 6], resolution: 1});
         await settle();
         expect(service.datesFailed()).toBe(true);
 
@@ -1063,7 +1062,7 @@ describe('FootprintsService overlay', () => {
 
             // the dates of the moved view do not arrive
             getFootprints.mockReturnValue(new Promise(() => undefined));
-            viewport.next({extent: [0, 0, 2, 2], resolution: 1});
+            viewport.set({extent: [0, 0, 2, 2], resolution: 1});
             await settle();
             expect(service.isLoading()).toBe(true);
             expect(service.steps()).toHaveLength(steps.length);
@@ -1114,7 +1113,7 @@ describe('FootprintsService overlay', () => {
 
             // the window starts a week before 1 April, so the first part of the moved view is March alone
             stall = true;
-            viewport.next({extent: [0, 0, 2, 2], resolution: 1});
+            viewport.set({extent: [0, 0, 2, 2], resolution: 1});
             await settle();
             expect(service.isLoading()).toBe(true);
             expect(service.stepsAround(15)).toHaveLength(15);
@@ -1152,7 +1151,7 @@ describe('FootprintsService overlay', () => {
 
             // the dates of the moved view load: the kept ones of the earlier view decide nothing
             getFootprints.mockReturnValue(new Promise(() => undefined));
-            viewport.next({extent: [0, 0, 2, 2], resolution: 1});
+            viewport.set({extent: [0, 0, 2, 2], resolution: 1});
             await settle();
             expect(service.steps()).toHaveLength(2);
             expect(service.selectedDateEmpty()).toBe(false);
@@ -1167,12 +1166,12 @@ describe('FootprintsService overlay', () => {
 
             // zoomed in: what had no scenes has none in a part of it
             getFootprints.mockReturnValue(new Promise(() => undefined));
-            viewport.next({extent: [0.25, 0.25, 0.75, 0.75], resolution: 0.5});
+            viewport.set({extent: [0.25, 0.25, 0.75, 0.75], resolution: 0.5});
             await settle();
             expect(service.selectedDateEmpty()).toBe(true);
 
             // panned partly out of it: the new part may have scenes
-            viewport.next({extent: [0.5, 0.5, 1.5, 1.5], resolution: 0.5});
+            viewport.set({extent: [0.5, 0.5, 1.5, 1.5], resolution: 0.5});
             await settle();
             expect(service.selectedDateEmpty()).toBe(false);
         });
@@ -1201,7 +1200,7 @@ describe('FootprintsService overlay', () => {
 
             // the answer stays while the one of a moved view loads
             getFootprints.mockReturnValue(new Promise(() => undefined));
-            viewport.next({extent: [0, 0, 2, 2], resolution: 1});
+            viewport.set({extent: [0, 0, 2, 2], resolution: 1});
             await settle();
             expect(service.overlayLoading()).toBe(true);
             expect(service.viewCoverage()).toBe('full');

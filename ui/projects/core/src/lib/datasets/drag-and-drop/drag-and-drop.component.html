@@ -10,13 +10,13 @@
         @for (file of selectedFiles; track file) {
             <mat-list dense>
                 <mat-list-item>
-                    <button class="deleteIcon" mat-icon-button matListItemMeta (click)="removeFile(file)">
+                    <button type="button" class="deleteIcon" mat-icon-button matListItemMeta (click)="removeFile(file)">
                         <mat-icon>delete</mat-icon>
                     </button>
                     <span matListItemTitle>{{ file.name }}</span>
                     <span matListItemLine class="file-size">{{ formatBytes(file.size) }}</span>
                 </mat-list-item>
-                <mat-divider></mat-divider>
+                <mat-divider />
             </mat-list>
         }
     </mat-card>

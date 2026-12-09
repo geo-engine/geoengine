@@ -1,16 +1,4 @@
-import {
-    Component,
-    OnInit,
-    ChangeDetectionStrategy,
-    ElementRef,
-    OnChanges,
-    SimpleChanges,
-    ChangeDetectorRef,
-    inject,
-    input,
-    viewChild,
-} from '@angular/core';
-import {MatPaginator} from '@angular/material/paginator';
+import {Component, ChangeDetectionStrategy, inject, input, resource} from '@angular/core';
 import {MatProgressSpinner} from '@angular/material/progress-spinner';
 import {
     MatTable,
@@ -24,8 +12,8 @@ import {
     MatRowDef,
     MatRow,
 } from '@angular/material/table';
-import {Layer} from '@geoengine/common';
-import {ProvenanceDict} from '../../backend/backend.model';
+import {Provenance} from '@geoengine/api-client';
+import {errorToText, Layer, NotificationService} from '@geoengine/common';
 import {LayoutService} from '../../layout.service';
 import {ProjectService} from '../../project/project.service';
 
@@ -61,12 +49,9 @@ export function isWebLink(uri: string | undefined): boolean {
         MatRow,
     ],
 })
-export class ProvenanceTableComponent implements OnInit, OnChanges {
+export class ProvenanceTableComponent {
     protected readonly projectService = inject(ProjectService);
-    protected readonly hostElement = inject<ElementRef<HTMLElement>>(ElementRef);
-    protected readonly changeDetectorRef = inject(ChangeDetectorRef);
-
-    readonly paginator = viewChild.required(MatPaginator);
+    protected readonly notificationService = inject(NotificationService);
 
     readonly layer = input<Layer>();
 
@@ -74,48 +59,21 @@ export class ProvenanceTableComponent implements OnInit, OnChanges {
 
     readonly isWebLink = isWebLink;
 
-    dataSource: Array<ProvenanceDict> = [];
+    private readonly provenance = resource({
+        params: () => this.layer()?.workflowId,
+        loader: async ({params: workflowId}): Promise<Array<Provenance>> => {
+            try {
+                const entries = await this.projectService.getProcessingGraphProvenance(workflowId);
+                return entries.map(({provenance}) => provenance);
+            } catch (error) {
+                this.notificationService.error(await errorToText(error, 'Could not load the provenance'));
+                return [];
+            }
+        },
+    });
 
-    loading: boolean = true;
+    readonly dataSource = this.provenance.value;
+    readonly isLoading = this.provenance.isLoading;
 
     readonly loadingSpinnerDiameterPx: number = 3 * LayoutService.remInPx;
-
-    ngOnInit(): void {
-        const layer = this.layer();
-        if (layer) {
-            this.selectLayer(layer);
-        } else {
-            this.dataSource = [];
-        }
-    }
-
-    ngOnChanges(changes: SimpleChanges): void {
-        if (changes.layer) {
-            const layer = this.layer();
-            if (layer) {
-                this.selectLayer(layer);
-            } else {
-                this.dataSource = [];
-            }
-        }
-    }
-
-    selectLayer(layer: Layer): void {
-        this.projectService.getProcessingGraphProvenance(layer.workflowId).subscribe((provenance) => {
-            this.loading = false;
-
-            const table = [];
-
-            for (const item of provenance) {
-                table.push({
-                    citation: item.provenance.citation,
-                    license: item.provenance.license,
-                    uri: item.provenance.uri,
-                });
-            }
-
-            this.dataSource = table;
-            this.changeDetectorRef.markForCheck();
-        });
-    }
 }

@@ -11,8 +11,7 @@
                         (change)="$event ? toggleAllRows() : null"
                         [checked]="selection.hasValue() && isAllSelected()"
                         [indeterminate]="selection.hasValue() && !isAllSelected()"
-                    >
-                    </mat-checkbox>
+                    />
                 </th>
 
                 <td mat-cell *matCellDef="let element">
@@ -20,8 +19,7 @@
                         (click)="$event.stopPropagation()"
                         (change)="toggleSelection(element)"
                         [checked]="selection.isSelected(element)"
-                    >
-                    </mat-checkbox>
+                    />
                 </td>
             </ng-container>
 
@@ -58,15 +56,22 @@
         </mat-table>
     </div>
     <div class="actions">
-        <button [disabled]="!projectHasLayers() || !okLayersInCollection() || addingLayers()" mat-flat-button (click)="replaceLayers()">
+        <button
+            type="button"
+            [disabled]="!projectHasLayers() || !okLayersInCollection() || addingLayers()"
+            mat-flat-button
+            (click)="replaceLayers()"
+        >
             Replace Layers
         </button>
-        <button mat-flat-button [disabled]="!okLayersInCollection() || addingLayers()" (click)="appendLayers()">Add Layers</button>
+        <button type="button" mat-flat-button [disabled]="!okLayersInCollection() || addingLayers()" (click)="appendLayers()">
+            Add Layers
+        </button>
     </div>
 
     <ng-container>
         @if (addingLayers()) {
-            <mat-progress-bar mode="query"></mat-progress-bar>
+            <mat-progress-bar mode="query" />
         }
     </ng-container>
 </mat-dialog-content>

@@ -6,20 +6,21 @@
             #searchInput
             type="text"
             placeholder="Search in collection"
-            [ngModel]="search.searchString.value"
-            (ngModelChange)="search.searchString.next($event)"
+            [ngModel]="search.searchString()"
+            (ngModelChange)="search.searchString.set($event)"
             [matAutocomplete]="searchAutocomplete"
         />
     </mat-form-field>
     <mat-autocomplete #searchAutocomplete="matAutocomplete">
-        @for (option of search.autocompleteResults | async; track option) {
-            <mat-option [value]="option" (onSelectionChange)="search.searchString.next(option); search.toggleSearch()">{{
+        @for (option of search.autocompleteResults.value(); track option) {
+            <mat-option [value]="option" (onSelectionChange)="search.searchString.set(option); search.toggleSearch()">{{
                 option
             }}</mat-option>
         }
     </mat-autocomplete>
 
     <button
+        type="button"
         mat-button
         class="search-settings-btn small-btn"
         matTooltip="Search Settings"
@@ -36,6 +37,7 @@
             <span>Options</span>
             <span class="spacer"></span>
             <button
+                type="button"
                 mat-button
                 class="options-close-btn small-btn"
                 matTooltip="Close"
@@ -61,11 +63,19 @@
         <!-- TODO: insert filter selection if filters are actually used -->
     </mat-menu>
 
-    <button mat-button class="exit-search-btn small-btn" matTooltip="Exit Search" matTooltipPosition="below" (click)="search.exitSearch()">
+    <button
+        type="button"
+        mat-button
+        class="exit-search-btn small-btn"
+        matTooltip="Exit Search"
+        matTooltipPosition="below"
+        (click)="search.exitSearch()"
+    >
         <mat-icon>close</mat-icon>
     </button>
 } @else {
     <button
+        type="button"
         mat-button
         class="back-btn small-btn"
         (click)="breadcrumbs.back()"
@@ -77,6 +87,7 @@
     </button>
 
     <button
+        type="button"
         mat-button
         class="forth-btn small-btn"
         (click)="breadcrumbs.forward()"
@@ -88,10 +99,12 @@
     </button>
 
     <div #scrollElement class="breadcrumbs">
-        <button mat-stroked-button (click)="breadcrumbs.navigateToRoot()" class="root-btn small-btn"><mat-icon>layers</mat-icon></button>
+        <button type="button" mat-stroked-button (click)="breadcrumbs.navigateToRoot()" class="root-btn small-btn">
+            <mat-icon>layers</mat-icon>
+        </button>
         @for (item of breadcrumbs.activeTrail; track $index) {
             <mat-icon>chevron_right</mat-icon>
-            <button mat-stroked-button class="breadcrumb" (click)="breadcrumbs.onBreadCrumbClick($index)">
+            <button type="button" mat-stroked-button class="breadcrumb" (click)="breadcrumbs.onBreadCrumbClick($index)">
                 @if (item.type === 'collection') {
                     {{ layerCollectionItem(item).name }}
                 } @else {
@@ -103,7 +116,14 @@
 }
 
 @if (search.hasSearchCapabilities) {
-    <button mat-button class="search-btn small-btn" matTooltip="Search" matTooltipPosition="below" (click)="search.toggleSearch()">
+    <button
+        type="button"
+        mat-button
+        class="search-btn small-btn"
+        matTooltip="Search"
+        matTooltipPosition="below"
+        (click)="search.toggleSearch()"
+    >
         <mat-icon>search</mat-icon>
     </button>
 }
@@ -117,4 +137,4 @@
     (selectLayer)="selectLayer.emit($event)"
     (selectCollection)="selectCollection.emit($event)"
     [collection]="providerLayerCollectionIdOrSearch"
-></geoengine-layer-collection-list>
+/>

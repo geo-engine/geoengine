@@ -7,11 +7,9 @@ import {
     contentChildren,
     effect,
     ElementRef,
+    DestroyRef,
     inject,
     Injector,
-    OnChanges,
-    OnDestroy,
-    SimpleChange,
     input,
     viewChild,
     viewChildren,
@@ -19,7 +17,6 @@ import {
     computed,
     untracked,
 } from '@angular/core';
-import {toObservable} from '@angular/core/rxjs-interop';
 import {MatGridList, MatGridListModule, MatGridTile} from '@angular/material/grid-list';
 import {ol as flatgeobuf} from 'flatgeobuf';
 import OlAttribution from 'ol/control/Attribution';
@@ -49,8 +46,6 @@ import OlStyleStroke from 'ol/style/Stroke';
 import OlStyleStyle, {StyleLike as OlStyleLike} from 'ol/style/Style';
 import OlView from 'ol/View';
 import {applyBackground, stylefunction} from 'ol-mapbox-style';
-import {combineLatest, Subscription} from 'rxjs';
-import {filter, mergeMap} from 'rxjs/operators';
 import {olExtentToTuple, SpatialReference, Symbology, VectorSymbology} from '@geoengine/common';
 import {Basemap, CoreConfig, DrawSettingsStyle, FALLBACK_BASEMAP, VectorTiles, withApiKey, Wms} from '../../config.service';
 import {allowedBasemapProjections, BasemapService} from '../../layers/basemap.service';
@@ -93,7 +88,7 @@ interface MapZoom {
     changeDetection: ChangeDetectionStrategy.OnPush,
     imports: [MatGridListModule],
 })
-export class MapContainerComponent implements AfterContentInit, AfterViewInit, OnChanges, OnDestroy {
+export class MapContainerComponent implements AfterContentInit, AfterViewInit {
     private config = inject(CoreConfig);
     private changeDetectorRef = inject(ChangeDetectorRef);
     private mapService = inject(MapService);
@@ -132,8 +127,6 @@ export class MapContainerComponent implements AfterContentInit, AfterViewInit, O
     readonly mapLayersRaw = contentChildren<MapLayer>(MapLayerComponent);
     mapLayers: Array<MapLayer> = []; // filtered
 
-    private readonly mapLayersRaw$ = toObservable(this.mapLayersRaw);
-
     /** Whether the content (the map layers) is initialized, i.e., whether the layers can be drawn. */
     private contentInitialized = false;
 
@@ -167,8 +160,6 @@ export class MapContainerComponent implements AfterContentInit, AfterViewInit, O
     private drawInteractionLayers: Array<OlLayerVector<OlSourceVector<OlFeature>>> = [];
     private endDrawCallback?: (feature: OlFeature<OlGeometry>) => void;
 
-    private subscriptions: Array<Subscription> = [];
-
     private attributions = new OlAttribution({
         collapsible: true,
     });
@@ -177,6 +168,7 @@ export class MapContainerComponent implements AfterContentInit, AfterViewInit, O
     private readonly additionalControls = new Set<OlControl>();
 
     private readonly basemapService = inject(BasemapService);
+    private readonly destroyRef = inject(DestroyRef);
 
     /** Ensures that asynchronous operations that modify the map execute sequentially */
     private mapSequencer = new AsyncSequencer();
@@ -218,14 +210,26 @@ export class MapContainerComponent implements AfterContentInit, AfterViewInit, O
         // A redraw adds only the visible layers, see `redrawLayers`, so one shown later needs a redraw. A hidden layer
         // stays on the map and hides itself, so hiding needs none.
         effect(() => {
+            this.grid();
+            untracked(() => this.redraw());
+        });
+
+        // the layers clear their features when they load new data, so the selected feature needs its style again
+        effect((onCleanup) => {
+            const subscriptions = this.mapLayersRaw().map((layer) =>
+                layer.dataLoaded.subscribe(() => {
+                    this.resetSelection();
+                    this.performSelection(this.projectService.selectedFeature());
+                }),
+            );
+            onCleanup(() => subscriptions.forEach((subscription) => subscription.unsubscribe()));
+        });
+
+        effect(() => {
             const shown = this.mapLayersRaw().filter((layer) => layer.isVisible());
             if (shown.every((layer) => this.mapLayers.includes(layer))) return;
             untracked(() => this.redraw());
         });
-    }
-
-    ngOnDestroy(): void {
-        this.subscriptions.forEach((s) => s.unsubscribe());
     }
 
     ngAfterContentInit(): void {
@@ -233,10 +237,6 @@ export class MapContainerComponent implements AfterContentInit, AfterViewInit, O
     }
 
     ngAfterViewInit(): void {
-        // the layers at this point and an observable of their changes afterwards, like `QueryList.changes`
-        const initialLayers = this.mapLayersRaw();
-        const layerChanges$ = this.mapLayersRaw$.pipe(filter((layers) => layers !== initialLayers));
-
         // the map starts with the first projection of the project, and redraws its layers for each change of them
         effect(
             () => {
@@ -254,21 +254,6 @@ export class MapContainerComponent implements AfterContentInit, AfterViewInit, O
             },
             {injector: this.injector},
         );
-
-        this.subscriptions.push(
-            layerChanges$.pipe(mergeMap((layers) => combineLatest(layers.map((l) => l.loadedData$)))).subscribe(() => {
-                this.resetSelection();
-                this.performSelection(this.projectService.selectedFeature());
-            }),
-        );
-    }
-
-    ngOnChanges(changes: Record<string, SimpleChange>): void {
-        for (const propName in changes) {
-            if (propName === 'grid') {
-                this.redraw();
-            }
-        }
     }
 
     /**
@@ -464,7 +449,7 @@ export class MapContainerComponent implements AfterContentInit, AfterViewInit, O
         });
         resizeObserver.observe(gridList);
 
-        this.subscriptions.push(new Subscription(() => resizeObserver.disconnect()));
+        this.destroyRef.onDestroy(() => resizeObserver.disconnect());
     }
 
     private initMap(projection: SpatialReference): void {

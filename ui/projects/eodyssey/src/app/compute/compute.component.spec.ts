@@ -25,7 +25,7 @@ import {
     SpatialReference,
     UserService,
 } from '@geoengine/common';
-import {BackendService, CoreConfig, MapService, ProjectService} from '@geoengine/core';
+import {CoreConfig, MapService, ProjectService} from '@geoengine/core';
 import {DataSourceLayer} from '../layers/data-sources';
 import {EOdysseyLayerService} from '../layers/layers.service';
 import {ComputeComponent} from './compute.component';
@@ -97,7 +97,6 @@ describe('ComputeComponent', () => {
         await TestBed.configureTestingModule({
             providers: [
                 provideZonelessChangeDetection(),
-                {provide: BackendService, useValue: {}},
                 {provide: LayersService, useValue: layersService},
                 {provide: EOdysseyLayerService, useValue: {mapTileLayer: selectedLayerSignal}},
                 {

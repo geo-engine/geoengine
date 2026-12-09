@@ -1,18 +1,15 @@
-import {AsyncPipe} from '@angular/common';
-import {AfterViewInit, ChangeDetectionStrategy, Component, input, inject} from '@angular/core';
-import {FormControl, FormGroup, Validators, FormsModule, ReactiveFormsModule} from '@angular/forms';
+import {ChangeDetectionStrategy, Component, input, inject, signal} from '@angular/core';
+import {email, form, FormField, FormRoot, minLength, required} from '@angular/forms/signals';
 import {MatButton} from '@angular/material/button';
 import {MatCard, MatCardHeader, MatCardSubtitle, MatCardContent, MatCardActions} from '@angular/material/card';
 import {MatFormField, MatInput, MatHint} from '@angular/material/input';
 import {MatProgressSpinner} from '@angular/material/progress-spinner';
 import {Router, RouterLink} from '@angular/router';
-import {BehaviorSubject, Observable} from 'rxjs';
-import {map} from 'rxjs/operators';
 import {CommonConfig} from '../config.service';
 import {NotificationService} from '../notification.service';
 import {UserService} from '../user/user.service';
+import {errorToText} from '../util/conversions';
 import {FxLayoutDirective, FxLayoutAlignDirective, FxLayoutGapDirective} from '../util/directives/flexbox-legacy.directive';
-import {GeoEngineError} from '../util/errors';
 import {geoengineValidators} from '../util/form.validators';
 
 @Component({
@@ -21,8 +18,8 @@ import {geoengineValidators} from '../util/form.validators';
     styleUrls: ['./register.component.scss'],
     changeDetection: ChangeDetectionStrategy.OnPush,
     imports: [
-        FormsModule,
-        ReactiveFormsModule,
+        FormRoot,
+        FormField,
         FxLayoutDirective,
         FxLayoutAlignDirective,
         MatCard,
@@ -37,57 +34,42 @@ import {geoengineValidators} from '../util/form.validators';
         FxLayoutGapDirective,
         MatButton,
         RouterLink,
-        AsyncPipe,
     ],
 })
-export class RegisterComponent implements AfterViewInit {
+export class RegisterComponent {
     readonly config = inject(CommonConfig);
     private readonly userService = inject(UserService);
     private readonly notificationService = inject(NotificationService);
     private readonly router = inject(Router);
 
-    PASSWORD_MIN_LENGTH = 8;
+    readonly PASSWORD_MIN_LENGTH = 8;
 
     readonly loginRedirect = input('/map');
 
-    loading$ = new BehaviorSubject<boolean>(false);
-    notLoading$ = this.loading$.pipe(map((loading) => !loading));
-    formIsInvalid$: Observable<boolean>;
+    readonly registrationError = signal('');
 
-    registrationError$ = new BehaviorSubject<string>('');
-
-    registrationForm: FormGroup<{name: FormControl<string>; email: FormControl<string>; password: FormControl<string>}>;
-
-    constructor() {
-        this.registrationForm = new FormGroup({
-            name: new FormControl('', {nonNullable: true, validators: Validators.required}),
-            email: new FormControl('', {
-                nonNullable: true,
-                validators: [Validators.required, Validators.email, geoengineValidators.keyword([this.config.USER.GUEST.NAME])],
-            }),
-            password: new FormControl('', {
-                nonNullable: true,
-                validators: [Validators.required, Validators.minLength(this.PASSWORD_MIN_LENGTH)],
-            }),
-        });
-
-        this.formIsInvalid$ = this.registrationForm.statusChanges.pipe(map((status) => status !== 'VALID'));
-    }
-
-    ngAfterViewInit(): void {
-        // do this once for observables
-        setTimeout(() => this.registrationForm.updateValueAndValidity());
-    }
+    readonly model = signal({name: '', email: '', password: ''});
+    readonly registrationForm = form(
+        this.model,
+        (path) => {
+            required(path.name);
+            required(path.email);
+            email(path.email);
+            geoengineValidators.keyword2(path.email, [this.config.USER.GUEST.NAME]);
+            required(path.password);
+            minLength(path.password, this.PASSWORD_MIN_LENGTH);
+        },
+        {submission: {action: async (): Promise<void> => this.register()}},
+    );
 
     async register(): Promise<void> {
-        this.loading$.next(true);
-        this.registrationError$.next('');
+        this.registrationError.set('');
 
-        const {name: realName, email, password} = this.registrationForm.getRawValue();
+        const {name: realName, email: userEmail, password} = this.model();
 
         try {
             await this.userService.registerUser({
-                email,
+                email: userEmail,
                 password,
                 realName,
             });
@@ -95,11 +77,7 @@ export class RegisterComponent implements AfterViewInit {
             this.notificationService.info('Registration successful!');
             await this.redirectToMainView();
         } catch (error) {
-            if (error instanceof GeoEngineError) {
-                this.registrationError$.next(error.message);
-            }
-
-            this.loading$.next(false);
+            this.registrationError.set(await errorToText(error, 'Registration failed.'));
         }
     }
 

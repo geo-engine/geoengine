@@ -1,7 +1,7 @@
-import {Component, OnInit, ChangeDetectionStrategy, inject, input} from '@angular/core';
+import {Component, ChangeDetectionStrategy, computed, inject, input} from '@angular/core';
 import {MatListItem, MatListItemIcon, MatListItemTitle, MatListItemLine} from '@angular/material/list';
 import {MatTooltip} from '@angular/material/tooltip';
-import {createIconDataUrl, Dataset} from '@geoengine/common';
+import {createIconDataUrl, Dataset, errorToText, NotificationService} from '@geoengine/common';
 import {DatasetService} from '../dataset.service';
 
 @Component({
@@ -11,20 +11,20 @@ import {DatasetService} from '../dataset.service';
     changeDetection: ChangeDetectionStrategy.OnPush,
     imports: [MatListItem, MatListItemIcon, MatListItemTitle, MatTooltip, MatListItemLine],
 })
-export class DatasetComponent implements OnInit {
-    private datasetService = inject(DatasetService);
+export class DatasetComponent {
+    private readonly datasetService = inject(DatasetService);
+    private readonly notificationService = inject(NotificationService);
 
     readonly dataset = input.required<Dataset>();
 
-    datasetType: 'Raster' | 'Vector' = 'Raster';
-    datasetImg = '';
+    readonly datasetType = computed(() => this.dataset().resultDescriptor.getTypeString());
+    readonly datasetImg = computed(() => createIconDataUrl(this.datasetType()));
 
-    ngOnInit(): void {
-        this.datasetType = this.dataset().resultDescriptor.getTypeString();
-        this.datasetImg = createIconDataUrl(this.datasetType);
-    }
-
-    add(): void {
-        this.datasetService.addDatasetToMap(this.dataset()).subscribe();
+    async add(): Promise<void> {
+        try {
+            await this.datasetService.addDatasetToMap(this.dataset());
+        } catch (error) {
+            this.notificationService.error(await errorToText(error, 'Could not add the dataset to the map'));
+        }
     }
 }

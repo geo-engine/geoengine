@@ -1,7 +1,5 @@
-import {DataSource} from '@angular/cdk/collections';
 import {CdkVirtualScrollViewport, CdkFixedSizeVirtualScroll, CdkVirtualForOf} from '@angular/cdk/scrolling';
-import {AsyncPipe} from '@angular/common';
-import {AfterContentInit, Component, inject, output, viewChild, ChangeDetectionStrategy} from '@angular/core';
+import {Component, computed, effect, inject, output, signal, untracked, viewChild, ChangeDetectionStrategy} from '@angular/core';
 import {FormsModule} from '@angular/forms';
 import {MatButton} from '@angular/material/button';
 import {MatDialog} from '@angular/material/dialog';
@@ -9,21 +7,9 @@ import {MatIcon} from '@angular/material/icon';
 import {MatFormField, MatLabel, MatInput} from '@angular/material/input';
 import {MatNavList, MatListItem, MatListItemTitle, MatListItemLine} from '@angular/material/list';
 import {MatProgressSpinner} from '@angular/material/progress-spinner';
-import {
-    BehaviorSubject,
-    Observable,
-    Subject,
-    concatMap,
-    debounceTime,
-    distinctUntilChanged,
-    firstValueFrom,
-    range,
-    scan,
-    skip,
-    startWith,
-} from 'rxjs';
+import {firstValueFrom} from 'rxjs';
 import {DatasetListing} from '@geoengine/api-client';
-import {DatasetsService} from '@geoengine/common';
+import {CommonConfig, DatasetsService, errorToText, NotificationService, PagedItems} from '@geoengine/common';
 import {AddDatasetComponent} from '../add-dataset/add-dataset.component';
 
 @Component({
@@ -46,18 +32,23 @@ import {AddDatasetComponent} from '../add-dataset/add-dataset.component';
         CdkFixedSizeVirtualScroll,
         CdkVirtualForOf,
         MatProgressSpinner,
-        AsyncPipe,
     ],
 })
-export class DatasetListComponent implements AfterContentInit {
+export class DatasetListComponent {
     private readonly datasetsService = inject(DatasetsService);
     private readonly dialog = inject(MatDialog);
+    private readonly config = inject(CommonConfig);
+    private readonly notificationService = inject(NotificationService);
 
     readonly viewport = viewChild.required(CdkVirtualScrollViewport);
 
     readonly selectDataset = output<DatasetListing | undefined>();
 
-    searchName = '';
+    readonly searchName = signal('');
+    /** The search name once the user stops typing */
+    private readonly filter = signal<string | undefined>(undefined);
+    /** Changes to load the datasets again */
+    private readonly refreshes = signal(0);
 
     addedDataset?: DatasetListing;
 
@@ -65,20 +56,28 @@ export class DatasetListComponent implements AfterContentInit {
 
     readonly loadingSpinnerDiameterPx: number = 3 * parseFloat(getComputedStyle(document.documentElement).fontSize);
 
-    source?: DatasetDataSource;
+    /** The datasets that match the filter, loaded page by page while scrolling */
+    readonly datasets = computed(() => {
+        this.refreshes();
+        const filter = this.filter();
+        // cannot increase the page size, since it is limited by the server
+        return new PagedItems((offset, limit) => this.datasetsService.getDatasets(offset, limit, filter), 20);
+    });
 
-    selectedDataset$ = new BehaviorSubject<DatasetListing | undefined>(undefined);
-
-    private searchSubject$ = new BehaviorSubject<string | undefined>(undefined);
+    readonly selectedDataset = signal<DatasetListing | undefined>(undefined);
 
     constructor() {
-        this.searchSubject$.pipe(skip(1), debounceTime(500), distinctUntilChanged()).subscribe((_searchText) => {
-            this.setUpSource();
+        effect((onCleanup) => {
+            const searchName = this.searchName();
+            const timeout = setTimeout(() => this.filter.set(searchName || undefined), this.config.DELAYS.DEBOUNCE);
+            onCleanup(() => clearTimeout(timeout));
         });
-    }
 
-    ngAfterContentInit(): void {
-        this.setUpSource();
+        effect(() => {
+            const datasets = this.datasets();
+            // the viewport has its height only after the rendering
+            untracked(() => setTimeout(() => this.load(datasets.loadUntil(this.calculateInitialNumberOfElements()))));
+        });
     }
 
     /**
@@ -90,7 +89,7 @@ export class DatasetListComponent implements AfterContentInit {
 
         // only fetch when scrolled to the end
         if (end >= total) {
-            this.source?.fetchMoreData(1);
+            this.load(this.datasets().loadMore());
         }
     }
 
@@ -99,33 +98,14 @@ export class DatasetListComponent implements AfterContentInit {
     }
 
     select(item?: DatasetListing): void {
-        this.selectedDataset$.next(item);
+        this.selectedDataset.set(item);
         this.selectDataset.emit(item);
-    }
-
-    onSearchChange(event: Event): void {
-        if (event.target instanceof HTMLInputElement) {
-            const searchValue = event.target.value;
-            if (searchValue === '') {
-                this.searchSubject$.next(undefined);
-            } else {
-                this.searchSubject$.next(searchValue);
-            }
-        }
-    }
-
-    setUpSource(): void {
-        this.source = new DatasetDataSource(this.datasetsService, this.searchSubject$.value);
-        // calculate initial number of elements to display in `setTimeout` because the viewport is not yet initialized
-        setTimeout(() => {
-            this.source?.init(this.calculateInitialNumberOfElements());
-        });
     }
 
     backToAllDatasets(): void {
         this.addedDataset = undefined;
         this.select(undefined);
-        this.setUpSource();
+        this.refreshes.update((refreshes) => refreshes + 1);
     }
 
     async addDataset(): Promise<void> {
@@ -160,81 +140,14 @@ export class DatasetListComponent implements AfterContentInit {
         this.select(listing);
     }
 
+    private load(loading: Promise<void>): void {
+        loading.catch(async (error: unknown) => this.notificationService.error(await errorToText(error, 'Could not load the datasets')));
+    }
+
     protected calculateInitialNumberOfElements(): number {
         const element = this.viewport().elementRef.nativeElement;
         const numberOfElements = Math.ceil(element.clientHeight / this.itemSizePx);
         // add one such that scrolling happens
         return numberOfElements + 1;
-    }
-}
-
-/**
- * A custom data source that allows fetching datasets for a virtual scroll source.
- */
-class DatasetDataSource extends DataSource<DatasetListing> {
-    // cannot increase this, since it is limited by the server
-    readonly scrollFetchSize = 20;
-
-    readonly loading$ = new BehaviorSubject(false);
-
-    protected nextBatch$ = new Subject<number>();
-    protected noMoreData = false;
-    protected offset = 0;
-
-    constructor(
-        private datasetsService: DatasetsService,
-        private filterValue?: string,
-    ) {
-        super();
-    }
-
-    init(numberOfElements: number): void {
-        this.fetchMoreData(Math.ceil(numberOfElements / this.scrollFetchSize)); // initially populate source
-    }
-
-    connect(): Observable<Array<DatasetListing>> {
-        return this.nextBatch$.pipe(
-            concatMap((numberOfTimes) => range(0, numberOfTimes)),
-            concatMap(() => this.getMoreDataFromServer()),
-            scan((acc, newValues) => [...acc, ...newValues]),
-            startWith([]), // emit empty array initially to trigger loading animation properly
-        );
-    }
-
-    /**
-     * Clean up resources
-     */
-    disconnect(): void {
-        // do nothing
-    }
-
-    fetchMoreData(numberOfTimes: number): void {
-        if (this.noMoreData) {
-            return;
-        }
-        this.nextBatch$.next(numberOfTimes);
-    }
-
-    protected async getMoreDataFromServer(): Promise<Array<DatasetListing>> {
-        if (this.noMoreData) {
-            return [];
-        }
-
-        this.loading$.next(true);
-
-        const offset = this.offset;
-        const limit = this.scrollFetchSize;
-
-        return this.datasetsService.getDatasets(offset, limit, this.filterValue).then((items) => {
-            this.offset += items.length;
-
-            if (items.length < limit) {
-                this.noMoreData = true;
-            }
-
-            this.loading$.next(false);
-
-            return items;
-        });
     }
 }

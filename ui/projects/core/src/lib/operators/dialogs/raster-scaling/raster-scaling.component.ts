@@ -1,39 +1,24 @@
-import {AsyncPipe} from '@angular/common';
-import {AfterViewInit, ChangeDetectionStrategy, Component, inject, viewChild} from '@angular/core';
-import {
-    FormControl,
-    FormGroup,
-    Validators,
-    ValidatorFn,
-    AbstractControl,
-    ValidationErrors,
-    FormsModule,
-    ReactiveFormsModule,
-} from '@angular/forms';
+import {ChangeDetectionStrategy, Component, computed, inject, signal, viewChild} from '@angular/core';
+import {apply, form, FormField, FormRoot, hidden, pattern, required, schema} from '@angular/forms/signals';
 import {MatOption} from '@angular/material/autocomplete';
 import {MatIconButton, MatButton} from '@angular/material/button';
 import {MatIcon} from '@angular/material/icon';
 import {MatFormField, MatLabel, MatInput, MatHint} from '@angular/material/input';
 import {MatDivider} from '@angular/material/list';
 import {MatSelect} from '@angular/material/select';
-import {BehaviorSubject, combineLatest, Observable, from, of} from 'rxjs';
-import {map, mergeMap} from 'rxjs/operators';
-import {ProcessingGraph, RasterOperator, SlopeOffsetSelection} from '@geoengine/api-client';
+import {ScalingMode, SlopeOffsetSelection} from '@geoengine/api-client';
 import {
-    NotificationService,
-    RasterDataTypes,
-    RasterLayer,
-    RasterSymbology,
-    ResultTypes,
+    errorToText,
     geoengineValidators,
+    NotificationService,
+    RASTER_METADATA_KEY_PATTERN,
+    RasterLayer,
+    ResultTypes,
     FxLayoutDirective,
     FxLayoutAlignDirective,
     FxLayoutGapDirective,
     FxFlexDirective,
-    AsyncValueDefault,
-    errorMessage,
 } from '@geoengine/common';
-import {UUID} from '../../../backend/backend.model';
 import {SymbologyCreatorComponent} from '../../../layers/symbology/symbology-creator/symbology-creator.component';
 import {PanelHeaderComponent} from '../../../panel/panel-header/panel-header.component';
 import {ProjectService} from '../../../project/project.service';
@@ -41,20 +26,40 @@ import {LayerSelectionComponent} from '../helpers/layer-selection/layer-selectio
 import {OperatorDialogContainerComponent} from '../helpers/operator-dialog-container/operator-dialog-container.component';
 import {OperatorOutputNameComponent} from '../helpers/operator-output-name/operator-output-name.component';
 
-interface RasterScalingForm {
-    name: FormControl<string>;
-    layer: FormControl<RasterLayer | undefined>;
-    slope: FormGroup<SlopeOffsetForm>;
-    offset: FormGroup<SlopeOffsetForm>;
-    scaleType: FormControl<{formula: string; type: 'mulSlopeAddOffset' | 'subOffsetDivSlope'}>;
+type ScaleType = ScalingMode['type'];
+type SlopeOffsetSelectionType = SlopeOffsetSelection['type'];
+
+interface ScaleTypeOption {
+    type: ScaleType;
+    formula: string;
 }
 
-interface SlopeOffsetForm {
-    slopeOffsetSelection: FormControl<'auto' | 'metadataKey' | 'constant'>;
-    domain: FormControl<string>;
-    key: FormControl<string>;
-    constant: FormControl<number>;
+interface SlopeOffsetModel {
+    slopeOffsetSelection: SlopeOffsetSelectionType;
+    domain: string;
+    key: string;
+    constant: number | null;
 }
+
+interface RasterScalingModel {
+    layer: RasterLayer | null;
+    slope: SlopeOffsetModel;
+    offset: SlopeOffsetModel;
+    scaleType: ScaleType;
+    name: string;
+}
+
+/** The slope or offset is read from the raster metadata or given as a constant */
+const slopeOffsetSchema = schema<SlopeOffsetModel>((path) => {
+    required(path.slopeOffsetSelection);
+    hidden(path.domain, (ctx) => ctx.valueOf(path.slopeOffsetSelection) !== 'metadataKey');
+    pattern(path.domain, /^[a-zA-Z0-9_]*$/);
+    hidden(path.key, (ctx) => ctx.valueOf(path.slopeOffsetSelection) !== 'metadataKey');
+    required(path.key);
+    pattern(path.key, RASTER_METADATA_KEY_PATTERN);
+    hidden(path.constant, (ctx) => ctx.valueOf(path.slopeOffsetSelection) !== 'constant');
+    required(path.constant);
+});
 
 @Component({
     selector: 'geoengine-raster-scaling',
@@ -63,8 +68,8 @@ interface SlopeOffsetForm {
     changeDetection: ChangeDetectionStrategy.OnPush,
     imports: [
         PanelHeaderComponent,
-        FormsModule,
-        ReactiveFormsModule,
+        FormRoot,
+        FormField,
         OperatorDialogContainerComponent,
         MatIconButton,
         MatIcon,
@@ -83,192 +88,91 @@ interface SlopeOffsetForm {
         MatHint,
         SymbologyCreatorComponent,
         MatButton,
-        AsyncPipe,
-        AsyncValueDefault,
     ],
 })
-export class RasterScalingComponent implements AfterViewInit {
+export class RasterScalingComponent {
     private readonly projectService = inject(ProjectService);
     private readonly notificationService = inject(NotificationService);
 
     readonly inputTypes = [ResultTypes.RASTER];
-    readonly rasterDataTypes = RasterDataTypes.ALL_DATATYPES;
 
-    readonly scaleTypes: Array<{formula: string; type: 'mulSlopeAddOffset' | 'subOffsetDivSlope'}> = [
+    readonly scaleTypes: Array<ScaleTypeOption> = [
         {formula: 'p_new = (p_old - offset)/slope', type: 'subOffsetDivSlope'},
         {formula: 'p_new = p_old * slope + offset', type: 'mulSlopeAddOffset'},
     ];
 
-    readonly slopeOffsetSelectionTypes: Array<'auto' | 'constant' | 'metadataKey'> = ['auto', 'constant', 'metadataKey'];
-
-    readonly validRasterMetadataKeyValidator = geoengineValidators.validRasterMetadataKey;
-    readonly isNumberValidator = geoengineValidators.isNumber;
-
-    readonly loading$ = new BehaviorSubject<boolean>(false);
+    readonly slopeOffsetSelectionTypes: Array<SlopeOffsetSelectionType> = ['auto', 'constant', 'metadataKey'];
 
     readonly symbologyCreator = viewChild.required(SymbologyCreatorComponent);
 
-    form: FormGroup<RasterScalingForm>;
-    disallowSubmit: Observable<boolean>;
+    readonly model = signal<RasterScalingModel>({
+        layer: null,
+        slope: {slopeOffsetSelection: 'auto', domain: '', key: 'slope', constant: 1},
+        offset: {slopeOffsetSelection: 'auto', domain: '', key: 'offset', constant: 0},
+        scaleType: this.scaleTypes[0].type,
+        name: '',
+    });
+    readonly form = form(
+        this.model,
+        (path) => {
+            required(path.layer);
+            apply(path.slope, slopeOffsetSchema);
+            apply(path.offset, slopeOffsetSchema);
+            required(path.scaleType);
+            required(path.name);
+            geoengineValidators.notOnlyWhitespace2(path.name);
+        },
+        {submission: {action: async (): Promise<void> => this.add()}},
+    );
 
-    constructor() {
-        this.form = new FormGroup<RasterScalingForm>({
-            name: new FormControl<string>('', {
-                nonNullable: true,
-                validators: [Validators.required, geoengineValidators.notOnlyWhitespace],
-            }),
-            layer: new FormControl<RasterLayer | undefined>(undefined, {validators: Validators.required, nonNullable: true}),
-            slope: new FormGroup<SlopeOffsetForm>(
-                {
-                    slopeOffsetSelection: new FormControl<'auto' | 'metadataKey' | 'constant'>('auto', {
-                        validators: [Validators.required],
-                        nonNullable: true,
-                    }),
-                    domain: new FormControl<string>('', {
-                        validators: [Validators.pattern('[a-zA-Z0-9_]*')],
-                        nonNullable: true,
-                    }),
-                    key: new FormControl<string>('slope', {
-                        validators: [Validators.required, Validators.pattern('[a-zA-Z0-9_]+')],
-                        nonNullable: true,
-                    }),
-                    constant: new FormControl<number>(1, {validators: geoengineValidators.isNumber, nonNullable: true}),
-                },
-                {validators: [this.numberOrMetadataKeyValidator]},
-            ),
-            offset: new FormGroup<SlopeOffsetForm>(
-                {
-                    slopeOffsetSelection: new FormControl<'auto' | 'metadataKey' | 'constant'>('auto', {
-                        validators: [Validators.required],
-                        nonNullable: true,
-                    }),
-                    domain: new FormControl<string>('', {
-                        validators: [Validators.pattern('[a-zA-Z0-9_]*')],
-                        nonNullable: true,
-                    }),
-                    key: new FormControl<string>('offset', {
-                        validators: [geoengineValidators.notOnlyWhitespace, geoengineValidators.validRasterMetadataKey],
-                        nonNullable: true,
-                    }),
-                    constant: new FormControl<number>(0, {validators: geoengineValidators.isNumber, nonNullable: true}),
-                },
-                {validators: [this.numberOrMetadataKeyValidator]},
-            ),
-            scaleType: new FormControl(this.scaleTypes[0], {
-                nonNullable: true,
-                validators: [Validators.required],
-            }),
-        });
-        this.disallowSubmit = this.form.statusChanges.pipe(map((status) => status !== 'VALID'));
-    }
+    readonly scaleFormula = computed(() => this.scaleTypes.find((scaleType) => scaleType.type === this.model().scaleType)?.formula ?? '');
 
-    numberOrMetadataKeyValidator: ValidatorFn = (control: AbstractControl): ValidationErrors | null => {
-        const isauto = control.get('slopeOffsetSelection')?.value === 'auto';
-        if (isauto) {
-            return null;
+    readonly nameSuggestion = computed(() => {
+        const {layer, scaleType} = this.model();
+        return layer ? `${layer.name} scaled [${scaleType}]` : '';
+    });
+
+    async add(): Promise<void> {
+        const {layer, slope, offset, scaleType, name} = this.model();
+        if (!layer) {
+            return;
         }
 
-        const isByKey = control.get('slopeOffsetSelection')?.value === 'metadataKey';
-        const key = control.get('key');
-        const constant = control.get('constant');
+        try {
+            const inputWorkflow = await this.projectService.getProcessingGraph(layer.workflowId);
+            if (inputWorkflow.type !== 'Raster') {
+                throw new Error('Expected a raster processing graph for raster scaling.');
+            }
 
-        if (isByKey && key) {
-            return geoengineValidators.validRasterMetadataKey(key);
-        }
-        if (!isByKey && constant) {
-            return geoengineValidators.isNumber(constant);
-        }
-
-        return {numberOrMetadataKey: true};
-    };
-
-    ngAfterViewInit(): void {
-        setTimeout(() => {
-            this.form.updateValueAndValidity();
-            this.form.controls['layer'].updateValueAndValidity();
-            this.form.controls['scaleType'].updateValueAndValidity();
-        });
-    }
-
-    formGroupToDict(fg: AbstractControl): SlopeOffsetSelection {
-        if (fg.get('slopeOffsetSelection')?.value === 'auto') {
-            return {type: 'auto'};
-        } else if (fg.get('slopeOffsetSelection')?.value === 'metadataKey') {
-            const key = fg.get('key')?.value as string;
-            const domain = fg.get('domain')?.value as string;
-            return {type: 'metadataKey', domain, key};
-        } else {
-            return {type: 'constant', value: fg.get('constant')?.value as number};
-        }
-    }
-
-    add(): void {
-        if (this.loading$.value) {
-            return; // don't add while loading
-        }
-
-        const inputLayer: RasterLayer | undefined = this.form.controls['layer'].value;
-        const outputName: string = this.form.controls['name'].value;
-
-        const slope = this.formGroupToDict(this.form.controls.slope);
-        const offset = this.formGroupToDict(this.form.controls.offset);
-
-        const scaleType = this.form.controls.scaleType.value;
-
-        if (!inputLayer) {
-            return; // checked by form validator
-        }
-
-        this.loading$.next(true);
-
-        const scalingMode = scaleType.type;
-
-        from(this.projectService.getProcessingGraph(inputLayer.workflowId))
-            .pipe(
-                mergeMap((inputWorkflow: ProcessingGraph) =>
-                    this.projectService.registerProcessingGraph({
-                        type: 'Raster',
-                        operator: {
-                            type: 'RasterScaling',
-                            params: {
-                                slope,
-                                offset,
-                                scalingMode: {type: scalingMode},
-                            },
-                            sources: {
-                                raster: inputWorkflow.operator as RasterOperator,
-                            },
-                        },
-                    }),
-                ),
-                mergeMap((workflowId: UUID) => {
-                    const symbology$: Observable<RasterSymbology> = this.symbologyCreator().symbologyForRasterLayer(workflowId, inputLayer);
-
-                    return combineLatest([of(workflowId), symbology$]);
-                }),
-                mergeMap(([workflowId, symbology]: [UUID, RasterSymbology]) =>
-                    this.projectService.addLayer(
-                        new RasterLayer({
-                            processingGraphId: workflowId,
-                            name: outputName,
-                            symbology,
-                            isLegendVisible: false,
-                            isVisible: true,
-                        }),
-                    ),
-                ),
-            )
-            .subscribe({
-                next: () => {
-                    // success
-
-                    this.loading$.next(false);
-                },
-                error: (error) => {
-                    this.notificationService.error(errorMessage(error));
-
-                    this.loading$.next(false);
+            const workflowId = await this.projectService.registerProcessingGraph({
+                type: 'Raster',
+                operator: {
+                    type: 'RasterScaling',
+                    params: {
+                        slope: slopeOffsetSelection(slope),
+                        offset: slopeOffsetSelection(offset),
+                        scalingMode: {type: scaleType},
+                    },
+                    sources: {raster: inputWorkflow.operator},
                 },
             });
+            const symbology = await this.symbologyCreator().symbologyForRasterLayer(workflowId, layer);
+            await this.projectService.addLayer(
+                new RasterLayer({processingGraphId: workflowId, name, symbology, isLegendVisible: false, isVisible: true}),
+            );
+        } catch (error) {
+            this.notificationService.error(await errorToText(error, 'Could not add the layer'));
+        }
+    }
+}
+
+function slopeOffsetSelection(model: SlopeOffsetModel): SlopeOffsetSelection {
+    switch (model.slopeOffsetSelection) {
+        case 'auto':
+            return {type: 'auto'};
+        case 'metadataKey':
+            return {type: 'metadataKey', domain: model.domain, key: model.key};
+        case 'constant':
+            return {type: 'constant', value: model.constant ?? 0};
     }
 }

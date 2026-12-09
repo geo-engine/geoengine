@@ -1,14 +1,11 @@
-import {AsyncPipe} from '@angular/common';
-import {HttpEventType} from '@angular/common/http';
-import {Component, ChangeDetectionStrategy, ChangeDetectorRef, OnDestroy, inject, viewChild} from '@angular/core';
-import {FormControl, FormGroup, Validators, FormsModule, ReactiveFormsModule} from '@angular/forms';
+import {Component, ChangeDetectionStrategy, effect, inject, signal, untracked, viewChild} from '@angular/core';
+import {FormGroup} from '@angular/forms';
+import {form, FormField, FormRoot, pattern, required} from '@angular/forms/signals';
 import {MatButton} from '@angular/material/button';
 import {MatFormField, MatLabel, MatInput, MatPrefix} from '@angular/material/input';
 import {MatProgressBar} from '@angular/material/progress-bar';
 import {MatStepper, MatStep, MatStepLabel} from '@angular/material/stepper';
-import {Subject, Subscription} from 'rxjs';
-import {mergeMap} from 'rxjs/operators';
-import {AddDataset, DatasetDefinition, MetaDataDefinition, MetaDataSuggestion, TimeGranularity} from '@geoengine/api-client';
+import {AddDataset, DatasetDefinition, MetaDataDefinition, TimeGranularity} from '@geoengine/api-client';
 import {
     DatasetsService,
     NotificationService,
@@ -16,18 +13,23 @@ import {
     UploadsService,
     UserService,
     timeStepGranularityOptions,
-    errorMessage,
+    errorToText,
+    UUID,
 } from '@geoengine/common';
-import {UUID} from '../../backend/backend.model';
 import {PanelHeaderComponent} from '../../panel/panel-header/panel-header.component';
 import {ProjectService} from '../../project/project.service';
 import {DatasetService} from '../dataset.service';
 import {DragAndDropComponent} from '../drag-and-drop/drag-and-drop.component';
 
 interface NameDescription {
-    name: FormControl<string>;
-    displayName: FormControl<string>;
-    description: FormControl<string>;
+    name: string;
+    displayName: string;
+    description: string;
+}
+
+/** Suggests the name of a dataset from its display name */
+export function suggestDatasetName(displayName: string): string {
+    return displayName.replace(/[^a-zA-Z0-9_]/g, '_');
 }
 
 @Component({
@@ -44,22 +46,20 @@ interface NameDescription {
         MatButton,
         MatProgressBar,
         OgrDatasetComponent,
-        FormsModule,
-        ReactiveFormsModule,
+        FormField,
+        FormRoot,
         MatFormField,
         MatLabel,
         MatInput,
         MatPrefix,
-        AsyncPipe,
     ],
 })
-export class UploadComponent implements OnDestroy {
+export class UploadComponent {
     protected datasetsService = inject(DatasetsService);
     protected uploadsService = inject(UploadsService);
     protected notificationService = inject(NotificationService);
     protected projectService = inject(ProjectService);
     protected userService = inject(UserService);
-    protected changeDetectorRef = inject(ChangeDetectorRef);
     protected datasetService = inject(DatasetService);
 
     vectorDataTypes = ['Data', 'MultiPoint', 'MultiLineString', 'MultiPolygon'];
@@ -73,123 +73,102 @@ export class UploadComponent implements OnDestroy {
     readonly stepper = viewChild.required(MatStepper);
     readonly ogrDatasetComponent = viewChild.required(OgrDatasetComponent);
 
-    progress$ = new Subject<number>();
-    metaDataSuggestion$ = new Subject<MetaDataSuggestion>();
+    /** The progress of the upload in percent, `undefined` before the upload */
+    readonly progress = signal<number | undefined>(undefined);
 
-    uploadId?: UUID;
+    readonly uploadId = signal<UUID | undefined>(undefined);
     datasetName?: UUID;
-    selectedFiles?: Array<File>;
-    selectedTimeType?: string;
+    readonly selectedFiles = signal<Array<File>>([]);
 
-    uploadFiles?: Array<string>;
+    readonly userNamePrefix = signal('_');
 
-    formNameDescription: FormGroup<NameDescription>;
-
-    userNamePrefix = '_';
-
-    uploadFileLayers: Array<string> = [];
-
-    private displayNameChangeSubscription: Subscription;
+    readonly nameDescription = signal<NameDescription>({name: '', displayName: '', description: ''});
+    readonly nameDescriptionForm = form(
+        this.nameDescription,
+        (path) => {
+            required(path.name);
+            pattern(path.name, /^[a-zA-Z0-9_]+$/);
+            required(path.displayName);
+        },
+        {
+            submission: {
+                action: async (): Promise<undefined> => {
+                    await this.submitCreate();
+                    return undefined;
+                },
+            },
+        },
+    );
 
     constructor() {
-        this.formNameDescription = new FormGroup<NameDescription>({
-            name: new FormControl('', {
-                nonNullable: true,
-                validators: [Validators.required, Validators.pattern(/^[a-zA-Z0-9_]+$/), Validators.minLength(1)],
-            }),
-            displayName: new FormControl('', {
-                nonNullable: true,
-                validators: [Validators.required],
-            }),
-            description: new FormControl('', {
-                nonNullable: true,
-            }),
-        });
-
         void this.userService.waitForSession().then((session) => {
             if (!session.user) return;
 
-            this.userNamePrefix = session.user.id;
+            this.userNamePrefix.set(session.user.id);
         });
 
-        /**
-         * Suggest a name based on the display name
-         */
-        this.displayNameChangeSubscription = this.formNameDescription.controls.displayName.valueChanges.subscribe((value) => {
-            const nameControl = this.formNameDescription.controls.name;
-
-            if (nameControl.dirty) return;
-
-            const src = /[^a-zA-Z0-9_]/g;
-            const target = '_';
-
-            const name = value.replace(src, target);
-
-            nameControl.setValue(name);
+        // suggest a name from the display name until the user changes the name
+        effect(() => {
+            const displayName = this.nameDescriptionForm.displayName().value();
+            untracked(() => {
+                const name = this.nameDescriptionForm.name();
+                if (name.dirty()) return;
+                name.value.set(suggestDatasetName(displayName));
+            });
         });
     }
 
-    ngOnDestroy(): void {
-        this.displayNameChangeSubscription?.unsubscribe();
-    }
-
-    upload(): void {
-        if (!this.selectedFiles) {
+    async upload(): Promise<void> {
+        const files = this.selectedFiles();
+        if (!files.length) {
             return;
         }
 
-        const form = new FormData();
-
-        for (const file of this.selectedFiles) {
-            form.append('files[]', file, file.name);
+        this.progress.set(0);
+        try {
+            const {id} = await this.uploadsService.upload(files, ({loaded, total}) =>
+                this.progress.set(Math.round((100 * loaded) / total)),
+            );
+            this.uploadId.set(id);
+            const stepper = this.stepper();
+            if (stepper.selected) {
+                stepper.selected.completed = true;
+                stepper.selected.editable = false;
+            }
+            stepper.next();
+        } catch (error) {
+            this.progress.set(undefined);
+            this.notificationService.error('File upload failed: ' + (await errorToText(error, 'Unknown error')));
         }
-
-        this.datasetService.upload(form).subscribe(
-            (event) => {
-                if (event.type === HttpEventType.UploadProgress) {
-                    const fraction = event.total ? event.loaded / event.total : 1;
-                    this.progress$.next(Math.round(100 * fraction));
-                } else if (event.type === HttpEventType.Response) {
-                    const uploadId = event.body?.id;
-                    this.uploadId = uploadId;
-                    const stepper = this.stepper();
-                    if (stepper.selected) {
-                        stepper.selected.completed = true;
-                        stepper.selected.editable = false;
-                    }
-                    stepper.next();
-                }
-            },
-            (err) => {
-                this.notificationService.error('File upload failed: ' + errorMessage(err));
-            },
-        );
     }
 
-    addToMap(): void {
+    async addToMap(): Promise<void> {
         if (!this.datasetName) {
             return;
         }
 
-        this.datasetService
-            .getDataset(this.datasetName)
-            .pipe(mergeMap((dataset) => this.datasetService.addDatasetToMap(dataset)))
-            .subscribe();
+        try {
+            const dataset = await this.datasetService.getDataset(this.datasetName);
+            await this.datasetService.addDatasetToMap(dataset);
+        } catch (error) {
+            this.notificationService.error(await errorToText(error, 'Could not add the dataset to the map'));
+        }
     }
 
     async submitCreate(): Promise<void> {
-        if (!this.uploadId) {
+        const uploadId = this.uploadId();
+        if (!uploadId) {
             return;
         }
 
-        const formDataset = this.formNameDescription.controls;
+        const formDataset = this.nameDescription();
 
         const metaData: MetaDataDefinition = this.ogrDatasetComponent().getMetaData();
 
         const addData: AddDataset = {
-            name: this.userNamePrefix + ':' + formDataset.name.value,
-            displayName: formDataset.displayName.value,
-            description: formDataset.description.value,
+            name: this.userNamePrefix() + ':' + formDataset.name,
+            displayName: formDataset.displayName,
+            description: formDataset.description,
             sourceOperator: 'OgrSource',
         };
 
@@ -201,7 +180,7 @@ export class UploadComponent implements OnDestroy {
         try {
             const datasetName = await this.datasetsService.createDataset(
                 {
-                    upload: this.uploadId,
+                    upload: uploadId,
                 },
                 definition,
             );
@@ -219,20 +198,8 @@ export class UploadComponent implements OnDestroy {
             }
 
             stepper.next();
-        } catch (err) {
-            let message;
-            if (err instanceof Error) {
-                message = err.message;
-            } else if (typeof err === 'string') {
-                message = err;
-            } else if (err && typeof err === 'object' && 'message' in err) {
-                message = (err as {message: string}).message;
-            } else {
-                throw new Error('Unknown error occurred while creating dataset', {cause: err});
-            }
-
-            this.notificationService.error('Create dataset failed: ' + message);
-            return;
+        } catch (error) {
+            this.notificationService.error('Create dataset failed: ' + (await errorToText(error, 'Unknown error')));
         }
     }
 

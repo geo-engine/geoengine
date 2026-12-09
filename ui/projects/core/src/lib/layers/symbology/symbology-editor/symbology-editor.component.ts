@@ -1,9 +1,5 @@
-import {AsyncPipe} from '@angular/common';
-import {ChangeDetectionStrategy, Component, OnDestroy, OnInit, inject, input, viewChild} from '@angular/core';
-import {toObservable} from '@angular/core/rxjs-interop';
+import {ChangeDetectionStrategy, Component, DestroyRef, OnInit, computed, inject, input, signal, viewChild} from '@angular/core';
 import {MatButton} from '@angular/material/button';
-import {BehaviorSubject, Subject, Subscription, combineLatest} from 'rxjs';
-import {debounceTime, filter} from 'rxjs/operators';
 import {
     Layer,
     RasterLayer,
@@ -15,8 +11,6 @@ import {
     VectorSymbology,
     extentToBboxDict,
     CommonModule,
-    AsyncValueDefault,
-    isDefined,
 } from '@geoengine/common';
 import {CoreConfig} from '../../../config.service';
 import {DialogHelpComponent} from '../../../dialogs/dialog-help/dialog-help.component';
@@ -24,17 +18,22 @@ import {MapService} from '../../../map/map.service';
 import {PanelHeaderComponent} from '../../../panel/panel-header/panel-header.component';
 import {ProjectService} from '../../../project/project.service';
 
+/** A vector symbology change that waits for the debounce */
+interface PendingVectorSymbologyChange {
+    readonly layer: Layer;
+    readonly symbology: VectorSymbology;
+    readonly timeout: ReturnType<typeof setTimeout>;
+}
+
 @Component({
     selector: 'geoengine-symbology-editor',
     templateUrl: './symbology-editor.component.html',
     styleUrl: './symbology-editor.component.scss',
     changeDetection: ChangeDetectionStrategy.OnPush,
-    imports: [PanelHeaderComponent, DialogHelpComponent, CommonModule, MatButton, AsyncPipe, AsyncValueDefault],
+    imports: [PanelHeaderComponent, DialogHelpComponent, CommonModule, MatButton],
 })
-export class SymbologyEditorComponent implements OnInit, OnDestroy {
+export class SymbologyEditorComponent implements OnInit {
     private readonly projectService = inject(ProjectService);
-    private readonly time$ = toObservable(this.projectService.time).pipe(filter(isDefined));
-    private readonly spatialReference$ = toObservable(this.projectService.spatialReference).pipe(filter(isDefined));
     private readonly mapService = inject(MapService);
     private readonly config = inject(CoreConfig);
 
@@ -42,12 +41,24 @@ export class SymbologyEditorComponent implements OnInit, OnDestroy {
 
     readonly rasterSymbologyEditorComponent = viewChild(RasterSymbologyEditorComponent);
 
-    rasterSymbologyWorkflow$ = new BehaviorSubject<SymbologyWorkflow<RasterSymbology> | undefined>(undefined);
-    vectorSymbologyWorkflow$ = new BehaviorSubject<SymbologyWorkflow<VectorSymbology> | undefined>(undefined);
+    readonly rasterSymbologyWorkflow = signal<SymbologyWorkflow<RasterSymbology> | undefined>(undefined);
+    readonly vectorSymbologyWorkflow = signal<SymbologyWorkflow<VectorSymbology> | undefined>(undefined);
 
-    queryParams$ = new BehaviorSubject<SymbologyQueryParams | undefined>(undefined);
-
-    queryParamsSubscription?: Subscription = undefined;
+    /** The view of the map, e.g., for the histogram of a raster */
+    readonly queryParams = computed((): SymbologyQueryParams | undefined => {
+        const time = this.projectService.time();
+        const spatialReference = this.projectService.spatialReference();
+        const viewport = this.mapService.viewportSize();
+        if (!time || !spatialReference) {
+            return undefined;
+        }
+        return {
+            time,
+            bbox: extentToBboxDict(viewport.extent),
+            resolution: {x: viewport.resolution, y: viewport.resolution},
+            spatialReference,
+        };
+    });
 
     unappliedRasterChanges = false;
 
@@ -57,21 +68,15 @@ export class SymbologyEditorComponent implements OnInit, OnDestroy {
      * Vector symbology changes are applied while editing. Every change stores the project and
      * reloads the layer, so they are debounced.
      */
-    private readonly vectorSymbologyChanges$ = new Subject<VectorSymbology>();
-    private readonly vectorSymbologySubscription = this.vectorSymbologyChanges$
-        .pipe(debounceTime(this.config.DELAYS.DEBOUNCE))
-        .subscribe((vectorSymbology) => void this.projectService.changeLayer(this.layer(), {symbology: vectorSymbology}));
+    private pendingVectorChange?: PendingVectorSymbologyChange;
+
+    constructor() {
+        // closing the editor must not lose the last change
+        inject(DestroyRef).onDestroy(() => this.applyPendingVectorChange());
+    }
 
     ngOnInit(): void {
         this.setUp();
-        this.createHistogramParamsSubscription();
-    }
-
-    ngOnDestroy(): void {
-        if (this.queryParamsSubscription) {
-            this.queryParamsSubscription.unsubscribe();
-        }
-        this.vectorSymbologySubscription.unsubscribe();
     }
 
     applyRasterChanges(): void {
@@ -80,7 +85,7 @@ export class SymbologyEditorComponent implements OnInit, OnDestroy {
         }
         const layer = this.layer();
         void this.projectService.changeLayer(layer, {symbology: this.rasterSymbology});
-        this.rasterSymbologyWorkflow$.next({workflowId: layer.workflowId, symbology: this.rasterSymbology});
+        this.rasterSymbologyWorkflow.set({workflowId: layer.workflowId, symbology: this.rasterSymbology});
         this.unappliedRasterChanges = false;
     }
 
@@ -98,35 +103,36 @@ export class SymbologyEditorComponent implements OnInit, OnDestroy {
     }
 
     changeVectorSymbology(vectorSymbology: VectorSymbology): void {
-        this.vectorSymbologyChanges$.next(vectorSymbology);
+        clearTimeout(this.pendingVectorChange?.timeout);
+        // the change belongs to the edited layer, even if the editor shows another one when it is applied
+        this.pendingVectorChange = {
+            layer: this.layer(),
+            symbology: vectorSymbology,
+            timeout: setTimeout(() => this.applyPendingVectorChange(), this.config.DELAYS.DEBOUNCE),
+        };
     }
 
-    private createHistogramParamsSubscription(): void {
-        this.queryParamsSubscription = combineLatest([
-            this.time$,
-            this.mapService.getViewportSizeStream(),
-            this.spatialReference$,
-        ]).subscribe(([time, viewport, spatialReference]) => {
-            this.queryParams$.next({
-                time,
-                bbox: extentToBboxDict(viewport.extent),
-                resolution: {x: viewport.resolution, y: viewport.resolution},
-                spatialReference,
-            } as SymbologyQueryParams);
-        });
+    private applyPendingVectorChange(): void {
+        const change = this.pendingVectorChange;
+        if (!change) {
+            return;
+        }
+        clearTimeout(change.timeout);
+        this.pendingVectorChange = undefined;
+        void this.projectService.changeLayer(change.layer, {symbology: change.symbology});
     }
 
     private setUp(): void {
         const layer = this.layer();
         if (layer instanceof RasterLayer) {
-            this.rasterSymbologyWorkflow$.next({
+            this.rasterSymbologyWorkflow.set({
                 symbology: layer.symbology,
                 workflowId: layer.workflowId,
             });
         }
 
         if (layer instanceof VectorLayer) {
-            this.vectorSymbologyWorkflow$.next({
+            this.vectorSymbologyWorkflow.set({
                 symbology: layer.symbology,
                 workflowId: layer.workflowId,
             });

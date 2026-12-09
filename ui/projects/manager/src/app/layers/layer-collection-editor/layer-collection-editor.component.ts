@@ -63,17 +63,28 @@ export class LayerCollectionEditorComponent implements OnChanges {
     selectedLayer?: LayerListing;
     selectedCollection?: LayerCollectionListing;
 
-    // eslint-disable-next-line @typescript-eslint/no-misused-promises
-    async ngOnChanges(changes: SimpleChanges): Promise<void> {
+    ngOnChanges(changes: SimpleChanges): void {
         if (changes.collectionListing) {
+            void this.loadCollection(this.collectionListing());
+        }
+    }
+
+    private async loadCollection(collectionListing: LayerCollectionListing): Promise<void> {
+        try {
             const collection = await this.layersService.getLayerCollectionItems(
-                this.collectionListing().id.providerId,
-                this.collectionListing().id.collectionId,
+                collectionListing.id.providerId,
+                collectionListing.id.collectionId,
                 0,
                 0,
             );
+            if (collectionListing !== this.collectionListing()) {
+                return; // another collection was selected meanwhile
+            }
             this.collection.set(collection);
             this.setUpForm(collection);
+        } catch (error) {
+            const errorMessage = await errorToText(error, 'Loading collection failed.');
+            this.snackBar.open(errorMessage, 'Close', {panelClass: ['error-snackbar']});
         }
     }
 

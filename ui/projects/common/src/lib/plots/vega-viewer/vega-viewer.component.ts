@@ -1,5 +1,17 @@
-import {Component, ChangeDetectionStrategy, ElementRef, inject, input, output, viewChild, signal, effect, untracked} from '@angular/core';
-import {LoggerInterface, View, Warn, logger} from 'vega';
+import {
+    Component,
+    ChangeDetectionStrategy,
+    DestroyRef,
+    ElementRef,
+    inject,
+    input,
+    output,
+    viewChild,
+    signal,
+    effect,
+    untracked,
+} from '@angular/core';
+import {LoggerInterface, SignalListenerHandler, View, Warn, logger} from 'vega';
 import {Spec as VgSpec} from 'vega';
 import vegaEmbed from 'vega-embed';
 import {TopLevelSpec as VlSpec} from 'vega-lite';
@@ -56,7 +68,16 @@ export class VegaViewerComponent {
 
     protected readonly vegaHandle = signal<VegaHandle | undefined>(undefined);
 
+    /** Counts the renderings, so that a chart that finishes after a newer one started is dropped */
+    private renderings = 0;
+    private destroyed = false;
+
     constructor() {
+        inject(DestroyRef).onDestroy(() => {
+            this.destroyed = true;
+            this.vegaHandle()?.finalize();
+        });
+
         effect(() => {
             this.chartData();
             this.width();
@@ -69,7 +90,7 @@ export class VegaViewerComponent {
             });
         });
 
-        effect(() => {
+        effect((onCleanup) => {
             const vegaHandle = this.vegaHandle();
             const chartDataValue = this.chartData();
 
@@ -80,9 +101,11 @@ export class VegaViewerComponent {
             const selectionName = chartDataValue.metadata?.selectionName;
             if (!selectionName) return;
 
-            vegaHandle.view.addSignalListener(chartDataValue.metadata.selectionName, (_name, value) => {
+            const listener: SignalListenerHandler = (_name, value) => {
                 this.interactionChange.emit(value as /* fingers crossed */ Record<string, unknown>);
-            });
+            };
+            vegaHandle.view.addSignalListener(selectionName, listener);
+            onCleanup(() => vegaHandle.view.removeSignalListener(selectionName, listener));
         });
     }
 
@@ -93,6 +116,7 @@ export class VegaViewerComponent {
         }
 
         const div = this.chartContainer().nativeElement;
+        const rendering = ++this.renderings;
 
         // vega-embed turns `div` into an `inline-block` that collapses to zero width when emptied for a re-render
         const width = this.width() ?? (div.clientWidth || this.element.nativeElement.clientWidth);
@@ -130,7 +154,13 @@ export class VegaViewerComponent {
             width,
             height,
         })
-            .then((result) => this.vegaHandle.set(result))
+            .then((result) => {
+                if (this.destroyed || rendering !== this.renderings) {
+                    result.finalize();
+                    return;
+                }
+                this.vegaHandle.set(result);
+            })
             .catch((_error) => {
                 // TODO: react on error
             });

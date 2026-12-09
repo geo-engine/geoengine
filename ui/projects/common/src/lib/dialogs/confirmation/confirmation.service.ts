@@ -1,6 +1,5 @@
 import {Injectable, inject} from '@angular/core';
 import {MatDialog} from '@angular/material/dialog';
-import {firstValueFrom} from 'rxjs';
 import {ConfirmationComponent, ConfirmationData} from './confirmation.component';
 
 /** An action that needs a confirmation. `subject` names what it applies to, e.g. `dataset`, without an article. */
@@ -42,10 +41,12 @@ export class ConfirmationService {
     private readonly dialog = inject(MatDialog);
 
     /** Whether the user confirmed the action. Closing the dialog in another way counts as cancelling it. */
-    async confirm(confirmation: ConfirmationAction): Promise<boolean> {
+    confirm(confirmation: ConfirmationAction): Promise<boolean> {
         const dialogRef = this.dialog.open<ConfirmationComponent, ConfirmationData, boolean>(ConfirmationComponent, {
             data: confirmationData(confirmation),
         });
-        return (await firstValueFrom(dialogRef.afterClosed())) === true;
+        return new Promise((resolve) => {
+            dialogRef.afterClosed().subscribe((confirmed) => resolve(confirmed === true));
+        });
     }
 }

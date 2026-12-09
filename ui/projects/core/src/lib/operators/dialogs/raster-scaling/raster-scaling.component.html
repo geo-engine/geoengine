@@ -1,13 +1,13 @@
 <geoengine-panel-header>Raster Scaling / Unscaling</geoengine-panel-header>
 
-<form [formGroup]="form" (ngSubmit)="add()" ngNativeValidate>
-    <geoengine-operator-dialog-container [loading]="loading$ | async | valueDefault: false">
+<form [formRoot]="form">
+    <geoengine-operator-dialog-container [loading]="form().submitting()">
         <a mat-icon-button operatorInputIcon href="https://docs.geoengine.io/operators/rasterscaling.html" target="_blank">
             <mat-icon>help_center</mat-icon>
         </a>
 
         <ng-container operatorInput>
-            <geoengine-layer-selection [types]="inputTypes" formControlName="layer"></geoengine-layer-selection>
+            <geoengine-layer-selection [types]="inputTypes" [formField]="form.layer" />
         </ng-container>
 
         <a mat-icon-button operatorParametersIcon href="https://docs.geoengine.io/operators/rasterscaling.html" target="_blank">
@@ -15,12 +15,12 @@
         </a>
 
         <ng-container operatorParameters>
-            <div class="block" formGroupName="slope">
+            <div class="block">
                 <p>Slope</p>
 
                 <mat-form-field appearance="fill">
                     <mat-label>Slope value from </mat-label>
-                    <mat-select formControlName="slopeOffsetSelection">
+                    <mat-select [formField]="form.slope.slopeOffsetSelection">
                         @for (mk of slopeOffsetSelectionTypes; track mk) {
                             <mat-option [value]="mk">
                                 {{ mk }}
@@ -28,16 +28,16 @@
                         }
                     </mat-select>
                 </mat-form-field>
-                @switch (form.controls.slope.controls.slopeOffsetSelection.value) {
+                @switch (model().slope.slopeOffsetSelection) {
                     @case ('metadataKey') {
                         <div fxLayout="row" fxLayoutAlign="space-between center" fxLayoutGap="0.5rem" class="keyOrConstant">
                             <mat-form-field appearance="fill" fxFlex>
                                 <mat-label>Slope metadata <i>domain</i></mat-label>
-                                <input matInput type="text" formControlName="domain" />
+                                <input matInput type="text" [formField]="form.slope.domain" />
                             </mat-form-field>
                             <mat-form-field appearance="fill" fxFlex>
                                 <mat-label>Slope metadata <i>key</i></mat-label>
-                                <input matInput type="text" formControlName="key" />
+                                <input matInput type="text" [formField]="form.slope.key" />
                             </mat-form-field>
                         </div>
                     }
@@ -45,20 +45,20 @@
                         <div class="keyOrConstant">
                             <mat-form-field appearance="fill" fxFlex>
                                 <mat-label>Slope <i>Constant</i></mat-label>
-                                <input matInput type="number" step="any" formControlName="constant" />
+                                <input matInput type="number" step="any" [formField]="form.slope.constant" />
                             </mat-form-field>
                         </div>
                     }
                 }
             </div>
 
-            <mat-divider></mat-divider>
+            <mat-divider />
 
-            <div class="block" formGroupName="offset">
+            <div class="block">
                 <p>Offset</p>
                 <mat-form-field appearance="fill">
                     <mat-label>Offset value from </mat-label>
-                    <mat-select formControlName="slopeOffsetSelection">
+                    <mat-select [formField]="form.offset.slopeOffsetSelection">
                         @for (mk of slopeOffsetSelectionTypes; track mk) {
                             <mat-option [value]="mk">
                                 {{ mk }}
@@ -66,16 +66,16 @@
                         }
                     </mat-select>
                 </mat-form-field>
-                @switch (form.controls.offset.controls.slopeOffsetSelection.value) {
+                @switch (model().offset.slopeOffsetSelection) {
                     @case ('metadataKey') {
                         <div fxLayout="row" fxLayoutAlign="space-between center" fxLayoutGap="0.5rem" class="keyOrConstant">
                             <mat-form-field appearance="fill" fxFlex>
                                 <mat-label>Offset metadata <i>domain</i></mat-label>
-                                <input matInput type="text" formControlName="domain" />
+                                <input matInput type="text" [formField]="form.offset.domain" />
                             </mat-form-field>
                             <mat-form-field appearance="fill" fxFlex>
                                 <mat-label>Offset metadata <i>key</i></mat-label>
-                                <input matInput type="text" formControlName="key" />
+                                <input matInput type="text" [formField]="form.offset.key" />
                             </mat-form-field>
                         </div>
                     }
@@ -83,53 +83,47 @@
                         <div class="keyOrConstant">
                             <mat-form-field appearance="fill" fxFlex>
                                 <mat-label>Offset <i>Constant</i></mat-label>
-                                <input matInput type="number" step="any" formControlName="constant" />
+                                <input matInput type="number" step="any" [formField]="form.offset.constant" />
                             </mat-form-field>
                         </div>
                     }
                 }
             </div>
 
-            <mat-divider></mat-divider>
+            <mat-divider />
             <div class="block">
                 <p>Scale / unscale mode</p>
                 <mat-form-field appearance="fill">
                     <mat-label>Scale Type</mat-label>
-                    <mat-select formControlName="scaleType">
-                        @for (scaleType of scaleTypes; track scaleType) {
-                            <mat-option [value]="scaleType">
+                    <mat-select [formField]="form.scaleType">
+                        @for (scaleType of scaleTypes; track scaleType.type) {
+                            <mat-option [value]="scaleType.type">
                                 <span class="scaleType">{{ scaleType.type }}</span>
                             </mat-option>
                         }
                     </mat-select>
                 </mat-form-field>
                 <div class="scaleModeHint">
-                    The selected <span class="scaleType">{{ form.controls.scaleType.value.type }}</span> mode uses the following formula:
-                    <span class="scaleFormula">{{ form.controls.scaleType.value.formula }}</span>
+                    The selected <span class="scaleType">{{ model().scaleType }}</span> mode uses the following formula:
+                    <span class="scaleFormula">{{ scaleFormula() }}</span>
                 </div>
             </div>
         </ng-container>
 
         <ng-container layerSpecification>
-            <geoengine-operator-output-name
-                formControlName="name"
-                [suggestion]="
-                    (form.controls.layer.valueChanges | async)?.name +
-                    ' scaled [' +
-                    (form.controls.scaleType.valueChanges | async)?.type +
-                    ']'
-                "
-            >
-                @if (form.controls.name.errors?.required || form.controls.name.errors?.onlyWhitespace) {
+            <geoengine-operator-output-name [formField]="form.name" [suggestion]="nameSuggestion()">
+                @if (form.name().invalid()) {
                     <mat-hint align="end" class="error"> The name must be non-empty. </mat-hint>
                 }
             </geoengine-operator-output-name>
 
-            <geoengine-symbology-creator #symbologyCreator></geoengine-symbology-creator>
+            <geoengine-symbology-creator #symbologyCreator />
         </ng-container>
 
         <ng-container actions>
-            <button type="submit" mat-flat-button [disabled]="(disallowSubmit | async) || symbologyCreator.form.invalid">Create</button>
+            <button type="submit" mat-flat-button [disabled]="form().invalid() || symbologyCreator.invalid() || form().submitting()">
+                Create
+            </button>
         </ng-container>
     </geoengine-operator-dialog-container>
 </form>

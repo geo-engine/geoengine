@@ -30,7 +30,7 @@
             <mat-optgroup [label]="group.label">
                 @for (result of group.results; track result) {
                     <mat-option [value]="result">
-                        <ng-container [ngTemplateOutlet]="option" [ngTemplateOutletContext]="{$implicit: result}"></ng-container>
+                        <ng-container [ngTemplateOutlet]="option" [ngTemplateOutletContext]="{$implicit: result}" />
                     </mat-option>
                 }
             </mat-optgroup>
@@ -62,9 +62,10 @@
 </ng-template>
 
 @if (isInputVisible()) {
-    <ng-container [ngTemplateOutlet]="searchField"></ng-container>
+    <ng-container [ngTemplateOutlet]="searchField" />
 } @else {
     <button
+        type="button"
         mat-icon-button
         cdkOverlayOrigin
         #trigger="cdkOverlayOrigin"
@@ -87,7 +88,7 @@
         (attach)="focusInput()"
     >
         <div class="topbar-search-popup">
-            <ng-container [ngTemplateOutlet]="searchField"></ng-container>
+            <ng-container [ngTemplateOutlet]="searchField" />
         </div>
     </ng-template>
 }

@@ -6,7 +6,6 @@
 export * from './lib/core.module';
 
 // Services
-export * from './lib/backend/backend.service';
 export * from './lib/config.service';
 export * from './lib/datasets/dataset.service';
 export * from './lib/footprints/footprints.service';
@@ -132,11 +131,9 @@ export * from './lib/util/pipes/safe-style.pipe';
 export * from './lib/util/pipes/trim.pipe';
 
 // Models
-export * from './lib/backend/backend.model';
 
 export * from './lib/project/loading-state.model';
 export * from './lib/project/project.model';
-export * from './lib/users/user.model';
 
 // Misc
 export * from './lib/util/directives/if-guest.directive';

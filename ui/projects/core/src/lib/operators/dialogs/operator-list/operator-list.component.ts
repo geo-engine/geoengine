@@ -1,6 +1,5 @@
 import {ComponentType} from '@angular/cdk/portal';
-import {AsyncPipe} from '@angular/common';
-import {Binding, ChangeDetectionStrategy, Component, OnChanges, OnInit, SimpleChanges, inject, input} from '@angular/core';
+import {Binding, ChangeDetectionStrategy, Component, computed, inject, input, signal} from '@angular/core';
 import {
     MatNavList,
     MatListSubheaderCssMatStyler,
@@ -9,8 +8,6 @@ import {
     MatListItemTitle,
     MatListItemLine,
 } from '@angular/material/list';
-import {BehaviorSubject, combineLatest, Observable, ReplaySubject} from 'rxjs';
-import {map} from 'rxjs/operators';
 import {createIconDataUrl} from '@geoengine/common';
 import {LayoutService} from '../../../layout.service';
 import {PanelHeaderComponent} from '../../../panel/panel-header/panel-header.component';
@@ -84,12 +81,11 @@ export type OperatorListButtonGroups = Array<{
         MatListItemIcon,
         MatListItemTitle,
         MatListItemLine,
-        AsyncPipe,
         HighlightPipe,
         SafeHtmlPipe,
     ],
 })
-export class OperatorListComponent implements OnInit, OnChanges {
+export class OperatorListComponent {
     private layoutService = inject(LayoutService);
 
     static readonly DEFAULT_MIXED_OPERATOR_DIALOGS: Array<OperatorListType> = [
@@ -339,56 +335,26 @@ export class OperatorListComponent implements OnInit, OnChanges {
         {name: 'Vector', list: OperatorListComponent.DEFAULT_VECTOR_OPERATOR_DIALOGS},
     ]);
 
-    readonly operators$ = new ReplaySubject<OperatorListButtonGroups>(1);
-    readonly operatorGroups$: Observable<Array<{name: string; list: Array<OperatorListType>}>>;
-    readonly searchString$ = new BehaviorSubject<string>('');
+    readonly searchString = signal('');
 
-    /**
-     * DI of services
-     */
-    constructor() {
-        this.operatorGroups$ = combineLatest([this.operators$, this.searchString$.pipe(map((s) => s.toLowerCase()))]).pipe(
-            map(([operatorGroups, searchString]) => {
-                const nameComparator = (a: string, b: string): number => {
-                    const stripped = (s: string): string => s.replace(' ', '');
+    readonly operatorGroups = computed((): OperatorListButtonGroups => {
+        const searchString = this.searchString().toLowerCase();
+        const nameComparator = (a: string, b: string): number => {
+            const stripped = (s: string): string => s.replace(' ', '');
 
-                    return stripped(a).localeCompare(stripped(b));
-                };
+            return stripped(a).localeCompare(stripped(b));
+        };
+        const matchesSearch = (operator: OperatorListType): boolean =>
+            operator.type.NAME.toLowerCase().includes(searchString) || operator.description.toLowerCase().includes(searchString);
 
-                const filteredGroups = [];
-                for (const group of operatorGroups) {
-                    const operators = [];
-                    for (const operator of group.list) {
-                        const searchMatchesTypeName = (): boolean => operator.type.NAME.toLowerCase().includes(searchString);
-                        const searchMatchesDescription = (): boolean => operator.description.toLowerCase().includes(searchString);
-
-                        if (searchMatchesTypeName() || searchMatchesDescription()) {
-                            operators.push(operator);
-                        }
-                    }
-
-                    if (operators.length > 0) {
-                        filteredGroups.push({
-                            name: group.name,
-                            list: operators.sort((a, b) => nameComparator(a.type.NAME, b.type.NAME)),
-                        });
-                    }
-                }
-
-                return filteredGroups.sort((a, b) => nameComparator(a.name, b.name));
-            }),
-        );
-    }
-
-    ngOnInit(): void {
-        this.operators$.next(this.operators());
-    }
-
-    ngOnChanges(changes: SimpleChanges): void {
-        if (changes.operators) {
-            this.operators$.next(this.operators());
-        }
-    }
+        return this.operators()
+            .map((group) => ({
+                name: group.name,
+                list: group.list.filter(matchesSearch).sort((a, b) => nameComparator(a.type.NAME, b.type.NAME)),
+            }))
+            .filter((group) => group.list.length > 0)
+            .sort((a, b) => nameComparator(a.name, b.name));
+    });
 
     /**
      * Load a selected dialog into the panel

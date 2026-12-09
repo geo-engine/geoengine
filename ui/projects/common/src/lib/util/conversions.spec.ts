@@ -1,7 +1,8 @@
 import moment from 'moment';
 import {describe, expect, it} from 'vitest';
+import {FetchError, ResponseError} from '@geoengine/api-client';
 import {Time} from '../time/time.model';
-import {errorMessage, estimateTimeFormat, NON_BREAKING_HYPHEN} from './conversions';
+import {errorMessage, errorToText, estimateTimeFormat, NON_BREAKING_HYPHEN} from './conversions';
 
 describe('Conversions', () => {
     it('estimates time formats correctly', () => {
@@ -48,5 +49,30 @@ describe('errorMessage', () => {
         expect(errorMessage(undefined)).toBe('Unknown error');
         expect(errorMessage(42, 'fallback')).toBe('fallback');
         expect(errorMessage({message: 42}, 'fallback')).toBe('fallback');
+    });
+});
+
+describe('errorToText', () => {
+    it('uses the message of a backend error response', async () => {
+        const response = new Response(JSON.stringify({error: 'Some', message: 'backend message'}), {status: 400});
+        expect(await errorToText(new ResponseError(response), 'fallback')).toBe('backend message');
+    });
+
+    it('falls back to the default message if the response has no message', async () => {
+        const response = new Response('not json', {status: 500});
+        expect(await errorToText(new ResponseError(response), 'fallback')).toBe('fallback');
+    });
+
+    it('uses the message of other errors', async () => {
+        expect(await errorToText(new Error('error message'), 'fallback')).toBe('error message');
+        expect(await errorToText(undefined, 'fallback')).toBe('fallback');
+    });
+
+    it('uses the default message if the request did not reach the server', async () => {
+        const error = new FetchError(
+            new TypeError('Failed to fetch'),
+            'The request failed and the interceptors did not return an alternative response',
+        );
+        expect(await errorToText(error, 'Could not load the layers')).toBe('Could not load the layers');
     });
 });
