@@ -2,8 +2,8 @@
 //!
 //! A read is planned first (which byte ranges hold the requested blocks, no I/O), then fetched (all
 //! missing ranges at once, shared with concurrent reads, under a connection limit per provider), then
-//! decoded on a thread pool. The crate depends on no other Geo Engine crate; `geoengine-operators`
-//! adapts it to the raster source.
+//! decoded on a thread pool. Of Geo Engine's crates it depends only on `crs-constants`;
+//! `geoengine-operators` adapts it to the raster source.
 //!
 //! The modules follow these layers:
 //! - `bytes`: where a file is, the stores, and the byte source that caches, shares and limits

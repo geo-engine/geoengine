@@ -2930,6 +2930,7 @@ dependencies = [
  "async-tiff",
  "async-trait",
  "bytes",
+ "crs-constants",
  "dashmap",
  "flate2",
  "futures",
