@@ -2885,7 +2885,6 @@ dependencies = [
  "actix-ws",
  "aes-gcm",
  "anyhow",
- "async-stream",
  "async-trait",
  "base64 0.23.1",
  "bb8-postgres",
