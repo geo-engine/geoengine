@@ -1477,14 +1477,21 @@ mod tests {
     }
 
     /// The nodata value of the file, one that its type cannot hold (GDAL does not mask by it) and
-    /// the dataset's own instead of the file's.
+    /// the dataset's own instead of the file's; also for blocks that a sparse file does not store.
     #[tokio::test]
     async fn it_masks_by_nodata_values_as_the_gdal_workers_do() {
         use gdal::DriverManager;
         use gdal::raster::{Buffer, RasterCreationOptions};
         let dir = tempfile::tempdir().unwrap();
         let memory = DriverManager::get_driver_by_name("MEM").unwrap();
-        for (file, nodata) in [("in_range.tif", 0.), ("out_of_range.tif", -9999.)] {
+        let mut sizes = Vec::new();
+        // a sparse file does not store its blocks of zeros
+        for (file, nodata, sparse) in [
+            ("in_range.tif", Some(0.), "FALSE"),
+            ("out_of_range.tif", Some(-9999.), "FALSE"),
+            ("sparse.tif", None, "TRUE"),
+            ("sparse_nodata.tif", Some(0.), "TRUE"),
+        ] {
             let mut dataset = memory
                 .create_with_band_type::<u8, _>("", 600, 600, 1)
                 .unwrap();
@@ -1492,7 +1499,7 @@ mod tests {
                 .set_geo_transform(&[-10., 0.1, 0., 80., 0., -0.1])
                 .unwrap();
             let mut raster = dataset.rasterband(1).unwrap();
-            raster.set_no_data_value(Some(nodata)).unwrap();
+            raster.set_no_data_value(nodata).unwrap();
             // every third pixel is 0, and the last tile is all 0
             let data: Vec<u8> = (0..600 * 600_usize)
                 .map(|i| {
@@ -1507,20 +1514,27 @@ mod tests {
                 .write((0, 0), (600, 600), &mut Buffer::new((600, 600), data))
                 .unwrap();
             let options = ["TILED=YES", "BLOCKXSIZE=256", "BLOCKYSIZE=256"].map(str::to_string);
-            dataset
+            let options = options.into_iter().chain([format!("SPARSE_OK={sparse}")]);
+            let copy = dataset
                 .create_copy(
                     &DriverManager::get_driver_by_name("GTiff").unwrap(),
                     dir.path().join(file),
                     &RasterCreationOptions::from_iter(options),
                 )
                 .unwrap();
+            drop(copy);
+            sizes.push(std::fs::metadata(dir.path().join(file)).unwrap().len());
         }
+        assert!(sizes[2] < sizes[0] && sizes[3] < sizes[0], "{sizes:?}");
         let server = RangeServer::start(dir.path().into(), Duration::ZERO);
         let mut masked = Vec::new();
         for (file, of_dataset) in [
             ("in_range.tif", None),
             ("out_of_range.tif", None),
             ("out_of_range.tif", Some(2.)),
+            ("sparse.tif", None),
+            ("sparse.tif", Some(0.)),
+            ("sparse_nodata.tif", None),
         ] {
             let mut params = remote(&server, file, (600, 600));
             params.properties_mapping = None;
@@ -1538,7 +1552,7 @@ mod tests {
             }
             masked.push(natively.iter().filter(|tile| tile.is_empty()).count());
         }
-        assert_eq!(masked, [1, 0, 0], "tiles without a valid pixel");
+        assert_eq!(masked, [1, 0, 0, 0, 1, 1], "tiles without a valid pixel");
     }
 
     /// A TIFF with a negative Y pixel scale is north-up for GDAL, and south-up only with
@@ -2008,11 +2022,36 @@ mod tests {
         );
     }
 
+    /// A file in strips, which the reader does not support: its header and its pixels come from
+    /// the workers, and the reader remembers that it turned the file down.
     #[tokio::test]
-    #[ignore = "a GDAL worker segfaults on a debug message below a driver's error handler; enable when the fix of the gdal crate's error handler is in"]
     async fn it_reads_files_it_does_not_support_with_gdal() {
-        let server = RangeServer::start(test_data!("raster/landcover").into(), Duration::ZERO);
-        let mut params = remote(&server, "landcover.tif", (3600, 1800));
+        use gdal::DriverManager;
+        use gdal::raster::{Buffer, RasterCreationOptions};
+        let dir = tempfile::tempdir().unwrap();
+        {
+            let memory = DriverManager::get_driver_by_name("MEM").unwrap();
+            let mut dataset = memory
+                .create_with_band_type::<u8, _>("", 600, 600, 1)
+                .unwrap();
+            dataset
+                .set_geo_transform(&[-180., 0.1, 0., 90., 0., -0.1])
+                .unwrap();
+            let data: Vec<u8> = (0..600 * 600_usize).map(|i| (i % 251) as u8).collect();
+            let mut raster = dataset.rasterband(1).unwrap();
+            raster
+                .write((0, 0), (600, 600), &mut Buffer::new((600, 600), data))
+                .unwrap();
+            dataset
+                .create_copy(
+                    &DriverManager::get_driver_by_name("GTiff").unwrap(),
+                    dir.path().join("strips.tif"),
+                    &RasterCreationOptions::new(),
+                )
+                .unwrap();
+        }
+        let server = RangeServer::start(dir.path().into(), Duration::ZERO);
+        let mut params = remote(&server, "strips.tif", (600, 600));
         params.geo_transform.origin_coordinate = (-180., 90.).into();
         params.properties_mapping = None;
         let native = native();
@@ -2045,6 +2084,7 @@ mod tests {
             .unwrap();
 
         assert_eq!(natively.grid_array, with_gdal.grid_array);
+        assert!(!natively.grid_array.is_empty());
         assert!(!native.reads(&params), "turned down, and remembered");
     }
 

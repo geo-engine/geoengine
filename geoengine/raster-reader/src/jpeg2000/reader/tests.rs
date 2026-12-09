@@ -682,6 +682,24 @@ mod decoded {
         }
     }
 
+    /// Several precincts per resolution: a level's packets are more than one per layer.
+    #[tokio::test]
+    async fn it_reads_every_level_of_a_file_with_several_precincts_as_gdal_does() {
+        let dir = tempfile::tempdir().unwrap();
+        let options = [
+            "BLOCKXSIZE=128",
+            "BLOCKYSIZE=128",
+            "RESOLUTIONS=4",
+            "PROGRESSION=RPCL",
+            "PLT=YES",
+            "PRECINCTS={64,64},{32,32}",
+        ];
+        let path = write(dir.path(), "precincts.jp2", (700, 520), 1, &options);
+        let (_served, server) = serve(&[&path]);
+        let store = store(Arc::new(OpenJpeg::default()));
+        assert_levels_equal_gdal(&store, &server, &path).await;
+    }
+
     /// Files of three components, as Sentinel-2's true colour image: every band of every level
     /// equals GDAL's, with and without the colour transform and the tile index.
     #[tokio::test]
