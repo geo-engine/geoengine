@@ -24,6 +24,9 @@ import {User} from '../users/user.model';
 import {Project} from './project.model';
 import {ProjectService} from './project.service';
 
+/** How long a test waits for a project of a session, which a CI run with coverage takes longer for */
+const WAIT_FOR_PROJECT = {timeout: 5000};
+
 describe('test project methods in projectService', () => {
     let notificationServiceSpy: {
         error: Mock;
@@ -227,7 +230,7 @@ describe('test project methods in projectService', () => {
             userServiceSpy.session.set(sessionWithProject('deleted-project'));
             TestBed.tick();
 
-            await vi.waitFor(() => expect(projectService.project()?.id).toBe('new-project'));
+            await vi.waitFor(() => expect(projectService.project()?.id).toBe('new-project'), WAIT_FOR_PROJECT);
             expect(notificationServiceSpy.error).toHaveBeenCalled();
         });
 
@@ -241,7 +244,7 @@ describe('test project methods in projectService', () => {
             TestBed.tick();
             userServiceSpy.session.set(sessionWithProject('newer'));
             TestBed.tick();
-            await vi.waitFor(() => expect(projectService.project()?.id).toBe('newer'));
+            await vi.waitFor(() => expect(projectService.project()?.id).toBe('newer'), WAIT_FOR_PROJECT);
 
             resolveOlder(storedProject('older'));
             await new Promise((resolve) => setTimeout(resolve));
@@ -253,6 +256,8 @@ describe('test project methods in projectService', () => {
             const createdIds = ['first', 'second'];
             vi.spyOn(ProjectsApi.prototype, 'createProjectHandler').mockImplementation(() => Promise.resolve({id: createdIds.shift()!}));
             const deleteProject = vi.spyOn(ProjectsApi.prototype, 'deleteProjectHandler').mockResolvedValue(undefined);
+            // the service of the test module loads the last project of the session instead, which must not create one
+            vi.spyOn(ProjectsApi.prototype, 'loadProjectLatestHandler').mockReturnValue(new Promise(() => undefined));
             // a service of its own, since temporary projects need a config of their own
             const temporaryProjects = Injector.create({
                 providers: [
@@ -270,12 +275,12 @@ describe('test project methods in projectService', () => {
 
             userServiceSpy.session.set(sessionWithProject('unused'));
             TestBed.tick();
-            await vi.waitFor(() => expect(temporaryProjects.project()?.id).toBe('first'));
+            await vi.waitFor(() => expect(temporaryProjects.project()?.id).toBe('first'), WAIT_FOR_PROJECT);
             userServiceSpy.session.set(sessionWithProject('unused'));
             TestBed.tick();
-            await vi.waitFor(() => expect(temporaryProjects.project()?.id).toBe('second'));
+            await vi.waitFor(() => expect(temporaryProjects.project()?.id).toBe('second'), WAIT_FOR_PROJECT);
 
-            await vi.waitFor(() => expect(deleteProject).toHaveBeenCalledExactlyOnceWith({project: 'first'}));
+            await vi.waitFor(() => expect(deleteProject).toHaveBeenCalledExactlyOnceWith({project: 'first'}), WAIT_FOR_PROJECT);
         });
     });
 
