@@ -1742,6 +1742,7 @@ mod tests {
             error.to_string().contains("does not read"),
             "the reason, not only that there are no workers: {error}"
         );
+        no_workers.clear_caches().await.unwrap();
     }
 
     /// A file that changes again while it is read once more is left to GDAL, and remembered.
