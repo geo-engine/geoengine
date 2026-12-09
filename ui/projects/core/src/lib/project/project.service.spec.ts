@@ -1,4 +1,4 @@
-import {WritableSignal, signal} from '@angular/core';
+import {Injector, WritableSignal, signal} from '@angular/core';
 import {TestBed} from '@angular/core/testing';
 import moment from 'moment';
 import {NEVER, of} from 'rxjs';
@@ -247,6 +247,35 @@ describe('test project methods in projectService', () => {
             await new Promise((resolve) => setTimeout(resolve));
 
             expect(projectService.project()?.id).toBe('newer');
+        });
+
+        it('deletes the temporary project of the session before', async () => {
+            const createdIds = ['first', 'second'];
+            vi.spyOn(ProjectsApi.prototype, 'createProjectHandler').mockImplementation(() => Promise.resolve({id: createdIds.shift()!}));
+            const deleteProject = vi.spyOn(ProjectsApi.prototype, 'deleteProjectHandler').mockResolvedValue(undefined);
+            // a service of its own, since temporary projects need a config of their own
+            const temporaryProjects = Injector.create({
+                providers: [
+                    {provide: ProjectService},
+                    {
+                        provide: CoreConfig,
+                        useValue: {
+                            ...DEFAULT_CORE_CONFIG,
+                            PROJECT: {...DEFAULT_CORE_CONFIG.PROJECT, CREATE_TEMPORARY_PROJECT_AT_STARTUP: true},
+                        },
+                    },
+                ],
+                parent: TestBed.inject(Injector),
+            }).get(ProjectService);
+
+            userServiceSpy.session.set(sessionWithProject('unused'));
+            TestBed.tick();
+            await vi.waitFor(() => expect(temporaryProjects.project()?.id).toBe('first'));
+            userServiceSpy.session.set(sessionWithProject('unused'));
+            TestBed.tick();
+            await vi.waitFor(() => expect(temporaryProjects.project()?.id).toBe('second'));
+
+            await vi.waitFor(() => expect(deleteProject).toHaveBeenCalledExactlyOnceWith({project: 'first'}));
         });
     });
 

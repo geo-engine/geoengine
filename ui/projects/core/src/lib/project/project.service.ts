@@ -78,6 +78,13 @@ interface ProjectChanges {
     timeStepDuration?: TimeStepDuration;
 }
 
+/** A project that only lives as long as the session that created it, see `CREATE_TEMPORARY_PROJECT_AT_STARTUP` */
+interface TemporaryProject {
+    readonly id: UUID;
+    /** The token of the session that created the project and may delete it */
+    readonly sessionToken: UUID;
+}
+
 /** What the queries of the layers depend on: when one of them changes, the running queries are obsolete */
 interface QueryConditions {
     readonly time?: Time;
@@ -184,6 +191,9 @@ export class ProjectService implements OnDestroy {
     /** The running queries of each layer, see `createQueryAbortSignal` */
     private readonly layerQueries = new Map<string, LayerQueries>();
 
+    /** The temporary project of the current session, see `CREATE_TEMPORARY_PROJECT_AT_STARTUP` */
+    private temporaryProject?: TemporaryProject;
+
     private readonly layerStateContext: LayerStateContext = {
         time: this.time,
         spatialReference: this.spatialReference,
@@ -243,9 +253,10 @@ export class ProjectService implements OnDestroy {
 
     // eslint-disable-next-line @typescript-eslint/no-misused-promises
     async ngOnDestroy(): Promise<void> {
-        if (this.config.PROJECT.CREATE_TEMPORARY_PROJECT_AT_STARTUP) {
-            const session = await this.userService.getSessionToken();
-            await this.deleteCurrentProject(session);
+        const temporaryProject = this.temporaryProject;
+        this.temporaryProject = undefined;
+        if (temporaryProject) {
+            await this.deleteTemporaryProject(temporaryProject);
         }
     }
 
@@ -672,33 +683,47 @@ export class ProjectService implements OnDestroy {
     private async startSession(session: Session): Promise<void> {
         this.propagateProject(undefined);
         try {
-            const project = this.config.PROJECT.CREATE_TEMPORARY_PROJECT_AT_STARTUP
-                ? await this.createTemporaryProject(session.sessionToken)
-                : await this.loadMostRecentProject(session);
-            if (this.userService.session() !== session) return;
-            this.setProject(project);
+            if (this.config.PROJECT.CREATE_TEMPORARY_PROJECT_AT_STARTUP) {
+                await this.startTemporaryProject(session);
+            } else {
+                const project = await this.loadMostRecentProject(session);
+                if (this.userService.session() !== session) return;
+                this.setProject(project);
+            }
         } catch (error) {
             if (this.userService.session() !== session) return;
             this.notificationService.error(`Could not load a project: ${errorMessage(error)}`);
         }
     }
 
-    protected async createTemporaryProject(sessionToken: string): Promise<Project> {
-        await this.deleteCurrentProject(sessionToken);
+    /**
+     * Creates a temporary project for the session and deletes the one of the session before.
+     * TODO: remove temporary projects and do not use the project service for dashboards
+     */
+    private async startTemporaryProject(session: Session): Promise<void> {
+        const project = await this.createDefaultProject(crypto.randomUUID());
+        const temporaryProject: TemporaryProject = {id: project.id, sessionToken: session.sessionToken};
 
-        return await this.createDefaultProject(crypto.randomUUID());
+        if (this.userService.session() !== session) {
+            // a newer session started meanwhile and created a project of its own
+            await this.deleteTemporaryProject(temporaryProject);
+            return;
+        }
+
+        const previousProject = this.temporaryProject;
+        this.temporaryProject = temporaryProject;
+        this.setProject(project);
+        if (previousProject) {
+            await this.deleteTemporaryProject(previousProject);
+        }
     }
 
-    private async deleteCurrentProject(sessionToken: string): Promise<void> {
-        const oldProject = this.project();
-
-        if (oldProject) {
-            try {
-                await this.projectsApi(sessionToken).deleteProjectHandler({project: oldProject.id});
-            } catch (_error) {
-                // could not delete the old project, maybe because the user changed
-                // TODO: remove temporary projects and do not use the project servive for dashboards
-            }
+    /** Deletes a temporary project with the session that created it, since the current one may belong to another user */
+    private async deleteTemporaryProject(project: TemporaryProject): Promise<void> {
+        try {
+            await this.projectsApi(project.sessionToken).deleteProjectHandler({project: project.id});
+        } catch (_error) {
+            // the session may have ended meanwhile, so the project stays in the backend
         }
     }
 
