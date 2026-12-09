@@ -118,9 +118,7 @@ export class UploadComponent implements OnDestroy {
         this.displayNameChangeSubscription = this.formNameDescription.controls.displayName.valueChanges.subscribe((value) => {
             const nameControl = this.formNameDescription.controls.name;
 
-            if (nameControl.dirty) {
-                return;
-            }
+            if (nameControl.dirty) return;
 
             const src = /[^a-zA-Z0-9_]/g;
             const target = '_';
