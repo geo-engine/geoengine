@@ -48,6 +48,19 @@ test ci="false" project="" include="" filter="": common::_clear
         {{ if include == "" { "" } else { "--include=" + include } }} \
         {{ if filter == "" { "" } else { '--filter="' + filter + '"' } }}
 
+# Run the tests against a Geo Engine (`*.integration.spec.ts`), which they start on a free port in a schema of its own. Needs PostgreSQL.
+[arg("filter", long="filter", help="Whether to only run the tests whose names match a regular expression.")]
+[arg("prebuilt", long="prebuilt", value="true", help="Whether to use the debug binaries that are already built, e.g. in CI, instead of building them with cargo.")]
+test-integration prebuilt="false" filter="": common::_clear
+    #!/usr/bin/env bash
+    set -euo pipefail
+    # one backend for the tests of all projects
+    GEOENGINE_TEST_SKIP_BUILD={{ prebuilt }} node testing/with-geoengine.ts bash -c '
+        for project in common core; do
+            GEOENGINE_TEST_PROJECT="$project" npx ng test "$project" --configuration=integration --watch=false --no-progress \
+                {{ if filter == "" { "" } else { "--filter=\"" + filter + "\"" } }} || exit 1
+        done'
+
 # Run a clean backend with the test data of the screenshots (`e2e/backend`), in its own schema `screenshots`.
 [arg("prebuilt", long="prebuilt", value="true", help="Whether to start the debug binary that is already built, e.g. in CI, instead of building it with cargo.")]
 [group("screenshots")]

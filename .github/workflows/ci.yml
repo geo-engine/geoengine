@@ -647,6 +647,9 @@ jobs:
     runs-on: ubuntu-26.04
     container: quay.io/geoengine/devcontainer:latest
 
+    outputs:
+      coverage-artifact-id: ${{ steps.upload-coverage-artifact.outputs.artifact-id }}
+
     permissions:
       contents: read
 
@@ -658,13 +661,26 @@ jobs:
       - name: Install Dependencies
         run: just ui install --with-deps
       - run: just ui test --ci
-      # TODO: coverage for UI tests
       - name: Download binaries
         uses: ./.github/actions/download-geoengine-binaries
         with:
           artifact-id: ${{ needs.geoengine-build.outputs.binaries-artifact-id }}
       - name: Start PostgreSQL
         run: service postgresql start
+      - name: Test against a backend
+        run: just ui test-integration --prebuilt
+      # one report of the unit and integration tests of all projects, since Coveralls only sums up the hits of a source
+      # file within one report; the paths become relative to the repository
+      - name: Combine coverage reports
+        run: cat ui/coverage/*/lcov.info | sed 's|^SF:|SF:ui/|' > ui/lcov.info
+      - id: upload-coverage-artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: lcov-report-ui-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ui/lcov.info
+          compression-level: 9
+          retention-days: 3
+          if-no-files-found: error
       - name: Start backend for screenshots
         id: screenshot-backend
         run: just ui screenshot-backend --prebuilt
@@ -741,9 +757,12 @@ jobs:
     needs:
       - geoengine-test
       - python
+      - ui-test
 
-    # the coverage is only complete if both test jobs ran
-    if: ${{ always() && needs.geoengine-test.result == 'success' && needs.python.result == 'success' }}
+    # the coverage is only complete if all test jobs ran
+    if: >-
+      ${{ always() && needs.geoengine-test.result == 'success' && needs.python.result == 'success'
+      && needs.ui-test.result == 'success' }}
 
     runs-on: ubuntu-26.04
 
@@ -763,6 +782,11 @@ jobs:
         with:
           artifact-ids: ${{ needs.python.outputs.coverage-artifact-id }}
           path: python/
+      - name: Download UI Coverage Report
+        uses: actions/download-artifact@v8
+        with:
+          artifact-ids: ${{ needs.ui-test.outputs.coverage-artifact-id }}
+          path: ui/
       - name: Modify lcov paths
         run: |
           sed -i 's|/github/workspace/geoengine/||g' geoengine/lcov.info

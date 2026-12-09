@@ -2,8 +2,8 @@ import {WritableSignal, signal} from '@angular/core';
 import {TestBed} from '@angular/core/testing';
 import moment from 'moment';
 import {NEVER, of} from 'rxjs';
-import {afterEach, beforeEach, describe, expect, it, vi, type Mock, type MockInstance} from 'vitest';
-import {Configuration, DefaultConfig, Project as ProjectDict, ProjectsApi, SessionApi} from '@geoengine/api-client';
+import {afterEach, beforeEach, describe, expect, it, vi, type Mock} from 'vitest';
+import {Configuration, DefaultConfig, ProjectsApi, SessionApi} from '@geoengine/api-client';
 import {
     LayersService,
     NotificationService,
@@ -11,7 +11,6 @@ import {
     RasterSymbology,
     SpatialReferenceSpecification,
     Time,
-    timeStepDurationToTimeStepDict,
     UserService,
 } from '@geoengine/common';
 import {Project} from './project.model';
@@ -34,8 +33,6 @@ describe('test project methods in projectService', () => {
     let backendSpy: {
         getWorkflowMetadata: Mock;
     };
-    let createProjectSpy: MockInstance<ProjectsApi['createProjectHandler']>;
-    let updateProjectSpy: MockInstance<ProjectsApi['updateProjectHandler']>;
     let userServiceSpy: {
         getSessionStream: Mock;
         getSessionTokenStream: Mock;
@@ -132,28 +129,6 @@ describe('test project methods in projectService', () => {
 
         backendSpy.getWorkflowMetadata.mockReturnValue(NEVER); // layer metadata is not of interest here
 
-        createProjectSpy = vi.spyOn(ProjectsApi.prototype, 'createProjectHandler').mockResolvedValue({
-            id: 'dddddddd-dddd-4ddd-addd-dddddddddddd',
-        });
-
-        // the backend returns the stored project, here: the cloned default project
-        updateProjectSpy = vi.spyOn(ProjectsApi.prototype, 'updateProjectHandler').mockImplementation(async ({project}) =>
-            Promise.resolve<ProjectDict>({
-                id: project,
-                name: 'newTestName',
-                description: 'Default project',
-                version: {id: '0', changed: new Date()},
-                bounds: {
-                    spatialReference: 'EPSG:4326',
-                    boundingBox: {lowerLeftCoordinate: {x: -180, y: -90}, upperRightCoordinate: {x: 180, y: 90}},
-                    timeInterval: new Time(moment.utc('2014-04-01 00:00:00')).toDict(),
-                },
-                layers: [],
-                plots: [],
-                timeStep: timeStepDurationToTimeStepDict({durationAmount: 1, durationUnit: 'month'}),
-            }),
-        );
-
         TestBed.configureTestingModule({
             providers: [
                 ProjectService,
@@ -170,201 +145,51 @@ describe('test project methods in projectService', () => {
         projectService = TestBed.inject(ProjectService);
     });
 
-    it('#createDefaultProject should create a default project', async () => {
-        const project = await projectService.createDefaultProject();
-        expect(project.toDict()).toEqual(
-            new Project({
-                id: 'dddddddd-dddd-4ddd-addd-dddddddddddd',
-                name: 'Default',
-                description: 'Default project',
-                spatialReference: WGS_84.spatialReference,
-                time: new Time(moment.utc('2014-04-01 00:00:00')),
-                bbox: {lowerLeftCoordinate: {x: -180, y: -90}, upperRightCoordinate: {x: 180, y: 90}},
-                plots: [],
-                layers: [],
-                timeStepDuration: {
-                    durationAmount: 1,
-                    durationUnit: 'month',
-                },
-                version: {
-                    changed: project.version.changed,
-                    id: '0',
-                },
-            }).toDict(),
-        );
-        expect(createProjectSpy).toHaveBeenCalledTimes(1);
-        expect(createProjectSpy).toHaveBeenCalledWith({
-            createProject: {
-                name: 'Default',
-                description: 'Default project',
-                bounds: {
-                    boundingBox: {
-                        lowerLeftCoordinate: {
-                            x: -180,
-                            y: -90,
-                        },
-                        upperRightCoordinate: {
-                            x: 180,
-                            y: 90,
-                        },
-                    },
-                    spatialReference: 'EPSG:4326',
-                    timeInterval: {start: 1396310400000, end: 1396310400000},
-                },
-                timeStep: {
-                    step: 1,
-                    granularity: 'months',
-                },
-            },
-        });
-    });
-
-    it('#createProject should create a project', async () => {
-        const project = await projectService.createProject({
-            name: 'testProject',
-            description: 'testDescription',
+    const makeProject = (time: Time, layers: Array<RasterLayer> = []): Project =>
+        new Project({
+            id: 'dddddddd-dddd-4ddd-addd-dddddddddddd',
+            name: 'test',
+            description: 'test',
             spatialReference: WGS_84.spatialReference,
-            time: new Time(moment.utc('2021-07-04 11:00:00')),
-            bounds: {lowerLeftCoordinate: {x: -180, y: -90}, upperRightCoordinate: {x: 180, y: 90}},
+            time,
+            bbox: {lowerLeftCoordinate: {x: -180, y: -90}, upperRightCoordinate: {x: 180, y: 90}},
+            plots: [],
+            layers,
             timeStepDuration: {
                 durationAmount: 1,
                 durationUnit: 'month',
             },
-        });
-        expect(project.toDict()).toEqual(
-            new Project({
-                id: 'dddddddd-dddd-4ddd-addd-dddddddddddd',
-                name: 'testProject',
-                description: 'testDescription',
-                spatialReference: WGS_84.spatialReference,
-                time: new Time(moment.utc('2021-07-04 11:00:00')),
-                bbox: {lowerLeftCoordinate: {x: -180, y: -90}, upperRightCoordinate: {x: 180, y: 90}},
-                plots: [],
-                layers: [],
-                timeStepDuration: {
-                    durationAmount: 1,
-                    durationUnit: 'month',
-                },
-                version: {
-                    changed: project.version.changed,
-                    id: '0',
-                },
-            }).toDict(),
-        );
-    });
-
-    it('#cloneProject should clone a project', async () => {
-        // create project instance
-        projectService.setProject(await projectService.createDefaultProject());
-
-        // clone the current project and test
-        const project = await projectService.cloneProject('newTestName');
-        expect(project.toDict()).toEqual(
-            new Project({
-                id: 'dddddddd-dddd-4ddd-addd-dddddddddddd',
-                name: 'newTestName',
-                description: 'Default project',
-                spatialReference: WGS_84.spatialReference,
-                time: new Time(moment.utc('2014-04-01 00:00:00')),
-                bbox: {lowerLeftCoordinate: {x: -180, y: -90}, upperRightCoordinate: {x: 180, y: 90}},
-                plots: [],
-                layers: [],
-                timeStepDuration: {
-                    durationAmount: 1,
-                    durationUnit: 'month',
-                },
-                version: {
-                    changed: project.version.changed,
-                    id: '0',
-                },
-            }).toDict(),
-        );
-    });
-
-    it('#project should be the project that #setProject set', async () => {
-        const defaultProject = await projectService.createDefaultProject();
-        projectService.setProject(defaultProject);
-        expect(projectService.project()?.toDict()).toEqual(defaultProject.toDict());
-
-        const project = await projectService.createProject({
-            name: 'testProject',
-            description: 'testDescription',
-            spatialReference: WGS_84.spatialReference,
-            time: new Time(moment.utc('2021-07-04 11:00:00')),
-            bounds: {lowerLeftCoordinate: {x: -180, y: -90}, upperRightCoordinate: {x: 180, y: 90}},
-            timeStepDuration: {
-                durationAmount: 1,
-                durationUnit: 'month',
+            version: {
+                changed: new Date(),
+                id: '0',
             },
         });
-        projectService.setProject(project);
-        expect(projectService.project()?.toDict()).toEqual(project.toDict());
-        expect(projectService.name()).toBe('testProject');
-        expect(projectService.time()?.isSame(new Time(moment.utc('2021-07-04 11:00:00')))).toBe(true);
-    });
 
-    it('#addLayer should return the layer with the id the server assigned', async () => {
-        const project = await projectService.createDefaultProject();
-        projectService.setProject(project);
-
-        const layer = new RasterLayer({
+    const makeLayer = (): RasterLayer =>
+        new RasterLayer({
+            id: 'layer-1',
             name: 'test',
             processingGraphId: 'ffffffff-ffff-4fff-afff-ffffffffffff',
             isVisible: true,
             isLegendVisible: true,
-            symbology: {opacity: 1, toDict: () => ({})} as unknown as RasterSymbology,
+            symbology: {opacity: 1} as RasterSymbology,
         });
 
-        updateProjectSpy.mockImplementation(async ({project: projectId}) =>
-            Promise.resolve({
-                ...project.toDict(),
-                id: projectId,
-                layers: [{...layer.toProjectLayerDict(), id: 'stored-layer-id'}],
-            }),
-        );
+    // the requests to the backend are tested against a Geo Engine, see `project.service.integration.spec.ts`
+    it('#project should be the project that #setProject set', () => {
+        const first = makeProject(new Time(moment.utc('2014-04-01 12:00:00')));
+        projectService.setProject(first);
+        expect(projectService.project()).toBe(first);
 
-        const savedLayer = await projectService.addLayer(layer);
-
-        expect(savedLayer.id).toBe('stored-layer-id');
-        expect(savedLayer.name).toBe('test');
-        // the new layer is sent without id
-        const layerUpdate = updateProjectSpy.mock.lastCall?.[0].updateProject.layers?.[0];
-        expect(typeof layerUpdate === 'object' ? layerUpdate.id : 'not a layer').toBeUndefined();
-
-        expect(projectService.layers().map((l) => l.id)).toEqual(['stored-layer-id']);
+        const second = makeProject(new Time(moment.utc('2021-07-04 11:00:00')), [makeLayer()]);
+        projectService.setProject(second);
+        expect(projectService.project()).toBe(second);
+        expect(projectService.time()?.isSame(new Time(moment.utc('2021-07-04 11:00:00')))).toBe(true);
+        expect(projectService.layers().map((layer) => layer.id)).toEqual(['layer-1']);
+        expect(projectService.layerState('layer-1')?.layer()).toBe(second.layers[0]);
     });
 
     describe('#createQueryAbortSignal', () => {
-        const makeProject = (time: Time, layers: Array<RasterLayer> = []): Project =>
-            new Project({
-                id: 'dddddddd-dddd-4ddd-addd-dddddddddddd',
-                name: 'test',
-                description: 'test',
-                spatialReference: WGS_84.spatialReference,
-                time,
-                bbox: {lowerLeftCoordinate: {x: -180, y: -90}, upperRightCoordinate: {x: 180, y: 90}},
-                plots: [],
-                layers,
-                timeStepDuration: {
-                    durationAmount: 1,
-                    durationUnit: 'month',
-                },
-                version: {
-                    changed: new Date(),
-                    id: '0',
-                },
-            });
-
-        const makeLayer = (): RasterLayer =>
-            new RasterLayer({
-                id: 'layer-1',
-                name: 'test',
-                processingGraphId: 'ffffffff-ffff-4fff-afff-ffffffffffff',
-                isVisible: true,
-                isLegendVisible: true,
-                symbology: {opacity: 1} as RasterSymbology,
-            });
-
         beforeEach(() => {
             projectService.setProject(makeProject(new Time(moment.utc('2014-04-01 12:00:00'))));
         });
