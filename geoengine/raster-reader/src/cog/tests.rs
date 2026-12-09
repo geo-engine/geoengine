@@ -1120,6 +1120,7 @@ mod metadata {
             data_type: DataType::U8,
             nodata: None,
             geo_transform: None,
+            geo_transform_of_negative_scale_y: None,
             epsg: None,
             bands: 1,
             has_mask: false,

@@ -198,6 +198,7 @@ impl Jp2 {
                 // nodata comes from the dataset
                 nodata: None,
                 geo_transform: georeference.map(|g| g.geo_transform),
+                geo_transform_of_negative_scale_y: None,
                 epsg: georeference.map(|g| g.epsg),
                 bands: main.components,
                 has_mask: alpha.is_some(),

@@ -107,6 +107,8 @@ pub struct NativeRasterReader {
     jp2_trusted_hosts: Vec<String>,
     /// the S3 options of the workers' GDAL config options, which datasets' options override
     base: S3Options,
+    /// `GTIFF_HONOUR_NEGATIVE_SCALEY` of the workers' GDAL config options
+    honour_negative_scale_y: bool,
     /// files it turned down, which it does not try again for a while
     turned_down: moka::future::Cache<Location, ()>,
     /// whether it reads local files
@@ -132,7 +134,12 @@ impl NativeRasterReader {
     ) -> Self {
         let mut base = S3Options::default();
         let mut unknown = Vec::new();
+        let mut honour_negative_scale_y = false;
         for (key, value) in worker_options {
+            if key.eq_ignore_ascii_case(HONOUR_NEGATIVE_SCALE_Y) {
+                honour_negative_scale_y = cpl_test_bool(value);
+                continue;
+            }
             if !base.apply(key, value) && !harmless(key, value) {
                 unknown.push(key.as_str());
             }
@@ -154,6 +161,7 @@ impl NativeRasterReader {
         Self {
             store,
             formats: formats.to_vec(),
+            honour_negative_scale_y,
             jp2_trusted_hosts: config
                 .jp2_decoding
                 .trusted_hosts
@@ -317,7 +325,12 @@ impl NativeRasterReader {
             match F::open(&self.store, &location).await {
                 Ok(file) => {
                     alpha_mask_allowed(file.header(), params)?;
-                    return Ok(Some(raster_info(file.header())));
+                    let mut info = raster_info(file.header());
+                    let honoured = file.header().geo_transform_of_negative_scale_y;
+                    if let Some(honoured) = honoured.filter(|_| self.honours(params)) {
+                        info.geo_transform = GdalDatasetGeoTransform::try_from(honoured).ok();
+                    }
+                    return Ok(Some(info));
                 }
                 Err(ReaderError::Changed { .. }) => {}
                 Err(error) => {
@@ -645,6 +658,17 @@ fn jp2_left_to_gdal(
 const MAPPED_METADATA: &str = "mapped metadata it does not read";
 
 impl NativeRasterReader {
+    /// Whether a TIFF's negative Y pixel scale is taken as stated, by the dataset's GDAL config
+    /// options or else the workers'.
+    fn honours(&self, params: &GdalDatasetParameters) -> bool {
+        let of_dataset = params.gdal_config_options.iter().flatten().rev();
+        of_dataset
+            .filter(|(key, _)| key.eq_ignore_ascii_case(HONOUR_NEGATIVE_SCALE_Y))
+            .map(|(_, value)| cpl_test_bool(value))
+            .next()
+            .unwrap_or(self.honour_negative_scale_y)
+    }
+
     /// The location of the file of `params`, if this reader reads it: a remote file (or a local
     /// one, if it reads those) with a listed extension, the open options its format accepts, and config options it understands.
     fn location(&self, params: &GdalDatasetParameters) -> Option<Location> {
@@ -873,6 +897,16 @@ impl S3Options {
     }
 }
 
+/// The GDAL config option by which GDAL reads a TIFF with a negative Y pixel scale as south-up.
+const HONOUR_NEGATIVE_SCALE_Y: &str = "GTIFF_HONOUR_NEGATIVE_SCALEY";
+
+/// GDAL's `CPLTestBool`: everything but these is true.
+fn cpl_test_bool(value: &str) -> bool {
+    !["NO", "FALSE", "OFF", "0"]
+        .iter()
+        .any(|no| value.eq_ignore_ascii_case(no))
+}
+
 /// GDAL config options of datasets that tune GDAL's I/O but do not change the bytes or pixels
 /// it reads, so the native reader may ignore them.
 fn harmless(key: &str, value: &str) -> bool {
@@ -885,7 +919,9 @@ fn harmless(key: &str, value: &str) -> bool {
         || key.starts_with("VSI_CACHE")
         || matches!(
             key,
-            "GDAL_DISABLE_READDIR_ON_OPEN"
+            // followed where the header is read
+            HONOUR_NEGATIVE_SCALE_Y
+                | "GDAL_DISABLE_READDIR_ON_OPEN"
                 | "GDAL_INGESTED_BYTES_AT_OPEN"
                 | "GDAL_NUM_THREADS"
                 | "GDAL_CACHEMAX"
@@ -1471,6 +1507,91 @@ mod tests {
             masked.push(natively.iter().filter(|tile| tile.is_empty()).count());
         }
         assert_eq!(masked, [1, 0, 0], "tiles without a valid pixel");
+    }
+
+    /// A TIFF with a negative Y pixel scale is north-up for GDAL, and south-up only with
+    /// `GTIFF_HONOUR_NEGATIVE_SCALEY`.
+    #[tokio::test]
+    async fn it_reads_a_negative_y_scale_as_the_gdal_workers_do() {
+        use gdal::DriverManager;
+        use gdal::raster::{Buffer, RasterCreationOptions};
+        const MODEL_PIXEL_SCALE: u16 = 33550;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("negative.tif");
+        {
+            let memory = DriverManager::get_driver_by_name("MEM").unwrap();
+            let mut dataset = memory
+                .create_with_band_type::<u8, _>("", 600, 600, 1)
+                .unwrap();
+            dataset
+                .set_geo_transform(&[-10., 0.1, 0., 80., 0., -0.1])
+                .unwrap();
+            let data: Vec<u8> = (0..600 * 600_usize)
+                .map(|i| (i / 600 % 251) as u8)
+                .collect();
+            let mut raster = dataset.rasterband(1).unwrap();
+            raster
+                .write((0, 0), (600, 600), &mut Buffer::new((600, 600), data))
+                .unwrap();
+            let options = ["TILED=YES", "BLOCKXSIZE=256", "BLOCKYSIZE=256"].map(str::to_string);
+            dataset
+                .create_copy(
+                    &DriverManager::get_driver_by_name("GTiff").unwrap(),
+                    &path,
+                    &RasterCreationOptions::from_iter(options),
+                )
+                .unwrap();
+        }
+        // a classic little-endian TIFF: 12 bytes per tag, the place of its values last; the scale
+        // is three doubles
+        let mut bytes = std::fs::read(&path).unwrap();
+        let u16_at = |bytes: &[u8], at: usize| u16::from_le_bytes([bytes[at], bytes[at + 1]]);
+        let u32_at =
+            |bytes: &[u8], at: usize| u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap());
+        let ifd = u32_at(&bytes, 4) as usize;
+        let tag = (0..usize::from(u16_at(&bytes, ifd)))
+            .map(|index| ifd + 2 + 12 * index)
+            .find(|&at| u16_at(&bytes, at) == MODEL_PIXEL_SCALE)
+            .unwrap();
+        let scale_y = u32_at(&bytes, tag + 8) as usize + 8;
+        let value = f64::from_le_bytes(bytes[scale_y..scale_y + 8].try_into().unwrap());
+        assert!(value > 0.);
+        bytes[scale_y..scale_y + 8].copy_from_slice(&(-value).to_le_bytes());
+        std::fs::write(&path, bytes).unwrap();
+
+        let server = RangeServer::start(dir.path().into(), Duration::ZERO);
+        let mut heights = Vec::new();
+        for honour in [None, Some("NO"), Some("YES")] {
+            let mut params = remote(&server, "negative.tif", (600, 600));
+            params.properties_mapping = None;
+            let option = honour.map(|value| (HONOUR_NEGATIVE_SCALE_Y.to_string(), value.into()));
+            params
+                .gdal_config_options
+                .get_or_insert_default()
+                .extend(option);
+            if honour == Some("YES") {
+                // the dataset states the file's transform as GDAL reads it
+                params.geo_transform.y_pixel_size = NonZeroFiniteF64::new_unchecked(0.1);
+            }
+            assert!(native().reads(&params), "{honour:?}");
+            let with_gdal = tiles(&params, 1, &pool(), None).await;
+            let natively_pool = pool();
+            let natively = tiles(&params, 1, &natively_pool, Some(native())).await;
+            assert_eq!(natively_pool.request_stats().headers, 0, "{honour:?}");
+            assert_eq!(natively.len(), with_gdal.len());
+            for (native_tile, gdal_tile) in natively.iter().zip(&with_gdal) {
+                assert_eq!(native_tile.grid_array, gdal_tile.grid_array, "{honour:?}");
+            }
+            // the header, which e.g. the STAC provider takes a dataset's transform from
+            let of_workers = crate::source::gdal_worker_process::reader::GdalPoolReader::from(
+                pool().get_gdal_worker(),
+            );
+            let of_workers = of_workers.raster_info(&params).await.unwrap().unwrap();
+            let native = native().raster_info(&params).await.unwrap().unwrap();
+            assert_eq!(native.geo_transform, of_workers.geo_transform, "{honour:?}");
+            heights.push(native.geo_transform.unwrap().y_pixel_size.get());
+        }
+        assert_eq!(heights, [-0.1, -0.1, 0.1]);
     }
 
     /// With `local_files`, local COGs are read natively as the workers read them, and a missing
