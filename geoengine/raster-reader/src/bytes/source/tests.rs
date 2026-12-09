@@ -253,6 +253,34 @@ async fn it_refuses_a_read_beyond_the_limit() {
     );
 }
 
+/// Two ranges within the limit, which one request over the gap between them would exceed.
+#[tokio::test]
+async fn it_refuses_a_read_that_downloads_more_than_the_limit() {
+    let (_dir, server, bytes) = serve(Duration::ZERO);
+    let source = ByteSource::new(ByteSourceConfig {
+        merge_gap: 4 * KIB,
+        max_bytes_per_read: 4 * KIB,
+        ..config()
+    });
+    let file = source
+        .open(&location(&server, "a.bin"), FETCH)
+        .await
+        .unwrap();
+    let before = requests(&server);
+    let result = source
+        .read(&file, &[10 * KIB..11 * KIB, 14 * KIB..15 * KIB])
+        .await;
+    assert!(
+        matches!(result, Err(Error::LimitExceeded { .. })),
+        "{result:?}"
+    );
+    assert_eq!(requests(&server), before, "nothing was requested");
+    assert!(source.in_flight.is_empty());
+
+    let (read, _) = source.read(&file, &[10 * KIB..14 * KIB]).await.unwrap();
+    assert_eq!(read[0], bytes[10 * 1024..14 * 1024]);
+}
+
 #[tokio::test]
 async fn it_notices_a_changed_file() {
     let (dir, server, _) = serve(Duration::ZERO);
@@ -327,6 +355,12 @@ async fn it_reads_local_files_without_the_cache() {
 
     assert_eq!(read[0], bytes[100..5000]);
     assert_eq!(source.cached_bytes().await, 0);
+
+    // rewritten in place: the next open sees it, without waiting for a version check
+    std::fs::write(&path, content(20_000, 4)).unwrap();
+    let rewritten = source.open(&location, FETCH).await.unwrap();
+    assert_ne!(rewritten.version(), file.version());
+    assert_eq!(rewritten.size(), 20_000);
 }
 
 /// A server that answers every request with `status` and counts the requests.
@@ -346,6 +380,11 @@ fn it_sends_only_strong_etags_as_if_match() {
     assert_eq!(weak.unchanged.if_match, None);
     assert_eq!(weak.tag, "W/\"abc\"", "it still tells versions apart");
     assert_eq!(version_of(&meta(None)).unchanged.if_match, None);
+    assert_ne!(
+        version_of(&meta(None)).tag,
+        version_of(&meta(None)).tag,
+        "without a tag and a time, each look at the file is a version of its own"
+    );
     // a server that gave no time: nothing to compare
     assert_eq!(weak.unchanged.if_unmodified_since, None);
 

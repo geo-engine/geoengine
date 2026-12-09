@@ -205,7 +205,8 @@ impl Jp2 {
                 mask_is_alpha: alpha.is_some(),
                 metadata: Vec::new(),
             },
-            main_bytes: have.slice(..main_end.min(have.len())),
+            // a copy: a slice would keep all that the open downloaded for as long as the header
+            main_bytes: Bytes::copy_from_slice(&have[..main_end.min(have.len())]),
             parts,
             indexed,
             longest: AtomicU32::new(0),
