@@ -1,6 +1,5 @@
 import {TestBed} from '@angular/core/testing';
 import {provideRouter} from '@angular/router';
-import {firstValueFrom} from 'rxjs';
 import {afterEach, beforeEach, describe, expect, inject, it, vi} from 'vitest';
 import {UserService} from './user.service';
 import {until} from '../../../../../testing/integration';
@@ -55,12 +54,8 @@ function sessionKey(sessionToken: string): string {
 
 /** The current session, if any */
 function sessionOf(userService: UserService): SessionSummary | undefined {
-    let current: SessionSummary | undefined;
-    userService
-        .getSessionOrUndefinedStream()
-        .subscribe((s) => (current = s ? {sessionToken: s.sessionToken, email: s.user?.email} : undefined))
-        .unsubscribe();
-    return current;
+    const current = userService.session();
+    return current ? {sessionToken: current.sessionToken, email: current.user?.email} : undefined;
 }
 
 describe('UserService with a Geo Engine', () => {
@@ -76,9 +71,11 @@ describe('UserService with a Geo Engine', () => {
 
     it('keeps the anonymous session of a browser and replaces it once it is not valid anymore', async () => {
         const userService = await startApp();
+        expect((await userService.waitForBackendCheck()).available).toBe(true);
         const sessionToken = await session(userService);
 
-        expect(await firstValueFrom(userService.isGuestUserStream())).toBe(true);
+        expect(userService.backendInfo()?.version).toBeDefined();
+        expect(userService.isGuestUser()).toBe(true);
         expect(await userService.isLoggedIn()).toBe(true);
         const key = sessionKey(sessionToken);
 
@@ -90,7 +87,7 @@ describe('UserService with a Geo Engine', () => {
         const restarted = await startApp();
 
         expect(await session(restarted)).not.toBe(sessionToken);
-        expect(await firstValueFrom(restarted.isGuestUserStream())).toBe(true);
+        expect(restarted.isGuestUser()).toBe(true);
     });
 
     it('registers a user, who logs in with the right password only and stays logged in', async () => {
@@ -104,7 +101,7 @@ describe('UserService with a Geo Engine', () => {
 
         const loggedIn = await userService.login({email, password: 'secret-password'});
         expect(loggedIn.user?.email).toBe(email);
-        expect(await firstValueFrom(userService.isGuestUserStream())).toBe(false);
+        expect(userService.isGuestUser()).toBe(false);
 
         TestBed.resetTestingModule();
         const restarted = await startApp();

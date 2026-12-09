@@ -1,6 +1,4 @@
-import {Signal, computed, inject, inputBinding} from '@angular/core';
-import {toSignal} from '@angular/core/rxjs-interop';
-import {concat, map, of, switchMap} from 'rxjs';
+import {Signal, computed, inject, inputBinding, resource} from '@angular/core';
 import {LayersService, UserService} from '@geoengine/common';
 import {
     AddDataComponent,
@@ -98,28 +96,28 @@ function addDataPanelConfig(): Signal<PanelConfig | undefined> {
     const layersService = inject(LayersService);
     const userService = inject(UserService);
 
-    const config$ = userService.getSessionStream().pipe(
-        switchMap(() =>
-            concat(
-                of(undefined), // a loading indicator until the collections are loaded
-                AddDataComponent.createLayerRootCollectionButtons(layersService).pipe(
-                    map((buttons): PanelConfig => ({
-                        component: AddDataComponent,
-                        bindings: [
-                            inputBinding('buttons', () => [
-                                ...buttons,
-                                AddDataComponent.createUploadButton(),
-                                AddDataComponent.createDrawFeaturesButton(),
-                                AddDataComponent.createAddWorkflowByIdButton(),
-                            ]),
-                        ],
-                    })),
-                ),
-            ),
-        ),
-    );
+    const collectionButtons = resource({
+        // stays idle without a session, and loads again for a new one
+        params: () => userService.sessionToken(),
+        loader: () => AddDataComponent.createLayerRootCollectionButtons(layersService),
+    });
 
-    return toSignal(config$, {initialValue: undefined});
+    return computed((): PanelConfig | undefined => {
+        if (!collectionButtons.hasValue()) return undefined; // a loading indicator until the collections are loaded
+
+        const buttons = collectionButtons.value();
+        return {
+            component: AddDataComponent,
+            bindings: [
+                inputBinding('buttons', () => [
+                    ...buttons,
+                    AddDataComponent.createUploadButton(),
+                    AddDataComponent.createDrawFeaturesButton(),
+                    AddDataComponent.createAddWorkflowByIdButton(),
+                ]),
+            ],
+        };
+    });
 }
 
 function gisOperators(): OperatorListButtonGroups {

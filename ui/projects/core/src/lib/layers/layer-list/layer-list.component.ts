@@ -6,14 +6,12 @@ import {MatDialog} from '@angular/material/dialog';
 import {MatIcon} from '@angular/material/icon';
 import {MatProgressSpinner} from '@angular/material/progress-spinner';
 import {MatTooltip} from '@angular/material/tooltip';
-import {Observable} from 'rxjs';
 import {Layer, NotificationService} from '@geoengine/common';
 import {CoreConfig} from '../../config.service';
 import {BasemapListElementComponent} from './basemap-list-element/basemap-list-element.component';
 import {LayerListElementComponent} from './layer-list-element/layer-list-element.component';
 import {AddDataComponent} from '../../datasets/add-data/add-data.component';
 import {LayoutService, PanelConfig} from '../../layout.service';
-import {MapService} from '../../map/map.service';
 import {ProjectService} from '../../project/project.service';
 
 /**
@@ -40,7 +38,6 @@ export class LayerListComponent {
     dialog = inject(MatDialog);
     layoutService = inject(LayoutService);
     projectService = inject(ProjectService);
-    mapService = inject(MapService);
     config = inject(CoreConfig);
     protected readonly clipboard = inject(Clipboard);
     protected readonly notificationService = inject(NotificationService);
@@ -57,18 +54,9 @@ export class LayerListComponent {
     readonly isLayerListVisible = this.layoutService.isLayerListVisible;
 
     /**
-     * sends if the map should be a grid (or else a single map)
-     */
-    readonly mapIsGrid$: Observable<boolean>;
-
-    /**
      * The list of layers displayed in the layer list, which a drop changes before the project stores it
      */
     readonly layerList = linkedSignal(() => this.projectService.layers());
-
-    constructor() {
-        this.mapIsGrid$ = this.mapService.isGrid$;
-    }
 
     /**
      * the drop method is used by the dran and drop feature of the list

@@ -9,6 +9,7 @@ import {
     inject,
     viewChild,
 } from '@angular/core';
+import {toObservable} from '@angular/core/rxjs-interop';
 import {MatOption} from '@angular/material/autocomplete';
 import {MatMiniFabButton, MatButton} from '@angular/material/button';
 import {MatIcon} from '@angular/material/icon';
@@ -29,8 +30,8 @@ import {
     MatRow,
 } from '@angular/material/table';
 import {MatTooltip} from '@angular/material/tooltip';
-import {combineLatest, forkJoin, map, mergeMap, of, startWith, Subject, Subscription, switchMap} from 'rxjs';
-import {NotificationService, UserService, errorMessage} from '@geoengine/common';
+import {combineLatest, defer, filter, forkJoin, map, mergeMap, of, startWith, Subject, Subscription, switchMap} from 'rxjs';
+import {NotificationService, UserService, errorMessage, isDefined} from '@geoengine/common';
 import {TaskStatusDict, TaskStatusType, UUID} from '../../backend/backend.model';
 import {BackendService} from '../../backend/backend.service';
 import {PanelHeaderComponent} from '../../panel/panel-header/panel-header.component';
@@ -98,6 +99,8 @@ export class TaskListComponent implements AfterViewInit, OnDestroy {
     protected readonly changeDetectorRef = inject(ChangeDetectorRef);
     protected readonly notificationService = inject(NotificationService);
 
+    private readonly sessionToken$ = toObservable(this.userService.sessionToken).pipe(filter(isDefined));
+
     taskStatusOptions: Array<TaskStatusType> = ['running', 'completed', 'aborted', 'failed'];
     pageSize = 15; // current backend does not allow > 20 and we need one more for the next page check
 
@@ -117,7 +120,7 @@ export class TaskListComponent implements AfterViewInit, OnDestroy {
 
     ngAfterViewInit(): void {
         this.taskSubscription = combineLatest({
-            sessionToken: this.userService.getSessionTokenStream(),
+            sessionToken: this.sessionToken$,
             pageEvent: this.paginator().page.pipe(
                 startWith({
                     pageIndex: this.paginator().pageIndex,
@@ -189,8 +192,7 @@ export class TaskListComponent implements AfterViewInit, OnDestroy {
     }
 
     abortTask(taskId: UUID): void {
-        this.userService
-            .getSessionTokenForRequest()
+        defer(() => this.userService.getSessionToken())
             .pipe(mergeMap((sessionToken) => this.backend.abortTask(sessionToken, taskId)))
             .subscribe({
                 next: () => {

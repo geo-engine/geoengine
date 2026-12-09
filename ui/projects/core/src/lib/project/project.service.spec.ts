@@ -34,9 +34,11 @@ describe('test project methods in projectService', () => {
         getWorkflowMetadata: Mock;
     };
     let userServiceSpy: {
-        getSessionStream: Mock;
-        getSessionTokenStream: Mock;
-        getSessionTokenForRequest: Mock;
+        /** stays `undefined`, so that the service loads no starting project, which would replace the project of a test */
+        session: WritableSignal<Session | undefined>;
+        sessionToken: WritableSignal<UUID | undefined>;
+        getSessionToken: Mock;
+        api: Mock;
     };
     let spatialReferenceSpy: {
         getSpatialReferenceSpecification: Mock;
@@ -62,9 +64,10 @@ describe('test project methods in projectService', () => {
             getWorkflowMetadata: vi.fn().mockName('BackendService.getWorkflowMetadata'),
         };
         userServiceSpy = {
-            getSessionStream: vi.fn().mockName('UserService.getSessionStream'),
-            getSessionTokenStream: vi.fn().mockName('UserService.getSessionTokenStream'),
-            getSessionTokenForRequest: vi.fn().mockName('UserService.getSessionTokenForRequest'),
+            session: signal<Session | undefined>(undefined),
+            sessionToken: signal<UUID | undefined>(undefined),
+            getSessionToken: vi.fn().mockName('UserService.getSessionToken'),
+            api: vi.fn().mockName('UserService.api'),
         };
         spatialReferenceSpy = {
             getSpatialReferenceSpecification: vi.fn().mockName('SpatialRefernceService.getSpatialReferenceSpecification'),
@@ -75,31 +78,31 @@ describe('test project methods in projectService', () => {
 
         const sessionToken = 'ffffffff-ffff-4fff-afff-ffffffffffff';
 
-        // always return the same session
-        userServiceSpy.getSessionStream.mockReturnValue(
-            of<Session>({
-                sessionToken,
-                apiConfiguration: new Configuration({
-                    basePath: DefaultConfig.basePath,
-                    fetchApi: DefaultConfig.fetchApi,
-                    middleware: DefaultConfig.middleware,
-                    queryParamsStringify: DefaultConfig.queryParamsStringify,
-                    username: DefaultConfig.username,
-                    password: DefaultConfig.password,
-                    apiKey: DefaultConfig.apiKey,
-                    accessToken: sessionToken,
-                    headers: DefaultConfig.headers,
-                    credentials: DefaultConfig.credentials,
-                }),
-                user: new User({
-                    id: 'cccccccc-cccc-4ccc-accc-cccccccccccc',
-                }),
-                validUntil: moment.utc('3000-01-01'),
+        const session: Session = {
+            sessionToken,
+            apiConfiguration: new Configuration({
+                basePath: DefaultConfig.basePath,
+                fetchApi: DefaultConfig.fetchApi,
+                middleware: DefaultConfig.middleware,
+                queryParamsStringify: DefaultConfig.queryParamsStringify,
+                username: DefaultConfig.username,
+                password: DefaultConfig.password,
+                apiKey: DefaultConfig.apiKey,
+                accessToken: sessionToken,
+                headers: DefaultConfig.headers,
+                credentials: DefaultConfig.credentials,
             }),
-        );
+            user: new User({
+                id: 'cccccccc-cccc-4ccc-accc-cccccccccccc',
+            }),
+            validUntil: moment.utc('3000-01-01'),
+        };
 
-        userServiceSpy.getSessionTokenForRequest.mockReturnValue(of<UUID>(sessionToken));
-        userServiceSpy.getSessionTokenStream.mockReturnValue(of<UUID>(sessionToken));
+        userServiceSpy.sessionToken.set(sessionToken);
+        userServiceSpy.getSessionToken.mockResolvedValue(sessionToken);
+        userServiceSpy.api.mockImplementation(<T>(api: new (configuration: Configuration) => T) =>
+            Promise.resolve(new api(session.apiConfiguration)),
+        );
 
         spatialReferenceSpy.getSpatialReferenceSpecification.mockReturnValue(
             of<SpatialReferenceSpecification>(

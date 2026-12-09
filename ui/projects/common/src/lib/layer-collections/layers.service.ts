@@ -1,5 +1,4 @@
 import {Injectable, inject} from '@angular/core';
-import {firstValueFrom, ReplaySubject} from 'rxjs';
 import {
     AutocompleteHandlerRequest,
     LayerCollection,
@@ -22,7 +21,7 @@ import {LayerMetadata, RasterLayerMetadata, VectorLayerMetadata} from '../layers
 import {Layer, RasterLayer, VectorLayer} from '../layers/layer.model';
 import {ProcessingGraphsService} from '../processing-graphs/processing-graphs.service';
 import {RasterSymbology, VectorSymbology, VectorSymbologyDict} from '../symbology/symbology.model';
-import {apiConfigurationWithAccessKey, UserService} from '../user/user.service';
+import {UserService} from '../user/user.service';
 import {RandomColorService} from '../util/services/random-color.service';
 import {createVectorSymbology} from '../util/symbologies';
 
@@ -34,34 +33,26 @@ export class LayersService {
     private processingGraphsService = inject(ProcessingGraphsService);
     private randomColorService = inject(RandomColorService);
 
-    layersApi = new ReplaySubject<LayersApi>(1);
-
-    constructor() {
-        this.sessionService.getSessionStream().subscribe({
-            next: (session) => this.layersApi.next(new LayersApi(apiConfigurationWithAccessKey(session.sessionToken))),
-        });
-    }
-
     async getLayerCollectionItems(provider: UUID, collection: string, offset = 0, limit = 20): Promise<LayerCollection> {
-        const layersApi = await firstValueFrom(this.layersApi);
+        const layersApi = await this.sessionService.api(LayersApi);
 
         return layersApi.listCollectionHandler({provider, collection, offset, limit});
     }
 
     async getRootLayerCollectionItems(offset = 0, limit = 20): Promise<LayerCollection> {
-        const layersApi = await firstValueFrom(this.layersApi);
+        const layersApi = await this.sessionService.api(LayersApi);
 
         return layersApi.listRootCollectionsHandler({offset, limit});
     }
 
     async getLayer(provider: UUID, layer: string): Promise<LayerDict> {
-        const layersApi = await firstValueFrom(this.layersApi);
+        const layersApi = await this.sessionService.api(LayersApi);
 
         return layersApi.layerHandler({provider, layer});
     }
 
     async registerAndGetLayerProcessingGraphId(providerId: UUID, layerId: string): Promise<UUID> {
-        const layersApi = await firstValueFrom(this.layersApi);
+        const layersApi = await this.sessionService.api(LayersApi);
 
         const processingGraph = await layersApi.layerToProcessingGraphIdHandler({provider: providerId, layer: layerId});
 
@@ -81,7 +72,7 @@ export class LayersService {
      * Fetches the capabilities of a layer provider.
      */
     async capabilities(providerId: UUID, options?: {abortController?: AbortController}): Promise<ProviderCapabilities> {
-        const layersApi = await firstValueFrom(this.layersApi);
+        const layersApi = await this.sessionService.api(LayersApi);
 
         return await layersApi.providerCapabilitiesHandler(
             {provider: providerId},
@@ -102,7 +93,7 @@ export class LayersService {
      * - on abort, e.g., when `options.abortController` is aborted
      */
     async autocompleteSearch(request: AutocompleteHandlerRequest, options?: {abortController?: AbortController}): Promise<Array<string>> {
-        const layersApi = await firstValueFrom(this.layersApi);
+        const layersApi = await this.sessionService.api(LayersApi);
         return await layersApi
             .autocompleteHandler(request, {
                 signal: options?.abortController?.signal,
@@ -120,7 +111,7 @@ export class LayersService {
         request: SearchHandlerRequest,
         options?: {abortController?: AbortController; signal?: AbortSignal},
     ): Promise<LayerCollection> {
-        const layersApi = await firstValueFrom(this.layersApi);
+        const layersApi = await this.sessionService.api(LayersApi);
         return await layersApi.searchHandler(request, {
             signal: options?.signal ?? options?.abortController?.signal,
         });
@@ -191,7 +182,7 @@ export class LayersService {
     }
 
     async addLayerToCollection(layer: UUID, collection: UUID): Promise<void> {
-        const layersApi = await firstValueFrom(this.layersApi);
+        const layersApi = await this.sessionService.api(LayersApi);
         return await layersApi.addExistingLayerToCollection({
             collection,
             layer,
@@ -199,7 +190,7 @@ export class LayersService {
     }
 
     async removeLayerFromCollection(layer: UUID, collection: UUID): Promise<void> {
-        const layersApi = await firstValueFrom(this.layersApi);
+        const layersApi = await this.sessionService.api(LayersApi);
         return await layersApi.removeLayerFromCollection({
             collection,
             layer,
@@ -207,7 +198,7 @@ export class LayersService {
     }
 
     async addCollectionToCollection(collection: UUID, parent: UUID): Promise<void> {
-        const layersApi = await firstValueFrom(this.layersApi);
+        const layersApi = await this.sessionService.api(LayersApi);
         return await layersApi.addExistingCollectionToCollection({
             parent,
             collection,
@@ -215,7 +206,7 @@ export class LayersService {
     }
 
     async removeCollectionFromCollection(collection: UUID, parent: UUID): Promise<void> {
-        const layersApi = await firstValueFrom(this.layersApi);
+        const layersApi = await this.sessionService.api(LayersApi);
         return await layersApi.removeCollectionFromCollection({
             parent,
             collection,
@@ -223,7 +214,7 @@ export class LayersService {
     }
 
     async updateLayerCollection(collection: UUID, update: UpdateLayerCollection): Promise<void> {
-        const layersApi = await firstValueFrom(this.layersApi);
+        const layersApi = await this.sessionService.api(LayersApi);
         return await layersApi.updateCollection({
             collection,
             updateLayerCollection: update,
@@ -231,14 +222,14 @@ export class LayersService {
     }
 
     async removeLayerCollection(collection: UUID): Promise<void> {
-        const layersApi = await firstValueFrom(this.layersApi);
+        const layersApi = await this.sessionService.api(LayersApi);
         return await layersApi.removeCollection({
             collection,
         });
     }
 
     async updateLayer(layer: UUID, update: UpdateLayer): Promise<void> {
-        const layersApi = await firstValueFrom(this.layersApi);
+        const layersApi = await this.sessionService.api(LayersApi);
         return await layersApi.updateLayer({
             layer,
             updateLayer: update,
@@ -246,14 +237,14 @@ export class LayersService {
     }
 
     async removeLayer(layer: UUID): Promise<void> {
-        const layersApi = await firstValueFrom(this.layersApi);
+        const layersApi = await this.sessionService.api(LayersApi);
         return await layersApi.removeLayer({
             layer,
         });
     }
 
     async addCollection(parent: UUID, add: AddLayerCollection): Promise<UUID> {
-        const layersApi = await firstValueFrom(this.layersApi);
+        const layersApi = await this.sessionService.api(LayersApi);
         const response = await layersApi.addCollection({
             collection: parent,
             addLayerCollection: add,
@@ -263,7 +254,7 @@ export class LayersService {
     }
 
     async addLayer(parent: UUID, add: AddLayer): Promise<UUID> {
-        const layersApi = await firstValueFrom(this.layersApi);
+        const layersApi = await this.sessionService.api(LayersApi);
         const response = await layersApi.addLayer({
             collection: parent,
             addLayer: add,
@@ -273,31 +264,31 @@ export class LayersService {
     }
 
     async getProviders(offset = 0, limit = 20): Promise<LayerProviderListing[]> {
-        const layersApi = await firstValueFrom(this.layersApi);
+        const layersApi = await this.sessionService.api(LayersApi);
 
         return layersApi.listProviders({limit: limit, offset: offset});
     }
 
     async getProviderDefinition(provider: string): Promise<TypedDataProviderDefinition> {
-        const layersApi = await firstValueFrom(this.layersApi);
+        const layersApi = await this.sessionService.api(LayersApi);
 
         return layersApi.getProviderDefinition({provider});
     }
 
     async updateProviderDefinition(provider: string, typedDataProviderDefinition: TypedDataProviderDefinition): Promise<void> {
-        const layersApi = await firstValueFrom(this.layersApi);
+        const layersApi = await this.sessionService.api(LayersApi);
 
         await layersApi.updateProviderDefinition({provider, typedDataProviderDefinition});
     }
 
     async addProvider(typedDataProviderDefinition: TypedDataProviderDefinition): Promise<string> {
-        const layersApi = await firstValueFrom(this.layersApi);
+        const layersApi = await this.sessionService.api(LayersApi);
 
         return await layersApi.addProvider({typedDataProviderDefinition}).then((response) => response.id);
     }
 
     async deleteProvider(provider: string): Promise<void> {
-        const layersApi = await firstValueFrom(this.layersApi);
+        const layersApi = await this.sessionService.api(LayersApi);
 
         await layersApi.deleteProvider({provider});
     }

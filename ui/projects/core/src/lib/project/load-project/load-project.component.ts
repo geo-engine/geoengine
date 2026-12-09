@@ -14,7 +14,7 @@ import {
 import {MatButton} from '@angular/material/button';
 import {MatProgressSpinner} from '@angular/material/progress-spinner';
 import {MatRadioGroup, MatRadioButton} from '@angular/material/radio';
-import {BehaviorSubject, ReplaySubject} from 'rxjs';
+import {BehaviorSubject, ReplaySubject, defer} from 'rxjs';
 import {map, mergeMap} from 'rxjs/operators';
 import {ProjectsApi} from '@geoengine/api-client';
 import {NotificationService, UserService, FxLayoutDirective, FxFlexDirective, apiConfigurationWithAccessKey} from '@geoengine/common';
@@ -81,8 +81,7 @@ export class LoadProjectComponent implements AfterViewInit {
             ),
         });
 
-        this.userService
-            .getSessionTokenForRequest()
+        defer(() => this.userService.getSessionToken())
             .pipe(
                 mergeMap((sessionToken) =>
                     new ProjectsApi(apiConfigurationWithAccessKey(sessionToken)).listProjectsHandler({

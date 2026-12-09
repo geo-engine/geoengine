@@ -13,7 +13,6 @@ import OlLayerVector from 'ol/layer/Vector';
 import OlMap from 'ol/Map';
 import {fromLonLat} from 'ol/proj';
 import View from 'ol/View';
-import {of} from 'rxjs';
 import {afterEach, beforeEach, describe, expect, it, Mock, vi} from 'vitest';
 import {LayersService, NotificationService, SpatialReference, Time, UserService} from '@geoengine/common';
 import {
@@ -87,8 +86,8 @@ describe('EOdyssey debug reprojection', () => {
                 {
                     provide: UserService,
                     useValue: {
-                        getSessionTokenStream: vi.fn().mockReturnValue(of('session')),
-                        isGuestUserStream: vi.fn().mockReturnValue(of(true)),
+                        sessionToken: signal('session'),
+                        isGuestUser: signal(true),
                     },
                 },
                 {provide: SpatialReferenceService, useValue: {reprojectExtent: vi.fn()}},

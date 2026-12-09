@@ -1,10 +1,8 @@
 import {Location} from '@angular/common';
 import {HttpErrorResponse} from '@angular/common/http';
-import {Injectable, computed, inject, resource, signal} from '@angular/core';
-import {toObservable, toSignal} from '@angular/core/rxjs-interop';
+import {Injectable, Signal, computed, inject, resource, signal} from '@angular/core';
 import {ActivatedRoute, Router} from '@angular/router';
 import {utc} from 'moment';
-import {BehaviorSubject, Observable, ReplaySubject, filter, first, firstValueFrom, from, map, mergeMap} from 'rxjs';
 import {
     ComputationQuota,
     AuthCodeRequestURL,
@@ -24,7 +22,19 @@ import {NotificationService} from '../notification.service';
 import {Session} from './session.model';
 import {BackendStatus, Quota, User} from './user.model';
 import {CommonConfig} from '../config.service';
-import {isDefined} from '../util/conversions';
+
+/** Promises that wait for a value, e.g., for the first session, until it is there */
+class Waiters<T> {
+    private resolvers: Array<(value: T) => void> = [];
+
+    wait(): Promise<T> {
+        return new Promise((resolve) => this.resolvers.push(resolve));
+    }
+
+    resolve(value: T): void {
+        for (const resolve of this.resolvers.splice(0)) resolve(value);
+    }
+}
 
 /**
  * A service that is responsible for retrieving user information and modifying the current user.
@@ -43,10 +53,15 @@ export class UserService {
     protected readonly activatedRoute = inject(ActivatedRoute);
     protected readonly location = inject(Location);
 
-    protected readonly session$ = new ReplaySubject<Session | undefined>(1);
-    protected readonly backendStatus$ = new BehaviorSubject<BackendStatus>({available: false, initial: true});
-    protected readonly backendInfo$ = new BehaviorSubject<ServerInfo | undefined>(undefined);
-    protected readonly sessionQuota = resource<Quota | undefined, {userApi: UserApi; refresh: void} | undefined>({
+    private readonly _session = signal<Session | undefined>(undefined);
+    private readonly _isSessionChecked = signal(false);
+    private readonly sessionWaiters = new Waiters<Session>();
+    private readonly sessionCheckWaiters = new Waiters<Session | undefined>();
+
+    private readonly _backendStatus = signal<BackendStatus>({available: false, initial: true});
+    private readonly backendStatusWaiters = new Waiters<BackendStatus>();
+    private readonly _backendInfo = signal<ServerInfo | undefined>(undefined);
+    private readonly sessionQuotaResource = resource<Quota | undefined, {userApi: UserApi; refresh: void} | undefined>({
         // update quota when session changes or update is triggered; stay idle without a session to avoid a 401
         params: () => {
             const refresh = this.refreshSessionQuota$();
@@ -62,10 +77,23 @@ export class UserService {
         },
     });
     protected readonly refreshSessionQuota$ = signal<void>(undefined, {equal: () => false});
-    protected readonly sessionQuotaStream$ = toObservable(this.sessionQuota.value.asReadonly());
 
-    readonly session = toSignal(this.session$, {initialValue: undefined});
+    /** The current session, `undefined` while there is none, e.g., while the app starts or after a logout */
+    readonly session = this._session.asReadonly();
+    /** Whether the app has checked if there is a session, i.e., it has restored one, created one or found that there is none */
+    readonly isSessionChecked = this._isSessionChecked.asReadonly();
     readonly sessionToken = computed(() => this.session()?.sessionToken);
+
+    /** Whether the backend is available, `initial` until the first check answered */
+    readonly backendStatus = this._backendStatus.asReadonly();
+    /** The information about the backend, once it is available */
+    readonly backendInfo = this._backendInfo.asReadonly();
+
+    /**
+     * The quota of the session, `undefined` without a session or if the backend does not use quotas.
+     * {@link refreshSessionQuota} loads it again.
+     */
+    readonly sessionQuota: Signal<Quota | undefined> = this.sessionQuotaResource.value.asReadonly();
 
     /** Whether the user is a guest, i.e., not logged in with an email and a name */
     readonly isGuestUser = computed(() => {
@@ -94,32 +122,28 @@ export class UserService {
         return new ProcessingGraphsApi(apiConfigurationWithAccessKey(sessionToken));
     });
 
-    protected readonly roleDescriptions = resource({
+    private readonly roleDescriptionsResource = resource({
         // stay idle without a session to avoid a 401
         params: () => (this.sessionToken() ? this.userApi() : undefined),
         loader: ({params: userApi}) => userApi.getRoleDescriptions().catch(() => undefined),
     });
-    protected readonly roleDescriptions$ = toObservable(this.roleDescriptions.value.asReadonly());
+    /** The roles of the user, `undefined` without a session */
+    readonly roleDescriptions: Signal<Array<RoleDescription> | undefined> = this.roleDescriptionsResource.value.asReadonly();
 
     protected logoutCallback?: () => void;
     protected sessionInitialized = false;
 
+    // get oidc paramters from url before routing is enabled
+    private readonly oidcParams = this.getOidcParametersFromUrl();
+
     constructor() {
-        // get oidc paramters from url before routing is enabled
-        const oidcParams = this.getOidcParametersFromUrl();
-
-        this.getBackendStatus()
-            .pipe(mergeMap((status, _index) => this.setBackendInfo(status).then(() => this.tryLogin(status, oidcParams))))
-            .subscribe();
-
-        // now, trigger an update of the backend status once. While this is an async call, we don't need to await here.
         void this.triggerBackendStatusUpdate();
     }
 
     async setBackendInfo(status: BackendStatus): Promise<void> {
         if (status.available) {
             const info = await this.backendApi().serverInfoHandler();
-            this.backendInfo$.next(info);
+            this._backendInfo.set(info);
         }
     }
 
@@ -179,18 +203,27 @@ export class UserService {
         }
     }
 
+    /** Checks whether the backend is available, and then logs in or ends the session */
     async triggerBackendStatusUpdate(): Promise<void> {
+        let status: BackendStatus;
         try {
-            const _available = await this.backendApi().availableHandler();
-
-            this.backendStatus$.next({available: true});
+            await this.backendApi().availableHandler();
+            status = {available: true};
         } catch (error) {
-            this.backendStatus$.next({available: false, httpError: error as HttpErrorResponse});
+            status = {available: false, httpError: error as HttpErrorResponse};
         }
+
+        this._backendStatus.set(status);
+        this.backendStatusWaiters.resolve(status);
+
+        await this.setBackendInfo(status);
+        await this.tryLogin(status, this.oidcParams);
     }
 
-    getBackendStatus(): Observable<BackendStatus> {
-        return this.backendStatus$;
+    /** The status of the backend, once the first check answered */
+    async waitForBackendCheck(): Promise<BackendStatus> {
+        const status = this._backendStatus();
+        return status.initial ? await this.backendStatusWaiters.wait() : status;
     }
 
     async sessionFromBrowser(fallbackToGuest: boolean): Promise<Session | undefined> {
@@ -210,55 +243,29 @@ export class UserService {
         return this.sessionFromDict(response);
     }
 
-    /**
-     * @returns Retrieve a stream that notifies about the current session.
-     */
-    getSessionStream(): Observable<Session> {
-        return this.session$.pipe(filter(isDefined));
+    /** The current session, or the next one if there is none, e.g., while the app starts or until the user logs in */
+    async waitForSession(): Promise<Session> {
+        return this._session() ?? (await this.sessionWaiters.wait());
     }
 
-    /**
-     * @returns Retrieve a stream that notifies about the current session.
-     *          May be undefined if there is no current session.
-     */
-    getSessionOrUndefinedStream(): Observable<Session | undefined> {
-        return this.session$;
+    /** The token of the current session, or of the next one if there is none, e.g., for a request */
+    async getSessionToken(): Promise<UUID> {
+        return (await this.waitForSession()).sessionToken;
     }
 
-    getSessionTokenStream(): Observable<UUID> {
-        return this.getSessionStream().pipe(map((session) => session.sessionToken));
+    /** An API of the backend for the current session, or for the next one if there is none */
+    async api<T>(api: new (configuration: Configuration) => T): Promise<T> {
+        return new api((await this.waitForSession()).apiConfiguration);
     }
 
-    getSessionTokenForRequest(): Observable<UUID> {
-        return this.getSessionTokenStream().pipe(first());
+    /** The session, or `undefined` if there is none, once the app has checked it (see {@link isSessionChecked}) */
+    async waitForSessionCheck(): Promise<Session | undefined> {
+        return this._isSessionChecked() ? this._session() : await this.sessionCheckWaiters.wait();
     }
 
-    getSessionToken(): Promise<UUID> {
-        return firstValueFrom(this.getSessionTokenForRequest());
-    }
-
-    /**
-     * Returns a stream that notifies about the current session quota.
-     * May be undefined if there is no current session or the backend does not use quotas.
-     *
-     * @returns Observable<Quota | undefined>
-     **/
-    getSessionQuotaStream(): Observable<Quota | undefined> {
-        this.refreshSessionQuota();
-        return this.sessionQuotaStream$;
-    }
-
-    /**
-     * triggers a refresh of the session quota
-     *
-     * @returns void
-     **/
+    /** Loads the quota of the session again, e.g., after a computation */
     refreshSessionQuota(): void {
         this.refreshSessionQuota$.set();
-    }
-
-    getBackendInfoStream(): Observable<ServerInfo | undefined> {
-        return this.backendInfo$;
     }
 
     /**
@@ -316,10 +323,6 @@ export class UserService {
         return this.getSpaExternalUrl().endsWith(UserService.IS_HASH_SUFFIX);
     }
 
-    isGuestUserStream(): Observable<boolean> {
-        return this.getSessionStream().pipe(map((s) => !s.user?.email || !s.user.realName));
-    }
-
     /**
      * Login using user credentials. If it was successful, set a new user.
      *
@@ -339,7 +342,7 @@ export class UserService {
     }
 
     async guestLogin(): Promise<Session> {
-        const oldSession = await firstValueFrom(this.session$);
+        const oldSession = await this.waitForSessionCheck();
 
         if (oldSession) {
             await new SessionApi(oldSession.apiConfiguration).logoutHandler();
@@ -360,7 +363,7 @@ export class UserService {
 
     /** Ends the session in the backend and forgets it in the browser */
     async logout(): Promise<void> {
-        const session = await firstValueFrom(this.session$);
+        const session = await this.waitForSessionCheck();
         this.setSession(undefined);
 
         if (session) {
@@ -395,10 +398,6 @@ export class UserService {
         return session;
     }
 
-    getSessionOnce(): Observable<Session> {
-        return this.getSessionStream().pipe(first());
-    }
-
     /**
      * Login using user credentials. If it was successful, set a new user.
      *
@@ -406,17 +405,17 @@ export class UserService {
      * @param session.password The user's password.
      * @returns `true` if the session is valid, `false` otherwise.
      */
-    isSessionValid(session: Session): Observable<boolean> {
-        return from(
-            new SessionApi(session.apiConfiguration)
-                .sessionHandler()
-                .then((_response) => true)
-                .catch((_error) => false),
-        );
+    async isSessionValid(session: Session): Promise<boolean> {
+        try {
+            await new SessionApi(session.apiConfiguration).sessionHandler();
+            return true;
+        } catch {
+            return false;
+        }
     }
 
     async isLoggedIn(): Promise<boolean> {
-        return await firstValueFrom(this.session$).then(isDefined);
+        return (await this.waitForSessionCheck()) !== undefined;
     }
 
     /**
@@ -458,19 +457,15 @@ export class UserService {
         return localStorage.getItem(this.getBaseHrefBasedKey() + keyValue);
     }
 
-    /**
-     * Returns a stream that notifies about the current roles of the user.
-     * May be undefined if there is no current session.
-     *
-     * @returns Observable<Array<RoleDescription> | undefined>
-     **/
-    getRoleDescriptions(): Observable<Array<RoleDescription> | undefined> {
-        return this.roleDescriptions$;
-    }
-
     protected setSession(session: Session | undefined): void {
-        this.session$.next(session);
+        this._session.set(session);
+        this._isSessionChecked.set(true);
         this.saveSessionInBrowser(session);
+
+        this.sessionCheckWaiters.resolve(session);
+        if (session) {
+            this.sessionWaiters.resolve(session);
+        }
     }
 
     protected saveSessionInBrowser(session: Session | undefined): void {

@@ -106,7 +106,7 @@ export class UploadComponent implements OnDestroy {
             }),
         });
 
-        this.userService.getSessionOnce().subscribe((session) => {
+        void this.userService.waitForSession().then((session) => {
             if (session.user) {
                 this.userNamePrefix = session.user.id;
             }

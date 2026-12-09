@@ -17,7 +17,6 @@ import {
     viewChild,
     untracked,
 } from '@angular/core';
-import {toSignal} from '@angular/core/rxjs-interop';
 import {MatButtonModule} from '@angular/material/button';
 import {MatButtonToggleModule} from '@angular/material/button-toggle';
 import {MatIconModule} from '@angular/material/icon';
@@ -96,8 +95,8 @@ export class MainComponent {
     readonly topToolbarHeight = signal(64);
     readonly middleContainerHeight = computed(() => this.totalHeight() - this.topToolbarHeight());
 
-    readonly sessionToken = toSignal(this.userService.getSessionTokenStream());
-    readonly isGuestUser = toSignal(this.userService.isGuestUserStream(), {initialValue: true});
+    readonly sessionToken = this.userService.sessionToken;
+    readonly isGuestUser = this.userService.isGuestUser;
 
     readonly spatialReference = this.projectService.spatialReference;
     readonly currentTime = this.projectService.time;

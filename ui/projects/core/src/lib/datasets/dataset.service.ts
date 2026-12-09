@@ -1,6 +1,6 @@
 import {HttpEvent} from '@angular/common/http';
 import {Injectable, inject} from '@angular/core';
-import {from, Observable} from 'rxjs';
+import {defer, from, Observable} from 'rxjs';
 import {map, mergeMap} from 'rxjs/operators';
 import {ProcessingGraph} from '@geoengine/api-client';
 import {
@@ -40,35 +40,38 @@ export class DatasetService {
     protected projectService = inject(ProjectService);
     protected randomColorService = inject(RandomColorService);
 
+    /** The token of the session for a request, once there is a session */
+    private sessionToken(): Observable<UUID> {
+        return defer(() => this.userService.getSessionToken());
+    }
+
     getDatasets(offset = 0, limit = 20): Observable<Array<Dataset>> {
-        return this.userService.getSessionStream().pipe(
-            mergeMap((session) => this.backend.getDatasets(session.sessionToken, offset, limit)),
+        return this.sessionToken().pipe(
+            mergeMap((token) => this.backend.getDatasets(token, offset, limit)),
             map((datasetDicts) => datasetDicts.map((dict) => Dataset.fromDict(dict))),
         );
     }
 
     getDataset(name: string): Observable<Dataset> {
-        return this.userService.getSessionTokenForRequest().pipe(
+        return this.sessionToken().pipe(
             mergeMap((token) => this.backend.getDataset(token, name)),
             map((dict) => Dataset.fromDict(dict)),
         );
     }
     upload(form: FormData): Observable<HttpEvent<UploadResponseDict>> {
-        return this.userService.getSessionTokenForRequest().pipe(mergeMap((token) => this.backend.upload(token, form)));
+        return this.sessionToken().pipe(mergeMap((token) => this.backend.upload(token, form)));
     }
 
     getUploadFiles(uploadId: UUID): Observable<UploadFilesResponseDict> {
-        return this.userService.getSessionTokenForRequest().pipe(mergeMap((token) => this.backend.getUploadFiles(token, uploadId)));
+        return this.sessionToken().pipe(mergeMap((token) => this.backend.getUploadFiles(token, uploadId)));
     }
 
     getUploadFileLayers(uploadId: UUID, fileName: string): Observable<UploadFileLayersResponseDict> {
-        return this.userService
-            .getSessionTokenForRequest()
-            .pipe(mergeMap((token) => this.backend.getUploadFileLayers(token, uploadId, fileName)));
+        return this.sessionToken().pipe(mergeMap((token) => this.backend.getUploadFileLayers(token, uploadId, fileName)));
     }
 
     autoCreateDataset(create: AutoCreateDatasetDict): Observable<DatasetNameResponseDict> {
-        return this.userService.getSessionTokenForRequest().pipe(mergeMap((token) => this.backend.autoCreateDataset(token, create)));
+        return this.sessionToken().pipe(mergeMap((token) => this.backend.autoCreateDataset(token, create)));
     }
 
     addDatasetToMap(dataset: Dataset): Observable<void> {

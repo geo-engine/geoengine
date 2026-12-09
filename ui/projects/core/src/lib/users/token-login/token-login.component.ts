@@ -6,7 +6,6 @@ import {MatCard, MatCardContent, MatCardActions} from '@angular/material/card';
 import {MatFormField, MatInput} from '@angular/material/input';
 import {MatProgressSpinner} from '@angular/material/progress-spinner';
 import {Router} from '@angular/router';
-import {first} from 'rxjs/operators';
 import {UserService, FxLayoutDirective, FxLayoutAlignDirective, FxLayoutGapDirective, FxFlexDirective} from '@geoengine/common';
 import {UUID} from '../../backend/backend.model';
 
@@ -59,14 +58,11 @@ export class TokenLoginComponent implements OnInit {
     readonly invalidCredentials = signal<boolean>(false);
 
     ngOnInit(): void {
-        this.userService
-            .getSessionOrUndefinedStream()
-            .pipe(first())
-            .subscribe((session) => {
-                if (session) {
-                    this.redirectRoute();
-                }
-            });
+        void this.userService.waitForSessionCheck().then((session) => {
+            if (session) {
+                this.redirectRoute();
+            }
+        });
     }
 
     async login(): Promise<void> {

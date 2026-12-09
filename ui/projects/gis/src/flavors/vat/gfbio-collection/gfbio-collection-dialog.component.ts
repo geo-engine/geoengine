@@ -1,7 +1,6 @@
 import {SelectionModel} from '@angular/cdk/collections';
 import {CdkScrollable} from '@angular/cdk/scrolling';
-import {AsyncPipe} from '@angular/common';
-import {Component, inject, ChangeDetectionStrategy, computed} from '@angular/core';
+import {Component, inject, ChangeDetectionStrategy, computed, signal} from '@angular/core';
 import {MatButton} from '@angular/material/button';
 import {MatCheckbox} from '@angular/material/checkbox';
 import {MAT_DIALOG_DATA, MatDialogRef, MatDialogContent} from '@angular/material/dialog';
@@ -18,7 +17,6 @@ import {
     MatRowDef,
     MatRow,
 } from '@angular/material/table';
-import {BehaviorSubject} from 'rxjs';
 import {CollectionItem, LayerCollection} from '@geoengine/api-client';
 import {LayerCollectionItem, LayersService, NotificationService} from '@geoengine/common';
 import {LayerCollectionItemDict, LayerCollectionLayerDict, ProjectService, CoreModule} from '@geoengine/core';
@@ -51,7 +49,6 @@ enum LayerStatus {
         MatRow,
         MatButton,
         MatProgressBar,
-        AsyncPipe,
     ],
 })
 export class GfBioCollectionDialogComponent {
@@ -66,8 +63,9 @@ export class GfBioCollectionDialogComponent {
     collection: LayerCollection;
     readonly projectHasLayers = computed(() => this.projectService.layers().length > 0);
 
-    readonly okLayersInCollection$ = new BehaviorSubject(false);
-    readonly addingLayers$ = new BehaviorSubject(false);
+    /** Whether the selection contains layers that can be added */
+    readonly okLayersInCollection = signal(false);
+    readonly addingLayers = signal(false);
 
     selection = new SelectionModel<CollectionItem>(true);
 
@@ -75,7 +73,7 @@ export class GfBioCollectionDialogComponent {
         const config = this.config;
 
         this.collection = config.result;
-        this.okLayersInCollection$.next(this.getFilteredLayers().length > 0);
+        this.okLayersInCollection.set(this.getFilteredLayers().length > 0);
 
         for (const layer of this.getErrorLayers()) {
             this.notificationService.error(
@@ -97,14 +95,14 @@ export class GfBioCollectionDialogComponent {
     }
 
     async appendLayers(): Promise<void> {
-        this.addingLayers$.next(true);
+        this.addingLayers.set(true);
 
         await this.projectService.addCollectionLayersToProject(this.getFilteredLayers());
         this.dialogRef.close();
     }
 
     async replaceLayers(): Promise<void> {
-        this.addingLayers$.next(true);
+        this.addingLayers.set(true);
 
         await this.projectService.clearLayers();
         await this.projectService.addCollectionLayersToProject(this.getFilteredLayers());
@@ -119,7 +117,7 @@ export class GfBioCollectionDialogComponent {
 
     toggleSelection(item: LayerCollectionItem): void {
         this.selection.toggle(item);
-        this.okLayersInCollection$.next(this.getFilteredLayers().length > 0);
+        this.okLayersInCollection.set(this.getFilteredLayers().length > 0);
     }
 
     toggleAllRows(): void {
@@ -131,7 +129,7 @@ export class GfBioCollectionDialogComponent {
             });
         }
 
-        this.okLayersInCollection$.next(this.getFilteredLayers().length > 0);
+        this.okLayersInCollection.set(this.getFilteredLayers().length > 0);
     }
 
     layerIsUnit(item: LayerCollectionItemDict): boolean {

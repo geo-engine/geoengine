@@ -1,27 +1,26 @@
-import {Directive, TemplateRef, Component, ViewContainerRef, OnDestroy, inject} from '@angular/core';
-import {Subscription} from 'rxjs';
+import {Component, Directive, TemplateRef, ViewContainerRef, computed, effect, inject, untracked} from '@angular/core';
 import {UserService} from '@geoengine/common';
 
+/** Shows its content only for a guest, and nothing while there is no session */
 @Directive({
     selector: '[geoengineIfGuest]',
 })
-export class IfGuestDirective implements OnDestroy {
-    private userService = inject(UserService);
-    private templateRef = inject<TemplateRef<Component>>(TemplateRef);
-    private viewContainer = inject(ViewContainerRef);
+export class IfGuestDirective {
+    private readonly userService = inject(UserService);
+    private readonly templateRef = inject<TemplateRef<Component>>(TemplateRef);
+    private readonly viewContainer = inject(ViewContainerRef);
 
-    private subscription: Subscription;
+    private readonly isShown = computed(() => this.userService.session() !== undefined && this.userService.isGuestUser());
 
     constructor() {
-        this.subscription = this.userService.isGuestUserStream().subscribe((isGuest) => {
-            this.viewContainer.clear();
-            if (isGuest) {
-                this.viewContainer.createEmbeddedView(this.templateRef).markForCheck();
-            }
+        effect(() => {
+            const isShown = this.isShown();
+            untracked(() => {
+                this.viewContainer.clear();
+                if (isShown) {
+                    this.viewContainer.createEmbeddedView(this.templateRef).markForCheck();
+                }
+            });
         });
-    }
-
-    ngOnDestroy(): void {
-        this.subscription.unsubscribe();
     }
 }

@@ -10,7 +10,6 @@ import {
     signal,
     viewChild,
 } from '@angular/core';
-import {toSignal} from '@angular/core/rxjs-interop';
 import {UserService} from '@geoengine/common';
 import {
     CoreModule,
@@ -67,8 +66,8 @@ export class MainComponent implements OnInit {
     readonly mapComponent = viewChild.required(MapContainerComponent);
     private readonly mapArea = viewChild.required<ElementRef<HTMLElement>>('mapArea');
 
-    protected readonly sessionToken = toSignal(inject(UserService).getSessionTokenStream());
-    protected readonly isGrid = toSignal(this.mapService.isGrid$, {initialValue: false});
+    protected readonly sessionToken = inject(UserService).sessionToken;
+    protected readonly isGrid = this.mapService.isGrid;
 
     /** The layers from the bottom one to the top one, as the layer components of the map stack them */
     protected readonly layersReverse = computed(() => this.projectService.layers().slice().reverse());

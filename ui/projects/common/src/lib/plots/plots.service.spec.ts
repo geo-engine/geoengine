@@ -1,5 +1,4 @@
 import {TestBed} from '@angular/core/testing';
-import {NEVER, Observable} from 'rxjs';
 import {describe, expect, it, vi} from 'vitest';
 import {PlotsApi} from '@geoengine/api-client';
 import {PlotsService} from './plots.service';
@@ -12,14 +11,14 @@ const TIME = new Time(Date.UTC(2014, 0, 1));
 const CRS = SpatialReference.fromSrsString('EPSG:4326');
 
 function setUp(): {service: PlotsService; getPlotHandler: ReturnType<typeof vi.fn>} {
+    const getPlotHandler = vi.fn().mockResolvedValue({});
+    const plotsApi = {getPlotHandler} as unknown as PlotsApi;
+
     TestBed.configureTestingModule({
-        providers: [{provide: UserService, useValue: {getSessionStream: (): Observable<never> => NEVER}}],
+        providers: [{provide: UserService, useValue: {api: (): Promise<PlotsApi> => Promise.resolve(plotsApi)}}],
     });
 
     const service = TestBed.inject(PlotsService);
-
-    const getPlotHandler = vi.fn().mockResolvedValue({});
-    service.plotApi.next({getPlotHandler} as unknown as PlotsApi);
 
     return {service, getPlotHandler};
 }

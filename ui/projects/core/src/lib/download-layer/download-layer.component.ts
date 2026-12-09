@@ -8,7 +8,7 @@ import {MatCard, MatCardHeader, MatCardTitle, MatCardSubtitle, MatCardContent} f
 import {MatFormField, MatLabel, MatInput, MatHint} from '@angular/material/input';
 import {MatSelect} from '@angular/material/select';
 import moment from 'moment';
-import {combineLatest, mergeMap} from 'rxjs';
+import {combineLatest, defer, mergeMap} from 'rxjs';
 import {TypedResultDescriptor} from '@geoengine/api-client';
 import {
     Layer,
@@ -230,7 +230,7 @@ export class DownloadLayerComponent implements OnInit {
         if (!sref) return;
 
         combineLatest([
-            this.userService.getSessionTokenForRequest(),
+            defer(() => this.userService.getSessionToken()),
             this.projectService.getProcessingGraphMetaData(this.layer().workflowId),
         ])
             .pipe(
@@ -266,7 +266,7 @@ export class DownloadLayerComponent implements OnInit {
         if (!sref) return;
 
         combineLatest([
-            this.userService.getSessionTokenForRequest(),
+            defer(() => this.userService.getSessionToken()),
             this.projectService.getProcessingGraphMetaData(this.layer().workflowId),
         ])
             .pipe(

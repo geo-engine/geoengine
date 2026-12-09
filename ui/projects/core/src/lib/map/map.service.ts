@@ -61,7 +61,7 @@ export class MapService {
     readonly viewportSize: Signal<ViewportSize> = toSignal(this.getViewportSizeStream(), {requireSync: true});
 
     private mapComponent?: MapContainerComponent;
-    private isGridStream = new BehaviorSubject(false);
+    private readonly _isGrid = signal(false);
     private readonly viewSignal = signal<OlView>(
         new OlView({
             zoom: 0,
@@ -71,19 +71,15 @@ export class MapService {
     /** The current map view, including replacements after a projection change. */
     readonly view = this.viewSignal.asReadonly();
 
-    /**
-     * Returns events that indicate if the map is in grid or default mode
-     */
-    public get isGrid$(): Observable<boolean> {
-        return this.isGridStream;
-    }
+    /** Whether the map is in grid mode (one layer per tile) or displays all layers on one tile */
+    readonly isGrid = this._isGrid.asReadonly();
 
     /**
      * Define if the map is in grid mode (one layer per tile) or if it displays
      * all layers on one tile.
      */
     public setGrid(isGrid: boolean): void {
-        this.isGridStream.next(isGrid);
+        this._isGrid.set(isGrid);
     }
 
     /**

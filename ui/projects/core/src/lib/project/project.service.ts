@@ -1,9 +1,8 @@
 import {Injectable, Injector, OnDestroy, Signal, computed, effect, inject, signal, untracked} from '@angular/core';
-import {toSignal} from '@angular/core/rxjs-interop';
 import OlFeature from 'ol/Feature';
 import OlGeometry from 'ol/geom/Geometry';
 import {combineLatest, firstValueFrom, from, Observable, ReplaySubject} from 'rxjs';
-import {filter, map, mergeMap, tap} from 'rxjs/operators';
+import {filter, map, mergeMap} from 'rxjs/operators';
 import {
     CollectionItem,
     OGCWFSApi,
@@ -173,7 +172,7 @@ export class ProjectService implements OnDestroy {
     private readonly layerStates = signal<ReadonlyMap<string, ProjectLayerState>>(new Map());
     private readonly plotStates = signal<ReadonlyMap<string, ProjectPlotState>>(new Map());
 
-    private readonly sessionToken = toSignal(this.userService.getSessionTokenStream());
+    private readonly sessionToken = this.userService.sessionToken;
     private readonly processingGraphAPI = computed<ProcessingGraphsApi>(() => {
         const sessionToken = this.sessionToken();
         if (!sessionToken) return new ProcessingGraphsApi();
@@ -226,17 +225,18 @@ export class ProjectService implements OnDestroy {
         //       projects and extract the map layer handing.
 
         // set the starting project upon login
-        this.userService
-            .getSessionStream()
-            .pipe(
-                tap(() => this.propagateProject(undefined)),
-                mergeMap((session) =>
-                    config.PROJECT.CREATE_TEMPORARY_PROJECT_AT_STARTUP
-                        ? this.createTemporaryProject(session.sessionToken)
-                        : this.loadMostRecentProject(session),
-                ),
-            )
-            .subscribe((project) => this.setProject(project));
+        effect(() => {
+            const session = this.userService.session();
+            if (!session) return;
+
+            untracked(() => {
+                this.propagateProject(undefined);
+                const startingProject = config.PROJECT.CREATE_TEMPORARY_PROJECT_AT_STARTUP
+                    ? this.createTemporaryProject(session.sessionToken)
+                    : this.loadMostRecentProject(session);
+                void startingProject.then((project) => this.setProject(project));
+            });
+        });
 
         // aborts the running queries as soon as their conditions change, and not only when the next query starts
         effect(() => {
@@ -256,7 +256,7 @@ export class ProjectService implements OnDestroy {
     // eslint-disable-next-line @typescript-eslint/no-misused-promises
     async ngOnDestroy(): Promise<void> {
         if (this.config.PROJECT.CREATE_TEMPORARY_PROJECT_AT_STARTUP) {
-            const session = await firstValueFrom(this.userService.getSessionTokenForRequest());
+            const session = await this.userService.getSessionToken();
             await this.deleteCurrentProject(session);
         }
     }
@@ -319,7 +319,7 @@ export class ProjectService implements OnDestroy {
         time: Time;
         timeStepDuration: TimeStepDuration;
     }): Promise<Project> {
-        const sessionToken = await firstValueFrom(this.userService.getSessionTokenForRequest());
+        const sessionToken = await this.userService.getSessionToken();
         const {id} = await this.projectsApi(sessionToken).createProjectHandler({
             createProject: {
                 name: config.name,
@@ -364,7 +364,7 @@ export class ProjectService implements OnDestroy {
             time: oldProject.time,
             timeStepDuration: oldProject.timeStepDuration,
         });
-        const sessionToken = await firstValueFrom(this.userService.getSessionTokenForRequest());
+        const sessionToken = await this.userService.getSessionToken();
 
         const dict = await this.projectsApi(sessionToken).updateProjectHandler({
             project: newProject.id,
@@ -393,11 +393,10 @@ export class ProjectService implements OnDestroy {
         this.propagateProject(project);
 
         // store current project in session
-        this.userService.getSessionTokenForRequest().subscribe((sessionToken) => {
-            new SessionApi(apiConfigurationWithAccessKey(sessionToken))
-                .sessionProjectHandler({project: project.id})
-                .catch((error: unknown) => console.error('Could not store the project in the session', error));
-        });
+        void this.userService
+            .api(SessionApi)
+            .then((sessionApi) => sessionApi.sessionProjectHandler({project: project.id}))
+            .catch((error: unknown) => console.error('Could not store the project in the session', error));
     }
 
     /**
@@ -641,7 +640,7 @@ export class ProjectService implements OnDestroy {
     }
 
     async loadAndSetProject(projectId: UUID): Promise<Project> {
-        const sessionToken = await firstValueFrom(this.userService.getSessionTokenForRequest());
+        const sessionToken = await this.userService.getSessionToken();
         const project = Project.fromDict(await this.projectsApi(sessionToken).loadProjectLatestHandler({project: projectId}));
         this.setProject(project);
         return project;
@@ -754,10 +753,7 @@ export class ProjectService implements OnDestroy {
      * `beforePropagation` is called with the stored project before it is propagated.
      */
     protected async changeProjectConfigAndGet(changes: ProjectChanges, beforePropagation?: (project: Project) => void): Promise<Project> {
-        const [oldProject, sessionToken] = await Promise.all([
-            this.loadedProject(),
-            firstValueFrom(this.userService.getSessionTokenForRequest()),
-        ]);
+        const [oldProject, sessionToken] = await Promise.all([this.loadedProject(), this.userService.getSessionToken()]);
         const project: Project = oldProject.updateFields(changes);
 
         const stored: ProjectDict = await this.projectsApi(sessionToken).updateProjectHandler({
