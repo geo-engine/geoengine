@@ -898,8 +898,8 @@ fn levels(location: &str, main: &MainHeader) -> Result<Vec<Level>> {
     }
     let one_block = smaller_than_tile || small_tiles(main);
     // a read of the one block decodes every tile
-    if small_tiles(main) && width.div_ceil(tile_width) * height.div_ceil(tile_height) > 4096 {
-        return unsupported(location, "more than 4096 tiles in one block");
+    if small_tiles(main) && width.div_ceil(tile_width) * height.div_ceil(tile_height) > 256 {
+        return unsupported(location, "more than 256 tiles in one block");
     }
     let level = |d: u64| {
         let (width, height) = (width.div_ceil(d), height.div_ceil(d));
