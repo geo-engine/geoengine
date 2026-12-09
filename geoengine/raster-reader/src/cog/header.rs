@@ -7,13 +7,16 @@ use crate::raster::{DataType, Header, HeaderLimits, Level, MetadataItem};
 use async_tiff::ImageFileDirectory;
 use async_tiff::tags::{
     Compression, ExtraSamples, PhotometricInterpretation, PlanarConfiguration, Predictor,
-    SampleFormat,
+    SampleFormat, Tag,
 };
 use std::ops::Range;
 
 /// `NewSubfileType` bits: a reduced-resolution image (an overview), a transparency mask.
 const REDUCED: u32 = 1;
 const MASK: u32 = 4;
+
+/// The `SubIFDs` tag, which async-tiff does not name.
+const SUB_IFDS: u16 = 330;
 
 /// The `GeoKey` value of a user-defined code.
 const USER_DEFINED: u16 = 32767;
@@ -47,6 +50,19 @@ pub(super) fn check(
     let mut levels: Vec<(Level, ImageFileDirectory)> = Vec::new();
     let mut masks: Vec<ImageFileDirectory> = Vec::new();
     for (index, ifd) in ifds.into_iter().enumerate() {
+        if ifd
+            .other_tags()
+            .contains_key(&Tag::from_u16_exhaustive(SUB_IFDS))
+        {
+            // GDAL lists the images of SubIFDs as overviews, async-tiff does not read them
+            return Err(unsupported(location, "SubIFDs"));
+        }
+        if let (Some(offsets), Some(counts)) = (ifd.tile_offsets(), ifd.tile_byte_counts())
+            && offsets.iter().zip(counts).any(|(&o, &c)| o != 0 && c == 0)
+        {
+            // GDAL reads such blocks by the size in front of their bytes, this reader as empty
+            return Err(unsupported(location, "a stored block without a byte count"));
+        }
         let kind = ifd.new_subfile_type().unwrap_or(0);
         if kind & MASK != 0 {
             masks.push(ifd);

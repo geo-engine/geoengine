@@ -22,7 +22,9 @@ use blocks::{
     Area, Band, band_samples, copy_block, copy_mask, fetch_and_decode, fetch_and_decode_band,
     into_pixels,
 };
+use futures::FutureExt;
 use std::ops::Range;
+use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
 use tiff_reader::{TiffReader, from_tiff};
 
@@ -65,13 +67,25 @@ impl Cog {
         let reader = TiffReader::new(source, file.clone());
         let cache = ReadaheadMetadataCache::new(reader.clone()).with_initial_size(open_bytes);
         let location = file.location().to_string();
-        let mut meta = TiffMetadataReader::try_open(&cache)
-            .await
-            .map_err(|e| from_tiff(&location, e))?;
-        let ifds = meta
-            .read_all_ifds(&cache)
-            .await
-            .map_err(|e| from_tiff(&location, e))?;
+        // shortcut: async-tiff 0.4 panics on some broken headers (missing required tags, unknown
+        // tag types); a panic is an invalid file. Drop this once async-tiff returns errors.
+        let read = AssertUnwindSafe(async {
+            let mut meta = TiffMetadataReader::try_open(&cache).await?;
+            let ifds = meta.read_all_ifds(&cache).await?;
+            Ok((meta, ifds))
+        })
+        .catch_unwind()
+        .await;
+        let (meta, ifds) = match read {
+            Ok(read) => read.map_err(|e| from_tiff(&location, e))?,
+            Err(_) => {
+                return InvalidSnafu {
+                    location,
+                    message: "a header the TIFF parser panicked on".to_string(),
+                }
+                .fail();
+            }
+        };
         let (header, ifds) = header::check(&location, ifds, limits)?;
         Ok(Self {
             file,

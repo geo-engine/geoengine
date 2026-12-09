@@ -180,6 +180,10 @@ impl Jp2 {
         };
         // the boxes before the codestream are in what was read to find it
         let georeference = gml::georeference(&have);
+        if has_alpha(&have) {
+            // GDAL reads the alpha component as the mask of the other bands
+            return unsupported(&location, "an alpha component");
+        }
         let jp2 = Self {
             header: Header {
                 levels,
@@ -747,36 +751,75 @@ fn find_sot(bytes: &[u8]) -> Option<usize> {
     bytes.windows(4).position(|w| w == [0xFF, 0x90, 0x00, 0x0A])
 }
 
+/// Whether the `cdef` box in the header box of `bytes` (the file from offset 0) names a component
+/// as opacity, as GDAL looks for it.
+fn has_alpha(bytes: &[u8]) -> bool {
+    gml::boxes(bytes)
+        .take_while(|(kind, _)| *kind != b"jp2c")
+        .filter(|(kind, _)| *kind == b"jp2h")
+        .flat_map(|(_, content)| gml::boxes(content))
+        .filter(|(kind, _)| *kind == b"cdef")
+        .any(|(_, cdef)| {
+            // a count, then per channel its number, type and association
+            cdef.get(2..)
+                .unwrap_or_default()
+                .as_chunks::<6>()
+                .0
+                .iter()
+                .any(|channel| channel[2..4] == [0, 1])
+        })
+}
+
 /// The levels as GDAL lists them: one per dropped resolution while the level before is larger
 /// than 128 pixels in either direction, each with the tile as block. The tiles must halve evenly,
-/// so that a block of every level is one tile.
+/// so that a block of every level is one tile. An image smaller than its one tile has the level
+/// as block. GDAL picks other blocks for tiles under 32 pixels and for one tile over 1024 pixels
+/// (`jp2opjlikedataset.cpp`); these files are `Unsupported`.
 fn levels(location: &str, main: &MainHeader) -> Result<Vec<Level>> {
     if main.origin != (0, 0) || main.tile_origin != (0, 0) {
         return unsupported(location, "an image or tile grid that does not start at 0");
     }
     let (width, height) = (u64::from(main.size.0), u64::from(main.size.1));
     let (tile_width, tile_height) = (u64::from(main.tile.0), u64::from(main.tile.1));
-    let mut levels = vec![Level {
-        width,
-        height,
-        block_width: tile_width,
-        block_height: tile_height,
-    }];
+    let smaller_than_tile = width < tile_width && height < tile_height;
+    let one_tile = width == tile_width && height == tile_height;
+    // GDAL reads small tiles as one block of the image, and one big tile in blocks of 1024
+    let gdal_one_block = width <= 1024 && height <= 1024 && tile_width < 32 && tile_height < 32;
+    if (gdal_one_block && !one_tile && !smaller_than_tile)
+        || (smaller_than_tile && (width > 2048 || height > 2048))
+        || (one_tile && (width > 1024 || height > 1024))
+    {
+        return unsupported(location, "a tile size for which GDAL picks other blocks");
+    }
+    let level = |d: u64| {
+        let (width, height) = (width.div_ceil(d), height.div_ceil(d));
+        if smaller_than_tile {
+            Level {
+                width,
+                height,
+                block_width: width,
+                block_height: height,
+            }
+        } else {
+            Level {
+                width,
+                height,
+                block_width: tile_width / d,
+                block_height: tile_height / d,
+            }
+        }
+    };
+    let mut levels = vec![level(1)];
     for n in 1..=main.levels {
         let before = levels[levels.len() - 1];
         if before.width <= GDAL_OVERVIEW_THRESHOLD && before.height <= GDAL_OVERVIEW_THRESHOLD {
             break;
         }
         let d = 1_u64 << n;
-        if tile_width % d != 0 || tile_height % d != 0 {
+        if !smaller_than_tile && (tile_width % d != 0 || tile_height % d != 0) {
             return unsupported(location, "tiles that do not halve evenly at every level");
         }
-        levels.push(Level {
-            width: width.div_ceil(d),
-            height: height.div_ceil(d),
-            block_width: tile_width / d,
-            block_height: tile_height / d,
-        });
+        levels.push(level(d));
     }
     Ok(levels)
 }

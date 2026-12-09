@@ -87,6 +87,12 @@ async fn it_lists_the_levels_and_blocks_gdal_does() {
             (100, 90),
             ["BLOCKXSIZE=64", "BLOCKYSIZE=64", "RESOLUTIONS=3"],
         ),
+        // smaller than its one tile: the level is the block
+        (
+            "e.jp2",
+            (300, 200),
+            ["BLOCKXSIZE=2048", "BLOCKYSIZE=2048", "RESOLUTIONS=3"],
+        ),
     ];
     let paths: Vec<PathBuf> = cases
         .iter()
@@ -135,11 +141,31 @@ async fn it_refuses_what_it_does_not_read() {
         1,
         &["BLOCKXSIZE=128", "BLOCKYSIZE=128", "PROGRESSION=RPCL"],
     );
-    let (_served, server) = serve(&[&rpcl]);
-    let error = Jp2::open(&store(Arc::new(NoDecoder)), &location(&server, "rpcl.jp2"))
-        .await
-        .unwrap_err();
-    assert!(matches!(error, Error::Unsupported { .. }), "{error}");
+    // GDAL reads tiles under 32 pixels as one block, and the alpha band as a mask
+    let small_tiles = write(
+        dir.path(),
+        "small_tiles.jp2",
+        (256, 256),
+        1,
+        &["BLOCKXSIZE=16", "BLOCKYSIZE=16", "BLOCKSIZE_STRICT=YES"],
+    );
+    let alpha = write(
+        dir.path(),
+        "alpha.jp2",
+        (300, 260),
+        4,
+        &["BLOCKXSIZE=128", "BLOCKYSIZE=128", "ALPHA=YES"],
+    );
+    let (_served, server) = serve(&[&rpcl, &small_tiles, &alpha]);
+    for name in ["rpcl.jp2", "small_tiles.jp2", "alpha.jp2"] {
+        let error = Jp2::open(&store(Arc::new(NoDecoder)), &location(&server, name))
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(error, Error::Unsupported { .. }),
+            "{name}: {error}"
+        );
+    }
 
     let without_decoder = RasterStore::new(RasterStoreConfig::default());
     let error = Jp2::open(&without_decoder, &location(&server, "rpcl.jp2"))
