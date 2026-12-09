@@ -260,7 +260,9 @@ async fn compare_bands<F: RasterFile>(
                 .await
             {
                 Ok((block, _)) => block,
-                Err(error) if leaves_to_gdal(&error) => return Outcome::Refused(error.to_string()),
+                Err(error) if leaves_to_gdal(&error) => {
+                    return Outcome::Refused(format!("band {band} level {index}: {error}"));
+                }
                 Err(error) => {
                     return Outcome::Differs(format!("band {band} level {index}: {error}"));
                 }
