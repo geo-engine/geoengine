@@ -39,6 +39,48 @@ impl Decoder for SizedDeflate {
     }
 }
 
+/// Unpacks a `PackBits` block (a TIFF run-length encoding), into at most the block's size.
+#[derive(Debug)]
+struct PackBits(usize);
+
+impl Decoder for PackBits {
+    fn decode_tile(
+        &self,
+        buffer: Bytes,
+        _: PhotometricInterpretation,
+        _: Option<&[u8]>,
+        _: u16,
+        _: u16,
+        _: Option<&[u32]>,
+    ) -> AsyncTiffResult<Vec<u8>> {
+        let mut out = Vec::with_capacity(self.0);
+        let mut rest = &buffer[..];
+        while let [header, tail @ ..] = rest
+            && out.len() < self.0
+        {
+            // n + 1 literal bytes, the next byte 1 - n times, or nothing for -128
+            let n = i8::from_ne_bytes([*header]);
+            rest = match n {
+                0..=127 => {
+                    let (literal, tail) = tail.split_at(tail.len().min(n as usize + 1));
+                    out.extend_from_slice(literal);
+                    tail
+                }
+                -127..=-1 => {
+                    let Some((&byte, tail)) = tail.split_first() else {
+                        break;
+                    };
+                    out.resize(out.len() + usize::from(n.unsigned_abs()) + 1, byte);
+                    tail
+                }
+                -128 => tail,
+            };
+        }
+        out.truncate(self.0);
+        Ok(out)
+    }
+}
+
 /// The decoders for the blocks of `ifd`, each of which holds `samples` samples per pixel.
 fn decoders(ifd: &ImageFileDirectory, samples: usize) -> DecoderRegistry {
     let bytes_per_sample = ifd
@@ -55,6 +97,9 @@ fn decoders(ifd: &ImageFileDirectory, samples: usize) -> DecoderRegistry {
             .as_mut()
             .insert(compression, Box::new(SizedDeflate(block)));
     }
+    registry
+        .as_mut()
+        .insert(Compression::PackBits, Box::new(PackBits(block)));
     registry
 }
 
