@@ -68,7 +68,6 @@ export interface FeatureSelection {
 
 /** The changes of a project that `changeProjectConfig` stores */
 interface ProjectChanges {
-    id?: UUID;
     name?: string;
     spatialReference?: SpatialReference;
     bbox?: BBoxDict;
