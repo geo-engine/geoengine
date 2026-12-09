@@ -111,7 +111,8 @@ retry_timeout_seconds = 30
 # as its turn would come later; after that time without a rate limit the host is not paced any
 # more. A host that says when it takes requests again (Retry-After or x-ratelimit-reset, as
 # CODE-DE does with its fixed window of 5000 requests per minute) is believed instead: no request
-# is sent to it before then, and after it they go on at once. The reads of the host take longer
+# is sent to it before then, and after it they go on at once. A stated time that has already come
+# (a reset of 0 s) says nothing; the host is then paced as above. The reads of the host take longer
 # meanwhile and their users get the rate limit hint, as for reads of the GDAL workers
 # (`[gdal_process_pool.worker.retry] max_duration_seconds`); keep both at most a reverse proxy's
 # timeout.
@@ -153,6 +154,10 @@ fetch_kb = 4096
 # threads of one JPEG 2000 tile decode (OpenJPEG), as GDAL_NUM_THREADS for the GDAL workers; a full
 # Sentinel-2 tile takes about 100 ms with 1 and 30 ms with 4
 decode_threads = 4
+# Decoded tiles of files of several bands (e.g. Sentinel-2's TCI) kept in memory, next to the cache
+# of downloaded bytes: a decode yields all bands of a tile, and the reads of the other bands take
+# them from here instead of decoding the tile again. 0 keeps none.
+decoded_cache_mb = 64
 # The hosts whose JPEG 2000 files are decoded in the server, as "host" or "host:port", e.g.
 # ["eodata.cloudferro.com"]; for S3 without an endpoint the bucket; ["*"] trusts every remote host.
 # "local" trusts local files (with `local_files`); "*" does not, as user uploads are local files.

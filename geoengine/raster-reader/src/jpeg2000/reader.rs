@@ -32,8 +32,8 @@
 //! read at once; at full resolution of an indexed file with one read for all parts. One more
 //! read fetches what the headers' reads did not bring of the parts' bytes.
 
-use super::DecodedTile;
 use super::index::{self, MainHeader, Parse, TilePart};
+use super::{DecodedTile, TileDecoder};
 use crate::bytes::{ByteSource, Location, OpenFile, ReadStats};
 use crate::error::{Error, InvalidSnafu, LimitExceededSnafu, Result, UnsupportedSnafu};
 use crate::raster::{Block, DataType, Pixels};
@@ -242,7 +242,7 @@ impl RasterFile for Jp2 {
             }
             .fail();
         };
-        let (source, decode, limits) = (&*store.source, &store.decode, store.limits);
+        let (source, limits) = (&*store.source, store.limits);
         let Some(info) = self.header.levels.get(level) else {
             return invalid(&location, &format!("no level {level}"));
         };
@@ -286,27 +286,13 @@ impl RasterFile for Jp2 {
             .await?;
 
         let decodes = blocks.iter().zip(&parts).map(|(&block, parts)| {
-            let cut = index::cut_out(&location, &self.main, &self.main_bytes, 0, parts);
-            let decoder = decoder.clone();
-            let location = location.clone();
             let tile = u32::try_from(block.1 * columns + block.0).unwrap_or(u32::MAX);
-            async move {
-                let cut = cut?;
-                let decoded = decode
-                    .run(decoder.threads(), move || {
-                        decoder.decode(&location, &cut, tile, u32::from(reduce), band)
-                    })
-                    .await
-                    .ok_or_else(|| Error::Invalid {
-                        location: self.file.location().to_string(),
-                        message: "a decode panicked".to_string(),
-                    })??;
-                Ok::<_, Error>((block, decoded))
-            }
+            let decoded = self.decode_tile(store, decoder, &location, parts, tile, reduce);
+            async move { Ok::<_, Error>((block, decoded.await?)) }
         });
         let decoded = futures::future::try_join_all(decodes).await?;
 
-        let pixels = self.compose(&location, level, (x0, y0, width, height), decoded)?;
+        let pixels = self.compose(&location, level, band, (x0, y0, width, height), decoded)?;
         Ok((
             Block {
                 width: to_usize(width),
@@ -321,13 +307,60 @@ impl RasterFile for Jp2 {
 }
 
 impl Jp2 {
-    /// The pixels of the area `(x0, y0, width, height)` of `level` from its decoded tiles.
+    /// Tile `tile` without `reduce` resolutions, decoded from `parts`. The reads of the bands of a
+    /// file of several bands share one decode of each tile.
+    async fn decode_tile(
+        &self,
+        store: &RasterStore,
+        decoder: &Arc<dyn TileDecoder>,
+        location: &str,
+        parts: &[ReadPart],
+        tile: u32,
+        reduce: u8,
+    ) -> Result<Arc<DecodedTile>> {
+        let cut = index::cut_out(location, &self.main, &self.main_bytes, 0, parts);
+        let (decoder, location_owned) = (decoder.clone(), location.to_string());
+        let decoded = async move {
+            let cut = cut?;
+            let decoded = store
+                .decode
+                .run(decoder.threads(), move || {
+                    decoder.decode(&location_owned, &cut, tile, u32::from(reduce))
+                })
+                .await
+                .ok_or_else(|| Error::Invalid {
+                    location: location.to_string(),
+                    message: "a decode panicked".to_string(),
+                })??;
+            Ok(Arc::new(decoded))
+        };
+        match store.jp2_tiles.as_ref().filter(|_| self.header.bands > 1) {
+            Some(tiles) => {
+                let key = (
+                    self.file.location().clone(),
+                    self.file.version().to_string(),
+                    tile,
+                    reduce,
+                );
+                // one decode for the reads of a key at the same time
+                tiles
+                    .try_get_with(key, decoded)
+                    .await
+                    .map_err(|error: Arc<Error>| (*error).clone())
+            }
+            None => decoded.await,
+        }
+    }
+
+    /// The pixels of `band` in the area `(x0, y0, width, height)` of `level` from its decoded
+    /// tiles.
     fn compose(
         &self,
         location: &str,
         level: usize,
+        band: u16,
         (x0, y0, width, height): (u64, u64, u64, u64),
-        decoded: Vec<((u64, u64), DecodedTile)>,
+        decoded: Vec<((u64, u64), Arc<DecodedTile>)>,
     ) -> Result<Pixels> {
         let info = self.header.levels[level];
         let mut pixels = Pixels::filled(self.header.data_type, to_usize(width * height), 0.0);
@@ -347,7 +380,13 @@ impl Jp2 {
                 to_usize(bx * info.block_width - x0),
                 to_usize(by * info.block_height - y0),
             );
-            if !copy_tile(&mut pixels, to_usize(width), &tile.pixels, tile.width, at) {
+            let Some(samples) = tile.bands.get(usize::from(band)) else {
+                return invalid(
+                    location,
+                    &format!("tile {bx}, {by} decoded to {} bands", tile.bands.len()),
+                );
+            };
+            if !copy_tile(&mut pixels, to_usize(width), samples, tile.width, at) {
                 return invalid(
                     location,
                     "a tile decoded to another sample type than the header's",

@@ -19,7 +19,7 @@ const KIB: u64 = 1024;
 struct NoDecoder;
 
 impl TileDecoder for NoDecoder {
-    fn decode(&self, _: &str, _: &[u8], _: u32, _: u32, _: u16) -> Result<DecodedTile> {
+    fn decode(&self, _: &str, _: &[u8], _: u32, _: u32) -> Result<DecodedTile> {
         panic!("this test decodes nothing")
     }
 }
@@ -503,6 +503,67 @@ mod decoded {
         for path in &paths {
             assert_levels_equal_gdal(&store, &server, path).await;
         }
+    }
+
+    /// Counts its decodes, which `OpenJPEG` does.
+    #[derive(Default)]
+    struct Counting(std::sync::atomic::AtomicUsize);
+
+    impl TileDecoder for Counting {
+        fn decode(
+            &self,
+            location: &str,
+            codestream: &[u8],
+            tile: u32,
+            reduce: u32,
+        ) -> Result<DecodedTile> {
+            self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            OpenJpeg::default().decode(location, codestream, tile, reduce)
+        }
+    }
+
+    /// The reads of the three bands of a tile at once decode it once; without the cache of decoded
+    /// tiles, once each. A file of one band leaves that cache empty.
+    #[tokio::test]
+    async fn it_decodes_a_tile_once_for_the_reads_of_its_bands() {
+        let dir = tempfile::tempdir().unwrap();
+        let value = |x: usize, y: usize| ((x * 7 + y * 13) % 251) as u8;
+        let options = ["BLOCKXSIZE=128", "BLOCKYSIZE=128", "PLT=YES", "YCC=YES"];
+        let rgb = write_jpeg2000(dir.path(), "rgb.jp2", (300, 260), 3, value, &options);
+        let gray = write_jpeg2000(dir.path(), "gray.jp2", (300, 260), 1, value, &options);
+        let (_served, server) = serve(&[rgb.as_path(), gray.as_path()]);
+        for (cache_bytes, per_tile) in [(64 << 20, 1), (0, 3)] {
+            let decoder = Arc::new(Counting::default());
+            let decodes = || decoder.0.load(std::sync::atomic::Ordering::Relaxed);
+            let store = RasterStore::new(RasterStoreConfig {
+                decoded_tiles_bytes: cache_bytes,
+                ..RasterStoreConfig::default()
+            })
+            .with_jp2_decoder(decoder.clone());
+            let jp2 = Jp2::open(&store, &location(&server, "rgb.jp2"))
+                .await
+                .unwrap();
+            let (r, g, b) = tokio::join!(
+                jp2.read_blocks(&store, 0, 0, 0..1, 0..1),
+                jp2.read_blocks(&store, 1, 0, 0..1, 0..1),
+                jp2.read_blocks(&store, 2, 0, 0..1, 0..1),
+            );
+            assert_ne!(r.unwrap().0.pixels, g.unwrap().0.pixels, "bands differ");
+            b.unwrap();
+            assert_eq!(decodes(), per_tile, "cache of {cache_bytes} bytes");
+            jp2.read_blocks(&store, 0, 0, 1..2, 0..1).await.unwrap();
+            assert_eq!(decodes(), per_tile + 1, "cache of {cache_bytes} bytes");
+        }
+
+        let store = RasterStore::new(RasterStoreConfig::default())
+            .with_jp2_decoder(Arc::new(OpenJpeg::default()));
+        let jp2 = Jp2::open(&store, &location(&server, "gray.jp2"))
+            .await
+            .unwrap();
+        jp2.read_blocks(&store, 0, 0, 0..1, 0..1).await.unwrap();
+        let tiles = store.jp2_tiles.as_ref().unwrap();
+        tiles.run_pending_tasks().await;
+        assert_eq!(tiles.entry_count(), 0);
     }
 
     /// Reads single tiles of the full resolution of `name` (`width` wide), from the far end first,

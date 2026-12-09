@@ -5,7 +5,7 @@ use crate::bytes::{ByteSource, ByteSourceConfig, Fetch, OpenFile, ReadStats};
 use crate::cog::Cog;
 use crate::decode::DecodePool;
 use crate::error::Result;
-use crate::jpeg2000::{Jp2, TileDecoder};
+use crate::jpeg2000::{DecodedTile, Jp2, TileDecoder};
 use crate::raster::{Block, Header, HeaderLimits};
 use std::ops::Range;
 use std::sync::Arc;
@@ -28,6 +28,9 @@ pub struct RasterStoreConfig {
     /// The threads that decode blocks at the same time, over all reads; 0 is one per core. A
     /// JPEG 2000 decode counts with the threads its decoder uses.
     pub decode_threads: usize,
+    /// Bytes of decoded JPEG 2000 tiles of files with several bands that are kept, so that the
+    /// reads of a tile's bands decode it once; 0 keeps none.
+    pub decoded_tiles_bytes: u64,
 }
 
 /// Values for tests; a server sets every field from its settings.
@@ -47,6 +50,7 @@ impl Default for RasterStoreConfig {
             limits: HeaderLimits::default(),
             header_cache_entries: 4096,
             decode_threads: 0,
+            decoded_tiles_bytes: 64 * 1024 * 1024,
         }
     }
 }
@@ -64,7 +68,14 @@ pub struct RasterStore {
     pub(crate) jp2s: OpenFiles<Jp2>,
     /// decodes JPEG 2000 tiles; without one, JPEG 2000 is unsupported
     pub(crate) jp2_decoder: Option<Arc<dyn TileDecoder>>,
+    /// Decoded tiles of JPEG 2000 files with several bands, so that the reads of a tile's bands
+    /// decode it once. It bridges the bands of one view; the raster cache keeps finished tiles.
+    pub(crate) jp2_tiles: Option<moka::future::Cache<DecodedTileKey, Arc<DecodedTile>>>,
 }
+
+/// A tile of a file in one version, decoded without `reduce` resolutions: location, version,
+/// tile, reduce.
+pub(crate) type DecodedTileKey = (Location, String, u32, u8);
 
 impl RasterStore {
     /// A store without anything cached and without a JPEG 2000 decoder.
@@ -76,6 +87,17 @@ impl RasterStore {
             cogs: OpenFiles::new(config.header_cache_entries, config.cog),
             jp2s: OpenFiles::new(config.header_cache_entries, config.jp2),
             jp2_decoder: None,
+            jp2_tiles: (config.decoded_tiles_bytes > 0).then(|| {
+                moka::future::Cache::builder()
+                    // weighed in KiB, as weights are `u32`
+                    .max_capacity(config.decoded_tiles_bytes / 1024)
+                    .weigher(|_, tile: &Arc<DecodedTile>| {
+                        u32::try_from(tile.bytes() / 1024).unwrap_or(u32::MAX)
+                    })
+                    // the bands of a view are read within moments of each other
+                    .time_to_idle(std::time::Duration::from_secs(10))
+                    .build()
+            }),
         }
     }
 
@@ -92,6 +114,9 @@ impl RasterStore {
         self.source.clear();
         self.cogs.headers.invalidate_all();
         self.jp2s.headers.invalidate_all();
+        if let Some(tiles) = &self.jp2_tiles {
+            tiles.invalidate_all();
+        }
     }
 
     /// The store, decoding JPEG 2000 tiles with `decoder`.

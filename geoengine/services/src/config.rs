@@ -961,6 +961,8 @@ pub struct NativeReaderJp2 {
     pub fetch_kb: u64,
     /// threads of one tile decode
     pub decode_threads: NonZeroU16,
+    /// decoded tiles of files of several bands that are kept, so that a tile's bands decode once
+    pub decoded_cache_mb: u64,
     /// hosts whose files are decoded in the server; `*` is every remote host, `local` the local
     /// files
     pub trusted_hosts: Vec<String>,
@@ -1057,6 +1059,7 @@ impl NativeRasterReader {
                 },
                 header_cache_entries: self.remembered_files,
                 decode_threads: self.decode_threads,
+                decoded_tiles_bytes: self.jp2.decoded_cache_mb * MB,
             },
             jp2_decoding: Jp2Decoding {
                 threads: self.jp2.decode_threads,
@@ -1403,6 +1406,7 @@ mod tests {
             .unwrap();
         let reader: NativeRasterReader = config.get(NativeRasterReader::KEY).unwrap();
         assert_eq!((reader.jp2.fetch_kb, reader.jp2.header_kb), (512, 32));
+        assert_eq!(reader.jp2.decoded_cache_mb, 64);
         assert_eq!(reader.cog.fetch_kb, 256);
     }
 

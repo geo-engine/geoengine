@@ -19,19 +19,18 @@ use crate::error::Result;
 /// Decodes one tile of a JPEG 2000 codestream. A trait, so that decoding can move into another
 /// process without changing the reader.
 pub trait TileDecoder: Send + Sync {
-    /// Decodes component `band` (from 0) of tile `tile` of `codestream` without its `reduce`
-    /// finest resolutions, i.e. at 1 / 2^`reduce` of its size. `location` names the file in
-    /// errors.
+    /// Decodes every component of tile `tile` of `codestream` without its `reduce` finest
+    /// resolutions, i.e. at 1 / 2^`reduce` of its size. `location` names the file in errors.
+    /// All components at once, as a multiple component transform needs them all.
     ///
     /// Fails with `Unsupported` for samples the reader does not handle, and `Invalid` if the
-    /// decoder rejects the bytes or the codestream has no such component.
+    /// decoder rejects the bytes.
     fn decode(
         &self,
         location: &str,
         codestream: &[u8],
         tile: u32,
         reduce: u32,
-        band: u16,
     ) -> Result<DecodedTile>;
 
     /// The threads one decode uses, which the store counts against its decode threads.
@@ -40,13 +39,23 @@ pub trait TileDecoder: Send + Sync {
     }
 }
 
-/// The samples of a decoded tile, row by row.
+/// The samples of a decoded tile, row by row, per component.
 #[derive(Clone, Debug, PartialEq)]
 pub struct DecodedTile {
     /// pixels per row
     pub width: usize,
     /// rows
     pub height: usize,
-    /// `width * height` samples
-    pub pixels: Pixels,
+    /// `width * height` samples of each component, a band each
+    pub bands: Vec<Pixels>,
+}
+
+impl DecodedTile {
+    /// The bytes of its samples.
+    pub fn bytes(&self) -> usize {
+        self.bands
+            .iter()
+            .map(|band| band.len() * band.data_type().size())
+            .sum()
+    }
 }

@@ -22,7 +22,8 @@
 //!   `GEOENGINE_BENCH_DECODE_THREADS`, `GEOENGINE_BENCH_CONNECTIONS`: the native reader's byte
 //!   cache, threads per JPEG 2000 decode, decode threads in all, and connections per host
 //!   (`common::native_reader`). `GEOENGINE_BENCH_JP2_FETCH_KB` what a miss of a JPEG 2000 read
-//!   fetches, default 4096.
+//!   fetches, default 4096. `GEOENGINE_BENCH_JP2_DECODED_MB` the decoded tiles of files of several
+//!   bands that are kept, default 64; 0 keeps none.
 //!
 //! Before each run the GDAL workers, the native reader and the raster cache are empty. The bench
 //! uses no criterion measurement: a run takes seconds and is reported as it is.

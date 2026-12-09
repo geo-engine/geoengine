@@ -45,10 +45,9 @@ impl TileDecoder for OpenJpeg {
         codestream: &[u8],
         tile: u32,
         reduce: u32,
-        band: u16,
     ) -> Result<DecodedTile> {
         let mut errors = String::new();
-        let decoded = decode(codestream, tile, reduce, band, self.threads, &mut errors);
+        let decoded = decode(codestream, tile, reduce, self.threads, &mut errors);
         let invalid = |what: &str| {
             InvalidSnafu {
                 location: location.to_string(),
@@ -61,11 +60,6 @@ impl TileDecoder for OpenJpeg {
             Err(Failure::Setup) => Err(invalid("set up a decoder for")),
             Err(Failure::Header) => Err(invalid("read the header of")),
             Err(Failure::Decode) => Err(invalid("decode")),
-            Err(Failure::Components(n)) => InvalidSnafu {
-                location: location.to_string(),
-                message: format!("JPEG 2000: no band {band} of {n} components in tile {tile}"),
-            }
-            .fail(),
             Err(Failure::Precision(bits)) => UnsupportedSnafu {
                 what: format!("JPEG 2000 samples of {bits} bits ({location})"),
             }
@@ -82,7 +76,6 @@ enum Failure {
     Setup,
     Header,
     Decode,
-    Components(u32),
     Precision(u32),
 }
 
@@ -90,7 +83,6 @@ fn decode(
     codestream: &[u8],
     tile: u32,
     reduce: u32,
-    band: u16,
     threads: u16,
     errors: &mut String,
 ) -> Result<DecodedTile, Failure> {
@@ -122,10 +114,6 @@ fn decode(
             return Err(Failure::Header);
         }
         let image = Image(NonNull::new(image_ptr).ok_or(Failure::Header)?);
-        let components = image.0.as_ref().numcomps;
-        if u32::from(band) >= components {
-            return Err(Failure::Components(components));
-        }
         // after the header, as the factor is checked against the tiles' resolutions
         if ffi::opj_set_decoded_resolution_factor(codec.0.as_ptr(), reduce) == 0
             || ffi::opj_get_decoded_tile(
@@ -138,28 +126,35 @@ fn decode(
             return Err(Failure::Decode);
         }
 
-        // all components are decoded, as a multiple component transform needs them all.
-        // shortcut: each band's read decodes the whole tile again, cache decoded tiles when
-        // reads of several bands of one file are common
-        let component = &*image.0.as_ref().comps.add(usize::from(band));
-        let (width, height) = (component.w as usize, component.h as usize);
-        if component.data.is_null() {
+        let image = image.0.as_ref();
+        if image.comps.is_null() || image.numcomps == 0 {
             return Err(Failure::Decode);
         }
-        let samples = std::slice::from_raw_parts(component.data, width * height);
-        let pixels = match (component.prec, component.sgnd != 0) {
-            (1..=8, false) => Pixels::U8(samples.iter().map(|&s| s as u8).collect()),
-            (1..=8, true) => Pixels::I8(samples.iter().map(|&s| s as i8).collect()),
-            (9..=16, false) => Pixels::U16(samples.iter().map(|&s| s as u16).collect()),
-            (9..=16, true) => Pixels::I16(samples.iter().map(|&s| s as i16).collect()),
-            (17..=31, false) => Pixels::U32(samples.iter().map(|&s| s as u32).collect()),
-            (17..=32, true) => Pixels::I32(samples.to_vec()),
-            (bits, _) => return Err(Failure::Precision(bits)),
-        };
+        let components = std::slice::from_raw_parts(image.comps, image.numcomps as usize);
+        let (width, height) = (components[0].w as usize, components[0].h as usize);
+        let mut bands = Vec::with_capacity(components.len());
+        for component in components {
+            // the header check refuses subsampled components, so all have the tile's size
+            if component.data.is_null()
+                || (component.w as usize, component.h as usize) != (width, height)
+            {
+                return Err(Failure::Decode);
+            }
+            let samples = std::slice::from_raw_parts(component.data, width * height);
+            bands.push(match (component.prec, component.sgnd != 0) {
+                (1..=8, false) => Pixels::U8(samples.iter().map(|&s| s as u8).collect()),
+                (1..=8, true) => Pixels::I8(samples.iter().map(|&s| s as i8).collect()),
+                (9..=16, false) => Pixels::U16(samples.iter().map(|&s| s as u16).collect()),
+                (9..=16, true) => Pixels::I16(samples.iter().map(|&s| s as i16).collect()),
+                (17..=31, false) => Pixels::U32(samples.iter().map(|&s| s as u32).collect()),
+                (17..=32, true) => Pixels::I32(samples.to_vec()),
+                (bits, _) => return Err(Failure::Precision(bits)),
+            });
+        }
         Ok(DecodedTile {
             width,
             height,
-            pixels,
+            bands,
         })
     }
 }
@@ -344,7 +339,7 @@ mod tests {
         for (tile, xy) in (0..9).map(|t| (t, (t as usize % 3, t as usize / 3))) {
             for reduce in 0..3 {
                 let got = decoder
-                    .decode("tiles.j2k", codestream, tile, reduce, 0)
+                    .decode("tiles.j2k", codestream, tile, reduce)
                     .unwrap();
                 let (width, height, want) = gdal_tile(path, xy, reduce);
                 assert_eq!(
@@ -352,7 +347,7 @@ mod tests {
                     (width, height),
                     "tile {tile} reduce {reduce}"
                 );
-                assert_eq!(values(&got.pixels), want, "tile {tile} reduce {reduce}");
+                assert_eq!(values(&got.bands[0]), want, "tile {tile} reduce {reduce}");
             }
         }
     }
@@ -371,9 +366,9 @@ mod tests {
             ((x * 997 + y * 31) % 4096) as i16 - 2048
         });
         let decoded = OpenJpeg::default()
-            .decode("tiles.j2k", &std::fs::read(&signed).unwrap(), 0, 0, 0)
+            .decode("tiles.j2k", &std::fs::read(&signed).unwrap(), 0, 0)
             .unwrap();
-        assert_eq!(decoded.pixels.data_type(), crate::DataType::I16);
+        assert_eq!(decoded.bands[0].data_type(), crate::DataType::I16);
         assert_tiles_equal_gdal(&signed);
     }
 
@@ -421,7 +416,7 @@ mod tests {
                 let cut = [(part.clone(), needed, part_bytes)];
                 let cut = index::cut_out("tiles.jp2", &header, &file, 0, &cut).unwrap();
                 let got = OpenJpeg::default()
-                    .decode("tiles.jp2", &cut, tile, u32::from(reduce), 0)
+                    .decode("tiles.jp2", &cut, tile, u32::from(reduce))
                     .unwrap();
                 let (width, height, want) = gdal_tile(
                     &path,
@@ -433,7 +428,7 @@ mod tests {
                     (width, height),
                     "tile {tile} reduce {reduce}"
                 );
-                assert_eq!(values(&got.pixels), want, "tile {tile} reduce {reduce}");
+                assert_eq!(values(&got.bands[0]), want, "tile {tile} reduce {reduce}");
                 if reduce > 0 {
                     assert!(
                         needed < u64::from(part.length),
@@ -448,13 +443,11 @@ mod tests {
     #[test]
     fn it_rejects_bytes_that_are_no_codestream() {
         let error = OpenJpeg::default()
-            .decode("x.jp2", b"not a codestream", 0, 0, 0)
+            .decode("x.jp2", b"not a codestream", 0, 0)
             .unwrap_err();
         assert!(matches!(error, crate::Error::Invalid { .. }), "{error}");
 
-        let error = OpenJpeg::default()
-            .decode("x.jp2", &[], 0, 0, 0)
-            .unwrap_err();
+        let error = OpenJpeg::default().decode("x.jp2", &[], 0, 0).unwrap_err();
         assert!(matches!(error, crate::Error::Invalid { .. }), "{error}");
     }
 }
