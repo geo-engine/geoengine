@@ -176,6 +176,13 @@
                         "coverage": true,
                         "coverageReporters": ["html", "lcovonly"],
                         "exclude": ["**/*.integration.spec.ts"]
+                    },
+                    "configurations": {
+                        "integration": {
+                            "runnerConfig": "vitest.integration.config.ts",
+                            "include": ["**/*.integration.spec.ts"],
+                            "exclude": []
+                        }
                     }
                 },
                 "lint": {
@@ -337,6 +344,13 @@
                         "coverage": true,
                         "coverageReporters": ["html", "lcovonly"],
                         "exclude": ["**/*.integration.spec.ts"]
+                    },
+                    "configurations": {
+                        "integration": {
+                            "runnerConfig": "vitest.integration.config.ts",
+                            "include": ["**/*.integration.spec.ts"],
+                            "exclude": []
+                        }
                     }
                 },
                 "lint": {
@@ -447,6 +461,13 @@
                         "coverage": true,
                         "coverageReporters": ["html", "lcovonly"],
                         "exclude": ["**/*.integration.spec.ts"]
+                    },
+                    "configurations": {
+                        "integration": {
+                            "runnerConfig": "vitest.integration.config.ts",
+                            "include": ["**/*.integration.spec.ts"],
+                            "exclude": []
+                        }
                     }
                 },
                 "lint": {

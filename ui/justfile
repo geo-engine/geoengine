@@ -56,7 +56,11 @@ test-integration prebuilt="false" filter="": common::_clear
     set -euo pipefail
     # one backend for the tests of all projects
     GEOENGINE_TEST_SKIP_BUILD={{ prebuilt }} node testing/with-geoengine.ts bash -c '
-        for project in common core; do
+        for project in common core eodyssey gis manager; do
+            # the test builder fails for a project without tests
+            if [ -z "$(find "projects/$project" -name "*.integration.spec.ts" -print -quit)" ]; then
+                continue
+            fi
             GEOENGINE_TEST_PROJECT="$project" npx ng test "$project" --configuration=integration --watch=false --no-progress \
                 {{ if filter == "" { "" } else { "--filter=\"" + filter + "\"" } }} || exit 1
         done'
