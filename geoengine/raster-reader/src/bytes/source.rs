@@ -152,6 +152,8 @@ pub struct OpenFile {
     unchanged: Arc<GetOptions>,
     /// the misses of its reads, with `miss_bytes` a multiple of the chunk size
     fetch: Fetch,
+    /// its reads widen a miss only inside these bytes; `None`: anywhere
+    ahead: Option<Range<u64>>,
 }
 
 impl OpenFile {
@@ -173,6 +175,16 @@ impl OpenFile {
     /// What it was opened with.
     pub fn fetch(&self) -> Fetch {
         self.fetch
+    }
+
+    /// This file, with misses of its reads widened only inside `bytes`, e.g. the level a read
+    /// reads. A miss outside `bytes` is still fetched, only not widened.
+    #[must_use]
+    pub fn reading_ahead_within(&self, bytes: Range<u64>) -> Self {
+        Self {
+            ahead: Some(bytes),
+            ..self.clone()
+        }
     }
 }
 
@@ -267,6 +279,7 @@ impl ByteSource {
             size: version.size,
             unchanged: version.unchanged.clone(),
             fetch,
+            ahead: None,
         })
     }
 
@@ -503,8 +516,19 @@ impl ByteSource {
             }
         }
         for run in &mut runs {
-            let low = run.start / per_fetch * per_fetch;
-            let high = ((run.end - 1) / per_fetch * per_fetch + per_fetch - 1).min(last);
+            let mut low = run.start / per_fetch * per_fetch;
+            let mut high = ((run.end - 1) / per_fetch * per_fetch + per_fetch - 1).min(last);
+            if let Some(ahead) = &file.ahead {
+                let (first, last) = (ahead.start / cs, ahead.end.saturating_sub(1) / cs);
+                if run.start > last || run.end - 1 < first {
+                    // outside the bound: only the missing chunks
+                    (low, high) = (run.start, run.end - 1);
+                } else {
+                    // never narrower than the run: its missing chunks are fetched in any case
+                    low = low.max(first).min(run.start);
+                    high = high.min(last).max(run.end - 1);
+                }
+            }
             while run.start > low && self.free(file, downloads, run.start - 1) {
                 run.start -= 1;
             }

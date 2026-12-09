@@ -860,3 +860,54 @@ async fn it_finishes_a_sent_download_and_drops_a_waiting_one_without_readers() {
         "nothing is left of the downloads"
     );
 }
+
+/// A file read ahead within a bound widens a miss inside it only; a miss outside it is fetched
+/// without widening; a file without a bound widens to the aligned fetch size.
+#[tokio::test]
+async fn it_reads_ahead_only_within_the_bound_of_a_read() {
+    let (_dir, server, bytes) = serve(Duration::ZERO);
+    let fetch = Fetch {
+        open_bytes: KIB,
+        miss_bytes: 16 * KIB,
+    };
+    let read = |bounded: bool, range: Range<u64>| {
+        let location = location(&server, "a.bin");
+        let bytes = &bytes;
+        async move {
+            // a source of its own, so that nothing is cached
+            let source = ByteSource::new(config());
+            let file = source.open(&location, fetch).await.unwrap();
+            let file = if bounded {
+                file.reading_ahead_within(20 * KIB..30 * KIB)
+            } else {
+                file
+            };
+            let (read, stats) = source
+                .read(&file, std::slice::from_ref(&range))
+                .await
+                .unwrap();
+            assert_eq!(read[0], bytes[to_usize(range.start)..to_usize(range.end)]);
+            (stats.requests, stats.bytes)
+        }
+    };
+    assert_eq!(
+        read(false, 24 * KIB..25 * KIB).await,
+        (1, 16 * KIB),
+        "aligned window"
+    );
+    assert_eq!(
+        read(true, 24 * KIB..25 * KIB).await,
+        (1, 10 * KIB),
+        "the bound"
+    );
+    assert_eq!(
+        read(true, 40 * KIB..41 * KIB).await,
+        (1, KIB),
+        "outside the bound"
+    );
+    assert_eq!(
+        read(true, 29 * KIB..31 * KIB).await,
+        (1, 11 * KIB),
+        "across its end"
+    );
+}

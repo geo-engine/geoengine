@@ -813,3 +813,142 @@ mod metadata {
         }
     }
 }
+
+/// A read of the coarsest level downloads that level, and of the fetch size around it nothing of
+/// the next level.
+#[tokio::test]
+async fn it_reads_ahead_only_within_the_level_it_reads() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = write::<u16>(
+        dir.path(),
+        "levels.tif",
+        "COG",
+        (2000, 2000),
+        noise_u16,
+        &["COMPRESS=DEFLATE", "BLOCKSIZE=256"],
+        None,
+        false,
+    );
+    let (_served, server) = serve(&[&path]);
+    let store = RasterStore::new(RasterStoreConfig {
+        bytes: ByteSourceConfig {
+            chunk_size: 16 * KIB,
+            ..ByteSourceConfig::default()
+        },
+        cog: Fetch {
+            open_bytes: 16 * KIB,
+            miss_bytes: 1024 * KIB,
+        },
+        ..RasterStoreConfig::default()
+    });
+    let cog = Cog::open(&store, &location(&server, "levels.tif"))
+        .await
+        .unwrap();
+    let coarsest = cog.header().levels.len() - 1;
+    let span = cog.spans[coarsest].clone().unwrap();
+    let next = cog.spans[coarsest - 1].clone().unwrap();
+    assert!(
+        span.end <= next.start,
+        "GDAL writes the coarsest level first"
+    );
+
+    let (columns, rows) = cog.header().levels[coarsest].blocks();
+    let (_, stats) = cog
+        .read_blocks(&store, 0, coarsest, 0..columns, 0..rows)
+        .await
+        .unwrap();
+    let downloaded = stats.bytes + stats.joined_bytes;
+    assert!(
+        downloaded <= span.end - span.start + 2 * 16 * KIB,
+        "{downloaded} bytes for a level of {span:?}, the next is {next:?}"
+    );
+}
+
+/// The bytes and requests of a zoomed-out mosaic view of many files, then a zoom-in on half of
+/// them: all of the coarsest level of 64 files, then one block of the next level of 16, and
+/// another block of it of 16 others. With
+/// the server's sizes for COG. Needs `GEOENGINE_BENCH_DATA` with a Sentinel-2 `B04.tif`; prints
+/// requests and MB. `cargo test -p geoengine-raster-reader --lib -- --ignored --nocapture mosaic`
+#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+#[ignore = "a measurement on a real file"]
+#[allow(
+    clippy::print_stdout,
+    clippy::print_stderr,
+    reason = "a measurement prints what it measured"
+)]
+async fn mosaic_view_and_zoom_in() {
+    let Some(data) = std::env::var_os("GEOENGINE_BENCH_DATA") else {
+        eprintln!("GEOENGINE_BENCH_DATA is not set");
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let names: Vec<String> = (0..64).map(|i| format!("b04_{i}.tif")).collect();
+    for name in &names {
+        std::os::unix::fs::symlink(Path::new(&data).join("B04.tif"), dir.path().join(name))
+            .unwrap();
+    }
+    let server = RangeServer::start(dir.path().into(), std::time::Duration::ZERO);
+    let store = RasterStore::new(RasterStoreConfig {
+        bytes: ByteSourceConfig {
+            chunk_size: 64 * KIB,
+            merge_gap: 1024 * KIB,
+            max_request_size: 16 * 1024 * KIB,
+            cache_size: 4 * 1024 * 1024 * KIB,
+            max_bytes_in_flight: 4 * 1024 * 1024 * KIB,
+            max_bytes_per_read: 1024 * 1024 * KIB,
+            ..ByteSourceConfig::default()
+        },
+        cog: Fetch {
+            open_bytes: 64 * KIB,
+            miss_bytes: 2048 * KIB,
+        },
+        ..RasterStoreConfig::default()
+    });
+    let mut cogs = Vec::new();
+    for name in &names {
+        cogs.push(Cog::open(&store, &location(&server, name)).await.unwrap());
+    }
+    let (opened, opened_bytes) = server.totals();
+    let coarsest = cogs[0].header().levels.len() - 1;
+    let print = |step: &str, (requests, bytes): (u64, u64)| {
+        println!(
+            "{step}: {requests} requests, {:.1} MB",
+            bytes as f64 / 1024.0 / 1024.0
+        );
+    };
+    print("open", (opened, opened_bytes));
+
+    server.reset();
+    let (columns, rows) = cogs[0].header().levels[coarsest].blocks();
+    let reads = cogs
+        .iter()
+        .map(|cog| cog.read_blocks(&store, 0, coarsest, 0..columns, 0..rows));
+    for read in futures::future::join_all(reads).await {
+        read.unwrap();
+    }
+    print(&format!("view of level {coarsest}"), server.totals());
+
+    server.reset();
+    let reads = cogs[..16]
+        .iter()
+        .map(|cog| cog.read_blocks(&store, 0, coarsest - 1, 1..2, 1..2));
+    for read in futures::future::join_all(reads).await {
+        read.unwrap();
+    }
+    print(
+        &format!("zoom-in to level {}, block 1, 1", coarsest - 1),
+        server.totals(),
+    );
+
+    server.reset();
+    let reads = cogs[16..32]
+        .iter()
+        .map(|cog| cog.read_blocks(&store, 0, coarsest - 1, 0..1, 0..1));
+    for read in futures::future::join_all(reads).await {
+        read.unwrap();
+    }
+    print(
+        &format!("zoom-in to level {}, block 0, 0", coarsest - 1),
+        server.totals(),
+    );
+}

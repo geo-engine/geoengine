@@ -35,6 +35,8 @@ pub struct Cog {
     file: OpenFile,
     header: Header,
     ifds: LevelIfds,
+    /// per level: the bytes of its blocks, data and mask, which a read of it reads ahead within
+    spans: Vec<Option<Range<u64>>>,
     endianness: Endianness,
 }
 
@@ -65,10 +67,15 @@ impl Cog {
             .await
             .map_err(|e| from_tiff(&location, e))?;
         let (header, ifds) = header::check(&location, ifds, limits)?;
+        let spans = ifds
+            .iter()
+            .map(|(data, mask)| span(std::iter::once(data).chain(mask)))
+            .collect();
         Ok(Self {
             file,
             header,
             ifds,
+            spans,
             endianness: meta.endianness(),
         })
     }
@@ -164,7 +171,12 @@ impl RasterFile for Cog {
             .fail();
         }
 
-        let reader = TiffReader::new(source, self.file.clone());
+        // what the level's neighbouring blocks need is read ahead, nothing of other levels
+        let file = match self.spans.get(level).cloned().flatten() {
+            Some(span) => self.file.reading_ahead_within(span),
+            None => self.file.clone(),
+        };
+        let reader = TiffReader::new(source, file);
         let blocks: Vec<(u64, u64)> = y
             .clone()
             .flat_map(|by| x.clone().map(move |bx| (bx, by)))
@@ -222,6 +234,23 @@ impl RasterFile for Cog {
             reader.stats(),
         ))
     }
+}
+
+/// The bytes from the first to the end of the last stored block of `ifds`; `None` if they store
+/// none, or if offsets from the file overflow.
+fn span<'a>(ifds: impl Iterator<Item = &'a ImageFileDirectory>) -> Option<Range<u64>> {
+    let mut span: Option<Range<u64>> = None;
+    for ifd in ifds {
+        let (Some(offsets), Some(counts)) = (ifd.tile_offsets(), ifd.tile_byte_counts()) else {
+            continue;
+        };
+        // a block without bytes was never stored (a sparse file)
+        for (&offset, &count) in offsets.iter().zip(counts).filter(|(_, count)| **count > 0) {
+            let end = offset.checked_add(count)?;
+            span = Some(span.map_or(offset..end, |s| s.start.min(offset)..s.end.max(end)));
+        }
+    }
+    span
 }
 
 #[cfg(test)]

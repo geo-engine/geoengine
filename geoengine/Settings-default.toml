@@ -138,7 +138,9 @@ header_kb = 64
 # 1024, 2048 took a quarter to a half fewer requests and 5 to 10% less time for a fifth more bytes;
 # 4096 was no faster. 64 (the chunk size) fetches only the blocks' bytes and was 1.4 to 2.5 times
 # slower. Under load (32 users, 75 ms per request): 4096 as fast with 4% fewer requests for 27%
-# more bytes, 1024 11% slower
+# more bytes, 1024 11% slower. A miss is not widened beyond the level it reads: the coarsest
+# level of a Sentinel-2 COG is its first 0.6 MB, and a zoomed-out view of 64 files downloaded
+# 36 MB with the same requests instead of 124 MB; zooming in then costs up to one request more
 fetch_kb = 2048
 
 [raster.native_reader.jp2]
