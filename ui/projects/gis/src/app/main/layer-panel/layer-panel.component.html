@@ -20,8 +20,9 @@
         <geoengine-layer-list [addAFirstLayerPanelConfig]="addDataConfig()"></geoengine-layer-list>
     </section>
 } @else if (!layoutService.mapMode()) {
-    <button mat-button class="layer-chip" animate.enter="grow-in" (click)="layoutService.setLayerListVisibility(true)">
-        <mat-icon>layers</mat-icon>
+    <!-- a chip on a button, so that it is focusable and opens the panel with the keyboard -->
+    <button mat-chip class="layer-chip" animate.enter="grow-in" (click)="layoutService.setLayerListVisibility(true)">
+        <mat-icon matChipLeadingIcon>layers</mat-icon>
         Layers · {{ layerCount() }}
     </button>
 }

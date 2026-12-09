@@ -31,12 +31,15 @@
     border-bottom: 1px solid var(--mat-sys-outline-variant);
 }
 
+// an elevated chip of M3: the surface and the shadow of the cards, without an outline
 .layer-chip {
     @include card.card;
 
-    height: 44px;
-    padding: 0 1rem 0 0.75rem;
-    border-radius: 22px;
+    // the chip is on a button, whose own border and background must not show
+    border: none;
+    border-radius: var(--mat-sys-corner-small);
+    --mat-chip-outline-width: 0;
+    --mat-chip-elevated-container-color: var(--mat-sys-surface);
 }
 
 // the panel and its chip grow out of their corner when they replace each other
