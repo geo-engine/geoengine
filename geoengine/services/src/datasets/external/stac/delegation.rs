@@ -21,6 +21,8 @@ pub(crate) struct DelegationPolicy {
     pub s3_endpoint: Url,
     pub s3_buckets: Vec<String>,
     pub duration_seconds: u32,
+    #[serde(default = "crate::config::default_renewal_margin_seconds")]
+    pub renewal_margin_seconds: u32,
     #[serde(default)]
     pub roles: Vec<String>,
 }
@@ -48,6 +50,7 @@ impl DelegationPolicy {
             || !is_trusted_https(ted_credentials_url)
             || ted_credentials_url.path() != "/api/v1/credentials"
             || settings.duration_seconds == 0
+            || settings.renewal_margin_seconds >= settings.duration_seconds
             || settings.roles.iter().any(|role| role.trim().is_empty())
             || settings.destinations.iter().any(|destination| {
                 !is_https_origin(&destination.stac_origin)
@@ -107,6 +110,7 @@ impl DelegationPolicy {
             s3_endpoint: destination.s3_endpoint.clone(),
             s3_buckets: destination.s3_buckets.clone(),
             duration_seconds: settings.duration_seconds,
+            renewal_margin_seconds: settings.renewal_margin_seconds,
             roles: settings.roles.clone(),
         }))
     }
@@ -447,9 +451,25 @@ mod tests {
 
         assert_eq!(policy.issuer, issuer);
         assert_eq!(policy.duration_seconds, 3600);
+        assert_eq!(policy.renewal_margin_seconds, 300);
         assert_eq!(policy.roles, [] as [String; 0]);
         assert!(policy.permits_s3_href("s3://eodata/file.tif"));
         assert!(!policy.permits_s3_href("s3://other/file.tif"));
+    }
+
+    #[test]
+    fn it_requires_a_renewal_margin_below_the_grant_lifetime() {
+        let issuer = Url::parse("https://identity.example/realms/eodata").unwrap();
+        let mut settings = settings();
+        settings.duration_seconds = 900;
+        settings.renewal_margin_seconds = 60;
+        let policy = DelegationPolicy::resolve(&settings, &provider(), issuer.clone())
+            .unwrap()
+            .unwrap();
+        assert_eq!(policy.renewal_margin_seconds, 60);
+
+        settings.renewal_margin_seconds = 900;
+        assert!(DelegationPolicy::resolve(&settings, &provider(), issuer).is_err());
     }
 
     #[test]

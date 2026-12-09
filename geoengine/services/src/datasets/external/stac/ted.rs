@@ -22,8 +22,6 @@ use uuid::Uuid;
 type GrantKey = (SessionId, Arc<DelegationPolicy>, Arc<GrantRevision>);
 type CompletedGrantKey = (GrantKey, Uuid);
 
-const MIN_READ_VALIDITY: TimeDelta = TimeDelta::seconds(30);
-
 struct GrantSlot {
     id: Uuid,
     retry_after: Mutex<Option<Instant>>,
@@ -240,7 +238,7 @@ impl TedGrants {
             return Err(unavailable);
         }
         if let Some(grant) = self.grants.get(&completed_key).await
-            && grant.valid_for_read()
+            && grant.valid_for_read(policy)
         {
             return revision
                 .is_current()
@@ -267,7 +265,7 @@ impl TedGrants {
             .await
             .is_some_and(|active| Arc::ptr_eq(&active, &slot))
             || session.validate().await.is_err()
-            || !issued.valid_for_read()
+            || !issued.valid_for_read(policy)
             || !revision.is_current()
         {
             return Err(unavailable);
@@ -282,7 +280,7 @@ impl TedGrants {
                 .await
                 .is_some_and(|active| Arc::ptr_eq(&active, &slot))
             || !revision.is_current()
-            || !issued.valid_for_read()
+            || !issued.valid_for_read(policy)
         {
             self.grants.invalidate(&completed_key).await;
             return Err(unavailable);
@@ -320,7 +318,7 @@ impl TedGrants {
                         warn!("TED grant not issued: the answer is not a grant");
                         IssuanceFailure::terminal()
                     })?;
-                    return Grant::from_response(result).map_err(|_| {
+                    return Grant::from_response(result, policy).map_err(|_| {
                         warn!("TED grant not issued: the grant is incomplete or expires too soon");
                         IssuanceFailure::terminal()
                     });
@@ -382,16 +380,17 @@ fn retry_after(headers: &reqwest::header::HeaderMap) -> Option<Duration> {
 }
 
 impl Grant {
-    fn valid_for_read(&self) -> bool {
-        Self::has_read_validity(self.expires_at)
+    /// Whether the grant can still be used for a read, or should be renewed first.
+    fn valid_for_read(&self, policy: &DelegationPolicy) -> bool {
+        Self::has_read_validity(self.expires_at, policy)
     }
 
-    fn has_read_validity(expires_at: DateTime<Utc>) -> bool {
-        expires_at - Utc::now() >= MIN_READ_VALIDITY
+    fn has_read_validity(expires_at: DateTime<Utc>, policy: &DelegationPolicy) -> bool {
+        expires_at - Utc::now() >= TimeDelta::seconds(policy.renewal_margin_seconds.into())
     }
 
-    fn from_response(value: TedResponse) -> Result<Self, Error> {
-        if !Self::has_read_validity(value.expiration)
+    fn from_response(value: TedResponse, policy: &DelegationPolicy) -> Result<Self, Error> {
+        if !Self::has_read_validity(value.expiration, policy)
             || [
                 &value.access_key_id,
                 &value.secret_access_key,
@@ -480,7 +479,7 @@ mod tests {
             "access_key_id": access_key,
             "secret_access_key": "test-key",
             "session_token": "test-session-token",
-            "expiration": Utc::now() + TimeDelta::minutes(1),
+            "expiration": Utc::now() + TimeDelta::hours(1),
         }))
     }
 
@@ -595,7 +594,8 @@ mod tests {
                 (key, slot.id),
                 Arc::new(Grant {
                     credentials: issued[0].clone(),
-                    expires_at: Utc::now() + TimeDelta::seconds(15),
+                    // less than the default renewal margin of five minutes
+                    expires_at: Utc::now() + TimeDelta::minutes(4),
                 }),
             )
             .await;
@@ -784,6 +784,21 @@ mod tests {
         );
     }
 
+    fn policy_with_margin(renewal_margin_seconds: Option<u32>) -> DelegationPolicy {
+        let mut policy = serde_json::json!({
+            "issuer": "https://issuer.example/realm",
+            "stac_origin": "https://catalog.example/",
+            "ted_credentials_url": "https://ted.example/api/v1/credentials",
+            "s3_endpoint": "https://storage.example/",
+            "s3_buckets": ["data"],
+            "duration_seconds": 3600,
+        });
+        if let Some(margin) = renewal_margin_seconds {
+            policy["renewal_margin_seconds"] = margin.into();
+        }
+        serde_json::from_value(policy).unwrap()
+    }
+
     #[test]
     fn it_rejects_near_expiry_or_incomplete_ted_grants() {
         let response = |expiration, session_token: &str| TedResponse {
@@ -792,9 +807,42 @@ mod tests {
             session_token: session_token.to_owned(),
             expiration,
         };
+        let policy = policy_with_margin(None);
+        assert_eq!(policy.renewal_margin_seconds, 300);
         assert!(
-            Grant::from_response(response(Utc::now() + TimeDelta::seconds(15), "token")).is_err()
+            Grant::from_response(
+                response(Utc::now() + TimeDelta::minutes(4), "token"),
+                &policy
+            )
+            .is_err()
         );
-        assert!(Grant::from_response(response(Utc::now() + TimeDelta::seconds(60), "")).is_err());
+        assert!(
+            Grant::from_response(
+                response(Utc::now() + TimeDelta::minutes(10), "token"),
+                &policy
+            )
+            .is_ok()
+        );
+        assert!(
+            Grant::from_response(response(Utc::now() + TimeDelta::minutes(10), ""), &policy)
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn it_renews_ted_grants_with_the_configured_margin() {
+        let policy = policy_with_margin(Some(30));
+        let grant = |remaining| Grant {
+            credentials: S3ReadCredentials {
+                access_key: "key".to_owned(),
+                secret_key: "secret".to_owned(),
+                session_token: "token".to_owned(),
+            },
+            expires_at: Utc::now() + remaining,
+        };
+
+        assert!(grant(TimeDelta::minutes(1)).valid_for_read(&policy));
+        assert!(!grant(TimeDelta::seconds(15)).valid_for_read(&policy));
+        assert!(!grant(TimeDelta::minutes(1)).valid_for_read(&policy_with_margin(None)));
     }
 }

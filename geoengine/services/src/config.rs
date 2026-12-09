@@ -858,6 +858,9 @@ pub(crate) struct DelegationSettings {
     pub(crate) ted_credentials_url: Option<Url>,
     #[serde(default = "default_duration_seconds")]
     pub(crate) duration_seconds: u32,
+    /// Renew a TED grant once less than this remains before its expiration.
+    #[serde(default = "default_renewal_margin_seconds")]
+    pub(crate) renewal_margin_seconds: u32,
     #[serde(default)]
     pub(crate) roles: Vec<String>,
     #[serde(default)]
@@ -866,6 +869,10 @@ pub(crate) struct DelegationSettings {
 
 fn default_duration_seconds() -> u32 {
     3600
+}
+
+pub(crate) fn default_renewal_margin_seconds() -> u32 {
+    300
 }
 
 #[derive(Debug, Deserialize)]

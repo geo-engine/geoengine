@@ -493,6 +493,8 @@ broker_provider = "wildlive-portal"
 [stac_delegation]
 # ted_credentials_url = "https://ted.example/api/v1/credentials"
 # duration_seconds = 3600
+# renew a grant once less than this remains; must be less than duration_seconds
+# renewal_margin_seconds = 300
 # roles = []
 
 # [[stac_delegation.destinations]]

@@ -35,6 +35,7 @@ Configure TED once in `Settings.toml` and list the approved STAC origin and S3 e
 [stac_delegation]
 ted_credentials_url = "https://ted.example/api/v1/credentials"
 duration_seconds = 3600
+renewal_margin_seconds = 300
 
 [[stac_delegation.destinations]]
 stac_origin = "https://catalog.example"
@@ -46,7 +47,7 @@ Geo Engine automatically delegates access for signed-in OIDC users when both of 
 
 Signed-in and anonymous callers who pass Geo Engine’s access checks can share completed raster results according to the existing cache settings. S3 reads for an approved destination use the shared GDAL pool. Identical concurrent GDAL reads use the first caller’s credentials, and successful file headers and blocks can be reused across credentials. Delegated STAC search results remain scoped to the login session. Cacheable HTTP responses retain Geo Engine’s private cache policy.
 
-Sign in again before trying delegation with a session created before the migration. Before enabling a destination in production, verify the login client's bearer audiences and TED entitlement in staging. Deployments that require S3 endpoint confinement can restrict worker egress. GDAL handles redirects through its direct S3 client. Geo Engine requests a lifetime of one hour by default, uses the expiration returned by TED, and renews grants with less than 30 seconds remaining when preparing source loading information or probing a file. A single source query can outlast the grant selected for it.
+Sign in again before trying delegation with a session created before the migration. Before enabling a destination in production, verify the login client's bearer audiences and TED entitlement in staging. Deployments that require S3 endpoint confinement can restrict worker egress. GDAL handles redirects through its direct S3 client. Geo Engine requests a lifetime of one hour by default, uses the expiration returned by TED, and renews grants with less than `renewal_margin_seconds` remaining (five minutes by default) when preparing source loading information or probing a file. The margin must be less than `duration_seconds`. A single source query that takes longer than the margin can outlast the grant selected for it.
 
 ## Tests & Formatting
 
