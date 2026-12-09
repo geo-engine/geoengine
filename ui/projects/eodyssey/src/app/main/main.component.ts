@@ -25,8 +25,10 @@ import {MatSidenavModule} from '@angular/material/sidenav';
 import {MatToolbar, MatToolbarModule} from '@angular/material/toolbar';
 import {MatTooltipModule} from '@angular/material/tooltip';
 import {isActive, Router, RouterModule} from '@angular/router';
+import type Polygon from 'ol/geom/Polygon';
 import {unByKey} from 'ol/Observable';
-import {Layer, LayersService, Time, UserService, UUID} from '@geoengine/common';
+import {firstValueFrom} from 'rxjs';
+import {Layer, LayersService, RasterLayerMetadata, Time, UserService, UUID} from '@geoengine/common';
 import {
     FootprintsService,
     ProjectService,
@@ -41,9 +43,9 @@ import {
 import {mapExtentMaxResolution, zoomBelowResolution} from './map-extent';
 import {MeasureDirective, MeasurementType} from './measure.directive';
 import {AppConfig} from '../app-config.service';
+import {dataBoundsOutline, viewportOutsideBounds} from './data-bounds';
+import type {MapViewport} from './data-bounds';
 import {addCitationToMapImage} from './map-image-export';
-import {viewportOutsideCoverage} from '../layers/coverage';
-import type {MapViewport} from '../layers/coverage';
 import {formatDate} from '../layers/format-date';
 import {EOdysseyLayerService} from '../layers/layers.service';
 
@@ -138,19 +140,38 @@ export class MainComponent {
     private readonly mapRotation = signal(0);
     private readonly mapViewport = signal<MapViewport | undefined>(undefined);
     private readonly destroyRef = inject(DestroyRef);
-    /**
-     * The region whose data the map shows, if the view lies wholly outside its coverage: the region of the imagery, or the
-     * selected one while only its data availability is shown.
-     */
+    /** The layer whose data the map shows, with its region: the imagery, or the selected one while only its data availability is shown. */
+    private readonly shownData = computed(() => {
+        const layer = this.tileLayer();
+        if (!layer || (!layer.isVisible && !this.footprintsService.overlayVisible())) return undefined;
+        const variant = layer.isVisible ? this.eodysseyLayerService.appliedVariant() : this.eodysseyLayerService.selectedVariant();
+        return variant && {dataConnectorId: layer.dataConnectorId, layerId: layer.layerId, variant};
+    });
+    private readonly dataBoundsRequest = computed(
+        () => {
+            const shown = this.shownData();
+            const projection = this.mapViewport()?.projection.getCode();
+            return shown && projection ? {dataConnectorId: shown.dataConnectorId, layerId: shown.layerId, projection} : undefined;
+        },
+        {equal: (a, b) => a?.dataConnectorId === b?.dataConnectorId && a?.layerId === b?.layerId && a?.projection === b?.projection},
+    );
+    /** Where the data of the shown layer can ever be on the map, see `dataBoundsOutline`. */
+    private readonly dataBounds = resource({
+        params: () => this.dataBoundsRequest(),
+        loader: async ({params}): Promise<{layerId: string; dataConnectorId: string; outline?: Polygon}> => ({
+            dataConnectorId: params.dataConnectorId,
+            layerId: params.layerId,
+            outline: await this.loadDataBounds(params.dataConnectorId, params.layerId, params.projection),
+        }),
+    });
+    /** The region whose data the map shows, if no data of it can ever be in the view. */
     private readonly outOfBoundsVariant = computed(() => {
-        const layers = this.eodysseyLayerService;
-        const variant = this.mapTileLayer()
-            ? layers.appliedVariant()
-            : this.footprintsService.overlayVisible()
-              ? layers.selectedVariant()
-              : undefined;
+        const shown = this.shownData();
         const viewport = this.mapViewport();
-        return variant?.coverage && viewport && viewportOutsideCoverage(variant.coverage, viewport) ? variant : undefined;
+        const bounds = this.dataBounds.hasValue() ? this.dataBounds.value() : undefined;
+        // the bounds of a layer shown before must not stand for the current one while its bounds load
+        if (!shown || !viewport || bounds?.layerId !== shown.layerId || bounds.dataConnectorId !== shown.dataConnectorId) return undefined;
+        return bounds.outline && viewportOutsideBounds(bounds.outline, viewport) ? shown.variant : undefined;
     });
     /** The exclusive map resolution cutoff shared by imagery and footprint polygons. */
     readonly maxResolution = computed(() => mapExtentMaxResolution(this.tileLayer()?.maxMapExtent, this.mapSize(), this.mapRotation()));
@@ -421,6 +442,18 @@ export class MainComponent {
         } finally {
             this.mapImageLoading.set(false);
         }
+    }
+
+    /** The bounds of the layer's result descriptor as an outline in the map projection. */
+    private async loadDataBounds(dataConnectorId: string, layerId: string, mapProjection: string): Promise<Polygon | undefined> {
+        const processingGraphId = await this.layersService.registerAndGetLayerProcessingGraphId(dataConnectorId, layerId);
+        const metadata = await this.layersService.getProcessingGraphIdMetadata(processingGraphId);
+        if (!(metadata instanceof RasterLayerMetadata)) return undefined;
+        const srs = metadata.spatialReference.srsString;
+        // also makes the layer's spatial reference known to OpenLayers
+        const specification = await firstValueFrom(this.spatialReferenceService.getSpatialReferenceSpecification(srs));
+        const bounds = metadata.spatialGrid.bbox();
+        return dataBoundsOutline([bounds.xmin, bounds.ymin, bounds.xmax, bounds.ymax], specification.extent, srs, mapProjection);
     }
 
     /** The loaded date with scenes nearest to the selected one, the later one of two as near. */

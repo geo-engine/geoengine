@@ -12,10 +12,12 @@ import {provideRouter} from '@angular/router';
 import OlLayerVector from 'ol/layer/Vector';
 import OlMap from 'ol/Map';
 import {fromLonLat} from 'ol/proj';
+import {register} from 'ol/proj/proj4';
 import View from 'ol/View';
+import proj4 from 'proj4';
 import {of} from 'rxjs';
 import {afterEach, beforeEach, describe, expect, it, Mock, vi} from 'vitest';
-import {LayersService, SpatialReference, Time, UserService} from '@geoengine/common';
+import {BoundingBox2D, LayersService, RasterLayerMetadata, SpatialReference, Time, UserService} from '@geoengine/common';
 import {
     CoreModule,
     DEFAULT_CORE_CONFIG,
@@ -28,7 +30,6 @@ import {
 } from '@geoengine/core';
 import {AppConfig} from '../app-config.service';
 import {MainComponent} from './main.component';
-import {parseCoverage} from '../layers/coverage';
 import type {DataSourceVariant} from '../layers/data-sources';
 import {EOdysseyLayerService} from '../layers/layers.service';
 
@@ -39,10 +40,25 @@ describe('EOdyssey debug reprojection', () => {
     let map: OlMap;
     let view: View;
     const selectMapCenterVariant = vi.fn();
+    /** The spatial reference of the layer's result descriptor, a northern UTM zone. */
+    let layerSrs: string;
+    /** A result descriptor with the grid of the EDV mappings, which covers all UTM coordinates of a zone. */
+    const metadata = (): RasterLayerMetadata =>
+        Object.assign(Object.create(RasterLayerMetadata.prototype) as RasterLayerMetadata, {
+            spatialReference: new SpatialReference(layerSrs),
+            spatialGrid: {bbox: (): BoundingBox2D => new BoundingBox2D([0, 0, 1_000_000, 10_000_000])},
+        });
+    /** Like the real service, registers the projection with OpenLayers; the extent is the zone's projected area of use. */
+    const specification = (srs: string): unknown => {
+        proj4.defs(srs, `+proj=utm +zone=${Number(srs.slice(-2))} +datum=WGS84 +units=m +no_defs`);
+        register(proj4);
+        return of({extent: [166_021.44, 0, 833_978.56, 9_329_005.18]});
+    };
 
     beforeEach(async () => {
         rateLimited = signal(false);
         selectMapCenterVariant.mockClear();
+        layerSrs = 'EPSG:32632';
         vi.stubGlobal(
             'ResizeObserver',
             class {
@@ -95,8 +111,14 @@ describe('EOdyssey debug reprojection', () => {
                         isGuestUserStream: vi.fn().mockReturnValue(of(true)),
                     },
                 },
-                {provide: SpatialReferenceService, useValue: {reprojectExtent: vi.fn()}},
-                {provide: LayersService, useValue: {registerAndGetLayerProcessingGraphId: vi.fn().mockResolvedValue('graph')}},
+                {provide: SpatialReferenceService, useValue: {reprojectExtent: vi.fn(), getSpatialReferenceSpecification: specification}},
+                {
+                    provide: LayersService,
+                    useValue: {
+                        registerAndGetLayerProcessingGraphId: vi.fn().mockResolvedValue('graph'),
+                        getProcessingGraphIdMetadata: vi.fn(() => Promise.resolve(metadata())),
+                    },
+                },
                 {
                     provide: FootprintsService,
                     useValue: {
@@ -255,23 +277,21 @@ describe('EOdyssey debug reprojection', () => {
         expect(fixture.componentInstance.maxResolution()).toBeCloseTo(1400);
     });
 
-    it('uses the map notice for a disjoint view and offers a region covering the map center', () => {
+    it('uses the map notice where the data can never be and offers a region covering the map center', async () => {
         const layers = TestBed.inject(EOdysseyLayerService);
         const appliedVariant = layers.appliedVariant as WritableSignal<DataSourceVariant | undefined>;
         const centerVariant = layers.mapCenterVariantKey as WritableSignal<string | undefined>;
-        appliedVariant.set({
-            key: 'EPSG:32632',
-            name: 'UTM 32N',
-            crs: 'EPSG:32632',
-            collectionId: 'region-32',
-            coverage: parseCoverage('{"type":"Polygon","coordinates":[[[6,0],[12,0],[12,84],[6,84],[6,0]]]}'),
-        });
+        appliedVariant.set({key: 'EPSG:32632', name: 'UTM 32N', crs: 'EPSG:32632', collectionId: 'region-32'});
         const element = fixture.nativeElement as HTMLElement;
+        // past zone 32, which ends at 12° E, but within the area of use of its coordinates
         view.setCenter(fromLonLat([13, 51]));
+        view.setResolution(100);
+        fixture.detectChanges();
+        await fixture.whenStable();
         fixture.detectChanges();
         expect(element.querySelector('.map-notice')).toBeNull();
 
-        view.setResolution(100);
+        view.setCenter(fromLonLat([16, 51]));
         fixture.detectChanges();
         expect(element.querySelector('.map-notice .notice-title')?.textContent).toBe('No imagery of UTM 32N here');
         expect(element.querySelector('.map-notice .notice-detail')?.textContent).toBe('The selected region does not reach this view.');
@@ -284,22 +304,18 @@ describe('EOdyssey debug reprojection', () => {
         action?.click();
         expect(selectMapCenterVariant).toHaveBeenCalledOnce();
 
-        map.setSize([3000, 700]);
+        map.setSize([8000, 700]);
         fixture.detectChanges();
         expect(element.querySelector('.map-notice')).toBeNull();
     });
 
-    it('uses the selected region for the notice while only the data availability is shown', () => {
-        const layers = TestBed.inject(EOdysseyLayerService) as unknown as {mapTileLayer: Mock};
+    it('uses the selected region for the notice while only the data availability is shown', async () => {
+        const layers = TestBed.inject(EOdysseyLayerService) as unknown as {mapTileLayer: Mock; selectedPreset: Mock};
         layers.mapTileLayer.mockReturnValue(undefined);
+        layers.selectedPreset.mockReturnValue({connectorId: 'data', layerId: 'layer-29'});
+        layerSrs = 'EPSG:32629';
         const selectedVariant = TestBed.inject(EOdysseyLayerService).selectedVariant as WritableSignal<DataSourceVariant | undefined>;
-        selectedVariant.set({
-            key: 'EPSG:32629',
-            name: 'UTM 29N',
-            crs: 'EPSG:32629',
-            collectionId: 'region-29',
-            coverage: parseCoverage('{"type":"Polygon","coordinates":[[[-12,0],[-6,0],[-6,84],[-12,84],[-12,0]]]}'),
-        });
+        selectedVariant.set({key: 'EPSG:32629', name: 'UTM 29N', crs: 'EPSG:32629', collectionId: 'region-29'});
         (TestBed.inject(EOdysseyLayerService).mapCenterVariantKey as WritableSignal<string | undefined>).set('EPSG:32633');
         const footprints = TestBed.inject(FootprintsService);
         // even where the dates say that there are no scenes
@@ -308,10 +324,14 @@ describe('EOdyssey debug reprojection', () => {
         view.setCenter(fromLonLat([9, 50]));
         view.setResolution(100);
         fixture.detectChanges();
+        await fixture.whenStable();
+        fixture.detectChanges();
         // nothing of the data source on the map
         expect(element.querySelector('.map-notice')).toBeNull();
 
         footprints.overlayVisible.set(true);
+        fixture.detectChanges();
+        await fixture.whenStable();
         fixture.detectChanges();
         expect(element.querySelector('.map-notice .notice-title')?.textContent).toBe('No imagery of UTM 29N here');
         expect(element.querySelector('.map-notice .notice-action')?.textContent?.trim()).toBe('Switch to UTM 33N');
