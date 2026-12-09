@@ -1025,3 +1025,145 @@ mod decoded {
         assert!((1..=4).contains(&full.requests), "{full:?}");
     }
 }
+
+/// A file without a tile index of 512 tiles, of which the first half hold next to nothing: a
+/// tile's place is not where tiles of one size would put it.
+#[tokio::test]
+async fn it_finds_a_tile_among_many_uneven_ones_with_few_requests() {
+    let dir = tempfile::tempdir().unwrap();
+    let uneven = |x: usize, y: usize| {
+        if y < 4096 {
+            0
+        } else {
+            (x.wrapping_mul(2_654_435_761) ^ y.wrapping_mul(40_503)) as u8
+        }
+    };
+    let path = write_jpeg2000(
+        dir.path(),
+        "uneven.jp2",
+        (4096, 8192),
+        1,
+        uneven,
+        &["BLOCKXSIZE=256", "BLOCKYSIZE=256", "TLM=NO"],
+    );
+    let (_, parts) = tile_parts_of(&std::fs::read(&path).unwrap());
+    assert_eq!(parts.len(), 512);
+    let (_served, server) = serve(&[&path]);
+
+    for (column, row) in [
+        (8, 24),
+        (15, 31),
+        (3, 5),
+        (0, 17),
+        (12, 20),
+        (5, 28),
+        (0, 16),
+    ] {
+        let store = store(Arc::new(crate::OpenJpeg::default()));
+        let jp2 = Jp2::open(&store, &location(&server, "uneven.jp2"))
+            .await
+            .unwrap();
+        let (_, stats) = jp2
+            .read_blocks(&store, 0, 0, column..column + 1, row..row + 1)
+            .await
+            .unwrap();
+        assert!(stats.requests <= 5, "tile {column}, {row}: {stats:?}");
+    }
+}
+
+/// What it costs to reach tiles of real files without a tile index, with the server's sizes: a
+/// tile alone in a file not read before, all tiles of the coarsest level's first block, and every
+/// tile in order. Needs `GEOENGINE_BENCH_NO_TLM` with a folder of Sentinel-2 files of processing
+/// baselines before N0512; prints requests and MB.
+/// `cargo test -p geoengine-raster-reader --lib -- --ignored --nocapture tile_search`
+#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+#[ignore = "a measurement on real files"]
+#[allow(
+    clippy::print_stdout,
+    clippy::print_stderr,
+    reason = "a measurement prints what it measured"
+)]
+async fn tile_search_without_a_tile_index() {
+    let Some(data) = std::env::var_os("GEOENGINE_BENCH_NO_TLM") else {
+        eprintln!("GEOENGINE_BENCH_NO_TLM is not set");
+        return;
+    };
+    let server = crate::test_server::RangeServer::start(data.clone().into(), Default::default());
+    let new_store = || {
+        RasterStore::new(RasterStoreConfig {
+            bytes: ByteSourceConfig {
+                chunk_size: 64 * KIB,
+                ..ByteSourceConfig::default()
+            },
+            jp2: Fetch {
+                open_bytes: 64 * KIB,
+                miss_bytes: 4096 * KIB,
+            },
+            ..RasterStoreConfig::default()
+        })
+        .with_jp2_decoder(Arc::new(crate::OpenJpeg::default()))
+    };
+    let mut names: Vec<String> = std::fs::read_dir(&data)
+        .unwrap()
+        .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
+        .filter(|name| Path::new(name).extension().is_some_and(|e| e == "jp2"))
+        .collect();
+    names.sort();
+    let mb = |bytes: u64| bytes as f64 / 1e6;
+    for name in names {
+        let place = location(&server, &name);
+        let (columns, rows) = {
+            let store = new_store();
+            let jp2 = Jp2::open(&store, &place).await.unwrap();
+            jp2.header().levels[0].blocks()
+        };
+        println!("{name}: {columns} x {rows} tiles");
+        let (mut requests, mut bytes) = (Vec::new(), 0);
+        for tile in (0..columns * rows).step_by(7) {
+            let store = new_store();
+            let jp2 = Jp2::open(&store, &place).await.unwrap();
+            let (column, row) = (tile % columns, tile / columns);
+            let (_, stats) = jp2
+                .read_blocks(&store, 0, 0, column..column + 1, row..row + 1)
+                .await
+                .unwrap();
+            requests.push(stats.requests);
+            bytes += stats.bytes;
+        }
+        println!(
+            "  a tile alone, every 7th: requests {requests:?}, sum {}, {:.1} MB",
+            requests.iter().sum::<u64>(),
+            mb(bytes)
+        );
+
+        let store = new_store();
+        let jp2 = Jp2::open(&store, &place).await.unwrap();
+        let coarsest = jp2.header().levels.len() - 1;
+        let (_, stats) = jp2
+            .read_blocks(&store, 0, coarsest, 0..1, 0..1)
+            .await
+            .unwrap();
+        println!(
+            "  first block of level {coarsest}: {} requests, {:.1} MB",
+            stats.requests,
+            mb(stats.bytes)
+        );
+
+        let store = new_store();
+        let jp2 = Jp2::open(&store, &place).await.unwrap();
+        let (mut requests, mut bytes) = (0, 0);
+        for tile in 0..columns * rows {
+            let (column, row) = (tile % columns, tile / columns);
+            let (_, stats) = jp2
+                .read_blocks(&store, 0, 0, column..column + 1, row..row + 1)
+                .await
+                .unwrap();
+            requests += stats.requests;
+            bytes += stats.bytes;
+        }
+        println!(
+            "  every tile in order: {requests} requests, {:.1} MB",
+            mb(bytes)
+        );
+    }
+}
