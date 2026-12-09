@@ -232,7 +232,7 @@ fn geo_transform(ifd: &ImageFileDirectory) -> Option<[f64; 6]> {
 /// The dataset's metadata as GDAL reports it in the default domain: `AREA_OR_POINT` from the
 /// raster type `GeoKey`, then the items of the `GDAL_METADATA` tag.
 fn metadata(ifd: &ImageFileDirectory) -> Vec<MetadataItem> {
-    let mut items = ifd.gdal_metadata().map(metadata_items).unwrap_or_default();
+    let mut items = ifd.gdal_metadata().map_or_default(metadata_items);
     let raster_type = ifd.geo_key_directory().and_then(|keys| keys.raster_type);
     let area_or_point = match raster_type {
         Some(PIXEL_IS_POINT) => Some("Point"),
