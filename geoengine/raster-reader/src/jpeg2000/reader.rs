@@ -839,7 +839,7 @@ fn opaque(alpha: &Pixels) -> Vec<bool> {
 }
 
 /// The levels as GDAL lists them: one per dropped resolution while the level before is larger
-/// than 128 pixels in either direction, each with the tile as block. The tiles must halve evenly,
+/// than 128 pixels in either direction and the tiles halve evenly, each with the tile as block,
 /// so that a block of every level is one tile. An image smaller than its one tile has the level
 /// as block. GDAL picks other blocks for tiles under 32 pixels and for one tile over 1024 pixels
 /// (`jp2opjlikedataset.cpp`); these files are `Unsupported`.
@@ -884,8 +884,9 @@ fn levels(location: &str, main: &MainHeader) -> Result<Vec<Level>> {
             break;
         }
         let d = 1_u64 << n;
+        // GDAL lists no level whose tiles would not halve evenly
         if !smaller_than_tile && (tile_width % d != 0 || tile_height % d != 0) {
-            return unsupported(location, "tiles that do not halve evenly at every level");
+            break;
         }
         levels.push(level(d));
     }

@@ -87,6 +87,12 @@ async fn it_lists_the_levels_and_blocks_gdal_does() {
             (100, 90),
             ["BLOCKXSIZE=64", "BLOCKYSIZE=64", "RESOLUTIONS=3"],
         ),
+        // tiles of 75 by 65 pixels at the third level: GDAL lists no further one
+        (
+            "f.jp2",
+            (600, 520),
+            ["BLOCKXSIZE=300", "BLOCKYSIZE=260", "RESOLUTIONS=5"],
+        ),
         // smaller than its one tile: the level is the block
         (
             "e.jp2",
