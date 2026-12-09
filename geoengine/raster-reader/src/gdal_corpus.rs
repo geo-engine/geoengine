@@ -4,14 +4,16 @@
 //! The rule for every TIFF and JPEG 2000 file there: either the reader gives what GDAL gives
 //! (levels, block sizes, bands, every pixel and mask of every level, and the georeference and
 //! nodata where it reports them), or it refuses the file with an error that leaves it to GDAL.
-//! Never other pixels, never a panic, never a hang. GDAL reads the files over HTTP from the same
-//! range server, without sidecar files, as the workers read remote files.
+//! Never other pixels, never a panic, never a hang. Both read the files twice, without sidecar
+//! files: over HTTP from the same range server, as the workers read remote files, and from the
+//! disk.
 //!
 //! Ignored, as the files are not in this repository. `just backend test-raster-reader-gdal-corpus`
 //! fetches them and runs it; with a checkout at hand:
 //! `GEOENGINE_GDAL_AUTOTEST=<gdal>/autotest cargo test -p geoengine-raster-reader --lib -- --ignored --nocapture gdal_corpus`
 
 use crate::bytes::{ByteSourceConfig, Fetch};
+use crate::bytes::{Location, StoreOptions};
 use crate::raster::HeaderLimits;
 use crate::test_data::{location, values};
 use crate::test_server::RangeServer;
@@ -168,19 +170,19 @@ fn gdal_levels(dataset: &Dataset) -> Option<Vec<(u64, u64, u64, u64)>> {
     Some(levels)
 }
 
-/// Reads the file at `url` as `F` and compares it with GDAL.
+/// Reads the file at `location` as `F` and compares it with GDAL's reading of `gdal_path`.
 #[allow(clippy::float_cmp, reason = "the stored values, exactly")]
 async fn compare<F: RasterFile>(
     store: &RasterStore,
-    server: &RangeServer,
-    name: &str,
+    gdal_path: &str,
+    location: &Location,
     format: Format,
 ) -> Outcome {
-    let gdal = match gdal_open(&server.vsicurl_path(name), format) {
+    let gdal = match gdal_open(gdal_path, format) {
         Ok(gdal) => gdal,
         Err(error) => return Outcome::NotForGdal(format!("open: {error}")),
     };
-    let ours = match F::open(store, &location(server, name)).await {
+    let ours = match F::open(store, location).await {
         Ok(file) => file,
         Err(error) if leaves_to_gdal(&error) => return Outcome::Refused(error.to_string()),
         Err(error) => return Outcome::Differs(format!("open failed: {error}")),
@@ -352,26 +354,48 @@ async fn gdal_corpus() {
         eprintln!("GEOENGINE_GDAL_AUTOTEST is not set");
         return;
     };
-    let autotest = PathBuf::from(autotest);
-    // as the workers read remote files: no listing of the directory, so no sidecar files
-    gdal::config::set_config_option("GDAL_DISABLE_READDIR_ON_OPEN", "EMPTY_DIR").unwrap();
+    let autotest = PathBuf::from(autotest).canonicalize().unwrap();
     let server = Arc::new(RangeServer::start(autotest.clone(), Duration::ZERO));
-    let store = Arc::new(store());
+    let mut wrong = 0;
+    // as the workers read remote files: no listing of the directory, so no sidecar files. The
+    // reader reads a file alone; the source leaves local files with sidecar files to GDAL.
+    gdal::config::set_config_option("GDAL_DISABLE_READDIR_ON_OPEN", "EMPTY_DIR").unwrap();
+    for remote in [true, false] {
+        println!("{}", if remote { "over HTTP" } else { "from the disk" });
+        wrong += run(&autotest, &server, remote).await;
+    }
+    assert_eq!(
+        wrong, 0,
+        "files read otherwise than GDAL reads them, or that panicked or hung"
+    );
+}
 
+/// Compares every file below `autotest`, read over HTTP from `server` or from the disk, prints
+/// what became of them and returns how many are wrong.
+#[allow(clippy::print_stdout, reason = "the test reports what it found")]
+async fn run(autotest: &Path, server: &Arc<RangeServer>, remote: bool) -> usize {
+    let store = Arc::new(store());
     let mut outcomes = Vec::new();
     for dir in ["gcore/data", "gdrivers/data"] {
         for (path, format) in files(&autotest.join(dir)) {
             let name = path
-                .strip_prefix(&autotest)
+                .strip_prefix(autotest)
                 .unwrap()
                 .to_str()
                 .unwrap()
                 .to_string();
-            let (store, server, task_name) = (store.clone(), server.clone(), name.clone());
+            let (gdal_path, place) = if remote {
+                (server.vsicurl_path(&name), location(server, &name))
+            } else {
+                let path = path.to_str().unwrap().to_string();
+                let place = Location::parse(&path, StoreOptions::default()).unwrap();
+                (path, place)
+            };
+            let store = store.clone();
             let task = tokio::spawn(async move {
                 match format {
-                    Format::Cog => compare::<Cog>(&store, &server, &task_name, format).await,
-                    Format::Jp2 => compare::<Jp2>(&store, &server, &task_name, format).await,
+                    Format::Cog => compare::<Cog>(&store, &gdal_path, &place, format).await,
+                    Format::Jp2 => compare::<Jp2>(&store, &gdal_path, &place, format).await,
                 }
             });
             let outcome = match tokio::time::timeout(Duration::from_secs(120), task).await {
@@ -420,8 +444,5 @@ async fn gdal_corpus() {
             }
         }
     }
-    assert_eq!(
-        wrong, 0,
-        "files read otherwise than GDAL reads them, or that panicked or hung"
-    );
+    wrong
 }
