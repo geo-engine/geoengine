@@ -100,6 +100,7 @@ pub(super) fn check(
         }),
         bands,
         has_mask: !masks.is_empty(),
+        mask_is_alpha: false,
         metadata: metadata(first),
     };
     let ifds = levels

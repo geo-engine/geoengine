@@ -813,6 +813,7 @@ mod metadata {
             epsg: None,
             bands: 1,
             has_mask: false,
+            mask_is_alpha: false,
             metadata: items,
         };
         assert_eq!(header.band_role(0, "scale"), Some("0.0001"));

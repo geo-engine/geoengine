@@ -395,7 +395,7 @@ mod tests {
             &[&TILES[..], &["PLT=YES"]].concat(),
         );
         let file = std::fs::read(&path).unwrap();
-        let start = done(index::codestream_start("tiles.jp2", &file));
+        let start = done(index::codestream("tiles.jp2", &file, file.len() as u64)).start;
         let header = done(index::main_header(
             "tiles.jp2",
             &file,
@@ -406,7 +406,13 @@ mod tests {
 
         let mut at = header.first_tile_part;
         for tile in 0..9_u32 {
-            let part = done(index::tile_part("tiles.jp2", &file, 0, at));
+            let part = done(index::tile_part(
+                "tiles.jp2",
+                &file,
+                0,
+                at,
+                file.len() as u64 - 2,
+            ));
             assert_eq!(u32::from(part.tile), tile);
             assert!(!part.packets.is_empty(), "GDAL writes packet lengths");
             let part_bytes = &file[usize::try_from(at).unwrap()..];

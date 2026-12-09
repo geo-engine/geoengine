@@ -72,6 +72,10 @@ pub struct Jp2 {
     longest: AtomicU32,
     /// the most tile-parts a tile was seen to have, so that a search window reaches past a tile
     most_parts: AtomicU32,
+    /// the offset of the codestream's end marker, where a last tile-part without length ends
+    eoc: u64,
+    /// the component that is the alpha band, which GDAL also reads as mask of the other bands
+    alpha: Option<u16>,
 }
 
 /// Start and length of tile-parts.
@@ -124,22 +128,23 @@ impl Jp2 {
         let size = file.size();
         let mut have = Bytes::new();
         let mut want = file.fetch().open_bytes.min(size);
-        let main = loop {
+        let (main, eoc) = loop {
             if want > size {
                 return invalid(&location, "the file ends inside its header");
             }
             if want > have.len() as u64 {
                 have = read_one(source, &file, 0..want, &mut stats).await?;
             }
-            let start = match index::codestream_start(&location, &have)? {
-                Parse::Done(start) => start,
+            let codestream = match index::codestream(&location, &have, size)? {
+                Parse::Done(codestream) => codestream,
                 Parse::Need(n) => {
                     want = n.max(want * 2).min(size.max(n));
                     continue;
                 }
             };
-            match index::main_header(&location, &have, 0, start, limits)? {
-                Parse::Done(main) => break main,
+            match index::main_header(&location, &have, 0, codestream.start, limits)? {
+                // the codestream ends with its end marker
+                Parse::Done(main) => break (main, codestream.end.saturating_sub(2)),
                 Parse::Need(n) => want = n.max(want * 2).min(size.max(n)),
             }
         };
@@ -180,9 +185,9 @@ impl Jp2 {
         };
         // the boxes before the codestream are in what was read to find it
         let georeference = gml::georeference(&have);
-        if has_alpha(&have) {
-            // GDAL reads the alpha component as the mask of the other bands
-            return unsupported(&location, "an alpha component");
+        let alpha = alpha_component(&have, main.components);
+        if main.one_bit.is_some() && (main.one_bit != alpha || main.signed) {
+            return unsupported(&location, "a 1-bit component that is not an alpha band");
         }
         let jp2 = Self {
             header: Header {
@@ -193,7 +198,8 @@ impl Jp2 {
                 geo_transform: georeference.map(|g| g.geo_transform),
                 epsg: georeference.map(|g| g.epsg),
                 bands: main.components,
-                has_mask: false,
+                has_mask: alpha.is_some(),
+                mask_is_alpha: alpha.is_some(),
                 metadata: Vec::new(),
             },
             main_bytes: have.slice(..main_end.min(have.len())),
@@ -201,6 +207,8 @@ impl Jp2 {
             indexed,
             longest: AtomicU32::new(0),
             most_parts: AtomicU32::new(1),
+            eoc,
+            alpha,
             main,
             file,
         };
@@ -306,13 +314,21 @@ impl RasterFile for Jp2 {
         });
         let decoded = futures::future::try_join_all(decodes).await?;
 
-        let pixels = self.compose(&location, level, band, (x0, y0, width, height), decoded)?;
+        let area = (x0, y0, width, height);
+        let pixels = self.compose(&location, level, band, area, &decoded)?;
+        // the alpha band is the mask of the others, and has none itself
+        let mask = match self.alpha {
+            Some(alpha) if alpha != band => Some(opaque(
+                &self.compose(&location, level, alpha, area, &decoded)?,
+            )),
+            _ => None,
+        };
         Ok((
             Block {
                 width: to_usize(width),
                 height: to_usize(height),
                 pixels,
-                mask: None,
+                mask,
                 stored: true,
             },
             stats,
@@ -374,11 +390,11 @@ impl Jp2 {
         level: usize,
         band: u16,
         (x0, y0, width, height): (u64, u64, u64, u64),
-        decoded: Vec<((u64, u64), Arc<DecodedTile>)>,
+        decoded: &[((u64, u64), Arc<DecodedTile>)],
     ) -> Result<Pixels> {
         let info = self.header.levels[level];
         let mut pixels = Pixels::filled(self.header.data_type, to_usize(width * height), 0.0);
-        for ((bx, by), tile) in decoded {
+        for &((bx, by), ref tile) in decoded {
             let expected = (
                 info.block_width.min(info.width - bx * info.block_width),
                 info.block_height.min(info.height - by * info.block_height),
@@ -399,6 +415,15 @@ impl Jp2 {
                     location,
                     &format!("tile {bx}, {by} decoded to {} bands", tile.bands.len()),
                 );
+            };
+            // GDAL reads a 1-bit alpha band in the others' type, as 0 and 255 next to 8-bit bands
+            let widened;
+            let samples = if self.main.one_bit == Some(band) {
+                let scale = if self.main.precision == 8 { 255 } else { 1 };
+                widened = widen(samples, self.header.data_type, scale);
+                widened.as_ref().unwrap_or(samples)
+            } else {
+                samples
             };
             if !copy_tile(&mut pixels, to_usize(width), samples, tile.width, at) {
                 return invalid(
@@ -475,7 +500,7 @@ impl Jp2 {
                 // a part of unknown length ends with the file at the latest
                 let limit = length.map_or(size - start, u64::from);
                 let part = loop {
-                    match index::tile_part(location, &bytes, start, start)? {
+                    match index::tile_part(location, &bytes, start, start, self.eoc)? {
                         Parse::Done(part) => break part,
                         Parse::Need(n) if n <= limit && n > bytes.len() as u64 => {
                             bytes = read_one(source, &self.file, start..start + n, stats).await?;
@@ -582,14 +607,18 @@ impl Jp2 {
         let before = tile.packets;
         tile.packets += part.packets.len() as u64;
         tile.counted &= !part.packets.is_empty();
-        let last = match &self.indexed {
-            Some(indexed) => indexed
-                .get(tile.tile)
-                .is_none_or(|parts| have + 1 >= parts.len()),
-            None => tile.count != 0 && have + 1 >= usize::from(tile.count),
-        };
-        // only packet lengths tell that the decode's packets are all there before the last part
-        let enough = tile.counted && tile.packets >= tile.want;
+        // a part that ends with the codestream is the last of all
+        let last = part.start + u64::from(part.length) >= self.eoc
+            || match &self.indexed {
+                Some(indexed) => indexed
+                    .get(tile.tile)
+                    .is_none_or(|parts| have + 1 >= parts.len()),
+                None => tile.count != 0 && have + 1 >= usize::from(tile.count),
+            };
+        // only packet lengths tell that the decode's packets are all there before the last part.
+        // OpenJPEG reads on into the next packet's header and fails at a missing EPH marker, so
+        // files with them are read whole.
+        let enough = !self.main.eph && tile.counted && tile.packets >= tile.want;
         let needed = if enough && reduce > 0 {
             part.needed(tile.want - before)
         } else {
@@ -699,9 +728,13 @@ impl Jp2 {
                 break;
             };
             let tile = u16::from_be_bytes([sot[4], sot[5]]);
-            let length = u32::from_be_bytes([sot[6], sot[7], sot[8], sot[9]]);
-            let (part, parts) = (sot[10], sot[11]);
             let start = base + at as u64;
+            // a last tile-part may state no length: it ends with the codestream
+            let length = match u32::from_be_bytes([sot[6], sot[7], sot[8], sot[9]]) {
+                0 => u32::try_from(self.eoc.saturating_sub(start)).unwrap_or(0),
+                length => length,
+            };
+            let (part, parts) = (sot[10], sot[11]);
             let end = start + u64::from(length);
             let next = usize::try_from(end - base)
                 .ok()
@@ -751,23 +784,58 @@ fn find_sot(bytes: &[u8]) -> Option<usize> {
     bytes.windows(4).position(|w| w == [0xFF, 0x90, 0x00, 0x0A])
 }
 
-/// Whether the `cdef` box in the header box of `bytes` (the file from offset 0) names a component
-/// as opacity, as GDAL looks for it.
-fn has_alpha(bytes: &[u8]) -> bool {
-    gml::boxes(bytes)
+/// The component that the `cdef` box in the header box of `bytes` (the file from offset 0) names
+/// as opacity, as GDAL looks for it: in a box that describes all `components`.
+fn alpha_component(bytes: &[u8], components: u16) -> Option<u16> {
+    let cdef = gml::boxes(bytes)
         .take_while(|(kind, _)| *kind != b"jp2c")
         .filter(|(kind, _)| *kind == b"jp2h")
         .flat_map(|(_, content)| gml::boxes(content))
-        .filter(|(kind, _)| *kind == b"cdef")
-        .any(|(_, cdef)| {
-            // a count, then per channel its number, type and association
-            cdef.get(2..)
-                .unwrap_or_default()
-                .as_chunks::<6>()
-                .0
-                .iter()
-                .any(|channel| channel[2..4] == [0, 1])
-        })
+        .find(|(kind, _)| *kind == b"cdef")?
+        .1;
+    if cdef.get(..2)? != components.to_be_bytes() {
+        return None;
+    }
+    // per channel its number, type (1: opacity) and association
+    let channels = cdef.get(2..)?.as_chunks::<6>().0;
+    channels
+        .iter()
+        .filter(|channel| channel[2..4] == [0, 1])
+        .map(|channel| u16::from_be_bytes([channel[0], channel[1]]))
+        .next_back()
+        .filter(|&component| component < components)
+}
+
+/// The samples of a 1-bit component (0 or 1) as `data_type`, times `scale`.
+fn widen(bits: &Pixels, data_type: DataType, scale: u8) -> Option<Pixels> {
+    let Pixels::U8(bits) = bits else {
+        return None;
+    };
+    let scaled = bits.iter().map(move |&bit| bit * scale);
+    Some(match data_type {
+        DataType::U8 => Pixels::U8(scaled.collect()),
+        DataType::U16 => Pixels::U16(scaled.map(u16::from).collect()),
+        DataType::I16 => Pixels::I16(scaled.map(i16::from).collect()),
+        DataType::U32 => Pixels::U32(scaled.map(u32::from).collect()),
+        DataType::I32 => Pixels::I32(scaled.map(i32::from).collect()),
+        _ => return None,
+    })
+}
+
+/// Where the alpha band's samples are not 0: GDAL's mask of the other bands.
+fn opaque(alpha: &Pixels) -> Vec<bool> {
+    match alpha {
+        Pixels::U8(v) => v.iter().map(|&s| s != 0).collect(),
+        Pixels::U16(v) => v.iter().map(|&s| s != 0).collect(),
+        Pixels::U32(v) => v.iter().map(|&s| s != 0).collect(),
+        Pixels::U64(v) => v.iter().map(|&s| s != 0).collect(),
+        Pixels::I8(v) => v.iter().map(|&s| s != 0).collect(),
+        Pixels::I16(v) => v.iter().map(|&s| s != 0).collect(),
+        Pixels::I32(v) => v.iter().map(|&s| s != 0).collect(),
+        Pixels::I64(v) => v.iter().map(|&s| s != 0).collect(),
+        Pixels::F32(v) => v.iter().map(|&s| s != 0.0).collect(),
+        Pixels::F64(v) => v.iter().map(|&s| s != 0.0).collect(),
+    }
 }
 
 /// The levels as GDAL lists them: one per dropped resolution while the level before is larger

@@ -6,7 +6,8 @@
 //!
 //! Supported is the layout of Sentinel-2 and similar ones: progression LRCP with one quality
 //! layer, RLCP or RPCL with any, PCRL and CPRL with one component and one precinct per resolution;
-//! one component or several of the same precision without subsampling (the true colour image).
+//! one component or several of the same precision without subsampling (the true colour image),
+//! besides which one may be of 1 bit (an alpha band). A last tile-part may state no length.
 //! Anything else is `Unsupported`, so the file is read with GDAL.
 //!
 //! These store a tile's packets by resolution, coarsest first, with the packets of all layers and
@@ -17,6 +18,7 @@
 
 use crate::HeaderLimits;
 use crate::error::{Error, Result};
+use std::ops::Range;
 
 const SOC: u16 = 0xFF4F;
 const SIZ: u16 = 0xFF51;
@@ -62,10 +64,15 @@ pub struct MainHeader {
     pub tile_origin: (u32, u32),
     /// components, i.e. bands
     pub components: u16,
+    /// of all components but `one_bit`
     pub precision: u8,
     pub signed: bool,
+    /// a component of unsigned 1-bit samples, unlike the others
+    pub one_bit: Option<u16>,
     /// quality layers, all of which a read decodes
     pub layers: u16,
+    /// whether packet headers end with EPH markers
+    pub eph: bool,
     /// decomposition levels; a decode can drop up to this many resolutions
     pub levels: u8,
     /// `(PPx, PPy)` per resolution, coarsest first
@@ -245,9 +252,9 @@ fn unsupported(location: &str, what: &str) -> Stop {
     })
 }
 
-/// The file offset of the codestream in `bytes` (the file from offset 0): after the header of the
-/// `jp2c` box, or 0 for a raw codestream.
-pub fn codestream_start(location: &str, bytes: &[u8]) -> Result<Parse<u64>> {
+/// Where the codestream is in a file of `size` bytes, of which `bytes` are the start: from after the
+/// header of the `jp2c` box to its end, or the whole file for a raw codestream.
+pub fn codestream(location: &str, bytes: &[u8], size: u64) -> Result<Parse<Range<u64>>> {
     let b = Window {
         bytes,
         base: 0,
@@ -255,7 +262,7 @@ pub fn codestream_start(location: &str, bytes: &[u8]) -> Result<Parse<u64>> {
     };
     finish((|| {
         if b.u16(0)? == SOC {
-            return Ok(0);
+            return Ok(0..size);
         }
         let mut position = 0_u64;
         // boxes before the codestream are few; this bounds a file of empty boxes
@@ -267,7 +274,13 @@ pub fn codestream_start(location: &str, bytes: &[u8]) -> Result<Parse<u64>> {
                 (length, 8)
             };
             if kind == b"jp2c" {
-                return Ok(position + header);
+                // a box of length 0 runs to the end of the file
+                let end = if length == 0 {
+                    size
+                } else {
+                    position.saturating_add(length).min(size)
+                };
+                return Ok(position + header..end);
             }
             if length < header {
                 return Err(b.invalid("a box before the codestream reaches to the end of the file"));
@@ -369,8 +382,10 @@ pub fn main_header(
             tile_origin: siz.tile_origin,
             components: siz.components,
             precision: siz.precision,
+            one_bit: siz.one_bit,
             signed: siz.signed,
             layers: cod.layers,
+            eph: cod.eph,
             levels: cod.levels,
             precincts: cod.precincts,
             tile_parts,
@@ -388,6 +403,7 @@ struct Siz {
     components: u16,
     precision: u8,
     signed: bool,
+    one_bit: Option<u16>,
 }
 
 fn parse_siz(b: &Window, body: &[u8]) -> Result<Siz, Stop> {
@@ -404,12 +420,20 @@ fn parse_siz(b: &Window, body: &[u8]) -> Result<Siz, Stop> {
         return Err(b.invalid("no components"));
     }
     let first = sampling[0];
-    if sampling.chunks(3).any(|c| c[0] != first) {
-        return Err(unsupported(
-            b.location,
-            "components of different precisions",
-        ));
-    }
+    // besides the others, one unsigned 1-bit component, as a mask of RGB images often is
+    let other: Vec<u16> = (0..components)
+        .filter(|&c| sampling[3 * usize::from(c)] != first)
+        .collect();
+    let one_bit = match other[..] {
+        [] => None,
+        [c] if sampling[3 * usize::from(c)] == 0 => Some(c),
+        _ => {
+            return Err(unsupported(
+                b.location,
+                "components of different precisions",
+            ));
+        }
+    };
     if sampling.chunks(3).any(|c| c[1..] != [1, 1]) {
         return Err(unsupported(b.location, "subsampled components"));
     }
@@ -421,6 +445,7 @@ fn parse_siz(b: &Window, body: &[u8]) -> Result<Siz, Stop> {
         components,
         precision: (first & 0x7F) + 1,
         signed: first & 0x80 != 0,
+        one_bit,
     };
     let valid = siz.tile.0 > 0
         && siz.tile.1 > 0
@@ -461,6 +486,8 @@ fn parse_siz(b: &Window, body: &[u8]) -> Result<Siz, Stop> {
 /// What the reader needs of the COD marker.
 struct Cod {
     order: u8,
+    /// whether packet headers end with EPH markers
+    eph: bool,
     layers: u16,
     levels: u8,
     /// `(PPx, PPy)` per resolution, coarsest first
@@ -531,6 +558,7 @@ fn parse_cod(b: &Window, body: &[u8]) -> Result<Cod, Stop> {
     };
     Ok(Cod {
         order,
+        eph: scod & 4 != 0,
         layers,
         levels,
         precincts,
@@ -570,15 +598,23 @@ fn parse_tlm(b: &Window, bodies: &mut [&[u8]]) -> Result<Vec<(u16, u32)>, Stop> 
     Ok(parts)
 }
 
-fn sot(b: &Window, start: u64) -> Result<(u16, u32, u8, u8), Stop> {
+/// Tile, length, index and number of parts of the tile-part at `start`. A last tile-part may state
+/// no length: it runs to the end marker of the codestream at `eoc`.
+fn sot(b: &Window, start: u64, eoc: u64) -> Result<(u16, u32, u8, u8), Stop> {
     let marker = b.get(start, 12)?;
     if u16::from_be_bytes([marker[0], marker[1]]) != SOT
         || u16::from_be_bytes([marker[2], marker[3]]) != 10
     {
         return Err(b.invalid("no tile-part where one should start"));
     }
-    let length = u32::from_be_bytes([marker[6], marker[7], marker[8], marker[9]]);
-    if length != 0 && length < 14 {
+    let length = match u32::from_be_bytes([marker[6], marker[7], marker[8], marker[9]]) {
+        0 => eoc
+            .checked_sub(start)
+            .and_then(|length| u32::try_from(length).ok())
+            .ok_or_else(|| b.invalid("a last tile-part beyond the end of the codestream"))?,
+        length => length,
+    };
+    if length < 14 {
         return Err(b.invalid("a tile-part shorter than its header"));
     }
     Ok((
@@ -589,18 +625,22 @@ fn sot(b: &Window, start: u64) -> Result<(u16, u32, u8, u8), Stop> {
     ))
 }
 
-/// The header of the tile-part at file offset `start`; `bytes` are the file from offset `base`.
-pub fn tile_part(location: &str, bytes: &[u8], base: u64, start: u64) -> Result<Parse<TilePart>> {
+/// The header of the tile-part at file offset `start`; `bytes` are the file from offset `base`, and
+/// `eoc` is the offset of the codestream's end marker.
+pub fn tile_part(
+    location: &str,
+    bytes: &[u8],
+    base: u64,
+    start: u64,
+    eoc: u64,
+) -> Result<Parse<TilePart>> {
     let b = Window {
         bytes,
         base,
         location,
     };
     finish((|| {
-        let (tile, length, index, count) = sot(&b, start)?;
-        if length == 0 {
-            return Err(unsupported(location, "a last tile-part of unknown length"));
-        }
+        let (tile, length, index, count) = sot(&b, start, eoc)?;
         let mut packets = Vec::new();
         let mut position = start + 12;
         loop {
@@ -753,7 +793,7 @@ mod tests {
     fn it_indexes_a_written_file() {
         for tlm in [true, false] {
             let file = written(tlm);
-            let start = done(codestream_start("t.jp2", &file));
+            let start = done(codestream("t.jp2", &file, file.len() as u64)).start;
             assert!(start > 0, "a JP2 box holds the codestream");
             let header = done(main_header(
                 "t.jp2",
@@ -769,7 +809,13 @@ mod tests {
             assert_eq!(header.tiles(), (3, 3));
             assert_eq!(header.tile_parts.as_ref().map(Vec::len), tlm.then_some(9));
 
-            let part = done(tile_part("t.jp2", &file, 0, header.first_tile_part));
+            let part = done(tile_part(
+                "t.jp2",
+                &file,
+                0,
+                header.first_tile_part,
+                file.len() as u64 - 2,
+            ));
             assert_eq!((part.tile, part.index), (0, 0));
             // one packet per resolution with the default precincts
             assert_eq!(part.packets.len(), 3);
@@ -783,7 +829,7 @@ mod tests {
     #[test]
     fn it_asks_for_the_bytes_it_needs() {
         let file = written(true);
-        let start = done(codestream_start("t.jp2", &file));
+        let start = done(codestream("t.jp2", &file, file.len() as u64)).start;
         let mut have = 16;
         let header = loop {
             match main_header("t.jp2", &file[..have], 0, start, HeaderLimits::default()).unwrap() {
@@ -811,7 +857,7 @@ mod tests {
     #[test]
     fn it_survives_truncated_and_corrupt_input() {
         let file = written(true);
-        let start = done(codestream_start("t.jp2", &file));
+        let start = done(codestream("t.jp2", &file, file.len() as u64)).start;
         let header = done(main_header(
             "t.jp2",
             &file,
@@ -821,19 +867,29 @@ mod tests {
         ));
         let header_end = usize::try_from(header.first_tile_part).unwrap() + 600;
         for n in 0..header_end.min(file.len()) {
-            let _ = codestream_start("t.jp2", &file[..n]);
+            let _ = codestream("t.jp2", &file[..n], file.len() as u64);
             let _ = main_header("t.jp2", &file[..n], 0, start, HeaderLimits::default());
-            let _ = tile_part("t.jp2", &file[..n], 0, header.first_tile_part);
+            let _ = tile_part(
+                "t.jp2",
+                &file[..n],
+                0,
+                header.first_tile_part,
+                file.len() as u64 - 2,
+            );
         }
         let mut corrupt = file.clone();
         for i in 0..header_end.min(file.len()) {
             for value in [0x00, 0xFF, 0x7F] {
                 corrupt[i] = value;
-                let _ = codestream_start("t.jp2", &corrupt);
+                let _ = codestream("t.jp2", &corrupt, corrupt.len() as u64);
                 let _ = main_header("t.jp2", &corrupt, 0, start, HeaderLimits::default());
-                if let Ok(Parse::Done(part)) =
-                    tile_part("t.jp2", &corrupt, 0, header.first_tile_part)
-                {
+                if let Ok(Parse::Done(part)) = tile_part(
+                    "t.jp2",
+                    &corrupt,
+                    0,
+                    header.first_tile_part,
+                    corrupt.len() as u64 - 2,
+                ) {
                     let _ = part.needed(header.packets_up_to(0, 1));
                 }
                 corrupt[i] = file[i];

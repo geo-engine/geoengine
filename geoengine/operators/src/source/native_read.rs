@@ -314,7 +314,10 @@ impl NativeRasterReader {
         // a file replaced while it is opened is opened once more
         for _ in 0..2 {
             match F::open(&self.store, &location).await {
-                Ok(file) => return Ok(Some(raster_info(file.header()))),
+                Ok(file) => {
+                    alpha_mask_allowed(file.header(), params)?;
+                    return Ok(Some(raster_info(file.header())));
+                }
                 Err(ReaderError::Changed { .. }) => {}
                 Err(error) => {
                     return self
@@ -387,6 +390,7 @@ impl NativeRasterReader {
                         .map(|()| None);
                 }
             };
+            alpha_mask_allowed(file.header(), params)?;
             let plan = plan(file.header(), params, &request)?;
             let (columns, rows) = (plan.columns.clone(), plan.rows.clone());
             let read = file.read_blocks(&self.store, plan.band, plan.level, columns, rows);
@@ -907,6 +911,21 @@ fn band_of(header: &Header, params: &GdalDatasetParameters) -> Result<u16, Level
 }
 
 /// The header as the workers report it.
+/// A mask from an alpha band only where the dataset allows it; else the workers read the file
+/// and refuse it as they do.
+fn alpha_mask_allowed(
+    header: &Header,
+    params: &GdalDatasetParameters,
+) -> Result<(), LevelReadError> {
+    if header.mask_is_alpha && !params.allow_alphaband_as_mask {
+        return Err(LevelReadError::not_read(
+            file_name(params),
+            "an alpha band as mask, which the dataset does not allow",
+        ));
+    }
+    Ok(())
+}
+
 fn raster_info(header: &Header) -> RasterInfo {
     RasterInfo {
         data_type: data_type(header.data_type),
@@ -1466,14 +1485,14 @@ mod tests {
         );
     }
 
-    /// A JPEG 2000 file of 600 by 600 pixels in tiles of 256 with three resolutions and packet
-    /// lengths, written by GDAL.
-    fn write_jp2(dir: &std::path::Path, name: &str, tile_parts: &str) {
+    /// A JPEG 2000 file of 600 by 600 pixels and `bands` in tiles of 256 with three resolutions
+    /// and packet lengths, written by GDAL with `option`.
+    fn write_jp2(dir: &std::path::Path, name: &str, option: &str, bands: usize) {
         use gdal::DriverManager;
         use gdal::raster::{Buffer, RasterCreationOptions};
         let memory = DriverManager::get_driver_by_name("MEM").unwrap();
         let mut dataset = memory
-            .create_with_band_type::<u8, _>("", 600, 600, 1)
+            .create_with_band_type::<u8, _>("", 600, 600, bands)
             .unwrap();
         dataset
             .set_spatial_ref(&gdal::spatial_ref::SpatialRef::from_epsg(4326).unwrap())
@@ -1481,14 +1500,17 @@ mod tests {
         dataset
             .set_geo_transform(&[-10., 0.1, 0., 80., 0., -0.1])
             .unwrap();
-        let data: Vec<u8> = (0..600 * 600_usize)
-            .map(|i| ((i * 2_654_435_761) % 251) as u8)
-            .collect();
-        dataset
-            .rasterband(1)
-            .unwrap()
-            .write((0, 0), (600, 600), &mut Buffer::new((600, 600), data))
-            .unwrap();
+        for band in 1..=bands {
+            // with zeros, so that an alpha band masks pixels
+            let data: Vec<u8> = (0..600 * 600_usize)
+                .map(|i| (((i + band) * 2_654_435_761) % 251) as u8)
+                .collect();
+            dataset
+                .rasterband(band)
+                .unwrap()
+                .write((0, 0), (600, 600), &mut Buffer::new((600, 600), data))
+                .unwrap();
+        }
         let options = [
             "BLOCKXSIZE=256",
             "BLOCKYSIZE=256",
@@ -1497,7 +1519,7 @@ mod tests {
             "QUALITY=100",
             "PLT=YES",
             "TLM=YES",
-            tile_parts,
+            option,
         ];
         dataset
             .create_copy(
@@ -1512,8 +1534,8 @@ mod tests {
     async fn it_reads_jpeg_2000_as_the_gdal_workers_do() {
         let dir = tempfile::tempdir().unwrap();
         // tiles of one tile-part, and of one per resolution
-        write_jp2(dir.path(), "tiles.jp2", "TILEPARTS=DISABLED");
-        write_jp2(dir.path(), "parts.jp2", "TILEPARTS=RESOLUTIONS");
+        write_jp2(dir.path(), "tiles.jp2", "TILEPARTS=DISABLED", 1);
+        write_jp2(dir.path(), "parts.jp2", "TILEPARTS=RESOLUTIONS", 1);
         let server = RangeServer::start(dir.path().into(), Duration::ZERO);
         let files = ["tiles.jp2", "parts.jp2"];
         for (name, level) in files
@@ -1546,6 +1568,46 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// The alpha band of a JPEG 2000 file masks the others, as for the workers, only where the
+    /// dataset allows it; else the file is left to the workers, which refuse it.
+    #[tokio::test]
+    async fn it_reads_an_alpha_band_as_mask_only_where_the_dataset_allows_it() {
+        let dir = tempfile::tempdir().unwrap();
+        write_jp2(dir.path(), "alpha.jp2", "ALPHA=YES", 4);
+        let server = RangeServer::start(dir.path().into(), Duration::ZERO);
+        let mut params = remote(&server, "alpha.jp2", (600, 600));
+        params.properties_mapping = None;
+        params.gdal_open_options = Some(vec!["USE_TILE_AS_BLOCK=YES".to_string()]);
+        for band in [1, 4] {
+            params.rasterband_channel = band;
+            let with_gdal = tiles(&params, 1, &pool(), None).await;
+            let natively_pool = pool();
+            let natively = tiles(&params, 1, &natively_pool, Some(native())).await;
+            let stats = natively_pool.request_stats();
+            assert_eq!(
+                (stats.headers, stats.reads),
+                (0, 0),
+                "no worker read the file"
+            );
+            assert_eq!(natively.len(), with_gdal.len());
+            for (native_tile, gdal_tile) in natively.iter().zip(&with_gdal) {
+                assert_eq!(native_tile.grid_array, gdal_tile.grid_array, "band {band}");
+            }
+        }
+
+        params.rasterband_channel = 1;
+        params.allow_alphaband_as_mask = false;
+        let window = GridBoundingBox2D::new([0, 0], [255, 255]).unwrap();
+        let read = native()
+            .read_window::<u8>(&params, NonZeroUsize::MIN, window)
+            .await;
+        assert!(
+            matches!(read, Err(LevelReadError::NotRead { .. })),
+            "{:?}",
+            read.err()
+        );
     }
 
     /// Counts the calls of a [`ReadStatusListener`].
