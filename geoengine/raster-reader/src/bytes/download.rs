@@ -11,13 +11,45 @@ use crate::to_usize;
 use bytes::Bytes;
 use dashmap::DashMap;
 use dashmap::mapref::entry::Entry;
+use futures::StreamExt;
 use futures::future::{BoxFuture, Shared, WeakShared};
-use object_store::{GetOptions, GetRange, ObjectStore, path::Path};
+use object_store::{GetOptions, GetRange, GetResult, ObjectStore, path::Path};
 use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::Arc;
 use std::time::Instant;
 use tokio::sync::Semaphore;
+
+/// The body of `answer`, which must have `expected` bytes. `object_store` checks the range a
+/// server states but not what it sends: a longer body would fill the memory, and a shorter one
+/// would be cached as the file's bytes.
+pub(super) async fn body(answer: GetResult, expected: u64, location: &Location) -> Result<Bytes> {
+    let wrong = |got: u64| {
+        TransientSnafu {
+            location: location.to_string(),
+            message: format!("an answer of {got} bytes to a request for {expected}"),
+        }
+        .build()
+    };
+    let (mut parts, mut got) = (Vec::new(), 0);
+    let mut stream = answer.into_stream();
+    while let Some(part) = stream.next().await {
+        let part = part.map_err(|e| Error::from_store(location, e))?;
+        got += part.len() as u64;
+        if got > expected {
+            return Err(wrong(got));
+        }
+        parts.push(part);
+    }
+    if got != expected {
+        return Err(wrong(got));
+    }
+    Ok(if parts.len() == 1 {
+        parts.remove(0)
+    } else {
+        parts.concat().into()
+    })
+}
 
 /// A running download of a run of chunks: the offset of its first byte and its bytes, or `None`
 /// if its task panicked.
@@ -145,11 +177,8 @@ impl DownloadJob {
                 // the time it waited for a connection to the host and for the byte budget
                 tracing::Span::current().record("wait_ms", millis(waiting));
                 let answer = store.get_opts(&self.path, options).await;
-                let bytes = answer
-                    .map_err(store_error)?
-                    .bytes()
-                    .await
-                    .map_err(store_error)?;
+                let expected = range.end - range.start;
+                let bytes = body(answer.map_err(store_error)?, expected, &self.location).await?;
                 Ok((budget, bytes))
             }
         };

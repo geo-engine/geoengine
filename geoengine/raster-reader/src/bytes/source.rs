@@ -5,7 +5,7 @@
 //! per host and a budget of bytes in flight. It awaits the other reads' downloads while its own
 //! run, so sharing never costs an extra round trip.
 
-use super::download::{Download, DownloadJob, Downloads, FileDownloads, InFlight, Waiting};
+use super::download::{Download, DownloadJob, Downloads, FileDownloads, InFlight, Waiting, body};
 use super::host::{Host, RateLimited};
 use super::location::Location;
 use super::stores::{Retries, StoreRegistry};
@@ -341,7 +341,7 @@ impl ByteSource {
                     .await
                     .map_err(store_error)?;
                 let version = Arc::new(version_of(&result.meta));
-                let bytes = result.bytes().await.map_err(store_error)?;
+                let bytes = body(result, open_bytes.min(version.size), location).await?;
                 drop(budget);
                 Ok::<_, Error>((version, bytes))
             };
