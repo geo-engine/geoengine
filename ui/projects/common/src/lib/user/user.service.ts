@@ -141,10 +141,10 @@ export class UserService {
     }
 
     async setBackendInfo(status: BackendStatus): Promise<void> {
-        if (status.available) {
-            const info = await this.backendApi().serverInfoHandler();
-            this._backendInfo.set(info);
-        }
+        if (!status.available) return;
+
+        const info = await this.backendApi().serverInfoHandler();
+        this._backendInfo.set(info);
     }
 
     async tryLogin(
