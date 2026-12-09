@@ -995,6 +995,7 @@ impl NativeRasterReader {
             })
         };
         let at_least_one = [
+            ("remembered_files", self.remembered_files),
             ("cache.chunk_kb", self.cache.chunk_kb),
             ("requests.max_size_in_mb", self.requests.max_size_in_mb),
             ("limits.max_download_mb", self.limits.max_download_mb),
@@ -1783,6 +1784,9 @@ mod tests {
         settings.cache.chunk_kb = 64;
         settings.jp2.fetch_kb = 0;
         assert!(settings.validate().is_err());
+        settings.jp2.fetch_kb = 4096;
+        settings.remembered_files = 0;
+        assert!(settings.validate().is_err(), "no file remembered");
     }
 
     #[test]

@@ -284,6 +284,42 @@ async fn it_refuses_tiles_whose_parts_it_cannot_find() {
     }
 }
 
+/// A tile index lists four parts of a tile whose parts say that they are five: the read would
+/// end with the four and decode a tile that misses packets.
+#[tokio::test]
+async fn it_refuses_a_tile_index_with_fewer_parts_than_the_tile_states() {
+    let dir = tempfile::tempdir().unwrap();
+    let options = [
+        "BLOCKXSIZE=128",
+        "BLOCKYSIZE=128",
+        "RESOLUTIONS=4",
+        "TILEPARTS=RESOLUTIONS",
+        "TLM=YES",
+    ];
+    let path = write(dir.path(), "parts.jp2", (300, 300), 1, &options);
+    let mut file = std::fs::read(&path).unwrap();
+    let (header, parts) = tile_parts_of(&file);
+    assert!(header.tile_parts.is_some(), "a file with a tile index");
+    for (_, _, part) in parts.iter().filter(|(tile, _, _)| *tile == 0) {
+        // TNsot, the number of the tile's parts, is the last byte of the part's 12
+        assert_eq!(file[part.start + 11], 4);
+        file[part.start + 11] = 5;
+    }
+    std::fs::write(&path, file).unwrap();
+
+    let (_served, server) = serve(&[&path]);
+    let store = store(Arc::new(NoDecoder));
+    let jp2 = Jp2::open(&store, &location(&server, "parts.jp2"))
+        .await
+        .unwrap();
+    let error = jp2.read_blocks(&store, 0, 0, 0..1, 0..1).await.unwrap_err();
+    // the decoder's panic is an invalid file, too
+    assert!(
+        error.to_string().contains("number of tile-parts"),
+        "{error}"
+    );
+}
+
 /// Adds a comment segment (COM) to the main header of the file at `path`, which has no tile
 /// index, holding what looks like the start of a tile-part of `tile` that ends beyond the bytes an
 /// open fetches.

@@ -79,10 +79,11 @@ impl Error {
         };
         // `object_store` keeps its `RetryError`, which has the status, private: the status is
         // only in the text. `it_gives_up_on_a_rate_limit_after_its_time` fails if the text changes.
+        // The first one: the answer's body follows it and may name others.
         let text = source.to_string();
-        [429, 503]
-            .into_iter()
-            .find(|status| text.contains(&format!("status code: {status}")))
+        let (_, status) = text.split_once("status code: ")?;
+        let status = status.get(..3)?.parse().ok()?;
+        [429, 503].contains(&status).then_some(status)
     }
 
     /// The error of a store operation on `location`. Missing and denied files are told apart from

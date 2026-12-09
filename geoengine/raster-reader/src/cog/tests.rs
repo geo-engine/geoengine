@@ -1018,9 +1018,45 @@ async fn it_refuses_broken_headers() {
         patched("many_values.tif", tag + 4, u32::MAX),
         patched("few_offsets.tif", tag + 4, 1),
     ];
-    let files: Vec<&Path> = files.iter().map(PathBuf::as_path).collect();
+    // a mask of 16 bits: the image after the first, whose bits per sample are one inline value
+    let masked = write::<u8>(
+        d,
+        "masked.tif",
+        "GTiff",
+        (600, 600),
+        noise_u8,
+        &options,
+        None,
+        true,
+    );
+    let mut masked = std::fs::read(masked).unwrap();
+    let u16_in =
+        |bytes: &[u8], at: usize| usize::from(u16::from_le_bytes([bytes[at], bytes[at + 1]]));
+    let first = u32::from_le_bytes(masked[4..8].try_into().unwrap()) as usize;
+    let second = first + 2 + 12 * u16_in(&masked, first);
+    let second = u32::from_le_bytes(masked[second..second + 4].try_into().unwrap()) as usize;
+    let bits = (0..u16_in(&masked, second))
+        .map(|index| second + 2 + 12 * index)
+        .find(|&at| u16_in(&masked, at) == 258)
+        .unwrap();
+    assert!(
+        matches!(masked[bits + 8], 1 | 8),
+        "the mask's bits per sample"
+    );
+    masked[bits + 8] = 16;
+    std::fs::write(d.join("wide_mask.tif"), masked).unwrap();
+
+    let wide_mask = d.join("wide_mask.tif");
+    let mut files: Vec<&Path> = files.iter().map(PathBuf::as_path).collect();
+    files.push(&wide_mask);
     let (_served, server) = serve(&files);
     let store = store();
+
+    let result = Cog::open(&store, &location(&server, "wide_mask.tif")).await;
+    assert!(
+        matches!(result, Err(Error::Unsupported { .. })),
+        "{result:?}"
+    );
 
     for name in ["circle.tif", "many_values.tif", "few_offsets.tif"] {
         let place = location(&server, name);

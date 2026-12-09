@@ -168,7 +168,8 @@ decode_threads = 4
 # them from here instead of decoding the tile again. 0 keeps none.
 decoded_cache_mb = 64
 # The hosts whose JPEG 2000 files are decoded in the server, as "host" or "host:port", e.g.
-# ["eodata.cloudferro.com"]; for S3 without an endpoint the bucket; ["*"] trusts every remote host.
+# ["eodata.cloudferro.com"]; for S3 without an endpoint the bucket as "s3://bucket"; ["*"] trusts
+# every remote host.
 # "local" trusts local files (with `local_files`); "*" does not, as user uploads are local files.
 # JPEG 2000 is decoded by a C library (OpenJPEG) inside the server process, where a crash on a
 # crafted file would end the server and not only a worker. Files of hosts not listed here are read

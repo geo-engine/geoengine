@@ -85,7 +85,16 @@ fn build_store(
             .build()
             .map(|store| Arc::new(store) as _),
         StoreKind::S3 { bucket } => {
-            // only the options of the location: nothing of the server's `AWS_*` environment
+            // only the options of the location: nothing of the server's `AWS_*` environment or
+            // of the machine's role, which the builder would take without keys
+            let has_keys = options.access_key_id.is_some() && options.secret_access_key.is_some();
+            if !options.skip_signature && !has_keys {
+                return InvalidLocationSnafu {
+                    location: location.to_string(),
+                    reason: "S3 without keys and without unsigned requests".to_string(),
+                }
+                .fail();
+            }
             let mut builder = object_store::aws::AmazonS3Builder::new()
                 .with_bucket_name(bucket.as_str())
                 .with_allow_http(options.allow_http)

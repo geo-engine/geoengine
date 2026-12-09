@@ -282,8 +282,11 @@ impl RasterFile for Jp2 {
         let width = (x.end * info.block_width).min(info.width) - x0;
         let height = (y.end * info.block_height).min(info.height) - y0;
         // a decode holds the samples of all bands
-        let bytes = width * height * self.header.data_type.size() as u64;
-        if bytes * u64::from(self.header.bands) > limits.max_decoded_bytes_per_read {
+        let bytes = width
+            .saturating_mul(height)
+            .saturating_mul(self.header.data_type.size() as u64)
+            .saturating_mul(u64::from(self.header.bands));
+        if bytes > limits.max_decoded_bytes_per_read {
             return LimitExceededSnafu {
                 what: format!("a read of {width} by {height} pixels of {location}"),
             }
@@ -531,7 +534,10 @@ impl Jp2 {
                     match index::tile_part(location, &bytes, start, start, self.eoc)? {
                         Parse::Done(part) => break part,
                         Parse::Need(n) if n <= limit && n > bytes.len() as u64 => {
-                            bytes = read_one(source, &self.file, start..start + n, stats).await?;
+                            // at least twice as much: the header is parsed anew each time
+                            let more = n.max(2 * bytes.len() as u64).min(limit);
+                            bytes =
+                                read_one(source, &self.file, start..start + more, stats).await?;
                         }
                         Parse::Need(_) => {
                             return invalid(location, "a tile-part header beyond its tile-part");
@@ -631,6 +637,20 @@ impl Jp2 {
         }
         if part.count != 0 {
             tile.count = part.count;
+        }
+        let listed = self
+            .indexed
+            .as_ref()
+            .and_then(|indexed| indexed.get(tile.tile));
+        if let Some(listed) = listed
+            && part.count != 0
+            && usize::from(part.count) != listed.len()
+        {
+            // the read would end with the listed parts, and the decode would miss the others
+            return invalid(
+                location,
+                "a tile index with another number of tile-parts than the tile states",
+            );
         }
         let before = tile.packets;
         tile.packets += part.packets.len() as u64;

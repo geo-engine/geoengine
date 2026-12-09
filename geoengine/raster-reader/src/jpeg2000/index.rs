@@ -277,6 +277,9 @@ pub fn codestream(location: &str, bytes: &[u8], size: u64) -> Result<Parse<Range
             } else {
                 (length, 8)
             };
+            if length != 0 && length < header {
+                return Err(b.invalid("a box shorter than its header"));
+            }
             if kind == b"jp2c" {
                 // a box of length 0 runs to the end of the file
                 let end = if length == 0 {
@@ -365,8 +368,8 @@ pub fn main_header(
         };
         let whole_tiles = changes_progression || cod.eph || !cod.by_resolution(&siz);
         // a decode holds the samples of all components
-        let tile_samples =
-            u64::from(siz.tile.0) * u64::from(siz.tile.1) * u64::from(siz.components);
+        let tile_samples = (u64::from(siz.tile.0) * u64::from(siz.tile.1))
+            .saturating_mul(u64::from(siz.components));
         if tile_samples > limits.max_block_pixels {
             return Err(Stop::Error(Error::LimitExceeded {
                 what: format!(
@@ -845,6 +848,14 @@ mod tests {
                 HeaderLimits::default()
             ))
         );
+    }
+
+    #[test]
+    fn it_refuses_a_codestream_box_shorter_than_its_header() {
+        let mut file = b"\x00\x00\x00\x04jp2c".to_vec();
+        file.resize(64, 0);
+        let result = codestream("t.jp2", &file, 64);
+        assert!(matches!(result, Err(Error::Invalid { .. })), "{result:?}");
     }
 
     /// Every prefix and some corruptions of a file give a result, a request for more bytes or an

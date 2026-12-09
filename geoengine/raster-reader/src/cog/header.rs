@@ -125,6 +125,12 @@ pub(super) fn check(
                     "a mask with other blocks than its data",
                 ));
             }
+            if mask.as_ref().is_some_and(|(_, mask)| !is_mask(mask)) {
+                return Err(unsupported(
+                    location,
+                    "a mask that is not one band of 1 or 8 bits",
+                ));
+            }
             let (mask_file, mask) = mask.unzip();
             let mask_file = mask_file.unwrap_or(data_file);
             // of the data's file
@@ -144,6 +150,13 @@ pub(super) fn check(
         })
         .collect::<Result<_>>()?;
     Ok((header, ifds))
+}
+
+/// Whether a mask is as GDAL writes them; others would be copied as if they were.
+fn is_mask(ifd: &ImageFileDirectory) -> bool {
+    ifd.samples_per_pixel() == 1
+        && matches!(ifd.bits_per_sample(), [1 | 8])
+        && matches!(ifd.sample_format(), [] | [SampleFormat::Uint])
 }
 
 /// The bytes from the first to the end of the last stored block of `ifds`; `None` if they store
@@ -316,7 +329,7 @@ fn level_of(location: &str, ifd: &ImageFileDirectory, limits: HeaderLimits) -> R
     } else {
         u64::from(ifd.samples_per_pixel())
     };
-    if block_pixels == 0 || block_pixels * interleaved > limits.max_block_pixels {
+    if block_pixels == 0 || block_pixels.saturating_mul(interleaved) > limits.max_block_pixels {
         return LimitExceededSnafu {
             what: format!("{location}: blocks of {block_width} by {block_height} pixels"),
         }
