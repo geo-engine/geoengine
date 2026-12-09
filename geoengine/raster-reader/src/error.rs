@@ -77,7 +77,8 @@ impl Error {
         let Self::Store { source, .. } = self else {
             return None;
         };
-        // `object_store` gives the status only in the text of its error
+        // `object_store` keeps its `RetryError`, which has the status, private: the status is
+        // only in the text. `it_gives_up_on_a_rate_limit_after_its_time` fails if the text changes.
         let text = source.to_string();
         [429, 503]
             .into_iter()

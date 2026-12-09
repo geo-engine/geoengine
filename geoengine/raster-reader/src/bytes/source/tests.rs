@@ -699,31 +699,34 @@ async fn it_sends_a_read_before_the_downloads_of_dropped_reads() {
     );
 }
 
-/// A request that stays rate limited fails once its time is over, as a rate limit.
+/// A request that stays rate limited fails once its time is over, as a rate limit. This also
+/// pins the text of `object_store`'s errors that [`Error::rate_limit_status`] reads.
 #[tokio::test]
 async fn it_gives_up_on_a_rate_limit_after_its_time() {
     use httptest::{Expectation, Server, matchers::any, responders::status_code};
-    let server = Server::run();
-    server.expect(
-        Expectation::matching(any())
-            .times(1..)
-            .respond_with(status_code(429)),
-    );
-    let options = StoreOptions {
-        allow_http: true,
-        ..StoreOptions::default()
-    };
-    let location = Location::parse(&server.url("/a.bin").to_string(), options).unwrap();
-    let mut config = config();
-    config.retries.max = 0;
-    config.retries.rate_limit_timeout = Duration::from_millis(200);
-    let started = Instant::now();
-    let error = ByteSource::new(config)
-        .open(&location, FETCH)
-        .await
-        .unwrap_err();
-    assert_eq!(error.rate_limit_status(), Some(429), "{error}");
-    assert!(started.elapsed() >= Duration::from_millis(100), "it paused");
+    for status in [429, 503] {
+        let server = Server::run();
+        server.expect(
+            Expectation::matching(any())
+                .times(1..)
+                .respond_with(status_code(status)),
+        );
+        let options = StoreOptions {
+            allow_http: true,
+            ..StoreOptions::default()
+        };
+        let location = Location::parse(&server.url("/a.bin").to_string(), options).unwrap();
+        let mut config = config();
+        config.retries.max = 0;
+        config.retries.rate_limit_timeout = Duration::from_millis(200);
+        let started = Instant::now();
+        let error = ByteSource::new(config)
+            .open(&location, FETCH)
+            .await
+            .unwrap_err();
+        assert_eq!(error.rate_limit_status(), Some(status), "{error}");
+        assert!(started.elapsed() >= Duration::from_millis(100), "it paused");
+    }
 }
 
 /// Reads that start at the same moment on several threads, as the tiles of one query do: each
