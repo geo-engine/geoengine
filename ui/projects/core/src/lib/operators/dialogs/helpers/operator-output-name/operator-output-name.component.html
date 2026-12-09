@@ -5,6 +5,7 @@
         type="text"
         placeholder="Output {{ type() }} Name"
         [ngModel]="name()"
+        [ngModelOptions]="{standalone: true}"
         (ngModelChange)="name.set($event)"
         minLength="1"
         (blur)="onBlur()"

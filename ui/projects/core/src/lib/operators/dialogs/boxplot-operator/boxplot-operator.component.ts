@@ -7,7 +7,7 @@ import {MatIcon} from '@angular/material/icon';
 import {MatFormField, MatHint} from '@angular/material/input';
 import {MatSelect} from '@angular/material/select';
 import {from, Observable, of, ReplaySubject, Subscription} from 'rxjs';
-import {map, mergeMap, tap} from 'rxjs/operators';
+import {distinctUntilChanged, map, mergeMap, tap} from 'rxjs/operators';
 import {AttributeSelection, BoxPlot, ProcessingGraph, RasterOperator, VectorOperator} from '@geoengine/api-client';
 import {
     Layer,
@@ -96,6 +96,8 @@ export class BoxPlotOperatorComponent implements AfterViewInit, OnDestroy {
         this.subscriptions.push(
             this.form.controls.layer.valueChanges
                 .pipe(
+                    // a revalidation emits the same layer again, which must keep the selected attributes
+                    distinctUntilChanged(),
                     tap(() => {
                         this.columnNames.clear();
                         if (layerControl.value?.isVectorLayer) {
