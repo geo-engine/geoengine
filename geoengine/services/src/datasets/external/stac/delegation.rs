@@ -47,8 +47,8 @@ impl DelegationPolicy {
         if !is_trusted_https(&issuer)
             || !is_trusted_https(ted_credentials_url)
             || ted_credentials_url.path() != "/api/v1/credentials"
-            || ted.grant_duration_seconds == 0
-            || ted.grant_renewal_margin_seconds >= ted.grant_duration_seconds
+            || ted.requested_grant_duration_seconds == 0
+            || ted.grant_renewal_margin_seconds >= ted.requested_grant_duration_seconds
             || ted.roles.iter().any(|role| role.trim().is_empty())
             || settings.stac.destinations.iter().any(|destination| {
                 !is_https_origin(&destination.stac_origin)
@@ -107,7 +107,7 @@ impl DelegationPolicy {
             ted_credentials_url: ted_credentials_url.clone(),
             s3_endpoint: destination.s3_endpoint.clone(),
             s3_buckets: destination.s3_buckets.clone(),
-            duration_seconds: ted.grant_duration_seconds,
+            duration_seconds: ted.requested_grant_duration_seconds,
             renewal_margin_seconds: ted.grant_renewal_margin_seconds,
             roles: ted.roles.clone(),
         }))
@@ -463,7 +463,7 @@ mod tests {
     fn it_requires_a_renewal_margin_below_the_grant_lifetime() {
         let issuer = Url::parse("https://identity.example/realms/eodata").unwrap();
         let mut settings = settings();
-        settings.ted.grant_duration_seconds = 900;
+        settings.ted.requested_grant_duration_seconds = 900;
         settings.ted.grant_renewal_margin_seconds = 60;
         let policy = DelegationPolicy::resolve(&settings, &provider(), issuer.clone())
             .unwrap()

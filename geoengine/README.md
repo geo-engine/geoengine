@@ -40,7 +40,7 @@ s3_buckets = ["eodata"]
 
 [auth_delegation.ted]
 credentials_url = "https://ted.example/api/v1/credentials"
-grant_duration_seconds = 3600
+requested_grant_duration_seconds = 3600
 grant_renewal_margin_seconds = 300
 ```
 
@@ -48,7 +48,7 @@ Geo Engine automatically delegates access for signed-in OIDC users when both of 
 
 Signed-in and anonymous callers who pass Geo Engine’s access checks can share completed raster results according to the existing cache settings. S3 reads for an approved destination use the shared GDAL pool. Identical concurrent GDAL reads use the first caller’s credentials, and successful file headers and blocks can be reused across credentials. Delegated STAC search results remain scoped to the login session. Cacheable HTTP responses retain Geo Engine’s private cache policy.
 
-Sign in again before trying delegation with a session created before the migration. Before enabling a destination in production, verify the login client's bearer audiences and TED entitlement in staging. Deployments that require S3 endpoint confinement can restrict worker egress. GDAL handles redirects through its direct S3 client. Geo Engine requests a lifetime of one hour by default, uses the expiration returned by TED, and renews grants with less than `grant_renewal_margin_seconds` remaining (five minutes by default) when preparing source loading information or probing a file. The margin must be less than `grant_duration_seconds`. A single source query that takes longer than the margin can outlast the grant selected for it.
+Sign in again before trying delegation with a session created before the migration. Before enabling a destination in production, verify the login client's bearer audiences and TED entitlement in staging. Deployments that require S3 endpoint confinement can restrict worker egress. GDAL handles redirects through its direct S3 client. Geo Engine requests a grant lifetime of `requested_grant_duration_seconds` (one hour by default), uses the expiration that TED returns, and renews grants with less than `grant_renewal_margin_seconds` remaining (five minutes by default) when preparing source loading information or probing a file. The margin must be less than `requested_grant_duration_seconds`, and TED grants with less validity than the margin are rejected. A single source query that takes longer than the margin can outlast the grant selected for it.
 
 ## Tests & Formatting
 

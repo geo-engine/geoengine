@@ -502,9 +502,9 @@ broker_provider = "wildlive-portal"
 # CloudFerro TED exchanges the user's access token for temporary S3 credentials.
 [auth_delegation.ted]
 # credentials_url = "https://ted.example/api/v1/credentials"
-# requested lifetime of a grant
-# grant_duration_seconds = 3600
-# renew a grant once less than this remains; must be less than grant_duration_seconds
+# lifetime of a grant to request from TED; TED decides the actual expiration, which is used
+# requested_grant_duration_seconds = 3600
+# renew a grant once less than this remains; must be less than requested_grant_duration_seconds
 # grant_renewal_margin_seconds = 300
 # optional roles that scope a grant
 # roles = []

@@ -875,9 +875,9 @@ pub(crate) struct StacDelegationSettings {
 #[serde(deny_unknown_fields)]
 pub(crate) struct TedSettings {
     pub(crate) credentials_url: Option<Url>,
-    /// Requested lifetime of a grant.
+    /// Lifetime of a grant to request from TED. TED decides the actual expiration, which is used.
     #[serde(default = "default_grant_duration_seconds")]
-    pub(crate) grant_duration_seconds: u32,
+    pub(crate) requested_grant_duration_seconds: u32,
     /// Renew a grant once less than this remains before its expiration.
     #[serde(default = "default_grant_renewal_margin_seconds")]
     pub(crate) grant_renewal_margin_seconds: u32,
@@ -890,7 +890,7 @@ impl Default for TedSettings {
     fn default() -> Self {
         Self {
             credentials_url: None,
-            grant_duration_seconds: default_grant_duration_seconds(),
+            requested_grant_duration_seconds: default_grant_duration_seconds(),
             grant_renewal_margin_seconds: default_grant_renewal_margin_seconds(),
             roles: Vec::new(),
         }
