@@ -4,8 +4,8 @@ import {beforeEach, describe, expect, it, vi} from 'vitest';
 import {LayerCollection} from '@geoengine/api-client';
 import {LayersService, UserService} from '@geoengine/common';
 import {DEFAULT_CORE_CONFIG, LayoutService, NavigationButton, ProjectService, TaskListComponent} from '@geoengine/core';
-import {GisNavigation, gisNavigation} from './gis-navigation';
 import {AppConfig} from '../app-config.service';
+import {GisNavigation, gisNavigation} from './gis-navigation';
 
 describe('the navigation of the GIS', () => {
     const sessionToken = signal<string | undefined>(undefined);

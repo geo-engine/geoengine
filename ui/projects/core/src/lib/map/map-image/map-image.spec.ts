@@ -1,8 +1,8 @@
 import {TestBed} from '@angular/core/testing';
 import {beforeEach, describe, expect, it, vi} from 'vitest';
 import {NotificationService} from '@geoengine/common';
-import {mapImageDownload, mapImageFilename} from './map-image';
 import {MapContainerComponent} from '../map-container/map-container.component';
+import {mapImageDownload, mapImageFilename} from './map-image';
 
 describe('mapImageFilename', () => {
     it('combines the date of the time and the name', () => {

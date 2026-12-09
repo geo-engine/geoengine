@@ -12,8 +12,8 @@ import {
     SheetContent,
     SheetService,
 } from '@geoengine/core';
-import {openPlotListOnNewPlot, showDatatableOfSelectedFeature, showProjectNameInPageTitle} from './main-reactions';
 import {AppConfig} from '../app-config.service';
+import {openPlotListOnNewPlot, showDatatableOfSelectedFeature, showProjectNameInPageTitle} from './main-reactions';
 
 describe('the reactions of the GIS', () => {
     const projectName = signal<string | undefined>(undefined);

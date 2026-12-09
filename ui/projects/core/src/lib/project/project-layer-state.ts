@@ -33,15 +33,15 @@ import {
     extentToBboxDict,
     unixTimestampToIsoString,
 } from '@geoengine/common';
+import {UUID} from '../backend/backend.model';
+import type {ViewportSize} from '../map/map.service';
+import {abortableDelay} from '../util/abortable-delay';
 import {
     addTimeToProperties,
     createClusteredPointLayerQueryWorkflow,
     createSimplifiedLinesOrPolygonsLayerQueryWorkflow,
 } from './layer-query-workflows';
 import {LoadingState} from './loading-state.model';
-import {UUID} from '../backend/backend.model';
-import type {ViewportSize} from '../map/map.service';
-import {abortableDelay} from '../util/abortable-delay';
 
 /**
  * The state of a layer of the project: the layer with its latest changes, its metadata and the data for the map.

@@ -19,12 +19,12 @@ import {
     VectorLayer,
     VectorLayerMetadata,
 } from '@geoengine/common';
-import {LoadingState} from './loading-state.model';
-import {ProjectService} from './project.service';
 import {until} from '../../../../../testing/integration';
 import {CoreConfig, CoreConfigStructure, DEFAULT_CORE_CONFIG} from '../config.service';
 import {MapService} from '../map/map.service';
 import {WEB_MERCATOR, WGS_84} from '../spatial-references/spatial-reference.service';
+import {LoadingState} from './loading-state.model';
+import {ProjectService} from './project.service';
 
 /** The config of the apps, with the Geo Engine of the test instead of `assets/config.json` */
 class TestConfig extends CoreConfig {

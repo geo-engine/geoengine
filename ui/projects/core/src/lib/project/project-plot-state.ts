@@ -10,10 +10,10 @@ import {
     Time,
     extentToBboxDict,
 } from '@geoengine/common';
-import {LoadingState} from './loading-state.model';
-import {loadingStateOf} from './project-layer-state';
 import type {ViewportSize} from '../map/map.service';
 import {abortableDelay} from '../util/abortable-delay';
+import {LoadingState} from './loading-state.model';
+import {loadingStateOf} from './project-layer-state';
 
 /**
  * The state of a plot of the project: its data for the view of the map, and the error if it could not be computed.

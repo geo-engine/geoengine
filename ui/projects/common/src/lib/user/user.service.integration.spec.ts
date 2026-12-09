@@ -1,10 +1,10 @@
 import {TestBed} from '@angular/core/testing';
 import {provideRouter} from '@angular/router';
 import {afterEach, beforeEach, describe, expect, inject, it, vi} from 'vitest';
-import {UserService} from './user.service';
 import {until} from '../../../../../testing/integration';
 import {CommonConfig, CommonConfigStructure} from '../config.service';
 import {NotificationService} from '../notification.service';
+import {UserService} from './user.service';
 
 /** The config of the apps, with the Geo Engine of the test instead of `assets/config.json` */
 class TestConfig extends CommonConfig {
