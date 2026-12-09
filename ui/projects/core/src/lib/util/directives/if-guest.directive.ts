@@ -17,9 +17,8 @@ export class IfGuestDirective {
             const isShown = this.isShown();
             untracked(() => {
                 this.viewContainer.clear();
-                if (isShown) {
-                    this.viewContainer.createEmbeddedView(this.templateRef).markForCheck();
-                }
+                if (!isShown) return;
+                this.viewContainer.createEmbeddedView(this.templateRef).markForCheck();
             });
         });
     }
