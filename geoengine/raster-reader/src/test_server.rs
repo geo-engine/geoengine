@@ -1,5 +1,5 @@
 //! A local HTTP server for `/vsicurl/` that answers `HEAD` and `GET` with `Range: bytes=a-b` from
-//! files of one directory. It counts requests and bytes per path and can wait a fixed time
+//! the files below one directory. It counts requests and bytes per path and can wait a fixed time
 //! before each answer, so that local files behave like an object store. It also records the most
 //! requests it served at the same time, to check connection limits. Answers carry an `ETag` from the
 //! file's size and modification time, and `If-Match` is honoured, as an object store does. With a
@@ -235,9 +235,10 @@ impl RangeServer {
         }
     }
 
-    /// The HTTP URL of a file in the served directory, for clients other than GDAL.
-    pub fn url(&self, file_name: &str) -> String {
-        format!("http://127.0.0.1:{}/{file_name}", self.port)
+    /// The HTTP URL of a file below the served directory (a path relative to it), for clients
+    /// other than GDAL.
+    pub fn url(&self, path: &str) -> String {
+        format!("http://127.0.0.1:{}/{path}", self.port)
     }
 
     /// The most requests answered at the same time since the start or the last reset.
@@ -252,9 +253,9 @@ impl RangeServer {
         })
     }
 
-    /// The GDAL path of a file in the served directory.
-    pub fn vsicurl_path(&self, file_name: &str) -> String {
-        format!("/vsicurl/http://127.0.0.1:{}/{file_name}", self.port)
+    /// The GDAL path of a file below the served directory (a path relative to it).
+    pub fn vsicurl_path(&self, path: &str) -> String {
+        format!("/vsicurl/http://127.0.0.1:{}/{path}", self.port)
     }
 
     /// Requests and bytes served for all paths since the last reset.
@@ -298,7 +299,7 @@ impl RangeServer {
             }
             // GEOENGINE_BENCH_RANGE_LOG: a directory to write every served range to
             if let Some(dir) = std::env::var_os("GEOENGINE_BENCH_RANGE_LOG") {
-                let name = format!("{}__{path}.txt", id.replace('/', "_"));
+                let name = format!("{}__{}.txt", id.replace('/', "_"), path.replace('/', "__"));
                 let lines = ranges.iter().fold(String::new(), |mut lines, (a, b)| {
                     let _ = writeln!(lines, "{a} {b}");
                     lines
@@ -362,9 +363,12 @@ fn serve_connection(
             continue;
         }
 
-        // only plain file names: nothing outside of `root` is served
+        // only relative paths without `.` and `..`: nothing outside of `root` is served
         let file_path = root.join(&path);
-        let file = (!path.is_empty() && !path.contains('/') && !path.contains(".."))
+        let inside_root = path
+            .split('/')
+            .all(|part| !matches!(part, "" | "." | "..") && !part.contains('\\'));
+        let file = inside_root
             .then(|| std::fs::File::open(&file_path).ok())
             .flatten();
         let Some(mut file) = file else {
@@ -558,6 +562,23 @@ mod tests {
 
         assert_eq!(get_range(&server, "a.bin", 100, 199), bytes[100..200]);
         assert_eq!(server.totals(), (1, 100));
+    }
+
+    #[test]
+    fn it_serves_paths_below_its_directory_only() {
+        let (dir, bytes) = served_file();
+        std::fs::create_dir(dir.path().join("sub")).unwrap();
+        std::fs::write(dir.path().join("sub/b.bin"), &bytes).unwrap();
+        let server = RangeServer::start(dir.path().join("sub"), Duration::ZERO);
+
+        assert_eq!(get_range(&server, "b.bin", 0, 9), bytes[..10]);
+        std::fs::create_dir(dir.path().join("sub/c")).unwrap();
+        std::fs::write(dir.path().join("sub/c/d.bin"), &bytes).unwrap();
+        assert_eq!(get_range(&server, "c/d.bin", 0, 9), bytes[..10]);
+        // 404 answers have no body
+        for outside in ["../a.bin", "c/../../a.bin", "c//d.bin", "./b.bin"] {
+            assert!(get_range(&server, outside, 0, 9).is_empty(), "{outside}");
+        }
     }
 
     #[test]
