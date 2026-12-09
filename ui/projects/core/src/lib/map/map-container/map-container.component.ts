@@ -39,7 +39,6 @@ import OlLayerTile from 'ol/layer/Tile';
 import OlLayerVector from 'ol/layer/Vector';
 import OlLayerVectorTile from 'ol/layer/VectorTile';
 import OlMap from 'ol/Map';
-import {unByKey} from 'ol/Observable';
 import OlSource from 'ol/source/Source';
 import OlTileWmsSource from 'ol/source/TileWMS';
 import OlSourceVector from 'ol/source/Vector';
@@ -81,6 +80,12 @@ const MAX_ZOOM_LEVEL = 28;
  * The `geoengine-map-container` component encapsulates openLayers maps.
  * It displays `geoengine-map-layer` components as child components, i.e., either layers on a single map or a grid of maps.
  */
+/** A zoom of the map to an extent, see `MapContainerComponent.zoomTo` */
+interface MapZoom {
+    readonly boundingBox: Extent;
+    readonly duration?: number;
+}
+
 @Component({
     selector: 'geoengine-map-container',
     templateUrl: 'map-container.component.html',
@@ -137,6 +142,10 @@ export class MapContainerComponent implements AfterContentInit, AfterViewInit, O
 
     private maps: Array<OlMap>;
     private view: OlView;
+    /** Whether the map got its projection and its views, see `initMap` */
+    private isMapInitialized = false;
+    /** The extent that the map zooms to once it is initialized, if `zoomTo` came before */
+    private pendingZoom?: MapZoom;
     private backgroundLayerSource?: OlSource;
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     private backgroundLayers: Array<OlLayer<OlSource, any>> = [];
@@ -229,7 +238,6 @@ export class MapContainerComponent implements AfterContentInit, AfterViewInit, O
         const layerChanges$ = this.mapLayersRaw$.pipe(filter((layers) => layers !== initialLayers));
 
         // the map starts with the first projection of the project, and redraws its layers for each change of them
-        let isMapInitialized = false;
         effect(
             () => {
                 this.mapLayersRaw();
@@ -238,8 +246,7 @@ export class MapContainerComponent implements AfterContentInit, AfterViewInit, O
                     return;
                 }
                 untracked(() => {
-                    if (!isMapInitialized) {
-                        isMapInitialized = true;
+                    if (!this.isMapInitialized) {
                         this.initMap(projection);
                     }
                     this.redrawLayers(projection);
@@ -288,6 +295,12 @@ export class MapContainerComponent implements AfterContentInit, AfterViewInit, O
      * Zoom to and focus a bounding box
      */
     zoomTo(boundingBox: Extent, duration?: number): void {
+        if (!this.isMapInitialized) {
+            // e.g., the parent component zooms in its effects, which run before the effect that initializes the map
+            this.pendingZoom = {boundingBox, duration};
+            return;
+        }
+
         this.maps[0].updateSize();
         this.view.fit(boundingBox, {
             nearest: true,
@@ -458,6 +471,12 @@ export class MapContainerComponent implements AfterContentInit, AfterViewInit, O
         this.maps.forEach((map) => map.setTarget(undefined)); // initially reset all DOM bindings
 
         this.initOpenlayersMap(projection);
+        this.isMapInitialized = true;
+
+        if (this.pendingZoom) {
+            this.zoomToOnceSized(this.pendingZoom.boundingBox, this.pendingZoom.duration);
+            this.pendingZoom = undefined;
+        }
 
         // since all viewports are linked and there will always be the first map, we link the event only to map 0
         this.maps[0].on('moveend', (_event) => this.emitViewportSize());
@@ -650,6 +669,17 @@ export class MapContainerComponent implements AfterContentInit, AfterViewInit, O
         return this.grid() ? Math.max(this.mapLayers.length, 1) : 1;
     }
 
+    /** Zooms to `boundingBox` once the map has a size, e.g., after it got its element */
+    private zoomToOnceSized(boundingBox: Extent, duration?: number): void {
+        const firstMap = this.maps[0];
+        if (firstMap.getSize()) {
+            this.zoomTo(boundingBox, duration);
+            return;
+        }
+
+        firstMap.once('change:size', () => this.zoomTo(boundingBox, duration));
+    }
+
     private createAndSetView(projection: SpatialReference): void {
         let zoomLevel = this.view ? this.view.getZoom() : DEFAULT_ZOOM_LEVEL;
         const olProjection = this.spatialReferenceService.getOlProjection(projection);
@@ -692,20 +722,7 @@ export class MapContainerComponent implements AfterContentInit, AfterViewInit, O
         this.maps.forEach((map) => map.setView(this.view));
 
         if (focusExtent) {
-            const firstMap = this.maps[0];
-
-            const listener = firstMap.once('change:size', () => {
-                if (!focusExtent) {
-                    return;
-                }
-                this.zoomTo(focusExtent);
-            });
-
-            // In theory, there could be a race-condition if the size is set before adding the `once` trigger.
-            if (this.maps[0].getSize()) {
-                unByKey(listener);
-                this.zoomTo(focusExtent);
-            }
+            this.zoomToOnceSized(focusExtent);
         }
 
         this.emitViewportSize();
