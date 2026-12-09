@@ -58,7 +58,10 @@ pub enum LevelReadError {
     #[snafu(display("{file} does not exist"))]
     NotFound { file: String },
 
-    #[snafu(display("Access to {file} was denied"))]
+    #[snafu(display(
+        "Access to {file} was denied. The native raster reader uses only the credentials that \
+         the GDAL config options of the dataset or of the workers state."
+    ))]
     Denied { file: String },
 
     #[snafu(display("File {file} has no overview level {factor}, but its dataset declares it"))]
