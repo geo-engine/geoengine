@@ -27,7 +27,7 @@ import {Title} from '@angular/platform-browser';
 import {Observable, BehaviorSubject, of, concat} from 'rxjs';
 import {ReplaySubject} from 'rxjs';
 import {map, mergeMap} from 'rxjs/operators';
-import {Layer, LayersService, UserService, AsyncValueDefault} from '@geoengine/common';
+import {Layer, LayersService, UserService, AsyncValueDefault, NotificationService, errorMessage} from '@geoengine/common';
 import {
     AddDataComponent,
     AddDataButton,
@@ -90,6 +90,7 @@ export class MainComponent implements OnInit, AfterViewInit {
     private readonly injector = inject(Injector);
     private readonly destroyRef = inject(DestroyRef);
     private readonly sheetService = inject(SheetService);
+    private readonly notificationService = inject(NotificationService);
 
     readonly mapComponent = viewChild.required(MapContainerComponent);
     private readonly topbar = viewChild.required<MatToolbar, ElementRef<HTMLElement>>(MatToolbar, {read: ElementRef});
@@ -223,6 +224,8 @@ export class MainComponent implements OnInit, AfterViewInit {
             link.download = mapImageFilename(this.projectService.projectTime()?.toString(), this.projectName());
             link.click();
             link.remove();
+        } catch (error) {
+            this.notificationService.error(`The map image could not be created: ${errorMessage(error)}`);
         } finally {
             this.mapImageLoading.set(false);
         }
