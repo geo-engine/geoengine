@@ -123,7 +123,11 @@ mod tests {
     async fn it_runs_a_read_in_the_span_of_its_caller() {
         let _guard = tracing::subscriber::set_default(tracing_subscriber::registry());
         let single_read = SingleRead::<u8, Option<&'static str>>::default();
-        let read = async { tracing::Span::current().metadata().map(tracing::Metadata::name) };
+        let read = async {
+            tracing::Span::current()
+                .metadata()
+                .map(tracing::Metadata::name)
+        };
         let name = single_read
             .read(0, read)
             .instrument(tracing::info_span!("single_read_caller"))
