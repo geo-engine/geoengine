@@ -9,6 +9,7 @@ import {
     debounced,
     inject,
     input,
+    linkedSignal,
     resource,
     signal,
     viewChild,
@@ -131,8 +132,11 @@ export class TopbarSearchComponent {
         ].filter((group) => group.results.length > 0),
     );
 
-    /** Whether the search field below the icon of a compact top bar is open */
-    readonly isPopupOpen = signal(false);
+    /**
+     * Whether the search field below the icon of a compact top bar is open.
+     * It closes when the field moves into the top bar: the overlay does not report its detach when it is destroyed.
+     */
+    readonly isPopupOpen = linkedSignal({source: this.isInputVisible, computation: (): boolean => false});
     readonly popupPositions: Array<ConnectedPosition> = [
         {originX: 'end', originY: 'bottom', overlayX: 'end', overlayY: 'top', offsetY: 8},
         {originX: 'start', originY: 'bottom', overlayX: 'start', overlayY: 'top', offsetY: 8},
