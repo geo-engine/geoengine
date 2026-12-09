@@ -45,9 +45,10 @@ impl TileDecoder for OpenJpeg {
         codestream: &[u8],
         tile: u32,
         reduce: u32,
+        band: u16,
     ) -> Result<DecodedTile> {
         let mut errors = String::new();
-        let decoded = decode(codestream, tile, reduce, self.threads, &mut errors);
+        let decoded = decode(codestream, tile, reduce, band, self.threads, &mut errors);
         let invalid = |what: &str| {
             InvalidSnafu {
                 location: location.to_string(),
@@ -60,8 +61,9 @@ impl TileDecoder for OpenJpeg {
             Err(Failure::Setup) => Err(invalid("set up a decoder for")),
             Err(Failure::Header) => Err(invalid("read the header of")),
             Err(Failure::Decode) => Err(invalid("decode")),
-            Err(Failure::Components(n)) => UnsupportedSnafu {
-                what: format!("a JPEG 2000 codestream with {n} components ({location})"),
+            Err(Failure::Components(n)) => InvalidSnafu {
+                location: location.to_string(),
+                message: format!("JPEG 2000: no band {band} of {n} components in tile {tile}"),
             }
             .fail(),
             Err(Failure::Precision(bits)) => UnsupportedSnafu {
@@ -88,6 +90,7 @@ fn decode(
     codestream: &[u8],
     tile: u32,
     reduce: u32,
+    band: u16,
     threads: u16,
     errors: &mut String,
 ) -> Result<DecodedTile, Failure> {
@@ -120,7 +123,7 @@ fn decode(
         }
         let image = Image(NonNull::new(image_ptr).ok_or(Failure::Header)?);
         let components = image.0.as_ref().numcomps;
-        if components != 1 {
+        if u32::from(band) >= components {
             return Err(Failure::Components(components));
         }
         // after the header, as the factor is checked against the tiles' resolutions
@@ -135,7 +138,10 @@ fn decode(
             return Err(Failure::Decode);
         }
 
-        let component = &*image.0.as_ref().comps;
+        // all components are decoded, as a multiple component transform needs them all.
+        // shortcut: each band's read decodes the whole tile again, cache decoded tiles when
+        // reads of several bands of one file are common
+        let component = &*image.0.as_ref().comps.add(usize::from(band));
         let (width, height) = (component.w as usize, component.h as usize);
         if component.data.is_null() {
             return Err(Failure::Decode);
@@ -338,7 +344,7 @@ mod tests {
         for (tile, xy) in (0..9).map(|t| (t, (t as usize % 3, t as usize / 3))) {
             for reduce in 0..3 {
                 let got = decoder
-                    .decode("tiles.j2k", codestream, tile, reduce)
+                    .decode("tiles.j2k", codestream, tile, reduce, 0)
                     .unwrap();
                 let (width, height, want) = gdal_tile(path, xy, reduce);
                 assert_eq!(
@@ -365,7 +371,7 @@ mod tests {
             ((x * 997 + y * 31) % 4096) as i16 - 2048
         });
         let decoded = OpenJpeg::default()
-            .decode("tiles.j2k", &std::fs::read(&signed).unwrap(), 0, 0)
+            .decode("tiles.j2k", &std::fs::read(&signed).unwrap(), 0, 0, 0)
             .unwrap();
         assert_eq!(decoded.pixels.data_type(), crate::DataType::I16);
         assert_tiles_equal_gdal(&signed);
@@ -415,7 +421,7 @@ mod tests {
                 let cut = [(part.clone(), needed, part_bytes)];
                 let cut = index::cut_out("tiles.jp2", &header, &file, 0, &cut).unwrap();
                 let got = OpenJpeg::default()
-                    .decode("tiles.jp2", &cut, tile, u32::from(reduce))
+                    .decode("tiles.jp2", &cut, tile, u32::from(reduce), 0)
                     .unwrap();
                 let (width, height, want) = gdal_tile(
                     &path,
@@ -442,11 +448,13 @@ mod tests {
     #[test]
     fn it_rejects_bytes_that_are_no_codestream() {
         let error = OpenJpeg::default()
-            .decode("x.jp2", b"not a codestream", 0, 0)
+            .decode("x.jp2", b"not a codestream", 0, 0, 0)
             .unwrap_err();
         assert!(matches!(error, crate::Error::Invalid { .. }), "{error}");
 
-        let error = OpenJpeg::default().decode("x.jp2", &[], 0, 0).unwrap_err();
+        let error = OpenJpeg::default()
+            .decode("x.jp2", &[], 0, 0, 0)
+            .unwrap_err();
         assert!(matches!(error, crate::Error::Invalid { .. }), "{error}");
     }
 }

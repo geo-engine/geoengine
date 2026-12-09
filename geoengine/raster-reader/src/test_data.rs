@@ -61,8 +61,9 @@ pub(crate) fn write_jpeg2000<T: GdalType + Copy>(
         .create_with_band_type::<T, _>("", width, height, bands)
         .unwrap();
     for band in 1..=bands {
+        // band b takes the values of x + (b - 1) * width, so that bands differ
         let data: Vec<T> = (0..height)
-            .flat_map(|y| (0..width).map(move |x| (x, y)))
+            .flat_map(|y| (0..width).map(move |x| (x + (band - 1) * width, y)))
             .map(|(x, y)| value(x, y))
             .collect();
         dataset

@@ -4,11 +4,12 @@
 //! does no I/O: each step takes the bytes read so far, starting at a known file offset, and either
 //! returns its result or how many bytes it needs, so the reader fetches exactly those.
 //!
-//! Supported is the layout of Sentinel-2: one component, one quality layer, progression LRCP or
-//! RLCP. Anything else is `Unsupported`, so the file is read with GDAL.
+//! Supported is the layout of Sentinel-2: one quality layer, progression LRCP or RLCP, and one
+//! component or several of the same precision without subsampling (the true colour image).
+//! Anything else is `Unsupported`, so the file is read with GDAL.
 //!
-//! With one layer and one component, both progressions store a tile's packets by resolution,
-//! coarsest first. So a decode that drops resolutions needs only the first packets of the tile,
+//! With one layer, both progressions store a tile's packets by resolution, coarsest first, with
+//! the packets of all components of a resolution together. So a decode that drops resolutions needs only the first packets of the tile,
 //! and the packet lengths in PLT markers say how many bytes those are. A tile may be stored in
 //! several tile-parts, e.g. one per resolution: its packets are those of its parts, in the order
 //! of the parts. Which parts a read needs is decided in the reader; [`cut_out`] joins them.
@@ -53,6 +54,8 @@ pub struct MainHeader {
     pub tile: (u32, u32),
     /// offset of the tile grid
     pub tile_origin: (u32, u32),
+    /// components, i.e. bands
+    pub components: u16,
     pub precision: u8,
     pub signed: bool,
     /// decomposition levels; a decode can drop up to this many resolutions
@@ -93,7 +96,7 @@ impl MainHeader {
         )
     }
 
-    /// Packets of the resolutions `0..=resolution` of `tile`: with one layer and one component,
+    /// Packets of the resolutions `0..=resolution` of `tile`, of all components: with one layer,
     /// LRCP and RLCP both store them first.
     pub fn packets_up_to(&self, tile: u32, resolution: u8) -> u64 {
         let (x0, y0, x1, y1) = self.tile_area(tile);
@@ -112,7 +115,8 @@ impl MainHeader {
                 };
                 across(rx0, rx1, ppx) * across(ry0, ry1, ppy)
             })
-            .sum()
+            .sum::<u64>()
+            * u64::from(self.components)
     }
 }
 
@@ -332,8 +336,10 @@ pub fn main_header(
         let Some((levels, precincts)) = cod else {
             return Err(b.invalid("no COD marker"));
         };
-        let tile_pixels = u64::from(siz.tile.0) * u64::from(siz.tile.1);
-        if tile_pixels > limits.max_block_pixels {
+        // a decode holds the samples of all components
+        let tile_samples =
+            u64::from(siz.tile.0) * u64::from(siz.tile.1) * u64::from(siz.components);
+        if tile_samples > limits.max_block_pixels {
             return Err(Stop::Error(Error::LimitExceeded {
                 what: format!(
                     "JPEG 2000 tiles of {} by {} pixels ({location})",
@@ -351,6 +357,7 @@ pub fn main_header(
             origin: siz.origin,
             tile: siz.tile,
             tile_origin: siz.tile_origin,
+            components: siz.components,
             precision: siz.precision,
             signed: siz.signed,
             levels,
@@ -367,6 +374,7 @@ struct Siz {
     origin: (u32, u32),
     tile: (u32, u32),
     tile_origin: (u32, u32),
+    components: u16,
     precision: u8,
     signed: bool,
 }
@@ -377,16 +385,31 @@ fn parse_siz(b: &Window, body: &[u8]) -> Result<Siz, Stop> {
     }
     let n = |i: usize| u32::from_be_bytes([body[i], body[i + 1], body[i + 2], body[i + 3]]);
     let components = u16::from_be_bytes([body[34], body[35]]);
-    if components != 1 {
-        return Err(unsupported(b.location, &format!("{components} components")));
+    // Ssiz, XRsiz and YRsiz of each component
+    let Some(sampling) = body.get(36..36 + 3 * usize::from(components)) else {
+        return Err(b.invalid("a SIZ marker without all its components"));
+    };
+    if components == 0 {
+        return Err(b.invalid("no components"));
+    }
+    let first = sampling[0];
+    if sampling.chunks(3).any(|c| c[0] != first) {
+        return Err(unsupported(
+            b.location,
+            "components of different precisions",
+        ));
+    }
+    if sampling.chunks(3).any(|c| c[1..] != [1, 1]) {
+        return Err(unsupported(b.location, "subsampled components"));
     }
     let siz = Siz {
         size: (n(2), n(6)),
         origin: (n(10), n(14)),
         tile: (n(18), n(22)),
         tile_origin: (n(26), n(30)),
-        precision: (body[36] & 0x7F) + 1,
-        signed: body[36] & 0x80 != 0,
+        components,
+        precision: (first & 0x7F) + 1,
+        signed: first & 0x80 != 0,
     };
     let valid = siz.tile.0 > 0
         && siz.tile.1 > 0

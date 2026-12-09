@@ -19,7 +19,7 @@ const KIB: u64 = 1024;
 struct NoDecoder;
 
 impl TileDecoder for NoDecoder {
-    fn decode(&self, _: &str, _: &[u8], _: u32, _: u32) -> Result<DecodedTile> {
+    fn decode(&self, _: &str, _: &[u8], _: u32, _: u32, _: u16) -> Result<DecodedTile> {
         panic!("this test decodes nothing")
     }
 }
@@ -128,21 +128,21 @@ async fn it_opens_a_small_file_with_one_request() {
 #[tokio::test]
 async fn it_refuses_what_it_does_not_read() {
     let dir = tempfile::tempdir().unwrap();
-    let rgb = write(
+    let rpcl = write(
         dir.path(),
-        "rgb.jp2",
+        "rpcl.jp2",
         (300, 260),
-        3,
-        &["BLOCKXSIZE=128", "BLOCKYSIZE=128"],
+        1,
+        &["BLOCKXSIZE=128", "BLOCKYSIZE=128", "PROGRESSION=RPCL"],
     );
-    let (_served, server) = serve(&[&rgb]);
-    let error = Jp2::open(&store(Arc::new(NoDecoder)), &location(&server, "rgb.jp2"))
+    let (_served, server) = serve(&[&rpcl]);
+    let error = Jp2::open(&store(Arc::new(NoDecoder)), &location(&server, "rpcl.jp2"))
         .await
         .unwrap_err();
     assert!(matches!(error, Error::Unsupported { .. }), "{error}");
 
     let without_decoder = RasterStore::new(RasterStoreConfig::default());
-    let error = Jp2::open(&without_decoder, &location(&server, "rgb.jp2"))
+    let error = Jp2::open(&without_decoder, &location(&server, "rpcl.jp2"))
         .await
         .unwrap_err();
     assert!(matches!(error, Error::Unsupported { .. }), "{error}");
@@ -401,6 +401,11 @@ mod decoded {
 
     /// GDAL's pixels of the whole `level` (0: full resolution).
     fn gdal_level(path: &Path, level: usize) -> Vec<f64> {
+        gdal_band_level(path, level, 1)
+    }
+
+    /// GDAL's pixels of `band` (from 1) of `level` of the file at `path`.
+    fn gdal_band_level(path: &Path, level: usize, band: usize) -> Vec<f64> {
         let open_level = format!("OVERVIEW_LEVEL={}", level.saturating_sub(1));
         let open_level = [open_level.as_str()];
         let options = DatasetOptions {
@@ -408,7 +413,7 @@ mod decoded {
             ..DatasetOptions::default()
         };
         let dataset = Dataset::open_ex(path, options).unwrap();
-        let band = dataset.rasterband(1).unwrap();
+        let band = dataset.rasterband(band).unwrap();
         let size = band.size();
         band.read_as::<f64>((0, 0), size, size, None)
             .unwrap()
@@ -416,7 +421,7 @@ mod decoded {
             .to_vec()
     }
 
-    /// Reads every level of `name` whole and compares it with GDAL's pixels.
+    /// Reads every band and level of `name` whole and compares it with GDAL's pixels.
     async fn assert_levels_equal_gdal(
         store: &RasterStore,
         server: &crate::test_server::RangeServer,
@@ -424,20 +429,22 @@ mod decoded {
     ) {
         let name = path.file_name().and_then(|n| n.to_str()).unwrap();
         let jp2 = Jp2::open(store, &location(server, name)).await.unwrap();
-        for (level, info) in jp2.header().levels.iter().enumerate() {
-            let (columns, rows) = info.blocks();
-            let (block, _) = jp2
-                .read_blocks(store, 0, level, 0..columns, 0..rows)
-                .await
-                .unwrap();
-            assert_eq!(
-                (block.width as u64, block.height as u64),
-                (info.width, info.height)
-            );
-            assert!(
-                values(&block.pixels) == gdal_level(path, level),
-                "{name} level {level}"
-            );
+        for band in 0..jp2.header().bands {
+            for (level, info) in jp2.header().levels.iter().enumerate() {
+                let (columns, rows) = info.blocks();
+                let (block, _) = jp2
+                    .read_blocks(store, band, level, 0..columns, 0..rows)
+                    .await
+                    .unwrap();
+                assert_eq!(
+                    (block.width as u64, block.height as u64),
+                    (info.width, info.height)
+                );
+                assert!(
+                    values(&block.pixels) == gdal_band_level(path, level, usize::from(band) + 1),
+                    "{name} band {band} level {level}"
+                );
+            }
         }
     }
 
@@ -457,6 +464,45 @@ mod decoded {
         let store = store(Arc::new(OpenJpeg::default()));
         assert_levels_equal_gdal(&store, &server, &indexed).await;
         assert_levels_equal_gdal(&store, &server, &plain).await;
+    }
+
+    /// Files of three components, as Sentinel-2's true colour image: every band of every level
+    /// equals GDAL's, with and without the colour transform and the tile index.
+    #[tokio::test]
+    async fn it_reads_every_band_of_rgb_files_as_gdal_does() {
+        let dir = tempfile::tempdir().unwrap();
+        let value = |x: usize, y: usize| ((x * 7 + y * 13) % 251) as u8;
+        let tiles = [
+            "BLOCKXSIZE=128",
+            "BLOCKYSIZE=128",
+            "RESOLUTIONS=3",
+            "PLT=YES",
+        ];
+        let files = [
+            ("ycc.jp2", vec!["YCC=YES", "TLM=YES"], 1),
+            ("rgb.jp2", vec!["YCC=NO"], 0),
+        ];
+        let mut paths = Vec::new();
+        for (name, options, mct) in &files {
+            let options = [&tiles[..], options].concat();
+            let path = write_jpeg2000(dir.path(), name, (300, 260), 3, value, &options);
+            // the multiple component transform flag of COD
+            let file = std::fs::read(&path).unwrap();
+            let (header, _) = tile_parts_of(&file);
+            let cod = header
+                .segments
+                .iter()
+                .find(|&&(at, _)| file[at as usize..at as usize + 2] == [0xFF, 0x52])
+                .unwrap()
+                .0 as usize;
+            assert_eq!(file[cod + 8], *mct, "{name}");
+            paths.push(path);
+        }
+        let (_served, server) = serve(&paths.iter().map(PathBuf::as_path).collect::<Vec<_>>());
+        let store = store(Arc::new(OpenJpeg::default()));
+        for path in &paths {
+            assert_levels_equal_gdal(&store, &server, path).await;
+        }
     }
 
     /// Reads single tiles of the full resolution of `name` (`width` wide), from the far end first,

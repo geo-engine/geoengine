@@ -178,7 +178,7 @@ impl Jp2 {
                 nodata: None,
                 geo_transform: None,
                 epsg: None,
-                bands: 1,
+                bands: main.components,
                 has_mask: false,
                 metadata: Vec::new(),
             },
@@ -223,7 +223,7 @@ impl RasterFile for Jp2 {
         &self.header
     }
 
-    /// Tiles, cropped at the level's edges. The files it reads have one band.
+    /// Tiles, cropped at the level's edges. A band is a component of the codestream.
     async fn read_blocks(
         &self,
         store: &RasterStore,
@@ -233,7 +233,7 @@ impl RasterFile for Jp2 {
         y: Range<u64>,
     ) -> Result<(Block, ReadStats)> {
         let location = self.file.location().to_string();
-        if band != 0 {
+        if band >= self.header.bands {
             return invalid(&location, &format!("no band {band}"));
         }
         let Some(decoder) = &store.jp2_decoder else {
@@ -257,8 +257,9 @@ impl RasterFile for Jp2 {
         let y0 = y.start * info.block_height;
         let width = (x.end * info.block_width).min(info.width) - x0;
         let height = (y.end * info.block_height).min(info.height) - y0;
-        if width * height * self.header.data_type.size() as u64 > limits.max_decoded_bytes_per_read
-        {
+        // a decode holds the samples of all bands
+        let bytes = width * height * self.header.data_type.size() as u64;
+        if bytes * u64::from(self.header.bands) > limits.max_decoded_bytes_per_read {
             return LimitExceededSnafu {
                 what: format!("a read of {width} by {height} pixels of {location}"),
             }
@@ -293,7 +294,7 @@ impl RasterFile for Jp2 {
                 let cut = cut?;
                 let decoded = decode
                     .run(decoder.threads(), move || {
-                        decoder.decode(&location, &cut, tile, u32::from(reduce))
+                        decoder.decode(&location, &cut, tile, u32::from(reduce), band)
                     })
                     .await
                     .ok_or_else(|| Error::Invalid {
