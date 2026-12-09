@@ -7,6 +7,7 @@ import {Configuration, DefaultConfig, ProjectsApi, SessionApi} from '@geoengine/
 import {
     LayersService,
     NotificationService,
+    ProcessingGraphsService,
     RasterLayer,
     RasterSymbology,
     SpatialReferenceSpecification,
@@ -46,6 +47,9 @@ describe('test project methods in projectService', () => {
     let layersServiceSpy: {
         resolveLayer: Mock;
     };
+    let processingGraphsServiceSpy: {
+        getMetadata: Mock;
+    };
 
     let projectService: ProjectService;
 
@@ -74,6 +78,13 @@ describe('test project methods in projectService', () => {
         };
         layersServiceSpy = {
             resolveLayer: vi.fn().mockName('LayersSerivce.resolveLayer'),
+        };
+        processingGraphsServiceSpy = {
+            // the metadata of a layer is not of interest unless a test says so
+            getMetadata: vi
+                .fn()
+                .mockName('ProcessingGraphsService.getMetadata')
+                .mockReturnValue(new Promise(() => undefined)),
         };
 
         const sessionToken = 'ffffffff-ffff-4fff-afff-ffffffffffff';
@@ -142,6 +153,7 @@ describe('test project methods in projectService', () => {
                 {provide: UserService, useValue: userServiceSpy},
                 {provide: SpatialReferenceService, useValue: spatialReferenceSpy},
                 {provide: LayersService, useValue: layersServiceSpy},
+                {provide: ProcessingGraphsService, useValue: processingGraphsServiceSpy},
             ],
         });
 
@@ -190,6 +202,30 @@ describe('test project methods in projectService', () => {
         expect(projectService.time()?.isSame(new Time(moment.utc('2021-07-04 11:00:00')))).toBe(true);
         expect(projectService.layers().map((layer) => layer.id)).toEqual(['layer-1']);
         expect(projectService.layerState('layer-1')?.layer()).toBe(second.layers[0]);
+    });
+
+    describe('#layerMetadata', () => {
+        it('rejects if the metadata cannot be loaded', async () => {
+            processingGraphsServiceSpy.getMetadata.mockRejectedValue(new Error('not found'));
+            const layer = makeLayer();
+            projectService.setProject(makeProject(new Time(moment.utc('2014-04-01 12:00:00')), [layer]));
+
+            const metadata = projectService.layerMetadata(layer);
+            TestBed.tick();
+
+            await expect(metadata).rejects.toThrow('not found');
+        });
+
+        it('rejects if the layer is removed while its metadata loads', async () => {
+            const layer = makeLayer();
+            projectService.setProject(makeProject(new Time(moment.utc('2014-04-01 12:00:00')), [layer]));
+
+            const metadata = projectService.layerMetadata(layer);
+            TestBed.tick();
+            projectService.setProject(makeProject(new Time(moment.utc('2014-04-01 12:00:00'))));
+
+            await expect(metadata).rejects.toThrow('was removed');
+        });
     });
 
     describe('#createQueryAbortSignal', () => {

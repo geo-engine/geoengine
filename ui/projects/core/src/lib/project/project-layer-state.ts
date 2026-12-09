@@ -1,4 +1,5 @@
 import {
+    EffectRef,
     Injector,
     ResourceRef,
     ResourceStatus,
@@ -108,6 +109,9 @@ export class ProjectLayerState implements LayerState {
     private readonly queryProcessingGraphIds = new Map<string, UUID>();
     private originalProcessingGraph?: Promise<ProcessingGraph>;
 
+    /** Aborts on `destroy`, e.g., to end the waiting of `loadedMetadata` */
+    private readonly destroyed = new AbortController();
+
     constructor(
         layer: Layer,
         private readonly context: LayerStateContext,
@@ -172,19 +176,33 @@ export class ProjectLayerState implements LayerState {
         this.rasterReloads.update((reloads) => reloads + 1);
     }
 
-    /** The metadata once it is loaded */
+    /** The metadata once it is loaded; rejects if it cannot be loaded or the state is destroyed before */
     async loadedMetadata(): Promise<LayerMetadata> {
+        const destroyed = this.destroyed.signal;
+        if (destroyed.aborted) {
+            throw new Error(`The layer ${this.layer().name} was removed`);
+        }
         return await new Promise<LayerMetadata>((resolve, reject) => {
-            const watch = effect(
+            let watch: EffectRef | undefined = undefined;
+            const settle = (): void => {
+                watch?.destroy();
+                destroyed.removeEventListener('abort', onDestroy);
+            };
+            const onDestroy = (): void => {
+                settle();
+                reject(new Error(`The layer ${untracked(this.layer).name} was removed`));
+            };
+            destroyed.addEventListener('abort', onDestroy, {once: true});
+            watch = effect(
                 () => {
-                    const status = this.metadataResource.status();
-                    if (status === 'error') {
-                        watch.destroy();
+                    if (this.metadataResource.status() === 'error') {
+                        settle();
                         reject(untracked(this.metadataResource.error) ?? new Error('The metadata could not be loaded'));
+                        return;
                     }
                     const metadata = this.metadata();
                     if (metadata) {
-                        watch.destroy();
+                        settle();
                         resolve(metadata);
                     }
                 },
@@ -194,6 +212,7 @@ export class ProjectLayerState implements LayerState {
     }
 
     destroy(): void {
+        this.destroyed.abort();
         this.metadataResource.destroy();
         this.vectorDataResource?.destroy();
     }
