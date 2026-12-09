@@ -300,6 +300,7 @@ impl NativeRasterReader {
         params: &GdalDatasetParameters,
     ) -> Result<Option<RasterInfo>, LevelReadError> {
         let (location, format) = self.target_or_not_read(params)?;
+        without_sidecars(params).await?;
         match format {
             NativeFormat::Tif => self.header_in::<Cog>(params, location).await,
             NativeFormat::Jp2 => self.header_in::<Jp2>(params, location).await,
@@ -360,6 +361,7 @@ impl NativeRasterReader {
         data_type: RasterDataType,
     ) -> Result<Option<WindowRead>, LevelReadError> {
         let (location, format) = self.target_or_not_read(params)?;
+        without_sidecars(params).await?;
         let request = ReadRequest {
             factor,
             window,
@@ -911,6 +913,43 @@ fn band_of(header: &Header, params: &GdalDatasetParameters) -> Result<u16, Level
 }
 
 /// The header as the workers report it.
+/// GDAL reads files next to a local file as part of it: overviews, masks, nodata values and the
+/// georeference. This reader does not, so a local file with one of them is the workers'.
+async fn without_sidecars(params: &GdalDatasetParameters) -> Result<(), LevelReadError> {
+    // shortcut: the names GDAL's GeoTIFF and JPEG 2000 drivers and its metadata files have, in
+    // lower case; list the directory as GDAL does if files with other names turn up
+    const AFTER_NAME: [&str; 4] = ["ovr", "msk", "aux.xml", "wld"];
+    const FOR_EXTENSION: [&str; 10] = [
+        "aux", "rrd", "tfw", "tifw", "wld", "j2w", "xml", "prj", "tab", "imd",
+    ];
+    if params.is_remote() {
+        return Ok(());
+    }
+    let path = params.file_path.clone();
+    let found = tokio::task::spawn_blocking(move || {
+        let after_name = AFTER_NAME.iter().map(|suffix| {
+            let mut name = path.clone().into_os_string();
+            name.push(".");
+            name.push(suffix);
+            std::path::PathBuf::from(name)
+        });
+        let for_extension = FOR_EXTENSION.iter().map(|e| path.with_extension(e));
+        after_name
+            .chain(for_extension)
+            .any(|sidecar| sidecar.exists())
+    })
+    .await
+    // a check that did not run found nothing out: the workers read the file
+    .unwrap_or(true);
+    if found {
+        return Err(LevelReadError::not_read(
+            file_name(params),
+            "files next to it that GDAL reads with it",
+        ));
+    }
+    Ok(())
+}
+
 /// A mask from an alpha band only where the dataset allows it; else the workers read the file
 /// and refuse it as they do.
 fn alpha_mask_allowed(
@@ -1381,6 +1420,27 @@ mod tests {
             assert_eq!(native_tile.grid_array, gdal_tile.grid_array);
             assert_eq!(native_tile.properties, gdal_tile.properties);
         }
+
+        // with a file next to it that GDAL reads with it, here one that sets a nodata value, the
+        // file is the workers'
+        let dir = tempfile::tempdir().unwrap();
+        let copy = dir.path().join("with_sidecar.tiff");
+        std::fs::copy(&path, &copy).unwrap();
+        std::fs::write(
+            dir.path().join("with_sidecar.tiff.aux.xml"),
+            "<PAMDataset><PAMRasterBand band=\"1\"><NoDataValue>1</NoDataValue></PAMRasterBand></PAMDataset>",
+        )
+        .unwrap();
+        let with_sidecar = at(copy.to_str().unwrap(), (600, 600));
+        let window = GridBoundingBox2D::new([0, 0], [255, 255]).unwrap();
+        let read = local
+            .read_window::<u8>(&with_sidecar, NonZeroUsize::MIN, window)
+            .await;
+        assert!(
+            matches!(read, Err(LevelReadError::NotRead { .. })),
+            "{:?}",
+            read.err()
+        );
 
         let missing = at(
             &path.with_file_name("missing.tif").to_string_lossy(),
