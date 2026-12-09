@@ -489,15 +489,22 @@ client_id = "geoengine"
 client_secret = ""
 broker_provider = "wildlive-portal"
 
-# Delegation applies to providers matching an approved STAC origin and S3 endpoint.
-[stac_delegation]
-# ted_credentials_url = "https://ted.example/api/v1/credentials"
-# duration_seconds = 3600
-# renew a grant once less than this remains; must be less than duration_seconds
-# renewal_margin_seconds = 300
-# roles = []
+# Access to external data with the credentials of the signed-in OIDC user ([oidc].issuer).
+[auth_delegation]
 
-# [[stac_delegation.destinations]]
+# STAC providers whose catalog and S3 storage match a destination use the user's credentials.
+[auth_delegation.stac]
+# [[auth_delegation.stac.destinations]]
 # stac_origin = "https://catalog.example"
 # s3_endpoint = "https://s3.example"
 # s3_buckets = ["eodata"]
+
+# CloudFerro TED exchanges the user's access token for temporary S3 credentials.
+[auth_delegation.ted]
+# credentials_url = "https://ted.example/api/v1/credentials"
+# requested lifetime of a grant
+# grant_duration_seconds = 3600
+# renew a grant once less than this remains; must be less than grant_duration_seconds
+# grant_renewal_margin_seconds = 300
+# optional roles that scope a grant
+# roles = []

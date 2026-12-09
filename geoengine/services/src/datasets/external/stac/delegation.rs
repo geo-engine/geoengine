@@ -21,7 +21,7 @@ pub(crate) struct DelegationPolicy {
     pub s3_endpoint: Url,
     pub s3_buckets: Vec<String>,
     pub duration_seconds: u32,
-    #[serde(default = "crate::config::default_renewal_margin_seconds")]
+    #[serde(default = "crate::config::default_grant_renewal_margin_seconds")]
     pub renewal_margin_seconds: u32,
     #[serde(default)]
     pub roles: Vec<String>,
@@ -41,18 +41,16 @@ impl DelegationPolicy {
         definition: &StacDataProviderDefinition,
         issuer: Url,
     ) -> Result<Option<Self>> {
-        let ted_credentials_url = settings
-            .ted_credentials_url
-            .as_ref()
-            .ok_or_else(invalid_config)?;
+        let ted = &settings.ted;
+        let ted_credentials_url = ted.credentials_url.as_ref().ok_or_else(invalid_config)?;
         let mut pairs = HashSet::new();
         if !is_trusted_https(&issuer)
             || !is_trusted_https(ted_credentials_url)
             || ted_credentials_url.path() != "/api/v1/credentials"
-            || settings.duration_seconds == 0
-            || settings.renewal_margin_seconds >= settings.duration_seconds
-            || settings.roles.iter().any(|role| role.trim().is_empty())
-            || settings.destinations.iter().any(|destination| {
+            || ted.grant_duration_seconds == 0
+            || ted.grant_renewal_margin_seconds >= ted.grant_duration_seconds
+            || ted.roles.iter().any(|role| role.trim().is_empty())
+            || settings.stac.destinations.iter().any(|destination| {
                 !is_https_origin(&destination.stac_origin)
                     || !is_https_origin(&destination.s3_endpoint)
                     || !pairs.insert((&destination.stac_origin, &destination.s3_endpoint))
@@ -78,7 +76,7 @@ impl DelegationPolicy {
         let Some(endpoint) = parse_s3_endpoint(&config.endpoint) else {
             return Ok(None);
         };
-        let Some(destination) = settings.destinations.iter().find(|destination| {
+        let Some(destination) = settings.stac.destinations.iter().find(|destination| {
             catalog.origin() == destination.stac_origin.origin()
                 && endpoint == destination.s3_endpoint
         }) else {
@@ -109,9 +107,9 @@ impl DelegationPolicy {
             ted_credentials_url: ted_credentials_url.clone(),
             s3_endpoint: destination.s3_endpoint.clone(),
             s3_buckets: destination.s3_buckets.clone(),
-            duration_seconds: settings.duration_seconds,
-            renewal_margin_seconds: settings.renewal_margin_seconds,
-            roles: settings.roles.clone(),
+            duration_seconds: ted.grant_duration_seconds,
+            renewal_margin_seconds: ted.grant_renewal_margin_seconds,
+            roles: ted.roles.clone(),
         }))
     }
 
@@ -409,19 +407,23 @@ mod tests {
 
     fn settings() -> DelegationSettings {
         serde_json::from_value(serde_json::json!({
-            "ted_credentials_url": "https://ted.example/api/v1/credentials",
-            "destinations": [
-                {
-                    "stac_origin": "https://catalog.example",
-                    "s3_endpoint": "https://storage.example",
-                    "s3_buckets": ["eodata"]
-                },
-                {
-                    "stac_origin": "https://other-catalog.example",
-                    "s3_endpoint": "https://other-storage.example",
-                    "s3_buckets": ["other"]
-                }
-            ]
+            "ted": {
+                "credentials_url": "https://ted.example/api/v1/credentials"
+            },
+            "stac": {
+                "destinations": [
+                    {
+                        "stac_origin": "https://catalog.example",
+                        "s3_endpoint": "https://storage.example",
+                        "s3_buckets": ["eodata"]
+                    },
+                    {
+                        "stac_origin": "https://other-catalog.example",
+                        "s3_endpoint": "https://other-storage.example",
+                        "s3_buckets": ["other"]
+                    }
+                ]
+            }
         }))
         .unwrap()
     }
@@ -461,14 +463,14 @@ mod tests {
     fn it_requires_a_renewal_margin_below_the_grant_lifetime() {
         let issuer = Url::parse("https://identity.example/realms/eodata").unwrap();
         let mut settings = settings();
-        settings.duration_seconds = 900;
-        settings.renewal_margin_seconds = 60;
+        settings.ted.grant_duration_seconds = 900;
+        settings.ted.grant_renewal_margin_seconds = 60;
         let policy = DelegationPolicy::resolve(&settings, &provider(), issuer.clone())
             .unwrap()
             .unwrap();
         assert_eq!(policy.renewal_margin_seconds, 60);
 
-        settings.renewal_margin_seconds = 900;
+        settings.ted.grant_renewal_margin_seconds = 900;
         assert!(DelegationPolicy::resolve(&settings, &provider(), issuer).is_err());
     }
 
@@ -503,7 +505,7 @@ mod tests {
     #[test]
     fn rejects_multiple_entries_for_the_same_pair() {
         let mut settings = settings();
-        let [first, second] = settings.destinations.as_mut_slice() else {
+        let [first, second] = settings.stac.destinations.as_mut_slice() else {
             unreachable!();
         };
         second.stac_origin = first.stac_origin.clone();

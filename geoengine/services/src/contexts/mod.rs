@@ -165,7 +165,7 @@ pub trait GeoEngineDb:
 
 fn delegation_enabled() -> bool {
     get_config_element::<crate::config::DelegationSettings>()
-        .expect("STAC delegation settings must be valid")
+        .expect("auth delegation settings must be valid")
         .enabled()
 }
 

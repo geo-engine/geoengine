@@ -278,7 +278,7 @@ pub enum Error {
     },
     #[snafu(display("STAC delegation is unavailable for this request"))]
     StacDelegationUnavailable,
-    #[snafu(display("Invalid STAC delegation settings or matching provider definition"))]
+    #[snafu(display("Invalid auth delegation settings or matching STAC provider definition"))]
     InvalidStacDelegationConfig,
     StacInvalidGeoTransform,
     StacInvalidBbox,

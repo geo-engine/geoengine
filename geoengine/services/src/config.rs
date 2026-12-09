@@ -852,26 +852,56 @@ impl ConfigElement for Oidc {
     const KEY: &'static str = "oidc";
 }
 
-#[derive(Debug, Deserialize)]
+/// Access to external data with the credentials of the signed-in OIDC user.
+#[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct DelegationSettings {
-    pub(crate) ted_credentials_url: Option<Url>,
-    #[serde(default = "default_duration_seconds")]
-    pub(crate) duration_seconds: u32,
-    /// Renew a TED grant once less than this remains before its expiration.
-    #[serde(default = "default_renewal_margin_seconds")]
-    pub(crate) renewal_margin_seconds: u32,
     #[serde(default)]
-    pub(crate) roles: Vec<String>,
+    pub(crate) stac: StacDelegationSettings,
+    #[serde(default)]
+    pub(crate) ted: TedSettings,
+}
+
+/// STAC providers whose catalog and S3 storage match a destination use the user's credentials.
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct StacDelegationSettings {
     #[serde(default)]
     pub(crate) destinations: Vec<DelegationDestination>,
 }
 
-fn default_duration_seconds() -> u32 {
+/// The TED service of `CloudFerro`, which exchanges the user's access token for temporary S3 credentials.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct TedSettings {
+    pub(crate) credentials_url: Option<Url>,
+    /// Requested lifetime of a grant.
+    #[serde(default = "default_grant_duration_seconds")]
+    pub(crate) grant_duration_seconds: u32,
+    /// Renew a grant once less than this remains before its expiration.
+    #[serde(default = "default_grant_renewal_margin_seconds")]
+    pub(crate) grant_renewal_margin_seconds: u32,
+    /// Optional roles that scope a grant.
+    #[serde(default)]
+    pub(crate) roles: Vec<String>,
+}
+
+impl Default for TedSettings {
+    fn default() -> Self {
+        Self {
+            credentials_url: None,
+            grant_duration_seconds: default_grant_duration_seconds(),
+            grant_renewal_margin_seconds: default_grant_renewal_margin_seconds(),
+            roles: Vec::new(),
+        }
+    }
+}
+
+fn default_grant_duration_seconds() -> u32 {
     3600
 }
 
-pub(crate) fn default_renewal_margin_seconds() -> u32 {
+pub(crate) fn default_grant_renewal_margin_seconds() -> u32 {
     300
 }
 
@@ -884,12 +914,12 @@ pub(crate) struct DelegationDestination {
 }
 
 impl ConfigElement for DelegationSettings {
-    const KEY: &'static str = "stac_delegation";
+    const KEY: &'static str = "auth_delegation";
 }
 
 impl DelegationSettings {
     pub(crate) fn enabled(&self) -> bool {
-        !self.destinations.is_empty()
+        !self.stac.destinations.is_empty()
     }
 }
 
