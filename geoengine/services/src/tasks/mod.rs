@@ -17,6 +17,8 @@ use geoengine_datatypes::{error::ErrorSource, util::AsAnyArc};
 use serde::{Deserialize, Serialize, Serializer};
 use std::borrow::Cow;
 use std::{fmt, sync::Arc};
+use utoipa::openapi::schema::{SchemaType, Type};
+use utoipa::openapi::{Discriminator, Object, ObjectBuilder, OneOfBuilder, Ref, RefOr, Schema};
 use utoipa::{IntoParams, PartialSchema, ToSchema};
 use validator::{Validate, ValidationError};
 
@@ -121,112 +123,99 @@ impl TaskStatus {
     }
 }
 
-impl ToSchema for TaskStatus {}
+impl ToSchema for TaskStatus {
+    fn schemas(schemas: &mut Vec<(String, RefOr<Schema>)>) {
+        schemas.extend(
+            task_status_variant_schemas().map(|(name, schema)| (name.to_owned(), schema.into())),
+        );
+    }
+}
 
 // TODO: replace TaskStatus with a more API friendly type
 impl PartialSchema for TaskStatus {
-    fn schema() -> utoipa::openapi::RefOr<utoipa::openapi::Schema> {
-        use utoipa::openapi::schema::{SchemaType, Type};
-        use utoipa::openapi::{Discriminator, Object, ObjectBuilder, OneOfBuilder};
-        OneOfBuilder::new()
-            .item(
-                ObjectBuilder::new()
-                    .title(Some("TaskStatusRunning"))
-                    .property(
-                        "status",
-                        ObjectBuilder::new()
-                            .schema_type(SchemaType::Type(Type::String))
-                            .enum_values::<[&str; 1], &str>(Some(["running"])),
-                    )
-                    .required("status")
-                    .property(
-                        "taskType",
-                        Object::with_type(SchemaType::Type(Type::String)),
-                    )
-                    .required("taskType")
-                    .property(
-                        "description",
-                        Object::with_type(SchemaType::Type(Type::String)),
-                    )
-                    .property("info", Object::with_type(SchemaType::AnyValue))
-                    .property(
-                        "pctComplete",
-                        Object::with_type(SchemaType::Type(Type::String)),
-                    )
-                    .required("pctComplete")
-                    .property(
-                        "estimatedTimeRemaining",
-                        Object::with_type(SchemaType::Type(Type::String)),
-                    )
-                    .required("estimatedTimeRemaining")
-                    .property(
-                        "timeStarted",
-                        Object::with_type(SchemaType::Type(Type::String)),
-                    )
-                    .required("timeStarted"),
-            )
-            .item(
-                ObjectBuilder::new()
-                    .title(Some("TaskStatusCompleted"))
-                    .property(
-                        "status",
-                        ObjectBuilder::new()
-                            .schema_type(SchemaType::Type(Type::String))
-                            .enum_values::<[&str; 1], &str>(Some(["completed"])),
-                    )
-                    .required("status")
-                    .property(
-                        "taskType",
-                        Object::with_type(SchemaType::Type(Type::String)),
-                    )
-                    .required("taskType")
-                    .property(
-                        "description",
-                        Object::with_type(SchemaType::Type(Type::String)),
-                    )
-                    .property("info", Object::with_type(SchemaType::AnyValue))
-                    .property(
-                        "timeTotal",
-                        Object::with_type(SchemaType::Type(Type::String)),
-                    )
-                    .required("timeTotal")
-                    .property(
-                        "timeStarted",
-                        Object::with_type(SchemaType::Type(Type::String)),
-                    )
-                    .required("timeStarted"),
-            )
-            .item(
-                ObjectBuilder::new()
-                    .title(Some("TaskStatusAborted"))
-                    .property(
-                        "status",
-                        ObjectBuilder::new()
-                            .schema_type(SchemaType::Type(Type::String))
-                            .enum_values::<[&str; 1], &str>(Some(["aborted"])),
-                    )
-                    .required("status")
-                    .property("cleanUp", Object::with_type(SchemaType::AnyValue))
-                    .required("cleanUp"),
-            )
-            .item(
-                ObjectBuilder::new()
-                    .title(Some("TaskStatusFailed"))
-                    .property(
-                        "status",
-                        ObjectBuilder::new()
-                            .schema_type(SchemaType::Type(Type::String))
-                            .enum_values::<[&str; 1], &str>(Some(["failed"])),
-                    )
-                    .required("status")
-                    .property("error", Object::with_type(SchemaType::AnyValue))
-                    .required("error")
-                    .property("cleanUp", Object::with_type(SchemaType::AnyValue))
-                    .required("cleanUp"),
-            )
+    fn schema() -> RefOr<Schema> {
+        task_status_variant_schemas()
+            .into_iter()
+            .fold(OneOfBuilder::new(), |one_of, (name, _)| {
+                one_of.item(Ref::from_schema_name(name))
+            })
             .discriminator(Some(Discriminator::new("status")))
             .into()
     }
+}
+
+/// The schemas of the variants of [`TaskStatus`] with their names.
+///
+/// They are components, so that the discriminator mapping can refer to them.
+fn task_status_variant_schemas() -> [(&'static str, Object); 4] {
+    fn status(value: &'static str) -> ObjectBuilder {
+        ObjectBuilder::new()
+            .schema_type(SchemaType::Type(Type::String))
+            .enum_values(Some([value]))
+    }
+
+    fn string() -> Object {
+        Object::with_type(SchemaType::Type(Type::String))
+    }
+
+    fn any() -> Object {
+        Object::with_type(SchemaType::AnyValue)
+    }
+
+    [
+        (
+            "TaskStatusRunning",
+            ObjectBuilder::new()
+                .property("status", status("running"))
+                .required("status")
+                .property("taskType", string())
+                .required("taskType")
+                .property("description", string())
+                .property("info", any())
+                .property("pctComplete", string())
+                .required("pctComplete")
+                .property("estimatedTimeRemaining", string())
+                .required("estimatedTimeRemaining")
+                .property("timeStarted", string())
+                .required("timeStarted")
+                .build(),
+        ),
+        (
+            "TaskStatusCompleted",
+            ObjectBuilder::new()
+                .property("status", status("completed"))
+                .required("status")
+                .property("taskType", string())
+                .required("taskType")
+                .property("description", string())
+                .property("info", any())
+                .property("timeTotal", string())
+                .required("timeTotal")
+                .property("timeStarted", string())
+                .required("timeStarted")
+                .build(),
+        ),
+        (
+            "TaskStatusAborted",
+            ObjectBuilder::new()
+                .property("status", status("aborted"))
+                .required("status")
+                .property("cleanUp", any())
+                .required("cleanUp")
+                .build(),
+        ),
+        (
+            "TaskStatusFailed",
+            ObjectBuilder::new()
+                .property("status", status("failed"))
+                .required("status")
+                .property("error", any())
+                .required("error")
+                .property("cleanUp", any())
+                .required("cleanUp")
+                .build(),
+        ),
+    ]
 }
 
 /// One of the statuses a `Task` clean-up can be in.

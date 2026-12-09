@@ -11,10 +11,10 @@ pub struct OpenAPIGenerate;
 
 /// Outputs OpenAPI JSON to `STDOUT`
 pub async fn output_openapi_json(_params: OpenAPIGenerate) -> Result<(), anyhow::Error> {
-    spawn_blocking(_output_openapi_json).await?
+    spawn_blocking(write_openapi_json).await?
 }
 
-fn _output_openapi_json() -> Result<(), anyhow::Error> {
+fn write_openapi_json() -> Result<(), anyhow::Error> {
     let mut spec = ApiDoc::openapi();
 
     // make server a wildcard
@@ -48,26 +48,20 @@ mod tests {
     fn cargo_bin_str(name: &str) -> PathBuf {
         use std::env;
 
-        // Adapted from
-        // https://github.com/rust-lang/cargo/blob/485670b3983b52289a2f353d589c57fae2f60f82/tests/testsuite/support/mod.rs#L507
-        fn target_dir() -> PathBuf {
-            env::current_exe()
-                .ok()
-                .map(|mut path| {
-                    path.pop();
-                    if path.ends_with("deps") {
-                        path.pop();
-                    }
-                    path
-                })
-                .expect("this should only be used where a `current_exe` can be set")
+        if let Some(path) = env::var_os(format!("CARGO_BIN_EXE_{name}")) {
+            return path.into();
         }
 
-        let env_var = format!("CARGO_BIN_EXE_{name}");
-        env::var_os(env_var).map_or_else(
-            || target_dir().join(format!("{}{}", name, env::consts::EXE_SUFFIX)),
-            std::convert::Into::into,
-        )
+        // Test binaries run from a subdirectory of the profile directory that holds the binaries:
+        // `deps/` or `build/<package>/<hash>/out/`.
+        let binary = format!("{name}{}", env::consts::EXE_SUFFIX);
+        env::current_exe()
+            .expect("this should only be used where a `current_exe` can be set")
+            .ancestors()
+            .skip(1)
+            .map(|dir| dir.join(&binary))
+            .find(|path| path.is_file())
+            .unwrap_or_else(|| panic!("`{binary}` should be built next to the test binaries"))
     }
 
     #[test]

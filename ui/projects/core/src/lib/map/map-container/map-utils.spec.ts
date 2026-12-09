@@ -1,5 +1,5 @@
 import {describe, expect, it} from 'vitest';
-import {gridColumns, viewPaddingEquals} from './map-utils';
+import {gridColumns, resolutionsUpToZoom, viewPaddingEquals} from './map-utils';
 
 describe('gridColumns', () => {
     it('shows one map in one column', () => {
@@ -17,5 +17,19 @@ describe('viewPaddingEquals', () => {
     it('compares all sides', () => {
         expect(viewPaddingEquals([0, 352, 292, 0], [0, 352, 292, 0])).toBe(true);
         expect(viewPaddingEquals([0, 352, 292, 0], [0, 352, 0, 0])).toBe(false);
+    });
+});
+
+describe('resolutionsUpToZoom', () => {
+    it('continues the resolutions of the tile grid by halving them', () => {
+        expect(resolutionsUpToZoom([8, 4], 4)).toEqual([8, 4, 2, 1, 0.5]);
+    });
+
+    it('keeps only the zoom levels up to the maximum', () => {
+        expect(resolutionsUpToZoom([8, 4, 2, 1], 1)).toEqual([8, 4]);
+    });
+
+    it('returns no resolutions if the tile grid has none', () => {
+        expect(resolutionsUpToZoom([], 4)).toEqual([]);
     });
 });

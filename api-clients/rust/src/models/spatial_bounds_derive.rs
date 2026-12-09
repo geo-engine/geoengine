@@ -11,20 +11,51 @@ use crate::models;
 use serde::{Deserialize, Serialize};
 
 /// SpatialBoundsDerive : Spatial bounds derivation options for the [`MockPointSource`].
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(untagged)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum SpatialBoundsDerive {
-    #[serde(rename="derive")]
     Derive(Box<models::SpatialBoundsDeriveDerive>),
-    #[serde(rename="bounds")]
     Bounds(Box<models::SpatialBoundsDeriveBounds>),
-    #[serde(rename="none")]
     None(Box<models::SpatialBoundsDeriveNone>),
 }
 
 impl Default for SpatialBoundsDerive {
     fn default() -> Self {
         Self::Derive(Default::default())
+    }
+}
+
+impl Serialize for SpatialBoundsDerive {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        let (tag, value) = match self {
+            Self::Derive(x) => ("derive", serde_json::to_value(x)),
+            Self::Bounds(x) => ("bounds", serde_json::to_value(x)),
+            Self::None(x) => ("none", serde_json::to_value(x)),
+        };
+        let mut value = value.map_err(serde::ser::Error::custom)?;
+        // the union variant decides the tag, as serde(tag) would, even if the variant left it unset or set another value
+        if let Some(map) = value.as_object_mut() {
+            map.insert("type".to_owned(), serde_json::Value::String(tag.to_owned()));
+        }
+        value.serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for SpatialBoundsDerive {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        match value.get("type").and_then(serde_json::Value::as_str) {
+            Some("derive") => serde_json::from_value(value).map(Self::Derive).map_err(serde::de::Error::custom),
+            Some("bounds") => serde_json::from_value(value).map(Self::Bounds).map_err(serde::de::Error::custom),
+            Some("none") => serde_json::from_value(value).map(Self::None).map_err(serde::de::Error::custom),
+            Some(tag) => Err(serde::de::Error::unknown_variant(tag, &["derive", "bounds", "none"])),
+            None => Err(serde::de::Error::missing_field("type")),
+        }
     }
 }
 
