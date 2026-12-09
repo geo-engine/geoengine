@@ -135,7 +135,7 @@ impl AssetProber {
         let cache_key = file_id(&params);
 
         // a header without a geo transform is not enough here: the native reader caches such
-        // headers for JPEG 2000 files, whose georeference it does not read
+        // headers for JPEG 2000 files whose georeference it does not read (outside UTM zones)
         let cached = reader
             .header_cache()
             .get(&cache_key)
@@ -210,6 +210,11 @@ fn header_params(
     let unit = NonZeroFiniteF64::new_unchecked(1.);
     let gdal_config_options =
         common::gdal_config_options_for_file_path(&file_path, s3_config, None);
+    // as the provider opens JPEG 2000, so the native reader reads it and tiles share the header
+    let gdal_open_options = file_path
+        .extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("jp2"))
+        .then(|| vec!["USE_TILE_AS_BLOCK=YES".to_string()]);
     GdalDatasetParameters {
         file_path,
         rasterband_channel: 1,
@@ -223,7 +228,7 @@ fn header_params(
         file_not_found_handling: FileNotFoundHandling::Error,
         no_data_value: None,
         properties_mapping: None,
-        gdal_open_options: None,
+        gdal_open_options,
         gdal_config_options,
         allow_alphaband_as_mask: false,
         retry: None,
@@ -269,41 +274,75 @@ mod tests {
         IpcProcessError, IpcProcessGdalErrorKind,
     };
 
-    /// A COG is probed natively, without workers, as the workers probe it.
+    /// A COG and a JPEG 2000 file in a UTM zone are probed natively, without workers, as the
+    /// workers probe them.
     #[tokio::test]
-    async fn it_probes_a_cog_without_workers() {
+    async fn it_probes_cogs_and_jpeg_2000_without_workers() {
         use crate::config::{GdalProcessPoolWorkerConfig, NativeRasterReader, get_config_element};
         use crate::util::tests::gdal_process_pool_without_workers;
         use geoengine_operators::source::native_read::NativeFormat;
 
-        let file_path =
-            crate::test_data!("raster/cloud_optimized_geotiff_from_stream_compressed.tiff")
-                .to_path_buf();
-        let probe = |prober: AssetProber| {
-            let file_path = file_path.clone();
-            async move {
-                prober
-                    .probe(file_path, None, None, noop_read_status_listener())
-                    .await
-                    .unwrap()
-            }
-        };
+        let directory = tempfile::tempdir().unwrap();
+        let jp2 = directory.path().join("asset.jp2");
+        {
+            let mut dataset = gdal::DriverManager::get_driver_by_name("MEM")
+                .unwrap()
+                .create_with_band_type::<u16, _>("", 256, 256, 1)
+                .unwrap();
+            dataset
+                .set_geo_transform(&[399_960., 10., 0., 5_900_040., 0., -10.])
+                .unwrap();
+            dataset
+                .set_spatial_ref(&gdal::spatial_ref::SpatialRef::from_epsg(32632).unwrap())
+                .unwrap();
+            let options = gdal::raster::RasterCreationOptions::from_iter([
+                "GMLJP2=YES".to_string(),
+                "GeoJP2=NO".to_string(),
+                "BLOCKXSIZE=128".to_string(),
+                "BLOCKYSIZE=128".to_string(),
+            ]);
+            let driver = gdal::DriverManager::get_driver_by_name("JP2OpenJPEG").unwrap();
+            dataset.create_copy(&driver, &jp2, &options).unwrap();
+        }
         let mut settings = get_config_element::<NativeRasterReader>().unwrap();
-        settings.formats = vec![NativeFormat::Tif];
+        settings.formats = vec![NativeFormat::Tif, NativeFormat::Jp2];
         settings.local_files = true;
+        settings.jp2.trusted_hosts = vec!["local".to_string()];
         let native = settings.reader(&GdalProcessPoolWorkerConfig::default());
 
-        let natively = probe(
-            AssetProber::new(gdal_process_pool_without_workers()).with_native_raster_reader(native),
-        )
-        .await;
-        let with_gdal = probe(AssetProber::new(gdal_process_pool_with_workers(1))).await;
+        for (file_path, epsg) in [
+            (
+                crate::test_data!("raster/cloud_optimized_geotiff_from_stream_compressed.tiff")
+                    .to_path_buf(),
+                4326,
+            ),
+            (jp2.clone(), 32632),
+        ] {
+            let probe = |prober: AssetProber| {
+                let file_path = file_path.clone();
+                async move {
+                    prober
+                        .probe(file_path, None, None, noop_read_status_listener())
+                        .await
+                        .unwrap()
+                }
+            };
+            let natively = probe(
+                AssetProber::new(gdal_process_pool_without_workers())
+                    .with_native_raster_reader(native.clone()),
+            )
+            .await;
+            let with_gdal = probe(AssetProber::new(gdal_process_pool_with_workers(1))).await;
 
-        assert_eq!(natively, with_gdal);
-        assert_eq!(
-            natively.spatial_reference,
-            Some(SpatialReference::epsg_4326())
-        );
+            assert_eq!(natively, with_gdal, "{}", file_path.display());
+            assert_eq!(
+                natively.spatial_reference,
+                Some(SpatialReference::new(
+                    geoengine_datatypes::spatial_reference::SpatialReferenceAuthority::Epsg,
+                    epsg
+                ))
+            );
+        }
     }
 
     #[tokio::test]
