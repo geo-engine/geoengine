@@ -1,4 +1,4 @@
-import {Injectable, signal, Signal} from '@angular/core';
+import {effect, Injectable, signal, Signal} from '@angular/core';
 import OlControl from 'ol/control/Control';
 import {containsExtent as olExtentContainsExtent, getIntersection as olExtentGetIntersection} from 'ol/extent';
 import OlFeature from 'ol/Feature';
@@ -8,10 +8,11 @@ import {createBox, GeometryFunction} from 'ol/interaction/Draw';
 import OlLayerVector from 'ol/layer/Vector';
 import {Vector as OlSourceVector} from 'ol/source';
 import OlView from 'ol/View';
-import {BehaviorSubject, Observable} from 'rxjs';
-import {distinctUntilChanged} from 'rxjs/operators';
+import {BehaviorSubject, combineLatest, Observable, Subject} from 'rxjs';
+import {distinctUntilChanged, filter, map} from 'rxjs/operators';
 import {olExtentToTuple} from '@geoengine/common';
 import {MapContainerComponent} from './map-container/map-container.component';
+import {ViewDebounce} from './view-debounce';
 
 /**
  * The viewport combines…
@@ -66,6 +67,50 @@ export class MapService {
 
     /** The current map view, including replacements after a projection change. */
     readonly view = this.viewSignal.asReadonly();
+
+    /**
+     * How long the view must rest after panning or zooming before map data requests resume. Zero, the default, loads
+     * at once and leaves the map as it was. Set by an app that wants it, e.g. EOdyssey.
+     */
+    readonly requestDebounceMs = signal(0);
+    /** Paused while the view pans or zooms, see `ViewDebounce`. */
+    private readonly viewPause = new BehaviorSubject(false);
+    /** Emits on every resolution change while requests are debounced. */
+    private readonly zoom$ = new Subject<void>();
+
+    constructor() {
+        effect((onCleanup) => {
+            const delay = this.requestDebounceMs();
+            const view = this.view();
+            if (delay <= 0) return;
+
+            const debounce = new ViewDebounce(view, delay, (pause) => {
+                if (pause) {
+                    if (!this.viewPause.value) this.viewPause.next(true);
+                    if (pause === 'zoom') this.zoom$.next();
+                    return;
+                }
+                // moveend may arrive on the next frame after the gesture ends.
+                // Publish the final viewport before any requests resume.
+                this.mapComponent?.emitViewportSize();
+                this.viewPause.next(false);
+            });
+            onCleanup(() => {
+                debounce.dispose();
+                if (this.viewPause.value) this.viewPause.next(false);
+            });
+        });
+    }
+
+    /** Emits whether map requests are paused because the view pans or zooms, see `requestDebounceMs`. */
+    getViewPauseStream(): Observable<boolean> {
+        return this.viewPause.asObservable();
+    }
+
+    /** Emits synchronously on every resolution change while requests are debounced, so loaders can cancel obsolete requests. */
+    getZoomStream(): Observable<void> {
+        return this.zoom$.asObservable();
+    }
 
     /**
      * Returns events that indicate if the map is in grid or default mode
@@ -174,6 +219,18 @@ export class MapService {
      */
     getViewportSizeStream(): Observable<ViewportSize> {
         return this.viewportSize$.pipe(distinctUntilChanged(viewPortsSizesAreSame));
+    }
+
+    /**
+     * The viewport for data requests: like `getViewportSizeStream`, but a viewport of a panning or zooming view waits
+     * until the view rests, see `requestDebounceMs`. Initially emits the current viewport.
+     */
+    getSettledViewportStream(): Observable<ViewportSize> {
+        return combineLatest([this.getViewportSizeStream(), this.viewPause]).pipe(
+            filter(([, paused]) => !paused),
+            map(([viewport]) => viewport),
+            distinctUntilChanged(viewPortsSizesAreSame),
+        );
     }
 
     /**
