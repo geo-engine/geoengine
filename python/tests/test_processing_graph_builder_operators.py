@@ -560,7 +560,7 @@ class OperatorsTests(unittest.TestCase):
             output_type="U32",
             output_measurement=ContinuousMeasurement("population", unit=None),
             time=wb.operators.PolygonRasterizationTime.regular(
-                "years", reference=datetime.datetime(2020, 1, 1, tzinfo=datetime.timezone.utc)
+                "years", reference=datetime.datetime(2020, 1, 1, tzinfo=datetime.UTC)
             ),
         )
 

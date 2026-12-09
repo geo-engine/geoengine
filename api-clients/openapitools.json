@@ -2,7 +2,7 @@
   "$schema": "./node_modules/@openapitools/openapi-generator-cli/config.schema.json",
   "spaces": 2,
   "generator-cli": {
-    "version": "7.26.0",
+    "version": "7.28.0",
     "storageDir": "~/.cache/openapi-generator",
     "generators": {
       "typescript": {
