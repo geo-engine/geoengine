@@ -133,30 +133,36 @@ async fn read_all(
 ) -> Vec<Duration> {
     let mut users = Vec::new();
     for (user, bands) in datasets.iter().enumerate() {
-        let mut processors = Vec::new();
-        let mut grid = None;
+        let mut initialized = Vec::new();
         for data in bands {
-            let processor = GdalSource {
-                params: GdalSourceParameters::new(data.clone()),
-            }
-            .typed()
-            .initialize(ProcessingGraphOperatorPath::initialize_root(), &env.exe_ctx)
-            .await
-            .unwrap();
-            grid = Some(
-                processor
-                    .result_descriptor()
-                    .tiling_grid_definition(env.exe_ctx.inner.tiling_specification)
-                    .tiling_grid_bounds(),
+            initialized.push(
+                GdalSource {
+                    params: GdalSourceParameters::new(data.clone()),
+                }
+                .typed()
+                .initialize(ProcessingGraphOperatorPath::initialize_root(), &env.exe_ctx)
+                .await
+                .unwrap(),
             );
-            let TypedRasterQueryProcessor::U16(processor) = processor.query_processor().unwrap()
-            else {
-                panic!("the bench data is u16");
-            };
-            processors.push(Arc::new(processor));
         }
-        let grid = grid.expect("a band");
-        let processors = Arc::new(processors);
+        // the bands of a file share its grid
+        let grid = initialized[0]
+            .result_descriptor()
+            .tiling_grid_definition(env.exe_ctx.inner.tiling_specification)
+            .tiling_grid_bounds();
+        let processors: Arc<Vec<_>> = Arc::new(
+            initialized
+                .iter()
+                .map(|processor| {
+                    let TypedRasterQueryProcessor::U16(processor) =
+                        processor.query_processor().unwrap()
+                    else {
+                        panic!("the bench data is u16");
+                    };
+                    Arc::new(processor)
+                })
+                .collect(),
+        );
         let tiles_per_side = (grid.axis_size_x() as isize) / TILE_SIZE;
         let views: Vec<Vec<_>> = view_origins(user, tiles_per_side)
             .into_iter()

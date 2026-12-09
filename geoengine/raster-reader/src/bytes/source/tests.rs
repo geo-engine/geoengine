@@ -386,9 +386,13 @@ async fn it_keeps_read_ahead_in_a_full_cache() {
     assert_eq!(requests(&server), before);
 }
 
-/// Opens a file on a server that answers every request with `status`, and checks that it got
-/// `requests` requests.
-async fn open_failing(status: u16, requests: usize) -> Result<OpenFile> {
+/// Opens a file with `config` on a server that answers every request with `status`, and checks
+/// that it got `requests` requests.
+async fn open_failing(
+    status: u16,
+    requests: impl httptest::IntoTimes,
+    config: ByteSourceConfig,
+) -> Result<OpenFile> {
     use httptest::{Expectation, Server, matchers::any, responders::status_code};
     let server = Server::run();
     server.expect(
@@ -401,25 +405,25 @@ async fn open_failing(status: u16, requests: usize) -> Result<OpenFile> {
         ..StoreOptions::default()
     };
     let location = Location::parse(&server.url("/a.bin").to_string(), options).unwrap();
-    ByteSource::new(config()).open(&location, FETCH).await
+    ByteSource::new(config).open(&location, FETCH).await
 }
 
 #[tokio::test]
 async fn it_does_not_retry_a_missing_file() {
-    let result = open_failing(404, 1).await;
+    let result = open_failing(404, 1, config()).await;
     assert!(matches!(result, Err(Error::NotFound { .. })), "{result:?}");
 }
 
 #[tokio::test]
 async fn it_does_not_retry_a_denied_file() {
-    let result = open_failing(403, 1).await;
+    let result = open_failing(403, 1, config()).await;
     assert!(matches!(result, Err(Error::Denied { .. })), "{result:?}");
 }
 
 #[tokio::test]
 async fn it_retries_server_errors_and_then_fails() {
     // the request and two retries
-    let result = open_failing(500, 3).await;
+    let result = open_failing(500, 3, config()).await;
     assert!(matches!(result, Err(Error::Store { .. })), "{result:?}");
     assert_eq!(result.unwrap_err().rate_limit_status(), None);
 }
@@ -703,27 +707,12 @@ async fn it_sends_a_read_before_the_downloads_of_dropped_reads() {
 /// pins the text of `object_store`'s errors that [`Error::rate_limit_status`] reads.
 #[tokio::test]
 async fn it_gives_up_on_a_rate_limit_after_its_time() {
-    use httptest::{Expectation, Server, matchers::any, responders::status_code};
     for status in [429, 503] {
-        let server = Server::run();
-        server.expect(
-            Expectation::matching(any())
-                .times(1..)
-                .respond_with(status_code(status)),
-        );
-        let options = StoreOptions {
-            allow_http: true,
-            ..StoreOptions::default()
-        };
-        let location = Location::parse(&server.url("/a.bin").to_string(), options).unwrap();
         let mut config = config();
         config.retries.max = 0;
         config.retries.rate_limit_timeout = Duration::from_millis(200);
         let started = Instant::now();
-        let error = ByteSource::new(config)
-            .open(&location, FETCH)
-            .await
-            .unwrap_err();
+        let error = open_failing(status, 1.., config).await.unwrap_err();
         assert_eq!(error.rate_limit_status(), Some(status), "{error}");
         assert!(started.elapsed() >= Duration::from_millis(100), "it paused");
     }
