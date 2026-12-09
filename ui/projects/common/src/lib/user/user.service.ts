@@ -358,8 +358,18 @@ export class UserService {
         }
     }
 
-    logout(): void {
+    /** Ends the session in the backend and forgets it in the browser */
+    async logout(): Promise<void> {
+        const session = await firstValueFrom(this.session$);
         this.setSession(undefined);
+
+        if (session) {
+            try {
+                await new SessionApi(session.apiConfiguration).logoutHandler();
+            } catch {
+                // the session is already invalid in the backend, e.g., because it expired
+            }
+        }
     }
 
     async computationsQuota(offset: number, limit: number): Promise<ComputationQuota[]> {
