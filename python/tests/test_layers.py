@@ -103,6 +103,12 @@ class LayerTests(unittest.TestCase):
                             description="There is nothing here",
                         ),
                         ge.LayerListing(
+                            listing_id=ge.LayerId("fbffe03d-68f4-4232-b653-1327645b96ab"),
+                            provider_id=LAYER_DB_PROVIDER_ID,
+                            name="Boundaries of Germany",
+                            description="The outline of Germany as a polygon",
+                        ),
+                        ge.LayerListing(
                             listing_id=ge.LayerId("b26bd496-df8a-4694-b440-066c659d6682"),
                             provider_id=LAYER_DB_PROVIDER_ID,
                             name="Land Cover",
