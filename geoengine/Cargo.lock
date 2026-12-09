@@ -2936,6 +2936,7 @@ dependencies = [
  "gdal",
  "http 1.6.0",
  "httptest",
+ "lzma-rust2 0.20.1",
  "moka",
  "object_store",
  "quick-xml",
@@ -2944,6 +2945,8 @@ dependencies = [
  "tokio",
  "tracing",
  "url",
+ "weezl 0.2.1",
+ "zstd",
 ]
 
 [[package]]

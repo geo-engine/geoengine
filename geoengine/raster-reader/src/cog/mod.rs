@@ -195,9 +195,15 @@ impl RasterFile for Cog {
             .flat_map(|by| x.clone().map(move |bx| (bx, by)))
             .collect();
         let data = self.fetch_band(&reader, decode, &ifds.data, band, &blocks, &location);
+        // the alpha band, the last one, is the mask of the others and has none itself
+        let alpha = self.header.bands - 1;
         let mask = async {
             match &ifds.mask {
                 Some(ifd) => fetch_and_decode(&reader, decode, ifd, &blocks, &location)
+                    .await
+                    .map(Some),
+                None if self.header.mask_is_alpha && band != alpha => self
+                    .fetch_band(&reader, decode, &ifds.data, alpha, &blocks, &location)
                     .await
                     .map(Some),
                 None => Ok(None),

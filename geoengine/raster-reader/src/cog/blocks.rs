@@ -11,7 +11,8 @@ use async_tiff::error::{AsyncTiffError, AsyncTiffResult};
 use async_tiff::reader::{AsyncFileReader, Endianness};
 use async_tiff::tags::{Compression, PhotometricInterpretation, Predictor};
 use async_tiff::{DataType, ImageFileDirectory, TileByteRange, TypedArray};
-use bytes::Bytes;
+use bytes::{Buf, Bytes};
+use std::io::Read;
 use std::sync::Arc;
 
 /// Inflates a block into a buffer of the block's size. The decoder of `async-tiff` starts with an
@@ -35,6 +36,59 @@ impl Decoder for SizedDeflate {
         flate2::Decompress::new(true)
             .decompress_vec(&buffer, &mut out, flate2::FlushDecompress::Finish)
             .map_err(std::io::Error::other)?;
+        Ok(out)
+    }
+}
+
+/// Unpacks an LZW, ZSTD or LZMA block into at most the block's size. The decoders of
+/// `async-tiff` unpack whatever a block holds, so that a small block could fill the memory.
+#[derive(Debug)]
+enum Bounded {
+    Lzw(usize),
+    Zstd(usize),
+    Lzma(usize),
+}
+
+impl Decoder for Bounded {
+    fn decode_tile(
+        &self,
+        buffer: Bytes,
+        _: PhotometricInterpretation,
+        _: Option<&[u8]>,
+        _: u16,
+        _: u16,
+        _: Option<&[u32]>,
+    ) -> AsyncTiffResult<Vec<u8>> {
+        let (Self::Lzw(size) | Self::Zstd(size) | Self::Lzma(size)) = *self;
+        let mut out = Vec::with_capacity(size);
+        let limit = size as u64;
+        match self {
+            Self::Lzw(_) => {
+                // as async-tiff sets it up; stops when `out` is full
+                out.resize(size, 0);
+                let mut decoder =
+                    weezl::decode::Decoder::with_tiff_size_switch(weezl::BitOrder::Msb, 8);
+                let (mut read, mut written) = (0, 0);
+                while written < size {
+                    let step = decoder.decode_bytes(&buffer[read..], &mut out[written..]);
+                    read += step.consumed_in;
+                    written += step.consumed_out;
+                    let status = step.status.map_err(std::io::Error::other)?;
+                    if !matches!(status, weezl::LzwStatus::Ok) {
+                        break;
+                    }
+                }
+                out.truncate(written);
+            }
+            Self::Zstd(_) => {
+                let decoder = zstd::Decoder::new(buffer.reader())?;
+                decoder.take(limit).read_to_end(&mut out)?;
+            }
+            Self::Lzma(_) => {
+                let decoder = lzma_rust2::XzReader::new(buffer.reader(), false);
+                decoder.take(limit).read_to_end(&mut out)?;
+            }
+        }
         Ok(out)
     }
 }
@@ -97,9 +151,13 @@ fn decoders(ifd: &ImageFileDirectory, samples: usize) -> DecoderRegistry {
             .as_mut()
             .insert(compression, Box::new(SizedDeflate(block)));
     }
-    registry
-        .as_mut()
-        .insert(Compression::PackBits, Box::new(PackBits(block)));
+    let bounded: [(Compression, Box<dyn Decoder>); 4] = [
+        (Compression::PackBits, Box::new(PackBits(block))),
+        (Compression::LZW, Box::new(Bounded::Lzw(block))),
+        (Compression::ZSTD, Box::new(Bounded::Zstd(block))),
+        (Compression::LZMA, Box::new(Bounded::Lzma(block))),
+    ];
+    registry.as_mut().extend(bounded);
     registry
 }
 
@@ -436,6 +494,11 @@ pub(super) fn copy_mask(valid: &mut [bool], decoded: &TypedArray, block: (u64, u
             let values: Vec<bool> = values.iter().map(|&v| v != 0).collect();
             copy_rows(valid, &values, block, area);
         }
+        // an alpha band of 16 bits
+        TypedArray::UInt16(values) => {
+            let values: Vec<bool> = values.iter().map(|&v| v != 0).collect();
+            copy_rows(valid, &values, block, area);
+        }
         // a mask of another type is ignored: every pixel stays invalid
         _ => {}
     }
@@ -453,6 +516,55 @@ fn copy_rows<T: Copy>(out: &mut [T], block: &[T], (bx, by): (u64, u64), area: &A
             out.get_mut(to..to + columns),
         ) {
             target.copy_from_slice(source);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+
+    /// A block that unpacks to far more than its size is cut at the size or fails; it never
+    /// takes the memory of what it would unpack to.
+    #[test]
+    fn it_unpacks_no_more_than_a_block() {
+        const SIZE: usize = 4096;
+        let zeros = vec![0_u8; 8 * 1024 * 1024];
+        let lzw = weezl::encode::Encoder::with_tiff_size_switch(weezl::BitOrder::Msb, 8)
+            .encode(&zeros)
+            .unwrap();
+        let zstd = zstd::encode_all(&zeros[..], 3).unwrap();
+        let mut xz =
+            lzma_rust2::XzWriter::new(Vec::new(), lzma_rust2::XzOptions::default()).unwrap();
+        xz.write_all(&zeros).unwrap();
+        let lzma = xz.finish().unwrap();
+        let packbits: Vec<u8> = [0x81, 0].repeat(128 * 1024);
+        let mut deflate = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::fast());
+        deflate.write_all(&zeros).unwrap();
+        let deflate = deflate.finish().unwrap();
+
+        let bombs: [(Box<dyn Decoder>, Vec<u8>); 5] = [
+            (Box::new(Bounded::Lzw(SIZE)), lzw),
+            (Box::new(Bounded::Zstd(SIZE)), zstd),
+            (Box::new(Bounded::Lzma(SIZE)), lzma),
+            (Box::new(PackBits(SIZE)), packbits),
+            (Box::new(SizedDeflate(SIZE)), deflate),
+        ];
+        for (decoder, bomb) in bombs {
+            assert!(bomb.len() < zeros.len() / 8, "{decoder:?}: a bomb");
+            let unpacked = decoder.decode_tile(
+                bomb.into(),
+                PhotometricInterpretation::BlackIsZero,
+                None,
+                1,
+                8,
+                None,
+            );
+            assert!(
+                unpacked.is_err() || unpacked.is_ok_and(|out| out.len() <= SIZE),
+                "{decoder:?}"
+            );
         }
     }
 }

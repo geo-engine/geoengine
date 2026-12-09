@@ -87,10 +87,12 @@ pub(super) fn check(
     levels[1..].sort_by_key(|(level, _)| std::cmp::Reverse(level.width));
 
     let first = &levels[0].1;
+    let nodata: Option<f64> = first.gdal_nodata().and_then(|v| v.trim().parse().ok());
+    let mask_is_alpha = masks.is_empty() && nodata.is_none() && ends_with_alpha(first, sample_type);
     let header = Header {
         levels: levels.iter().map(|(level, _)| *level).collect(),
         data_type: sample_type,
-        nodata: first.gdal_nodata().and_then(|v| v.trim().parse().ok()),
+        nodata,
         geo_transform: geo_transform(first),
         epsg: first.geo_key_directory().and_then(|keys| {
             keys.projected_type
@@ -99,8 +101,8 @@ pub(super) fn check(
                 .map(u32::from)
         }),
         bands,
-        has_mask: !masks.is_empty(),
-        mask_is_alpha: false,
+        has_mask: !masks.is_empty() || mask_is_alpha,
+        mask_is_alpha,
         metadata: metadata(first),
     };
     let ifds = levels
@@ -149,6 +151,19 @@ fn span<'a>(ifds: impl Iterator<Item = &'a ImageFileDirectory>) -> Option<Range<
     span
 }
 
+/// Whether GDAL takes the last band as the mask of the others, if the file has no nodata value
+/// and no mask: 2 or 4 bands of 8 or 16 bits, the last one alpha
+/// (`GDALRasterBand::GetMaskBand`). Any other alpha band is a band as the others.
+fn ends_with_alpha(ifd: &ImageFileDirectory, sample_type: DataType) -> bool {
+    matches!(ifd.samples_per_pixel(), 2 | 4)
+        && matches!(sample_type, DataType::U8 | DataType::U16)
+        && ifd.photometric_interpretation() != PhotometricInterpretation::CMYK
+        && matches!(
+            ifd.extra_samples().and_then(<[_]>::last),
+            Some(ExtraSamples::AssociatedAlpha | ExtraSamples::UnassociatedAlpha)
+        )
+}
+
 fn unsupported(location: &str, what: &str) -> Error {
     UnsupportedSnafu {
         what: format!("{location}: {what}"),
@@ -170,17 +185,6 @@ fn level_of(location: &str, ifd: &ImageFileDirectory, limits: HeaderLimits) -> R
             &format!("{:?} predictor", ifd.predictor()),
         ));
     }
-    // GDAL takes an alpha band as the mask of the others
-    if ifd.extra_samples().is_some_and(|extra| {
-        extra.iter().any(|e| {
-            matches!(
-                e,
-                ExtraSamples::AssociatedAlpha | ExtraSamples::UnassociatedAlpha
-            )
-        })
-    }) {
-        return Err(unsupported(location, "an alpha band"));
-    }
     if !matches!(
         ifd.compression(),
         Compression::None
@@ -198,10 +202,8 @@ fn level_of(location: &str, ifd: &ImageFileDirectory, limits: HeaderLimits) -> R
             &format!("{:?} compression", ifd.compression()),
         ));
     }
-    if matches!(
-        ifd.photometric_interpretation(),
-        PhotometricInterpretation::RGBPalette | PhotometricInterpretation::YCbCr
-    ) {
+    // the pixels of a palette image are read as they are stored: indices into its colours
+    if ifd.photometric_interpretation() == PhotometricInterpretation::YCbCr {
         return Err(unsupported(
             location,
             &format!("{:?} images", ifd.photometric_interpretation()),

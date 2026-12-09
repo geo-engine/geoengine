@@ -270,17 +270,17 @@ async fn compare_bands<F: RasterFile>(
             let Some((pixels, mask)) = gdal_level(&gdal, usize::from(band) + 1, index) else {
                 return Outcome::NotForGdal(format!("band {band} level {index} unreadable"));
             };
-            let ours = values(&block.pixels);
-            let differ = ours
+            let ours_values = values(&block.pixels);
+            let differ = ours_values
                 .iter()
                 .zip(&pixels)
                 .filter(|(a, b)| a != b && !(a.is_nan() && b.is_nan()))
                 .count();
-            if ours.len() != pixels.len() || differ > 0 {
+            if ours_values.len() != pixels.len() || differ > 0 {
                 return Outcome::Differs(format!(
                     "band {band} level {index}: {differ} of {} pixels differ, sizes {} and {}",
                     pixels.len(),
-                    ours.len(),
+                    ours_values.len(),
                     pixels.len()
                 ));
             }
@@ -290,6 +290,49 @@ async fn compare_bands<F: RasterFile>(
                     block.mask.is_some(),
                     mask.is_some()
                 ));
+            }
+            // the last block alone: it is cut at the level's edge, and readers take another path
+            // for a part of a level than for all of it
+            let (left, top) = (
+                ((columns - 1) * level.block_width) as usize,
+                ((rows - 1) * level.block_height) as usize,
+            );
+            let window = |all: &[f64]| -> Vec<u64> {
+                all.chunks(block.width)
+                    .skip(top)
+                    .flat_map(|row| row[left..].iter().map(|v| v.to_bits()))
+                    .collect()
+            };
+            match ours
+                .read_blocks(store, band, index, columns - 1..columns, rows - 1..rows)
+                .await
+            {
+                Ok((last, _)) => {
+                    let pixels: Vec<u64> =
+                        values(&last.pixels).iter().map(|v| v.to_bits()).collect();
+                    let masks_equal = match (&last.mask, &mask) {
+                        (Some(last), Some(all)) => {
+                            let all: Vec<bool> = all
+                                .chunks(block.width)
+                                .skip(top)
+                                .flat_map(|row| row[left..].iter().copied())
+                                .collect();
+                            *last == all
+                        }
+                        (None, None) => true,
+                        _ => false,
+                    };
+                    if pixels != window(&ours_values) || !masks_equal {
+                        return Outcome::Differs(format!(
+                            "band {band} level {index}: the last block alone differs"
+                        ));
+                    }
+                }
+                Err(error) => {
+                    return Outcome::Differs(format!(
+                        "band {band} level {index}: the last block alone: {error}"
+                    ));
+                }
             }
         }
     }

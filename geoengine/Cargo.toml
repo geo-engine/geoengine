@@ -145,6 +145,7 @@ itertools = "0.15"
 libloading = "0.9"
 lru = "0.19"
 lz4_flex = "0.14"
+lzma-rust2 = { version = "0.20", features = ["xz"] }
 mime = "0.3"
 moka = { version = "0.12.16", features = ["future"] }
 ndarray = { version = "0.17", features = ["approx"] } # has to match with `ort`
@@ -212,6 +213,8 @@ validator = { version = "0.21", features = ["derive"] }
 vergen = "10.1"
 vergen-gitcl = "10.1"
 walkdir = "2.5"
+weezl = "0.2"
 wkt = "0.15"
 xml = "1.4"
 zip = "9.9"
+zstd = "0.14"
