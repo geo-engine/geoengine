@@ -101,6 +101,8 @@ struct TileRead {
     parts: Vec<ReadPart>,
     /// the packets of `parts`
     packets: u64,
+    /// whether the decode needs all of the tile, see [`MainHeader::whole_tiles`]
+    whole: bool,
     /// whether each of `parts` lists its packets
     counted: bool,
     /// the tile's number of parts, if one of `parts` states it
@@ -288,9 +290,24 @@ impl RasterFile for Jp2 {
             .fail();
         }
         let mut stats = ReadStats::default();
+        // the tiles of the read: its blocks, or with small tiles, whose blocks are not the
+        // tiles, those in its area
+        let (columns, x, y) = if small_tiles(&self.main) {
+            let (size, tile) = (self.main.size, self.main.tile);
+            let columns = u64::from(size.0.div_ceil(tile.0));
+            (columns, 0..columns, 0..u64::from(size.1.div_ceil(tile.1)))
+        } else {
+            (columns, x, y)
+        };
         let blocks: Vec<(u64, u64)> = y
-            .clone()
             .flat_map(|by| x.clone().map(move |bx| (bx, by)))
+            .filter(|&tile| {
+                let (left, top, tile_width, tile_height) = self.tile_rect(level, tile);
+                left < x0 + width
+                    && x0 < left + tile_width
+                    && top < y0 + height
+                    && y0 < top + tile_height
+            })
             .collect();
 
         let mut positions = Vec::with_capacity(blocks.len());
@@ -392,24 +409,18 @@ impl Jp2 {
         (x0, y0, width, height): (u64, u64, u64, u64),
         decoded: &[((u64, u64), Arc<DecodedTile>)],
     ) -> Result<Pixels> {
-        let info = self.header.levels[level];
         let mut pixels = Pixels::filled(self.header.data_type, to_usize(width * height), 0.0);
         for &((bx, by), ref tile) in decoded {
-            let expected = (
-                info.block_width.min(info.width - bx * info.block_width),
-                info.block_height.min(info.height - by * info.block_height),
-            );
-            if (tile.width as u64, tile.height as u64) != expected {
+            let (left, top, tile_width, tile_height) = self.tile_rect(level, (bx, by));
+            if (tile.width as u64, tile.height as u64) != (tile_width, tile_height) {
                 let size = format!("{}x{}", tile.width, tile.height);
                 return invalid(
                     location,
                     &format!("tile {bx}, {by} of level {level} decoded to {size} pixels"),
                 );
             }
-            let at = (
-                to_usize(bx * info.block_width - x0),
-                to_usize(by * info.block_height - y0),
-            );
+            // a tile may reach beyond the read's area
+            let at = (left as i64 - x0 as i64, top as i64 - y0 as i64);
             let Some(samples) = tile.bands.get(usize::from(band)) else {
                 return invalid(
                     location,
@@ -435,6 +446,22 @@ impl Jp2 {
         Ok(pixels)
     }
 
+    /// Left, top, width and height of the tile at `(column, row)` of the tile grid, in the pixels
+    /// of `level`.
+    fn tile_rect(&self, level: usize, (column, row): (u64, u64)) -> (u64, u64, u64, u64) {
+        let along = |at: u64, tile: u32, size: u32| {
+            let (tile, size) = (u64::from(tile), u64::from(size));
+            let from = (at * tile).div_ceil(1 << level);
+            (
+                from,
+                ((at + 1) * tile).min(size).div_ceil(1 << level) - from,
+            )
+        };
+        let (left, width) = along(column, self.main.tile.0, self.main.size.0);
+        let (top, height) = along(row, self.main.tile.1, self.main.size.1);
+        (left, top, width, height)
+    }
+
     /// The tile-parts a decode without `reduce` resolutions needs of each tile at `positions` (a
     /// tile and where its first part is), with the bytes it needs of each. See the module's
     /// documentation for which parts these are and what reading them costs.
@@ -457,6 +484,7 @@ impl Jp2 {
                     .packets_up_to(u32::try_from(tile).unwrap_or(u32::MAX), resolution),
                 parts: Vec::new(),
                 packets: 0,
+                whole: false,
                 counted: true,
                 count: 0,
                 done: false,
@@ -615,10 +643,12 @@ impl Jp2 {
                     .is_none_or(|parts| have + 1 >= parts.len()),
                 None => tile.count != 0 && have + 1 >= usize::from(tile.count),
             };
-        // only packet lengths tell that the decode's packets are all there before the last part.
-        // OpenJPEG reads on into the next packet's header and fails at a missing EPH marker, so
-        // files with them are read whole. It fails also where the read ends with a tile-part.
-        let enough = !self.main.eph && tile.counted && tile.packets >= tile.want;
+        // only packet lengths tell that the decode's packets are all there before the last part,
+        // and only where the first packets are those of the coarse resolutions. With EPH markers,
+        // OpenJPEG reads on into the next packet's header and fails at a missing one, also where
+        // the read ends with a tile-part: such tiles are read whole.
+        tile.whole |= self.main.whole_tiles || part.own_coding;
+        let enough = !tile.whole && tile.counted && tile.packets >= tile.want;
         let needed = if enough && reduce > 0 {
             part.needed(tile.want - before)
         } else {
@@ -838,11 +868,20 @@ fn opaque(alpha: &Pixels) -> Vec<bool> {
     }
 }
 
+/// Whether GDAL reads the tiles as one block of the image: tiles under 32 pixels of an image of
+/// up to 1024 pixels that is neither one tile nor smaller than its tile.
+fn small_tiles(main: &MainHeader) -> bool {
+    let (size, tile) = (main.size, main.tile);
+    let fits_in_a_tile = size == tile || (size.0 < tile.0 && size.1 < tile.1);
+    size.0 <= 1024 && size.1 <= 1024 && tile.0 < 32 && tile.1 < 32 && !fits_in_a_tile
+}
+
 /// The levels as GDAL lists them: one per dropped resolution while the level before is larger
 /// than 128 pixels in either direction and the tiles halve evenly, each with the tile as block,
 /// so that a block of every level is one tile. An image smaller than its one tile has the level
-/// as block. GDAL picks other blocks for tiles under 32 pixels and for one tile over 1024 pixels
-/// (`jp2opjlikedataset.cpp`); these files are `Unsupported`.
+/// as block, and so has an image of up to 1024 pixels with tiles under 32 pixels. GDAL picks
+/// other blocks for one tile over 1024 pixels (`jp2opjlikedataset.cpp`); these files are
+/// `Unsupported`.
 fn levels(location: &str, main: &MainHeader) -> Result<Vec<Level>> {
     if main.origin != (0, 0) || main.tile_origin != (0, 0) {
         return unsupported(location, "an image or tile grid that does not start at 0");
@@ -851,22 +890,33 @@ fn levels(location: &str, main: &MainHeader) -> Result<Vec<Level>> {
     let (tile_width, tile_height) = (u64::from(main.tile.0), u64::from(main.tile.1));
     let smaller_than_tile = width < tile_width && height < tile_height;
     let one_tile = width == tile_width && height == tile_height;
-    // GDAL reads small tiles as one block of the image, and one big tile in blocks of 1024
-    let gdal_one_block = width <= 1024 && height <= 1024 && tile_width < 32 && tile_height < 32;
-    if (gdal_one_block && !one_tile && !smaller_than_tile)
-        || (smaller_than_tile && (width > 2048 || height > 2048))
+    // GDAL reads one big tile in blocks of 1024
+    if (smaller_than_tile && (width > 2048 || height > 2048))
         || (one_tile && (width > 1024 || height > 1024))
     {
         return unsupported(location, "a tile size for which GDAL picks other blocks");
     }
+    let one_block = smaller_than_tile || small_tiles(main);
+    // a read of the one block decodes every tile
+    if small_tiles(main) && width.div_ceil(tile_width) * height.div_ceil(tile_height) > 4096 {
+        return unsupported(location, "more than 4096 tiles in one block");
+    }
     let level = |d: u64| {
         let (width, height) = (width.div_ceil(d), height.div_ceil(d));
-        if smaller_than_tile {
+        if one_block && d == 1 {
             Level {
                 width,
                 height,
                 block_width: width,
                 block_height: height,
+            }
+        } else if one_block {
+            // GDAL's blocks of these overviews are not the tiles
+            Level {
+                width,
+                height,
+                block_width: width.min(tile_width),
+                block_height: height.min(tile_height),
             }
         } else {
             Level {
@@ -884,8 +934,8 @@ fn levels(location: &str, main: &MainHeader) -> Result<Vec<Level>> {
             break;
         }
         let d = 1_u64 << n;
-        // GDAL lists no level whose tiles would not halve evenly
-        if !smaller_than_tile && (tile_width % d != 0 || tile_height % d != 0) {
+        // GDAL lists no level whose tiles would not halve evenly, if its blocks are the tiles
+        if !one_block && (tile_width % d != 0 || tile_height % d != 0) {
             break;
         }
         levels.push(level(d));
@@ -893,25 +943,37 @@ fn levels(location: &str, main: &MainHeader) -> Result<Vec<Level>> {
     Ok(levels)
 }
 
-/// Copies `tile` (`tile_width` wide) into `out` (`out_width` wide) at `(x, y)`; false if the
-/// sample types differ.
+/// Copies the part of `tile` (`tile_width` wide) that lies in `out` (`out_width` wide) into it,
+/// the tile's corner at `(x, y)` of `out`; false if the sample types differ.
 fn copy_tile(
     out: &mut Pixels,
     out_width: usize,
     tile: &Pixels,
     tile_width: usize,
-    (x, y): (usize, usize),
+    (x, y): (i64, i64),
 ) -> bool {
     fn rows<T: Copy>(
         out: &mut [T],
         out_width: usize,
         tile: &[T],
         tile_width: usize,
-        (x, y): (usize, usize),
+        (x, y): (i64, i64),
     ) {
-        for (row, source) in tile.chunks_exact(tile_width).enumerate() {
-            let start = (y + row) * out_width + x;
-            out[start..start + tile_width].copy_from_slice(source);
+        // the tile's columns that lie in `out`
+        let from = usize::try_from(-x).unwrap_or(0).min(tile_width);
+        let to = usize::try_from(out_width as i64 - x)
+            .unwrap_or(0)
+            .min(tile_width);
+        for (row, source) in tile.chunks_exact(tile_width.max(1)).enumerate() {
+            let Ok(out_row) = usize::try_from(y + row as i64) else {
+                continue;
+            };
+            let start = out_row * out_width + usize::try_from(x).unwrap_or(0);
+            if let Some(target) = out.get_mut(start..start + to.saturating_sub(from))
+                && from < to
+            {
+                target.copy_from_slice(&source[from..to]);
+            }
         }
     }
     match (out, tile) {

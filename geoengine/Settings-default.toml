@@ -63,7 +63,8 @@ tile_shape_pixels_y = 512
 # own, INTERLEAVE=BAND or TILE, and all bands if they are interleaved by pixel) and "jp2" (JPEG
 # 2000 in layouts like Sentinel-2's: packets stored by resolution, packet lengths in PLT markers;
 # tiles may be split into tile-parts, e.g. one per resolution, of which a coarse level then
-# downloads only the first; without a tile index (TLM), the parts of a tile must follow each
+# downloads only the first; of files with packets in another order, also a coarse level downloads
+# whole tiles; without a tile index (TLM), the parts of a tile must follow each
 # other); empty: none, every file is read with GDAL. A file of a listed format that the reader
 # cannot read is read with GDAL. So is a file on S3 whose keys (or AWS_NO_SIGN_REQUEST) are not in
 # the dataset's or the workers' GDAL config options: this reader takes no credentials from the

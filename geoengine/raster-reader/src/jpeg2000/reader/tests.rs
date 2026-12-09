@@ -140,42 +140,23 @@ async fn it_opens_a_small_file_with_one_request() {
 #[tokio::test]
 async fn it_refuses_what_it_does_not_read() {
     let dir = tempfile::tempdir().unwrap();
-    // the packets of a resolution are not together in these
-    let pcrl = write(
+    // GDAL reads one tile of more than 1024 pixels in blocks of 1024
+    let big_tile = write(
         dir.path(),
-        "pcrl.jp2",
-        (300, 260),
-        3,
-        &["BLOCKXSIZE=128", "BLOCKYSIZE=128", "PROGRESSION=PCRL"],
-    );
-    let layers = write(
-        dir.path(),
-        "layers.jp2",
-        (300, 260),
+        "big_tile.jp2",
+        (1100, 1100),
         1,
-        &["BLOCKXSIZE=128", "BLOCKYSIZE=128", "QUALITY=50,100"],
+        &["BLOCKXSIZE=1100", "BLOCKYSIZE=1100"],
     );
-    // GDAL reads tiles under 32 pixels as one block
-    let small_tiles = write(
-        dir.path(),
-        "small_tiles.jp2",
-        (256, 256),
-        1,
-        &["BLOCKXSIZE=16", "BLOCKYSIZE=16", "BLOCKSIZE_STRICT=YES"],
-    );
-    let (_served, server) = serve(&[&pcrl, &layers, &small_tiles]);
-    for name in ["pcrl.jp2", "layers.jp2", "small_tiles.jp2"] {
-        let error = Jp2::open(&store(Arc::new(NoDecoder)), &location(&server, name))
-            .await
-            .unwrap_err();
-        assert!(
-            matches!(error, Error::Unsupported { .. }),
-            "{name}: {error}"
-        );
-    }
+    let (_served, server) = serve(&[&big_tile]);
+    let name = "big_tile.jp2";
+    let error = Jp2::open(&store(Arc::new(NoDecoder)), &location(&server, name))
+        .await
+        .unwrap_err();
+    assert!(matches!(error, Error::Unsupported { .. }), "{error}");
 
     let without_decoder = RasterStore::new(RasterStoreConfig::default());
-    let error = Jp2::open(&without_decoder, &location(&server, "rpcl.jp2"))
+    let error = Jp2::open(&without_decoder, &location(&server, name))
         .await
         .unwrap_err();
     assert!(matches!(error, Error::Unsupported { .. }), "{error}");
@@ -607,6 +588,29 @@ mod decoded {
             ]
             .concat(),
         );
+        // the packets of a resolution are not together in these: their tiles are read whole
+        let scattered = write(
+            dir.path(),
+            "scattered.jp2",
+            (700, 520),
+            3,
+            &[&tiles[..], &["PROGRESSION=PCRL", "PLT=YES"]].concat(),
+        );
+        let layers = write(
+            dir.path(),
+            "layers.jp2",
+            (700, 520),
+            1,
+            &[&tiles[..], &["QUALITY=50,100", "PLT=YES"]].concat(),
+        );
+        // GDAL reads tiles under 32 pixels as one block of the image
+        let small_tiles = write(
+            dir.path(),
+            "small_tiles.jp2",
+            (250, 200),
+            1,
+            &["BLOCKXSIZE=16", "BLOCKYSIZE=16", "BLOCKSIZE_STRICT=YES"],
+        );
         // markers after each packet header: such tiles are read whole
         let eph = ["PLT=YES", "EPH=YES", "PROGRESSION=RPCL"];
         let eph_parts = write(
@@ -623,8 +627,17 @@ mod decoded {
             1,
             &[&tiles[..], &eph[..]].concat(),
         );
-        let files: [&Path; 7] = [
-            &indexed, &plain, &rpcl, &rlcp, &pcrl, &eph_parts, &eph_whole,
+        let files: [&Path; 10] = [
+            &indexed,
+            &plain,
+            &rpcl,
+            &rlcp,
+            &pcrl,
+            &eph_parts,
+            &eph_whole,
+            &scattered,
+            &layers,
+            &small_tiles,
         ];
         let (_served, server) = serve(&files);
         let store = store(Arc::new(OpenJpeg::default()));
