@@ -6,6 +6,11 @@
     padding-inline: 10px; // the icons 16px from the edge, as in the rows of the layers
     color: var(--mat-sys-on-surface);
 
+    // a section of its own at the foot of the card: a tonal surface, which starts with a gap above the row, sets the basemap
+    // apart from the layers above it, which lie on the surface of the card
+    padding-top: 8px;
+    background-color: var(--mat-sys-surface-container-highest);
+
     // the last row of the list: the touch target of its button, which reaches out of the row, doesn't make the list scroll
     overflow: clip;
 }
