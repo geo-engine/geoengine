@@ -74,9 +74,14 @@ pub struct RasterStore {
     pub(crate) jp2_tiles: Option<moka::future::Cache<DecodedTileKey, Arc<DecodedTile>>>,
 }
 
-/// A tile of a file in one version, decoded without `reduce` resolutions: location, version,
-/// tile, reduce.
-pub(crate) type DecodedTileKey = (Location, String, u32, u8);
+/// A tile of a file in one version, decoded without `reduce` resolutions.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct DecodedTileKey {
+    pub location: Location,
+    pub version: String,
+    pub tile: u32,
+    pub reduce: u8,
+}
 
 impl RasterStore {
     /// A store without anything cached and without a JPEG 2000 decoder.
@@ -93,7 +98,8 @@ impl RasterStore {
                     // weighed in KiB, as weights are `u32`
                     .max_capacity(config.jp2_decoded_tiles_bytes / 1024)
                     .weigher(|_, tile: &Arc<DecodedTile>| {
-                        u32::try_from(tile.bytes() / 1024).unwrap_or(u32::MAX)
+                        // rounded up, so that a tile of less than 1 KiB still counts
+                        u32::try_from(tile.bytes().div_ceil(1024)).unwrap_or(u32::MAX)
                     })
                     // the bands of a view are read within moments of each other
                     .time_to_idle(std::time::Duration::from_secs(10))

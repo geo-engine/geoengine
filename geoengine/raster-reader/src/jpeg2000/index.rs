@@ -597,19 +597,27 @@ pub fn tile_part(location: &str, bytes: &[u8], base: u64, start: u64) -> Result<
     })())
 }
 
+/// A tile-part for a cut-out: its header, how many of its bytes the cut-out takes, and its bytes
+/// from its start.
+#[derive(Clone, Debug)]
+pub struct CutPart<B> {
+    pub part: TilePart,
+    pub needed: u64,
+    pub bytes: B,
+}
+
 /// A codestream of the main header (without TLM) and the tile-parts `parts` of one tile, which a
 /// decoder decodes as the tile. `header_bytes` are the file from offset `header_base`.
 ///
-/// Each of `parts` is a tile-part, how many of its bytes are needed, and its bytes from its
-/// start. They are the tile's first parts in order; the last may be cut short, the others are
-/// whole. In the cut-out each part states its cut length and that the tile has as many parts as
-/// were given, so that the decoder waits for no further one.
+/// `parts` are the tile's first parts in order; the last may be cut short, the others are whole.
+/// In the cut-out each part states its cut length and that the tile has as many parts as were
+/// given, so that the decoder waits for no further one.
 pub fn cut_out<B: AsRef<[u8]>>(
     location: &str,
     header: &MainHeader,
     header_bytes: &[u8],
     header_base: u64,
-    parts: &[(TilePart, u64, B)],
+    parts: &[CutPart<B>],
 ) -> Result<Vec<u8>> {
     let h = Window {
         bytes: header_bytes,
@@ -625,15 +633,20 @@ pub fn cut_out<B: AsRef<[u8]>>(
     };
     let count = u8::try_from(parts.len())
         .map_err(|_| stopped(h.invalid("a tile of more than 255 tile-parts")))?;
-    let bytes: u64 = parts.iter().map(|(_, needed, _)| needed).sum();
+    let bytes: u64 = parts.iter().map(|cut| cut.needed).sum();
     let mut out = Vec::with_capacity(usize::try_from(bytes).unwrap_or(0) + 4096);
     out.extend_from_slice(&SOC.to_be_bytes());
     for &(start, length) in &header.segments {
         out.extend_from_slice(h.get(start, length).map_err(stopped)?);
     }
-    for (part, needed, part_bytes) in parts {
+    for CutPart {
+        part,
+        needed,
+        bytes,
+    } in parts
+    {
         let p = Window {
-            bytes: part_bytes.as_ref(),
+            bytes: bytes.as_ref(),
             base: part.start,
             location,
         };

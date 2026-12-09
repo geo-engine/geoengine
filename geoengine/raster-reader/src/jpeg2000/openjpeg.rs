@@ -413,7 +413,11 @@ mod tests {
             for reduce in 0..3_u8 {
                 let packets = header.packets_up_to(tile, header.levels - reduce);
                 let needed = part.needed(packets);
-                let cut = [(part.clone(), needed, part_bytes)];
+                let cut = [index::CutPart {
+                    part: part.clone(),
+                    needed,
+                    bytes: part_bytes,
+                }];
                 let cut = index::cut_out("tiles.jp2", &header, &file, 0, &cut).unwrap();
                 let got = OpenJpeg::default()
                     .decode("tiles.jp2", &cut, tile, u32::from(reduce))

@@ -32,12 +32,13 @@
 //! read at once; at full resolution of an indexed file with one read for all parts. One more
 //! read fetches what the headers' reads did not bring of the parts' bytes.
 
-use super::index::{self, MainHeader, Parse, TilePart};
+use super::index::{self, CutPart, MainHeader, Parse, TilePart};
 use super::{DecodedTile, TileDecoder};
 use crate::bytes::{ByteSource, Location, OpenFile, ReadStats};
 use crate::error::{Error, InvalidSnafu, LimitExceededSnafu, Result, UnsupportedSnafu};
 use crate::raster::{Block, DataType, Pixels};
 use crate::raster::{Header, HeaderLimits, Level};
+use crate::store::DecodedTileKey;
 use crate::to_usize;
 use crate::{RasterFile, RasterStore};
 use bytes::Bytes;
@@ -63,7 +64,7 @@ pub struct Jp2 {
     /// the file from offset 0 to its first tile-part: the boxes and the main header
     main_bytes: Bytes,
     /// start and length of each tile's first tile-part, once known
-    parts: Box<[OnceLock<(u64, u32)>]>,
+    parts: Box<[OnceLock<PartAt>]>,
     /// with a tile index: start and length of every tile-part of each tile, in file order
     indexed: Option<Box<[Positions]>>,
     /// the longest tile-part seen, so that a search window holds at least two
@@ -73,11 +74,18 @@ pub struct Jp2 {
 }
 
 /// Start and length of tile-parts.
-type Positions = Vec<(u64, u32)>;
+type Positions = Vec<PartAt>;
+
+/// Where a tile-part is in the file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct PartAt {
+    start: u64,
+    length: u32,
+}
 
 /// A tile-part of a read: its header, how many of its bytes the read needs, and its bytes from
 /// its start.
-type ReadPart = (TilePart, u64, Bytes);
+type ReadPart = CutPart<Bytes>;
 
 /// What a read knows of one of its tiles while it takes the tile's parts.
 struct TileRead {
@@ -146,7 +154,7 @@ impl Jp2 {
         };
         let (columns, rows) = main.tiles();
         let tiles = usize::try_from(u64::from(columns) * u64::from(rows)).unwrap_or(usize::MAX);
-        let parts: Box<[OnceLock<(u64, u32)>]> = (0..tiles).map(|_| OnceLock::new()).collect();
+        let parts: Box<[OnceLock<PartAt>]> = (0..tiles).map(|_| OnceLock::new()).collect();
         let main_end = usize::try_from(main.first_tile_part).unwrap_or(usize::MAX);
         let indexed = match &main.tile_parts {
             Some(index) => {
@@ -159,7 +167,7 @@ impl Jp2 {
                             &format!("a tile-part of tile {tile}, beyond the tiles"),
                         );
                     };
-                    of_tile.push((at, length));
+                    of_tile.push(PartAt { start: at, length });
                     at += u64::from(length);
                 }
                 if at > size || by_tile.iter().any(Vec::is_empty) {
@@ -336,12 +344,12 @@ impl Jp2 {
         };
         match store.jp2_tiles.as_ref().filter(|_| self.header.bands > 1) {
             Some(tiles) => {
-                let key = (
-                    self.file.location().clone(),
-                    self.file.version().to_string(),
+                let key = DecodedTileKey {
+                    location: self.file.location().clone(),
+                    version: self.file.version().to_string(),
                     tile,
                     reduce,
-                );
+                };
                 // one decode for the reads of a key at the same time
                 tiles
                     .try_get_with(key, decoded)
@@ -403,7 +411,7 @@ impl Jp2 {
         &self,
         source: &ByteSource,
         location: &str,
-        positions: &[(usize, (u64, u32))],
+        positions: &[(usize, PartAt)],
         reduce: u8,
         stats: &mut ReadStats,
     ) -> Result<Vec<Vec<ReadPart>>> {
@@ -493,15 +501,15 @@ impl Jp2 {
                 tile.parts
                     .iter()
                     .enumerate()
-                    .filter(|(_, (_, needed, bytes))| *needed > bytes.len() as u64)
-                    .map(move |(p, (part, needed, _))| (t, p, part.start..part.start + needed))
+                    .filter(|(_, read)| read.needed > read.bytes.len() as u64)
+                    .map(move |(p, read)| (t, p, read.part.start..read.part.start + read.needed))
             })
             .collect();
         if !missing.is_empty() {
             let ranges: Vec<Range<u64>> = missing.iter().map(|(_, _, r)| r.clone()).collect();
             let fetched = read(source, &self.file, &ranges, stats).await?;
             for (&(t, p, _), bytes) in missing.iter().zip(fetched) {
-                tiles[t].parts[p].2 = bytes;
+                tiles[t].parts[p].bytes = bytes;
             }
         }
         Ok(tiles.into_iter().map(|tile| tile.parts).collect())
@@ -513,7 +521,7 @@ impl Jp2 {
         &self,
         location: &str,
         tile: &TileRead,
-        first: (u64, u32),
+        first: PartAt,
         reduce: u8,
     ) -> Result<Vec<(u64, Option<u32>)>> {
         let have = tile.parts.len();
@@ -528,11 +536,11 @@ impl Jp2 {
             return Ok(rest
                 .iter()
                 .take(ahead)
-                .map(|&(start, length)| (start, Some(length)))
+                .map(|at| (at.start, Some(at.length)))
                 .collect());
         }
-        let Some((last, _, _)) = tile.parts.last() else {
-            return Ok(vec![(first.0, Some(first.1))]);
+        let Some(CutPart { part: last, .. }) = tile.parts.last() else {
+            return Ok(vec![(first.start, Some(first.length))]);
         };
         // without a tile index, a further part is only looked for where the part before ends
         let start = last.start + u64::from(last.length);
@@ -581,7 +589,11 @@ impl Jp2 {
         } else {
             u64::from(part.length)
         };
-        tile.parts.push((part, needed, bytes));
+        tile.parts.push(CutPart {
+            part,
+            needed,
+            bytes,
+        });
         tile.done = enough || last;
         Ok(())
     }
@@ -595,7 +607,7 @@ impl Jp2 {
         location: &str,
         tile: usize,
         stats: &mut ReadStats,
-    ) -> Result<(u64, u32)> {
+    ) -> Result<PartAt> {
         let size = self.file.size();
         let tiles = self.parts.len();
         if tile >= tiles {
@@ -624,17 +636,17 @@ impl Jp2 {
                 .saturating_mul(1 << widen)
                 .min(size);
             let from = match below {
-                Some((t, (start, length))) if tile - t == 1 || step >= 2 * GUESSES => {
-                    start + u64::from(length)
+                Some((t, at)) if tile - t == 1 || step >= 2 * GUESSES => {
+                    at.start + u64::from(at.length)
                 }
                 _ => {
-                    let (high, high_tile) = above.map_or((size, tiles), |(t, (s, _))| (s, t));
+                    let (high, high_tile) = above.map_or((size, tiles), |(t, at)| (at.start, t));
                     // a tile out of order may start after a later one; the bounds keep to tiles
                     // in order
                     let (low, low_tile) = (0..tile)
                         .rev()
                         .find_map(|t| {
-                            let &(start, _) = self.parts[t].get()?;
+                            let start = self.parts[t].get()?.start;
                             (start < high).then_some((start, t))
                         })
                         .unwrap_or((self.main.first_tile_part.min(high), 0));
@@ -720,7 +732,8 @@ impl Jp2 {
                 &format!("a tile-part of tile {tile}, beyond the tiles"),
             );
         };
-        if *slot.get_or_init(|| (start, length)) != (start, length) {
+        let at = PartAt { start, length };
+        if *slot.get_or_init(|| at) != at {
             return unsupported(location, "a tile with two first tile-parts");
         }
         Ok(())
