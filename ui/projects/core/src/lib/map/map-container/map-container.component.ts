@@ -50,12 +50,12 @@ import {applyBackground, stylefunction} from 'ol-mapbox-style';
 import {combineLatest, Observable, Subscription} from 'rxjs';
 import {filter, first, map as rxMap, mergeMap, startWith} from 'rxjs/operators';
 import {olExtentToTuple, SpatialReference, Symbology, VectorSymbology} from '@geoengine/common';
-import {Basemap, CoreConfig, DrawSettingsStyle, FALLBACK_BASEMAP, VectorTiles, Wms} from '../../config.service';
+import {Basemap, CoreConfig, DrawSettingsStyle, FALLBACK_BASEMAP, VectorTiles, withApiKey, Wms} from '../../config.service';
 import {FeatureSelection, ProjectService} from '../../project/project.service';
 import {SpatialReferenceService, WGS_84} from '../../spatial-references/spatial-reference.service';
 import {MapLayerComponent} from '../map-layer.component';
 import {Extent, MapService} from '../map.service';
-import {setMapsDoubleClickZoom} from './map-utils';
+import {resolutionsUpToZoom, setMapsDoubleClickZoom} from './map-utils';
 import {allowedBasemapProjections, BasemapService} from '../../layers/basemap.service';
 import {AsyncSequencer} from '../../util/sequencer';
 
@@ -708,16 +708,29 @@ export class MapContainerComponent implements AfterContentInit, AfterViewInit, O
             case 'MVT': {
                 const vectorTilesBasemap = basemap as VectorTiles;
 
-                const layer = new OlLayerVectorTile({source: this.backgroundLayerSource as OlSourceVectorTile});
+                const source = this.backgroundLayerSource as OlSourceVectorTile;
+                // declutter avoids overlapping labels
+                const layer = new OlLayerVectorTile({source, declutter: true});
 
-                void fetch(vectorTilesBasemap.STYLE_URL)
-                    .then((response) => response.json())
-                    // eslint-disable-next-line @typescript-eslint/naming-convention
-                    .then(async (glStyle: {layers: Array<{id: string; paint: {'background-color'?: string}}>}) => {
+                // the error messages leave out the URL, because it can contain the API key
+                void fetch(vectorTileStyleUrl(vectorTilesBasemap))
+                    .then(async (response) => {
+                        if (!response.ok) {
+                            console.error(`Could not load the style of the vector tile basemap (HTTP ${response.status})`);
+                            return;
+                        }
+                        // eslint-disable-next-line @typescript-eslint/naming-convention
+                        const glStyle = (await response.json()) as {layers: Array<{id: string; paint: {'background-color'?: string}}>};
+
                         await applyBackground(layer, glStyle);
 
-                        stylefunction(layer, glStyle, vectorTilesBasemap.SOURCE);
-                    });
+                        // the zoom levels of the style are those of the tile grid, so that they also fit for EPSG:4326,
+                        // continued up to the maximum zoom of the view, so that the style also applies beyond the last tile zoom level
+                        const tileGridResolutions = source.getTileGrid()?.getResolutions();
+                        const resolutions = tileGridResolutions ? resolutionsUpToZoom(tileGridResolutions, MAX_ZOOM_LEVEL) : undefined;
+                        stylefunction(layer, glStyle, vectorTilesBasemap.SOURCE, resolutions);
+                    })
+                    .catch(() => console.error('Could not load the style of the vector tile basemap'));
 
                 return layer;
             }
@@ -768,6 +781,7 @@ export class MapContainerComponent implements AfterContentInit, AfterViewInit, O
                 if (url.includes('{epsg}')) {
                     url = url.replace('{epsg}', projection.srsString.split(':')[1]);
                 }
+                url = withApiKey(url, vectorTilesBasemap.API_KEY);
                 return new OlSourceVectorTile({
                     format: new OlFormatMVT({layerName: 'mvt:layer'}),
                     url,
@@ -922,4 +936,16 @@ export function drawContrastStrokeStyle(style: DrawSettingsStyle): OlStyleStyle 
             lineDash: DASH_PATTERN,
         }),
     });
+}
+
+/** The style URL of `basemap`, with its API key if the style comes from the tile server. */
+function vectorTileStyleUrl(basemap: VectorTiles): string {
+    const styleUrl = new URL(basemap.STYLE_URL, window.location.href);
+    const tileUrl = new URL(basemap.URL, window.location.href);
+
+    if (styleUrl.origin !== tileUrl.origin) {
+        return basemap.STYLE_URL;
+    }
+
+    return withApiKey(basemap.STYLE_URL, basemap.API_KEY);
 }

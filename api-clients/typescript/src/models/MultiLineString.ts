@@ -50,7 +50,7 @@ export function MultiLineStringFromJSONTyped(json: any, ignoreDiscriminator: boo
     }
     return {
         
-        'coordinates': json['coordinates'],
+        'coordinates': ((json['coordinates'] as Array<any>).map((v0: any) => v0 == null ? v0 : (v0 as Array<any>).map(Coordinate2DFromJSON))),
     };
 }
 
@@ -65,7 +65,7 @@ export function MultiLineStringToJSONTyped(value?: MultiLineString | null, ignor
 
     return {
         
-        'coordinates': value['coordinates'],
+        'coordinates': ((value['coordinates'] as Array<any>).map((v0: any) => v0 == null ? v0 : (v0 as Array<any>).map(Coordinate2DToJSON))),
     };
 }
 
