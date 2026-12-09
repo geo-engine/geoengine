@@ -536,7 +536,7 @@ mod decoded {
             let decoder = Arc::new(Counting::default());
             let decodes = || decoder.0.load(std::sync::atomic::Ordering::Relaxed);
             let store = RasterStore::new(RasterStoreConfig {
-                decoded_tiles_bytes: cache_bytes,
+                jp2_decoded_tiles_bytes: cache_bytes,
                 ..RasterStoreConfig::default()
             })
             .with_jp2_decoder(decoder.clone());

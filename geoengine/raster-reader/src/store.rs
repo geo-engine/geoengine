@@ -30,7 +30,7 @@ pub struct RasterStoreConfig {
     pub decode_threads: usize,
     /// Bytes of decoded JPEG 2000 tiles of files with several bands that are kept, so that the
     /// reads of a tile's bands decode it once; 0 keeps none.
-    pub decoded_tiles_bytes: u64,
+    pub jp2_decoded_tiles_bytes: u64,
 }
 
 /// Values for tests; a server sets every field from its settings.
@@ -50,7 +50,7 @@ impl Default for RasterStoreConfig {
             limits: HeaderLimits::default(),
             header_cache_entries: 4096,
             decode_threads: 0,
-            decoded_tiles_bytes: 64 * 1024 * 1024,
+            jp2_decoded_tiles_bytes: 64 * 1024 * 1024,
         }
     }
 }
@@ -59,7 +59,8 @@ impl Default for RasterStoreConfig {
 /// [`RasterFile::read_blocks`] of it. One per server; share it through the query context.
 ///
 /// What all formats share is here once: the byte source (one cache, one connection limit per
-/// host, one download budget) and the decode threads. Each format adds only its open files.
+/// host, one download budget) and the decode threads. Each format adds its open files and, for
+/// JPEG 2000, its decode state: the tile decoder and the decoded tiles of files of several bands.
 pub struct RasterStore {
     pub(crate) source: Arc<ByteSource>,
     pub(crate) decode: DecodePool,
@@ -87,10 +88,10 @@ impl RasterStore {
             cogs: OpenFiles::new(config.header_cache_entries, config.cog),
             jp2s: OpenFiles::new(config.header_cache_entries, config.jp2),
             jp2_decoder: None,
-            jp2_tiles: (config.decoded_tiles_bytes > 0).then(|| {
+            jp2_tiles: (config.jp2_decoded_tiles_bytes > 0).then(|| {
                 moka::future::Cache::builder()
                     // weighed in KiB, as weights are `u32`
-                    .max_capacity(config.decoded_tiles_bytes / 1024)
+                    .max_capacity(config.jp2_decoded_tiles_bytes / 1024)
                     .weigher(|_, tile: &Arc<DecodedTile>| {
                         u32::try_from(tile.bytes() / 1024).unwrap_or(u32::MAX)
                     })

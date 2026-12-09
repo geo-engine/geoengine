@@ -1144,7 +1144,7 @@ mod tests {
                 },
                 header_cache_entries: 4096,
                 decode_threads: 0,
-                decoded_tiles_bytes: 64 << 20,
+                jp2_decoded_tiles_bytes: 64 << 20,
             },
             jp2_decoding: Jp2Decoding {
                 threads: NonZeroU16::new(2).unwrap(),
