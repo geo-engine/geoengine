@@ -264,8 +264,9 @@ impl BlockIo {
             }
             .into()
         };
+        // debug: at a coarse zoom every file of a view takes this path
         if file_level.factor.checked_mul(file_factor) != Some(factor) && newly_cached {
-            tracing::info!(
+            tracing::debug!(
                 "{} has no overview level {factor}, its level {} is read and resampled",
                 params.file_path.display(),
                 file_level.factor,
