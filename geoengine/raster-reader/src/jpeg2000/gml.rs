@@ -43,7 +43,7 @@ pub fn georeference(bytes: &[u8]) -> Option<Georeference> {
 }
 
 /// The boxes in `bytes`, as type and content; ends at the first box that does not fit.
-fn boxes(bytes: &[u8]) -> impl Iterator<Item = (&[u8; 4], &[u8])> {
+pub(super) fn boxes(bytes: &[u8]) -> impl Iterator<Item = (&[u8; 4], &[u8])> {
     let mut rest = bytes;
     std::iter::from_fn(move || {
         let length = u32::from_be_bytes(rest.get(..4)?.try_into().ok()?);
