@@ -130,7 +130,16 @@ describe('ProjectService with a Geo Engine', () => {
     });
 
     it('adds layers with ids of the backend, loads their data, aborts outdated queries and clones them with the project', async () => {
-        const fetchSpy = vi.spyOn(globalThis, 'fetch');
+        // holds the WFS requests until the time changes, so that the first one still runs then, however fast the backend is
+        let releaseWfs: () => void = () => undefined;
+        const wfsHeld = new Promise<void>((resolve) => (releaseWfs = resolve));
+        const realFetch = globalThis.fetch.bind(globalThis);
+        const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+            if (requestUrl(input).includes('/wfs/')) {
+                await wfsHeld;
+            }
+            return await realFetch(input, init);
+        });
         const resolvedPorts = await TestBed.inject(LayersService).resolveLayer(PORTS_IN_GERMANY);
         const ports = (await projectService.addLayer(resolvedPorts)) as VectorLayer;
 
@@ -144,6 +153,7 @@ describe('ProjectService with a Geo Engine', () => {
         expect(abortSignal?.aborted).toBe(false);
         await projectService.setTime(new Time(moment.utc('2014-06-01')));
         await until(() => (abortSignal?.aborted ? true : undefined));
+        releaseWfs();
 
         // the ports of the new time are clustered for the view of the whole world
         await until(() => (projectService.layerState(ports.id)?.dataStatus() === LoadingState.OK ? true : undefined));
