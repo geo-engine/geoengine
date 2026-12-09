@@ -349,14 +349,11 @@ where
     async fn _footprint_query<'a>(
         &'a self,
         query: RasterQueryRectangle,
-        _detail: crate::engine::FootprintDetail,
+        detail: crate::engine::FootprintDetail,
         ctx: &'a dyn crate::engine::QueryContext,
     ) -> Result<futures::stream::BoxStream<'a, Result<crate::engine::Footprint>>> {
-        // shortcut: data anywhere, it could forward the footprint of its source, if no-data stays
-        // no-data; do that with a footprint test
-        Ok(crate::engine::unknown_footprints(
-            self.time_query(query.time_interval(), ctx).await?,
-        ))
+        // a pixel without data stays without data
+        self.source.footprint_query(query, detail, ctx).await
     }
 }
 
@@ -658,5 +655,37 @@ mod tests {
         )
         .await;
         assert!(result.is_err());
+    }
+
+    #[tokio::test]
+    async fn it_has_the_footprints_of_its_source() {
+        use crate::engine::footprint_test_util::{
+            assert_footprints_follow_the_data, one_of_four_tiles_source_with,
+        };
+        use crate::processing::meteosat::radiance::{Radiance, RadianceParams};
+
+        // as in practice, on radiance, which gives the `f32` reflectance reads
+        let radiance = Radiance {
+            params: RadianceParams {},
+            sources: SingleRasterSource {
+                raster: one_of_four_tiles_source_with(
+                    &test_util::create_properties(Some(1), Some(1), Some(0.0), Some(1.0)),
+                    &Measurement::Continuous(ContinuousMeasurement {
+                        measurement: "raw".into(),
+                        unit: None,
+                    }),
+                ),
+            },
+        };
+        assert_footprints_follow_the_data(
+            Reflectance {
+                params: ReflectanceParams::default(),
+                sources: SingleRasterSource {
+                    raster: radiance.typed(),
+                },
+            }
+            .typed(),
+        )
+        .await;
     }
 }

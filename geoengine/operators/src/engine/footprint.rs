@@ -1,7 +1,7 @@
 use crate::adapters::next_merged_interval;
 use crate::util::Result;
 use futures::{
-    StreamExt,
+    StreamExt, TryStreamExt,
     stream::{self, BoxStream},
 };
 use geoengine_datatypes::{
@@ -299,6 +299,98 @@ pub enum FootprintDetail {
     /// Also the areas in which each step may have data, as exact as the source can tell. This is
     /// enough to skip empty tiles.
     Areas,
+}
+
+/// How the footprints of the source steps in a window, see [`window_footprints`], make the
+/// footprint of the window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WindowRule {
+    /// Data where any of the steps has data.
+    Union,
+    /// Data only where the first step has data.
+    First,
+    /// Data only where the last step has data.
+    Last,
+}
+
+/// The footprint of each window from the footprints of the source steps that intersect it. Both
+/// streams are read in time order, and only the steps of the current window are held.
+pub fn window_footprints<'a>(
+    windows: BoxStream<'a, Result<TimeInterval>>,
+    source: BoxStream<'a, Result<Footprint>>,
+    rule: WindowRule,
+    max_boxes: usize,
+) -> BoxStream<'a, Result<Footprint>> {
+    struct State<'a> {
+        windows: BoxStream<'a, Result<TimeInterval>>,
+        source: BoxStream<'a, Result<Footprint>>,
+        /// steps of the window before that reach into the next ones
+        carried: Vec<Footprint>,
+        /// the first step after the window before
+        pending: Option<Footprint>,
+    }
+
+    let state = State {
+        windows,
+        source,
+        carried: Vec::new(),
+        pending: None,
+    };
+    futures::stream::try_unfold(state, move |mut state| async move {
+        let Some(window) = state.windows.try_next().await? else {
+            return Ok(None);
+        };
+
+        let mut steps: Vec<Footprint> = std::mem::take(&mut state.carried)
+            .into_iter()
+            .filter(|step| step.time.intersects(&window))
+            .collect();
+        loop {
+            let next = match state.pending.take() {
+                Some(step) => Some(step),
+                None => state.source.try_next().await?,
+            };
+            match next {
+                Some(step) if step.time.start() < window.end() => {
+                    if step.time.intersects(&window) {
+                        steps.push(step);
+                    }
+                }
+                Some(step) => {
+                    state.pending = Some(step);
+                    break;
+                }
+                None => break,
+            }
+        }
+        state.carried = steps
+            .iter()
+            .filter(|step| step.time.end() > window.end())
+            .cloned()
+            .collect();
+
+        // merging the boxes of many steps is CPU work, which does not run on the async runtime
+        let bounds = crate::util::spawn_blocking(move || {
+            let mut bounds = steps.into_iter().map(|step| step.bounds);
+            match rule {
+                WindowRule::Union => bounds.fold(FootprintBounds::empty(), |all, step| {
+                    all.union(&step, max_boxes)
+                }),
+                WindowRule::First => bounds.next().unwrap_or_else(FootprintBounds::empty),
+                WindowRule::Last => bounds.next_back().unwrap_or_else(FootprintBounds::empty),
+            }
+        })
+        .await?;
+
+        Ok(Some((
+            Footprint {
+                time: window,
+                bounds,
+            },
+            state,
+        )))
+    })
+    .boxed()
 }
 
 /// The answer of a processor that knows its time steps but not where their data is.
