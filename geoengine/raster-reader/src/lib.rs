@@ -17,6 +17,8 @@ mod bytes;
 mod cog;
 mod decode;
 mod error;
+#[cfg(test)]
+mod gdal_corpus;
 mod jpeg2000;
 mod raster;
 mod store;
