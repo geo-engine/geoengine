@@ -54,7 +54,7 @@ mat-progress-bar {
 }
 
 .active-layer {
-    background-color: var(--geoengine-faded-accent-color, grey);
+    background-color: color-mix(in srgb, var(--mat-sys-tertiary, grey) 32%, transparent);
 }
 
 .lineThrough {
@@ -88,7 +88,7 @@ mat-progress-bar {
     gap: 0.5rem;
     padding: 0.25rem 0.5rem;
     font-size: 0.75rem;
-    color: var(--geoengine-foreground-text-color);
+    color: var(--mat-sys-on-surface);
 
     mat-icon {
         flex-shrink: 0;

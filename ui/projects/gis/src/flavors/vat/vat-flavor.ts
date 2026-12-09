@@ -86,7 +86,7 @@ function openCollectionOrSplashDialog(config: VatConfig): void {
                     config.GFBIO_COLLECTIONS.DATA_CONNECTOR_ID,
                     `collections/${collectionId}`,
                 );
-                dialog.open(GfBioCollectionDialogComponent, {data: {result}});
+                dialog.open(GfBioCollectionDialogComponent, {data: {result}, maxWidth: '80vw'});
             } catch (error) {
                 // e.g. an unknown collection; a rejection would also end the subscription to the query parameters
                 notificationService.error(`Could not open the GFBio collection ${collectionId}: ${(error as Error).message}`);
@@ -96,7 +96,7 @@ function openCollectionOrSplashDialog(config: VatConfig): void {
 
         const showSplash = userService.getSettingFromLocalStorage(SplashDialogComponent.SPLASH_DIALOG_NAME);
         if (showSplash === null || JSON.parse(showSplash)) {
-            dialog.open(SplashDialogComponent, {});
+            dialog.open(SplashDialogComponent, {maxWidth: '80vw'});
         }
     };
 

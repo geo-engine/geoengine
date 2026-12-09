@@ -1,3 +1,5 @@
+@use '@angular/material' as mat;
+
 cdk-virtual-scroll-viewport {
     height: 100%;
 }
@@ -11,6 +13,13 @@ mat-spinner {
 }
 
 mat-list-item {
+    // as high as the other rows and as `itemSizePx` of the virtual scrolling; Material 3 would make it 64px
+    @include mat.list-overrides(
+        (
+            list-item-two-line-container-height: 72px,
+        )
+    );
+
     h4,
     p {
         overflow: hidden;
@@ -47,7 +56,7 @@ mat-list-item {
         overflow: hidden;
 
         &:hover {
-            background-color: var(--geoengine-background-hover-color);
+            background-color: color-mix(in srgb, var(--mat-sys-on-surface) 8%, transparent);
         }
     }
 
@@ -90,10 +99,10 @@ mat-list-item {
     }
 
     .secondary-text {
-        color: var(--geoengine-foreground-secondary-text-color);
+        color: var(--mat-sys-on-surface-variant);
     }
 }
 
 .selected {
-    background-color: var(--geoengine-primary-color);
+    background-color: var(--mat-sys-primary);
 }

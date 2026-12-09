@@ -25,9 +25,14 @@ mat-divider {
 #colorizer-type {
     display: flex;
     flex-wrap: wrap;
+    // keeps the border of the group apart from the divider below
+    margin-bottom: 1rem;
 
     mat-button-toggle {
         flex: 1;
+        // A toggle that wraps into a new row keeps its separator on the left, next to the border of the group.
+        // Shifted by its width, the group clips it.
+        margin-left: -1px;
     }
 }
 
