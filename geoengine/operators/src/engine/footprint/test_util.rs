@@ -298,6 +298,46 @@ pub(crate) fn assert_data_within_footprints<P: Pixel>(
     }
 }
 
+/// All tiles of the operator, with footprint skipping off or on.
+pub(crate) async fn tiles_with_skipping(
+    operator: TypedRasterOperator,
+    footprint_skipping: bool,
+) -> Vec<RasterTile2D<u8>> {
+    let mut exe_ctx = MockExecutionContext::test_default();
+    exe_ctx.tiling_specification.tile_size_in_pixels = GridShape2D::new_2d(2, 2);
+    let mut query_ctx = exe_ctx.mock_query_context_test_default();
+    query_ctx.footprint_skipping = footprint_skipping;
+
+    let processor = operator
+        .initialize(ProcessingGraphOperatorPath::initialize_root(), &exe_ctx)
+        .await
+        .unwrap()
+        .query_processor()
+        .unwrap()
+        .get_u8()
+        .unwrap();
+    let bounds = processor
+        .result_descriptor()
+        .spatial_grid_descriptor()
+        .tiling_grid_definition(exe_ctx.tiling_specification)
+        .tiling_grid_bounds();
+
+    processor
+        .raster_query(
+            RasterQueryRectangle::new(
+                bounds,
+                TimeInterval::new_unchecked(0, 10),
+                BandSelection::first(),
+            ),
+            &query_ctx,
+        )
+        .await
+        .unwrap()
+        .try_collect()
+        .await
+        .unwrap()
+}
+
 pub(crate) fn step_boxes(footprints: &[Footprint]) -> Vec<&[GridBoundingBox2D]> {
     footprints.iter().map(|step| boxes(&step.bounds)).collect()
 }

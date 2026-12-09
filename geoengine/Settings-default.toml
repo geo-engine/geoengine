@@ -69,6 +69,12 @@ footprint_boxes_per_step_limit = 64
 # have data anywhere instead, so a footprint query over a large area at a fine resolution does not
 # block the server. A whole screen is some 40 tiles.
 footprint_tiles_limit = 10000
+# Operators that query their source once per output tile (Warp, reprojection, neighborhood aggregate,
+# downsampling, interpolation) first ask the source where it has data and skip the tiles without. This saves the reads of
+# sparse data, e.g. satellite swaths. The footprint query takes the place of the time query that each of these
+# queries makes of its source, also each sub-query of an operator in a chain, e.g. a Warp on a Warp. On a STAC
+# source it searches the catalogue for the whole area the query reads, the same cells the reads need.
+footprint_skipping = false
 # Upper limit in MB for the memory that a Warp with the downsampling method `mode` keeps per output
 # tile. It keeps the sums of the weights per distinct value of each output pixel whose input pixels
 # it is still reading. Warp estimates the worst case when it is initialized and rejects the

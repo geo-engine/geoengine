@@ -2,7 +2,7 @@ use super::ApproxProjection;
 use super::raster_subquery_reprojection::with_projector;
 use crate::engine::{
     Footprint, FootprintBounds, FootprintDetail, QueryContext, RasterQueryProcessor,
-    RasterResultDescriptor,
+    RasterResultDescriptor, unknown_footprints,
 };
 use crate::error;
 use crate::util::Result;
@@ -18,7 +18,7 @@ use geoengine_datatypes::primitives::TimeInterval;
 use geoengine_datatypes::primitives::{
     AxisAlignedRectangle, Coordinate2D, RasterQueryRectangle, SpatialPartition2D,
 };
-use geoengine_datatypes::primitives::{BandSelectionIter, CacheHint};
+use geoengine_datatypes::primitives::{BandSelectionIter, CacheHint, CacheTtlSeconds};
 use geoengine_datatypes::raster::{
     GeoTransform, GridBoundingBox2D, GridIntersection, GridOrEmpty,
     TileInformationBandCrossProductIter, TilingSpecification, TilingStrategy,
@@ -96,6 +96,8 @@ enum StateInner<A, B, C, D> {
     },
     ReturnResult {
         result: Option<C>,
+        /// The TTL of the empty tile that is returned without a result.
+        empty_cache_ttl: CacheTtlSeconds,
         time: TimeInterval,
         tile: TileInformation,
         band: u32,
@@ -115,16 +117,15 @@ type StateInnerType<'a, P, FoldFuture, FoldMethod, TileAccu> = StateInner<
 /// This is done using a `TileSubQuery`.
 /// The sub-query is resolved for each produced tile.
 #[pin_project(project = RasterSubQueryAdapterProjection)]
-pub struct RasterSubQueryAdapter<'a, PixelType, RasterProcessorType, SubQuery, TimeStream>
+pub struct RasterSubQueryAdapter<'a, PixelType, RasterProcessorType, SubQuery>
 where
     PixelType: Pixel,
     RasterProcessorType: RasterQueryProcessor<RasterType = PixelType>,
     SubQuery: SubQueryTileAggregator<'a, PixelType>,
-    TimeStream: Stream<Item = Result<TimeInterval>>,
 {
-    /// The '`TimeStream`' providing the time steps to produce
-    #[pin]
-    time_stream: TimeStream,
+    /// The time steps to produce, each with where the source may have data. Without footprints of the
+    /// source, the time steps of the caller with unknown bounds, so no tile is skipped.
+    footprints: BoxStream<'a, Result<Footprint>>,
     /// The `RasterQueryProcessor` to answer the sub-queries
     source_processor: &'a RasterProcessorType,
     /// The `QueryContext` to use for sub-queries
@@ -133,12 +134,19 @@ where
     query_rect_to_answer: RasterQueryRectangle,
     /// The pixel bounds of the source data. Sub-queries outside of it produce empty tiles without querying the source.
     source_data_bounds: GridBoundingBox2D,
+    /// The tiles of the query, to find the area of the source they read
+    tiling_strategy: TilingStrategy,
 
     /// The `SubQuery` defines what this adapter does.
     sub_query: SubQuery,
 
     /// This `TimeInterval` is the time currently worked on
     current_time: TimeInterval,
+
+    /// Where the source has data in the current time step.
+    current_bounds: FootprintBounds,
+    /// how long a tile skipped because of `current_bounds` may be cached
+    current_cache_ttl: CacheTtlSeconds,
 
     band_tile_iter: TileInformationBandCrossProductIter,
 
@@ -153,13 +161,12 @@ where
     >,
 }
 
-impl<'a, PixelType, RasterProcessor, SubQuery, TimeStream>
-    RasterSubQueryAdapter<'a, PixelType, RasterProcessor, SubQuery, TimeStream>
+impl<'a, PixelType, RasterProcessor, SubQuery>
+    RasterSubQueryAdapter<'a, PixelType, RasterProcessor, SubQuery>
 where
     PixelType: Pixel,
     RasterProcessor: RasterQueryProcessor<RasterType = PixelType>,
     SubQuery: SubQueryTileAggregator<'a, PixelType>,
-    TimeStream: Stream<Item = Result<TimeInterval>>,
 {
     pub fn new(
         source_processor: &'a RasterProcessor,
@@ -167,7 +174,7 @@ where
         tiling_strategy: TilingStrategy,
         query_ctx: &'a dyn QueryContext,
         sub_query: SubQuery,
-        time_stream: TimeStream,
+        time_stream: impl Stream<Item = Result<TimeInterval>> + Send + 'a,
     ) -> Self {
         let tile_iter = tiling_strategy
             .tile_information_iterator_from_pixel_bounds(query_rect_to_answer.spatial_bounds());
@@ -177,21 +184,77 @@ where
 
         Self {
             current_time: TimeInterval::default(), // This is overwritten in the first poll_next call!
+            footprints: unknown_footprints(time_stream.boxed()),
+            current_bounds: FootprintBounds::Unknown,
+            current_cache_ttl: CacheTtlSeconds::max(),
             query_rect_to_answer,
             source_data_bounds,
+            tiling_strategy,
             band_tile_iter,
             query_ctx,
             source_processor,
             state: StateInner::CreateNextTime,
             sub_query,
-            time_stream,
         }
+    }
+
+    /// An adapter whose output has the time steps of its source. With footprint skipping on in the query
+    /// context, it asks the source where it has data in the area the tiles read and skips the tiles without.
+    pub async fn with_source_time_steps(
+        source_processor: &'a RasterProcessor,
+        query_rect_to_answer: RasterQueryRectangle,
+        tiling_strategy: TilingStrategy,
+        query_ctx: &'a dyn QueryContext,
+        sub_query: SubQuery,
+    ) -> Result<Self> {
+        let time = query_rect_to_answer.time_interval();
+        let mut adapter = Self::new(
+            source_processor,
+            query_rect_to_answer,
+            tiling_strategy,
+            query_ctx,
+            sub_query,
+            futures::stream::empty(),
+        );
+
+        if query_ctx.footprint_skipping()
+            && let Some(source_query) = adapter.source_query_rectangle()?
+        {
+            let footprints = source_processor
+                .footprint_query(source_query, FootprintDetail::Areas, query_ctx)
+                .await?;
+            return Ok(adapter.with_footprints(footprints));
+        }
+
+        adapter.footprints =
+            unknown_footprints(source_processor.time_query(time, query_ctx).await?);
+        Ok(adapter)
+    }
+
+    /// Produces the time steps of `footprints` instead of the time stream and skips the tiles where they
+    /// have no data. They must be the footprints of the source in its pixel space, which have the time
+    /// steps of the source.
+    #[must_use]
+    pub(crate) fn with_footprints(mut self, footprints: BoxStream<'a, Result<Footprint>>) -> Self {
+        self.footprints = footprints;
+        self
+    }
+
+    /// The area of the source that the tiles of the query together read, for all bands and the whole
+    /// time of the query. `None` if no tile reads the source.
+    fn source_query_rectangle(&self) -> Result<Option<RasterQueryRectangle>> {
+        let query = &self.query_rect_to_answer;
+        let tiles = tile_source_bounds(&self.sub_query, self.tiling_strategy, query)?;
+        Ok(
+            hull(tiles.iter().map(|(_, source_bounds)| *source_bounds)).map(|bounds| {
+                RasterQueryRectangle::new(bounds, query.time_interval(), query.attributes().clone())
+            }),
+        )
     }
 
     pub fn box_pin(self) -> BoxStream<'a, Result<RasterTile2D<PixelType>>>
     where
         SubQuery: Send + 'static,
-        TimeStream: Send + 'a,
     {
         Box::pin(self)
     }
@@ -261,13 +324,14 @@ fn descriptor_data_bounds(
 }
 
 /// The footprints of a processor that builds its tiles with a [`RasterSubQueryAdapter`] over the
-/// time steps of `source`.
+/// time steps of `source` (see [`RasterSubQueryAdapter::with_source_time_steps`]).
 ///
 /// The source is asked where it has data in the area the tiles of `query` read, which are those of
 /// the data of `output`, the result of the processor. Above `footprint_tiles_limit` of these tiles,
-/// each time step of the source may have data anywhere. `output_bounds` tells for the boxes of the
-/// source of one time step in which pixels of the processor their data can end up (see
-/// [`source_box_mapping`]), or `None` if it cannot tell; then data can be anywhere in the query.
+/// each time step of the source may have data anywhere. `output_bounds`
+/// tells for the boxes of the source of one time step in which pixels of the processor their data
+/// can end up (see [`source_box_mapping`]), or `None` if it cannot tell; then data can be
+/// anywhere in the query.
 #[allow(clippy::too_many_arguments)]
 pub async fn subquery_footprints<'a, PixelType, RasterProcessor, SubQuery>(
     source: &'a RasterProcessor,
@@ -325,6 +389,8 @@ where
             .map_ok(|time| Footprint {
                 time,
                 bounds: FootprintBounds::empty(),
+                // the bounds of the data of the source do not change
+                cache_ttl: CacheTtlSeconds::max(),
             })
             .boxed());
     };
@@ -344,28 +410,40 @@ where
     let output_bounds = Arc::new(output_bounds);
 
     Ok(footprints
-        .and_then(move |Footprint { time, bounds }| {
-            let output_bounds = output_bounds.clone();
-            async move {
-                let bounds = match bounds {
-                    FootprintBounds::Unknown => FootprintBounds::Unknown,
-                    // projecting the edges of the boxes is CPU work, see above
-                    FootprintBounds::Boxes(source_boxes) => {
-                        crate::util::spawn_blocking(move || match output_bounds(&source_boxes) {
-                            Some(boxes) => FootprintBounds::from_boxes(
-                                boxes
-                                    .iter()
-                                    .filter_map(|bounds| bounds.intersection(&query_bounds)),
-                                max_boxes,
-                            ),
-                            None => FootprintBounds::from_boxes([query_bounds], max_boxes),
-                        })
-                        .await?
-                    }
-                };
-                Ok(Footprint { time, bounds })
-            }
-        })
+        .and_then(
+            move |Footprint {
+                      time,
+                      bounds,
+                      cache_ttl,
+                  }| {
+                let output_bounds = output_bounds.clone();
+                async move {
+                    let bounds = match bounds {
+                        FootprintBounds::Unknown => FootprintBounds::Unknown,
+                        // projecting the edges of the boxes is CPU work, see above
+                        FootprintBounds::Boxes(source_boxes) => {
+                            crate::util::spawn_blocking(move || {
+                                match output_bounds(&source_boxes) {
+                                    Some(boxes) => FootprintBounds::from_boxes(
+                                        boxes.iter().filter_map(|bounds| {
+                                            bounds.intersection(&query_bounds)
+                                        }),
+                                        max_boxes,
+                                    ),
+                                    None => FootprintBounds::from_boxes([query_bounds], max_boxes),
+                                }
+                            })
+                            .await?
+                        }
+                    };
+                    Ok(Footprint {
+                        time,
+                        bounds,
+                        cache_ttl,
+                    })
+                }
+            },
+        )
         .boxed())
 }
 
@@ -495,26 +573,24 @@ pub fn source_box_mapping(
     }
 }
 
-impl<'a, PixelType, RasterProcessorType, SubQuery, TimeStream> FusedStream
-    for RasterSubQueryAdapter<'a, PixelType, RasterProcessorType, SubQuery, TimeStream>
+impl<'a, PixelType, RasterProcessorType, SubQuery> FusedStream
+    for RasterSubQueryAdapter<'a, PixelType, RasterProcessorType, SubQuery>
 where
     PixelType: Pixel,
     RasterProcessorType: RasterQueryProcessor<RasterType = PixelType>,
     SubQuery: SubQueryTileAggregator<'a, PixelType> + 'static,
-    TimeStream: Stream<Item = Result<TimeInterval>> + Send,
 {
     fn is_terminated(&self) -> bool {
         matches!(self.state, StateInner::Ended)
     }
 }
 
-impl<'a, PixelType, RasterProcessorType, SubQuery, TimeStream> Stream
-    for RasterSubQueryAdapter<'a, PixelType, RasterProcessorType, SubQuery, TimeStream>
+impl<'a, PixelType, RasterProcessorType, SubQuery> Stream
+    for RasterSubQueryAdapter<'a, PixelType, RasterProcessorType, SubQuery>
 where
     PixelType: Pixel,
     RasterProcessorType: RasterQueryProcessor<RasterType = PixelType>,
     SubQuery: SubQueryTileAggregator<'a, PixelType> + 'static,
-    TimeStream: Stream<Item = Result<TimeInterval>> + Send,
 {
     type Item = Result<RasterTile2D<PixelType>>;
 
@@ -568,8 +644,7 @@ where
         }
 
         if matches!(*this.state, StateInner::CreateNextTime) {
-            let time_future = ready!(this.time_stream.poll_next(cx));
-            match time_future {
+            match ready!(this.footprints.poll_next_unpin(cx)) {
                 None => {
                     this.state.set(StateInner::Ended);
                     return Poll::Ready(None);
@@ -578,8 +653,14 @@ where
                     this.state.set(StateInner::Ended);
                     return Poll::Ready(Some(Err(e)));
                 }
-                Some(Ok(time)) => {
+                Some(Ok(Footprint {
+                    time,
+                    bounds,
+                    cache_ttl,
+                })) => {
                     *this.current_time = time;
+                    *this.current_bounds = bounds;
+                    *this.current_cache_ttl = cache_ttl;
                     this.band_tile_iter.reset();
                     let (tile, band) = this
                         .band_tile_iter
@@ -613,7 +694,10 @@ where
                     if raster_query_rect
                         .spatial_bounds()
                         .intersection(this.source_data_bounds)
-                        .is_some() =>
+                        .is_some()
+                        && this
+                            .current_bounds
+                            .intersects(&raster_query_rect.spatial_bounds()) =>
                 {
                     let tile_query_stream_fut = this
                         .source_processor
@@ -636,9 +720,25 @@ where
                         time,
                     });
                 }
-                // no query or no source data => produce an empty tile
+                // the source has data there, but not in this time step: empty as long as the footprint holds
+                Ok(Some(raster_query_rect))
+                    if raster_query_rect
+                        .spatial_bounds()
+                        .intersection(this.source_data_bounds)
+                        .is_some() =>
+                {
+                    this.state.set(StateInner::ReturnResult {
+                        result: None,
+                        empty_cache_ttl: *this.current_cache_ttl,
+                        band,
+                        tile,
+                        time,
+                    });
+                }
+                // no query or no source data => an empty tile, which no footprint decided
                 Ok(Some(_) | None) => this.state.set(StateInner::ReturnResult {
                     result: None,
+                    empty_cache_ttl: CacheTtlSeconds::max(),
                     band,
                     tile,
                     time,
@@ -739,6 +839,7 @@ where
                     result_tile.band = band;
                     this.state.set(StateInner::ReturnResult {
                         result: Some(result_tile),
+                        empty_cache_ttl: CacheTtlSeconds::max(),
                         time,
                         tile,
                         band,
@@ -757,17 +858,19 @@ where
         );
         // At this stage we are in ReturnResult state. Either from a running fold or because the tile query rect was not valid.
         // This block uses the check and project pattern as above.
-        let (tile, band, time, result) = if let StateInnerProjection::ReturnResult {
-            result,
-            time,
-            tile,
-            band,
-        } = this.state.as_mut().project()
-        {
-            (*tile, *band, *time, result.take())
-        } else {
-            unreachable!()
-        };
+        let (tile, band, time, result, empty_cache_ttl) =
+            if let StateInnerProjection::ReturnResult {
+                result,
+                empty_cache_ttl,
+                time,
+                tile,
+                band,
+            } = this.state.as_mut().project()
+            {
+                (*tile, *band, *time, result.take(), *empty_cache_ttl)
+            } else {
+                unreachable!()
+            };
         // In the next poll we need to produce a new tile (if nothing else happens)
         this.state.set(StateInner::ProgressTileBand { time });
 
@@ -777,7 +880,7 @@ where
                 tile,
                 band,
                 GridOrEmpty::new_empty_shape(tile.tile_size_in_pixels),
-                CacheHint::max_duration(),
+                empty_cache_ttl.into(),
             )
         });
 
@@ -833,13 +936,13 @@ where
         ctx: &'a dyn QueryContext,
         tiling_strategy: TilingStrategy,
         time_stream: G,
-    ) -> RasterSubQueryAdapter<'a, T, S, Self, G>
+    ) -> RasterSubQueryAdapter<'a, T, S, Self>
     where
         S: RasterQueryProcessor<RasterType = T>,
-        G: Stream<Item = Result<TimeInterval>>,
+        G: Stream<Item = Result<TimeInterval>> + Send + 'a,
         Self: Sized,
     {
-        RasterSubQueryAdapter::<'a, T, S, Self, G>::new(
+        RasterSubQueryAdapter::<'a, T, S, Self>::new(
             source,
             query,
             tiling_strategy,
