@@ -68,6 +68,7 @@ fn config() -> NativeReaderConfig {
             limits: HeaderLimits {
                 max_block_pixels: 4096 * 4096,
                 max_decoded_bytes_per_read: 512 * MIB,
+                max_header_values: 1024 * 1024,
             },
             header_cache_entries: 4096,
             decode_threads: 0,

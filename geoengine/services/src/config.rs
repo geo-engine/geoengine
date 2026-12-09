@@ -930,6 +930,8 @@ pub struct NativeReaderLimits {
     pub max_decoded_mb_per_read: u64,
     /// the most pixels a block of a file may have
     pub max_block_pixels: u64,
+    /// the most values the tags of a TIFF's header may have together
+    pub max_header_values: u64,
 }
 
 /// What the reads of a format fetch (`[raster.native_reader.cog]`).
@@ -994,6 +996,7 @@ impl NativeRasterReader {
                 self.limits.max_decoded_mb_per_read,
             ),
             ("limits.max_block_pixels", self.limits.max_block_pixels),
+            ("limits.max_header_values", self.limits.max_header_values),
             ("cog.header_kb", self.cog.header_kb),
             ("cog.fetch_kb", self.cog.fetch_kb),
             ("jp2.header_kb", self.jp2.header_kb),
@@ -1056,6 +1059,7 @@ impl NativeRasterReader {
                 limits: HeaderLimits {
                     max_block_pixels: self.limits.max_block_pixels,
                     max_decoded_bytes_per_read: self.limits.max_decoded_mb_per_read * MB,
+                    max_header_values: self.limits.max_header_values,
                 },
                 header_cache_entries: self.remembered_files,
                 decode_threads: self.decode_threads,

@@ -130,6 +130,9 @@ max_read_mb = 256
 max_decoded_mb_per_read = 512
 # the most pixels a block of a file may have; files with larger blocks are read with GDAL
 max_block_pixels = 16777216
+# the most values the tags of a TIFF's header may have together, which bounds the memory of a
+# header; most of them are two per block of the file. Files with more are read with GDAL.
+max_header_values = 1048576
 
 [raster.native_reader.cog]
 # what opening a COG fetches of its start, where its header is
