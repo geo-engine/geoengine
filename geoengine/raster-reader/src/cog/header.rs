@@ -9,6 +9,7 @@ use async_tiff::tags::{
     Compression, ExtraSamples, PhotometricInterpretation, PlanarConfiguration, Predictor,
     SampleFormat,
 };
+use std::ops::Range;
 
 /// `NewSubfileType` bits: a reduced-resolution image (an overview), a transparency mask.
 const REDUCED: u32 = 1;
@@ -25,7 +26,7 @@ pub(super) fn check(
     location: &str,
     ifds: Vec<ImageFileDirectory>,
     limits: HeaderLimits,
-) -> Result<(Header, LevelIfds)> {
+) -> Result<(Header, Vec<LevelIfds>)> {
     let Some(first) = ifds.first() else {
         return InvalidSnafu {
             location: location.to_string(),
@@ -104,10 +105,31 @@ pub(super) fn check(
                     "a mask with other blocks than its data",
                 ));
             }
-            Ok((ifd, mask))
+            Ok(LevelIfds {
+                span: span(std::iter::once(&ifd).chain(&mask)),
+                data: ifd,
+                mask,
+            })
         })
         .collect::<Result<_>>()?;
     Ok((header, ifds))
+}
+
+/// The bytes from the first to the end of the last stored block of `ifds`; `None` if they store
+/// none, or if offsets from the file overflow.
+fn span<'a>(ifds: impl Iterator<Item = &'a ImageFileDirectory>) -> Option<Range<u64>> {
+    let mut span: Option<Range<u64>> = None;
+    for ifd in ifds {
+        let (Some(offsets), Some(counts)) = (ifd.tile_offsets(), ifd.tile_byte_counts()) else {
+            continue;
+        };
+        // a block without bytes was never stored (a sparse file)
+        for (&offset, &count) in offsets.iter().zip(counts).filter(|(_, count)| **count > 0) {
+            let end = offset.checked_add(count)?;
+            span = Some(span.map_or(offset..end, |s| s.start.min(offset)..s.end.max(end)));
+        }
+    }
+    span
 }
 
 fn unsupported(location: &str, what: &str) -> Error {

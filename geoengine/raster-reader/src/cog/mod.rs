@@ -26,17 +26,23 @@ use std::ops::Range;
 use std::sync::Arc;
 use tiff_reader::{TiffReader, from_tiff};
 
-/// Per level: the IFD of its data and of its mask.
-type LevelIfds = Vec<(ImageFileDirectory, Option<ImageFileDirectory>)>;
+/// What a COG has per level: the image file directories (IFDs) of its data and of its mask, and
+/// the bytes of their blocks.
+#[derive(Debug)]
+struct LevelIfds {
+    data: ImageFileDirectory,
+    mask: Option<ImageFileDirectory>,
+    /// from its first to the end of its last stored block, data and mask; a read of the level
+    /// reads ahead only within it
+    span: Option<Range<u64>>,
+}
 
 /// An opened COG: its header and the IFDs of its levels and masks.
 #[derive(Debug)]
 pub struct Cog {
     file: OpenFile,
     header: Header,
-    ifds: LevelIfds,
-    /// per level: the bytes of its blocks, data and mask, which a read of it reads ahead within
-    spans: Vec<Option<Range<u64>>>,
+    ifds: Vec<LevelIfds>,
     endianness: Endianness,
 }
 
@@ -67,15 +73,10 @@ impl Cog {
             .await
             .map_err(|e| from_tiff(&location, e))?;
         let (header, ifds) = header::check(&location, ifds, limits)?;
-        let spans = ifds
-            .iter()
-            .map(|(data, mask)| span(std::iter::once(data).chain(mask)))
-            .collect();
         Ok(Self {
             file,
             header,
             ifds,
-            spans,
             endianness: meta.endianness(),
         })
     }
@@ -135,9 +136,7 @@ impl RasterFile for Cog {
     ) -> Result<(Block, ReadStats)> {
         let (source, decode, limits) = (store.source.clone(), &store.decode, store.limits);
         let location = self.file.location().to_string();
-        let (Some(info), Some((data_ifd, mask_ifd))) =
-            (self.header.levels.get(level), self.ifds.get(level))
-        else {
+        let (Some(info), Some(ifds)) = (self.header.levels.get(level), self.ifds.get(level)) else {
             return InvalidSnafu {
                 location,
                 message: format!("no level {level}"),
@@ -172,8 +171,8 @@ impl RasterFile for Cog {
         }
 
         // what the level's neighbouring blocks need is read ahead, nothing of other levels
-        let file = match self.spans.get(level).cloned().flatten() {
-            Some(span) => self.file.reading_ahead_within(span),
+        let file = match &ifds.span {
+            Some(span) => self.file.reading_ahead_within(span.clone()),
             None => self.file.clone(),
         };
         let reader = TiffReader::new(source, file);
@@ -181,9 +180,9 @@ impl RasterFile for Cog {
             .clone()
             .flat_map(|by| x.clone().map(move |bx| (bx, by)))
             .collect();
-        let data = self.fetch_band(&reader, decode, data_ifd, band, &blocks, &location);
+        let data = self.fetch_band(&reader, decode, &ifds.data, band, &blocks, &location);
         let mask = async {
-            match mask_ifd {
+            match &ifds.mask {
                 Some(ifd) => fetch_and_decode(&reader, decode, ifd, &blocks, &location)
                     .await
                     .map(Some),
@@ -234,23 +233,6 @@ impl RasterFile for Cog {
             reader.stats(),
         ))
     }
-}
-
-/// The bytes from the first to the end of the last stored block of `ifds`; `None` if they store
-/// none, or if offsets from the file overflow.
-fn span<'a>(ifds: impl Iterator<Item = &'a ImageFileDirectory>) -> Option<Range<u64>> {
-    let mut span: Option<Range<u64>> = None;
-    for ifd in ifds {
-        let (Some(offsets), Some(counts)) = (ifd.tile_offsets(), ifd.tile_byte_counts()) else {
-            continue;
-        };
-        // a block without bytes was never stored (a sparse file)
-        for (&offset, &count) in offsets.iter().zip(counts).filter(|(_, count)| **count > 0) {
-            let end = offset.checked_add(count)?;
-            span = Some(span.map_or(offset..end, |s| s.start.min(offset)..s.end.max(end)));
-        }
-    }
-    span
 }
 
 #[cfg(test)]

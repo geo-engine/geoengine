@@ -845,8 +845,8 @@ async fn it_reads_ahead_only_within_the_level_it_reads() {
         .await
         .unwrap();
     let coarsest = cog.header().levels.len() - 1;
-    let span = cog.spans[coarsest].clone().unwrap();
-    let next = cog.spans[coarsest - 1].clone().unwrap();
+    let span = cog.ifds[coarsest].span.clone().unwrap();
+    let next = cog.ifds[coarsest - 1].span.clone().unwrap();
     assert!(
         span.end <= next.start,
         "GDAL writes the coarsest level first"
