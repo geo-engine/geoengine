@@ -78,6 +78,10 @@ pub struct Header {
     pub nodata: Option<f64>,
     /// GDAL's order: origin x, pixel width, row rotation, origin y, column rotation, pixel height
     pub geo_transform: Option<[f64; 6]>,
+    /// Of a TIFF with a negative Y pixel scale: the transform with the scale as the file states
+    /// it, a south-up raster. GDAL reads it so only with `GTIFF_HONOUR_NEGATIVE_SCALEY`; else, and
+    /// in `geo_transform`, such a file is north-up.
+    pub geo_transform_of_negative_scale_y: Option<[f64; 6]>,
     /// the EPSG code of the CRS, if the file names one
     pub epsg: Option<u32>,
     /// the bands of the raster; a COG of several stores each in blocks of its own

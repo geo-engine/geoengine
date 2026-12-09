@@ -278,14 +278,18 @@ impl ByteSource {
             open_bytes: fetch.open_bytes.max(1),
             miss_bytes: fetch.miss_bytes.max(cs).next_multiple_of(cs),
         };
-        let version = self
-            .versions
-            .try_get_with(
-                location.clone(),
-                self.load_version(location, fetch.open_bytes),
-            )
-            .await
-            .map_err(|e| (*e).clone())?;
+        let version = if location.is_local() {
+            // one `stat`, so that a file rewritten in place is never read with its old header
+            self.load_version(location, fetch.open_bytes).await?
+        } else {
+            self.versions
+                .try_get_with(
+                    location.clone(),
+                    self.load_version(location, fetch.open_bytes),
+                )
+                .await
+                .map_err(|e| (*e).clone())?
+        };
         Ok(OpenFile {
             id: Arc::new(FileId {
                 location: location.clone(),
@@ -403,56 +407,8 @@ impl ByteSource {
             .collect();
 
         let mut stats = ReadStats::default();
-        let mut have: BTreeMap<u64, Bytes> = BTreeMap::new();
-        // the downloads this read waits for, and the chunks it takes from each
-        let mut pending: Vec<(Shared<Download>, Vec<u64>)> = Vec::new();
-        let mut open: Vec<u64> = needed.into_iter().collect();
-        // Until every chunk is cached or has a download. A chunk whose download ends between the
-        // look into the cache and the look at the downloads is in the cache in the next round.
-        while !open.is_empty() {
-            let mut uncached = Vec::new();
-            for index in std::mem::take(&mut open) {
-                if let Some(chunk) = self.chunks.get(&(file.id.clone(), index)).await {
-                    stats.cached_chunks += 1;
-                    have.insert(index, chunk);
-                } else {
-                    uncached.push(index);
-                }
-            }
-            if uncached.is_empty() {
-                break;
-            }
-            {
-                // One step for all reads of the file: holding its entry, the read sees every
-                // running download and registers its own, so reads that start together never
-                // download a chunk twice.
-                let mut downloads = self.in_flight.entry(file.id.clone()).or_default();
-                let mut missing = Vec::new();
-                for index in uncached {
-                    if let Some(download) = running(&downloads, index) {
-                        stats.shared_chunks += 1;
-                        pending.push((download, vec![index]));
-                    } else if self.chunks.contains_key(&(file.id.clone(), index)) {
-                        open.push(index);
-                    } else {
-                        missing.push(index);
-                    }
-                }
-                for request in self.plan(file, &downloads, &missing) {
-                    let taken = missing
-                        .iter()
-                        .copied()
-                        .filter(|i| request.contains(i))
-                        .collect();
-                    let bytes = request.end.saturating_mul(cs).min(file.size) - request.start * cs;
-                    let (download, new) = self.start_download(file, &mut downloads, request);
-                    stats.count_request(new, bytes);
-                    pending.push((download, taken));
-                }
-            }
-            self.in_flight
-                .remove_if(&file.id, |_, downloads| downloads.is_empty());
-        }
+        let needed = needed.into_iter().collect();
+        let (mut have, pending) = self.cached_or_downloading(file, needed, &mut stats).await?;
 
         // all at once: this read's downloads run while it awaits the others'
         let results =
@@ -486,6 +442,90 @@ impl ByteSource {
             .map(|range| assemble(range, &have, cs, file))
             .collect::<Result<_>>()?;
         Ok((assembled, stats))
+    }
+
+    /// The chunks `needed` of `file` that are cached, and for the others the downloads to wait
+    /// for with the chunks to take from each: running ones, or new ones of this read.
+    ///
+    /// # Errors
+    /// Fails if this read's own requests would download more than the limit per read.
+    async fn cached_or_downloading(
+        &self,
+        file: &OpenFile,
+        needed: Vec<u64>,
+        stats: &mut ReadStats,
+    ) -> Result<(BTreeMap<u64, Bytes>, Vec<(Shared<Download>, Vec<u64>)>)> {
+        let cs = self.config.chunk_size;
+        let mut have: BTreeMap<u64, Bytes> = BTreeMap::new();
+        // the downloads this read waits for, and the chunks it takes from each
+        let mut pending: Vec<(Shared<Download>, Vec<u64>)> = Vec::new();
+        let mut open = needed;
+        // what this read's own requests download: more than it asks for, as they are widened to
+        // the fetch size and merged over gaps
+        let mut planned = 0_u64;
+        // Until every chunk is cached or has a download. A chunk whose download ends between the
+        // look into the cache and the look at the downloads is in the cache in the next round.
+        while !open.is_empty() {
+            let mut uncached = Vec::new();
+            for index in std::mem::take(&mut open) {
+                if let Some(chunk) = self.chunks.get(&(file.id.clone(), index)).await {
+                    stats.cached_chunks += 1;
+                    have.insert(index, chunk);
+                } else {
+                    uncached.push(index);
+                }
+            }
+            if uncached.is_empty() {
+                break;
+            }
+            {
+                // One step for all reads of the file: holding its entry, the read sees every
+                // running download and registers its own, so reads that start together never
+                // download a chunk twice.
+                let mut downloads = self.in_flight.entry(file.id.clone()).or_default();
+                let mut missing = Vec::new();
+                for index in uncached {
+                    if let Some(download) = running(&downloads, index) {
+                        stats.shared_chunks += 1;
+                        pending.push((download, vec![index]));
+                    } else if self.chunks.contains_key(&(file.id.clone(), index)) {
+                        open.push(index);
+                    } else {
+                        missing.push(index);
+                    }
+                }
+                let requests = self.plan(file, &downloads, &missing);
+                let bytes_of = |request: &Range<u64>| {
+                    request.end.saturating_mul(cs).min(file.size) - request.start * cs
+                };
+                planned = requests
+                    .iter()
+                    .map(bytes_of)
+                    .fold(planned, u64::saturating_add);
+                // none of them is started then; the downloads of others go on
+                let within_limit = planned <= self.config.max_bytes_per_read;
+                for request in requests.into_iter().filter(|_| within_limit) {
+                    let taken = missing
+                        .iter()
+                        .copied()
+                        .filter(|i| request.contains(i))
+                        .collect();
+                    let bytes = bytes_of(&request);
+                    let (download, new) = self.start_download(file, &mut downloads, request);
+                    stats.count_request(new, bytes);
+                    pending.push((download, taken));
+                }
+            }
+            self.in_flight
+                .remove_if(&file.id, |_, downloads| downloads.is_empty());
+            if planned > self.config.max_bytes_per_read {
+                return LimitExceededSnafu {
+                    what: format!("a read that downloads {planned} bytes"),
+                }
+                .fail();
+            }
+        }
+        Ok((have, pending))
     }
 
     async fn read_local(
@@ -743,11 +783,14 @@ pub(super) fn millis(start: Instant) -> f64 {
 
 fn version_of(meta: &object_store::ObjectMeta) -> FileVersion {
     let tag = meta.e_tag.clone().unwrap_or_else(|| {
-        format!(
-            "{}-{}",
-            meta.size,
-            meta.last_modified.timestamp_nanos_opt().unwrap_or_default()
-        )
+        let mut modified = meta.last_modified.timestamp_nanos_opt().unwrap_or_default();
+        if modified == 0 {
+            // A server that tells nothing of the file's version: this look at the file is a
+            // version of its own, so what is cached of the file is used only until the next look.
+            let now = std::time::UNIX_EPOCH.elapsed().unwrap_or_default();
+            modified = i64::try_from(now.as_nanos()).unwrap_or(i64::MAX);
+        }
+        format!("{}-{modified}", meta.size)
     });
     // sent as `If-Match`, which compares strongly: a weak tag would never match
     let if_match = meta.e_tag.clone().filter(|tag| !tag.starts_with("W/"));

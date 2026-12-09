@@ -94,13 +94,10 @@ pub(super) fn check(
         levels: levels.iter().map(|(level, _, _)| *level).collect(),
         data_type: sample_type,
         nodata,
-        geo_transform: geo_transform(first),
-        epsg: first.geo_key_directory().and_then(|keys| {
-            keys.projected_type
-                .filter(|&code| code != USER_DEFINED)
-                .or(keys.geographic_type.filter(|&code| code != USER_DEFINED))
-                .map(u32::from)
-        }),
+        geo_transform: geo_transform(first, false),
+        geo_transform_of_negative_scale_y: geo_transform(first, true)
+            .filter(|&honoured| Some(honoured) != geo_transform(first, false)),
+        epsg: epsg(first),
         bands,
         has_mask: !masks.is_empty() || mask_is_alpha,
         mask_is_alpha,
@@ -389,16 +386,36 @@ fn data_type(ifd: &ImageFileDirectory) -> Option<DataType> {
 
 /// The geo transform as GDAL reports it, from a transformation matrix or a tie point and a pixel
 /// scale; shifted by half a pixel for `PixelIsPoint`, as GDAL does by default.
-fn geo_transform(ifd: &ImageFileDirectory) -> Option<[f64; 6]> {
-    let mut transform = if let Some(&[a, b, _, d, e, f, _, h, ..]) = ifd.model_transformation() {
-        [d, a, b, h, e, f]
-    } else {
-        let (&[i, j, _, x, y, ..], &[sx, sy, ..]) =
-            (ifd.model_tiepoint()?, ifd.model_pixel_scale()?)
-        else {
+/// The EPSG code of the projected or else the geographic CRS, if the file names one.
+fn epsg(ifd: &ImageFileDirectory) -> Option<u32> {
+    let keys = ifd.geo_key_directory()?;
+    keys.projected_type
+        .filter(|&code| code != USER_DEFINED)
+        .or(keys.geographic_type.filter(|&code| code != USER_DEFINED))
+        .map(u32::from)
+}
+
+/// The geo transform as GDAL reads it: from a pixel scale without zeros and a tiepoint, else from
+/// the transformation matrix. GDAL takes a negative Y scale for a mistake and the file as north-up,
+/// unless `honour_negative_scale_y` (its `GTIFF_HONOUR_NEGATIVE_SCALEY`).
+fn geo_transform(ifd: &ImageFileDirectory, honour_negative_scale_y: bool) -> Option<[f64; 6]> {
+    let scale = ifd
+        .model_pixel_scale()
+        .filter(|scale| scale.len() >= 2 && !scale[..2].contains(&0.0));
+    let mut transform = if let Some(&[sx, sy, ..]) = scale {
+        let &[i, j, _, x, y, ..] = ifd.model_tiepoint()? else {
             return None;
         };
-        [x - i * sx, sx, 0.0, y + j * sy, 0.0, -sy]
+        let height = if sy < 0.0 && !honour_negative_scale_y {
+            sy
+        } else {
+            -sy
+        };
+        [x - i * sx, sx, 0.0, y - j * height, 0.0, height]
+    } else if let Some(&[a, b, _, d, e, f, _, h, ..]) = ifd.model_transformation() {
+        [d, a, b, h, e, f]
+    } else {
+        return None;
     };
     if ifd.geo_key_directory().and_then(|keys| keys.raster_type) == Some(PIXEL_IS_POINT) {
         transform[0] -= f64::midpoint(transform[1], transform[2]);
