@@ -5,7 +5,8 @@
     box-shadow: var(--mat-sys-level2);
 }
 
-// The header of a card: the title and the icons 16px from the edges, with icon buttons of 36px.
+// The header of a card: 56px high like a one-line list item of M3, which has no system token for it. The title and the
+// icons are 16px from the edges: the icon buttons of 36px have 6px around their icon, so 10px are left on the right.
 @mixin card-header {
     flex: none;
     display: flex;
