@@ -99,7 +99,7 @@ use tracing::debug;
 use tracing_actix_web::TracingLogger;
 
 /// A GDAL worker pool without workers, for tests that never read through GDAL. It works without a
-/// Tokio runtime; reads through it fail at once.
+/// Tokio runtime; reads through it never finish.
 #[allow(clippy::missing_panics_doc)]
 pub fn gdal_process_pool_without_workers()
 -> Arc<geoengine_operators::source::gdal_worker_process::GdalProcessPool> {
