@@ -53,8 +53,10 @@ import {combineLatest, Subscription} from 'rxjs';
 import {filter, mergeMap} from 'rxjs/operators';
 import {olExtentToTuple, SpatialReference, Symbology, VectorSymbology} from '@geoengine/common';
 import {Basemap, CoreConfig, DrawSettingsStyle, FALLBACK_BASEMAP, VectorTiles, withApiKey, Wms} from '../../config.service';
+import {allowedBasemapProjections, BasemapService} from '../../layers/basemap.service';
 import {FeatureSelection, ProjectService} from '../../project/project.service';
 import {SpatialReferenceService, WGS_84} from '../../spatial-references/spatial-reference.service';
+import {AsyncSequencer} from '../../util/sequencer';
 import {MapLayerComponent} from '../map-layer.component';
 import {Extent, MapService} from '../map.service';
 import {
@@ -66,8 +68,6 @@ import {
     ViewPadding,
     viewPaddingEquals,
 } from './map-utils';
-import {allowedBasemapProjections, BasemapService} from '../../layers/basemap.service';
-import {AsyncSequencer} from '../../util/sequencer';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type MapLayer = MapLayerComponent<OlLayer<OlSource, any>, OlSource, Symbology>;
@@ -738,7 +738,8 @@ export class MapContainerComponent implements AfterContentInit, AfterViewInit, O
         // });
     }
 
-    private emitViewportSize(): void {
+    /** Publishes the current view before viewport-dependent requests resume. */
+    emitViewportSize(): void {
         const resolution = this.view.getResolution();
         if (!resolution) {
             return;

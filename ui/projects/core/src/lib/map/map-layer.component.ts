@@ -7,6 +7,7 @@ import {
     OnChanges,
     OnDestroy,
     SimpleChange,
+    Signal,
     SimpleChanges,
     effect,
     inject,
@@ -15,6 +16,7 @@ import {
     resource,
     untracked,
 } from '@angular/core';
+import {takeUntilDestroyed} from '@angular/core/rxjs-interop';
 import type {EventsKey} from 'ol/events';
 import OlFeature from 'ol/Feature';
 import OlImageTile from 'ol/ImageTile';
@@ -37,7 +39,10 @@ import {
     olExtentToTuple,
 } from '@geoengine/common';
 import {UUID} from '../backend/backend.model';
+import {BackendService} from '../backend/backend.service';
 import {CoreConfig} from '../config.service';
+import {ProjectService} from '../project/project.service';
+import {SpatialReferenceService} from '../spatial-references/spatial-reference.service';
 import {AbortableTileLayer} from './abortable-tile-layer';
 import {MapService} from './map.service';
 import {
@@ -50,9 +55,6 @@ import {
     currentViewport,
     tileExtentInViewProjection,
 } from './tile-loader';
-import {BackendService} from '../backend/backend.service';
-import {ProjectService} from '../project/project.service';
-import {SpatialReferenceService} from '../spatial-references/spatial-reference.service';
 
 /**
  * The `ol-layer` component represents a single layer object of open layers.
@@ -525,7 +527,7 @@ export type TMSId = 'Custom' | 'CustomWebMercator' | 'WebMercatorQuad';
     changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class OlOgcApiMapTileLayerComponent
-    extends MapLayerComponent<OlLayerTile<OGCMapTile | TileDebug>, OGCMapTile | TileDebug | ImageTile, RasterSymbology>
+    extends MapLayerComponent<AbortableTileLayer<OGCMapTile | TileDebug>, OGCMapTile | TileDebug | ImageTile, RasterSymbology>
     implements OnDestroy
 {
     protected readonly backend = inject(BackendService);
@@ -541,6 +543,11 @@ export class OlOgcApiMapTileLayerComponent
      * map and tiles in the projection of the data otherwise, which OpenLayers reprojects.
      */
     readonly tmsId = input<TMSId>();
+    /**
+     * While it is true, no new tile requests start and cached imagery stays drawn, e.g. while a picked date waits to be
+     * requested. A signal, so the layer reads it at every frame and request, not only after change detection.
+     */
+    readonly holdRequests = input<Signal<boolean>>();
     /** Exclusive visibility cutoff in map projection units per pixel; no limit when omitted, none loads at 0. */
     readonly maxResolution = input<number>();
     readonly zoomRequired = output<boolean>();
@@ -572,8 +579,15 @@ export class OlOgcApiMapTileLayerComponent
         () => this.tmsId() ?? (this.spatialReference().srsString === 'EPSG:3857' ? 'CustomWebMercator' : 'Custom'),
     );
 
-    /** Loads the tiles of the current source. The resource signal already aborts it, this keeps teardown local. */
+    /** Loads the tiles of the current source. */
     private loader?: TileLoader;
+
+    /**
+     * Ends the requests of the current source when the next one loads or the layer is destroyed.
+     * `resource` only aborts the signal of a load that is still pending, but the tile requests of a
+     * source start after its load has finished.
+     */
+    private sourceController?: AbortController;
 
     readonly tileSource = resource({
         params: () => ({
@@ -585,7 +599,10 @@ export class OlOgcApiMapTileLayerComponent
             tmsId: this.effectiveTmsId(),
             layerVersion: this.layerVersion(),
         }),
-        loader: async ({abortSignal, params}): Promise<OGCMapTile> => {
+        loader: async ({abortSignal: loadSignal, params}): Promise<OGCMapTile> => {
+            this.sourceController?.abort();
+            this.sourceController = new AbortController();
+            const abortSignal = AbortSignal.any([loadSignal, this.sourceController.signal]);
             // `source` is assigned after the await below, so the closures that read it must only
             // run once the source exists. Hoisting avoids a temporal-dead-zone reference.
             // eslint-disable-next-line prefer-const -- assigned after the await; `const` would move it before the closures that need it
@@ -601,7 +618,7 @@ export class OlOgcApiMapTileLayerComponent
                 signal: abortSignal,
                 canLoad: (): boolean => {
                     const view = this.mapService.view();
-                    return view.isDef() && this._mapLayer.isVisible(view);
+                    return !this._mapLayer.paused && view.isDef() && this._mapLayer.isVisible(view);
                 },
                 authHeaders: (): Record<string, string> => ({Authorization: `Bearer ${this.sessionToken()}`}),
                 abortWhen: (): Observable<string> => this.queryAbortion(),
@@ -655,6 +672,26 @@ export class OlOgcApiMapTileLayerComponent
                 return new AbortableTileLayer();
             },
         );
+
+        // Panning and zooming hold new requests until the view rests, see `MapService.requestDebounceMs`; cached
+        // imagery stays drawable. A zoom also cancels running requests, whose tiles are of the wrong resolution.
+        this.mapService
+            .getViewPauseStream()
+            .pipe(takeUntilDestroyed())
+            .subscribe((paused) => {
+                this._mapLayer.requestsPaused = paused;
+                this._mapLayer.changed();
+            });
+        this.mapService
+            .getZoomStream()
+            .pipe(takeUntilDestroyed())
+            .subscribe(() => this.loader?.cancelPending('zoom resolution changed'));
+        this._mapLayer.holdRequests = (): boolean => this.holdRequests()?.() ?? false;
+        effect(() => {
+            // held tiles are asked for again by the next frame once the hold ends
+            this.holdRequests()?.();
+            untracked(() => this._mapLayer.changed());
+        });
 
         effect(() => {
             const source = this.tileSource.value();
@@ -732,9 +769,8 @@ export class OlOgcApiMapTileLayerComponent
     }
 
     ngOnDestroy(): void {
-        // the resource signal aborts the loader as well, but doing it here keeps the teardown of
-        // the in-flight tile requests in the component that started them
         this.unwatchViewportFrames();
+        this.sourceController?.abort();
         this.loader?.abortAll();
     }
 }

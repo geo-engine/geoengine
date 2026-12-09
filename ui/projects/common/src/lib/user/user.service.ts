@@ -17,11 +17,11 @@ import {
     UserSession,
     ProcessingGraphsApi,
 } from '@geoengine/api-client';
+import {CommonConfig} from '../config.service';
 import {UUID} from '../datasets/dataset.model';
 import {NotificationService} from '../notification.service';
 import {Session} from './session.model';
 import {BackendStatus, Quota, User} from './user.model';
-import {CommonConfig} from '../config.service';
 
 /** Promises that wait for a value, e.g., for the first session, until it is there */
 class Waiters<T> {

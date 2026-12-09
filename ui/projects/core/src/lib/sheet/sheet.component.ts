@@ -4,9 +4,9 @@ import {MatIconButton} from '@angular/material/button';
 import {MatIcon} from '@angular/material/icon';
 import {MatTooltip} from '@angular/material/tooltip';
 import {LayoutService} from '../layout.service';
+import {clamp} from '../util/math';
 import {SheetTitleComponent} from './sheet-title.component';
 import {SheetContent, SheetService} from './sheet.service';
-import {clamp} from '../util/math';
 
 /** How far the pointer moves before a press on the handle resizes instead of collapsing */
 const RESIZE_THRESHOLD_PX = 4;

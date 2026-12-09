@@ -2,10 +2,10 @@ import {afterNextRender, inject} from '@angular/core';
 import {MatDialog} from '@angular/material/dialog';
 import {ActivatedRoute, ParamMap} from '@angular/router';
 import {LayersService, NotificationService, UserService} from '@geoengine/common';
+import {AppFlavor} from '../../app/app-flavor';
 import {GfBioCollectionDialogComponent} from './gfbio-collection/gfbio-collection-dialog.component';
 import {HelpComponent} from './help/help.component';
 import {SplashDialogComponent} from './splash-dialog/splash-dialog.component';
-import {AppFlavor} from '../../app/app-flavor';
 
 /** The configuration that only VAT uses, in the section `FLAVOR` of `assets/config.json`. */
 export interface VatConfig {

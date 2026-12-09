@@ -14,14 +14,14 @@ import {
     UserService,
     Session,
 } from '@geoengine/common';
-import {Project} from './project.model';
-import {ProjectService} from './project.service';
 import {UUID} from '../backend/backend.model';
 import {BackendService} from '../backend/backend.service';
 import {CoreConfig, DEFAULT_CORE_CONFIG} from '../config.service';
 import {MapService, ViewportSize} from '../map/map.service';
 import {SpatialReferenceService, WGS_84} from '../spatial-references/spatial-reference.service';
 import {User} from '../users/user.model';
+import {Project} from './project.model';
+import {ProjectService} from './project.service';
 
 describe('test project methods in projectService', () => {
     let notificationServiceSpy: {

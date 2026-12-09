@@ -3,8 +3,8 @@ import {TestBed} from '@angular/core/testing';
 import {form, FormField} from '@angular/forms/signals';
 import {describe, expect, it} from 'vitest';
 import {Layer, LayerMetadata, ResultTypes} from '@geoengine/common';
-import {LayerSelectionComponent} from './layer-selection.component';
 import {ProjectService} from '../../../../project/project.service';
+import {LayerSelectionComponent} from './layer-selection.component';
 
 const rasterLayer = {name: 'raster layer'} as Layer;
 

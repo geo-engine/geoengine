@@ -45,10 +45,6 @@ import {
     PROJECTS_PROVIDER_ID,
     Session,
 } from '@geoengine/common';
-import {LoadingState} from './loading-state.model';
-import {LayerState, LayerStateContext, ProjectLayerState} from './project-layer-state';
-import {PlotState, PlotStateContext, ProjectPlotState} from './project-plot-state';
-import {Project} from './project.model';
 import {BBoxDict, ToDict, UUID} from '../backend/backend.model';
 import {BackendService} from '../backend/backend.service';
 import {CoreConfig} from '../config.service';
@@ -57,6 +53,10 @@ import type {TileLoadState} from '../map/tile-loader';
 import {SpatialReferenceService} from '../spatial-references/spatial-reference.service';
 import {optionalEquals} from '../util/equality';
 import {getProjectionTarget} from '../util/spatial_reference';
+import {LoadingState} from './loading-state.model';
+import {LayerState, LayerStateContext, ProjectLayerState} from './project-layer-state';
+import {PlotState, PlotStateContext, ProjectPlotState} from './project-plot-state';
+import {Project} from './project.model';
 
 export type FeatureId = string | number;
 

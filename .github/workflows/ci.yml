@@ -478,11 +478,23 @@ jobs:
           # Add the workspace to safe.directory to bypass the ownership check
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
       - name: Install
-        run: just www install
+        run: just www install --with-deps
       - name: Check formatting and lints
         run: just www lint
       - name: Build
         run: just www build
+      - name: Compare screenshots
+        run: just www test
+      - name: Upload screenshot report
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: www-screenshot-report-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            www/playwright-report/
+            www/test-results/
+          retention-days: 7
+          if-no-files-found: ignore
       - name: Idempotency check
         run: just common check-no-changes-in-git-repo
 

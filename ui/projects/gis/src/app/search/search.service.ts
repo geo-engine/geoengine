@@ -2,9 +2,9 @@ import {Injectable, inject} from '@angular/core';
 import {CollectionItem, LayerListing, ProviderLayerId} from '@geoengine/api-client';
 import {LAYER_DB_PROVIDER_ID, LAYER_DB_ROOT_COLLECTION_ID, LayersService} from '@geoengine/common';
 import {OperatorListButtonGroups} from '@geoengine/core';
+import {AppConfig} from '../app-config.service';
 import {OperatorSearchResult, searchOperators} from './operator-search';
 import {PlaceSearchResult} from './place-search';
-import {AppConfig} from '../app-config.service';
 
 export interface LayerSearchResult {
     readonly id: ProviderLayerId;

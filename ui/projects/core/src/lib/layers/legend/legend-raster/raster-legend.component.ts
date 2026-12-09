@@ -1,7 +1,7 @@
 import {ChangeDetectionStrategy, Component, computed, inject, input} from '@angular/core';
 import {RasterLayer, RasterLayerMetadata} from '@geoengine/common';
-import {RasterLegendViewComponent} from './raster-legend-view.component';
 import {ProjectService} from '../../../project/project.service';
+import {RasterLegendViewComponent} from './raster-legend-view.component';
 
 /**
  * The raster legend component.

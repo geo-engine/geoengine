@@ -3,10 +3,10 @@ import {MatIconButton, MatButton} from '@angular/material/button';
 import {MatIcon} from '@angular/material/icon';
 import {MatTooltip} from '@angular/material/tooltip';
 import {Time, TimeStepDuration} from '@geoengine/common';
-import {compactTimeString} from './compact-time';
 import {LayoutService} from '../../layout.service';
 import {ProjectService} from '../../project/project.service';
 import {TimeConfigComponent} from '../time-config/time-config.component';
+import {compactTimeString} from './compact-time';
 
 @Component({
     selector: 'geoengine-small-time-interaction',
