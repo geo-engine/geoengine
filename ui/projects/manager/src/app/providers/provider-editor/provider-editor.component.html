@@ -19,10 +19,10 @@
                 }
             </mat-card-content>
             <div class="actions">
-                <button mat-raised-button color="primary" [disabled]="isReadonly.value() || !updatedDefinition()" (click)="submitUpdate()">
+                <button mat-flat-button [disabled]="isReadonly.value() || !updatedDefinition()" (click)="submitUpdate()">
                     Save changes
                 </button>
-                <button mat-raised-button color="warn" [disabled]="isReadonly.value()" (click)="delete()">Delete provider</button>
+                <button class="geoengine-error" mat-flat-button [disabled]="isReadonly.value()" (click)="delete()">Delete provider</button>
             </div>
         </mat-card>
         <mat-card>

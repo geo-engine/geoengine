@@ -11,7 +11,7 @@
             @if (invalidCredentials()) {
                 <p class="error">Invalid Credentials</p>
             }
-            <button mat-raised-button type="submit" [disabled]="!loginForm().valid" color="primary">Login</button>
+            <button mat-flat-button type="submit" [disabled]="!loginForm().valid">Login</button>
         </form>
     }
     @case (FormStatus.Loading) {
@@ -32,7 +32,7 @@
             }
         </div>
         <div fxLayout="row" class="container">
-            <button mat-raised-button (click)="$event.preventDefault(); logout()" fxFlex color="primary">Logout</button>
+            <button mat-flat-button (click)="$event.preventDefault(); logout()" fxFlex>Logout</button>
         </div>
     }
 }

@@ -7,7 +7,7 @@
         <geoengine-drag-and-drop (selectFilesEvent)="selectedFiles = $event"></geoengine-drag-and-drop>
 
         <div class="actions">
-            <button type="button" mat-raised-button color="primary" [disabled]="!selectedFiles?.length" (click)="upload()">Upload</button>
+            <button type="button" mat-flat-button [disabled]="!selectedFiles?.length" (click)="upload()">Upload</button>
         </div>
         @if (progress$ | async; as progress) {
             <mat-progress-bar mode="determinate" [value]="progress"></mat-progress-bar>
@@ -45,21 +45,14 @@
             </p>
 
             <div class="actions">
-                <button
-                    type="submit"
-                    mat-raised-button
-                    color="primary"
-                    [disabled]="(formNameDescription.statusChanges | async) !== 'VALID'"
-                >
-                    Create
-                </button>
+                <button type="submit" mat-flat-button [disabled]="(formNameDescription.statusChanges | async) !== 'VALID'">Create</button>
             </div>
         </form>
     </mat-step>
     <mat-step editable="false" completed="false">
         <ng-template matStepLabel>Done</ng-template>
         <div class="actions">
-            <button mat-raised-button color="primary" (click)="addToMap()">Add to map</button>
+            <button mat-flat-button (click)="addToMap()">Add to map</button>
         </div>
     </mat-step>
 </mat-stepper>

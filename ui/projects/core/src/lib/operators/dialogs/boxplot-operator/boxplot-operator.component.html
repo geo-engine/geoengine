@@ -23,7 +23,7 @@
                             subtitle="Please select the attributes to generate the box plot for."
                         ></geoengine-dialog-section-heading>
                         <div fxFlex fxLayout="row" fxLayoutAlign="end">
-                            <button type="button" (click)="addColumn()" mat-button color="primary">
+                            <button type="button" (click)="addColumn()" mat-button>
                                 <mat-icon>add_circle_outline</mat-icon>
                             </button>
                         </div>
@@ -39,7 +39,7 @@
                                     </mat-select>
                                 </mat-form-field>
                                 @if (columnNames.length > 1) {
-                                    <button type="button" (click)="removeColumn(i)" mat-button color="primary">
+                                    <button type="button" (click)="removeColumn(i)" mat-button>
                                         <mat-icon>remove_circle_outline</mat-icon>
                                     </button>
                                 }
@@ -62,7 +62,7 @@
         </ng-container>
 
         <ng-container actions>
-            <button type="submit" mat-raised-button color="primary" [disabled]="(form.statusChanges | async) !== 'VALID'">Create</button>
+            <button type="submit" mat-flat-button [disabled]="(form.statusChanges | async) !== 'VALID'">Create</button>
         </ng-container>
     </geoengine-operator-dialog-container>
 </form>

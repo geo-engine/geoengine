@@ -5,7 +5,7 @@ import {MatDialog} from '@angular/material/dialog';
 import {MatIcon} from '@angular/material/icon';
 import {firstValueFrom} from 'rxjs';
 import {LayerCollectionListing, LayerListing, ProviderLayerCollectionId} from '@geoengine/api-client';
-import {CollectionNavigation, ConfirmationComponent, LayerCollectionListComponent, LayersService, CommonModule} from '@geoengine/common';
+import {CollectionNavigation, ConfirmationService, LayerCollectionListComponent, LayersService, CommonModule} from '@geoengine/common';
 import {AddLayerItemComponent} from '../add-layer-item/add-layer-item.component';
 import {ItemId} from '../layers.component';
 
@@ -25,6 +25,7 @@ export interface CollectionForm {
 export class LayerCollectionChildListComponent {
     private readonly layersService = inject(LayersService);
     private readonly dialog = inject(MatDialog);
+    private readonly confirmationService = inject(ConfirmationService);
 
     readonly CollectionNavigation = CollectionNavigation;
 
@@ -37,11 +38,7 @@ export class LayerCollectionChildListComponent {
     selectedCollection?: LayerCollectionListing;
 
     async removeChild(): Promise<void> {
-        const dialogRef = this.dialog.open<ConfirmationComponent, {message: string}, boolean>(ConfirmationComponent, {
-            data: {message: 'Confirm the deletion of the child from this collection.'},
-        });
-
-        const confirm = await firstValueFrom(dialogRef.afterClosed());
+        const confirm = await this.confirmationService.confirm({action: 'remove', subject: 'child', from: 'collection'});
 
         if (!confirm) {
             return;

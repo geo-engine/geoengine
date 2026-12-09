@@ -26,7 +26,7 @@
         <div class="actions">
             <button mat-raised-button (click)="resetRasterChanges()" [disabled]="!unappliedRasterChanges">Reset</button>
 
-            <button mat-raised-button color="primary" (click)="applyRasterChanges()" [disabled]="!unappliedRasterChanges">Apply</button>
+            <button mat-flat-button (click)="applyRasterChanges()" [disabled]="!unappliedRasterChanges">Apply</button>
         </div>
     }
 

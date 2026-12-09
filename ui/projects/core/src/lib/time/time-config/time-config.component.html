@@ -15,7 +15,7 @@
 
             <mat-card-actions align="end">
                 <button mat-raised-button (click)="reset()" [disabled]="isNotResettable()">Reset</button>
-                <button mat-raised-button color="primary" type="submit" [disabled]="!form.valid" (click)="applyTime()">Apply</button>
+                <button mat-flat-button type="submit" [disabled]="!form.valid" (click)="applyTime()">Apply</button>
             </mat-card-actions>
         </form>
     </mat-card-content>

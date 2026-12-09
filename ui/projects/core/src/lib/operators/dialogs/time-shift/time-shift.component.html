@@ -70,9 +70,7 @@
         </ng-container>
 
         <ng-container actions>
-            <button type="submit" mat-raised-button color="primary" [disabled]="(disallowSubmit | async) || (loading$ | async)">
-                Create
-            </button>
+            <button type="submit" mat-flat-button [disabled]="(disallowSubmit | async) || (loading$ | async)">Create</button>
         </ng-container>
     </geoengine-operator-dialog-container>
 </form>

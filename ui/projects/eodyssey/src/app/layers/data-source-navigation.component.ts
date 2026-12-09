@@ -36,7 +36,6 @@ export interface NavigationCategory {
                     </mat-expansion-panel-header>
                     <mat-selection-list
                         [id]="listId"
-                        color="primary"
                         [multiple]="false"
                         [attr.aria-label]="category.name + ' data sources'"
                         (selectionChange)="selectSource($event.options)"

@@ -1,8 +1,9 @@
 <div>
     @for (button of buttons(); track button.tooltip) {
+        @let color = button.colorObservable ? (button.colorObservable | async) : buttonColor(button.sidenavConfig);
         <button
             mat-icon-button
-            [color]="button.colorObservable ? (button.colorObservable | async) : buttonColor(button.sidenavConfig)"
+            [class]="color ? 'geoengine-' + color : ''"
             (click)="button.sidenavConfig ? setComponent(button.sidenavConfig) : undefined"
             [matTooltip]="(button.tooltipObservable ? (button.tooltipObservable | async) : button.tooltip) | stringSanitizer"
             matTooltipPosition="below"

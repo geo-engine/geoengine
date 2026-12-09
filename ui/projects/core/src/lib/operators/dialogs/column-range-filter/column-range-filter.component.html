@@ -23,7 +23,7 @@
                         subtitle="Please select the filters you want to use."
                     ></geoengine-dialog-section-heading>
                     <div fxFlex fxLayout="row" fxLayoutAlign="end">
-                        <button type="button" (click)="addFilter(); accordion.closeAll()" mat-button color="primary">
+                        <button type="button" (click)="addFilter(); accordion.closeAll()" mat-button>
                             <mat-icon>add_circle_outline</mat-icon>
                         </button>
                     </div>
@@ -36,7 +36,7 @@
                                 <mat-expansion-panel-header>
                                     <mat-panel-title>Filter {{ filterIndex + 1 }}</mat-panel-title>
                                     @if (filters.length > 1) {
-                                        <button type="button" (click)="removeFilter(filterIndex)" mat-button color="primary">
+                                        <button type="button" (click)="removeFilter(filterIndex)" mat-button>
                                             <mat-icon>remove_circle_outline</mat-icon>
                                         </button>
                                     }
@@ -69,7 +69,7 @@
                                             subtitle="Please select the ranges you want to filter for."
                                         ></geoengine-dialog-section-heading>
                                         <div fxFlex fxLayout="row" fxLayoutAlign="end">
-                                            <button type="button" (click)="addRange(filterIndex, undefined)" mat-button color="primary">
+                                            <button type="button" (click)="addRange(filterIndex, undefined)" mat-button>
                                                 <mat-icon>add_circle_outline</mat-icon>
                                             </button>
                                         </div>
@@ -99,12 +99,7 @@
                                                 </mat-form-field>
                                                 <div fxFlex="1rem"></div>
                                                 @if (ranges(filterIndex).length > 1) {
-                                                    <button
-                                                        type="button"
-                                                        (click)="removeRange(filterIndex, rangeIndex)"
-                                                        mat-button
-                                                        color="primary"
-                                                    >
+                                                    <button type="button" (click)="removeRange(filterIndex, rangeIndex)" mat-button>
                                                         <mat-icon>remove_circle_outline</mat-icon>
                                                     </button>
                                                 }
@@ -135,7 +130,7 @@
         </ng-container>
 
         <ng-container actions>
-            <button type="submit" mat-raised-button color="primary" [disabled]="(form.statusChanges | async) !== 'VALID'">Create</button>
+            <button type="submit" mat-flat-button [disabled]="(form.statusChanges | async) !== 'VALID'">Create</button>
         </ng-container>
     </geoengine-operator-dialog-container>
 </form>

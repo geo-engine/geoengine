@@ -34,7 +34,9 @@
                     </div>
                 </div>
 
-                <button mat-raised-button color="accent" (click)="selectBox()" [disabled]="isSelectingBox">Select region on the map</button>
+                <button class="geoengine-tertiary" mat-flat-button (click)="selectBox()" [disabled]="isSelectingBox">
+                    Select region on the map
+                </button>
             </mat-card-content>
         </mat-card>
 
@@ -113,6 +115,6 @@
         </mat-card>
     </div>
     <div class="actions">
-        <button type="submit" mat-raised-button color="primary" [disabled]="form.invalid" (click)="download()">Download</button>
+        <button type="submit" mat-flat-button [disabled]="form.invalid" (click)="download()">Download</button>
     </div>
 </form>
