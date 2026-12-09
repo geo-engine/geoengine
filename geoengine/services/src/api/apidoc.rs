@@ -536,6 +536,33 @@ mod tests {
         crate::util::openapi_visitors::can_resolve_api(&ApiDoc::openapi());
     }
 
+    #[test]
+    fn it_maps_discriminators_to_existing_schemas() {
+        use utoipa::openapi::{RefOr, Schema};
+
+        let schemas = ApiDoc::openapi()
+            .components
+            .expect("the API should have components")
+            .schemas;
+
+        for (name, schema) in &schemas {
+            let RefOr::T(Schema::OneOf(one_of)) = schema else {
+                continue;
+            };
+            let Some(discriminator) = &one_of.discriminator else {
+                continue;
+            };
+
+            for (tag, reference) in &discriminator.mapping {
+                let target = reference.strip_prefix("#/components/schemas/");
+                assert!(
+                    target.is_some_and(|target| schemas.contains_key(target)),
+                    "the tag `{tag}` of `{name}` maps to `{reference}`, which is not a schema of the components"
+                );
+            }
+        }
+    }
+
     #[ge_context::test]
     async fn it_can_run_examples(app_ctx: PostgresContext<NoTls>) {
         Box::pin(can_run_examples(
