@@ -5,8 +5,9 @@
 //! all of it from the file. The provider and the discovery use this probe to complete such
 //! assets.
 //!
-//! The header is read by the `gdalsource-process` workers (`GdalRequest::Header`), like every
-//! other GDAL read, and kept in the pool's header cache.
+//! The header is read by the native reader if it reads the file, else by the `gdalsource-process`
+//! workers (`GdalRequest::Header`), like every other GDAL read, and kept in the pool's header
+//! cache.
 
 use std::num::NonZeroUsize;
 use std::path::PathBuf;
@@ -16,11 +17,12 @@ use geoengine_datatypes::primitives::{CacheHint, CacheTtlSeconds, Coordinate2D};
 use geoengine_datatypes::raster::{GeoTransform, RasterDataType};
 use geoengine_datatypes::spatial_reference::SpatialReference;
 use geoengine_datatypes::util::NonZeroFiniteF64;
-use geoengine_operators::source::gdal_read::file_id;
+use geoengine_operators::source::gdal_read::{LevelSources, file_id};
 use geoengine_operators::source::gdal_worker_process::{
     GdalPoolDispatcher, GdalPoolReader, GdalProcessPool, GdalProcessPoolError, RasterInfo,
     ReadStatusListener,
 };
+use geoengine_operators::source::native_read::NativeRasterReader;
 use geoengine_operators::source::{
     FileNotFoundHandling, GdalDatasetGeoTransform, GdalDatasetParameters,
 };
@@ -50,6 +52,8 @@ pub enum AssetProbeError {
         path: PathBuf,
         source: GdalProcessPoolError,
     },
+    #[snafu(display("{} does not exist", path.display()))]
+    Missing { path: PathBuf },
     #[snafu(display("{} has no geo transform", path.display()))]
     NoGeoTransform { path: PathBuf },
     #[snafu(display("{} has an invalid geo transform: {source}", path.display()))]
@@ -86,15 +90,23 @@ impl AssetProbeError {
     }
 }
 
-/// Reads asset headers through the GDAL worker pool.
+/// Reads asset headers with the native reader where it can, else through the GDAL worker pool.
 #[derive(Debug, Clone)]
 pub struct AssetProber {
     pool: Arc<GdalProcessPool>,
+    native: Option<Arc<NativeRasterReader>>,
 }
 
 impl AssetProber {
     pub fn new(pool: Arc<GdalProcessPool>) -> Self {
-        Self { pool }
+        Self { pool, native: None }
+    }
+
+    /// Reads the headers `reader` reads with it, and only the others with the GDAL workers.
+    #[must_use]
+    pub fn with_native_raster_reader(mut self, reader: Option<Arc<NativeRasterReader>>) -> Self {
+        self.native = reader;
+        self
     }
 
     /// Reads the header of the asset at `file_path` (`http(s)://`, `s3://` or a local path) with
@@ -131,10 +143,13 @@ impl AssetProber {
         let info = match cached {
             Some(info) => info,
             None => {
-                let info = reader
-                    .read_raster_info(params)
+                let info = LevelSources::new(reader.clone())
+                    .with_native(self.native.clone())
+                    .raster_info(&params)
                     .await
-                    .context(error::Read { path: &file_path })?;
+                    .map_err(GdalProcessPoolError::from)
+                    .context(error::Read { path: &file_path })?
+                    .context(error::Missing { path: &file_path })?;
                 if let Some(ttl) = cache_ttl {
                     reader.header_cache().put(
                         cache_key,
@@ -253,6 +268,43 @@ mod tests {
     use geoengine_operators::source::gdal_worker_process::process_common::{
         IpcProcessError, IpcProcessGdalErrorKind,
     };
+
+    /// A COG is probed natively, without workers, as the workers probe it.
+    #[tokio::test]
+    async fn it_probes_a_cog_without_workers() {
+        use crate::config::{GdalProcessPoolWorkerConfig, NativeRasterReader, get_config_element};
+        use crate::util::tests::gdal_process_pool_without_workers;
+        use geoengine_operators::source::native_read::NativeFormat;
+
+        let file_path =
+            crate::test_data!("raster/cloud_optimized_geotiff_from_stream_compressed.tiff")
+                .to_path_buf();
+        let probe = |prober: AssetProber| {
+            let file_path = file_path.clone();
+            async move {
+                prober
+                    .probe(file_path, None, None, noop_read_status_listener())
+                    .await
+                    .unwrap()
+            }
+        };
+        let mut settings = get_config_element::<NativeRasterReader>().unwrap();
+        settings.formats = vec![NativeFormat::Tif];
+        settings.local_files = true;
+        let native = settings.reader(&GdalProcessPoolWorkerConfig::default());
+
+        let natively = probe(
+            AssetProber::new(gdal_process_pool_without_workers()).with_native_raster_reader(native),
+        )
+        .await;
+        let with_gdal = probe(AssetProber::new(gdal_process_pool_with_workers(1))).await;
+
+        assert_eq!(natively, with_gdal);
+        assert_eq!(
+            natively.spatial_reference,
+            Some(SpatialReference::epsg_4326())
+        );
+    }
 
     #[tokio::test]
     async fn it_probes_a_netcdf_asset() {

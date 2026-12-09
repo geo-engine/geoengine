@@ -622,6 +622,7 @@ where
             self.context.stac_request_registry.clone(),
             self.context.gdal_process_pool.clone(),
         )
+        .with_native_raster_reader(self.context.native_raster_reader.clone())
     }
 
     fn tasks(&self) -> Self::TaskManager {
@@ -721,6 +722,7 @@ where
     pub(crate) provider_registry: Arc<DataConnectorRegistry>,
     pub(crate) stac_request_registry: StacRequestRegistry,
     pub(crate) gdal_process_pool: Arc<GdalProcessPool>,
+    pub(crate) native_raster_reader: Option<Arc<NativeRasterReader>>,
 }
 
 impl<Tls> PostgresDb<Tls>
@@ -743,7 +745,15 @@ where
             provider_registry,
             stac_request_registry,
             gdal_process_pool,
+            native_raster_reader: None,
         }
+    }
+
+    /// Reads file headers with `reader` where it can, see [`GeoEngineDb::native_raster_reader`].
+    #[must_use]
+    pub fn with_native_raster_reader(mut self, reader: Option<Arc<NativeRasterReader>>) -> Self {
+        self.native_raster_reader = reader;
+        self
     }
 
     /// Check whether the namepsace of the given dataset is allowed for insertion

@@ -113,6 +113,16 @@ pub struct NativeRasterReader {
     local_files: bool,
 }
 
+/// Lets structs that hold the reader, such as the STAC provider, derive `Debug`: it prints the
+/// formats, not the caches.
+impl std::fmt::Debug for NativeRasterReader {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("NativeRasterReader")
+            .field("formats", &self.formats)
+            .finish_non_exhaustive()
+    }
+}
+
 impl NativeRasterReader {
     /// `worker_options` are the GDAL config options of the workers, from which it takes the S3
     /// settings.

@@ -11,6 +11,7 @@ use geoengine_datatypes::raster::RasterDataType;
 use geoengine_datatypes::spatial_reference::SpatialReference;
 use geoengine_operators::engine::{RasterBandDescriptor, SpatialGridDescriptor};
 use geoengine_operators::source::gdal_worker_process::GdalProcessPool;
+use geoengine_operators::source::native_read::NativeRasterReader;
 use postgres_types::{FromSql, ToSql};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -412,7 +413,8 @@ impl<D: GeoEngineDb> DataProviderDefinition<D> for StacDataProviderDefinition {
             definition,
             db.stac_request_registry().clone(),
             db.gdal_process_pool().clone(),
-        )?;
+        )?
+        .with_native_raster_reader(db.native_raster_reader());
 
         provider.client = provider.client.with_authentication(authentication).await?;
 
@@ -576,6 +578,13 @@ impl StacDataProvider {
             grid,
             asset_prober: asset_probe::AssetProber::new(gdal_process_pool),
         })
+    }
+
+    /// Probes assets with `reader` where it can, and only the others with the GDAL workers.
+    #[must_use]
+    pub fn with_native_raster_reader(mut self, reader: Option<Arc<NativeRasterReader>>) -> Self {
+        self.asset_prober = self.asset_prober.with_native_raster_reader(reader);
+        self
     }
 
     /// Replace the provider's shared metadata cache with the specified capacity and lifetime.
