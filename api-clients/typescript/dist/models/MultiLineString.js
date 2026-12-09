@@ -17,6 +17,7 @@ exports.MultiLineStringFromJSON = MultiLineStringFromJSON;
 exports.MultiLineStringFromJSONTyped = MultiLineStringFromJSONTyped;
 exports.MultiLineStringToJSON = MultiLineStringToJSON;
 exports.MultiLineStringToJSONTyped = MultiLineStringToJSONTyped;
+const Coordinate2D_1 = require("./Coordinate2D");
 /**
  * Check if a given object implements the MultiLineString interface.
  */
@@ -33,7 +34,7 @@ function MultiLineStringFromJSONTyped(json, ignoreDiscriminator) {
         return json;
     }
     return {
-        'coordinates': json['coordinates'],
+        'coordinates': (json['coordinates'].map((v0) => v0 == null ? v0 : v0.map(Coordinate2D_1.Coordinate2DFromJSON))),
     };
 }
 function MultiLineStringToJSON(json) {
@@ -44,6 +45,6 @@ function MultiLineStringToJSONTyped(value, ignoreDiscriminator = false) {
         return value;
     }
     return {
-        'coordinates': value['coordinates'],
+        'coordinates': (value['coordinates'].map((v0) => v0 == null ? v0 : v0.map(Coordinate2D_1.Coordinate2DToJSON))),
     };
 }

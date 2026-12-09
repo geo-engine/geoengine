@@ -128,11 +128,7 @@ impl Contains<Circle> for BoundingBox2D {
         let y_center = self.lower_left().y + half_height;
         let y_center_dist = (y_center - other.y()).abs();
 
-        if y_center_dist > (half_height - other.radius()) {
-            return false;
-        }
-
-        true
+        y_center_dist <= (half_height - other.radius())
     }
 }
 

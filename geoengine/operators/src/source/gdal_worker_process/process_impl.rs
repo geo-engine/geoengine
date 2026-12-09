@@ -73,23 +73,26 @@ fn get_gdalsource_path() -> &'static Path {
         }
 
         // 2. Fallback detection logic
-        let mut exe_path = env::current_exe()
+        let mut exe_dir = env::current_exe()
             .unwrap_or_else(|_| env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
 
-        if exe_path.is_file() {
-            exe_path.pop();
-        }
-
-        if exe_path.file_name().is_some_and(|name| name == "deps") {
-            exe_path.pop();
+        if exe_dir.is_file() {
+            exe_dir.pop();
         }
 
         let binary_name = format!("gdalsource-process{}", std::env::consts::EXE_SUFFIX);
-        exe_path.push(binary_name);
 
-        tracing::debug!("Detected gdalsource-process path: {}", exe_path.display());
+        // A server binary has the worker as a sibling. Test binaries run from a subdirectory of
+        // the profile directory that holds the worker: `deps/` or `build/<package>/<hash>/out/`.
+        let path = exe_dir
+            .ancestors()
+            .map(|dir| dir.join(&binary_name))
+            .find(|path| path.is_file())
+            .unwrap_or_else(|| exe_dir.join(&binary_name));
 
-        exe_path
+        tracing::debug!("Detected gdalsource-process path: {}", path.display());
+
+        path
     })
 }
 

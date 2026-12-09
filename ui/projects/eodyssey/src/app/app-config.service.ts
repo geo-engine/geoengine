@@ -1,22 +1,9 @@
 import {Injectable} from '@angular/core';
 import {mergeDeepOverrideLists} from '@geoengine/common';
-import {CoreConfig, CoreConfigStructure, DEFAULT_CORE_CONFIG} from '@geoengine/core';
+import {CoreConfig, DEFAULT_CORE_CONFIG} from '@geoengine/core';
+import {AppConfigStructure, AppDelays, DataSourceNavigation} from './app-config-structure';
 
-type CoreDelays = CoreConfigStructure['DELAYS'];
-
-interface AppDelays extends CoreDelays {
-    /**
-     * How long panning, zooming and picking a date must rest before imagery and footprints are requested, in
-     * milliseconds, see `MapService.requestDebounceMs`. The first load does not wait; zero loads at once.
-     */
-    readonly MAP_REQUEST_DEBOUNCE: number;
-}
-
-interface AppConfigStructure extends CoreConfigStructure {
-    readonly DELAYS: AppDelays;
-}
-
-const APP_CONFIG_DEFAULTS = mergeDeepOverrideLists<AppConfigStructure>(
+export const APP_CONFIG_DEFAULTS = mergeDeepOverrideLists(
     {...DEFAULT_CORE_CONFIG, DELAYS: {...DEFAULT_CORE_CONFIG.DELAYS, MAP_REQUEST_DEBOUNCE: 750}},
     {
         BRANDING: {
@@ -55,8 +42,12 @@ const APP_CONFIG_DEFAULTS = mergeDeepOverrideLists<AppConfigStructure>(
                 },
             },
         },
+        DATA_SOURCE_NAVIGATION: {
+            VISIBLE_SOURCES: 5,
+            MIN_HIDDEN_SOURCES: 3,
+        },
     },
-);
+) as AppConfigStructure;
 
 @Injectable()
 export class AppConfig extends CoreConfig {
@@ -64,6 +55,10 @@ export class AppConfig extends CoreConfig {
 
     override get DELAYS(): AppDelays {
         return this.config.DELAYS;
+    }
+
+    get DATA_SOURCE_NAVIGATION(): DataSourceNavigation {
+        return this.config.DATA_SOURCE_NAVIGATION;
     }
 
     override load(): Promise<void> {

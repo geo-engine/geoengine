@@ -10,38 +10,78 @@
 use crate::models;
 use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "type")]
+#[derive(Clone, Debug, PartialEq)]
 pub enum TypedDataProviderDefinition {
-    #[serde(rename="CopernicusDataspace")]
     CopernicusDataspace(Box<models::CopernicusDataspaceDataProviderDefinition>),
-    #[serde(rename="DatasetLayerListing")]
     DatasetLayerListing(Box<models::DatasetLayerListingProviderDefinition>),
-    #[serde(rename="EbvPortal")]
     EbvPortal(Box<models::EbvPortalDataProviderDefinition>),
-    #[serde(rename="Edr")]
     Edr(Box<models::EdrDataProviderDefinition>),
-    #[serde(rename="Gbif")]
     Gbif(Box<models::GbifDataProviderDefinition>),
-    #[serde(rename="GfbioAbcd")]
     GfbioAbcd(Box<models::GfbioAbcdDataProviderDefinition>),
-    #[serde(rename="GfbioCollections")]
     GfbioCollections(Box<models::GfbioCollectionsDataProviderDefinition>),
-    #[serde(rename="NetCdfCf")]
     NetCdfCf(Box<models::NetCdfCfDataProviderDefinition>),
-    #[serde(rename="Pangaea")]
     Pangaea(Box<models::PangaeaDataProviderDefinition>),
-    #[serde(rename="SentinelS2L2ACogs")]
     SentinelS2L2ACogs(Box<models::SentinelS2L2ACogsProviderDefinition>),
-    #[serde(rename="StacProviderDefinition")]
     StacProviderDefinition(Box<models::StacDataProviderDefinition>),
-    #[serde(rename="WildLIVE!")]
     WildLiveExclamation(Box<models::WildliveDataConnectorDefinition>),
 }
 
 impl Default for TypedDataProviderDefinition {
     fn default() -> Self {
         Self::CopernicusDataspace(Default::default())
+    }
+}
+
+impl Serialize for TypedDataProviderDefinition {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        let (tag, value) = match self {
+            Self::CopernicusDataspace(x) => ("CopernicusDataspace", serde_json::to_value(x)),
+            Self::DatasetLayerListing(x) => ("DatasetLayerListing", serde_json::to_value(x)),
+            Self::EbvPortal(x) => ("EbvPortal", serde_json::to_value(x)),
+            Self::Edr(x) => ("Edr", serde_json::to_value(x)),
+            Self::Gbif(x) => ("Gbif", serde_json::to_value(x)),
+            Self::GfbioAbcd(x) => ("GfbioAbcd", serde_json::to_value(x)),
+            Self::GfbioCollections(x) => ("GfbioCollections", serde_json::to_value(x)),
+            Self::NetCdfCf(x) => ("NetCdfCf", serde_json::to_value(x)),
+            Self::Pangaea(x) => ("Pangaea", serde_json::to_value(x)),
+            Self::SentinelS2L2ACogs(x) => ("SentinelS2L2ACogs", serde_json::to_value(x)),
+            Self::StacProviderDefinition(x) => ("StacProviderDefinition", serde_json::to_value(x)),
+            Self::WildLiveExclamation(x) => ("WildLIVE!", serde_json::to_value(x)),
+        };
+        let mut value = value.map_err(serde::ser::Error::custom)?;
+        // the union variant decides the tag, as serde(tag) would, even if the variant left it unset or set another value
+        if let Some(map) = value.as_object_mut() {
+            map.insert("type".to_owned(), serde_json::Value::String(tag.to_owned()));
+        }
+        value.serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for TypedDataProviderDefinition {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        match value.get("type").and_then(serde_json::Value::as_str) {
+            Some("CopernicusDataspace") => serde_json::from_value(value).map(Self::CopernicusDataspace).map_err(serde::de::Error::custom),
+            Some("DatasetLayerListing") => serde_json::from_value(value).map(Self::DatasetLayerListing).map_err(serde::de::Error::custom),
+            Some("EbvPortal") => serde_json::from_value(value).map(Self::EbvPortal).map_err(serde::de::Error::custom),
+            Some("Edr") => serde_json::from_value(value).map(Self::Edr).map_err(serde::de::Error::custom),
+            Some("Gbif") => serde_json::from_value(value).map(Self::Gbif).map_err(serde::de::Error::custom),
+            Some("GfbioAbcd") => serde_json::from_value(value).map(Self::GfbioAbcd).map_err(serde::de::Error::custom),
+            Some("GfbioCollections") => serde_json::from_value(value).map(Self::GfbioCollections).map_err(serde::de::Error::custom),
+            Some("NetCdfCf") => serde_json::from_value(value).map(Self::NetCdfCf).map_err(serde::de::Error::custom),
+            Some("Pangaea") => serde_json::from_value(value).map(Self::Pangaea).map_err(serde::de::Error::custom),
+            Some("SentinelS2L2ACogs") => serde_json::from_value(value).map(Self::SentinelS2L2ACogs).map_err(serde::de::Error::custom),
+            Some("StacProviderDefinition") => serde_json::from_value(value).map(Self::StacProviderDefinition).map_err(serde::de::Error::custom),
+            Some("WildLIVE!") => serde_json::from_value(value).map(Self::WildLiveExclamation).map_err(serde::de::Error::custom),
+            Some(tag) => Err(serde::de::Error::unknown_variant(tag, &["CopernicusDataspace", "DatasetLayerListing", "EbvPortal", "Edr", "Gbif", "GfbioAbcd", "GfbioCollections", "NetCdfCf", "Pangaea", "SentinelS2L2ACogs", "StacProviderDefinition", "WildLIVE!"])),
+            None => Err(serde::de::Error::missing_field("type")),
+        }
     }
 }
 

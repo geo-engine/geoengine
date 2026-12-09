@@ -10,6 +10,7 @@
  * https://openapi-generator.tech
  * Do not edit the class manually.
  */
+import { Coordinate2DFromJSON, Coordinate2DToJSON, } from './Coordinate2D';
 /**
  * Check if a given object implements the MultiLineString interface.
  */
@@ -26,7 +27,7 @@ export function MultiLineStringFromJSONTyped(json, ignoreDiscriminator) {
         return json;
     }
     return {
-        'coordinates': json['coordinates'],
+        'coordinates': (json['coordinates'].map((v0) => v0 == null ? v0 : v0.map(Coordinate2DFromJSON))),
     };
 }
 export function MultiLineStringToJSON(json) {
@@ -37,6 +38,6 @@ export function MultiLineStringToJSONTyped(value, ignoreDiscriminator = false) {
         return value;
     }
     return {
-        'coordinates': value['coordinates'],
+        'coordinates': (value['coordinates'].map((v0) => v0 == null ? v0 : v0.map(Coordinate2DToJSON))),
     };
 }

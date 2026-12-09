@@ -115,7 +115,7 @@ pub struct NetCdfCfDataProvider<D: GeoEngineDb> {
 impl<D: GeoEngineDb> DataProviderDefinition<D> for NetCdfCfDataProviderDefinition {
     async fn initialize(self: Box<Self>, db: D) -> crate::error::Result<Box<dyn DataProvider>> {
         let id = DataProviderDefinition::<D>::id(&*self);
-        Ok(Box::new(Self::_initialize(*self, id, db)) as Box<dyn DataProvider>)
+        Ok(Box::new(Self::into_provider(*self, id, db)) as Box<dyn DataProvider>)
     }
 
     fn type_name(&self) -> &'static str {
@@ -136,7 +136,7 @@ impl<D: GeoEngineDb> DataProviderDefinition<D> for NetCdfCfDataProviderDefinitio
 }
 
 impl NetCdfCfDataProviderDefinition {
-    fn _initialize<D: GeoEngineDb>(self, id: DataProviderId, db: D) -> NetCdfCfDataProvider<D> {
+    fn into_provider<D: GeoEngineDb>(self, id: DataProviderId, db: D) -> NetCdfCfDataProvider<D> {
         NetCdfCfDataProvider {
             id,
             name: self.name,
@@ -241,16 +241,13 @@ impl ToNetCdfSubgroup for Group<'_> {
 
         let title = self
             .attribute("standard_name")
-            .map(|a| a.read_as_string())
-            .unwrap_or_default();
+            .map_or_default(|a| a.read_as_string());
         let description = self
             .attribute("long_name")
-            .map(|a| a.read_as_string())
-            .unwrap_or_default();
+            .map_or_default(|a| a.read_as_string());
         let unit = self
             .attribute("units")
-            .map(|a| a.read_as_string())
-            .unwrap_or_default();
+            .map_or_default(|a| a.read_as_string());
 
         let group_names = self.group_names(Default::default());
 
@@ -526,12 +523,10 @@ impl<D: GeoEngineDb> NetCdfCfDataProvider<D> {
             properties_mapping: None,
             width: dimensions
                 .get(LON_DIMENSION_INDEX)
-                .map(Dimension::size)
-                .unwrap_or_default(),
+                .map_or_default(Dimension::size),
             height: dimensions
                 .get(LAT_DIMENSION_INDEX)
-                .map(Dimension::size)
-                .unwrap_or_default(),
+                .map_or_default(Dimension::size),
             gdal_open_options: None,
             gdal_config_options: None,
             allow_alphaband_as_mask: true,
@@ -569,8 +564,7 @@ impl<D: GeoEngineDb> NetCdfCfDataProvider<D> {
 
         let dimensions_time = dimensions
             .get(TIME_DIMENSION_INDEX)
-            .map(Dimension::size)
-            .unwrap_or_default();
+            .map_or_default(Dimension::size);
 
         Ok(Box::new(create_loading_info(
             result_descriptor,
@@ -1083,8 +1077,7 @@ async fn listing_from_dir(
     } else {
         (
             path.file_name()
-                .map(|n| n.to_string_lossy().to_string())
-                .unwrap_or_default(),
+                .map_or_default(|n| n.to_string_lossy().to_string()),
             String::new(),
         )
     };
