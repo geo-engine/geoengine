@@ -33,6 +33,7 @@ import {SymbologyCreationType, SymbologyCreatorComponent} from '../../../layers/
 import {LayoutService, PanelConfig} from '../../../layout.service';
 import {PanelHeaderComponent} from '../../../panel/panel-header/panel-header.component';
 import {ProjectService} from '../../../project/project.service';
+import {emptyOnError} from '../../../util/observables';
 import {LayerSelectionComponent} from '../helpers/layer-selection/layer-selection.component';
 import {OperatorDialogContainerComponent} from '../helpers/operator-dialog-container/operator-dialog-container.component';
 import {OperatorOutputNameComponent} from '../helpers/operator-output-name/operator-output-name.component';
@@ -140,7 +141,7 @@ export class ExpressionOperatorComponent implements AfterViewInit {
     private readonly rasterLayerMetadata = toSignal(
         this.form.controls.rasterLayer.valueChanges.pipe(
             switchMap((rasterLayer: RasterLayer | undefined) =>
-                rasterLayer ? from(this.projectService.layerMetadata(rasterLayer)) : of(undefined),
+                rasterLayer ? emptyOnError(this.projectService.layerMetadata(rasterLayer)) : of(undefined),
             ),
         ),
         {initialValue: undefined},

@@ -37,6 +37,7 @@ import {DialogSectionHeadingComponent} from '../../../dialogs/dialog-section-hea
 import {MapService} from '../../../map/map.service';
 import {PanelHeaderComponent} from '../../../panel/panel-header/panel-header.component';
 import {ProjectService} from '../../../project/project.service';
+import {emptyOnError} from '../../../util/observables';
 import {LayerSelectionComponent} from '../helpers/layer-selection/layer-selection.component';
 import {OperatorDialogContainerComponent} from '../helpers/operator-dialog-container/operator-dialog-container.component';
 import {OperatorOutputNameComponent} from '../helpers/operator-output-name/operator-output-name.component';
@@ -128,7 +129,7 @@ export class ColumnRangeFilterComponent implements OnDestroy {
                             // reset filters and ranges only when a new Layer is selected
                             if (this.currentLayerid !== layer.id) this.resetFiltersAndRanges();
                             this.currentLayerid = layer.id;
-                            return from(this.projectService.layerMetadata(layer)).pipe(
+                            return emptyOnError(this.projectService.layerMetadata(layer)).pipe(
                                 map((metadata: VectorLayerMetadata) => {
                                     this.dataType = metadata.dataType;
 

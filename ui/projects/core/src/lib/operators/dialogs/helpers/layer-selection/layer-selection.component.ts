@@ -60,9 +60,13 @@ export class LayerSelectionComponent implements ControlValueAccessor {
             const filteredLayers = [];
 
             for (const layer of layers) {
-                const metadata = await firstValueFrom(from(this.projectService.layerMetadata(layer)));
-                if (params.types.includes(metadata.resultType)) {
-                    filteredLayers.push(layer);
+                try {
+                    const metadata = await this.projectService.layerMetadata(layer);
+                    if (params.types.includes(metadata.resultType)) {
+                        filteredLayers.push(layer);
+                    }
+                } catch {
+                    // a layer without metadata cannot be an input; the layer reports the error already
                 }
             }
 

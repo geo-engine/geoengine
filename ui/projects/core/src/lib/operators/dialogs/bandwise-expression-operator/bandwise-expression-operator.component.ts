@@ -31,6 +31,7 @@ import {SymbologyCreationType, SymbologyCreatorComponent} from '../../../layers/
 import {LayoutService, PanelConfig} from '../../../layout.service';
 import {PanelHeaderComponent} from '../../../panel/panel-header/panel-header.component';
 import {ProjectService} from '../../../project/project.service';
+import {emptyOnError} from '../../../util/observables';
 import {LayerSelectionComponent} from '../helpers/layer-selection/layer-selection.component';
 import {OperatorDialogContainerComponent} from '../helpers/operator-dialog-container/operator-dialog-container.component';
 import {OperatorOutputNameComponent} from '../helpers/operator-output-name/operator-output-name.component';
@@ -136,7 +137,7 @@ export class BandwiseExpressionOperatorComponent implements AfterViewInit {
                     return of(undefined);
                 }
 
-                return from(this.projectService.layerMetadata(rasterLayer));
+                return emptyOnError(this.projectService.layerMetadata(rasterLayer));
             }),
             map((rasterLayer: RasterLayerMetadata | undefined) => {
                 const outputDataTypes: Array<[RasterDataType, string]> = RasterDataTypes.ALL_DATATYPES.map((dataType: RasterDataType) => [

@@ -6,7 +6,7 @@ import {MatIconButton, MatButton} from '@angular/material/button';
 import {MatIcon} from '@angular/material/icon';
 import {MatFormField, MatHint} from '@angular/material/input';
 import {MatSelect} from '@angular/material/select';
-import {Observable, of, from} from 'rxjs';
+import {Observable, of} from 'rxjs';
 import {map} from 'rxjs/operators';
 import {AttributeSelection, Statistics, StatisticsParameters} from '@geoengine/api-client';
 import {
@@ -25,6 +25,7 @@ import {
 import {DialogSectionHeadingComponent} from '../../../dialogs/dialog-section-heading/dialog-section-heading.component';
 import {PanelHeaderComponent} from '../../../panel/panel-header/panel-header.component';
 import {ProjectService} from '../../../project/project.service';
+import {emptyOnError} from '../../../util/observables';
 import {LayerSelectionComponent} from '../helpers/layer-selection/layer-selection.component';
 import {OperatorDialogContainerComponent} from '../helpers/operator-dialog-container/operator-dialog-container.component';
 import {OperatorOutputNameComponent} from '../helpers/operator-output-name/operator-output-name.component';
@@ -114,7 +115,7 @@ export class StatisticsPlotComponent {
             if (!(params.layer instanceof VectorLayer)) {
                 return of([]);
             }
-            return from(this.projectService.layerMetadata(params.layer)).pipe(
+            return emptyOnError(this.projectService.layerMetadata(params.layer)).pipe(
                 map((metadata: VectorLayerMetadata) =>
                     metadata.dataTypes
                         .filter((columnType) => columnType === VectorColumnDataTypes.Float || columnType === VectorColumnDataTypes.Int)

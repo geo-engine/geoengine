@@ -15,7 +15,7 @@ import {MatFormFieldModule} from '@angular/material/form-field';
 import {MatIconModule} from '@angular/material/icon';
 import {MatInputModule} from '@angular/material/input';
 import {MatSelectModule} from '@angular/material/select';
-import {from, Observable, of, ReplaySubject, Subscription, first} from 'rxjs';
+import {catchError, from, Observable, of, ReplaySubject, Subscription} from 'rxjs';
 import {map, mergeMap, tap} from 'rxjs/operators';
 import {ProcessingGraph} from '@geoengine/api-client';
 import {
@@ -32,6 +32,7 @@ import {
 } from '@geoengine/common';
 import {PanelHeaderComponent} from '../../../panel/panel-header/panel-header.component';
 import {ProjectService} from '../../../project/project.service';
+import {emptyOnError} from '../../../util/observables';
 import {LayerSelectionComponent} from '../helpers/layer-selection/layer-selection.component';
 import {OperatorDialogContainerComponent} from '../helpers/operator-dialog-container/operator-dialog-container.component';
 import {OperatorOutputNameComponent} from '../helpers/operator-output-name/operator-output-name.component';
@@ -103,7 +104,7 @@ export class ClassHistogramOperatorComponent implements AfterViewInit, OnDestroy
                     tap(() => this.form.controls.attribute.setValue(undefined)),
                     mergeMap((layer: Layer | undefined) => {
                         if (layer instanceof VectorLayer) {
-                            return from(this.projectService.layerMetadata(layer)).pipe(
+                            return emptyOnError(this.projectService.layerMetadata(layer)).pipe(
                                 map((metadata: VectorLayerMetadata) =>
                                     metadata.dataTypes
                                         .filter(
@@ -117,7 +118,7 @@ export class ClassHistogramOperatorComponent implements AfterViewInit, OnDestroy
                                 ),
                             );
                         } else if (layer instanceof RasterLayer) {
-                            return from(this.projectService.layerMetadata(layer)).pipe(
+                            return emptyOnError(this.projectService.layerMetadata(layer)).pipe(
                                 map((metadata) =>
                                     metadata.bands.filter((band) => band.measurement.type === 'classification').map((band) => band.name),
                                 ),
@@ -234,12 +235,15 @@ const isVectorLayer = (layer: Layer | undefined): boolean => {
     return layer.layerType === 'vector';
 };
 
+/** The errors of `categoricalInputValidator` */
+type CategoricalInputErrors = {nonCategorical: true} | {onlyWhitespace: true} | {noMetadata: true};
+
 /**
  * Checks whether the input is categorical
  */
 const categoricalInputValidator =
     (projectService: ProjectService, attributeControl: FormControl<string | undefined>): AsyncValidatorFn =>
-    (control: AbstractControl): Observable<{nonCategorical: true} | {onlyWhitespace: true} | null> => {
+    (control: AbstractControl): Observable<CategoricalInputErrors | null> => {
         // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
         const layer = control.value;
 
@@ -251,8 +255,7 @@ const categoricalInputValidator =
             const bandName: string | undefined = attributeControl.value;
 
             return from(projectService.layerMetadata(layer)).pipe(
-                first(),
-                map((metadata) => {
+                map((metadata): CategoricalInputErrors | null => {
                     // without a selected band, check whether any band is categorical
                     const isCategorical = bandName
                         ? metadata.bands.some((band) => band.name === bandName && band.measurement.type === 'classification')
@@ -263,6 +266,8 @@ const categoricalInputValidator =
                         return {nonCategorical: true};
                     }
                 }),
+                // the layer reports the error of its metadata already
+                catchError(() => of<CategoricalInputErrors>({noMetadata: true})),
             );
         } else if (layer instanceof VectorLayer) {
             const attributeName: string | undefined = attributeControl.value;
@@ -272,8 +277,7 @@ const categoricalInputValidator =
             }
 
             return from(projectService.layerMetadata(layer)).pipe(
-                first(),
-                map((metadata) => {
+                map((metadata): CategoricalInputErrors | null => {
                     const measurement = metadata.measurements.get(attributeName);
 
                     if (!measurement) {
@@ -286,6 +290,8 @@ const categoricalInputValidator =
                         return {nonCategorical: true};
                     }
                 }),
+                // the layer reports the error of its metadata already
+                catchError(() => of<CategoricalInputErrors>({noMetadata: true})),
             );
         } else {
             throw Error('unexpected input layer variant');

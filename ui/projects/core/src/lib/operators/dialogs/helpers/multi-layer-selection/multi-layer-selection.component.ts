@@ -20,6 +20,7 @@ import {
     LayerCollectionLayerDetailsComponent,
 } from '@geoengine/common';
 import {ProjectService} from '../../../../project/project.service';
+import {emptyOnError} from '../../../../util/observables';
 
 /**
  * Singleton for a letter to number converter for ids.
@@ -149,7 +150,7 @@ export class MultiLayerSelectionComponent implements FormValueControl<Array<Laye
             }
             return of(inputLayers).pipe(
                 mergeMap((layers) => {
-                    const layersAndMetadata = layers.map((l) => zip(of(l), from(this.projectService.layerMetadata(l))));
+                    const layersAndMetadata = layers.map((l) => zip(of(l), emptyOnError(this.projectService.layerMetadata(l))));
                     return forkJoin(layersAndMetadata);
                 }),
                 map((layers: Array<[Layer, LayerMetadata]>) =>

@@ -39,6 +39,7 @@ import {TimeStepGranularityDict} from '../../../backend/backend.model';
 import {SymbologyCreatorComponent} from '../../../layers/symbology/symbology-creator/symbology-creator.component';
 import {PanelHeaderComponent} from '../../../panel/panel-header/panel-header.component';
 import {ProjectService} from '../../../project/project.service';
+import {emptyOnError} from '../../../util/observables';
 import {LayerSelectionComponent} from '../helpers/layer-selection/layer-selection.component';
 import {OperatorDialogContainerComponent} from '../helpers/operator-dialog-container/operator-dialog-container.component';
 import {OperatorOutputNameComponent} from '../helpers/operator-output-name/operator-output-name.component';
@@ -240,7 +241,7 @@ export class PolygonRasterizationComponent {
 
     readonly layerMetadata = toSignal(
         toObservable(this.layer).pipe(
-            switchMap((layer) => (layer instanceof VectorLayer ? from(this.projectService.layerMetadata(layer)) : of(undefined))),
+            switchMap((layer) => (layer instanceof VectorLayer ? emptyOnError(this.projectService.layerMetadata(layer)) : of(undefined))),
         ),
         {initialValue: undefined},
     );
@@ -260,7 +261,9 @@ export class PolygonRasterizationComponent {
     readonly gridLayer = toSignal(this.form.controls.gridLayer.valueChanges, {initialValue: this.form.controls.gridLayer.value});
 
     readonly gridMetadata = toSignal(
-        toObservable(this.gridLayer).pipe(switchMap((layer) => (layer ? from(this.projectService.layerMetadata(layer)) : of(undefined)))),
+        toObservable(this.gridLayer).pipe(
+            switchMap((layer) => (layer ? emptyOnError(this.projectService.layerMetadata(layer)) : of(undefined))),
+        ),
         {initialValue: undefined},
     );
 

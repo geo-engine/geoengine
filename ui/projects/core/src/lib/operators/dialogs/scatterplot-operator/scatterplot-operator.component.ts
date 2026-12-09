@@ -22,6 +22,7 @@ import {
 } from '@geoengine/common';
 import {PanelHeaderComponent} from '../../../panel/panel-header/panel-header.component';
 import {ProjectService} from '../../../project/project.service';
+import {emptyOnError} from '../../../util/observables';
 import {LayerSelectionComponent} from '../helpers/layer-selection/layer-selection.component';
 import {OperatorDialogContainerComponent} from '../helpers/operator-dialog-container/operator-dialog-container.component';
 import {OperatorOutputNameComponent} from '../helpers/operator-output-name/operator-output-name.component';
@@ -84,7 +85,7 @@ export class ScatterplotOperatorComponent implements AfterViewInit, OnDestroy {
                             return of([]);
                         }
 
-                        return from(this.projectService.layerMetadata(layer as VectorLayer)).pipe(
+                        return emptyOnError(this.projectService.layerMetadata(layer as VectorLayer)).pipe(
                             map((metadata: VectorLayerMetadata) =>
                                 metadata.dataTypes
                                     .filter(
