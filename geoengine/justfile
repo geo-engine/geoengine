@@ -161,24 +161,6 @@ test-services filter="" lib="--lib": common::_clear build-gdalsource-process
 test-raster-reader filter="": common::_clear
     cargo test --package geoengine-raster-reader --lib -- {{ filter }} --nocapture
 
-# Compare the raster reader with GDAL on the test files of GDAL's own tests (see raster-reader/src/gdal_corpus.rs). `autotest` is the autotest folder of a GDAL checkout; without it, the two data folders (about 50 MB) of the installed GDAL version are fetched once into target/gdal-autotest.
-[group("test")]
-test-raster-reader-gdal-corpus autotest="":
-    #!/usr/bin/env bash
-    set -euo pipefail
-    AUTOTEST="{{ autotest }}"
-    if [ -z "$AUTOTEST" ]; then
-        CHECKOUT="{{ justfile_directory() }}/target/gdal-autotest"
-        if [ ! -d "$CHECKOUT" ]; then
-            git clone --depth 1 --filter=blob:none --sparse --branch "v$(gdal-config --version)" \
-                https://github.com/OSGeo/gdal.git "$CHECKOUT"
-            git -C "$CHECKOUT" sparse-checkout set autotest/gcore/data autotest/gdrivers/data
-        fi
-        AUTOTEST="$CHECKOUT/autotest"
-    fi
-    GEOENGINE_GDAL_AUTOTEST="$AUTOTEST" \
-        cargo test --package geoengine-raster-reader --lib -- --ignored --nocapture gdal_corpus
-
 # Run the tests for the geoengine-macros package. Optionally, a filter can be provided to run only a subset of the tests. Example: just test-macros workflows::workflow::tests
 [group("test")]
 test-macros filter="": common::_clear

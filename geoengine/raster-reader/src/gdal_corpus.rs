@@ -1,16 +1,21 @@
-//! The reader on the test files of GDAL's own tests (`autotest/gcore/data` and
-//! `autotest/gdrivers/data` of a GDAL checkout, ideally of the installed version).
+//! The reader on test files of GDAL's own tests, which lie in `test_data/gdal_autotest/files` of
+//! this crate (see the README there for where they come from and which were left out).
 //!
-//! The rule for every TIFF and JPEG 2000 file there: either the reader gives what GDAL gives
+//! The rule for every file: either the reader gives what GDAL gives
 //! (levels, block sizes, bands, every pixel and mask of every level, and the georeference and
 //! nodata where it reports them), or it refuses the file with an error that leaves it to GDAL.
 //! Never other pixels, never a panic, never a hang. Both read the files twice, without sidecar
 //! files: over HTTP from the same range server, as the workers read remote files, and from the
 //! disk.
 //!
-//! Ignored, as the files are not in this repository. `just backend test-raster-reader-gdal-corpus`
-//! fetches them and runs it; with a checkout at hand:
-//! `GEOENGINE_GDAL_AUTOTEST=<gdal>/autotest cargo test -p geoengine-raster-reader --lib -- --ignored --nocapture gdal_corpus`
+//! `test_data/gdal_autotest/expected.tsv` says for every file what becomes of it: `same` (read as
+//! GDAL reads it), `refused` with the reason, or `no-gdal` (GDAL does not read it either). The
+//! test fails if a file fares otherwise, also if it fares better: then the list is out of date.
+//! After a change that is meant to move files, write the list anew and review its diff:
+//! `GDAL_CORPUS_BLESS=1 cargo test -p geoengine-raster-reader --lib gdal_corpus`
+//!
+//! Which files GDAL itself reads depends on its version and build, so a file that is `no-gdal`
+//! in the list or in the run is not compared.
 
 use crate::bytes::{ByteSourceConfig, Fetch};
 use crate::bytes::{Location, StoreOptions};
@@ -18,13 +23,16 @@ use crate::raster::HeaderLimits;
 use crate::test_data::{location, values};
 use crate::test_server::RangeServer;
 use crate::{Cog, Error, Jp2, OpenJpeg, RasterFile, RasterStore, RasterStoreConfig};
+use futures::StreamExt;
 use gdal::{Dataset, DatasetOptions};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
 /// What became of a file.
 #[derive(Debug)]
+#[expect(dead_code, reason = "a failure shows what differs and GDAL's error")]
 enum Outcome {
     /// read, and equal to GDAL
     Same,
@@ -77,7 +85,8 @@ fn files(dir: &Path) -> Vec<(PathBuf, Format)> {
     found
 }
 
-/// Chunks of 16 KiB, so that headers and blocks take several chunks; reads up to 256 MiB.
+/// Chunks of 16 KiB, so that headers and blocks take several chunks; reads up to 16 MiB, so
+/// that the test stays quick: larger levels count as refused.
 fn store() -> RasterStore {
     RasterStore::new(RasterStoreConfig {
         bytes: ByteSourceConfig {
@@ -93,7 +102,7 @@ fn store() -> RasterStore {
             miss_bytes: 64 * 1024,
         },
         limits: HeaderLimits {
-            max_decoded_bytes_per_read: 256 * 1024 * 1024,
+            max_decoded_bytes_per_read: 16 * 1024 * 1024,
             ..HeaderLimits::default()
         },
         ..RasterStoreConfig::default()
@@ -101,17 +110,20 @@ fn store() -> RasterStore {
     .with_jp2_decoder(Arc::new(OpenJpeg::default()))
 }
 
-/// The file at `vsicurl_path` as GDAL opens it, with the driver and options of block reads.
-fn gdal_open(vsicurl_path: &str, format: Format) -> Result<Dataset, gdal::errors::GdalError> {
+/// The file at `path` as GDAL opens it, with the driver and options of block reads, and alone:
+/// without the files next to it, as the workers read remote files.
+fn gdal_open(path: &str, format: Format) -> Result<Dataset, gdal::errors::GdalError> {
     let (drivers, open_options): (&[&str], Option<&[&str]>) = match format {
         Format::Cog => (&["GTiff"], None),
         Format::Jp2 => (&["JP2OpenJPEG"], Some(&["USE_TILE_AS_BLOCK=YES"])),
     };
     Dataset::open_ex(
-        vsicurl_path,
+        path,
         DatasetOptions {
             allowed_drivers: Some(drivers),
             open_options,
+            // an empty list: GDAL then looks for no others
+            sibling_files: Some(&[]),
             ..DatasetOptions::default()
         },
     )
@@ -342,56 +354,97 @@ async fn compare_bands<F: RasterFile>(
     Outcome::Same
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[ignore = "needs a GDAL checkout, see the module doc"]
-#[allow(
-    clippy::print_stdout,
-    clippy::print_stderr,
-    reason = "the test reports what it found"
-)]
-async fn gdal_corpus() {
-    let Some(autotest) = std::env::var_os("GEOENGINE_GDAL_AUTOTEST") else {
-        eprintln!("GEOENGINE_GDAL_AUTOTEST is not set");
-        return;
-    };
-    let autotest = PathBuf::from(autotest).canonicalize().unwrap();
-    let server = Arc::new(RangeServer::start(autotest.clone(), Duration::ZERO));
-    let mut wrong = 0;
-    // as the workers read remote files: no listing of the directory, so no sidecar files. The
-    // reader reads a file alone; the source leaves local files with sidecar files to GDAL.
-    gdal::config::set_config_option("GDAL_DISABLE_READDIR_ON_OPEN", "EMPTY_DIR").unwrap();
-    for remote in [true, false] {
-        println!("{}", if remote { "over HTTP" } else { "from the disk" });
-        wrong += run(&autotest, &server, remote).await;
+impl Outcome {
+    /// The outcome as the list of expectations states it, and the reason of a refusal; `None` for
+    /// what must never happen.
+    fn expectation(&self) -> Option<(&'static str, &str)> {
+        match self {
+            Outcome::Same => Some(("same", "")),
+            Outcome::Refused(reason) => Some(("refused", reason)),
+            Outcome::NotForGdal(_) => Some((NO_GDAL, "")),
+            Outcome::Differs(_) | Outcome::Panicked(_) | Outcome::Hung => None,
+        }
     }
-    assert_eq!(
-        wrong, 0,
-        "files read otherwise than GDAL reads them, or that panicked or hung"
+}
+
+const NO_GDAL: &str = "no-gdal";
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 16)]
+#[allow(clippy::print_stdout, reason = "the test reports what it found")]
+async fn gdal_corpus() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("test_data/gdal_autotest");
+    let (files_dir, list) = (dir.join("files"), dir.join("expected.tsv"));
+    let server = Arc::new(RangeServer::start(files_dir.clone(), Duration::ZERO));
+    let bless = std::env::var_os("GDAL_CORPUS_BLESS").is_some();
+    // path -> (outcome, reason)
+    let expected: BTreeMap<String, (String, String)> = std::fs::read_to_string(&list)
+        .unwrap_or_default()
+        .lines()
+        .map(|line| {
+            let mut fields = line.split('\t').map(str::to_string);
+            let mut field = || fields.next().unwrap_or_default();
+            (field(), (field(), field()))
+        })
+        .collect();
+
+    let mut problems = Vec::new();
+    for remote in [true, false] {
+        let how = if remote { "over HTTP" } else { "from the disk" };
+        let outcomes = run(&files_dir, &server, remote).await;
+        let count = |kind: &str| {
+            let is_kind = |o: &Outcome| o.expectation().is_some_and(|(k, _)| k == kind);
+            outcomes.iter().filter(|(_, o)| is_kind(o)).count()
+        };
+        let (same, refused, no_gdal) = (count("same"), count("refused"), count(NO_GDAL));
+        println!("{how}: {same} same as GDAL, {refused} refused, {no_gdal} not read by GDAL");
+
+        for (name, outcome) in &outcomes {
+            let Some((kind, reason)) = outcome.expectation() else {
+                problems.push(format!("{how}, {name}: {outcome:?}"));
+                continue;
+            };
+            let listed = expected.get(name).map(|(k, r)| (k.as_str(), r.as_str()));
+            let compared = listed.is_none_or(|(k, _)| k != NO_GDAL) && kind != NO_GDAL;
+            if !bless && (listed.is_none() || (compared && listed != Some((kind, reason)))) {
+                problems.push(format!(
+                    "{how}, {name}: {kind} {reason}, but the list says {listed:?}"
+                ));
+            }
+        }
+        if bless && remote && problems.is_empty() {
+            let lines: Vec<String> = outcomes
+                .iter()
+                .filter_map(|(name, outcome)| Some((name, outcome.expectation()?)))
+                .map(|(name, (kind, reason))| format!("{name}\t{kind}\t{reason}\n"))
+                .collect();
+            std::fs::write(&list, lines.concat()).unwrap();
+        }
+    }
+    assert!(
+        problems.is_empty(),
+        "files that fare otherwise than {} says, are read otherwise than GDAL reads them, \
+         panicked or hung:\n{}",
+        list.display(),
+        problems.join("\n")
     );
 }
 
-/// Compares every file below `autotest`, read over HTTP from `server` or from the disk, prints
-/// what became of them and returns how many are wrong.
-#[allow(clippy::print_stdout, reason = "the test reports what it found")]
-async fn run(autotest: &Path, server: &Arc<RangeServer>, remote: bool) -> usize {
+/// What becomes of every file below `files_dir`, read over HTTP from `server` or from the disk,
+/// by the file's path below it. Reasons name no place, so that they are the same for both.
+async fn run(files_dir: &Path, server: &Arc<RangeServer>, remote: bool) -> Vec<(String, Outcome)> {
     let store = Arc::new(store());
-    let mut outcomes = Vec::new();
-    for dir in ["gcore/data", "gdrivers/data"] {
-        for (path, format) in files(&autotest.join(dir)) {
-            let name = path
-                .strip_prefix(autotest)
-                .unwrap()
-                .to_str()
-                .unwrap()
-                .to_string();
-            let (gdal_path, place) = if remote {
-                (server.vsicurl_path(&name), location(server, &name))
-            } else {
-                let path = path.to_str().unwrap().to_string();
-                let place = Location::parse(&path, StoreOptions::default()).unwrap();
-                (path, place)
-            };
-            let store = store.clone();
+    let compared = files(files_dir).into_iter().map(|(path, format)| {
+        let name = path.strip_prefix(files_dir).unwrap().to_str().unwrap();
+        let name = name.to_string();
+        let (gdal_path, place) = if remote {
+            (server.vsicurl_path(&name), location(server, &name))
+        } else {
+            let path = path.to_str().unwrap().to_string();
+            let place = Location::parse(&path, StoreOptions::default()).unwrap();
+            (path, place)
+        };
+        let (store, shown) = (store.clone(), place.to_string());
+        async move {
             let task = tokio::spawn(async move {
                 match format {
                     Format::Cog => compare::<Cog>(&store, &gdal_path, &place, format).await,
@@ -399,50 +452,15 @@ async fn run(autotest: &Path, server: &Arc<RangeServer>, remote: bool) -> usize 
                 }
             });
             let outcome = match tokio::time::timeout(Duration::from_secs(120), task).await {
+                Ok(Ok(Outcome::Refused(reason))) => {
+                    Outcome::Refused(reason.replace(&shown, "the file"))
+                }
                 Ok(Ok(outcome)) => outcome,
                 Ok(Err(error)) => Outcome::Panicked(error.to_string()),
                 Err(_) => Outcome::Hung,
             };
-            outcomes.push((name, format, outcome));
+            (name, outcome)
         }
-    }
-
-    let count = |format: Format, pick: fn(&Outcome) -> bool| {
-        outcomes
-            .iter()
-            .filter(|(_, f, o)| *f == format && pick(o))
-            .count()
-    };
-    for (label, format) in [("TIFF", Format::Cog), ("JPEG 2000", Format::Jp2)] {
-        println!(
-            "{label}: {} same as GDAL, {} refused, {} differ, {} panicked, {} hung, {} not opened by GDAL",
-            count(format, |o| matches!(o, Outcome::Same)),
-            count(format, |o| matches!(o, Outcome::Refused(_))),
-            count(format, |o| matches!(o, Outcome::Differs(_))),
-            count(format, |o| matches!(o, Outcome::Panicked(_))),
-            count(format, |o| matches!(o, Outcome::Hung)),
-            count(format, |o| matches!(o, Outcome::NotForGdal(_))),
-        );
-    }
-    let mut wrong = 0;
-    for (name, _, outcome) in &outcomes {
-        match outcome {
-            Outcome::Same => {}
-            Outcome::NotForGdal(why) => println!("no GDAL  {name}: {why}"),
-            Outcome::Refused(reason) => println!("refused  {name}: {reason}"),
-            Outcome::Differs(what) => {
-                wrong += 1;
-                println!("DIFFERS  {name}: {what}");
-            }
-            Outcome::Panicked(what) => {
-                wrong += 1;
-                println!("PANICKED {name}: {what}");
-            }
-            Outcome::Hung => {
-                wrong += 1;
-                println!("HUNG     {name}");
-            }
-        }
-    }
-    wrong
+    });
+    futures::stream::iter(compared).buffered(16).collect().await
 }
