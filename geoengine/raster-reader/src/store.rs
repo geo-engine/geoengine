@@ -166,6 +166,12 @@ impl<F: Send + Sync + 'static> OpenFiles<F> {
             .await
             .map_err(|e| (*e).clone())
     }
+
+    /// Drops the header of `file`, so that its next open parses it again.
+    pub(crate) async fn forget(&self, file: &OpenFile) {
+        let key = (file.location().clone(), file.version().to_string());
+        self.headers.invalidate(&key).await;
+    }
 }
 
 /// A raster file in a format the store reads. A reader of several formats is generic over this

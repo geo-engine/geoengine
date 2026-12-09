@@ -1,7 +1,7 @@
 //! The COG reader against GDAL: every level of every test file must give GDAL's pixels and masks.
 //! Variants are written with GDAL at test time, so no binary fixtures are needed.
 
-use crate::bytes::{ByteSourceConfig, Fetch};
+use crate::bytes::{ByteSourceConfig, Fetch, Location, StoreOptions};
 use crate::raster::Block;
 use crate::raster::HeaderLimits;
 use crate::test_data::{location, serve, values};
@@ -9,7 +9,7 @@ use crate::test_server::RangeServer;
 use crate::{Cog, Error, RasterFile, RasterStore, RasterStoreConfig};
 use gdal::raster::{Buffer, ColorEntry, ColorTable, GdalType, RasterCreationOptions};
 use gdal::spatial_ref::SpatialRef;
-use gdal::{Dataset, DriverManager, Metadata};
+use gdal::{Dataset, DatasetOptions, DriverManager, GdalOpenFlags, Metadata};
 use std::path::{Path, PathBuf};
 
 const KIB: u64 = 1024;
@@ -94,8 +94,14 @@ async fn assert_served_equal_to_gdal(server: &RangeServer, dir: &Path, path: &Pa
     let name = path.file_name().unwrap().to_str().unwrap();
     let store = store();
     let cog = Cog::open(&store, &location(server, name)).await.unwrap();
-    let local = dir.join(name);
-    let gdal = Dataset::open(&local).unwrap();
+    assert_cog_equal_to_gdal(&store, &cog, &dir.join(name)).await;
+}
+
+/// As [`assert_equal_to_gdal`], for an opened file and the path GDAL reads it from.
+#[allow(clippy::float_cmp, reason = "the stored values, exactly")]
+async fn assert_cog_equal_to_gdal(store: &RasterStore, cog: &Cog, local: &Path) {
+    let name = local.file_name().unwrap().to_str().unwrap();
+    let gdal = Dataset::open(local).unwrap();
     let overviews = gdal.rasterband(1).unwrap().overview_count().unwrap();
     assert_eq!(
         cog.header().levels.len(),
@@ -109,7 +115,7 @@ async fn assert_served_equal_to_gdal(server: &RangeServer, dir: &Path, path: &Pa
         "{name}: as many bands as GDAL"
     );
     for band in 0..cog.header().bands {
-        assert_band_equal_to_gdal(&store, &cog, &gdal, &local, band).await;
+        assert_band_equal_to_gdal(store, cog, &gdal, local, band).await;
     }
 
     assert_eq!(
@@ -702,6 +708,88 @@ async fn it_reads_an_alpha_band_as_gdal_does() {
         }
         assert_equal_to_gdal(path).await;
     }
+}
+
+/// GDAL reads the files next to a local `GeoTIFF` with it: overviews from `.ovr`, the mask from
+/// `.msk` and the mask's overviews from `.msk.ovr`, each only if the file has none of its own.
+#[tokio::test]
+async fn it_reads_overview_and_mask_files_next_to_a_local_file_as_gdal_does() {
+    const TILED: [&str; 4] = [
+        "TILED=YES",
+        "BLOCKXSIZE=256",
+        "BLOCKYSIZE=256",
+        "COMPRESS=DEFLATE",
+    ];
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    let size = (1000, 700);
+    // masks go to a file of their own; for this thread only, as other tests write masks
+    gdal::config::set_thread_local_config_option("GDAL_TIFF_INTERNAL_MASK", "NO").unwrap();
+    let files = [
+        // (name, bands, nodata, mask, overviews in the file itself, files expected next to it)
+        (
+            "all.tif",
+            1,
+            None,
+            true,
+            false,
+            vec!["ovr", "msk", "msk.ovr"],
+        ),
+        ("inside.tif", 1, None, true, true, vec!["msk"]),
+        ("overviews.tif", 1, Some(0.0), false, false, vec!["ovr"]),
+        (
+            "bands.tif",
+            3,
+            None,
+            true,
+            false,
+            vec!["ovr", "msk", "msk.ovr"],
+        ),
+    ];
+    let store = store();
+    for (name, bands, nodata, mask, inside, sidecars) in files {
+        let options = [&TILED[..], &["INTERLEAVE=PIXEL"]].concat();
+        let noise = shifted(noise_u16);
+        let path = write_bands::<u16>(d, name, "GTiff", size, bands, noise, &options, nodata, mask);
+        // GDAL writes overviews into a file opened for update, else next to it
+        let flags = if inside {
+            GdalOpenFlags::GDAL_OF_UPDATE
+        } else {
+            GdalOpenFlags::GDAL_OF_READONLY
+        };
+        let mut dataset = Dataset::open_ex(
+            &path,
+            DatasetOptions {
+                open_flags: flags,
+                ..DatasetOptions::default()
+            },
+        )
+        .unwrap();
+        dataset.build_overviews("NEAREST", &[2, 4], &[]).unwrap();
+        drop(dataset);
+        for suffix in ["ovr", "msk", "msk.ovr"] {
+            let sidecar = d.join(format!("{name}.{suffix}"));
+            assert_eq!(
+                sidecar.exists(),
+                sidecars.contains(&suffix),
+                "{name}.{suffix}"
+            );
+        }
+
+        let local = Location::parse(path.to_str().unwrap(), StoreOptions::default()).unwrap();
+        let cog = Cog::open(&store, &local).await.unwrap();
+        assert_eq!(cog.header().levels.len(), 3, "{name}");
+        assert_eq!(cog.header().has_mask, mask, "{name}");
+        assert_cog_equal_to_gdal(&store, &cog, &path).await;
+
+        // over HTTP, GDAL's workers and this reader read the file alone
+        let (_served, server) = serve(&[&path]);
+        let remote = Cog::open(&store, &location(&server, name)).await.unwrap();
+        let levels = if inside { 3 } else { 1 };
+        assert_eq!(remote.header().levels.len(), levels, "{name} over HTTP");
+        assert!(!remote.header().has_mask, "{name} over HTTP");
+    }
+    gdal::config::clear_thread_local_config_option("GDAL_TIFF_INTERNAL_MASK").unwrap();
 }
 
 /// The pixels of a palette image are indices into its colours, for GDAL and for this reader.
