@@ -1,8 +1,11 @@
+import {signal as angularSignal} from '@angular/core';
 import {TestBed} from '@angular/core/testing';
+import View from 'ol/View';
 import {BehaviorSubject, Observable, of} from 'rxjs';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {RasterFootprints, TimeStepFootprintStatus} from '@geoengine/api-client';
 import {LayersService, ProcessingGraphsService, RasterLayerMetadata, Time} from '@geoengine/common';
+import type {MapContainerComponent} from '../map/map-container/map-container.component';
 import {MapService} from '../map/map.service';
 import {ProjectService} from '../project/project.service';
 import {SpatialReferenceService} from '../spatial-references/spatial-reference.service';
@@ -65,7 +68,8 @@ describe('FootprintsService overlay', () => {
                 {
                     provide: MapService,
                     useValue: {
-                        getViewportSizeStream: (): Observable<unknown> => viewport,
+                        getSettledViewportStream: (): Observable<unknown> => viewport,
+                        requestDebounceMs: angularSignal(0),
                     },
                 },
                 {
@@ -98,15 +102,235 @@ describe('FootprintsService overlay', () => {
         service.showDate(new Date(2026, 3, 1), 'month');
     }
 
-    /** The viewport is debounced, then the requests of the resources run. */
+    /** Lets the resources and their asynchronous requests settle. */
     async function settle(): Promise<void> {
         for (let i = 0; i < 4; i++) {
             TestBed.tick();
-            await new Promise((resolve) => setTimeout(resolve, 300));
+            await new Promise((resolve) => setTimeout(resolve, 0));
         }
     }
 
     const boxesRequests = (): number => getFootprints.mock.calls.filter(([, query]) => query.includeAreas === true).length;
+
+    /** The real map with its request delay, with controlled resource scheduling. */
+    function createZoomService(): {service: FootprintsService; map: MapService; view: View} {
+        vi.useFakeTimers();
+        TestBed.overrideProvider(MapService, {useFactory: (): MapService => new MapService()});
+        const map = TestBed.inject(MapService);
+        const view = new View({center: [0, 0], zoom: 5});
+        map.setView(view);
+        map.setViewportSize({extent: [0, 0, 1, 1], resolution: 1});
+        // like the map, publishes the viewport of the view when requests resume
+        map.registerMapComponent({
+            emitViewportSize: (): void => map.setViewportSize({extent: [0, 0, 1, 1], resolution: view.getResolution()!}),
+        } as MapContainerComponent);
+        map.requestDebounceMs.set(400);
+        const service = createService();
+        openCalendar(service);
+        service.overlayVisible.set(true);
+        return {service, map, view};
+    }
+
+    async function flushRequests(): Promise<void> {
+        for (let i = 0; i < 6; i++) {
+            TestBed.tick();
+            await vi.advanceTimersByTimeAsync(0);
+        }
+    }
+
+    it('starts dates and coverage on the shared zoom deadline using the final viewport', async () => {
+        const {map, view} = createZoomService();
+        await flushRequests();
+        getFootprints.mockClear();
+        // moveend can be later than the zoom gesture's end; resume must refresh the viewport first.
+        map.registerMapComponent({
+            emitViewportSize: (): void => map.setViewportSize({extent: [10, 10, 12, 12], resolution: 0.25}),
+        } as MapContainerComponent);
+        view.setZoom(6);
+        map.setViewportSize({extent: [0, 0, 2, 2], resolution: 0.5});
+        await flushRequests();
+        await vi.advanceTimersByTimeAsync(300);
+        view.setZoom(7);
+        await flushRequests();
+        await vi.advanceTimersByTimeAsync(399);
+        expect(getFootprints).not.toHaveBeenCalled();
+
+        await vi.advanceTimersByTimeAsync(1);
+        await flushRequests();
+        expect(getFootprints).toHaveBeenCalledWith(
+            'graph',
+            expect.objectContaining({includeAreas: false, spatialBounds: '9.9,9.9,12.1,12.1'}),
+            expect.anything(),
+        );
+        expect(getFootprints).toHaveBeenCalledWith(
+            'graph',
+            expect.objectContaining({includeAreas: true, spatialBounds: '9.5,9.5,12.5,12.5'}),
+            expect.anything(),
+        );
+    });
+
+    it('does not request footprints between a paused fractional pinch and its snap animation', async () => {
+        const {view} = createZoomService();
+        view.setConstrainResolution(true);
+        await flushRequests();
+        getFootprints.mockClear();
+        view.beginInteraction();
+        view.setZoom(5.4);
+        await flushRequests();
+        await vi.advanceTimersByTimeAsync(1000);
+        view.endInteraction(400, -1);
+        expect(view.getAnimating()).toBe(true);
+        await flushRequests();
+        expect(getFootprints).not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(799);
+        await flushRequests();
+        expect(getFootprints).not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(50);
+        await flushRequests();
+        expect(getFootprints).toHaveBeenCalled();
+    });
+
+    it('holds both queries through a paused pinch and resumes them when the gesture ends', async () => {
+        const {view} = createZoomService();
+        await flushRequests();
+        getFootprints.mockClear();
+        view.beginInteraction();
+        view.setZoom(6);
+        await flushRequests();
+        await vi.advanceTimersByTimeAsync(1000);
+        expect(getFootprints).not.toHaveBeenCalled();
+        view.endInteraction(0);
+        await flushRequests();
+        expect(boxesRequests()).toBe(1);
+        expect(getFootprints.mock.calls.some(([, query]) => query.includeAreas === false)).toBe(true);
+    });
+
+    const boxesStarts = (): number[] =>
+        getFootprints.mock.calls
+            .filter(([, query]) => query.includeAreas === true)
+            .map(([, query]) => Date.parse((query.timeInterval ?? '').split('/')[0]));
+
+    it('asks for the dates and boxes of a panned view only after the view rests', async () => {
+        const {map, view} = createZoomService();
+        await flushRequests();
+        getFootprints.mockClear();
+        map.registerMapComponent({
+            emitViewportSize: (): void => map.setViewportSize({extent: [20, 20, 21, 21], resolution: 1}),
+        } as MapContainerComponent);
+        view.beginInteraction();
+        view.setCenter([100, 100]);
+        map.setViewportSize({extent: [10, 10, 11, 11], resolution: 1});
+        await flushRequests();
+        await vi.advanceTimersByTimeAsync(1000);
+        await flushRequests();
+        expect(getFootprints).not.toHaveBeenCalled();
+
+        view.endInteraction(0);
+        await flushRequests();
+        expect(getFootprints).toHaveBeenCalledWith(
+            'graph',
+            expect.objectContaining({includeAreas: true, spatialBounds: '19.75,19.75,21.25,21.25'}),
+            expect.anything(),
+        );
+        expect(getFootprints.mock.calls.some(([, query]) => query.includeAreas === false)).toBe(true);
+    });
+
+    it('does not abort the queries of the view when panning starts', async () => {
+        const signals: AbortSignal[] = [];
+        getFootprints.mockImplementation((_id, _query, signal) => {
+            signals.push(signal!);
+            return new Promise(() => undefined);
+        });
+        const {view} = createZoomService();
+        await flushRequests();
+        expect(signals).toHaveLength(2);
+        view.setCenter([100, 100]);
+        await flushRequests();
+        expect(signals.some((signal) => signal.aborted)).toBe(false);
+    });
+
+    it('asks for the boxes of the last of quickly picked dates only, after the selection rests', async () => {
+        const {service} = createZoomService();
+        await flushRequests();
+        getFootprints.mockClear();
+        for (let day = 2; day <= 5; day++) {
+            projectTime.next(new Time(Date.UTC(2026, 3, day)));
+            await flushRequests();
+            await vi.advanceTimersByTimeAsync(100);
+        }
+        expect(service.time()?.start.valueOf()).toBe(Date.UTC(2026, 3, 5));
+        expect(boxesStarts()).toEqual([]);
+        expect(service.overlayLayer.getSource()!.getFeatures()).toHaveLength(0);
+
+        await vi.advanceTimersByTimeAsync(300);
+        await flushRequests();
+        expect(service.requestTime()?.start.valueOf()).toBe(Date.UTC(2026, 3, 5));
+        expect(boxesStarts()).toEqual([Date.UTC(2026, 3, 5)]);
+    });
+
+    it('asks for the boxes of a date picked while zooming when the zoom settles, once', async () => {
+        const {view} = createZoomService();
+        await flushRequests();
+        getFootprints.mockClear();
+        view.setZoom(6);
+        projectTime.next(new Time(Date.UTC(2026, 3, 2)));
+        await flushRequests();
+        await vi.advanceTimersByTimeAsync(399);
+        await flushRequests();
+        expect(boxesStarts()).toEqual([]);
+        await vi.advanceTimersByTimeAsync(1);
+        await flushRequests();
+        expect(boxesStarts()).toEqual([Date.UTC(2026, 3, 2)]);
+    });
+
+    it('keeps dates and cached polygons while zooming waits', async () => {
+        const step = {
+            time: {start: Date.UTC(2026, 3, 1), end: Date.UTC(2026, 3, 2)},
+            status: TimeStepFootprintStatus.Data,
+            bounds: [{upperLeftCoordinate: {x: 0, y: 1}, lowerRightCoordinate: {x: 1, y: 0}}],
+        };
+        getFootprints.mockResolvedValue({...FOOTPRINTS, steps: [step]});
+        const {service, view} = createZoomService();
+        await flushRequests();
+        const dates = service.steps();
+        const coverage = service.viewCoverage();
+        expect(dates.length).toBeGreaterThan(0);
+        expect(service.overlayLayer.getSource()?.getFeatures()).toHaveLength(1);
+        view.setZoom(6);
+        await flushRequests();
+        expect(service.steps()).toBe(dates);
+        expect(service.isLoading()).toBe(false);
+        expect(service.overlayLoading()).toBe(false);
+        expect(service.overlayLayer.getSource()?.getFeatures()).toHaveLength(1);
+        expect(service.viewCoverage()).toBe(coverage);
+    });
+
+    it('shows loading only while the queries after the zoom delay are active', async () => {
+        const {service, view} = createZoomService();
+        await flushRequests();
+        const complete: Array<() => void> = [];
+        getFootprints.mockClear().mockImplementation(() => new Promise((resolve) => complete.push(() => resolve(FOOTPRINTS))));
+        view.setZoom(6);
+        await flushRequests();
+        expect(service.isLoading()).toBe(false);
+        expect(service.overlayLoading()).toBe(false);
+        await vi.advanceTimersByTimeAsync(399);
+        await flushRequests();
+        expect(getFootprints).not.toHaveBeenCalled();
+        expect(service.isLoading()).toBe(false);
+        expect(service.overlayLoading()).toBe(false);
+
+        await vi.advanceTimersByTimeAsync(1);
+        await flushRequests();
+        expect(service.isLoading()).toBe(true);
+        expect(service.overlayLoading()).toBe(true);
+        for (let i = 0; i < 4; i++) {
+            for (const finish of complete.splice(0)) finish();
+            await flushRequests();
+        }
+        expect(service.isLoading()).toBe(false);
+        expect(service.overlayLoading()).toBe(false);
+    });
 
     it('asks for the boxes of its step alone', async () => {
         const service = createService();

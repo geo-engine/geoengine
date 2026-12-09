@@ -8,14 +8,16 @@ import {
     OnDestroy,
     OnInit,
     SimpleChange,
+    Signal,
     SimpleChanges,
     effect,
     inject,
     input,
     output,
     resource,
+    untracked,
 } from '@angular/core';
-import {toSignal} from '@angular/core/rxjs-interop';
+import {takeUntilDestroyed, toSignal} from '@angular/core/rxjs-interop';
 import type {EventsKey} from 'ol/events';
 import OlFeature from 'ol/Feature';
 import OlImageTile from 'ol/ImageTile';
@@ -529,7 +531,7 @@ export type TMSId = 'Custom' | 'CustomWebMercator' | 'WebMercatorQuad';
     changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class OlOgcApiMapTileLayerComponent
-    extends MapLayerComponent<OlLayerTile<OGCMapTile | TileDebug>, OGCMapTile | TileDebug | ImageTile, RasterSymbology>
+    extends MapLayerComponent<AbortableTileLayer<OGCMapTile | TileDebug>, OGCMapTile | TileDebug | ImageTile, RasterSymbology>
     implements OnDestroy
 {
     protected readonly backend = inject(BackendService);
@@ -545,6 +547,11 @@ export class OlOgcApiMapTileLayerComponent
      * map and tiles in the projection of the data otherwise, which OpenLayers reprojects.
      */
     readonly tmsId = input<TMSId>();
+    /**
+     * While it is true, no new tile requests start and cached imagery stays drawn, e.g. while a picked date waits to be
+     * requested. A signal, so the layer reads it at every frame and request, not only after change detection.
+     */
+    readonly holdRequests = input<Signal<boolean>>();
     /** Exclusive visibility cutoff in map projection units per pixel; no limit when omitted, none loads at 0. */
     readonly maxResolution = input<number>();
     readonly zoomRequired = output<boolean>();
@@ -615,7 +622,7 @@ export class OlOgcApiMapTileLayerComponent
                 signal: abortSignal,
                 canLoad: (): boolean => {
                     const view = this.mapService.view();
-                    return view.isDef() && this._mapLayer.isVisible(view);
+                    return !this._mapLayer.paused && view.isDef() && this._mapLayer.isVisible(view);
                 },
                 authHeaders: (): Record<string, string> => ({Authorization: `Bearer ${this.sessionToken()}`}),
                 abortWhen: (): Observable<string> => this.projectService.createQueryAbortStream(this.layerId()),
@@ -669,6 +676,26 @@ export class OlOgcApiMapTileLayerComponent
                 return new AbortableTileLayer();
             },
         );
+
+        // Panning and zooming hold new requests until the view rests, see `MapService.requestDebounceMs`; cached
+        // imagery stays drawable. A zoom also cancels running requests, whose tiles are of the wrong resolution.
+        this.mapService
+            .getViewPauseStream()
+            .pipe(takeUntilDestroyed())
+            .subscribe((paused) => {
+                this._mapLayer.requestsPaused = paused;
+                this._mapLayer.changed();
+            });
+        this.mapService
+            .getZoomStream()
+            .pipe(takeUntilDestroyed())
+            .subscribe(() => this.loader?.cancelPending('zoom resolution changed'));
+        this._mapLayer.holdRequests = (): boolean => this.holdRequests()?.() ?? false;
+        effect(() => {
+            // held tiles are asked for again by the next frame once the hold ends
+            this.holdRequests()?.();
+            untracked(() => this._mapLayer.changed());
+        });
 
         effect(() => {
             const source = this.tileSource.value();
