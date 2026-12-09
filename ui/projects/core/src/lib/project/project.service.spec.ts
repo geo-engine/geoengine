@@ -3,7 +3,7 @@ import {TestBed} from '@angular/core/testing';
 import moment from 'moment';
 import {NEVER, of} from 'rxjs';
 import {afterEach, beforeEach, describe, expect, it, vi, type Mock} from 'vitest';
-import {Configuration, DefaultConfig, ProjectsApi, SessionApi} from '@geoengine/api-client';
+import {Configuration, DefaultConfig, Project as ProjectDict, ProjectsApi, SessionApi} from '@geoengine/api-client';
 import {
     LayersService,
     NotificationService,
@@ -202,6 +202,52 @@ describe('test project methods in projectService', () => {
         expect(projectService.time()?.isSame(new Time(moment.utc('2021-07-04 11:00:00')))).toBe(true);
         expect(projectService.layers().map((layer) => layer.id)).toEqual(['layer-1']);
         expect(projectService.layerState('layer-1')?.layer()).toBe(second.layers[0]);
+    });
+
+    describe('starting project', () => {
+        /** A session of the user that continues the project with the id `lastProjectId` */
+        const sessionWithProject = (lastProjectId: UUID): Session => ({
+            sessionToken: 'eeeeeeee-eeee-4eee-aeee-eeeeeeeeeeee',
+            apiConfiguration: new Configuration(),
+            user: new User({id: 'cccccccc-cccc-4ccc-accc-cccccccccccc'}),
+            validUntil: moment.utc('3000-01-01'),
+            lastProjectId,
+        });
+
+        /** The stored project with the id `id` */
+        const storedProject = (id: UUID): ProjectDict => ({
+            ...makeProject(new Time(moment.utc('2014-04-01 12:00:00'))).toDict(),
+            id,
+        });
+
+        it('creates a new project if the last one cannot be loaded', async () => {
+            vi.spyOn(ProjectsApi.prototype, 'loadProjectLatestHandler').mockRejectedValue(new Error('not found'));
+            vi.spyOn(ProjectsApi.prototype, 'createProjectHandler').mockResolvedValue({id: 'new-project'});
+
+            userServiceSpy.session.set(sessionWithProject('deleted-project'));
+            TestBed.tick();
+
+            await vi.waitFor(() => expect(projectService.project()?.id).toBe('new-project'));
+            expect(notificationServiceSpy.error).toHaveBeenCalled();
+        });
+
+        it('keeps the project of the newest session if an older one loads later', async () => {
+            let resolveOlder: (project: ProjectDict) => void = () => undefined;
+            vi.spyOn(ProjectsApi.prototype, 'loadProjectLatestHandler').mockImplementation(async ({project}) =>
+                project === 'older' ? await new Promise<ProjectDict>((resolve) => (resolveOlder = resolve)) : storedProject(project),
+            );
+
+            userServiceSpy.session.set(sessionWithProject('older'));
+            TestBed.tick();
+            userServiceSpy.session.set(sessionWithProject('newer'));
+            TestBed.tick();
+            await vi.waitFor(() => expect(projectService.project()?.id).toBe('newer'));
+
+            resolveOlder(storedProject('older'));
+            await new Promise((resolve) => setTimeout(resolve));
+
+            expect(projectService.project()?.id).toBe('newer');
+        });
     });
 
     describe('#layerMetadata', () => {

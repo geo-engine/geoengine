@@ -44,6 +44,7 @@ import {
     PlotsService,
     PROJECTS_PROVIDER_ID,
     Session,
+    errorMessage,
 } from '@geoengine/common';
 import {BBoxDict, ToDict, UUID} from '../backend/backend.model';
 import {BackendService} from '../backend/backend.service';
@@ -212,8 +213,6 @@ export class ProjectService implements OnDestroy {
     readonly projectsDataConnectorId = PROJECTS_PROVIDER_ID;
 
     constructor() {
-        const config = this.config;
-
         // TODO: currently the ProjectService also handles layer data.
         //       The temporary projects are a workaround to make dashboards work.
         //       Instead, the ProjectService should be refactored to only handle
@@ -224,13 +223,7 @@ export class ProjectService implements OnDestroy {
             const session = this.userService.session();
             if (!session) return;
 
-            untracked(() => {
-                this.propagateProject(undefined);
-                const startingProject = config.PROJECT.CREATE_TEMPORARY_PROJECT_AT_STARTUP
-                    ? this.createTemporaryProject(session.sessionToken)
-                    : this.loadMostRecentProject(session);
-                void startingProject.then((project) => this.setProject(project));
-            });
+            untracked(() => void this.startSession(session));
         });
 
         // aborts the running queries as soon as their conditions change, and not only when the next query starts
@@ -675,6 +668,21 @@ export class ProjectService implements OnDestroy {
         return abortController.signal;
     }
 
+    /** Sets the starting project of a new session, unless a newer session started meanwhile */
+    private async startSession(session: Session): Promise<void> {
+        this.propagateProject(undefined);
+        try {
+            const project = this.config.PROJECT.CREATE_TEMPORARY_PROJECT_AT_STARTUP
+                ? await this.createTemporaryProject(session.sessionToken)
+                : await this.loadMostRecentProject(session);
+            if (this.userService.session() !== session) return;
+            this.setProject(project);
+        } catch (error) {
+            if (this.userService.session() !== session) return;
+            this.notificationService.error(`Could not load a project: ${errorMessage(error)}`);
+        }
+    }
+
     protected async createTemporaryProject(sessionToken: string): Promise<Project> {
         await this.deleteCurrentProject(sessionToken);
 
@@ -704,7 +712,13 @@ export class ProjectService implements OnDestroy {
             return await this.createDefaultProject();
         }
 
-        return Project.fromDict(await this.projectsApi(session.sessionToken).loadProjectLatestHandler({project: projectId}));
+        try {
+            return Project.fromDict(await this.projectsApi(session.sessionToken).loadProjectLatestHandler({project: projectId}));
+        } catch (error) {
+            // e.g., the project was deleted meanwhile
+            this.notificationService.error(`Could not load the last project, so a new one is created: ${errorMessage(error)}`);
+            return await this.createDefaultProject();
+        }
     }
 
     protected static optimizeVecUpdates<Content extends ToDict<ContentDict> & {equals(other: Content): boolean}, ContentDict>(
