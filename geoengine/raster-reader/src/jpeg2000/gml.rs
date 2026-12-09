@@ -5,11 +5,15 @@
 //! vectors in a CRS (`srsName`). Like GDAL, the origin is taken as the centre of the first pixel,
 //! so the geo transform starts half a pixel before it.
 //!
-//! shortcut: only UTM zones (EPSG 32601 to 32660 and 32701 to 32760) are read, whose axes are
-//! easting and northing, so GDAL's axis swap for CRSs that list northing first never applies;
-//! files with another CRS or a `GeoJP2` box have no georeference here, as before. Upgrade when a
-//! provider serves such files.
+//! A CRS that lists northing or latitude first has its numbers in that order, and GDAL swaps
+//! them; which CRS does is taken from the EPSG registry of `crs-constants`.
+//!
+//! shortcut: a file has no georeference here, and its source asks GDAL, if its CRS is not in
+//! that registry, if it lists northing first but is named in another form than
+//! `urn:ogc:def:crs:EPSG:…` or names its axes by direction (GDAL then swaps by other rules), or
+//! if it has a `GeoJP2` box. Upgrade when a provider serves such files.
 
+use crs_constants::{AxisOrder, EpsgBounds};
 use quick_xml::events::Event;
 
 /// The geo transform and EPSG code of a file.
@@ -85,6 +89,7 @@ fn parse(xml: &str) -> Option<Georeference> {
     let mut srs: Option<String> = None;
     let mut origin: Option<[f64; 2]> = None;
     let mut vectors: Vec<[f64; 2]> = Vec::new();
+    let mut axes: Vec<String> = Vec::new();
     // the element whose text is read next
     let mut text_of: Option<&'static str> = None;
     loop {
@@ -95,6 +100,7 @@ fn parse(xml: &str) -> Option<Georeference> {
                     srs = srs.or_else(|| String::from_utf8(attribute.value.to_vec()).ok());
                 }
                 text_of = match name.as_ref() {
+                    b"axisName" => Some("axisName"),
                     b"pos" => Some("pos"),
                     b"offsetVector" => Some("offsetVector"),
                     _ => None,
@@ -102,7 +108,12 @@ fn parse(xml: &str) -> Option<Georeference> {
             }
             Event::Text(text) => {
                 let Some(of) = text_of.take() else { continue };
-                let numbers = pair(&text.decode().ok()?)?;
+                let text = text.decode().ok()?;
+                if of == "axisName" {
+                    axes.push(text.trim().to_ascii_lowercase());
+                    continue;
+                }
+                let numbers = pair(&text)?;
                 if of == "pos" {
                     origin = origin.or(Some(numbers));
                 } else {
@@ -114,8 +125,24 @@ fn parse(xml: &str) -> Option<Georeference> {
             _ => text_of = None,
         }
     }
-    let (origin, [x, y]) = (origin?, <[[f64; 2]; 2]>::try_from(vectors).ok()?);
-    let epsg = utm_epsg(&srs?)?;
+    let (mut origin, [mut x, mut y]) = (origin?, <[[f64; 2]; 2]>::try_from(vectors).ok()?);
+    let srs = srs?;
+    let epsg = epsg(&srs)?;
+    // axes named by their direction say the order themselves, and GDAL follows them
+    let named = |prefixes: [&str; 2]| {
+        let named = |axis: &String| prefixes.iter().any(|prefix| axis.starts_with(prefix));
+        axes.iter().any(named)
+    };
+    let says_order = named(["east", "long"]) || named(["north", "lat"]);
+    match EpsgBounds::from_code(u16::try_from(epsg).ok()?)?.axis_order? {
+        AxisOrder::EastNorth => {}
+        AxisOrder::NorthEast if srs.starts_with("urn:ogc:def:crs:EPSG:") && !says_order => {
+            for pair in [&mut origin, &mut x, &mut y] {
+                pair.swap(0, 1);
+            }
+        }
+        AxisOrder::NorthEast => return None,
+    }
     Some(Georeference {
         geo_transform: [
             origin[0] - f64::midpoint(x[0], y[0]),
@@ -136,12 +163,11 @@ fn pair(text: &str) -> Option<[f64; 2]> {
     numbers.next().is_none().then_some(pair)
 }
 
-/// The EPSG code of a UTM zone in a CRS name like `urn:ogc:def:crs:EPSG::32632` or `EPSG:32632`.
-fn utm_epsg(srs_name: &str) -> Option<u32> {
+/// The EPSG code in a CRS name like `urn:ogc:def:crs:EPSG::32632` or `EPSG:32632`.
+fn epsg(srs_name: &str) -> Option<u32> {
     let (authority, code) = srs_name.rsplit_once(':')?;
-    let code: u32 = code.parse().ok()?;
-    let is_utm = (32601..=32660).contains(&code) || (32701..=32760).contains(&code);
-    (authority.to_ascii_uppercase().contains("EPSG") && is_utm).then_some(code)
+    let is_epsg = authority.to_ascii_uppercase().contains("EPSG");
+    code.parse().ok().filter(|_| is_epsg)
 }
 
 #[cfg(test)]
@@ -194,13 +220,21 @@ mod tests {
         std::fs::read(path).unwrap()
     }
 
+    /// UTM zones and Web Mercator list easting first; the others northing or latitude.
     #[test]
-    fn it_reads_the_georeference_of_utm_zones_as_gdal_does() {
+    fn it_reads_the_georeference_as_gdal_does() {
         let dir = tempfile::tempdir().unwrap();
         for (epsg, geo_transform) in [
             (32632, [399_960.0, 10.0, 0.0, 5_900_040.0, 0.0, -10.0]),
             (32733, [600_000.0, 20.0, 0.0, 8_000_020.0, 0.0, -20.0]),
             (32601, [166_021.4, 60.0, 0.0, 9_329_005.2, 0.0, -60.0]),
+            (3857, [1_000_000.0, 30.0, 0.0, 6_000_000.0, 0.0, -30.0]),
+            (4326, [-10.0, 0.1, 0.0, 80.0, 0.0, -0.05]),
+            (3035, [4_000_000.0, 100.0, 0.0, 3_000_000.0, 0.0, -50.0]),
+            (31467, [3_400_000.0, 25.0, 0.0, 5_800_000.0, 0.0, -20.0]),
+            // rotated: the vectors have both parts
+            (32632, [399_960.0, 10.0, 2.0, 5_900_040.0, 3.0, -10.0]),
+            (3035, [4_000_000.0, 100.0, 7.0, 3_000_000.0, 3.0, -50.0]),
         ] {
             let file = write(dir.path(), epsg, geo_transform, &[]);
             let gdal = Dataset::open(dir.path().join(format!("{epsg}.jp2"))).unwrap();
@@ -212,15 +246,44 @@ mod tests {
                 }),
                 "EPSG:{epsg}"
             );
-            assert_eq!(gdal.geo_transform().unwrap(), geo_transform, "EPSG:{epsg}");
+            // GDAL itself does not read a rotation as it wrote it
+            if geo_transform[2] == 0.0 {
+                assert_eq!(gdal.geo_transform().unwrap(), geo_transform, "EPSG:{epsg}");
+            }
         }
     }
 
     #[test]
-    fn it_leaves_other_crss_and_geojp2_to_gdal() {
+    fn it_leaves_what_it_does_not_know_and_geojp2_to_gdal() {
+        let grid = |srs: &str, axes: &str| {
+            format!(
+                r#"<gml:RectifiedGrid xmlns:gml="http://www.opengis.net/gml">{axes}
+                <gml:origin><gml:Point srsName="{srs}"><gml:pos>80 -10</gml:pos></gml:Point>
+                </gml:origin><gml:offsetVector>0 0.1</gml:offsetVector>
+                <gml:offsetVector>-0.1 0</gml:offsetVector></gml:RectifiedGrid>"#
+            )
+        };
+        let urn = "urn:ogc:def:crs:EPSG::4326";
+        assert!(parse(&grid(urn, "")).is_some());
+        let named = "<gml:axisName>Easting</gml:axisName>";
+        assert_eq!(parse(&grid(urn, named)), None, "northing first, named axes");
+        assert_eq!(
+            parse(&grid("EPSG:4326", "")),
+            None,
+            "northing first, no URN"
+        );
+        assert_eq!(
+            parse(&grid("urn:ogc:def:crs:EPSG::2263", "")),
+            None,
+            "unknown axes"
+        );
+        assert_eq!(
+            parse(&grid("urn:ogc:def:crs:EPSG::99999", "")),
+            None,
+            "unknown CRS"
+        );
+
         let dir = tempfile::tempdir().unwrap();
-        let geographic = write(dir.path(), 4326, [-10.0, 0.1, 0.0, 80.0, 0.0, -0.1], &[]);
-        assert_eq!(georeference(&geographic), None, "northing first");
         let both = write(
             dir.path(),
             32632,

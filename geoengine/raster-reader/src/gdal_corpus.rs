@@ -221,7 +221,7 @@ async fn compare<F: RasterFile>(
             gdal.raster_count()
         ));
     }
-    // a georeference it reports must be GDAL's; JPEG 2000 reports one only for GMLJP2 in UTM
+    // a georeference it reports must be GDAL's; JPEG 2000 does not report every one
     let gdal_epsg = gdal
         .spatial_ref()
         .ok()

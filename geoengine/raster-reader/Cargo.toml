@@ -10,6 +10,7 @@ documentation.workspace = true
 repository.workspace = true
 
 [dependencies]
+crs-constants = { path = "../crs-constants", features = [] }
 async-tiff = { workspace = true }
 async-trait = { workspace = true }
 bytes = { workspace = true }

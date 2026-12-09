@@ -135,7 +135,7 @@ impl AssetProber {
         let cache_key = file_id(&params);
 
         // a header without a geo transform is not enough here: the native reader caches such
-        // headers for JPEG 2000 files whose georeference it does not read (outside UTM zones)
+        // headers for JPEG 2000 files whose georeference it does not read (e.g. in a GeoJP2 box)
         let cached = reader
             .header_cache()
             .get(&cache_key)
@@ -145,8 +145,8 @@ impl AssetProber {
             None => {
                 let sources = LevelSources::new(reader.clone()).with_native(self.native.clone());
                 let mut info = sources.raster_info(&params).await;
-                // the native reader reads the georeference of JPEG 2000 files only in UTM
-                // zones; the workers read the others
+                // the native reader does not read every georeference of JPEG 2000 files, e.g.
+                // none in a GeoJP2 box; the workers read the others
                 if self.native.is_some()
                     && matches!(&info, Ok(Some(info)) if info.geo_transform.is_none())
                 {
@@ -280,9 +280,9 @@ mod tests {
         IpcProcessError, IpcProcessGdalErrorKind,
     };
 
-    /// A COG and a JPEG 2000 file in a UTM zone are probed natively, without workers, as the
-    /// workers probe them. The georeference of a JPEG 2000 file in another reference system
-    /// is read by the workers.
+    /// A COG and JPEG 2000 files with a `GMLJP2` box are probed natively, without workers, as the
+    /// workers probe them, also in a reference system that lists northing first. A georeference
+    /// in a `GeoJP2` box is read by the workers.
     #[tokio::test]
     async fn it_probes_cogs_and_jpeg_2000_without_workers_where_it_reads_the_georeference() {
         use crate::config::{GdalProcessPoolWorkerConfig, NativeRasterReader, get_config_element};
@@ -290,7 +290,7 @@ mod tests {
         use geoengine_operators::source::native_read::NativeFormat;
 
         let directory = tempfile::tempdir().unwrap();
-        let write_jp2 = |name: &str, epsg: u32| {
+        let write_jp2 = |name: &str, epsg: u32, boxes: [&str; 2]| {
             let jp2 = directory.path().join(name);
             let mut dataset = gdal::DriverManager::get_driver_by_name("MEM")
                 .unwrap()
@@ -303,8 +303,8 @@ mod tests {
                 .set_spatial_ref(&gdal::spatial_ref::SpatialRef::from_epsg(epsg).unwrap())
                 .unwrap();
             let options = gdal::raster::RasterCreationOptions::from_iter([
-                "GMLJP2=YES".to_string(),
-                "GeoJP2=NO".to_string(),
+                boxes[0].to_string(),
+                boxes[1].to_string(),
                 "BLOCKXSIZE=128".to_string(),
                 "BLOCKYSIZE=128".to_string(),
             ]);
@@ -318,6 +318,7 @@ mod tests {
         settings.jp2.trusted_hosts = vec!["local".to_string()];
         let native = settings.reader(&GdalProcessPoolWorkerConfig::default());
 
+        let gml = ["GMLJP2=YES", "GeoJP2=NO"];
         for (file_path, epsg, native_workers) in [
             (
                 crate::test_data!("raster/cloud_optimized_geotiff_from_stream_compressed.tiff")
@@ -325,8 +326,13 @@ mod tests {
                 4326,
                 0,
             ),
-            (write_jp2("utm.jp2", 32632), 32632, 0),
-            (write_jp2("laea.jp2", 3035), 3035, 1),
+            (write_jp2("utm.jp2", 32632, gml), 32632, 0),
+            (write_jp2("laea.jp2", 3035, gml), 3035, 0),
+            (
+                write_jp2("geojp2.jp2", 3035, ["GMLJP2=NO", "GeoJP2=YES"]),
+                3035,
+                1,
+            ),
         ] {
             let probe = |prober: AssetProber| {
                 let file_path = file_path.clone();
