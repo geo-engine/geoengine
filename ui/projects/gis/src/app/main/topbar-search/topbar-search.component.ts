@@ -30,11 +30,11 @@ import {getHeight, getWidth} from 'ol/extent';
 import {toLonLat} from 'ol/proj';
 import {NotificationService, assertNever, errorMessage, olExtentToTuple} from '@geoengine/common';
 import {LayoutService, MapService, OperatorListButtonGroups, ProjectService} from '@geoengine/core';
-import {SearchResultComponent} from './search-result.component';
 import {AppConfig} from '../../app-config.service';
 import {OperatorSearchResult} from '../../search/operator-search';
 import {PlaceSearchResult, placeExtent} from '../../search/place-search';
 import {LayerSearchResult, SearchService} from '../../search/search.service';
+import {SearchResultComponent} from './search-result.component';
 
 /** An option of the autocomplete */
 type SearchResult =

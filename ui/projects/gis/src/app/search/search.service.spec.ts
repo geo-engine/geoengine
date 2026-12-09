@@ -3,9 +3,9 @@ import {afterEach, describe, expect, it, vi} from 'vitest';
 import {CollectionItem, LayerCollection} from '@geoengine/api-client';
 import {LAYER_DB_PROVIDER_ID, LAYER_DB_ROOT_COLLECTION_ID, LayersService} from '@geoengine/common';
 import {OperatorListButtonGroups} from '@geoengine/core';
-import {SearchService} from './search.service';
 import {Search} from '../app-config-structure';
 import {AppConfig} from '../app-config.service';
+import {SearchService} from './search.service';
 
 const settings: Search = {
     OPERATORS: {LIMIT: 1},

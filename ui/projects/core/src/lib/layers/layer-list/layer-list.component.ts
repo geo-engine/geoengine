@@ -10,12 +10,12 @@ import {MatTooltip} from '@angular/material/tooltip';
 import {Observable, Subscription} from 'rxjs';
 import {Layer, NotificationService} from '@geoengine/common';
 import {CoreConfig} from '../../config.service';
-import {BasemapListElementComponent} from './basemap-list-element/basemap-list-element.component';
-import {LayerListElementComponent} from './layer-list-element/layer-list-element.component';
 import {AddDataComponent} from '../../datasets/add-data/add-data.component';
 import {LayoutService, PanelConfig} from '../../layout.service';
 import {MapService} from '../../map/map.service';
 import {ProjectService} from '../../project/project.service';
+import {BasemapListElementComponent} from './basemap-list-element/basemap-list-element.component';
+import {LayerListElementComponent} from './layer-list-element/layer-list-element.component';
 
 /**
  * The layer list component displays active layers, legends and other controlls.
