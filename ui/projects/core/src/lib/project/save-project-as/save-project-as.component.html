@@ -1,4 +1,4 @@
-<geoengine-sidenav-header>Save As</geoengine-sidenav-header>
+<geoengine-panel-header>Save As</geoengine-panel-header>
 @if ((created$ | async) === false) {
     <p>Save the current project under a new name.</p>
     <form [formGroup]="form" (ngSubmit)="$event.preventDefault(); save()">

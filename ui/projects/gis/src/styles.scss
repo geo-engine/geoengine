@@ -1,6 +1,7 @@
 @use '../../common/styles/geoengine-theme-colors';
 @use '../../common/styles/material-3-theme';
 @use 'loader';
+@use 'icon-buttons';
 
 @include material-3-theme.theme(
     $primary-palette: geoengine-theme-colors.$primary-palette,
@@ -10,7 +11,9 @@
         on-primary: #000000,
         tertiary: #0088bc,
         on-tertiary: #000000,
-    )
+    ),
+    // more compact components, since they share the space with the map; icon buttons keep a touch target of 44px
+    $density: -1
 );
 
 @include loader.loader(

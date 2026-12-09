@@ -27,8 +27,8 @@ import {
     errorMessage,
 } from '@geoengine/common';
 import {TimeStepGranularityDict} from '../../../backend/backend.model';
+import {PanelHeaderComponent} from '../../../panel/panel-header/panel-header.component';
 import {ProjectService} from '../../../project/project.service';
-import {SidenavHeaderComponent} from '../../../sidenav/sidenav-header/sidenav-header.component';
 import {LayerSelectionComponent} from '../helpers/layer-selection/layer-selection.component';
 import {OperatorDialogContainerComponent} from '../helpers/operator-dialog-container/operator-dialog-container.component';
 import {OperatorOutputNameComponent} from '../helpers/operator-output-name/operator-output-name.component';
@@ -52,7 +52,7 @@ interface TimeShiftForm {
     styleUrls: ['./time-shift.component.scss'],
     changeDetection: ChangeDetectionStrategy.OnPush,
     imports: [
-        SidenavHeaderComponent,
+        PanelHeaderComponent,
         FormsModule,
         ReactiveFormsModule,
         OperatorDialogContainerComponent,

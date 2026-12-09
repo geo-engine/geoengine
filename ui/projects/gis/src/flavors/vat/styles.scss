@@ -1,5 +1,6 @@
 @use '../../../../common/styles/material-3-theme';
 @use '../../loader';
+@use '../../icon-buttons';
 @use 'theme-colors';
 
 @include material-3-theme.theme(
@@ -10,7 +11,9 @@
         on-primary: #ffffff,
         tertiary: #c2ff94,
         on-tertiary: #000000,
-    )
+    ),
+    // more compact components, since they share the space with the map; icon buttons keep a touch target of 44px
+    $density: -1
 );
 
 // show the GFBio logo of the homepage button in white on the primary color

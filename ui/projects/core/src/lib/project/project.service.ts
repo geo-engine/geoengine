@@ -94,6 +94,8 @@ export type FeatureId = string | number;
 
 export interface FeatureSelection {
     feature?: FeatureId;
+    /** The layer of the feature, if known */
+    layerId?: string;
 }
 
 /***
@@ -1021,8 +1023,8 @@ export class ProjectService implements OnDestroy {
         return this.selectedFeature$.asObservable();
     }
 
-    setSelectedFeature(feature?: OlFeature<OlGeometry>): void {
-        this.selectedFeature$.next({feature: feature?.getId()});
+    setSelectedFeature(feature?: OlFeature<OlGeometry>, layerId?: string): void {
+        this.selectedFeature$.next({feature: feature?.getId(), layerId: feature ? layerId : undefined});
     }
 
     getSelectedFeature(): FeatureSelection {

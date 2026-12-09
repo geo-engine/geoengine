@@ -1,4 +1,4 @@
-<geoengine-sidenav-header>New Project</geoengine-sidenav-header>
+<geoengine-panel-header>New Project</geoengine-panel-header>
 @if ((created$ | async) === false) {
     <p>Create a new, blank project.</p>
     <form [formGroup]="form" (ngSubmit)="$event.preventDefault(); create()">

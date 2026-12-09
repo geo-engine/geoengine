@@ -11,8 +11,8 @@ import {from, Observable} from 'rxjs';
 import {map, mergeMap} from 'rxjs/operators';
 import {ProcessingGraph, MeanRasterPixelValuesOverTimeParameters} from '@geoengine/api-client';
 import {NotificationService, Plot, RasterLayer, ResultTypes, geoengineValidators, errorMessage} from '@geoengine/common';
+import {PanelHeaderComponent} from '../../../panel/panel-header/panel-header.component';
 import {ProjectService} from '../../../project/project.service';
-import {SidenavHeaderComponent} from '../../../sidenav/sidenav-header/sidenav-header.component';
 import {LayerSelectionComponent} from '../helpers/layer-selection/layer-selection.component';
 import {OperatorDialogContainerComponent} from '../helpers/operator-dialog-container/operator-dialog-container.component';
 import {OperatorOutputNameComponent} from '../helpers/operator-output-name/operator-output-name.component';
@@ -33,7 +33,7 @@ interface TimePositionOption {
     styleUrls: ['./mean-raster-pixel-values-over-time-dialog.component.scss'],
     changeDetection: ChangeDetectionStrategy.OnPush,
     imports: [
-        SidenavHeaderComponent,
+        PanelHeaderComponent,
         FormsModule,
         ReactiveFormsModule,
         OperatorDialogContainerComponent,

@@ -1,10 +1,11 @@
 import {Clipboard} from '@angular/cdk/clipboard';
 import {CdkDragHandle} from '@angular/cdk/drag-drop';
 import {AsyncPipe} from '@angular/common';
-import {Component, ChangeDetectionStrategy, ChangeDetectorRef, computed, inject, input} from '@angular/core';
+import {Component, ChangeDetectionStrategy, ChangeDetectorRef, computed, inject, input, inputBinding} from '@angular/core';
 import {toObservable, toSignal} from '@angular/core/rxjs-interop';
 import {MatIconButton} from '@angular/material/button';
 import {MatDialog} from '@angular/material/dialog';
+import {MatDivider} from '@angular/material/divider';
 import {MatIcon} from '@angular/material/icon';
 import {MatMenu, MatMenuItem, MatMenuTrigger} from '@angular/material/menu';
 import {MatProgressBar} from '@angular/material/progress-bar';
@@ -29,7 +30,7 @@ import {
     FxFlexDirective,
 } from '@geoengine/common';
 import {CoreConfig} from '../../../config.service';
-import {DataTableComponent} from '../../../datatable/table/table.component';
+import {openLayerDatatable} from '../../../datatable/layer-datatable';
 import {DownloadLayerComponent} from '../../../download-layer/download-layer.component';
 import {LayoutService} from '../../../layout.service';
 import {MapService} from '../../../map/map.service';
@@ -38,7 +39,7 @@ import {LoadingState} from '../../../project/loading-state.model';
 import {ProjectService} from '../../../project/project.service';
 import {LineageGraphComponent} from '../../../provenance/lineage-graph/lineage-graph.component';
 import {ProvenanceTableComponent} from '../../../provenance/table/provenance-table.component';
-import {TabsService} from '../../../tabs/tabs.service';
+import {SheetService} from '../../../sheet/sheet.service';
 import {filenameFromHttpHeaders} from '../../../util/http';
 import {RasterLegendComponent} from '../../legend/legend-raster/raster-legend.component';
 import {VectorLegendComponent} from '../../legend/legend-vector/vector-legend.component';
@@ -55,6 +56,7 @@ import {SymbologyEditorComponent} from '../../symbology/symbology-editor/symbolo
     imports: [
         MatMenu,
         MatMenuItem,
+        MatDivider,
         MatIcon,
         FxLayoutDirective,
         FxLayoutAlignDirective,
@@ -81,7 +83,7 @@ export class LayerListElementComponent {
     readonly config = inject(CoreConfig);
     readonly changeDetectorRef = inject(ChangeDetectorRef);
     protected readonly processingGraphsService = inject(ProcessingGraphsService);
-    protected readonly tabsService = inject(TabsService);
+    protected readonly sheetService = inject(SheetService);
     protected readonly clipboard = inject(Clipboard);
     protected readonly notificationService = inject(NotificationService);
 
@@ -158,32 +160,23 @@ export class LayerListElementComponent {
             last(),
             map(() => undefined),
         );
-        this.tabsService.addComponent({
+        this.sheetService.show({
             name,
             component: ProvenanceTableComponent,
-            inputs: {layer},
-            equals: (a, b): boolean => (a.layer as Layer).id === (b.layer as Layer).id,
+            bindings: [inputBinding('layer', () => layer)],
+            id: layer.id,
             removeTrigger,
         });
+        this.layoutService.setLayerDetailViewVisibility(true);
     }
 
     showDatatable(layer: Layer): void {
-        const name = this.projectService.getLayerChangesStream(layer).pipe(map((l) => l.name));
-        const removeTrigger = this.projectService.getLayerChangesStream(layer).pipe(
-            last(),
-            map(() => undefined),
-        );
-        this.tabsService.addComponent({
-            name,
-            component: DataTableComponent,
-            inputs: {layer},
-            equals: (a, b): boolean => (a.layer as Layer).id === (b.layer as Layer).id,
-            removeTrigger,
-        });
+        openLayerDatatable(this.sheetService, this.projectService, layer);
+        this.layoutService.setLayerDetailViewVisibility(true);
     }
 
     showSymbologyEditor(layer: Layer): void {
-        this.layoutService.setSidenavContentComponent({component: SymbologyEditorComponent, config: {layer}});
+        this.layoutService.setPanel({component: SymbologyEditorComponent, bindings: [inputBinding('layer', () => layer)]});
     }
 
     getBands(layer: Layer): Observable<Array<RasterBandDescriptor>> {
@@ -218,7 +211,7 @@ export class LayerListElementComponent {
     }
 
     showDownload(layer: Layer): void {
-        this.layoutService.setSidenavContentComponent({component: DownloadLayerComponent, config: {layer}});
+        this.layoutService.setPanel({component: DownloadLayerComponent, bindings: [inputBinding('layer', () => layer)]});
     }
 
     rasterSymbology(layer: Layer): RasterSymbology {

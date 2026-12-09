@@ -1,6 +1,6 @@
 @switch (formStatus()) {
     @case (FormStatus.LoggedOut) {
-        <geoengine-sidenav-header>Login</geoengine-sidenav-header>
+        <geoengine-panel-header>Login</geoengine-panel-header>
         <form (ngSubmit)="login()">
             <mat-form-field>
                 <input matInput type="text" placeholder="E-Mail" [formField]="loginForm.email" />
@@ -18,7 +18,7 @@
         <mat-spinner></mat-spinner>
     }
     @case (FormStatus.LoggedIn) {
-        <geoengine-sidenav-header>User Info</geoengine-sidenav-header>
+        <geoengine-panel-header>User Info</geoengine-panel-header>
         <div fxLayout="row" class="container">
             <div class="label">
                 <p>E-Mail</p>

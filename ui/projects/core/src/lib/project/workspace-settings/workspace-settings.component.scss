@@ -6,3 +6,21 @@ img {
 p {
     color: var(--mat-sys-on-surface-variant, grey);
 }
+
+.current-project {
+    display: flex;
+    flex-direction: column;
+    gap: 0.125rem;
+    margin: 0;
+    padding: 0.5rem 1rem 0.75rem;
+
+    .label {
+        font: var(--mat-sys-label-medium);
+        color: var(--mat-sys-on-surface-variant);
+    }
+
+    .name {
+        font: var(--mat-sys-title-medium);
+        overflow-wrap: anywhere;
+    }
+}

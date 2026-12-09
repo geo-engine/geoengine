@@ -1,4 +1,10 @@
-<geoengine-sidenav-header>Workspace Settings</geoengine-sidenav-header>
+<geoengine-panel-header>Workspace Settings</geoengine-panel-header>
+@if (projectName(); as projectName) {
+    <p class="current-project">
+        <span class="label">Current project</span>
+        <span class="name">{{ projectName }}</span>
+    </p>
+}
 <mat-nav-list>
     <h3 matSubheader>Storage</h3>
     <!-- AUTOSAVE -->
@@ -47,12 +53,6 @@
         <mat-icon matListItemIcon>map</mat-icon>
         <h4 matListItemTitle>Spatial Reference</h4>
         <p matListItemLine>Change the current spatial reference</p>
-    </mat-list-item>
-    <!-- BASEMAP -->
-    <mat-list-item (click)="loadBasemapDialog()">
-        <mat-icon matListItemIcon>map-outline</mat-icon>
-        <h4 matListItemTitle>Basemap</h4>
-        <p matListItemLine>Select a basemap</p>
     </mat-list-item>
     <mat-list-item (click)="loadNotificationsDialog()">
         <mat-icon matListItemIcon>notifications</mat-icon>

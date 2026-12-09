@@ -34,8 +34,8 @@ import {
     FxLayoutDirective,
     errorMessage,
 } from '@geoengine/common';
+import {PanelHeaderComponent} from '../../../panel/panel-header/panel-header.component';
 import {ProjectService} from '../../../project/project.service';
-import {SidenavHeaderComponent} from '../../../sidenav/sidenav-header/sidenav-header.component';
 import {LayerSelectionComponent} from '../helpers/layer-selection/layer-selection.component';
 import {LetterNumberConverter, MultiLayerSelectionComponent} from '../helpers/multi-layer-selection/multi-layer-selection.component';
 import {OperatorDialogContainerComponent} from '../helpers/operator-dialog-container/operator-dialog-container.component';
@@ -68,7 +68,7 @@ enum ColumnNames {
     styleUrls: ['./raster-vector-join.component.scss'],
     changeDetection: ChangeDetectionStrategy.OnPush,
     imports: [
-        SidenavHeaderComponent,
+        PanelHeaderComponent,
         FormsModule,
         ReactiveFormsModule,
         OperatorDialogContainerComponent,

@@ -1,371 +1,170 @@
-import {Injectable, Type, inject} from '@angular/core';
-import {fromEvent, combineLatest, BehaviorSubject, Observable, ReplaySubject, Subject} from 'rxjs';
-import {debounceTime, distinctUntilChanged, map} from 'rxjs/operators';
+import {ComponentType} from '@angular/cdk/portal';
+import {Binding, Injectable, computed, signal} from '@angular/core';
 import {LayoutService as CommonLayoutService} from '@geoengine/common';
-import {CoreConfig} from './config.service';
+
+/** The content of the panel: a component and the bindings of its inputs, e.g. `inputBinding('layer', () => layer)` */
+export interface PanelConfig {
+    readonly component: ComponentType<unknown>;
+    readonly bindings?: Array<Binding>;
+    /** Whether the back button of the panel returns to the panel before */
+    readonly keepParent?: boolean;
+    /** The panel that the back button returns to */
+    readonly parent?: PanelConfig;
+}
 
 /**
- * Layout settings serialization format.
+ * The panels that the map mode hides and restores afterwards.
+ * The panel keeps its content and is only hidden, so that its component keeps its state, see `mapMode`.
  */
-export interface LayoutDict {
-    layerListVisible: boolean;
-    layerDetailViewVisible: boolean;
-    layerDetailViewTabIndex: number;
-    layerDetailViewHeightPercentage: number;
+interface PanelState {
+    isLayerListVisible: boolean;
+    isLayerDetailViewVisible: boolean;
 }
 
-export interface SidenavConfig {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    component: Type<any>;
-    keepParent?: boolean;
-    parent?: SidenavConfig;
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    config?: Record<string, any>;
-}
+/** The smallest height of the expanded layer detail view in pixels. */
+export const LAYER_DETAIL_VIEW_MIN_HEIGHT_PX = 200;
+
+/** The largest share of the map height that the expanded layer detail view covers. */
+export const LAYER_DETAIL_VIEW_MAX_HEIGHT_PERCENTAGE = 2 / 3;
 
 /**
  * A service that keeps track of app layouting options.
  */
 @Injectable()
 export class LayoutService extends CommonLayoutService {
-    protected config = inject(CoreConfig);
+    private readonly _isLayerListVisible = signal(true);
+    private readonly _isLayerDetailViewVisible = signal(true);
+    private readonly _layerDetailViewHeightPercentage = signal(1 / 3);
+    private readonly _panel = signal<PanelConfig | undefined>(undefined);
+    private readonly _backPanel = signal<PanelConfig | undefined>(undefined);
 
-    private static _scrollbarWidthPx: number;
+    /** The state of the panels before the map mode hid them, if the map mode is active. */
+    private readonly panelStateBeforeMapMode = signal<PanelState | undefined>(undefined);
+
+    /** Is the layer list visible? */
+    readonly isLayerListVisible = this._isLayerListVisible.asReadonly();
+
+    /** Is the layer detail view expanded? */
+    readonly isLayerDetailViewVisible = this._isLayerDetailViewVisible.asReadonly();
+
+    /** The height of the expanded layer detail view as a share of the map height */
+    readonly layerDetailViewHeightPercentage = this._layerDetailViewHeightPercentage.asReadonly();
+
+    /** The content of the panel, also while the map mode hides it */
+    readonly panel = this._panel.asReadonly();
+
+    /** Whether the map mode hides all panels. The panel keeps its content, so its view hides it while this is true. */
+    readonly mapMode = computed(() => this.panelStateBeforeMapMode() !== undefined);
+
+    /** The content of the panel that is visible: none while the map mode hides the panel. */
+    readonly visiblePanel = computed(() => (this.mapMode() ? undefined : this._panel()));
+
+    /** The panel that the back button of the panel returns to: its parent, or the panel before if it keeps it */
+    readonly backPanel = this._backPanel.asReadonly();
 
     /**
-     * Is the layer list visible?
+     * Calculate the height of the expanded layer detail view.
+     * It is a share of the map height, but at least `LAYER_DETAIL_VIEW_MIN_HEIGHT_PX`
+     * and at most `LAYER_DETAIL_VIEW_MAX_HEIGHT_PERCENTAGE` of the map height.
      */
-    private layerListVisible$: BehaviorSubject<boolean> = new BehaviorSubject<boolean>(true);
-
-    /**
-     * Is the data table visible?
-     */
-    private layerDetailViewVisible$: BehaviorSubject<boolean> = new BehaviorSubject<boolean>(true);
-
-    /**
-     * What is the currently visible tab?
-     */
-    private layerDetailViewTabIndex$ = new BehaviorSubject<number>(0);
-
-    /**
-     * What is the height of the layer detail view as a percentage of the available space.
-     */
-    private layerDetailViewHeightPercentage$ = new BehaviorSubject<number>(2 / 5);
-
-    /**
-     *  Sidenav content
-     */
-    private sidenavContentComponent$: Subject<SidenavConfig | undefined> = new ReplaySubject(1);
-
-    private sidenavContentMaxWidth$: Subject<number> = new ReplaySubject(1);
-
-    constructor() {
-        super();
-        this.setupSidenavWidthStream();
+    static calculateLayerDetailViewHeight(heightPercentage: number, mapHeight: number): number {
+        const maxHeight = Math.floor(LAYER_DETAIL_VIEW_MAX_HEIGHT_PERCENTAGE * mapHeight);
+        const height = Math.max(Math.round(heightPercentage * mapHeight), LAYER_DETAIL_VIEW_MIN_HEIGHT_PX);
+        return Math.max(Math.min(height, maxHeight), 0);
     }
 
-    static scrollbarWidthPx(): number {
-        if (!this._scrollbarWidthPx) {
-            const outer = document.createElement('div');
-            outer.style.visibility = 'hidden';
-            outer.style.width = '100px';
-
-            document.body.appendChild(outer);
-
-            const widthNoScroll = outer.offsetWidth;
-            // force scrollbars
-            outer.style.overflow = 'scroll';
-
-            // add innerdiv
-            const inner = document.createElement('div');
-            inner.style.width = '100%';
-            outer.appendChild(inner);
-
-            const widthWithScroll = inner.offsetWidth;
-
-            // remove divs
-            if (outer.parentNode) {
-                outer.parentNode.removeChild(outer);
-            }
-
-            this._scrollbarWidthPx = widthNoScroll - widthWithScroll;
+    /**
+     * Set the new Component to show in the panel
+     */
+    setPanel(panelConfig: PanelConfig | undefined): void {
+        if (panelConfig) {
+            this.leaveMapMode();
         }
-
-        return this._scrollbarWidthPx;
-    }
-
-    static getToolbarHeightPx(): number {
-        const mobileLandscape = window.matchMedia('(max-width: 960px) and (orientation: landscape)').matches;
-        if (mobileLandscape) {
-            return 48;
-        }
-
-        const mobilePortrait = window.matchMedia('(max-width: 600px) and (orientation: portrait)').matches;
-        if (mobilePortrait) {
-            return 56;
-        }
-
-        return 64;
-    }
-
-    static getLayerDetailViewBarHeightPx(): number {
-        const mobileLandscape = window.matchMedia('(max-width: 960px) and (orientation: landscape)').matches;
-        if (mobileLandscape) {
-            return 2 * LayoutService.remInPx;
-        }
-
-        const mobilePortrait = window.matchMedia('(max-width: 600px) and (orientation: portrait)').matches;
-        if (mobilePortrait) {
-            return 2.5 * LayoutService.remInPx;
-        }
-
-        const borderSizePx = 1;
-
-        return 3 * LayoutService.remInPx + borderSizePx;
-    }
-
-    getSidenavWidthStream(): Observable<number> {
-        return this.sidenavContentMaxWidth$;
-    }
-
-    /**
-     * Which component to show in the sidenav?
-     */
-    getSidenavContentComponentStream(): Observable<SidenavConfig | undefined> {
-        return this.sidenavContentComponent$.pipe(distinctUntilChanged());
-    }
-
-    /**
-     * Set the new Component to show in the sidenav
-     */
-    setSidenavContentComponent(sidenavConfig: SidenavConfig | undefined): void {
-        this.sidenavContentComponent$.next(sidenavConfig);
-    }
-
-    /**
-     * Is the layer list visible in the component?
-     */
-    getLayerListVisibility(): boolean {
-        return this.layerListVisible$.value;
-    }
-
-    /**
-     * Is the layer list visible in the component?
-     */
-    getLayerListVisibilityStream(): Observable<boolean> {
-        return this.layerListVisible$;
+        this._backPanel.set(panelConfig?.parent ?? (panelConfig?.keepParent ? this._panel() : undefined));
+        this._panel.set(panelConfig);
     }
 
     /**
      * Sets the visibility of the layer list.
      */
     setLayerListVisibility(visible: boolean): void {
-        this.layerListVisible$.next(visible);
+        if (visible) {
+            this.leaveMapMode();
+        }
+        this._isLayerListVisible.set(visible);
     }
 
     /**
      * Toggles the visibility of the layer list.
      */
     toggleLayerListVisibility(): void {
-        this.setLayerListVisibility(!this.layerListVisible$.value);
+        this.setLayerListVisibility(!this._isLayerListVisible());
     }
 
     /**
-     * Is the layer detail view visible?
-     */
-    getLayerDetailViewVisibilityStream(): Observable<boolean> {
-        return this.layerDetailViewVisible$;
-    }
-
-    /**
-     * Is the layer detail view visible?
-     */
-    getLayerDetailViewVisibility(): boolean {
-        return this.layerDetailViewVisible$.value;
-    }
-
-    /**
-     * Sets the visibility of the layer detail view.
+     * Expands or collapses the layer detail view.
      */
     setLayerDetailViewVisibility(visible: boolean): void {
-        this.layerDetailViewVisible$.next(visible);
+        if (visible) {
+            this.leaveMapMode();
+        }
+        this._isLayerDetailViewVisible.set(visible);
     }
 
     /**
-     * Toggles the visibility of the layer detail view.
+     * Toggles the expansion of the layer detail view.
      */
     toggleLayerDetailViewVisibility(): void {
-        this.setLayerDetailViewVisibility(!this.layerDetailViewVisible$.value);
+        this.setLayerDetailViewVisibility(!this._isLayerDetailViewVisible());
     }
 
     /**
-     * What is the current tab index?
-     */
-    getLayerDetailViewTabIndexStream(): Observable<number> {
-        return this.layerDetailViewTabIndex$;
-    }
-
-    /**
-     * What is the current tab index?
-     */
-    getLayerDetailViewTabIndex(): number {
-        return this.layerDetailViewTabIndex$.value;
-    }
-
-    /**
-     * Set the current tab index.
-     */
-    setLayerDetailViewTabIndex(index: number): void {
-        // ignore call if it is the same index.
-        if (this.layerDetailViewTabIndex$.value === index) {
-            return;
-        }
-
-        if (index < 0) {
-            index = 0; // repair index
-        }
-
-        this.layerDetailViewTabIndex$.next(index);
-    }
-
-    /**
-     * Sets the percentage of the vertical viewport that the data table covers.
+     * Sets the percentage of the map height that the expanded layer detail view covers.
      */
     setLayerDetailViewHeightPercentage(percentage: number): void {
         if (percentage < 0 || percentage > 1) {
             throw Error('The data table percentage value must be between 0 and 1.');
         }
 
-        this.layerDetailViewHeightPercentage$.next(percentage);
+        this._layerDetailViewHeightPercentage.set(percentage);
     }
 
     /**
-     * Calculate the height of the data table.
+     * Hides all panels until `exitMapMode` restores them.
      */
-    getLayerDetailViewHeight(totalAvailableHeight: number): number {
-        return LayoutService.calculateLayerDetailViewHeight(
-            this.layerDetailViewVisible$.value ? this.layerDetailViewHeightPercentage$.value : 0,
-            totalAvailableHeight,
-        );
-    }
-
-    /**
-     * Calculate the height of the data table.
-     */
-    getLayerDetailViewStream(totalAvailableHeight$: Observable<number>): Observable<number> {
-        return combineLatest([this.layerDetailViewHeightPercentage$, totalAvailableHeight$, this.layerDetailViewVisible$]).pipe(
-            map(([layerDetailViewHeightPercentage, totalAvailableHeight, layerDetailViewVisible]): number =>
-                LayoutService.calculateLayerDetailViewHeight(
-                    layerDetailViewVisible ? layerDetailViewHeightPercentage : 0,
-                    totalAvailableHeight,
-                ),
-            ),
-        );
-    }
-
-    /**
-     * Calculate the height of the map.
-     */
-    getMapHeight(totalAvailableHeight: number): number {
-        return LayoutService.calculateMapHeight(
-            this.layerDetailViewVisible$.value ? this.layerDetailViewHeightPercentage$.value : 0,
-            totalAvailableHeight,
-        );
-    }
-
-    /**
-     * Calculate the height of the data table.
-     */
-    getMapHeightStream(totalAvailableHeight$: Observable<number>): Observable<number> {
-        return combineLatest([this.layerDetailViewHeightPercentage$, totalAvailableHeight$, this.layerDetailViewVisible$]).pipe(
-            map(([layerDetailViewHeightPercentage, totalAvailableHeight, layerDetailViewVisible]): number =>
-                LayoutService.calculateMapHeight(layerDetailViewVisible ? layerDetailViewHeightPercentage : 0, totalAvailableHeight),
-            ),
-        );
-    }
-
-    getLayoutDict(): LayoutDict {
-        return {
-            layerListVisible: this.getLayerListVisibility(),
-            layerDetailViewVisible: this.getLayerDetailViewVisibility(),
-            layerDetailViewTabIndex: this.getLayerDetailViewTabIndex(),
-            layerDetailViewHeightPercentage: this.layerDetailViewHeightPercentage$.getValue(),
-        };
-    }
-
-    getLayoutDictStream(): Observable<LayoutDict> {
-        return combineLatest([
-            this.layerListVisible$,
-            this.layerDetailViewVisible$,
-            this.layerDetailViewTabIndex$,
-            this.layerDetailViewHeightPercentage$,
-        ]).pipe(
-            map(([layerListVisible, layerDetailViewVisible, layerDetailViewTabIndex, layerDetailViewHeightPercentage]) => ({
-                layerListVisible,
-                layerDetailViewVisible,
-                layerDetailViewTabIndex,
-                layerDetailViewHeightPercentage,
-            })),
-        );
-    }
-
-    setLayoutDict(dict: LayoutDict): void {
-        if (typeof dict.layerListVisible === 'boolean') {
-            this.setLayerListVisibility(dict.layerListVisible);
+    enterMapMode(): void {
+        if (this.mapMode()) {
+            return;
         }
-        if (typeof dict.layerDetailViewVisible === 'boolean') {
-            this.setLayerDetailViewVisibility(dict.layerDetailViewVisible);
-        }
-        if (typeof dict.layerDetailViewTabIndex === 'number') {
-            this.setLayerDetailViewTabIndex(dict.layerDetailViewTabIndex);
-        }
-        if (typeof dict.layerDetailViewHeightPercentage === 'number') {
-            this.setLayerDetailViewHeightPercentage(dict.layerDetailViewHeightPercentage);
-        }
-    }
 
-    /**
-     * Calculate the height of the data table.
-     */
-    private static calculateLayerDetailViewHeight(layerDetailViewHeightPercentage: number, totalAvailableHeight: number): number {
-        return Math.max(Math.ceil(layerDetailViewHeightPercentage * totalAvailableHeight), LayoutService.getLayerDetailViewBarHeightPx());
-    }
-
-    /**
-     * Calculate the height of the map.
-     */
-    private static calculateMapHeight(layerDetailViewHeightPercentage: number, totalAvailableHeight: number): number {
-        const layerDetailViewHeight = LayoutService.calculateLayerDetailViewHeight(layerDetailViewHeightPercentage, totalAvailableHeight);
-        return totalAvailableHeight - layerDetailViewHeight;
-    }
-
-    /**
-     * Initialize and update the sidenav INNER width stream
-     */
-    private setupSidenavWidthStream(): void {
-        const getWidth = (): number => {
-            const sidenavComponent = document.getElementsByTagName('mat-sidenav')[0];
-            const sidenavStyle = window.getComputedStyle(sidenavComponent);
-            const widthString = sidenavStyle.width;
-
-            if (widthString === 'auto') {
-                return 0;
-            } else if (widthString.endsWith('px')) {
-                return parseFloat(widthString.substr(0, widthString.length - 2)) - 4 * LayoutService.remInPx;
-            } else {
-                throw new Error('sidenav width must be a `px` value');
-            }
-        };
-
-        // this timeout prevents calling the `getWidth` function before the DOM is initialized
-        setTimeout(() => {
-            fromEvent(window, 'resize')
-                .pipe(debounceTime(this.config.DELAYS.DEBOUNCE))
-                .subscribe(() => {
-                    this.sidenavContentMaxWidth$.next(getWidth());
-                });
-
-            this.sidenavContentMaxWidth$.next(getWidth());
+        this.panelStateBeforeMapMode.set({
+            isLayerListVisible: this._isLayerListVisible(),
+            isLayerDetailViewVisible: this._isLayerDetailViewVisible(),
         });
+
+        this._isLayerListVisible.set(false);
+        this._isLayerDetailViewVisible.set(false);
+    }
+
+    /**
+     * Restores the panels that `enterMapMode` hid.
+     */
+    exitMapMode(): void {
+        const panelState = this.panelStateBeforeMapMode();
+        if (!panelState) {
+            return;
+        }
+
+        this.panelStateBeforeMapMode.set(undefined);
+
+        this._isLayerListVisible.set(panelState.isLayerListVisible);
+        this._isLayerDetailViewVisible.set(panelState.isLayerDetailViewVisible);
+    }
+
+    /**
+     * Opening a panel ends the map mode without restoring the panels that it hid.
+     */
+    private leaveMapMode(): void {
+        this.panelStateBeforeMapMode.set(undefined);
     }
 }

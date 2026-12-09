@@ -20,7 +20,7 @@
             "text=Data Catalog",
             "text=A test collection",
             "text=Natural Earth II – RGB",
-            "button:has-text(\"more_vert\")"
+            "geoengine-layer-list-element button:has-text(\"more_vert\")"
         ]
     },
     "symbology": {
@@ -32,7 +32,7 @@
             "text=Data Catalog",
             "text=A test collection",
             "text=Natural Earth II – RGB",
-            "button:has-text(\"more_vert\")",
+            "geoengine-layer-list-element button:has-text(\"more_vert\")",
             "text=Edit Symbology"
         ]
     },
@@ -45,7 +45,7 @@
             "text=Data Catalog",
             "text=A test collection",
             "text=Ports in Germany",
-            "button:has-text(\"more_vert\")",
+            "geoengine-layer-list-element button:has-text(\"more_vert\")",
             "text=Rename"
         ]
     },
@@ -58,7 +58,7 @@
             "text=Data Catalog",
             "text=A test collection",
             "text=Ports in Germany",
-            "button:has-text(\"more_vert\")",
+            "geoengine-layer-list-element button:has-text(\"more_vert\")",
             "text=Show Datatable"
         ]
     },
@@ -66,7 +66,7 @@
         "localStorage": {
             "_showStartupSplashScreen": "false"
         },
-        "steps": ["button:has(mat-icon[data-mat-icon-name=\"cogs\"])"]
+        "steps": ["button:has(mat-icon[data-mat-icon-name=\"cogs\"]), button:has-text(\"account_tree\")"]
     },
     "operator-dialog": {
         "localStorage": {
@@ -77,7 +77,7 @@
             "text=Data Catalog",
             "text=A test collection",
             "text=Natural Earth II – R",
-            "button:has(mat-icon[data-mat-icon-name=\"cogs\"])",
+            "button:has(mat-icon[data-mat-icon-name=\"cogs\"]), button:has-text(\"account_tree\")",
             "text=Expression"
         ]
     },
@@ -97,7 +97,7 @@
         "localStorage": {
             "_showStartupSplashScreen": "false"
         },
-        "steps": ["button:has-text(\"access_time\")"]
+        "steps": ["button:has-text(\"access_time\"), button.time-button"]
     },
     "workspace-settings": {
         "localStorage": {
@@ -109,6 +109,6 @@
         "localStorage": {
             "_showStartupSplashScreen": "false"
         },
-        "steps": ["button:has-text(\"layers\") >> nth=0"]
+        "steps": ["geoengine-layer-list-menu button"]
     }
 }

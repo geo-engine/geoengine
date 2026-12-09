@@ -1,0 +1,55 @@
+import {inputBinding} from '@angular/core';
+import {Observable, combineLatest, last, map, startWith} from 'rxjs';
+import {Layer, VectorData} from '@geoengine/common';
+import {ProjectService} from '../project/project.service';
+import {SheetContent, SheetService} from '../sheet/sheet.service';
+import {DataTableComponent} from './table/table.component';
+
+/**
+ * Shows the data table of `layer` in the sheet below the map, instead of its current content.
+ */
+export function openLayerDatatable(sheetService: SheetService, projectService: ProjectService, layer: Layer): void {
+    const layerChanges = projectService.getLayerChangesStream(layer);
+
+    sheetService.show({
+        name: layerChanges.pipe(map((l) => l.name)),
+        subtitle: layerDatatableSubtitle(projectService, layer),
+        component: DataTableComponent,
+        bindings: [inputBinding('layer', () => layer)],
+        id: layer.id,
+        removeTrigger: layerChanges.pipe(
+            last(),
+            map(() => undefined),
+        ),
+    });
+}
+
+/**
+ * Whether `content` is the data table of the layer with the id `layerId`.
+ */
+export function isLayerDatatable(content: SheetContent | undefined, layerId: string): boolean {
+    return content?.component === DataTableComponent && content.id === layerId;
+}
+
+/**
+ * The number of features and of the selected features, e.g., `13 features · 1 selected`.
+ */
+export function datatableSubtitle(featureCount: number, selectedCount: number): string {
+    const features = `${featureCount} ${featureCount === 1 ? 'feature' : 'features'}`;
+    return selectedCount > 0 ? `${features} · ${selectedCount} selected` : features;
+}
+
+function layerDatatableSubtitle(projectService: ProjectService, layer: Layer): Observable<string> {
+    return combineLatest([projectService.getLayerDataStream(layer), projectService.getSelectedFeatureStream()]).pipe(
+        map(([data, selection]) => {
+            const features = data instanceof VectorData ? data.data : [];
+            const isSelectionOfLayer = selection.layerId === undefined || selection.layerId === layer.id;
+            const selectedCount =
+                isSelectionOfLayer && selection.feature !== undefined && features.some((feature) => feature.getId() === selection.feature)
+                    ? 1
+                    : 0;
+            return datatableSubtitle(features.length, selectedCount);
+        }),
+        startWith(''),
+    );
+}

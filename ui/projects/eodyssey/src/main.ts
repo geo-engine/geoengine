@@ -3,7 +3,7 @@ import {provideAppInitializer, inject, importProvidersFrom, provideZonelessChang
 import {DateAdapter, provideNativeDateAdapter} from '@angular/material/core';
 import {BrowserModule, bootstrapApplication} from '@angular/platform-browser';
 import {CommonConfig, NotificationService, RandomColorService, UserService} from '@geoengine/common';
-import {CoreConfig, MapService, ProjectService, SidenavRef, SpatialReferenceService, CoreModule} from '@geoengine/core';
+import {CoreConfig, MapService, ProjectService, PanelRef, SpatialReferenceService, CoreModule} from '@geoengine/core';
 import {AppConfig} from './app/app-config.service';
 import {AppRoutingModule} from './app/app-routing.module';
 import {AppComponent} from './app/app.component';
@@ -30,7 +30,7 @@ bootstrapApplication(AppComponent, {
         NotificationService,
         ProjectService,
         RandomColorService,
-        SidenavRef,
+        PanelRef,
         SpatialReferenceService,
         UserService,
         provideNativeDateAdapter(),

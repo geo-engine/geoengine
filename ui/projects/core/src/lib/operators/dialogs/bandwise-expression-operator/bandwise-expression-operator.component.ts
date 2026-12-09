@@ -29,9 +29,9 @@ import {
 } from '@geoengine/common';
 import {UUID} from '../../../backend/backend.model';
 import {SymbologyCreationType, SymbologyCreatorComponent} from '../../../layers/symbology/symbology-creator/symbology-creator.component';
-import {LayoutService, SidenavConfig} from '../../../layout.service';
+import {LayoutService, PanelConfig} from '../../../layout.service';
+import {PanelHeaderComponent} from '../../../panel/panel-header/panel-header.component';
 import {ProjectService} from '../../../project/project.service';
-import {SidenavHeaderComponent} from '../../../sidenav/sidenav-header/sidenav-header.component';
 import {LayerSelectionComponent} from '../helpers/layer-selection/layer-selection.component';
 import {OperatorDialogContainerComponent} from '../helpers/operator-dialog-container/operator-dialog-container.component';
 import {OperatorOutputNameComponent} from '../helpers/operator-output-name/operator-output-name.component';
@@ -54,7 +54,7 @@ interface ExpressionForm {
     styleUrls: ['./bandwise-expression-operator.component.scss'],
     changeDetection: ChangeDetectionStrategy.OnPush,
     imports: [
-        SidenavHeaderComponent,
+        PanelHeaderComponent,
         FormsModule,
         ReactiveFormsModule,
         OperatorDialogContainerComponent,
@@ -82,7 +82,7 @@ export class BandwiseExpressionOperatorComponent implements AfterViewInit {
     /**
      * If the list is empty, show the following button.
      */
-    readonly dataListConfig = input<SidenavConfig>();
+    readonly dataListConfig = input<PanelConfig>();
 
     readonly measurementComponent = viewChild(MeasurementComponent);
 
@@ -278,6 +278,6 @@ export class BandwiseExpressionOperatorComponent implements AfterViewInit {
             return;
         }
 
-        this.layoutService.setSidenavContentComponent(dataListConfig);
+        this.layoutService.setPanel(dataListConfig);
     }
 }

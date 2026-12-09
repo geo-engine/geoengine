@@ -1,4 +1,5 @@
 import {effect, Injectable, signal, Signal} from '@angular/core';
+import OlControl from 'ol/control/Control';
 import {containsExtent as olExtentContainsExtent, getIntersection as olExtentGetIntersection} from 'ol/extent';
 import OlFeature from 'ol/Feature';
 import OlGeometry from 'ol/geom/Geometry';
@@ -233,14 +234,25 @@ export class MapService {
     }
 
     /**
-     * Trigger a zoom event at the map to an extent
+     * Adds a control to the registered map, e.g., a scale line, until `removeControl` removes it
      */
-    zoomTo(boundingBox: Extent): void {
+    addControl(control: OlControl): void {
+        this.mapComponent?.addControl(control);
+    }
+
+    removeControl(control: OlControl): void {
+        this.mapComponent?.removeControl(control);
+    }
+
+    /**
+     * Trigger a zoom event at the map to an extent, animated over `duration` milliseconds if given
+     */
+    zoomTo(boundingBox: Extent, duration?: number): void {
         if (!this.mapComponent) {
             return;
         }
 
-        this.mapComponent.zoomTo(boundingBox);
+        this.mapComponent.zoomTo(boundingBox, duration);
     }
 
     /**

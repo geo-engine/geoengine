@@ -16,8 +16,8 @@ import {NotificationService, ResultType, ResultTypes, SpatialReference, errorMes
 import {AutoCreateDatasetDict, UploadResponseDict, UUID} from '../../backend/backend.model';
 import {DialogHelpComponent} from '../../dialogs/dialog-help/dialog-help.component';
 import {MapService} from '../../map/map.service';
+import {PanelHeaderComponent} from '../../panel/panel-header/panel-header.component';
 import {ProjectService} from '../../project/project.service';
-import {SidenavHeaderComponent} from '../../sidenav/sidenav-header/sidenav-header.component';
 import {WGS_84} from '../../spatial-references/spatial-reference.service';
 import {DatasetService} from '../dataset.service';
 
@@ -35,7 +35,7 @@ enum State {
     styleUrls: ['./draw-features.component.scss'],
     changeDetection: ChangeDetectionStrategy.OnPush,
     imports: [
-        SidenavHeaderComponent,
+        PanelHeaderComponent,
         DialogHelpComponent,
         MatCard,
         MatCardHeader,

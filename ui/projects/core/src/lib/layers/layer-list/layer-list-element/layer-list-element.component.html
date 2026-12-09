@@ -13,7 +13,6 @@
                     <span class="mat-body-medium">Show Layer</span>
                 </button>
             }
-
             @if (layer().isLegendVisible) {
                 <button mat-menu-item (click)="toggleLegend(layer())">
                     <mat-icon>expand_less</mat-icon>
@@ -25,15 +24,14 @@
                     <span class="mat-body-medium">Show Legend</span>
                 </button>
             }
+            @if (layer().layerType === 'vector') {
+                <button mat-menu-item (click)="showDatatable(layer())">
+                    <mat-icon>table</mat-icon>
+                    <span class="mat-body-medium">Show Datatable</span>
+                </button>
+            }
 
-            <button mat-menu-item (click)="dialog.open(LineageGraphComponent, {data: {layer: layer()}, maxWidth: '80vw'})">
-                <mat-icon>merge_type</mat-icon>
-                <span class="mat-body-medium">Lineage</span>
-            </button>
-            <button mat-menu-item (click)="projectService.removeLayer(layer())">
-                <mat-icon>delete</mat-icon>
-                <span class="mat-body-medium">Remove</span>
-            </button>
+            <mat-divider></mat-divider>
             <button mat-menu-item (click)="dialog.open(RenameLayerComponent, {data: {layer: layer()}})">
                 <mat-icon>mode_edit</mat-icon>
                 <span class="mat-body-medium">Rename</span>
@@ -42,25 +40,35 @@
                 <mat-icon>color_lens</mat-icon>
                 <span class="mat-body-medium">Edit Symbology</span>
             </button>
+
+            <mat-divider></mat-divider>
+            <button mat-menu-item (click)="dialog.open(LineageGraphComponent, {data: {layer: layer()}, maxWidth: '80vw'})">
+                <mat-icon>merge_type</mat-icon>
+                <span class="mat-body-medium">Lineage</span>
+            </button>
             <button mat-menu-item (click)="showProvenance(layer())">
                 <mat-icon>description</mat-icon>
                 <span class="mat-body-medium">Show Provenance</span>
-            </button>
-            <button mat-menu-item (click)="showDatatable(layer())">
-                <mat-icon>table</mat-icon>
-                <span class="mat-body-medium">Show Datatable</span>
             </button>
             <button mat-menu-item (click)="copyWorkflowIdToClipboard(layer())">
                 <mat-icon>content_copy</mat-icon>
                 <span class="mat-body-medium">Copy Processing Graph Id to Clipboard</span>
             </button>
+
+            <mat-divider></mat-divider>
+            <button mat-menu-item (click)="showDownload(layer())">
+                <mat-icon>file_download</mat-icon>
+                <span class="mat-body-medium">Download Layer</span>
+            </button>
             <button mat-menu-item (click)="downloadMetadata(layer())">
                 <mat-icon>file_download</mat-icon>
                 <span class="mat-body-medium">Download Metadata</span>
             </button>
-            <button mat-menu-item (click)="showDownload(layer())">
-                <mat-icon>file_download</mat-icon>
-                <span class="mat-body-medium">Download Layer</span>
+
+            <mat-divider></mat-divider>
+            <button mat-menu-item (click)="projectService.removeLayer(layer())">
+                <mat-icon>delete</mat-icon>
+                <span class="mat-body-medium">Remove</span>
             </button>
         </mat-menu>
 
@@ -81,6 +89,7 @@
                     <button
                         mat-icon-button
                         (click)="toggleLegend(layer())"
+                        [attr.aria-label]="(layer().isLegendVisible ? 'Hide' : 'Show') + ' legend of ' + layer().name"
                         matTooltip="{{ layer().isLegendVisible ? 'Hide' : 'Show' }} Legend"
                         matTooltipPosition="after"
                         [matTooltipShowDelay]="config.DELAYS.TOOLTIP"
@@ -156,6 +165,7 @@
                         mat-icon-button
                         class="secondary_action"
                         [matMenuTriggerFor]="layerMenu"
+                        [attr.aria-label]="'Actions for layer ' + layer().name"
                         matTooltip="Layer Actions"
                         matTooltipPosition="after"
                         [matTooltipShowDelay]="config.DELAYS.TOOLTIP"
@@ -170,7 +180,7 @@
                     @case (ST.POINT) {
                         <div fxLayoutAlign="space-between stretch" fxLayout="row" class="legend no-drag">
                             <geoengine-vector-legend fxFlex="grow" [layer]="$any(layer())"> </geoengine-vector-legend>
-                            <button mat-icon-button (click)="toggleLegend(layer())">
+                            <button mat-icon-button aria-label="Hide legend" (click)="toggleLegend(layer())">
                                 <mat-icon>expand_less</mat-icon>
                             </button>
                         </div>
@@ -178,7 +188,7 @@
                     @case (ST.LINE) {
                         <div fxLayoutAlign="space-between stretch" fxLayout="row" class="legend no-drag">
                             <geoengine-vector-legend fxFlex="grow" [layer]="$any(layer())"> </geoengine-vector-legend>
-                            <button mat-icon-button (click)="toggleLegend(layer())">
+                            <button mat-icon-button aria-label="Hide legend" (click)="toggleLegend(layer())">
                                 <mat-icon>expand_less</mat-icon>
                             </button>
                         </div>
@@ -186,7 +196,7 @@
                     @case (ST.POLYGON) {
                         <div fxLayoutAlign="space-between stretch" fxLayout="row" class="legend no-drag">
                             <geoengine-vector-legend fxFlex="grow" [layer]="$any(layer())"> </geoengine-vector-legend>
-                            <button mat-icon-button (click)="toggleLegend(layer())">
+                            <button mat-icon-button aria-label="Hide legend" (click)="toggleLegend(layer())">
                                 <mat-icon>expand_less</mat-icon>
                             </button>
                         </div>
@@ -194,7 +204,7 @@
                     @case (ST.RASTER) {
                         <div class="legend raster-legend no-drag">
                             <geoengine-raster-legend [layer]="$any(layer())"></geoengine-raster-legend>
-                            <button mat-icon-button class="legend-toggle" (click)="toggleLegend(layer())">
+                            <button mat-icon-button class="legend-toggle" aria-label="Hide legend" (click)="toggleLegend(layer())">
                                 <mat-icon>expand_less</mat-icon>
                             </button>
                         </div>

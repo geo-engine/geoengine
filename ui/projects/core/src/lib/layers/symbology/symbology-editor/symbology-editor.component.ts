@@ -19,15 +19,15 @@ import {
 import {CoreConfig} from '../../../config.service';
 import {DialogHelpComponent} from '../../../dialogs/dialog-help/dialog-help.component';
 import {MapService} from '../../../map/map.service';
+import {PanelHeaderComponent} from '../../../panel/panel-header/panel-header.component';
 import {ProjectService} from '../../../project/project.service';
-import {SidenavHeaderComponent} from '../../../sidenav/sidenav-header/sidenav-header.component';
 
 @Component({
     selector: 'geoengine-symbology-editor',
     templateUrl: './symbology-editor.component.html',
     styleUrl: './symbology-editor.component.scss',
     changeDetection: ChangeDetectionStrategy.OnPush,
-    imports: [SidenavHeaderComponent, DialogHelpComponent, CommonModule, MatButton, AsyncPipe, AsyncValueDefault],
+    imports: [PanelHeaderComponent, DialogHelpComponent, CommonModule, MatButton, AsyncPipe, AsyncValueDefault],
 })
 export class SymbologyEditorComponent implements OnInit, OnDestroy {
     private readonly projectService = inject(ProjectService);

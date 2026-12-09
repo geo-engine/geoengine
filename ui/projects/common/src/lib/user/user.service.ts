@@ -67,6 +67,12 @@ export class UserService {
     readonly session = toSignal(this.session$, {initialValue: undefined});
     readonly sessionToken = computed(() => this.session()?.sessionToken);
 
+    /** Whether the user is a guest, i.e., not logged in with an email and a name */
+    readonly isGuestUser = computed(() => {
+        const user = this.session()?.user;
+        return !user?.email || !user.realName;
+    });
+
     readonly userApi = computed<UserApi>(() => {
         const sessionToken = this.sessionToken();
         if (!sessionToken) return new UserApi(); // to prevent undefined
