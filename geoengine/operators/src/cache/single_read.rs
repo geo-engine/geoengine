@@ -6,6 +6,7 @@ use std::hash::Hash;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use tokio_util::task::AbortOnDropHandle;
+use tracing::Instrument;
 
 /// Runs a read once for all concurrent callers with the same key and gives each the result, e.g.
 /// for callers that miss the same cache entry.
@@ -82,10 +83,14 @@ where
             running: self.running.clone(),
             key,
         };
-        let task = AbortOnDropHandle::new(tokio::spawn(async move {
-            let _done = done;
-            read.await
-        }));
+        // in the span of the caller that starts it, so that its spans hang below that query
+        let task = AbortOnDropHandle::new(tokio::spawn(
+            async move {
+                let _done = done;
+                read.await
+            }
+            .in_current_span(),
+        ));
         task.map(Result::ok).boxed().shared()
     }
 
@@ -111,6 +116,21 @@ impl<K: Eq + Hash, V> Drop for RunningReadGuard<K, V> {
 mod tests {
     use super::*;
     use std::sync::atomic::AtomicUsize;
+
+    /// The spawned read runs in the span of its caller, so that the read's spans hang below the
+    /// query that started it.
+    #[tokio::test]
+    async fn it_runs_a_read_in_the_span_of_its_caller() {
+        let _guard = tracing::subscriber::set_default(tracing_subscriber::registry());
+        let single_read = SingleRead::<u8, Option<&'static str>>::default();
+        let read = async { tracing::Span::current().metadata().map(tracing::Metadata::name) };
+        let name = single_read
+            .read(0, read)
+            .instrument(tracing::info_span!("single_read_caller"))
+            .await
+            .unwrap();
+        assert_eq!(name, Some("single_read_caller"));
+    }
 
     #[tokio::test]
     async fn it_runs_concurrent_reads_once_and_survives_a_cancelled_caller() {
