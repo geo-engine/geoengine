@@ -146,9 +146,7 @@ export class VectorExpressionComponent {
     readonly availableAttributes = computed(() => {
         const usedColumns = this.model().inputColumns;
         const columnTypes = this.columnTypes();
-        if (!columnTypes) {
-            return [];
-        }
+        if (!columnTypes) return [];
         return columnTypes
             .filter((columnType, columnName) => ALLOWED_EXPRESSION_COLUMN_TYPES.includes(columnType) && !usedColumns.includes(columnName))
             .entrySeq()
@@ -186,9 +184,7 @@ export class VectorExpressionComponent {
     }
 
     addColumn(): void {
-        if (this.addColumnDisabled()) {
-            return;
-        }
+        if (this.addColumnDisabled()) return;
         this.form.inputColumns().value.update((columns) => [...columns, null]);
     }
 
@@ -199,9 +195,7 @@ export class VectorExpressionComponent {
     async add(): Promise<void> {
         const {source, inputColumns, outputColumnType, outputColumnName, outputGeometryType, expression, geometryColumnName, layerName} =
             this.model();
-        if (!source) {
-            return;
-        }
+        if (!source) return;
 
         const outputColumn: OutputColumn =
             outputColumnType === 'column' ? {type: 'column', value: outputColumnName} : {type: 'geometry', value: outputGeometryType};

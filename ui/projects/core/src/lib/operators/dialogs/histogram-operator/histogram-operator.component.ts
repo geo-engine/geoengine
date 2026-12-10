@@ -118,9 +118,7 @@ export class HistogramOperatorComponent {
     private readonly layerMetadata = layerMetadataResource(this.projectService, this.layer);
     readonly attributes = computed(() => {
         const metadata = this.layerMetadata.value();
-        if (metadata instanceof RasterLayerMetadata) {
-            return metadata.bands.map((band) => band.name);
-        }
+        if (metadata instanceof RasterLayerMetadata) return metadata.bands.map((band) => band.name);
         return vectorColumns(metadata, [VectorColumnDataTypes.Float, VectorColumnDataTypes.Int]);
     });
 
@@ -143,9 +141,7 @@ export class HistogramOperatorComponent {
      */
     async add(): Promise<void> {
         const {layer, attribute, rangeType, range, autoBuckets, numberOfBuckets, name} = this.model();
-        if (!layer || attribute === null) {
-            return;
-        }
+        if (!layer || attribute === null) return;
 
         const bounds: HistogramBounds = rangeType === 'custom' ? {min: range.min ?? 0, max: range.max ?? 0} : 'data';
 

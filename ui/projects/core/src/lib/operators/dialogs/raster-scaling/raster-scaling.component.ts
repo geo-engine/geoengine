@@ -134,9 +134,7 @@ export class RasterScalingComponent {
 
     async add(): Promise<void> {
         const {layer, slope, offset, scaleType, name} = this.model();
-        if (!layer) {
-            return;
-        }
+        if (!layer) return;
 
         try {
             const inputWorkflow = await this.projectService.getProcessingGraph(layer.workflowId);

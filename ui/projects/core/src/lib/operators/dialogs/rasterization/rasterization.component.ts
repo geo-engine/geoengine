@@ -114,9 +114,7 @@ export class RasterizationComponent {
 
     async add(): Promise<void> {
         const {layer, name} = this.model();
-        if (!layer) {
-            return;
-        }
+        if (!layer) return;
 
         try {
             const [points] = await this.projectService.getAutomaticallyProjectedOperatorsFromLayers([layer]);

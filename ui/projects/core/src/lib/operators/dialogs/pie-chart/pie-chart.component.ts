@@ -92,9 +92,7 @@ export class PieChartComponent {
      */
     async add(): Promise<void> {
         const {layer, type, attribute: columnName, donut, name} = this.model();
-        if (!(layer instanceof VectorLayer) || !columnName) {
-            return;
-        }
+        if (!(layer instanceof VectorLayer) || !columnName) return;
 
         try {
             const inputWorkflow = await this.projectService.getProcessingGraph(layer.workflowId);

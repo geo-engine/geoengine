@@ -188,14 +188,10 @@ export class RasterStackerComponent {
         defaultValue: [] as Array<RasterLayerMetadata>,
         params: () => ({inputs: this.inputs.hasValue() ? this.inputs.value() : undefined, spatialReference: this.spatialReference()}),
         loader: async ({params: {inputs, spatialReference}}): Promise<Array<RasterLayerMetadata>> => {
-            if (!inputs) {
-                return [];
-            }
+            if (!inputs) return [];
             return await Promise.all(
                 inputs.operators.map(async (operator, i) => {
-                    if (inputs.metadata[i].spatialReference.srsString === spatialReference) {
-                        return inputs.metadata[i];
-                    }
+                    if (inputs.metadata[i].spatialReference.srsString === spatialReference) return inputs.metadata[i];
                     const workflowId = await this.projectService.registerProcessingGraph({
                         type: 'Raster',
                         operator: {type: 'Reprojection', params: {targetSpatialReference: spatialReference}, sources: {source: operator}},
@@ -256,9 +252,7 @@ export class RasterStackerComponent {
             untracked(() => {
                 this.form.renameValues().value.set(defaultRenameValues(renameBands, metadata));
 
-                if (metadata.length === 0) {
-                    return;
-                }
+                if (metadata.length === 0) return;
                 const {dataType, spatialReference} = this.model();
                 if (!dataType || !metadata.some((input) => input.dataType === dataType)) {
                     this.form.dataType().value.set(metadata[0].dataType);
@@ -324,9 +318,7 @@ export class RasterStackerComponent {
                     reprojectedMetadata[index].spatialGrid.spatialGrid,
                     regrid,
                 );
-                if (inputs.metadata[index].dataType === dataType) {
-                    return regridded;
-                }
+                if (inputs.metadata[index].dataType === dataType) return regridded;
                 return {
                     type: 'RasterTypeConversion',
                     params: {outputDataType: dataType.getCode()},

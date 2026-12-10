@@ -73,9 +73,7 @@ export class LineSimplificationComponent {
 
     async add(): Promise<void> {
         const {layer, algorithm, epsilon, name} = this.model();
-        if (!(layer instanceof VectorLayer) || epsilon === null) {
-            return;
-        }
+        if (!(layer instanceof VectorLayer) || epsilon === null) return;
 
         try {
             const sourceWorkflow = await this.projectService.getProcessingGraph(layer.workflowId);

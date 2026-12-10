@@ -96,9 +96,7 @@ export class InterpolationComponent {
 
     async add(): Promise<void> {
         const {layer, interpolation, outputResolution, outputResolutionX, outputResolutionY, name} = this.model();
-        if (!layer || outputResolutionX === null || outputResolutionY === null) {
-            return;
-        }
+        if (!layer || outputResolutionX === null || outputResolutionY === null) return;
 
         try {
             const inputWorkflow = await this.projectService.getProcessingGraph(layer.workflowId);

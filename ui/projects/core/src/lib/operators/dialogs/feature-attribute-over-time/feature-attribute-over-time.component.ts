@@ -95,9 +95,7 @@ export class FeatureAttributeOvertimeComponent {
 
     async add(): Promise<void> {
         const {layer, idAttribute, valueAttribute, name} = this.model();
-        if (!layer || !idAttribute || !valueAttribute) {
-            return;
-        }
+        if (!layer || !idAttribute || !valueAttribute) return;
 
         try {
             const inputWorkflow = await this.projectService.getProcessingGraph(layer.workflowId);

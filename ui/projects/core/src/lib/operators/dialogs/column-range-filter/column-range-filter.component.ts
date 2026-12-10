@@ -145,17 +145,13 @@ export class ColumnRangeFilterComponent {
                         const attribute = ctx.valueOf(filter.attribute);
                         const minimum = ctx.valueOf(range.min);
                         const maximum = ctx.value();
-                        if (minimum === '' || maximum === '') {
-                            return null;
-                        }
+                        if (minimum === '' || maximum === '') return null;
                         if (!this.isNumericalAttribute(attribute)) {
                             return minimum > maximum
                                 ? {kind: 'minOverMaxStr', message: 'The minimum must be alphabetically before the maximum.'}
                                 : null;
                         }
-                        if (!isNumber(maximum)) {
-                            return {kind: 'noFiniteNumber', message: 'Please specify a number.'};
-                        }
+                        if (!isNumber(maximum)) return {kind: 'noFiniteNumber', message: 'Please specify a number.'};
                         return isNumber(minimum) && Number(minimum) > Number(maximum)
                             ? {kind: 'minOverMax', message: 'The maximum must be greater or equal to the minimum.'}
                             : null;
@@ -194,9 +190,7 @@ export class ColumnRangeFilterComponent {
             const time = this.projectService.time();
             const spatialReference = this.projectService.spatialReference();
             const attributes = this.histogramAttributes();
-            if (!layer || !time || !spatialReference || attributes.length === 0) {
-                return undefined;
-            }
+            if (!layer || !time || !spatialReference || attributes.length === 0) return undefined;
             return {layer, time, spatialReference, attributes, viewport: this.mapService.viewportSize()};
         },
         loader: async ({
@@ -240,9 +234,7 @@ export class ColumnRangeFilterComponent {
 
     /** The histogram of the attribute of a filter, if it is numeric and loaded */
     histogram(attribute: string | null): VegaChartData | undefined {
-        if (attribute === null || !this.histogramsResource.hasValue()) {
-            return undefined;
-        }
+        if (attribute === null || !this.histogramsResource.hasValue()) return undefined;
         return this.histogramsResource.value()?.get(attribute);
     }
 
@@ -268,9 +260,7 @@ export class ColumnRangeFilterComponent {
     }
 
     updateBounds(selection: HistogramSelection | null, filterIndex: number, rangeIndex: number): void {
-        if (selection?.binStart?.length !== 2) {
-            return;
-        }
+        if (selection?.binStart?.length !== 2) return;
 
         const [min, max] = selection.binStart;
         this.form.filters[filterIndex].ranges[rangeIndex]().value.set({min: min.toString(), max: max.toString()});
@@ -287,9 +277,7 @@ export class ColumnRangeFilterComponent {
     async add(): Promise<void> {
         const {layer, filters, name} = this.model();
         const metadata = this.layerMetadata.value();
-        if (!layer || !metadata) {
-            return;
-        }
+        if (!layer || !metadata) return;
 
         try {
             const inputWorkflow = await this.projectService.getProcessingGraph(layer.workflowId);

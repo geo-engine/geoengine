@@ -152,9 +152,7 @@ export class RasterVectorJoinComponent {
 
     async add(): Promise<void> {
         const {vectorLayer, rasterLayers, name, ...model} = this.model();
-        if (!vectorLayer || rasterLayers.length === 0) {
-            return;
-        }
+        if (!vectorLayer || rasterLayers.length === 0) return;
 
         const params: RasterVectorJoinParameters = {
             names: this.columnNames(),
@@ -253,15 +251,9 @@ export function columnNameErrors(
             : values.map((value) => [value]);
 
     return values.map((value, i) => {
-        if (columnNamesType === 'names' && value.trim().length === 0) {
-            return 'The name must be non-empty';
-        }
-        if (newColumns[i].some((column) => existingColumns.includes(column))) {
-            return 'Conflict with existing column names';
-        }
-        if (newColumns.some((columns, j) => j !== i && columns.some((column) => newColumns[i].includes(column)))) {
-            return 'Duplicate Name';
-        }
+        if (columnNamesType === 'names' && value.trim().length === 0) return 'The name must be non-empty';
+        if (newColumns[i].some((column) => existingColumns.includes(column))) return 'Conflict with existing column names';
+        if (newColumns.some((columns, j) => j !== i && columns.some((column) => newColumns[i].includes(column)))) return 'Duplicate Name';
         return undefined;
     });
 }

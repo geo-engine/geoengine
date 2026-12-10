@@ -93,12 +93,8 @@ export class TimeShiftComponent {
             required(path.value);
             validate(path.value, ({value}) => {
                 const step = value();
-                if (step === null) {
-                    return null;
-                }
-                if (step === 0) {
-                    return {kind: 'valueIsZero', message: 'The step size must not be zero.'};
-                }
+                if (step === null) return null;
+                if (step === 0) return {kind: 'valueIsZero', message: 'The step size must not be zero.'};
                 return Number.isInteger(step) ? null : {kind: 'notAnInteger', message: 'The step size must be an integer.'};
             });
 
@@ -122,9 +118,7 @@ export class TimeShiftComponent {
     async add(): Promise<void> {
         const {source, name} = this.model();
         const params = this.timeShiftParams();
-        if (!source || !params) {
-            return;
-        }
+        if (!source || !params) return;
 
         try {
             const inputWorkflow = await this.projectService.getProcessingGraph(source.workflowId);

@@ -92,9 +92,7 @@ export class MeanRasterPixelValuesOverTimeDialogComponent {
      */
     async add(): Promise<void> {
         const {layer, timePosition, area, name} = this.model();
-        if (!layer) {
-            return;
-        }
+        if (!layer) return;
 
         try {
             const inputWorkflow = await this.projectService.getProcessingGraph(layer.workflowId);

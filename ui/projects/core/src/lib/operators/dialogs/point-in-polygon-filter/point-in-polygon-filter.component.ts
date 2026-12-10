@@ -70,9 +70,7 @@ export class PointInPolygonFilterOperatorComponent {
 
     async add(): Promise<void> {
         const {pointLayer, polygonLayer, name} = this.model();
-        if (!pointLayer || !polygonLayer) {
-            return;
-        }
+        if (!pointLayer || !polygonLayer) return;
 
         try {
             const [points, polygons] = await this.projectService.getAutomaticallyProjectedOperatorsFromLayers([pointLayer, polygonLayer]);

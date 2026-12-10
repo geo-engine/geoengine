@@ -76,9 +76,7 @@ export class ClassHistogramOperatorComponent {
         (path) => {
             required(path.layer);
             validate(path.layer, ({value}) => {
-                if (!value()) {
-                    return null;
-                }
+                if (!value()) return null;
                 const metadata = this.layerMetadata.value();
                 if (!metadata) {
                     // the layer reports the error of its metadata already
@@ -90,9 +88,7 @@ export class ClassHistogramOperatorComponent {
             validate(path.attribute, ({value}) => {
                 const metadata = this.layerMetadata.value();
                 const attribute = value();
-                if (!(metadata instanceof VectorLayerMetadata) || !attribute) {
-                    return null;
-                }
+                if (!(metadata instanceof VectorLayerMetadata) || !attribute) return null;
                 return metadata.measurements.get(attribute) instanceof ClassificationMeasurement ? null : {kind: NON_CATEGORICAL};
             });
             required(path.name);
@@ -134,9 +130,7 @@ export class ClassHistogramOperatorComponent {
      */
     async add(): Promise<void> {
         const {layer, attribute, name} = this.model();
-        if (!layer) {
-            return;
-        }
+        if (!layer) return;
 
         try {
             const inputWorkflow = await this.projectService.getProcessingGraph(layer.workflowId);
@@ -163,11 +157,7 @@ export class ClassHistogramOperatorComponent {
  * Whether the layer has any categorical band or column.
  */
 function hasCategoricalInput(metadata: LayerMetadata): boolean {
-    if (metadata instanceof RasterLayerMetadata) {
-        return metadata.bands.some((band) => band.measurement.type === 'classification');
-    }
-    if (!(metadata instanceof VectorLayerMetadata)) {
-        return false;
-    }
+    if (metadata instanceof RasterLayerMetadata) return metadata.bands.some((band) => band.measurement.type === 'classification');
+    if (!(metadata instanceof VectorLayerMetadata)) return false;
     return metadata.measurements.some((measurement) => measurement instanceof ClassificationMeasurement);
 }

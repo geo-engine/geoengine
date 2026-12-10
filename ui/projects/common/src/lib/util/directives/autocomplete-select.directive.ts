@@ -16,9 +16,7 @@ export class AutocompleteSelectDirective<T> {
     readonly filteredValues = computed(() => {
         const searchTerm = this.filter().toLowerCase();
         const allValues = this.allValues();
-        if (!searchTerm) {
-            return allValues;
-        }
+        if (!searchTerm) return allValues;
         const searchPredicate = this.searchPredicate();
         return allValues.filter((value: T) => searchPredicate(searchTerm, value));
     });

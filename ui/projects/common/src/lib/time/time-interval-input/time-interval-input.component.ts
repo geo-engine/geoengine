@@ -66,9 +66,7 @@ export class TimeIntervalInputComponent implements ControlValueAccessor, Validat
         effect(() => {
             const value = this.model();
             const onChange = this.onChange();
-            if (!onChange || value === this.lastValue) {
-                return;
-            }
+            if (!onChange || value === this.lastValue) return;
             this.lastValue = value;
             untracked(() => onChange(value));
         });

@@ -121,18 +121,10 @@ export class ColorMapSelectorComponent {
         const {colorMap, colorMapSteps, colorMapReverseColors, bounds} = this.model();
         const {min, max} = bounds;
 
-        if (!colorMap || min === null || max === null) {
-            return undefined;
-        }
-        if (colorMapSteps > this.maxColormapSteps()) {
-            return undefined;
-        }
-        if (min >= max) {
-            return undefined;
-        }
-        if (this.scale() === 'logarithmic' && min <= 0) {
-            return undefined;
-        }
+        if (!colorMap || min === null || max === null) return undefined;
+        if (colorMapSteps > this.maxColormapSteps()) return undefined;
+        if (min >= max) return undefined;
+        if (this.scale() === 'logarithmic' && min <= 0) return undefined;
 
         return {colorMap, colorMapSteps, colorMapReverseColors, bounds: {min, max}};
     });
@@ -152,9 +144,7 @@ export class ColorMapSelectorComponent {
      */
     applyChanges(): void {
         const breakpoints = this.breakpoints();
-        if (!breakpoints) {
-            return;
-        }
+        if (!breakpoints) return;
 
         this.breakpointsChange.emit(breakpoints);
     }

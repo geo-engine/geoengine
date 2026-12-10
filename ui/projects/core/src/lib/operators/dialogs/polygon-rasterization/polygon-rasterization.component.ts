@@ -91,12 +91,8 @@ interface PolygonRasterizationModel extends Omit<PolygonRasterizationFormValues,
  */
 function formValues(model: PolygonRasterizationModel): PolygonRasterizationFormValues | undefined {
     const {resolutionX, resolutionY, originX, originY, constant, step, outputType} = model;
-    if (resolutionX === null || resolutionY === null || originX === null || originY === null) {
-        return undefined;
-    }
-    if ((model.valueMode === 'constant' && constant === null) || (model.timeMode === 'regular' && step === null)) {
-        return undefined;
-    }
+    if (resolutionX === null || resolutionY === null || originX === null || originY === null) return undefined;
+    if ((model.valueMode === 'constant' && constant === null) || (model.timeMode === 'regular' && step === null)) return undefined;
     return {
         ...model,
         resolutionX,
@@ -310,9 +306,7 @@ export class PolygonRasterizationComponent {
     /** The numeric and categorical columns of the selected layer, which can be burned into the raster */
     readonly columns = computed(() => {
         const metadata = this.layerMetadata.value();
-        if (!(metadata instanceof VectorLayerMetadata)) {
-            return [];
-        }
+        if (!(metadata instanceof VectorLayerMetadata)) return [];
         return metadata.dataTypes
             .filter((columnType) => columnType.isNumeric || columnType === VectorColumnDataTypes.Category)
             .keySeq()
@@ -364,9 +358,7 @@ export class PolygonRasterizationComponent {
     async add(): Promise<void> {
         const model = this.model();
         const values = formValues(model);
-        if (!model.layer || !values) {
-            return;
-        }
+        if (!model.layer || !values) return;
 
         try {
             const polygons = await this.projectService.getProcessingGraph(model.layer.workflowId);

@@ -120,9 +120,7 @@ export class UploadComponent {
 
     async upload(): Promise<void> {
         const files = this.selectedFiles();
-        if (!files.length) {
-            return;
-        }
+        if (!files.length) return;
 
         this.progress.set(0);
         try {
@@ -157,9 +155,7 @@ export class UploadComponent {
 
     async submitCreate(): Promise<void> {
         const uploadId = this.uploadId();
-        if (!uploadId) {
-            return;
-        }
+        if (!uploadId) return;
 
         const formDataset = this.nameDescription();
 

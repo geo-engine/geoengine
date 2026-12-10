@@ -88,9 +88,7 @@ export class ScatterplotOperatorComponent {
      */
     async add(): Promise<void> {
         const {layer, columnX, columnY, name} = this.model();
-        if (!(layer instanceof VectorLayer) || !columnX || !columnY) {
-            return;
-        }
+        if (!(layer instanceof VectorLayer) || !columnX || !columnY) return;
 
         try {
             const inputWorkflow = await this.projectService.getProcessingGraph(layer.workflowId);

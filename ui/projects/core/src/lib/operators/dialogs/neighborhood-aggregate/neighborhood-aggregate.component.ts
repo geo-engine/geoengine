@@ -209,9 +209,7 @@ export class NeighborhoodAggregateComponent {
 
     private kernel(): NeighborhoodKernel | undefined {
         const {neighborhoodType, weights, dimensions} = this.model();
-        if (neighborhoodError(neighborhoodType, weights, dimensions)) {
-            return undefined;
-        }
+        if (neighborhoodError(neighborhoodType, weights, dimensions)) return undefined;
         switch (neighborhoodType) {
             case 'weightsMatrix':
                 return {type: 'weightsMatrix', weights: weights.map((row) => row.map((weight) => weight ?? 0))};
@@ -335,8 +333,6 @@ export function neighborhoodError(
     if (rows % 2 === 0 || cols % 2 === 0) {
         return 'Dimensions must be odd';
     }
-    if (values.some((value) => value === null || !Number.isFinite(value))) {
-        return 'Some values are missing or no numbers';
-    }
+    if (values.some((value) => value === null || !Number.isFinite(value))) return 'Some values are missing or no numbers';
     return undefined;
 }

@@ -114,9 +114,7 @@ export class BoxPlotOperatorComponent {
      */
     async add(): Promise<void> {
         const {layer, columnNames, name} = this.model();
-        if (!layer) {
-            return;
-        }
+        if (!layer) return;
 
         // for rasters, select all bands
         const attributes: AttributeSelection = layer.isVectorLayer

@@ -166,9 +166,7 @@ export class ExpressionOperatorComponent {
             const firstBand = this.bandVariables().at(0);
             untracked(() => {
                 const expression = this.form.expression().value;
-                if (!firstBand || expression() !== this.suggestedExpression) {
-                    return;
-                }
+                if (!firstBand || expression() !== this.suggestedExpression) return;
                 this.suggestedExpression = `1 * ${firstBand.variable}`;
                 expression.set(this.suggestedExpression);
             });

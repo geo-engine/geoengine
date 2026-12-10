@@ -153,9 +153,7 @@ export class TemporalRasterAggregationComponent {
             dataType,
             name,
         } = this.model();
-        if (!layer || windowSize === null) {
-            return;
-        }
+        if (!layer || windowSize === null) return;
 
         const aggregationParams: Aggregation =
             aggregation === 'percentileEstimate'

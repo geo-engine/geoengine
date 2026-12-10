@@ -76,9 +76,7 @@ export class RasterTypeConversionComponent {
 
     async add(): Promise<void> {
         const {layer, dataType, name} = this.model();
-        if (!(layer instanceof RasterLayer)) {
-            return;
-        }
+        if (!(layer instanceof RasterLayer)) return;
 
         try {
             const inputWorkflow = await this.projectService.getProcessingGraph(layer.workflowId);
