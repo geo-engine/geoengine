@@ -1,5 +1,5 @@
 import {DataSource} from '@angular/cdk/collections';
-import {AfterViewInit, Component, OnChanges, SimpleChanges, inject, input, signal, viewChild, ChangeDetectionStrategy} from '@angular/core';
+import {AfterViewInit, Component, effect, inject, input, signal, untracked, viewChild, ChangeDetectionStrategy} from '@angular/core';
 import {FormControl, FormGroup, Validators, FormsModule, ReactiveFormsModule} from '@angular/forms';
 import {MatOption} from '@angular/material/autocomplete';
 import {MatIconButton, MatButton} from '@angular/material/button';
@@ -61,7 +61,7 @@ export interface PermissionForm {
         MatProgressSpinner,
     ],
 })
-export class PermissionsComponent implements AfterViewInit, OnChanges {
+export class PermissionsComponent implements AfterViewInit {
     private readonly permissionsService = inject(PermissionsService);
     private readonly userService = inject(UserService);
     private readonly snackBar = inject(MatSnackBar);
@@ -81,6 +81,15 @@ export class PermissionsComponent implements AfterViewInit, OnChanges {
 
     source!: PermissionDataSource;
 
+    constructor() {
+        // the permissions of another resource
+        effect(() => {
+            this.resourceType();
+            this.resourceId();
+            untracked(() => this.setUpSource());
+        });
+    }
+
     /** Only an owner can remove permissions */
     get displayedColumns(): Array<string> {
         return this.source?.isOwner() ? OWNER_COLUMNS : READER_COLUMNS;
@@ -91,12 +100,6 @@ export class PermissionsComponent implements AfterViewInit, OnChanges {
             .page.pipe(tap(() => this.loadPermissionsPage()))
             .subscribe();
         this.setUpSource();
-    }
-
-    ngOnChanges(changes: SimpleChanges): void {
-        if (changes.resourceId || changes.resourceType) {
-            this.setUpSource();
-        }
     }
 
     async removePermission(permission: PermissionListing): Promise<void> {

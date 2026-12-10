@@ -1,4 +1,4 @@
-import {Component, OnChanges, signal, SimpleChanges, WritableSignal, inject, input, output, ChangeDetectionStrategy} from '@angular/core';
+import {Component, effect, signal, untracked, WritableSignal, inject, input, output, ChangeDetectionStrategy} from '@angular/core';
 import {FormArray, FormControl, FormGroup, Validators, FormsModule, ReactiveFormsModule} from '@angular/forms';
 import {MatIconButton, MatButton} from '@angular/material/button';
 import {MatCard, MatCardHeader, MatCardTitle, MatCardContent} from '@angular/material/card';
@@ -39,7 +39,7 @@ export interface CollectionForm {
         PermissionsComponent,
     ],
 })
-export class LayerCollectionEditorComponent implements OnChanges {
+export class LayerCollectionEditorComponent {
     private readonly layersService = inject(LayersService);
     private readonly confirmationService = inject(ConfirmationService);
     private readonly snackBar = inject(MatSnackBar);
@@ -63,10 +63,11 @@ export class LayerCollectionEditorComponent implements OnChanges {
     selectedLayer?: LayerListing;
     selectedCollection?: LayerCollectionListing;
 
-    ngOnChanges(changes: SimpleChanges): void {
-        if (changes.collectionListing) {
-            void this.loadCollection(this.collectionListing());
-        }
+    constructor() {
+        effect(() => {
+            const collectionListing = this.collectionListing();
+            untracked(() => void this.loadCollection(collectionListing));
+        });
     }
 
     private async loadCollection(collectionListing: LayerCollectionListing): Promise<void> {

@@ -1,17 +1,21 @@
 /* These are legacy directives for angular flex layout */
 /* eslint-disable @angular-eslint/directive-selector */
 
-import {Directive, ElementRef, OnChanges, inject, input} from '@angular/core';
+import {Directive, ElementRef, effect, inject, input} from '@angular/core';
 
 @Directive({
     selector: '[fxFlex]',
 })
-export class FxFlexDirective implements OnChanges {
+export class FxFlexDirective {
     private el = inject<ElementRef<HTMLElement>>(ElementRef);
 
     readonly fxFlex = input<'0.5rem' | '1rem' | '4rem' | 'grow' | ''>('');
 
-    ngOnChanges(): void {
+    constructor() {
+        effect(() => this.applyStyle());
+    }
+
+    private applyStyle(): void {
         const fxFlex = this.fxFlex();
         if (fxFlex === '') {
             this.el.nativeElement.style.flex = '1 1 0%';
@@ -32,12 +36,16 @@ export class FxFlexDirective implements OnChanges {
 @Directive({
     selector: '[fxLayout]',
 })
-export class FxLayoutDirective implements OnChanges {
+export class FxLayoutDirective {
     private el = inject<ElementRef<HTMLElement>>(ElementRef);
 
     readonly fxLayout = input<'row' | 'row wrap' | 'column' | 'row-reverse'>('row');
 
-    ngOnChanges(): void {
+    constructor() {
+        effect(() => this.applyStyle());
+    }
+
+    private applyStyle(): void {
         this.el.nativeElement.style.display = 'flex';
 
         switch (this.fxLayout()) {
@@ -61,12 +69,16 @@ export class FxLayoutDirective implements OnChanges {
 @Directive({
     selector: '[fxLayoutGap]',
 })
-export class FxLayoutGapDirective implements OnChanges {
+export class FxLayoutGapDirective {
     private el = inject<ElementRef<HTMLElement>>(ElementRef);
 
     readonly fxLayoutGap = input<'0.5rem' | '1rem'>('1rem');
 
-    ngOnChanges(): void {
+    constructor() {
+        effect(() => this.applyStyle());
+    }
+
+    private applyStyle(): void {
         switch (this.fxLayoutGap()) {
             case '0.5rem':
                 this.el.nativeElement.style.columnGap = '0.5rem';
@@ -81,7 +93,7 @@ export class FxLayoutGapDirective implements OnChanges {
 @Directive({
     selector: '[fxLayoutAlign]',
 })
-export class FxLayoutAlignDirective implements OnChanges {
+export class FxLayoutAlignDirective {
     private el = inject<ElementRef<HTMLElement>>(ElementRef);
 
     readonly fxLayoutAlign = input<
@@ -98,7 +110,11 @@ export class FxLayoutAlignDirective implements OnChanges {
         | 'start stretch'
     >('start center');
 
-    ngOnChanges(): void {
+    constructor() {
+        effect(() => this.applyStyle());
+    }
+
+    private applyStyle(): void {
         switch (this.fxLayoutAlign()) {
             case 'start center':
                 this.el.nativeElement.style.justifyContent = 'flex-start';

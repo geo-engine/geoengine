@@ -1,4 +1,4 @@
-import {ChangeDetectionStrategy, ChangeDetectorRef, Component, OnChanges, SimpleChanges, inject, input} from '@angular/core';
+import {ChangeDetectionStrategy, ChangeDetectorRef, Component, effect, inject, input, untracked} from '@angular/core';
 import {
     AbstractControl,
     FormArray,
@@ -80,7 +80,7 @@ export interface RasterResultDescriptorForm {
         GdalDatasetParametersComponent,
     ],
 })
-export class GdalMetadataListComponent implements OnChanges {
+export class GdalMetadataListComponent {
     private readonly datasetsService = inject(DatasetsService);
     private readonly snackBar = inject(MatSnackBar);
     private readonly changeDetectorRef = inject(ChangeDetectorRef);
@@ -97,11 +97,11 @@ export class GdalMetadataListComponent implements OnChanges {
 
     selectedTimeSlice = 0;
 
-    ngOnChanges(changes: SimpleChanges): void {
-        const metaData = this.metaData();
-        if (changes.metaData && metaData) {
-            this.setUpFormFromMetaData(metaData);
-        }
+    constructor() {
+        effect(() => {
+            const metaData = this.metaData();
+            if (metaData) untracked(() => this.setUpFormFromMetaData(metaData));
+        });
     }
 
     addTimeSlicePlaceholder(): void {

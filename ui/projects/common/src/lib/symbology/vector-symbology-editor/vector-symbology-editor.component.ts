@@ -1,4 +1,4 @@
-import {Component, ChangeDetectionStrategy, OnChanges, SimpleChanges, OnInit, inject, input, output, signal} from '@angular/core';
+import {Component, ChangeDetectionStrategy, effect, inject, input, output, signal, untracked} from '@angular/core';
 import {FormsModule} from '@angular/forms';
 import {MatOption} from '@angular/material/autocomplete';
 import {MatCard, MatCardHeader, MatCardAvatar, MatCardTitle, MatCardContent} from '@angular/material/card';
@@ -52,7 +52,7 @@ import {
         MatOption,
     ],
 })
-export class VectorSymbologyEditorComponent implements OnChanges, OnInit {
+export class VectorSymbologyEditorComponent {
     private readonly processingGraphsService = inject(ProcessingGraphsService);
 
     readonly symbologyWorkflow = input.required<SymbologyWorkflow<VectorSymbology>>();
@@ -67,21 +67,16 @@ export class VectorSymbologyEditorComponent implements OnChanges, OnInit {
     readonly numericAttributes = signal<Array<string>>([]);
     readonly allAttributes = signal<Array<string>>([]);
 
-    ngOnChanges(changes: SimpleChanges): void {
-        const symbologyWorkflow = this.symbologyWorkflow();
-        if (changes.symbologyWorkflow && symbologyWorkflow) {
-            this.currentSymbology = symbologyWorkflow.symbology.clone();
-            this.showFillColorEditor =
-                this.currentSymbology instanceof PointSymbology ||
-                this.currentSymbology instanceof ClusteredPointSymbology ||
-                this.currentSymbology instanceof PolygonSymbology;
-            this.showRadiusEditor = this.currentSymbology instanceof PointSymbology;
-            void this.initializeAttributes();
-        }
+    constructor() {
+        // runs before the template is checked, so that the template has a symbology
+        effect(() => {
+            const symbologyWorkflow = this.symbologyWorkflow();
+            untracked(() => this.setUp(symbologyWorkflow));
+        });
     }
 
-    ngOnInit(): void {
-        this.currentSymbology = this.symbologyWorkflow().symbology.clone();
+    private setUp(symbologyWorkflow: SymbologyWorkflow<VectorSymbology>): void {
+        this.currentSymbology = symbologyWorkflow.symbology.clone();
         this.showFillColorEditor =
             this.currentSymbology instanceof PointSymbology ||
             this.currentSymbology instanceof ClusteredPointSymbology ||

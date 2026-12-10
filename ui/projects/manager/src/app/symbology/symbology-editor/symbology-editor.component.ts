@@ -1,4 +1,4 @@
-import {Component, OnChanges, SimpleChanges, inject, input, model, viewChild, ChangeDetectionStrategy} from '@angular/core';
+import {Component, inject, input, linkedSignal, viewChild, ChangeDetectionStrategy} from '@angular/core';
 import {MatButton} from '@angular/material/button';
 import {MatSnackBar} from '@angular/material/snack-bar';
 import {
@@ -21,53 +21,46 @@ import {AppConfig} from '../../app-config.service';
     changeDetection: ChangeDetectionStrategy.OnPush,
     imports: [CommonModule, MatButton],
 })
-export class SymbologyEditorComponent implements OnChanges {
+export class SymbologyEditorComponent {
     private readonly datasetsService = inject(DatasetsService);
     private readonly snackBar = inject(MatSnackBar);
     private readonly config = inject(AppConfig);
 
     readonly workflowId = input.required<UUID>();
     readonly datasetName = input<string>();
-    readonly rasterSymbology = model<RasterSymbology>();
-    readonly vectorSymbology = model<VectorSymbology>();
+    readonly rasterSymbology = input<RasterSymbology>();
+    readonly vectorSymbology = input<VectorSymbology>();
 
     readonly rasterSymbologyEditorComponent = viewChild(RasterSymbologyEditorComponent);
     readonly vectorSymbologyEditorComponent = viewChild(VectorSymbologyEditorComponent);
 
-    rasterSymbologyWorkflow?: SymbologyWorkflow<RasterSymbology> = undefined;
-    vectorSymbologyWorkflow?: SymbologyWorkflow<VectorSymbology> = undefined;
+    /** The symbologies with the changes of the user, which start again from the inputs when they change */
+    private readonly editedRasterSymbology = linkedSignal(() => this.rasterSymbology());
+    private readonly editedVectorSymbology = linkedSignal(() => this.vectorSymbology());
 
-    unappliedChanges = false;
+    /** The symbologies the editors start from: the input or the last applied one */
+    readonly rasterSymbologyWorkflow = linkedSignal((): SymbologyWorkflow<RasterSymbology> | undefined => {
+        const symbology = this.rasterSymbology();
+        return symbology ? {symbology, workflowId: this.workflowId()} : undefined;
+    });
+    readonly vectorSymbologyWorkflow = linkedSignal((): SymbologyWorkflow<VectorSymbology> | undefined => {
+        const symbology = this.vectorSymbology();
+        return symbology ? {symbology, workflowId: this.workflowId()} : undefined;
+    });
 
-    ngOnChanges(changes: SimpleChanges): void {
-        if (changes.workflowId || changes.rasterSymbology || changes.vectorSymbology) {
-            this.setUp();
-        }
-    }
-
-    setUp(): void {
-        const rasterSymbology = this.rasterSymbology();
-        if (rasterSymbology) {
-            this.rasterSymbologyWorkflow = {symbology: rasterSymbology, workflowId: this.workflowId()};
-        } else {
-            this.rasterSymbologyWorkflow = undefined;
-        }
-
-        const vectorSymbology = this.vectorSymbology();
-        if (vectorSymbology) {
-            this.vectorSymbologyWorkflow = {symbology: vectorSymbology, workflowId: this.workflowId()};
-        } else {
-            this.vectorSymbologyWorkflow = undefined;
-        }
-        this.unappliedChanges = false;
-    }
+    readonly unappliedChanges = linkedSignal(() => {
+        this.workflowId();
+        this.rasterSymbology();
+        this.vectorSymbology();
+        return false;
+    });
 
     applyChanges(): void {
-        if (this.rasterSymbology()) {
+        if (this.editedRasterSymbology()) {
             void this.updateRasterSymbology();
         }
 
-        if (this.vectorSymbology()) {
+        if (this.editedVectorSymbology()) {
             void this.updateVectorSymbology();
         }
     }
@@ -76,30 +69,31 @@ export class SymbologyEditorComponent implements OnChanges {
         const rasterSymbologyEditorComponent = this.rasterSymbologyEditorComponent();
         if (rasterSymbologyEditorComponent) {
             rasterSymbologyEditorComponent.resetChanges();
-            this.unappliedChanges = false;
+            this.editedRasterSymbology.set(this.rasterSymbologyWorkflow()?.symbology);
+            this.unappliedChanges.set(false);
         }
     }
 
     changeRasterSymbology(symbology: RasterSymbology): void {
-        this.rasterSymbology.set(symbology);
-        this.unappliedChanges = true;
+        this.editedRasterSymbology.set(symbology);
+        this.unappliedChanges.set(true);
     }
 
     changeVectorSymbology(symbology: VectorSymbology): void {
-        this.vectorSymbology.set(symbology);
-        this.unappliedChanges = true;
+        this.editedVectorSymbology.set(symbology);
+        this.unappliedChanges.set(true);
     }
 
     async updateRasterSymbology(): Promise<void> {
         const datasetName = this.datasetName();
-        const rasterSymbology = this.rasterSymbology();
+        const rasterSymbology = this.editedRasterSymbology();
         if (datasetName && rasterSymbology) {
             try {
                 await this.datasetsService.updateSymbology(datasetName, rasterSymbology.toDict());
 
-                this.rasterSymbologyWorkflow = {symbology: rasterSymbology, workflowId: this.workflowId()};
+                this.rasterSymbologyWorkflow.set({symbology: rasterSymbology, workflowId: this.workflowId()});
 
-                this.unappliedChanges = false;
+                this.unappliedChanges.set(false);
                 this.snackBar.open('Symbology successfully updated.', 'Close', {duration: this.config.DEFAULTS.SNACKBAR_DURATION});
             } catch (error) {
                 const errorMessage = await GeoEngineError.toText(error, 'Updating symbology failed.');
@@ -110,14 +104,14 @@ export class SymbologyEditorComponent implements OnChanges {
 
     async updateVectorSymbology(): Promise<void> {
         const datasetName = this.datasetName();
-        const vectorSymbology = this.vectorSymbology();
+        const vectorSymbology = this.editedVectorSymbology();
         if (datasetName && vectorSymbology) {
             try {
                 await this.datasetsService.updateSymbology(datasetName, vectorSymbology.toDict());
 
-                this.vectorSymbologyWorkflow = {symbology: vectorSymbology, workflowId: this.workflowId()};
+                this.vectorSymbologyWorkflow.set({symbology: vectorSymbology, workflowId: this.workflowId()});
 
-                this.unappliedChanges = false;
+                this.unappliedChanges.set(false);
                 this.snackBar.open('Symbology successfully updated.', 'Close', {duration: this.config.DEFAULTS.SNACKBAR_DURATION});
             } catch (error) {
                 const errorMessage = await GeoEngineError.toText(error, 'Updating symbology failed.');
