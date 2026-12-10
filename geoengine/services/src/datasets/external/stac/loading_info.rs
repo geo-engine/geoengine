@@ -1559,7 +1559,7 @@ impl StacMultiBandMetaData {
             common::gdal_config_options_for_file_path(&file_path, self.s3_config.as_ref(), None);
         // one JP2 tile becomes one GDAL block, so cached block reads decode each tile once
         let gdal_open_options = common::is_jp2_media_type(asset.r#type.as_deref())
-            .then(|| vec!["USE_TILE_AS_BLOCK=YES".to_string()]);
+            .then(|| vec![geoengine_operators::source::native_read::USE_TILE_AS_BLOCK.to_string()]);
 
         for (dataset_band_idx, dataset_band) in self.dataset.bands.iter().enumerate() {
             let asset_band = Self::asset_band(dataset_band, factor);

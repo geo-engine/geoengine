@@ -22,7 +22,7 @@ use geoengine_operators::source::gdal_worker_process::{
     GdalPoolDispatcher, GdalPoolReader, GdalProcessPool, GdalProcessPoolError, RasterInfo,
     ReadStatusListener,
 };
-use geoengine_operators::source::native_read::NativeRasterReader;
+use geoengine_operators::source::native_read::{NativeRasterReader, USE_TILE_AS_BLOCK};
 use geoengine_operators::source::{
     FileNotFoundHandling, GdalDatasetGeoTransform, GdalDatasetParameters,
 };
@@ -220,7 +220,7 @@ fn header_params(
     let gdal_open_options = file_path
         .extension()
         .is_some_and(|extension| extension.eq_ignore_ascii_case("jp2"))
-        .then(|| vec!["USE_TILE_AS_BLOCK=YES".to_string()]);
+        .then(|| vec![USE_TILE_AS_BLOCK.to_string()]);
     GdalDatasetParameters {
         file_path,
         rasterband_channel: 1,

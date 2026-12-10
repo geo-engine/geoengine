@@ -8,7 +8,6 @@ use async_tiff::metadata::MetadataFetch;
 use async_tiff::reader::AsyncFileReader;
 use bytes::Bytes;
 use std::ops::Range;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 /// Our error of an `async-tiff` failure: ours as it was, if it came from the byte source.
@@ -32,18 +31,8 @@ pub(super) fn from_tiff(location: &str, error: AsyncTiffError) -> Error {
 pub(super) struct TiffReader {
     source: Arc<ByteSource>,
     file: OpenFile,
-    stats: Arc<Counters>,
-}
-
-/// What the reads of one `TiffReader` cost together.
-#[derive(Debug, Default)]
-struct Counters {
-    requests: AtomicU64,
-    bytes: AtomicU64,
-    joined_requests: AtomicU64,
-    joined_bytes: AtomicU64,
-    cached_chunks: AtomicU64,
-    shared_chunks: AtomicU64,
+    /// what its reads cost together; locked only to add or copy, never across an await
+    stats: Arc<Mutex<ReadStats>>,
 }
 
 impl std::fmt::Debug for TiffReader {
@@ -64,15 +53,7 @@ impl TiffReader {
     }
 
     pub fn stats(&self) -> ReadStats {
-        let get = |counter: &AtomicU64| counter.load(Ordering::Relaxed);
-        ReadStats {
-            requests: get(&self.stats.requests),
-            bytes: get(&self.stats.bytes),
-            joined_requests: get(&self.stats.joined_requests),
-            joined_bytes: get(&self.stats.joined_bytes),
-            cached_chunks: get(&self.stats.cached_chunks),
-            shared_chunks: get(&self.stats.shared_chunks),
-        }
+        *self.stats.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -89,13 +70,7 @@ impl AsyncFileReader for TiffReader {
             .read(&self.file, &ranges)
             .await
             .map_err(|e| AsyncTiffError::External(Box::new(e)))?;
-        let add = |counter: &AtomicU64, n: u64| counter.fetch_add(n, Ordering::Relaxed);
-        add(&self.stats.requests, stats.requests);
-        add(&self.stats.bytes, stats.bytes);
-        add(&self.stats.joined_requests, stats.joined_requests);
-        add(&self.stats.joined_bytes, stats.joined_bytes);
-        add(&self.stats.cached_chunks, stats.cached_chunks);
-        add(&self.stats.shared_chunks, stats.shared_chunks);
+        *self.stats.lock().unwrap_or_else(PoisonError::into_inner) += stats;
         Ok(bytes)
     }
 }

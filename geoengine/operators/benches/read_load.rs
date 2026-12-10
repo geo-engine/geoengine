@@ -48,7 +48,7 @@ use geoengine_datatypes::{
     util::Identifier,
 };
 use geoengine_operators::cache::new_raster_cache::{BlockReadMode, NewRasterCacheEnum};
-use geoengine_operators::source::native_read::NativeRasterReader;
+use geoengine_operators::source::native_read::{NativeRasterReader, USE_TILE_AS_BLOCK};
 use geoengine_operators::{
     engine::{
         InitializedRasterOperator, ProcessingGraphOperatorPath, QueryProcessor, RasterOperator,
@@ -89,7 +89,7 @@ fn add_dataset(
     let open_options = path
         .extension()
         .is_some_and(|extension| extension == "jp2")
-        .then(|| vec!["USE_TILE_AS_BLOCK=YES".to_string()]);
+        .then(|| vec![USE_TILE_AS_BLOCK.to_string()]);
     let mut params =
         gdal_parameters_from_dataset(&dataset, band, &path, None, open_options).unwrap();
     params.file_path = server.vsicurl_path(file).into();
