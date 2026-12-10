@@ -68,8 +68,17 @@ export class VegaViewerComponent {
 
     protected readonly vegaHandle = signal<VegaHandle | undefined>(undefined);
 
-    /** Counts the renderings, so that a chart that finishes after a newer one started is dropped */
+    /**
+     * Counts the renderings. Embedding a chart is asynchronous, so a rendering can finish after a newer one started,
+     * e.g., when the chart data or the size change while the chart is still being embedded.
+     * Only the latest rendering may show its chart, the older ones are dropped.
+     */
     private renderings = 0;
+
+    /**
+     * Whether the component is destroyed. A rendering that finishes afterwards must finalize its chart itself,
+     * since the cleanup on destroy happened before the chart existed.
+     */
     private destroyed = false;
 
     constructor() {
@@ -86,7 +95,7 @@ export class VegaViewerComponent {
 
             untracked(() => {
                 this.clearContents();
-                this.displayPlot();
+                void this.displayPlot();
             });
         });
 
@@ -109,11 +118,9 @@ export class VegaViewerComponent {
         });
     }
 
-    private displayPlot(): void {
+    private async displayPlot(): Promise<void> {
         const chartData = this.chartData();
-        if (!chartData) {
-            return;
-        }
+        if (!chartData) return;
 
         const div = this.chartContainer().nativeElement;
         const rendering = ++this.renderings;
@@ -128,42 +135,44 @@ export class VegaViewerComponent {
         // copy the spec, so that embedding it cannot alter the input
         const spec = structuredClone(chartData.vegaSpec);
 
-        vegaEmbed(div, spec, {
-            actions: false,
-            logger: chartLogger(),
-            theme: this.config.PLOTS.THEME,
-            renderer: 'svg',
-            config: {
-                font,
-                autosize: {
-                    type: 'fit',
-                    contains: 'padding',
+        let result: VegaHandle;
+        try {
+            result = await vegaEmbed(div, spec, {
+                actions: false,
+                logger: chartLogger(),
+                theme: this.config.PLOTS.THEME,
+                renderer: 'svg',
+                config: {
+                    font,
+                    autosize: {
+                        type: 'fit',
+                        contains: 'padding',
+                    },
+                    axis: {
+                        labelLimit: axisLabelLimit(height),
+                    },
                 },
-                axis: {
-                    labelLimit: axisLabelLimit(height),
+                // This is required, since width and height are ignored for vega-lite specs see https://github.com/vega/vega-embed Options -> Width
+                patch: (s: VgSpec) => {
+                    s.width = width;
+                    s.height = height;
+                    // Vega-Lite paints a white background, but the chart sits on the surface it is embedded in
+                    s.background = 'transparent';
+                    return s;
                 },
-            },
-            // This is required, since width and height are ignored for vega-lite specs see https://github.com/vega/vega-embed Options -> Width
-            patch: (s: VgSpec) => {
-                s.width = width;
-                s.height = height;
-                // Vega-Lite paints a white background, but the chart sits on the surface it is embedded in
-                s.background = 'transparent';
-                return s;
-            },
-            width,
-            height,
-        })
-            .then((result) => {
-                if (this.destroyed || rendering !== this.renderings) {
-                    result.finalize();
-                    return;
-                }
-                this.vegaHandle.set(result);
-            })
-            .catch((_error) => {
-                // TODO: react on error
+                width,
+                height,
             });
+        } catch (error) {
+            console.error('Could not display the chart', error);
+            return;
+        }
+
+        if (this.destroyed || rendering !== this.renderings) {
+            result.finalize();
+            return;
+        }
+        this.vegaHandle.set(result);
     }
 
     private clearContents(): void {
