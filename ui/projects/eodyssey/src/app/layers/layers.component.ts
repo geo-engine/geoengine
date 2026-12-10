@@ -14,7 +14,7 @@ import {MatTooltipModule} from '@angular/material/tooltip';
 import {TimeStepFootprintStatus} from '@geoengine/api-client';
 import {LayersService, RasterColorizer, RasterLayer, RasterLayerMetadata, RasterSymbology, Time} from '@geoengine/common';
 import {FootprintCalendarHeaderComponent, FootprintsService, RasterLegendViewComponent, stepContains} from '@geoengine/core';
-import {EodysseyMapStateService} from '../map-state.service';
+import {MapStateService} from '../map-state.service';
 import {DataSourceNavigationComponent} from './data-source-navigation.component';
 import {formatDate} from './format-date';
 import {EOdysseyLayerService} from './layers.service';
@@ -701,7 +701,7 @@ const STRIP_DATES = 15;
     ],
 })
 export class LayersComponent {
-    readonly mapState = inject(EodysseyMapStateService);
+    readonly mapState = inject(MapStateService);
     readonly eodysseyLayerService = inject(EOdysseyLayerService);
     readonly footprintsService = inject(FootprintsService);
     readonly footprintCalendarHeader = FootprintCalendarHeaderComponent;

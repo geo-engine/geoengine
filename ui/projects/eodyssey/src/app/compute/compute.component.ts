@@ -35,7 +35,7 @@ import {
 import {MapService} from '@geoengine/core';
 import {EOdysseyLayerService} from '../layers/layers.service';
 import {LayerIdPair} from '../main/main.component';
-import {EodysseyMapStateService} from '../map-state.service';
+import {MapStateService} from '../map-state.service';
 import {PlotDialogComponent} from './plot-dialog.component';
 
 @Component({
@@ -142,7 +142,7 @@ export class ComputeComponent {
     private readonly mapService = inject(MapService);
     private readonly notificationService = inject(NotificationService);
     private readonly plotsService = inject(PlotsService);
-    private readonly mapState = inject(EodysseyMapStateService);
+    private readonly mapState = inject(MapStateService);
     private readonly userService = inject(UserService);
     private readonly eodysseyLayerService = inject(EOdysseyLayerService);
 

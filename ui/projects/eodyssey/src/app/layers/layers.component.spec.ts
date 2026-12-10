@@ -8,7 +8,7 @@ import type {CollectionItem} from '@geoengine/api-client';
 import {LAYER_DB_ROOT_COLLECTION_ID, LayersService, Time, TimeStepDuration} from '@geoengine/common';
 import {FootprintsService, MapService, MapState} from '@geoengine/core';
 import {APP_CONFIG_DEFAULTS, AppConfig} from '../app-config.service';
-import {EodysseyMapStateService} from '../map-state.service';
+import {MapStateService} from '../map-state.service';
 import {formatDate} from './format-date';
 import {LayersComponent} from './layers.component';
 import {EOdysseyLayerService} from './layers.service';
@@ -199,9 +199,9 @@ describe('LayersComponent', () => {
                 },
                 EOdysseyLayerService,
                 MapService,
-                {provide: MapState, useExisting: EodysseyMapStateService},
+                {provide: MapState, useExisting: MapStateService},
                 {
-                    provide: EodysseyMapStateService,
+                    provide: MapStateService,
                     useValue: {
                         time: signal(new Time(new Date('2026-04-01T00:00:00Z'))),
                         timeStepDuration: signal<TimeStepDuration>({durationAmount: 1, durationUnit: 'month'}),

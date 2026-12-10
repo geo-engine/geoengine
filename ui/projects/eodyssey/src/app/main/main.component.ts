@@ -47,7 +47,7 @@ import {viewportOutsideCoverage} from '../layers/coverage';
 import type {MapViewport} from '../layers/coverage';
 import {formatDate} from '../layers/format-date';
 import {EOdysseyLayerService} from '../layers/layers.service';
-import {EodysseyMapStateService} from '../map-state.service';
+import {MapStateService} from '../map-state.service';
 import {mapExtentMaxResolution, zoomBelowResolution} from './map-extent';
 import {addCitationToMapImage} from './map-image-export';
 import {MeasureDirective, MeasurementType} from './measure.directive';
@@ -80,7 +80,7 @@ export class MainComponent {
     readonly config = inject(AppConfig);
     private readonly injector = inject(Injector);
     private readonly footprintsService = inject(FootprintsService);
-    readonly mapState = inject(EodysseyMapStateService);
+    readonly mapState = inject(MapStateService);
     readonly userService = inject(UserService);
     private readonly mapService = inject(MapService);
     private readonly router = inject(Router);

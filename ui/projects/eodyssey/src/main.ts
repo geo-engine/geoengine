@@ -9,7 +9,7 @@ import {CoreConfig, MapService, MapState, PanelRef, SpatialReferenceService} fro
 import {AppConfig} from './app/app-config.service';
 import {AppRoutingModule} from './app/app-routing.module';
 import {AppComponent} from './app/app.component';
-import {EodysseyMapStateService} from './app/map-state.service';
+import {MapStateService} from './app/map-state.service';
 import {MondayDateAdapter} from './app/monday-date-adapter';
 
 bootstrapApplication(AppComponent, {
@@ -33,8 +33,8 @@ bootstrapApplication(AppComponent, {
         }),
         MapService,
         NotificationService,
-        EodysseyMapStateService,
-        {provide: MapState, useExisting: EodysseyMapStateService},
+        MapStateService,
+        {provide: MapState, useExisting: MapStateService},
         RandomColorService,
         PanelRef,
         SpatialReferenceService,

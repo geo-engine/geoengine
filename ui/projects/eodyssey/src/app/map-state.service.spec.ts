@@ -3,17 +3,17 @@ import {TestBed} from '@angular/core/testing';
 import {describe, expect, it} from 'vitest';
 import {Time, UserService} from '@geoengine/common';
 import {AppConfig} from './app-config.service';
-import {EodysseyMapStateService} from './map-state.service';
+import {MapStateService} from './map-state.service';
 
-describe('EodysseyMapStateService', () => {
+describe('MapStateService', () => {
     function setUp(time = '2026-04-01T00:00:00.000Z'): {
-        mapState: EodysseyMapStateService;
+        mapState: MapStateService;
         sessionToken: ReturnType<typeof signal<string>>;
     } {
         const sessionToken = signal('session');
         TestBed.configureTestingModule({
             providers: [
-                EodysseyMapStateService,
+                MapStateService,
                 {
                     provide: AppConfig,
                     useValue: {
@@ -24,7 +24,7 @@ describe('EodysseyMapStateService', () => {
                 {provide: UserService, useValue: {sessionToken}},
             ],
         });
-        return {mapState: TestBed.inject(EodysseyMapStateService), sessionToken};
+        return {mapState: TestBed.inject(MapStateService), sessionToken};
     }
 
     it('starts with the configured time, time step and projection, whatever a project of the GIS has', () => {

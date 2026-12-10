@@ -12,7 +12,7 @@ import {AppConfig} from './app-config.service';
  * so that nothing of a project of the GIS leaks into it.
  */
 @Injectable()
-export class EodysseyMapStateService extends MapState {
+export class MapStateService extends MapState {
     private readonly config = inject(AppConfig);
     private readonly userService = inject(UserService);
 

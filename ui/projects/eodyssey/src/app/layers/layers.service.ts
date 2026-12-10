@@ -4,7 +4,7 @@ import {toLonLat} from 'ol/proj';
 import {CollectionItem, TimeStepFromJSON} from '@geoengine/api-client';
 import {LAYER_DB_PROVIDER_ID, LAYER_DB_ROOT_COLLECTION_ID, LayersService, Time, timeStepDictTotimeStepDuration} from '@geoengine/common';
 import {MapService} from '@geoengine/core';
-import {EodysseyMapStateService} from '../map-state.service';
+import {MapStateService} from '../map-state.service';
 import {coverageContains, parseCoverage} from './coverage';
 import type {GeographicCenter} from './coverage';
 import {DataSourceCategory, DataSourceDefinition, DataSourceLayer, DataSourceVariant, MapExtent, VisualizationPreset} from './data-sources';
@@ -31,7 +31,7 @@ export interface StartSelection {
 export class EOdysseyLayerService {
     readonly layerService = inject(LayersService);
     private readonly mapService = inject(MapService);
-    private readonly mapState = inject(EodysseyMapStateService);
+    private readonly mapState = inject(MapStateService);
 
     /** The selection to start with, until it is shown or the user selects something else, see `requestStartSelection` */
     private readonly startSelection = signal<StartSelection>({});

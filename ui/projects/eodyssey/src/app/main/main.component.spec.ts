@@ -25,7 +25,7 @@ import {AppConfig} from '../app-config.service';
 import {parseCoverage} from '../layers/coverage';
 import type {DataSourceVariant} from '../layers/data-sources';
 import {EOdysseyLayerService} from '../layers/layers.service';
-import {EodysseyMapStateService} from '../map-state.service';
+import {MapStateService} from '../map-state.service';
 import {MainComponent} from './main.component';
 
 // Keep the real toolbar and bindings; the map and its HTTP requests are tested in core.
@@ -76,9 +76,9 @@ describe('EOdyssey debug reprojection', () => {
                         requestDebounceMs: signal(0),
                     },
                 },
-                {provide: MapState, useExisting: EodysseyMapStateService},
+                {provide: MapState, useExisting: MapStateService},
                 {
-                    provide: EodysseyMapStateService,
+                    provide: MapStateService,
                     useValue: {
                         spatialReference: signal(new SpatialReference('EPSG:3857')),
                         time: signal(new Time(new Date('2026-04-01T00:00:00Z'))),
@@ -476,7 +476,7 @@ describe('EOdyssey debug reprojection', () => {
         const action = (): HTMLButtonElement | null => element.querySelector('.map-notice .notice-action');
         expect(action()?.textContent).toContain('Nearest date: 08.04.2026');
         action()?.click();
-        expect((TestBed.inject(EodysseyMapStateService) as unknown as {setTime: Mock}).setTime).toHaveBeenCalledWith(
+        expect((TestBed.inject(MapStateService) as unknown as {setTime: Mock}).setTime).toHaveBeenCalledWith(
             new Time(Date.UTC(2026, 3, 8)),
         );
 
@@ -490,7 +490,7 @@ describe('EOdyssey debug reprojection', () => {
         fixture.detectChanges();
         const element = fixture.nativeElement as HTMLElement;
         const layers = TestBed.inject(EOdysseyLayerService);
-        const setTime = (TestBed.inject(EodysseyMapStateService) as unknown as {setTime: Mock}).setTime;
+        const setTime = (TestBed.inject(MapStateService) as unknown as {setTime: Mock}).setTime;
         const notice = (): string => element.querySelector('.map-notice')?.textContent ?? '';
         // the date was moved to 10.04.2026, the selected one
         const moved = {from: new Time(Date.UTC(2026, 10, 23)), to: Date.UTC(2026, 3, 10), direction: 1 as const};
@@ -572,7 +572,7 @@ describe('EOdyssey debug reprojection', () => {
             fixture.detectChanges();
 
             expect(layers().requestStartSelection).toHaveBeenCalledExactlyOnceWith({source: 'clms', preset: 'ndvi'});
-            expect((TestBed.inject(EodysseyMapStateService) as unknown as {setTime: Mock}).setTime).toHaveBeenCalledWith(
+            expect((TestBed.inject(MapStateService) as unknown as {setTime: Mock}).setTime).toHaveBeenCalledWith(
                 new Time(Date.UTC(2026, 3, 8)),
             );
 
@@ -581,14 +581,14 @@ describe('EOdyssey debug reprojection', () => {
             fixture.componentRef.setInput('source', 'other');
             fixture.detectChanges();
             expect(layers().requestStartSelection).toHaveBeenCalledOnce();
-            expect((TestBed.inject(EodysseyMapStateService) as unknown as {setTime: Mock}).setTime).toHaveBeenCalledOnce();
+            expect((TestBed.inject(MapStateService) as unknown as {setTime: Mock}).setTime).toHaveBeenCalledOnce();
         });
 
         it('ignores a date that is no day', () => {
             fixture.componentRef.setInput('date', 'yesterday');
             fixture.detectChanges();
 
-            expect((TestBed.inject(EodysseyMapStateService) as unknown as {setTime: Mock}).setTime).not.toHaveBeenCalled();
+            expect((TestBed.inject(MapStateService) as unknown as {setTime: Mock}).setTime).not.toHaveBeenCalled();
         });
 
         it('follows the date and the visualization on the map, without new history entries', () => {

@@ -196,7 +196,7 @@ const config = defineConfig([
                             name: '@geoengine/core',
                             importNames: ['ProjectService', 'CoreModule'],
                             message:
-                                'EOdyssey has no project: it keeps its state in `EodysseyMapStateService` and imports the standalone parts of core it uses.',
+                                'EOdyssey has no project: it keeps its state in `MapStateService` and imports the standalone parts of core it uses.',
                         },
                     ],
                 },
