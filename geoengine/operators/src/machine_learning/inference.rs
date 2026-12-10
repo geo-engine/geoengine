@@ -43,6 +43,8 @@ pub struct InferenceConfig {
     pub requests_per_query: NonZeroUsize,
     /// The timeout of one request, and how long a busy worker (`503`) is asked again
     pub request_timeout: Duration,
+    /// The timeout of pushing a model to the worker, which uploads the file and builds its first session
+    pub load_timeout: Duration,
     /// The pause before a busy worker is asked again
     pub busy_retry_delay: Duration,
     /// How many models the server remembers as pushed to the worker
@@ -59,6 +61,7 @@ pub struct InferenceEnvironment {
     authorization: Option<(HeaderName, HeaderValue)>,
     requests_per_query: usize,
     request_timeout: Duration,
+    load_timeout: Duration,
     busy_retry_delay: Duration,
     /// The models this server has put on the worker, by their file, so that one caller pushes and the others wait
     models: Cache<PathBuf, Arc<WorkerModel>>,
@@ -115,6 +118,7 @@ impl InferenceEnvironment {
             authorization,
             requests_per_query: config.requests_per_query.get(),
             request_timeout: config.request_timeout,
+            load_timeout: config.load_timeout,
             busy_retry_delay: config.busy_retry_delay,
             // each entry is a name and a few tensor descriptions
             models: Cache::builder()
@@ -223,6 +227,7 @@ impl InferenceEnvironment {
                     reqwest::Method::POST,
                     &format!("/v2/repository/models/{name}/load"),
                 )
+                .timeout(self.load_timeout)
                 .json(&body)
                 .send()
                 .await

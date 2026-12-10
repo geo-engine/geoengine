@@ -42,6 +42,7 @@ pub fn test_inference_config(endpoint: &str, api_key: Option<&str>) -> Inference
         authorization: api_key.map(|key| ("Authorization".to_string(), format!("Bearer {key}"))),
         requests_per_query: const { std::num::NonZeroUsize::new(4).expect("4 is not zero") },
         request_timeout: std::time::Duration::from_secs(60),
+        load_timeout: std::time::Duration::from_secs(60),
         busy_retry_delay: std::time::Duration::from_millis(50),
         max_known_models: 100,
     }

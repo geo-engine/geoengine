@@ -820,6 +820,8 @@ pub struct InferenceWorker {
     pub requests_per_query: NonZeroUsize,
     /// Timeout of one request in seconds, and how long a busy worker is asked again
     pub request_timeout_seconds: u64,
+    /// Timeout of pushing a model to the worker in seconds
+    pub load_timeout_seconds: u64,
     /// Milliseconds before a busy worker is asked again
     pub busy_retry_delay_ms: u64,
     /// Models the server remembers as pushed to the worker
@@ -834,6 +836,7 @@ impl From<InferenceWorker> for InferenceConfig {
                 .then_some((config.auth_header, config.auth_value)),
             requests_per_query: config.requests_per_query,
             request_timeout: Duration::from_secs(config.request_timeout_seconds),
+            load_timeout: Duration::from_secs(config.load_timeout_seconds),
             busy_retry_delay: Duration::from_millis(config.busy_retry_delay_ms),
             max_known_models: config.max_known_models,
         }

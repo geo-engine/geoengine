@@ -288,6 +288,9 @@ auth_value = ""
 requests_per_query = 4
 # timeout of one request in seconds, also how long a busy worker (which answers 503) is asked again
 request_timeout_seconds = 60
+# timeout of pushing a model to the worker in seconds: it uploads the file (up to the worker's `web.max_model_mb`)
+# and builds the model's first session
+load_timeout_seconds = 600
 # milliseconds before a busy worker is asked again
 busy_retry_delay_ms = 50
 # models the server remembers as pushed to the worker, each a name and a few tensor descriptions
