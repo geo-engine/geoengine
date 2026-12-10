@@ -320,7 +320,7 @@ where
                     crate::util::spawn_blocking(move || {
                         predict_tile(
                             lease,
-                            tiles,
+                            &tiles,
                             &metadata,
                             tile_shape,
                             in_no_data_value,
@@ -390,7 +390,7 @@ trait NoDataValueIn {
 #[allow(clippy::too_many_lines)]
 fn predict_tile<TIn, TOut>(
     mut session: SessionLease,
-    tiles: Vec<RasterTile2D<TIn>>,
+    tiles: &[RasterTile2D<TIn>],
     metadata: &MlModelMetadata,
     tile_shape: GridShape2D,
     in_no_data_value: TIn,
@@ -413,7 +413,7 @@ where
     };
 
     let mut output_mask = Grid2D::new_filled(tile_shape, output_mask_fill_value);
-    for c in &tiles {
+    for c in tiles {
         if let Some(mg) = c.grid_array.as_masked_grid() {
             output_mask.update_indexed_elements(|idx: GridIdx2D, value| {
                 let mask_value = mg.mask_ref().get_at_grid_index_unchecked(idx);
@@ -433,24 +433,21 @@ where
         return Ok(EmptyGrid2D::new(tile_shape).into());
     }
 
-    // TODO: use flat array instead of nested Vecs
-    let mut move_axis_pixels: Vec<Vec<TIn>> = vec![vec![TIn::zero(); num_bands]; width * height];
-
-    for (tile_index, tile) in tiles.into_iter().enumerate() {
-        // TODO: use map_elements or map_elements_parallel to avoid the double loop
-        for y in 0..height {
-            for x in 0..width {
-                let pixel_index = y * width + x;
-                let pixel_value = tile
-                    .get_at_grid_index(GridIdx2D::from([y as isize, x as isize]))?
-                    .unwrap_or(in_no_data_value); // TODO: properly handle missing values or skip the pixel entirely instead
-                move_axis_pixels[pixel_index][tile_index] = pixel_value;
+    // the model expects the bands of a pixel next to each other; missing values get the no data value
+    // TODO: properly handle missing values or skip the pixel entirely instead
+    let mut pixels = vec![in_no_data_value; width * height * num_bands];
+    for (band, tile) in tiles.iter().enumerate() {
+        if let Some(grid) = tile.grid_array.as_masked_grid() {
+            for (pixel, value) in pixels
+                .chunks_exact_mut(num_bands)
+                .zip(grid.masked_element_deref_iterator())
+            {
+                pixel[band] = value.unwrap_or(in_no_data_value);
             }
         }
     }
 
     let input_name = session.inputs()[0].name().to_string(); // clone input name to avoid mutability problems
-    let pixels = move_axis_pixels.into_iter().flatten().collect::<Vec<TIn>>();
 
     let _span = tracing::debug_span!("onnx_inference").entered();
     let outputs = if metadata.input_is_single_pixel() {
