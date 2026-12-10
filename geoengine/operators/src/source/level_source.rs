@@ -138,7 +138,7 @@ impl std::fmt::Debug for HeaderCache {
     }
 }
 
-/// The default of `[gdal_process_pool] header_cache_entries`, for mock contexts and tests.
+/// The default of `[cache] header_cache_entries`, for mock contexts and tests.
 pub const DEFAULT_HEADER_CACHE_ENTRIES: NonZeroUsize = NonZeroUsize::new(4096).expect("not zero");
 
 impl Default for HeaderCache {

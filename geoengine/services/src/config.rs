@@ -626,7 +626,6 @@ impl ConfigElement for Gdal {
 /// - `number_of_processes`: The total number of GDAL worker processes to spawn and maintain in the pool.
 /// - `max_active_processes`: The maximum number of active (in-flight) requests allowed across all datasets at any given time.
 /// - `max_dataset_processes`: The maximum number of active requests allowed concurrently for the same dataset, enforcing per-dataset concurrency limits.
-/// - `header_cache_entries`: The number of file headers kept for reads through cached blocks.
 /// - `worker`: Configuration passed to each GDAL worker process at spawn time.
 #[derive(Debug, Deserialize)]
 #[allow(clippy::struct_field_names)]
@@ -634,8 +633,6 @@ pub struct GdalProcessPool {
     pub number_of_processes: u64,
     pub max_active_processes: u64,
     pub max_dataset_processes: u64,
-    /// 0 is rejected when the settings are read
-    pub header_cache_entries: NonZeroUsize,
     #[serde(default)]
     pub worker: GdalProcessPoolWorkerConfig,
     pub throttling: GdalProcessPoolThrottling,
@@ -1110,6 +1107,8 @@ pub struct Cache {
     pub block_reads: BlockReadMode,
     /// With block reads, the least time file blocks and headers stay cached
     pub min_block_ttl_seconds: u32,
+    /// With block reads, the number of file headers kept; 0 is rejected when the settings are read
+    pub header_cache_entries: NonZeroUsize,
 }
 
 impl Cache {
@@ -1204,6 +1203,8 @@ impl TestDefault for Cache {
             default_ttl_seconds: 0,
             block_reads: BlockReadMode::Auto,
             min_block_ttl_seconds: DEFAULT_MIN_BLOCK_TTL_SECONDS,
+            header_cache_entries:
+                geoengine_operators::source::level_source::DEFAULT_HEADER_CACHE_ENTRIES,
         }
     }
 }
@@ -1368,8 +1369,6 @@ mod tests {
             number_of_processes,
             max_active_processes,
             max_dataset_processes,
-            header_cache_entries:
-                geoengine_operators::source::level_source::DEFAULT_HEADER_CACHE_ENTRIES,
             worker: GdalProcessPoolWorkerConfig::default(),
             throttling: GdalProcessPoolThrottling {
                 status_expiry: Duration::from_secs(30),
@@ -1704,6 +1703,8 @@ mod tests {
                 block_reads: BlockReadMode::Auto,
                 default_ttl_seconds,
                 min_block_ttl_seconds,
+                header_cache_entries:
+                    geoengine_operators::source::level_source::DEFAULT_HEADER_CACHE_ENTRIES,
                 ..Cache::test_default()
             };
         assert!(cache(true, true, 0, 60).blocks_outlive_default_ttl());
@@ -1800,6 +1801,8 @@ mod tests {
             enabled: true,
             enable_new_raster_cache: true,
             min_block_ttl_seconds: 7,
+            header_cache_entries:
+                geoengine_operators::source::level_source::DEFAULT_HEADER_CACHE_ENTRIES,
             ..Cache::test_default()
         };
         let raster_cache = cache.new_raster_cache().unwrap();
