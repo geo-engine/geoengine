@@ -27,12 +27,9 @@ import {
 } from '@geoengine/common';
 import {DialogSectionHeadingComponent} from '../../../dialogs/dialog-section-heading/dialog-section-heading.component';
 import {MapService} from '../../../map/map.service';
-import {PanelHeaderComponent} from '../../../panel/panel-header/panel-header.component';
 import {ProjectService} from '../../../project/project.service';
 import {layerMetadataResource} from '../helpers/layer-metadata';
-import {LayerSelectionComponent} from '../helpers/layer-selection/layer-selection.component';
-import {OperatorDialogContainerComponent} from '../helpers/operator-dialog-container/operator-dialog-container.component';
-import {OperatorOutputNameComponent} from '../helpers/operator-output-name/operator-output-name.component';
+import {OPERATOR_DIALOG_IMPORTS} from '../helpers/operator-dialog-imports';
 
 interface RangeModel {
     min: string;
@@ -83,13 +80,11 @@ export function fulfilledByKey<K, V>(keys: ReadonlyArray<K>, results: ReadonlyAr
     styleUrls: ['./column-range-filter.component.scss'],
     changeDetection: ChangeDetectionStrategy.OnPush,
     imports: [
-        PanelHeaderComponent,
+        ...OPERATOR_DIALOG_IMPORTS,
         FormRoot,
         FormField,
-        OperatorDialogContainerComponent,
         MatIconButton,
         MatIcon,
-        LayerSelectionComponent,
         FxLayoutDirective,
         DialogSectionHeadingComponent,
         FxFlexDirective,
@@ -105,7 +100,6 @@ export function fulfilledByKey<K, V>(keys: ReadonlyArray<K>, results: ReadonlyAr
         MatInput,
         MatHint,
         VegaViewerComponent,
-        OperatorOutputNameComponent,
     ],
 })
 export class ColumnRangeFilterComponent {

@@ -8,11 +8,8 @@ import {MatSelect} from '@angular/material/select';
 import {DownsamplingMethod, DownsamplingResolution} from '@geoengine/api-client';
 import {geoengineValidators, NotificationService, RasterLayer, ResultTypes, FxLayoutDirective, GeoEngineError} from '@geoengine/common';
 import {SymbologyCreatorComponent} from '../../../layers/symbology/symbology-creator/symbology-creator.component';
-import {PanelHeaderComponent} from '../../../panel/panel-header/panel-header.component';
 import {ProjectService} from '../../../project/project.service';
-import {LayerSelectionComponent} from '../helpers/layer-selection/layer-selection.component';
-import {OperatorDialogContainerComponent} from '../helpers/operator-dialog-container/operator-dialog-container.component';
-import {OperatorOutputNameComponent} from '../helpers/operator-output-name/operator-output-name.component';
+import {OPERATOR_DIALOG_IMPORTS} from '../helpers/operator-dialog-imports';
 
 interface SamplingMethodOption {
     label: string;
@@ -34,13 +31,11 @@ interface DownsamplingModel {
     styleUrls: ['./downsampling.component.scss'],
     changeDetection: ChangeDetectionStrategy.OnPush,
     imports: [
-        PanelHeaderComponent,
+        ...OPERATOR_DIALOG_IMPORTS,
         FormRoot,
         FormField,
-        OperatorDialogContainerComponent,
         MatIconButton,
         MatIcon,
-        LayerSelectionComponent,
         MatFormField,
         MatLabel,
         MatSelect,
@@ -48,8 +43,6 @@ interface DownsamplingModel {
         FxLayoutDirective,
         MatInput,
         MatHint,
-        OperatorOutputNameComponent,
-        SymbologyCreatorComponent,
         MatButton,
     ],
 })

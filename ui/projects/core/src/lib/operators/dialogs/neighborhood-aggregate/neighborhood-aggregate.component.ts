@@ -19,11 +19,8 @@ import {
 } from '@geoengine/common';
 import {SymbologyCreatorComponent} from '../../../layers/symbology/symbology-creator/symbology-creator.component';
 import {LayoutService, PanelConfig} from '../../../layout.service';
-import {PanelHeaderComponent} from '../../../panel/panel-header/panel-header.component';
 import {ProjectService} from '../../../project/project.service';
-import {LayerSelectionComponent} from '../helpers/layer-selection/layer-selection.component';
-import {OperatorDialogContainerComponent} from '../helpers/operator-dialog-container/operator-dialog-container.component';
-import {OperatorOutputNameComponent} from '../helpers/operator-output-name/operator-output-name.component';
+import {OPERATOR_DIALOG_IMPORTS} from '../helpers/operator-dialog-imports';
 
 /** A matrix of weights, whose cells are empty while the user edits them */
 type Weights = Array<Array<number | null>>;
@@ -51,13 +48,11 @@ interface NeighborhoodAggregateModel {
     styleUrls: ['./neighborhood-aggregate.component.scss'],
     changeDetection: ChangeDetectionStrategy.OnPush,
     imports: [
-        PanelHeaderComponent,
+        ...OPERATOR_DIALOG_IMPORTS,
         FormRoot,
         FormField,
-        OperatorDialogContainerComponent,
         MatIconButton,
         MatIcon,
-        LayerSelectionComponent,
         MatFormField,
         MatLabel,
         MatSelect,
@@ -71,9 +66,7 @@ interface NeighborhoodAggregateModel {
         FxLayoutAlignDirective,
         FxLayoutGapDirective,
         FxFlexDirective,
-        OperatorOutputNameComponent,
         MatError,
-        SymbologyCreatorComponent,
     ],
 })
 export class NeighborhoodAggregateComponent {

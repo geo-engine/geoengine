@@ -15,11 +15,8 @@ import {
     FxLayoutDirective,
     GeoEngineError,
 } from '@geoengine/common';
-import {PanelHeaderComponent} from '../../../panel/panel-header/panel-header.component';
 import {ProjectService} from '../../../project/project.service';
-import {LayerSelectionComponent} from '../helpers/layer-selection/layer-selection.component';
-import {OperatorDialogContainerComponent} from '../helpers/operator-dialog-container/operator-dialog-container.component';
-import {OperatorOutputNameComponent} from '../helpers/operator-output-name/operator-output-name.component';
+import {OPERATOR_DIALOG_IMPORTS} from '../helpers/operator-dialog-imports';
 
 interface PointInPolygonFilterModel {
     pointLayer: VectorLayer | null;
@@ -35,19 +32,7 @@ interface PointInPolygonFilterModel {
     templateUrl: './point-in-polygon-filter.component.html',
     styleUrls: ['./point-in-polygon-filter.component.scss'],
     changeDetection: ChangeDetectionStrategy.OnPush,
-    imports: [
-        PanelHeaderComponent,
-        FormRoot,
-        FormField,
-        FxLayoutDirective,
-        OperatorDialogContainerComponent,
-        MatIconButton,
-        MatIcon,
-        LayerSelectionComponent,
-        OperatorOutputNameComponent,
-        MatHint,
-        MatButton,
-    ],
+    imports: [...OPERATOR_DIALOG_IMPORTS, FormRoot, FormField, FxLayoutDirective, MatIconButton, MatIcon, MatHint, MatButton],
 })
 export class PointInPolygonFilterOperatorComponent {
     private readonly randomColorService = inject(RandomColorService);

@@ -7,11 +7,8 @@ import {MatFormField, MatLabel, MatInput, MatError, MatHint} from '@angular/mate
 import {BandNeighborhoodAggregateMethod} from '@geoengine/api-client';
 import {GeoEngineError, geoengineValidators, RasterLayer, RasterSymbology, ResultTypes, SingleBandRasterColorizer} from '@geoengine/common';
 import {SymbologyCreatorComponent} from '../../../layers/symbology/symbology-creator/symbology-creator.component';
-import {PanelHeaderComponent} from '../../../panel/panel-header/panel-header.component';
 import {ProjectService} from '../../../project/project.service';
-import {LayerSelectionComponent} from '../helpers/layer-selection/layer-selection.component';
-import {OperatorDialogContainerComponent} from '../helpers/operator-dialog-container/operator-dialog-container.component';
-import {OperatorOutputNameComponent} from '../helpers/operator-output-name/operator-output-name.component';
+import {OPERATOR_DIALOG_IMPORTS} from '../helpers/operator-dialog-imports';
 
 type NeighborhoodAggregate = BandNeighborhoodAggregateMethod['type'];
 
@@ -32,22 +29,18 @@ interface BandNeighborhoodAggregateModel {
     styleUrls: ['./band-neighborhood-aggregate.component.scss'],
     changeDetection: ChangeDetectionStrategy.OnPush,
     imports: [
-        PanelHeaderComponent,
+        ...OPERATOR_DIALOG_IMPORTS,
         FormRoot,
         FormField,
-        OperatorDialogContainerComponent,
         MatIconButton,
         MatIcon,
-        LayerSelectionComponent,
         MatButtonToggleGroup,
         MatButtonToggle,
         MatFormField,
         MatLabel,
         MatInput,
         MatError,
-        OperatorOutputNameComponent,
         MatHint,
-        SymbologyCreatorComponent,
         MatButton,
     ],
 })
