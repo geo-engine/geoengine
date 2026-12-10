@@ -14,8 +14,8 @@ export interface DataSourceVariant {
     name: string;
     crs: string;
     coverage?: GeographicCoverage;
-    /** How far, in metres, imagery of this region can reach beyond its coverage, e.g. tiles overlapping a UTM zone edge. */
-    coverageMargin?: number;
+    /** Where imagery of this region can be, e.g. including tiles that overlap a UTM zone's edge. Defaults to the coverage. */
+    dataBounds?: GeographicCoverage;
     /** The region collection containing this variant's preset layers. */
     collectionId: string;
 }

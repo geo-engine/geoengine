@@ -91,36 +91,6 @@ describe('geographic coverage', () => {
         expect(outside([367, 48, 370, 52])).toBe(true);
     });
 
-    it('counts a view as outside only beyond the margin imagery reaches past the coverage', () => {
-        // UTM 33N, whose Sentinel-2 tiles reach up to one tile width (109.8 km) past the zone
-        const coverage = parseCoverage(
-            polygon([
-                [
-                    [12, 0],
-                    [18, 0],
-                    [18, 84],
-                    [12, 84],
-                    [12, 0],
-                ],
-            ]),
-        )!;
-        const projection = getProjection('EPSG:3857')!;
-        const outside = (extent: number[]): boolean =>
-            viewportOutsideCoverage(coverage, {extent: transformExtent(extent, 'EPSG:4326', projection), projection}, 109_800);
-
-        // at 52°N the margin is about 1.6° of longitude; tiles of 33N start at 10.63°E there
-        expect(outside([5.5, 50.6, 9.3, 51.5])).toBe(true);
-        expect(outside([8, 51, 10.6, 52])).toBe(false);
-        // at the equator it is about 1° of longitude, and the latitude margin about 1°
-        expect(outside([10, -5, 10.9, 5])).toBe(true);
-        expect(outside([10, -5, 11.1, 5])).toBe(false);
-        expect(outside([12.5, -2, 13, -1])).toBe(true);
-        expect(outside([12.5, -2, 13, -0.98])).toBe(false);
-        // toward the pole a degree of longitude shrinks, so the margin covers more of them
-        expect(outside([0, 80, 5, 81])).toBe(false);
-        expect(outside([0, 80, 4.8, 81])).toBe(true);
-    });
-
     it.each([false, true])('includes every exterior and hole edge regardless of winding (reversed: %s)', (reversed) => {
         const rings = [
             [

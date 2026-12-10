@@ -150,9 +150,8 @@ export class MainComponent {
               ? layers.selectedVariant()
               : undefined;
         const viewport = this.mapViewport();
-        return variant?.coverage && viewport && viewportOutsideCoverage(variant.coverage, viewport, variant.coverageMargin)
-            ? variant
-            : undefined;
+        const bounds = variant?.dataBounds ?? variant?.coverage;
+        return bounds && viewport && viewportOutsideCoverage(bounds, viewport) ? variant : undefined;
     });
     /** The exclusive map resolution cutoff shared by imagery and footprint polygons. */
     readonly maxResolution = computed(() => mapExtentMaxResolution(this.tileLayer()?.maxMapExtent, this.mapSize(), this.mapRotation()));

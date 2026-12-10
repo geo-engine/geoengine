@@ -296,8 +296,11 @@ describe('EOdyssey debug reprojection', () => {
             name: 'UTM 33N',
             crs: 'EPSG:32633',
             collectionId: 'region-33',
-            coverage: parseCoverage('{"type":"Polygon","coordinates":[[[12,0],[18,0],[18,84],[12,84],[12,0]]]}'),
-            coverageMargin: 109_800,
+            coverage: parseCoverage('{"type":"Polygon","coordinates":[[[12,0],[18,0],[18,56],[12,56],[12,0]]]}'),
+            // the coverage widened by 109.8 km, as the bootstrapper publishes it
+            dataBounds: parseCoverage(
+                '{"type":"Polygon","coordinates":[[[10.19,-0.99],[19.81,-0.99],[19.81,56.99],[10.19,56.99],[10.19,-0.99]]]}',
+            ),
         });
         const element = fixture.nativeElement as HTMLElement;
         view.setResolution(100);
@@ -306,8 +309,8 @@ describe('EOdyssey debug reprojection', () => {
         fixture.detectChanges();
         expect(element.querySelector('.map-notice')).toBeNull();
 
-        // about 2.5° west of the zone, beyond its tiles
-        view.setCenter(fromLonLat([9.2, 52]));
+        // about 3° west of the zone, beyond its tiles
+        view.setCenter(fromLonLat([9, 52]));
         fixture.detectChanges();
         expect(element.querySelector('.map-notice .notice-title')?.textContent).toBe('No imagery of UTM 33N here');
     });

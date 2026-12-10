@@ -6,7 +6,6 @@ import MultiPolygon from 'ol/geom/MultiPolygon';
 import Polygon from 'ol/geom/Polygon';
 import {toLonLat, transformExtent} from 'ol/proj';
 import type Projection from 'ol/proj/Projection';
-import {offset} from 'ol/sphere';
 
 export interface GeographicCenter {
     longitude: number;
@@ -54,28 +53,10 @@ export function coverageContains(coverage: GeographicCoverage, center: Geographi
     );
 }
 
-/**
- * Match the unwrapped coverage of the map's OGC tiles. A touching edge counts as overlap.
- * Imagery reaches up to `margin` metres beyond the coverage (`edv:coverageMargin`), e.g. tiles overlapping a UTM zone edge,
- * so the view counts as outside only if no part of it is that close to the coverage.
- */
-export function viewportOutsideCoverage(coverage: GeographicCoverage, viewport: MapViewport, margin = 0): boolean {
+/** Match the unwrapped coverage of the map's OGC tiles. A touching edge counts as overlap. */
+export function viewportOutsideCoverage(coverage: GeographicCoverage, viewport: MapViewport): boolean {
     const extent = transformExtent(viewport.extent, viewport.projection, 'EPSG:4326', 8);
-    return extent.every(Number.isFinite) && !coverage.intersectsExtent(buffer(widen(extent, margin), 1e-10));
-}
-
-/** Widen a longitude/latitude extent by `margin` metres on the ground on every side. */
-function widen([west, south, east, north]: Extent, margin: number): Extent {
-    if (margin <= 0) return [west, south, east, north];
-    const latitudeDegrees = offset([0, 0], margin, 0)[1];
-    const widenedSouth = Math.max(south - latitudeDegrees, -90);
-    const widenedNorth = Math.min(north + latitudeDegrees, 90);
-    // A degree of longitude is shortest at the latitude farthest from the equator. Going east on a great circle
-    // reaches at least as far in longitude as along the parallel. Near a pole, where it wraps, take every longitude.
-    const poleward = Math.max(Math.abs(widenedSouth), Math.abs(widenedNorth));
-    const longitudeDegrees = poleward < 90 ? offset([0, poleward], margin, Math.PI / 2)[0] : 360;
-    const widening = longitudeDegrees > 0 ? Math.min(longitudeDegrees, 360) : 360;
-    return [west - widening, widenedSouth, east + widening, widenedNorth];
+    return extent.every(Number.isFinite) && !coverage.intersectsExtent(buffer(extent, 1e-10));
 }
 
 function isUsablePolygon(polygon: Polygon): boolean {
