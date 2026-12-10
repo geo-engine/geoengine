@@ -437,7 +437,8 @@ jobs:
         id: slack
         uses: slackapi/slack-github-action@v4.1.0
         with:
-          channel-id: "geoengine-dev-core"
-          slack-message: "⚠️ The workflow ${{ github.workflow }} in the repository ${{ github.event.repository.name }} FAILED!"
-        env:
-          SLACK_BOT_TOKEN: ${{ secrets.SLACK_BOT_TOKEN }}
+          method: chat.postMessage
+          token: ${{ secrets.SLACK_BOT_TOKEN }}
+          payload: |
+            channel: "geoengine-dev-core"
+            text: "⚠️ The workflow ${{ github.workflow }} in the repository ${{ github.event.repository.name }} FAILED!"
