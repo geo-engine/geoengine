@@ -327,6 +327,25 @@ async fn it_keeps_a_shared_download_when_one_reader_is_dropped() {
 }
 
 #[tokio::test]
+async fn it_keeps_a_shared_open_when_one_opener_is_dropped() {
+    let (_dir, server, _) = serve(Duration::from_millis(300));
+    let source = Arc::new(ByteSource::new(config()));
+    let location = location(&server, "a.bin");
+
+    let open = |source: Arc<ByteSource>, location: Location| {
+        tokio::spawn(async move { source.open(&location, FETCH).await })
+    };
+    let dropped = open(source.clone(), location.clone());
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    let kept = open(source.clone(), location);
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    dropped.abort();
+
+    kept.await.unwrap().unwrap();
+    assert_eq!(requests(&server), 1, "the request of the dropped opener");
+}
+
+#[tokio::test]
 async fn it_keeps_the_cache_within_its_size() {
     let (_dir, server, _) = serve(Duration::ZERO);
     let source = ByteSource::new(ByteSourceConfig {
