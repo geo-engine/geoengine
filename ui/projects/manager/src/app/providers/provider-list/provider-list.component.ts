@@ -5,9 +5,8 @@ import {MatDialog} from '@angular/material/dialog';
 import {MatIcon} from '@angular/material/icon';
 import {MatListItem, MatNavList} from '@angular/material/list';
 import {MatProgressSpinner} from '@angular/material/progress-spinner';
-import {firstValueFrom} from 'rxjs';
 import {LayerProviderListing} from '@geoengine/api-client';
-import {LayersService, NotificationService, PagedItems, GeoEngineError} from '@geoengine/common';
+import {LayersService, NotificationService, PagedItems, GeoEngineError, dialogClosed} from '@geoengine/common';
 import {AddProviderComponent} from '../add-provider/add-provider.component';
 
 @Component({
@@ -129,7 +128,7 @@ export class ProviderListComponent {
             autoFocus: false,
         });
 
-        const id = await firstValueFrom(dialogRef.afterClosed());
+        const id = await dialogClosed(dialogRef);
 
         this.reload();
 

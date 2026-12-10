@@ -1,4 +1,3 @@
-import {DataSource} from '@angular/cdk/collections';
 import {afterNextRender, Component, effect, inject, input, signal, untracked, viewChild, ChangeDetectionStrategy} from '@angular/core';
 import {FormControl, FormGroup, Validators, FormsModule, ReactiveFormsModule} from '@angular/forms';
 import {MatOption} from '@angular/material/autocomplete';
@@ -21,7 +20,6 @@ import {
     MatRowDef,
     MatRow,
 } from '@angular/material/table';
-import {Observable, Subject, tap} from 'rxjs';
 import {Permission, PermissionListing} from '@geoengine/api-client';
 import {ConfirmationService, PermissionsService, ResourceType, UserService, GeoEngineError} from '@geoengine/common';
 import {AppConfig} from '../app-config.service';
@@ -90,12 +88,7 @@ export class PermissionsComponent {
         });
 
         // the paginator exists after the first render
-        afterNextRender(() => {
-            this.paginator()
-                .page.pipe(tap(() => this.loadPermissionsPage()))
-                .subscribe();
-            this.setUpSource();
-        });
+        afterNextRender(() => this.setUpSource());
     }
 
     /** Only an owner can remove permissions */
@@ -175,12 +168,15 @@ const OWNER_COLUMNS = ['roleName', 'roleId', 'permission', 'remove'];
 const READER_COLUMNS = ['roleName', 'roleId', 'permission'];
 
 /**
- * A custom data source that allows fetching datasets for a virtual scroll source.
+ * The permissions of a resource, one page at a time, for the table and its paginator.
  */
-class PermissionDataSource extends DataSource<PermissionListing> {
+class PermissionDataSource {
     readonly isLoading = signal(false);
 
-    protected permissions$ = new Subject<Array<PermissionListing>>();
+    private readonly _rows = signal<Array<PermissionListing>>([]);
+
+    /** The permissions of the current page, for the `dataSource` of the table */
+    readonly rows = this._rows.asReadonly();
 
     readonly isOwner = signal(false);
 
@@ -189,20 +185,7 @@ class PermissionDataSource extends DataSource<PermissionListing> {
         private paginator: MatPaginator,
         private resourceType: ResourceType,
         private resourceId: string,
-    ) {
-        super();
-    }
-
-    connect(): Observable<Array<PermissionListing>> {
-        return this.permissions$.asObservable();
-    }
-
-    /**
-     * Clean up resources
-     */
-    disconnect(): void {
-        this.permissions$.complete();
-    }
+    ) {}
 
     refresh(): void {
         this.loadPermissions(this.paginator.pageIndex, this.paginator.pageSize);
@@ -221,7 +204,7 @@ class PermissionDataSource extends DataSource<PermissionListing> {
                 const isFullPage = permissions.length === pageSize;
                 this.paginator.length = pageIndex * pageSize + permissions.length + (isFullPage ? 1 : 0);
 
-                this.permissions$.next(permissions);
+                this._rows.set(permissions);
             })
             .finally(() => this.isLoading.set(false));
     }

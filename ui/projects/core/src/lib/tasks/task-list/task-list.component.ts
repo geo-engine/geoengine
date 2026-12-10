@@ -20,34 +20,31 @@ import {
     MatRow,
 } from '@angular/material/table';
 import {MatTooltip} from '@angular/material/tooltip';
-import {Subject} from 'rxjs';
 import {TaskFilter, TasksApi, TaskStatusWithId} from '@geoengine/api-client';
 import {NotificationService, UserService, UUID, GeoEngineError} from '@geoengine/common';
 import {PanelHeaderComponent} from '../../panel/panel-header/panel-header.component';
 
 @Injectable()
-export class MyCustomPaginatorIntl implements MatPaginatorIntl {
-    /** Required by `MatPaginatorIntl`; the labels never change. */
-    changes = new Subject<void>();
+export class MyCustomPaginatorIntl extends MatPaginatorIntl {
     // For internationalization, the `$localize` function from
     // the `@angular/localize` package can be used.
-    firstPageLabel = `First page`;
-    itemsPerPageLabel = `Items per page:`;
-    lastPageLabel = `Last page`;
+    override firstPageLabel = `First page`;
+    override itemsPerPageLabel = `Items per page:`;
+    override lastPageLabel = `Last page`;
 
     // You can set labels to an arbitrary string too, or dynamically compute
     // it through other third-party internationalization libraries.
-    nextPageLabel = 'Next page';
-    previousPageLabel = 'Previous page';
+    override nextPageLabel = 'Next page';
+    override previousPageLabel = 'Previous page';
 
-    getRangeLabel(page: number, pageSize: number, length: number): string {
+    override getRangeLabel = (page: number, pageSize: number, length: number): string => {
         if (length === 0) {
             return `Page 1 of 1`;
         }
         const amountPages = Math.ceil(length / pageSize);
         const plusPages = Number.isInteger(length) ? '' : '+';
         return `Page ${page + 1} of ${amountPages}${plusPages}`;
-    }
+    };
 }
 
 @Component({

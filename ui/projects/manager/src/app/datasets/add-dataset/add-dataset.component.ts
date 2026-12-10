@@ -8,9 +8,8 @@ import {MatDialogRef, MatDialogTitle} from '@angular/material/dialog';
 import {MatFormField, MatLabel, MatInput} from '@angular/material/input';
 import {MatSelect} from '@angular/material/select';
 import {MatSnackBar} from '@angular/material/snack-bar';
-import {filter, merge} from 'rxjs';
 import {DataPath, MetaDataDefinition, Volume as VolumeDict} from '@geoengine/api-client';
-import {ConfirmationService, DatasetsService, OgrDatasetComponent, GeoEngineError} from '@geoengine/common';
+import {ConfirmationService, DatasetsService, OgrDatasetComponent, GeoEngineError, onDialogDismiss} from '@geoengine/common';
 import {GdalMetadataListComponent} from '../loading-info/gdal-metadata-list/gdal-metadata-list.component';
 
 enum DataPaths {
@@ -103,7 +102,8 @@ export class AddDatasetComponent {
     });
 
     constructor() {
-        merge(this.dialogRef.backdropClick(), this.dialogRef.keydownEvents().pipe(filter((event) => event.key === 'Escape'))).subscribe(
+        onDialogDismiss(
+            this.dialogRef,
             // eslint-disable-next-line @typescript-eslint/no-misused-promises
             async (event) => {
                 event.stopPropagation();

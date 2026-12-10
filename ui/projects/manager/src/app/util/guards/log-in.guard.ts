@@ -1,6 +1,5 @@
 import {Injectable, inject} from '@angular/core';
 import {ActivatedRouteSnapshot, CanActivate, Router, RouterStateSnapshot, UrlTree} from '@angular/router';
-import {Observable} from 'rxjs';
 import {UserService} from '@geoengine/common';
 
 @Injectable({
@@ -10,10 +9,7 @@ export class LogInGuard implements CanActivate {
     private router = inject(Router);
     private userService = inject(UserService);
 
-    canActivate(
-        _route: ActivatedRouteSnapshot,
-        state: RouterStateSnapshot,
-    ): Observable<boolean | UrlTree> | Promise<boolean | UrlTree> | boolean | UrlTree {
+    canActivate(_route: ActivatedRouteSnapshot, state: RouterStateSnapshot): Promise<boolean | UrlTree> {
         const loggedInOrRedirect = this.userService.isLoggedIn().then((loggedIn) => {
             if (loggedIn) {
                 return true;

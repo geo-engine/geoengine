@@ -20,6 +20,23 @@ const RESTRICTED_IMPORT_PATHS = [
     },
 ];
 
+/** The apps and libraries use signals and promises; only specs may use RxJS, e.g., for mocks of Angular APIs */
+const COMMON_IMPORT_PATHS = [
+    ...RESTRICTED_IMPORT_PATHS,
+    {name: '@angular/core/rxjs-interop', message: 'The common library uses signals and promises instead of RxJS.'},
+];
+
+const EODYSSEY_IMPORT_PATHS = [
+    ...RESTRICTED_IMPORT_PATHS,
+    {
+        name: '@geoengine/core',
+        importNames: ['ProjectService'],
+        message: 'EOdyssey has no project: it keeps its state in `MapStateService`.',
+    },
+];
+
+const RXJS_PATTERNS = [{group: ['rxjs', 'rxjs/*'], message: 'Use signals and promises instead of RxJS.'}];
+
 const config = defineConfig([
     {
         files: ['**/*.ts'],
@@ -79,7 +96,7 @@ const config = defineConfig([
             '@angular-eslint/no-uncalled-signals': 'error',
             '@angular-eslint/no-async-lifecycle-method': 'error',
 
-            'no-restricted-imports': ['error', {paths: RESTRICTED_IMPORT_PATHS}],
+            'no-restricted-imports': ['error', {paths: RESTRICTED_IMPORT_PATHS, patterns: RXJS_PATTERNS}],
             'no-restricted-syntax': [
                 'error',
                 {
@@ -183,11 +200,8 @@ const config = defineConfig([
             'no-restricted-imports': [
                 'error',
                 {
-                    paths: [
-                        ...RESTRICTED_IMPORT_PATHS,
-                        {name: '@angular/core/rxjs-interop', message: 'The common library uses signals and promises instead of RxJS.'},
-                    ],
-                    patterns: [{group: ['rxjs', 'rxjs/*'], message: 'The common library uses signals and promises instead of RxJS.'}],
+                    paths: COMMON_IMPORT_PATHS,
+                    patterns: RXJS_PATTERNS,
                 },
             ],
         },
@@ -199,22 +213,32 @@ const config = defineConfig([
             'no-restricted-imports': [
                 'error',
                 {
-                    paths: [
-                        ...RESTRICTED_IMPORT_PATHS,
-                        {
-                            name: '@geoengine/core',
-                            importNames: ['ProjectService', 'CoreModule'],
-                            message:
-                                'EOdyssey has no project: it keeps its state in `MapStateService` and imports the standalone parts of core it uses.',
-                        },
-                        {
-                            name: '@geoengine/common',
-                            importNames: ['CommonModule'],
-                            message: 'EOdyssey imports the standalone parts of common it uses, so its bundle only contains these.',
-                        },
-                    ],
+                    paths: EODYSSEY_IMPORT_PATHS,
+                    patterns: RXJS_PATTERNS,
                 },
             ],
+        },
+    },
+    {
+        files: ['**/*.spec.ts'],
+
+        rules: {
+            // specs may use RxJS, e.g., to mock the observables of Angular APIs
+            'no-restricted-imports': ['error', {paths: RESTRICTED_IMPORT_PATHS}],
+        },
+    },
+    {
+        files: ['projects/common/**/*.spec.ts'],
+
+        rules: {
+            'no-restricted-imports': ['error', {paths: COMMON_IMPORT_PATHS}],
+        },
+    },
+    {
+        files: ['projects/eodyssey/**/*.spec.ts'],
+
+        rules: {
+            'no-restricted-imports': ['error', {paths: EODYSSEY_IMPORT_PATHS}],
         },
     },
     {
