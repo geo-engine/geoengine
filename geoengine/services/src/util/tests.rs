@@ -103,9 +103,7 @@ use tracing_actix_web::TracingLogger;
 #[allow(clippy::missing_panics_doc)]
 pub fn gdal_process_pool_without_workers()
 -> Arc<geoengine_operators::source::gdal_worker_process::GdalProcessPool> {
-    use geoengine_operators::source::gdal_worker_process::{
-        DEFAULT_HEADER_CACHE_ENTRIES, GdalProcessPool, WorkerConfig,
-    };
+    use geoengine_operators::source::gdal_worker_process::{GdalProcessPool, WorkerConfig};
     // never driven, so the broker of the pool never runs
     static RUNTIME: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
     let runtime = RUNTIME.get_or_init(|| {
@@ -113,14 +111,7 @@ pub fn gdal_process_pool_without_workers()
             .build()
             .expect("a current thread runtime builds")
     });
-    GdalProcessPool::new_with_tokio_handle(
-        runtime.handle(),
-        0,
-        0,
-        0,
-        DEFAULT_HEADER_CACHE_ENTRIES,
-        WorkerConfig::default(),
-    )
+    GdalProcessPool::new_with_tokio_handle(runtime.handle(), 0, 0, 0, WorkerConfig::default())
 }
 
 /// A GDAL worker pool with `workers` workers and default settings, for tests that read through
@@ -128,16 +119,8 @@ pub fn gdal_process_pool_without_workers()
 pub fn gdal_process_pool_with_workers(
     workers: usize,
 ) -> Arc<geoengine_operators::source::gdal_worker_process::GdalProcessPool> {
-    use geoengine_operators::source::gdal_worker_process::{
-        DEFAULT_HEADER_CACHE_ENTRIES, GdalProcessPool, WorkerConfig,
-    };
-    GdalProcessPool::new(
-        workers,
-        workers,
-        workers,
-        DEFAULT_HEADER_CACHE_ENTRIES,
-        WorkerConfig::default(),
-    )
+    use geoengine_operators::source::gdal_worker_process::{GdalProcessPool, WorkerConfig};
+    GdalProcessPool::new(workers, workers, workers, WorkerConfig::default())
 }
 
 #[allow(clippy::missing_panics_doc)]

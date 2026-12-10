@@ -35,13 +35,13 @@ use geoengine_datatypes::{
     util::test::TestDefault,
 };
 use geoengine_operators::{
-    cache::{new_raster_cache::NewRasterCacheEnum, shared_cache::SharedCache},
+    cache::shared_cache::SharedCache,
     engine::{ChunkByteSize, GdalReadAhead},
     machine_learning::onnx_util::OrtEnvironment,
     meta::quota::QuotaChecker,
     processing::ExpressionEnvironment,
+    source::RasterIo,
     source::gdal_worker_process::{GdalProcessPool, GdalProcessPoolAccess},
-    source::native_read::NativeRasterReader,
     util::create_rayon_thread_pool,
 };
 use rayon::ThreadPool;
@@ -72,9 +72,8 @@ where
     pub(crate) pool: Pool<PostgresConnectionManager<Tls>>,
     volumes: Volumes,
     tile_cache: Arc<SharedCache>,
-    new_raster_cache: Option<Arc<NewRasterCacheEnum>>,
-    /// reads remote rasters for block reads without the GDAL workers, if enabled
-    native_raster_reader: Option<Arc<NativeRasterReader>>,
+    /// the header cache, the native reader and the raster cache, shared by all queries
+    raster_io: RasterIo,
     default_cache_ttl: CacheTtlSeconds,
     provider_registry: Arc<DataConnectorRegistry>,
     stac_request_registry: StacRequestRegistry,
@@ -156,12 +155,17 @@ where
         let native_raster_reader = get_config_element::<crate::config::NativeRasterReader>()?;
         native_raster_reader.validate()?;
         gdal_process_pool_config.validate(&cache_config, &native_raster_reader)?;
-        let native_raster_reader = native_raster_reader.reader(&gdal_process_pool_config.worker);
+        let raster_io = RasterIo {
+            headers: Arc::new(geoengine_operators::source::level_source::HeaderCache::new(
+                gdal_process_pool_config.header_cache_entries,
+            )),
+            native: native_raster_reader.reader(&gdal_process_pool_config.worker),
+            raster_cache: cache_config.new_raster_cache(),
+        };
         let gdal_process_pool: Arc<GdalProcessPool> = GdalProcessPool::new(
             gdal_process_pool_config.number_of_processes as usize,
             gdal_process_pool_config.max_active_processes as usize,
             gdal_process_pool_config.max_dataset_processes as usize,
-            gdal_process_pool_config.header_cache_entries,
             gdal_process_pool_config.worker.into(),
         );
         let stac_request_registry = Self::stac_request_registry()?;
@@ -179,8 +183,6 @@ where
             quota_config.increment_quota_buffer_timeout_seconds,
         );
 
-        let new_raster_cache = cache_config.new_raster_cache();
-
         Ok(PostgresContext {
             task_manager: Arc::new(TypedTaskManagerBackend::new(
                 tokio::runtime::Handle::current(),
@@ -195,8 +197,7 @@ where
             pool,
             volumes: Default::default(),
             tile_cache: Arc::new(SharedCache::test_default()),
-            new_raster_cache,
-            native_raster_reader,
+            raster_io,
             default_cache_ttl: CacheTtlSeconds::new(0),
             provider_registry,
             stac_request_registry,
@@ -238,12 +239,17 @@ where
         let native_raster_reader = get_config_element::<crate::config::NativeRasterReader>()?;
         native_raster_reader.validate()?;
         gdal_process_pool_config.validate(&cache_config, &native_raster_reader)?;
-        let native_raster_reader = native_raster_reader.reader(&gdal_process_pool_config.worker);
+        let raster_io = RasterIo {
+            headers: Arc::new(geoengine_operators::source::level_source::HeaderCache::new(
+                gdal_process_pool_config.header_cache_entries,
+            )),
+            native: native_raster_reader.reader(&gdal_process_pool_config.worker),
+            raster_cache: cache_config.new_raster_cache(),
+        };
         let gdal_process_pool: Arc<GdalProcessPool> = GdalProcessPool::new(
             gdal_process_pool_config.number_of_processes as usize,
             gdal_process_pool_config.max_active_processes as usize,
             gdal_process_pool_config.max_dataset_processes as usize,
-            gdal_process_pool_config.header_cache_entries,
             gdal_process_pool_config.worker.into(),
         );
         let stac_request_registry = Self::stac_request_registry()?;
@@ -260,8 +266,6 @@ where
             quota_config.increment_quota_buffer_size,
             quota_config.increment_quota_buffer_timeout_seconds,
         );
-
-        let new_raster_cache = cache_config.new_raster_cache();
 
         Ok(PostgresContext {
             task_manager: Arc::new(TypedTaskManagerBackend::new(
@@ -283,8 +287,7 @@ where
                 )
                 .expect("tile cache creation should work because the config is valid"),
             ),
-            new_raster_cache,
-            native_raster_reader,
+            raster_io,
             default_cache_ttl: CacheTtlSeconds::new(cache_config.default_ttl_seconds),
             provider_registry,
             stac_request_registry,
@@ -335,12 +338,17 @@ where
         let native_raster_reader = get_config_element::<crate::config::NativeRasterReader>()?;
         native_raster_reader.validate()?;
         gdal_process_pool_config.validate(&cache_config, &native_raster_reader)?;
-        let native_raster_reader = native_raster_reader.reader(&gdal_process_pool_config.worker);
+        let raster_io = RasterIo {
+            headers: Arc::new(geoengine_operators::source::level_source::HeaderCache::new(
+                gdal_process_pool_config.header_cache_entries,
+            )),
+            native: native_raster_reader.reader(&gdal_process_pool_config.worker),
+            raster_cache: cache_config.new_raster_cache(),
+        };
         let gdal_process_pool: Arc<GdalProcessPool> = GdalProcessPool::new(
             gdal_process_pool_config.number_of_processes as usize,
             gdal_process_pool_config.max_active_processes as usize,
             gdal_process_pool_config.max_dataset_processes as usize,
-            gdal_process_pool_config.header_cache_entries,
             gdal_process_pool_config.worker.into(),
         );
         let stac_request_registry = Self::stac_request_registry()?;
@@ -357,8 +365,6 @@ where
             quota_config.increment_quota_buffer_size,
             quota_config.increment_quota_buffer_timeout_seconds,
         );
-
-        let new_raster_cache = cache_config.new_raster_cache();
 
         let app_ctx = PostgresContext {
             task_manager: Arc::new(TypedTaskManagerBackend::new(
@@ -380,8 +386,7 @@ where
                 )
                 .expect("tile cache creation should work because the config is valid"),
             ),
-            new_raster_cache,
-            native_raster_reader,
+            raster_io,
             default_cache_ttl: CacheTtlSeconds::new(cache_config.default_ttl_seconds),
             provider_registry,
             stac_request_registry,
@@ -572,12 +577,7 @@ where
         let gdal_result = self.gdal_process_pool.clear_caches().await;
         self.provider_registry.clear_caches().await;
         self.tile_cache.clear().await;
-        if let Some(cache) = &self.new_raster_cache {
-            cache.clear();
-        }
-        if let Some(reader) = &self.native_raster_reader {
-            reader.clear();
-        }
+        self.raster_io.clear();
         gdal_result.map_err(|source| Error::Operator {
             source: geoengine_operators::error::Error::QueryingProcessorFailed {
                 source: Box::new(source),
@@ -622,7 +622,7 @@ where
             self.context.stac_request_registry.clone(),
             self.context.gdal_process_pool.clone(),
         )
-        .with_native_raster_reader(self.context.native_raster_reader.clone())
+        .with_raster_io(self.context.raster_io.clone())
     }
 
     fn tasks(&self) -> Self::TaskManager {
@@ -644,7 +644,7 @@ where
             self.context.gdal_process_pool.clone(),
             self.context.default_cache_ttl,
             Some(self.context.tile_cache.clone()),
-            self.context.new_raster_cache.clone(),
+            self.context.raster_io.clone(),
             Some(self.context.quota.create_quota_tracking(
                 &self.session,
                 processing_graph,
@@ -657,7 +657,6 @@ where
                 .read_status_registry
                 .listener(self.session.id, reported_processing_graph),
         )
-        .with_native_raster_reader(self.context.native_raster_reader.clone())
         .with_footprint_boxes_per_step_limit(self.context.query_ctx_footprint_boxes_per_step_limit)
         .with_footprint_tiles_limit(self.context.query_ctx_footprint_tiles_limit))
     }
@@ -674,7 +673,7 @@ where
             self.context.thread_pool.clone(),
             self.context.exe_ctx_tiling_spec,
             self.context.gdal_process_pool.clone(),
-            self.context.new_raster_cache.clone(),
+            self.context.raster_io.raster_cache.clone(),
             self.context.default_cache_ttl,
             self.context.ort_environment.clone(),
             self.context.expression_environment.clone(),
@@ -722,7 +721,7 @@ where
     pub(crate) provider_registry: Arc<DataConnectorRegistry>,
     pub(crate) stac_request_registry: StacRequestRegistry,
     pub(crate) gdal_process_pool: Arc<GdalProcessPool>,
-    pub(crate) native_raster_reader: Option<Arc<NativeRasterReader>>,
+    pub(crate) raster_io: RasterIo,
 }
 
 impl<Tls> PostgresDb<Tls>
@@ -745,14 +744,15 @@ where
             provider_registry,
             stac_request_registry,
             gdal_process_pool,
-            native_raster_reader: None,
+            raster_io: RasterIo::default(),
         }
     }
 
-    /// Reads file headers with `reader` where it can, see [`GeoEngineDb::native_raster_reader`].
+    /// Shares what the server keeps for reading raster files, see [`GeoEngineDb::raster_io`]; a
+    /// database handle without it has a header cache of its own and no native reader.
     #[must_use]
-    pub fn with_native_raster_reader(mut self, reader: Option<Arc<NativeRasterReader>>) -> Self {
-        self.native_raster_reader = reader;
+    pub fn with_raster_io(mut self, raster_io: RasterIo) -> Self {
+        self.raster_io = raster_io;
         self
     }
 
@@ -945,7 +945,6 @@ mod tests {
                 0,
                 0,
                 0,
-                geoengine_operators::source::gdal_worker_process::DEFAULT_HEADER_CACHE_ENTRIES,
                 WorkerConfig::default(),
             )
         })

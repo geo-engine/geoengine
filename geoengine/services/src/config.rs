@@ -1377,7 +1377,7 @@ mod tests {
             max_active_processes,
             max_dataset_processes,
             header_cache_entries:
-                geoengine_operators::source::gdal_worker_process::DEFAULT_HEADER_CACHE_ENTRIES,
+                geoengine_operators::source::level_source::DEFAULT_HEADER_CACHE_ENTRIES,
             worker: GdalProcessPoolWorkerConfig::default(),
             throttling: GdalProcessPoolThrottling {
                 status_expiry: Duration::from_secs(30),

@@ -686,8 +686,8 @@ mod tests {
     use crate::cache::new_raster_cache::SupportedRasterDataType;
     use crate::source::gdal_read::{BlockIo, TilePlan, assemble_tile};
     use crate::source::gdal_worker_process::{
-        DEFAULT_HEADER_CACHE_ENTRIES, GdalMetadataMapping, GdalPoolDispatcher, GdalProcessPool,
-        GdalProcessPoolAccess, GdalReaderMode, OverviewReaderState, ReaderState, WorkerConfig,
+        GdalMetadataMapping, GdalPoolDispatcher, GdalProcessPool, GdalProcessPoolAccess,
+        GdalReaderMode, OverviewReaderState, ReaderState, WorkerConfig,
     };
     use geoengine_datatypes::primitives::{CacheHint, CacheTtlSeconds, TimeInterval};
     use geoengine_datatypes::raster::{
@@ -931,13 +931,7 @@ mod tests {
     }
 
     fn pool() -> Arc<GdalProcessPool> {
-        GdalProcessPool::new(
-            2,
-            2,
-            2,
-            DEFAULT_HEADER_CACHE_ENTRIES,
-            WorkerConfig::default(),
-        )
+        GdalProcessPool::new(2, 2, 2, WorkerConfig::default())
     }
 
     #[tokio::test]
@@ -1711,13 +1705,7 @@ mod tests {
     /// blocks are not kept, and a file it does not read fails at once with its reason.
     #[tokio::test]
     async fn it_reads_without_gdal_workers() {
-        let no_workers = GdalProcessPool::new(
-            0,
-            1,
-            1,
-            DEFAULT_HEADER_CACHE_ENTRIES,
-            WorkerConfig::default(),
-        );
+        let no_workers = GdalProcessPool::new(0, 1, 1, WorkerConfig::default());
         let gdal_worker = no_workers.get_gdal_worker();
         let server = RangeServer::start(test_data!("raster").into(), Duration::ZERO);
         let params = remote(

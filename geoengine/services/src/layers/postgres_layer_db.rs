@@ -840,10 +840,8 @@ where
         &self.gdal_process_pool
     }
 
-    fn native_raster_reader(
-        &self,
-    ) -> Option<std::sync::Arc<geoengine_operators::source::native_read::NativeRasterReader>> {
-        self.native_raster_reader.clone()
+    fn raster_io(&self) -> &geoengine_operators::source::RasterIo {
+        &self.raster_io
     }
 
     async fn add_layer_provider(
@@ -973,7 +971,7 @@ where
                     provider_registry: self.provider_registry.clone(),
                     stac_request_registry: self.stac_request_registry.clone(),
                     gdal_process_pool: self.gdal_process_pool.clone(),
-                    native_raster_reader: self.native_raster_reader.clone(),
+                    raster_io: self.raster_io.clone(),
                 };
 
                 async move {

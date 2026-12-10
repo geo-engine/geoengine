@@ -3140,14 +3140,13 @@ mod tests {
         );
 
         // the block reader finds the probed header under the parameters of the tile
-        let header = geoengine_operators::source::gdal_worker_process::GdalPoolDispatcher::new(
-            gdal_process_pool,
-        )
-        .header_cache()
-        .get(&geoengine_operators::source::gdal_read::file_id(
-            &file.params,
-        ))
-        .expect("the probed header is cached for the tile");
+        let header = meta
+            .asset_prober
+            .headers()
+            .get(&geoengine_operators::source::gdal_read::file_id(
+                &file.params,
+            ))
+            .expect("the probed header is cached for the tile");
         assert_eq!((header.levels[0].size_x, header.levels[0].size_y), (16, 8));
     }
 

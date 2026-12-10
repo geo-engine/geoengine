@@ -480,8 +480,8 @@ async fn run(
     };
     let new_query_ctx = || {
         let mut query_ctx = env.new_query_ctx();
-        query_ctx.new_raster_cache.clone_from(&cache);
-        query_ctx.native_raster_reader.clone_from(&native);
+        query_ctx.raster_io.raster_cache.clone_from(&cache);
+        query_ctx.raster_io.native.clone_from(&native);
         query_ctx
     };
 

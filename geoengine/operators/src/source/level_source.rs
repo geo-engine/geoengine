@@ -131,9 +131,19 @@ pub struct RasterLevelLayout {
 /// on every read. One per server.
 pub struct HeaderCache(Mutex<LruCache<Arc<str>, (CacheHint, RasterInfo)>>);
 
+/// Lets structs that hold the cache derive `Debug`, without listing its headers.
+impl std::fmt::Debug for HeaderCache {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("HeaderCache")
+    }
+}
+
+/// The default of `[gdal_process_pool] header_cache_entries`, for mock contexts and tests.
+pub const DEFAULT_HEADER_CACHE_ENTRIES: NonZeroUsize = NonZeroUsize::new(4096).expect("not zero");
+
 impl Default for HeaderCache {
     fn default() -> Self {
-        Self::new(crate::source::gdal_worker_process::DEFAULT_HEADER_CACHE_ENTRIES)
+        Self::new(DEFAULT_HEADER_CACHE_ENTRIES)
     }
 }
 

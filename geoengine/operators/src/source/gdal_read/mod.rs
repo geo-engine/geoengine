@@ -607,9 +607,8 @@ mod tests {
     use super::*;
     use crate::cache::new_raster_cache::{BlockReadMode, NewRasterCacheEnum};
     use crate::source::gdal_worker_process::{
-        DEFAULT_HEADER_CACHE_ENTRIES, FileNotFoundHandling, GdalDatasetGeoTransform,
-        GdalMetadataMapping, GdalProcessPool, GdalProcessPoolAccess, OverviewReaderState,
-        ReaderState, WorkerConfig,
+        FileNotFoundHandling, GdalDatasetGeoTransform, GdalMetadataMapping, GdalProcessPool,
+        GdalProcessPoolAccess, OverviewReaderState, ReaderState, WorkerConfig,
     };
     use geoengine_datatypes::primitives::CacheTtlSeconds;
     use geoengine_datatypes::raster::{
@@ -841,13 +840,7 @@ mod tests {
         let dataset_grid = below.spatial_grid_definition();
         let is_above = |value: u16| value.abs_diff(5000) <= 250;
 
-        let gpp = GdalProcessPool::new(
-            2,
-            2,
-            2,
-            DEFAULT_HEADER_CACHE_ENTRIES,
-            WorkerConfig::default(),
-        );
+        let gpp = GdalProcessPool::new(2, 2, 2, WorkerConfig::default());
         let gdal_worker = gpp.get_gdal_worker();
         let cache = Arc::new(NewRasterCacheEnum::new_lru(100_000_000));
         let blocks = BlockIo::new(cache.clone(), gdal_worker.clone(), CacheTtlSeconds::new(60));
@@ -986,13 +979,7 @@ mod tests {
         };
         std::fs::copy(&jp2.file_path, &plain.file_path).unwrap();
         let dataset_grid = jp2.spatial_grid_definition();
-        let gpp = GdalProcessPool::new(
-            2,
-            2,
-            2,
-            DEFAULT_HEADER_CACHE_ENTRIES,
-            WorkerConfig::default(),
-        );
+        let gpp = GdalProcessPool::new(2, 2, 2, WorkerConfig::default());
         let gdal_worker = gpp.get_gdal_worker();
 
         for level in [2_usize, 4] {
@@ -1054,13 +1041,7 @@ mod tests {
         .set_geo_transform(&[32., 1., 0., 64., 0., -1.])
         .unwrap();
         b.geo_transform.origin_coordinate = (32., 64.).into();
-        let gpp = GdalProcessPool::new(
-            4,
-            4,
-            4,
-            DEFAULT_HEADER_CACHE_ENTRIES,
-            WorkerConfig::default(),
-        );
+        let gpp = GdalProcessPool::new(4, 4, 4, WorkerConfig::default());
         let gdal_worker = gpp.get_gdal_worker();
         let reader_mode = GdalReaderMode::OriginalResolution(ReaderState {
             dataset_spatial_grid: SpatialGridDefinition::new(
@@ -1121,7 +1102,7 @@ mod tests {
         let blocks = |mode| {
             let mut ctx = crate::engine::MockExecutionContext::test_default()
                 .mock_query_context_test_default();
-            ctx.new_raster_cache = Some(Arc::new(
+            ctx.raster_io.raster_cache = Some(Arc::new(
                 NewRasterCacheEnum::new_lru(1_000_000).with_block_read_mode(mode),
             ));
             BlockIo::from_query_context(&ctx)
@@ -1240,13 +1221,7 @@ mod tests {
             global_geo_transform: GeoTransform::new_unchecked((-180., 90.).into(), 0.1, -0.1),
         };
 
-        let gpp = GdalProcessPool::new(
-            2,
-            2,
-            2,
-            DEFAULT_HEADER_CACHE_ENTRIES,
-            WorkerConfig::default(),
-        );
+        let gpp = GdalProcessPool::new(2, 2, 2, WorkerConfig::default());
 
         let tile = assemble_tile::<u8>(
             TilePlan {
@@ -1393,13 +1368,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let params = tiled_tiff_with_overviews(dir.path());
         let file_grid = params.spatial_grid_definition();
-        let gpp = GdalProcessPool::new(
-            2,
-            2,
-            2,
-            DEFAULT_HEADER_CACHE_ENTRIES,
-            WorkerConfig::default(),
-        );
+        let gpp = GdalProcessPool::new(2, 2, 2, WorkerConfig::default());
         let gdal_worker = gpp.get_gdal_worker();
         let cache = Arc::new(NewRasterCacheEnum::new_lru(100_000_000));
         let blocks = BlockIo::new(cache.clone(), gdal_worker.clone(), CacheTtlSeconds::new(60));
@@ -1445,13 +1414,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let params = tiled_tiff_with_overviews(dir.path());
         let file_grid = params.spatial_grid_definition();
-        let gpp = GdalProcessPool::new(
-            2,
-            2,
-            2,
-            DEFAULT_HEADER_CACHE_ENTRIES,
-            WorkerConfig::default(),
-        );
+        let gpp = GdalProcessPool::new(2, 2, 2, WorkerConfig::default());
         let gdal_worker = gpp.get_gdal_worker();
         let cache = Arc::new(NewRasterCacheEnum::new_lru(100_000_000));
         // no minimum lifetime and a tile that must not be cached, as in the mock query contexts
@@ -1489,13 +1452,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let params = tiled_tiff_with_overviews(dir.path());
         let file_grid = params.spatial_grid_definition();
-        let gpp = GdalProcessPool::new(
-            2,
-            2,
-            2,
-            DEFAULT_HEADER_CACHE_ENTRIES,
-            WorkerConfig::default(),
-        );
+        let gpp = GdalProcessPool::new(2, 2, 2, WorkerConfig::default());
         let gdal_worker = gpp.get_gdal_worker();
         let cache = Arc::new(NewRasterCacheEnum::new_lru(100_000_000));
         let blocks = BlockIo::new(cache, gdal_worker.clone(), CacheTtlSeconds::new(60));
@@ -1522,7 +1479,9 @@ mod tests {
         read().await.unwrap();
         assert_eq!(gpp.request_stats().headers, 1);
 
+        // as the server's cache clear does: the header cache is the context's, not the pool's
         gpp.clear_caches().await.unwrap();
+        blocks.headers().clear();
         read().await.unwrap();
         assert_eq!(gpp.request_stats().headers, 2);
     }
@@ -1534,13 +1493,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let params = tiled_tiff(dir.path(), 64, &[]);
         let file_grid = params.spatial_grid_definition();
-        let gpp = GdalProcessPool::new(
-            2,
-            2,
-            2,
-            DEFAULT_HEADER_CACHE_ENTRIES,
-            WorkerConfig::default(),
-        );
+        let gpp = GdalProcessPool::new(2, 2, 2, WorkerConfig::default());
         let gdal_worker = gpp.get_gdal_worker();
 
         for level in [4_usize, 8] {
@@ -1592,13 +1545,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let params = tiled_tiff(dir.path(), 256, &[]);
         let file_grid = params.spatial_grid_definition();
-        let gpp = GdalProcessPool::new(
-            2,
-            2,
-            2,
-            DEFAULT_HEADER_CACHE_ENTRIES,
-            WorkerConfig::default(),
-        );
+        let gpp = GdalProcessPool::new(2, 2, 2, WorkerConfig::default());
         let gdal_worker = gpp.get_gdal_worker();
         let cache = Arc::new(NewRasterCacheEnum::new_lru(20_000));
         let blocks = BlockIo::new(cache, gdal_worker.clone(), CacheTtlSeconds::new(60));
@@ -1632,13 +1579,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let params = tiled_tiff_with_overviews(dir.path());
         let file_grid = params.spatial_grid_definition();
-        let gpp = GdalProcessPool::new(
-            2,
-            2,
-            2,
-            DEFAULT_HEADER_CACHE_ENTRIES,
-            WorkerConfig::default(),
-        );
+        let gpp = GdalProcessPool::new(2, 2, 2, WorkerConfig::default());
         let gdal_worker = gpp.get_gdal_worker();
         let cache = Arc::new(NewRasterCacheEnum::new_lru(100_000_000));
         let blocks = BlockIo::new(cache, gdal_worker.clone(), CacheTtlSeconds::new(60));
@@ -1680,13 +1621,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let params = tiled_tiff(dir.path(), 61, &[4]);
         let file_grid = params.spatial_grid_definition();
-        let gpp = GdalProcessPool::new(
-            2,
-            2,
-            2,
-            DEFAULT_HEADER_CACHE_ENTRIES,
-            WorkerConfig::default(),
-        );
+        let gpp = GdalProcessPool::new(2, 2, 2, WorkerConfig::default());
         let gdal_worker = gpp.get_gdal_worker();
         let cache = Arc::new(NewRasterCacheEnum::new_lru(100_000_000));
         let blocks = BlockIo::new(cache.clone(), gdal_worker.clone(), CacheTtlSeconds::new(60));
@@ -1774,13 +1709,7 @@ mod tests {
         // only the level 3, whose 22 px are 2.9 times smaller than the file's 64 px
         let params = tiled_tiff(dir.path(), 64, &[3]);
         let file_grid = params.spatial_grid_definition();
-        let gpp = GdalProcessPool::new(
-            2,
-            2,
-            2,
-            DEFAULT_HEADER_CACHE_ENTRIES,
-            WorkerConfig::default(),
-        );
+        let gpp = GdalProcessPool::new(2, 2, 2, WorkerConfig::default());
         let gdal_worker = gpp.get_gdal_worker();
         let cache = Arc::new(NewRasterCacheEnum::new_lru(100_000_000));
         let blocks = BlockIo::new(cache.clone(), gdal_worker.clone(), CacheTtlSeconds::new(60));
@@ -1863,21 +1792,9 @@ mod tests {
             let dir = tempfile::tempdir().unwrap();
             let params = tiled_tiff(dir.path(), 64, &overviews);
             let file_grid = params.spatial_grid_definition();
-            let gpp = GdalProcessPool::new(
-                2,
-                2,
-                2,
-                DEFAULT_HEADER_CACHE_ENTRIES,
-                WorkerConfig::default(),
-            );
+            let gpp = GdalProcessPool::new(2, 2, 2, WorkerConfig::default());
             let gdal_worker = gpp.get_gdal_worker();
-            let block_pool = GdalProcessPool::new(
-                2,
-                2,
-                2,
-                DEFAULT_HEADER_CACHE_ENTRIES,
-                WorkerConfig::default(),
-            );
+            let block_pool = GdalProcessPool::new(2, 2, 2, WorkerConfig::default());
             let block_worker = block_pool.get_gdal_worker();
             let cache = Arc::new(NewRasterCacheEnum::new_lru(100_000_000));
             let blocks = BlockIo::new(
@@ -2008,13 +1925,7 @@ mod tests {
             levels
         };
 
-        let block_pool = GdalProcessPool::new(
-            2,
-            2,
-            2,
-            DEFAULT_HEADER_CACHE_ENTRIES,
-            WorkerConfig::default(),
-        );
+        let block_pool = GdalProcessPool::new(2, 2, 2, WorkerConfig::default());
         let block_worker = block_pool.get_gdal_worker();
         let cache = Arc::new(NewRasterCacheEnum::new_lru(100_000_000));
         let blocks = BlockIo::new(
@@ -2086,22 +1997,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let params = tiled_tiff_with_overviews(dir.path());
         let file_grid = params.spatial_grid_definition();
-        let gpp = GdalProcessPool::new(
-            2,
-            2,
-            2,
-            DEFAULT_HEADER_CACHE_ENTRIES,
-            WorkerConfig::default(),
-        );
+        let gpp = GdalProcessPool::new(2, 2, 2, WorkerConfig::default());
         let gdal_worker = gpp.get_gdal_worker();
         // the block reads get their own pool, so that its counters show every read they caused
-        let block_pool = GdalProcessPool::new(
-            2,
-            2,
-            2,
-            DEFAULT_HEADER_CACHE_ENTRIES,
-            WorkerConfig::default(),
-        );
+        let block_pool = GdalProcessPool::new(2, 2, 2, WorkerConfig::default());
         let block_worker = block_pool.get_gdal_worker();
         let cache = Arc::new(NewRasterCacheEnum::new_lru(100_000_000));
         let blocks = BlockIo::new(
@@ -2161,13 +2060,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let params = tiled_tiff_with_overviews(dir.path());
         let file_grid = params.spatial_grid_definition();
-        let gpp = GdalProcessPool::new(
-            2,
-            2,
-            2,
-            DEFAULT_HEADER_CACHE_ENTRIES,
-            WorkerConfig::default(),
-        );
+        let gpp = GdalProcessPool::new(2, 2, 2, WorkerConfig::default());
         let gdal_worker = gpp.get_gdal_worker();
         let cache = Arc::new(NewRasterCacheEnum::new_lru(100_000_000));
         let blocks = BlockIo::new(cache.clone(), gdal_worker.clone(), CacheTtlSeconds::new(60));

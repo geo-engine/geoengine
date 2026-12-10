@@ -21,7 +21,7 @@ use geoengine_operators::source::gdal_read::{LevelSources, file_id};
 use geoengine_operators::source::gdal_worker_process::{
     GdalPoolDispatcher, GdalPoolReader, GdalProcessPool, RasterInfo, ReadStatusListener,
 };
-use geoengine_operators::source::level_source::LevelReadError;
+use geoengine_operators::source::level_source::{HeaderCache, LevelReadError};
 use geoengine_operators::source::native_read::{NativeRasterReader, USE_TILE_AS_BLOCK};
 use geoengine_operators::source::{
     FileNotFoundHandling, GdalDatasetGeoTransform, GdalDatasetParameters,
@@ -98,18 +98,33 @@ impl AssetProbeError {
 pub struct AssetProber {
     pool: Arc<GdalProcessPool>,
     native: Option<Arc<NativeRasterReader>>,
+    /// probed headers, shared with the tiles of the server's queries if it is the server's cache
+    headers: Arc<HeaderCache>,
 }
 
 impl AssetProber {
     pub fn new(pool: Arc<GdalProcessPool>) -> Self {
-        Self { pool, native: None }
+        Self {
+            pool,
+            native: None,
+            headers: Arc::default(),
+        }
     }
 
-    /// Reads the headers `reader` reads with it, and only the others with the GDAL workers.
+    /// Reads the headers the native reader of `raster_io` reads with it, and only the others
+    /// with the GDAL workers, and caches probed headers in its header cache. Without it the
+    /// prober has a cache of its own and no native reader.
     #[must_use]
-    pub fn with_native_raster_reader(mut self, reader: Option<Arc<NativeRasterReader>>) -> Self {
-        self.native = reader;
+    pub fn with_raster_io(mut self, raster_io: &geoengine_operators::source::RasterIo) -> Self {
+        self.native.clone_from(&raster_io.native);
+        self.headers = raster_io.headers.clone();
         self
+    }
+
+    /// The cache of the probed headers.
+    #[cfg(test)]
+    pub(super) fn headers(&self) -> &HeaderCache {
+        &self.headers
     }
 
     /// Reads the header of the asset at `file_path` (`http(s)://`, `s3://` or a local path) with
@@ -131,7 +146,7 @@ impl AssetProber {
     ) -> Result<AssetProbe, AssetProbeError> {
         let params = header_params(file_path.clone(), s3_config);
         let reader = GdalPoolReader::from(
-            GdalPoolDispatcher::new(self.pool.clone()).with_read_status_listener(listener),
+            GdalPoolDispatcher::new(self.pool.clone()).with_read_status_listener(listener.clone()),
         );
         // the placeholder grid is the same for every probe of the file, so the parameters
         // identify the file and its options
@@ -139,15 +154,15 @@ impl AssetProber {
 
         // a header without a geo transform is not enough with the native reader: it caches such
         // headers for JPEG 2000 files whose georeference it does not read (e.g. in a GeoJP2 box)
-        let cached = reader
-            .header_cache()
+        let cached = self
+            .headers
             .get(&cache_key)
             .filter(|info| info.geo_transform.is_some() || self.native.is_none());
         let info = match cached {
             Some(info) => info,
             None => {
-                let sources =
-                    LevelSources::of_workers(reader.clone()).with_native(self.native.clone());
+                let sources = LevelSources::new(reader.clone(), self.headers.clone(), listener)
+                    .with_native(self.native.clone());
                 let mut info = sources.raster_info(&params).await;
                 // the native reader does not read every georeference of JPEG 2000 files, e.g.
                 // none in a GeoJP2 box; the workers read the others
@@ -160,11 +175,8 @@ impl AssetProber {
                     .context(error::Read { path: &file_path })?
                     .context(error::Missing { path: &file_path })?;
                 if let Some(ttl) = cache_ttl {
-                    reader.header_cache().put(
-                        cache_key,
-                        info.clone(),
-                        CacheHint::seconds(ttl.seconds()),
-                    );
+                    self.headers
+                        .put(cache_key, info.clone(), CacheHint::seconds(ttl.seconds()));
                 }
                 info
             }
@@ -195,18 +207,13 @@ impl AssetProber {
         {
             return;
         }
-        let reader = self.reader();
-        if let Some(info) = reader.header_cache().get(&file_id(&probe_params)) {
-            reader.header_cache().put(
+        if let Some(info) = self.headers.get(&file_id(&probe_params)) {
+            self.headers.put(
                 file_id(tile_params),
                 info,
                 CacheHint::seconds(ttl.seconds()),
             );
         }
-    }
-
-    fn reader(&self) -> GdalPoolReader {
-        GdalPoolReader::from(GdalPoolDispatcher::new(self.pool.clone()))
     }
 }
 
@@ -350,8 +357,13 @@ mod tests {
                 0 => gdal_process_pool_without_workers(),
                 workers => gdal_process_pool_with_workers(workers),
             };
-            let natively =
-                probe(AssetProber::new(pool).with_native_raster_reader(native.clone())).await;
+            let natively = probe(AssetProber::new(pool).with_raster_io(
+                &geoengine_operators::source::RasterIo {
+                    native: native.clone(),
+                    ..Default::default()
+                },
+            ))
+            .await;
             let with_gdal = probe(AssetProber::new(gdal_process_pool_with_workers(1))).await;
 
             assert_eq!(natively, with_gdal, "{}", file_path.display());
@@ -466,9 +478,7 @@ mod tests {
 
     #[tokio::test]
     async fn it_reports_the_rate_limits_of_a_probe_to_the_listener() {
-        use geoengine_operators::source::gdal_worker_process::{
-            DEFAULT_HEADER_CACHE_ENTRIES, WorkerConfig,
-        };
+        use geoengine_operators::source::gdal_worker_process::WorkerConfig;
         use httptest::{Expectation, Server, cycle, matchers::request, responders::status_code};
 
         let directory = tempfile::tempdir().unwrap();
@@ -508,7 +518,6 @@ mod tests {
             1,
             1,
             1,
-            DEFAULT_HEADER_CACHE_ENTRIES,
             WorkerConfig {
                 gdal_config_options: Some(vec![
                     ("GDAL_HTTP_MAX_RETRY".into(), "3".into()),

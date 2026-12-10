@@ -11,7 +11,6 @@ use geoengine_datatypes::raster::RasterDataType;
 use geoengine_datatypes::spatial_reference::SpatialReference;
 use geoengine_operators::engine::{RasterBandDescriptor, SpatialGridDescriptor};
 use geoengine_operators::source::gdal_worker_process::GdalProcessPool;
-use geoengine_operators::source::native_read::NativeRasterReader;
 use postgres_types::{FromSql, ToSql};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -414,7 +413,7 @@ impl<D: GeoEngineDb> DataProviderDefinition<D> for StacDataProviderDefinition {
             db.stac_request_registry().clone(),
             db.gdal_process_pool().clone(),
         )?
-        .with_native_raster_reader(db.native_raster_reader());
+        .with_raster_io(db.raster_io());
 
         provider.client = provider.client.with_authentication(authentication).await?;
 
@@ -580,10 +579,11 @@ impl StacDataProvider {
         })
     }
 
-    /// Probes assets with `reader` where it can, and only the others with the GDAL workers.
+    /// Probes assets with the native reader of `raster_io` where it can, and caches probed
+    /// headers in its header cache, where the tiles of the server's queries find them.
     #[must_use]
-    pub fn with_native_raster_reader(mut self, reader: Option<Arc<NativeRasterReader>>) -> Self {
-        self.asset_prober = self.asset_prober.with_native_raster_reader(reader);
+    pub fn with_raster_io(mut self, raster_io: &geoengine_operators::source::RasterIo) -> Self {
+        self.asset_prober = self.asset_prober.with_raster_io(raster_io);
         self
     }
 

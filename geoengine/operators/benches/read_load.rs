@@ -178,8 +178,8 @@ async fn read_all(
                         .unwrap()
                         .shift_by_offset(grid.min_index());
                         let mut query_ctx = env.new_query_ctx();
-                        query_ctx.new_raster_cache = Some(cache.clone());
-                        query_ctx.native_raster_reader = native.cloned();
+                        query_ctx.raster_io.raster_cache = Some(cache.clone());
+                        query_ctx.raster_io.native = native.cloned();
                         tiles.push((window, query_ctx));
                     }
                 }

@@ -45,7 +45,7 @@ use geoengine_operators::{
     },
     mock::MockDatasetDataSourceLoadingInfo,
     processing::ExpressionEnvironment,
-    source::native_read::NativeRasterReader,
+    source::RasterIo,
     source::{
         GdalLoadingInfo, MultiBandGdalMetaData, MultiBandGdalMetaDataProvider, OgrSourceDataset,
         gdal_worker_process::{
@@ -172,8 +172,7 @@ pub struct QueryContextImpl {
     thread_pool: Arc<ThreadPool>,
     default_cache_ttl: CacheTtlSeconds,
     cache: Option<Arc<SharedCache>>,
-    new_raster_cache: Option<Arc<NewRasterCacheEnum>>,
-    native_raster_reader: Option<Arc<NativeRasterReader>>,
+    raster_io: RasterIo,
     quota_tracking: Option<QuotaTracking>,
     quota_checker: Option<QuotaChecker>,
     abort_registration: QueryAbortRegistration,
@@ -207,8 +206,7 @@ impl QueryContextImpl {
             thread_pool,
             default_cache_ttl,
             cache: None,
-            new_raster_cache: None,
-            native_raster_reader: None,
+            raster_io: RasterIo::default(),
             quota_tracking: None,
             quota_checker: None,
             abort_registration,
@@ -228,7 +226,7 @@ impl QueryContextImpl {
         gdal_process_pool: Arc<GdalProcessPool>,
         default_cache_ttl: CacheTtlSeconds,
         cache: Option<Arc<SharedCache>>,
-        new_raster_cache: Option<Arc<NewRasterCacheEnum>>,
+        raster_io: RasterIo,
         quota_tracking: Option<QuotaTracking>,
         quota_checker: Option<QuotaChecker>,
         gdal_read_ahead: GdalReadAhead,
@@ -245,8 +243,7 @@ impl QueryContextImpl {
             thread_pool,
             default_cache_ttl,
             cache,
-            new_raster_cache,
-            native_raster_reader: None,
+            raster_io,
             quota_checker,
             quota_tracking,
             abort_registration,
@@ -272,15 +269,6 @@ impl QueryContextImpl {
     #[must_use]
     pub fn with_footprint_tiles_limit(mut self, footprint_tiles_limit: usize) -> Self {
         self.footprint_tiles_limit = footprint_tiles_limit;
-        self
-    }
-}
-
-impl QueryContextImpl {
-    /// Reads remote rasters for block reads with `reader`, where it handles them.
-    #[must_use]
-    pub fn with_native_raster_reader(mut self, reader: Option<Arc<NativeRasterReader>>) -> Self {
-        self.native_raster_reader = reader;
         self
     }
 }
@@ -333,12 +321,8 @@ impl QueryContext for QueryContextImpl {
         self.cache.clone()
     }
 
-    fn new_raster_cache(&self) -> Option<Arc<NewRasterCacheEnum>> {
-        self.new_raster_cache.clone()
-    }
-
-    fn native_raster_reader(&self) -> Option<Arc<NativeRasterReader>> {
-        self.native_raster_reader.clone()
+    fn raster_io(&self) -> &RasterIo {
+        &self.raster_io
     }
 
     fn processing_runtime(&self) -> tokio::runtime::Handle {
