@@ -1190,7 +1190,7 @@ fn holds<T: Pixel>(value: f64) -> bool {
 ///
 /// The items of the `GDAL_METADATA` tag and `AREA_OR_POINT` are mapped. Files with mappings of
 /// other metadata GDAL reports (`TIFFTAG_*`, other domains) are not read by this reader, see
-/// [`NativeRasterReader::location`].
+/// [`NativeRasterReader::target`].
 fn properties(header: &Header, band: u16, params: &GdalDatasetParameters) -> RasterProperties {
     let mut properties = RasterProperties::default();
     if let Some(scale) = header
@@ -1252,6 +1252,7 @@ fn to_u64(n: isize) -> u64 {
 mod tests {
     use super::*;
     use crate::cache::new_raster_cache::NewRasterCacheEnum;
+    use crate::cache::new_raster_cache::SupportedRasterDataType;
     use crate::source::gdal_read::{BlockIo, TilePlan, assemble_tile};
     use crate::source::gdal_worker_process::{
         DEFAULT_HEADER_CACHE_ENTRIES, GdalMetadataMapping, GdalPoolDispatcher, GdalProcessPool,
@@ -1259,7 +1260,8 @@ mod tests {
     };
     use geoengine_datatypes::primitives::{CacheHint, CacheTtlSeconds, TimeInterval};
     use geoengine_datatypes::raster::{
-        GeoTransform, GridShape2D, RasterPropertiesKey, RasterTile2D, TileInformation,
+        GeoTransform, GridOrEmpty2D, GridShape2D, RasterPropertiesKey, RasterTile2D,
+        TileInformation,
     };
     use geoengine_datatypes::test_data;
     use geoengine_datatypes::util::NonZeroFiniteF64;
@@ -1400,13 +1402,47 @@ mod tests {
         tiles_through(params, level, pool.get_gdal_worker(), native).await
     }
 
+    /// Asserts that the native reader reads the tiles of `level` of the file of `params` as the
+    /// GDAL workers do, pixels and masks, without a worker reading for it. Returns the tiles.
+    async fn assert_reads_as_gdal<T>(
+        params: &GdalDatasetParameters,
+        level: usize,
+        what: &str,
+    ) -> Vec<RasterTile2D<T>>
+    where
+        T: Pixel + GdalType + FromPrimitive + SupportedRasterDataType,
+    {
+        let with_gdal = tiles_through::<T>(params, level, pool().get_gdal_worker(), None).await;
+        let natively_pool = pool();
+        let worker = natively_pool.get_gdal_worker();
+        let natively = tiles_through::<T>(params, level, worker, Some(native())).await;
+        let stats = natively_pool.request_stats();
+        assert_eq!(
+            (stats.headers, stats.reads),
+            (0, 0),
+            "{what}: a worker read"
+        );
+        assert_eq!(natively.len(), with_gdal.len(), "{what}");
+        for (index, (native, gdal)) in natively.iter().zip(&with_gdal).enumerate() {
+            // not `assert_eq!`, which would print the grids
+            assert!(
+                same_grid(&native.grid_array, &gdal.grid_array),
+                "{what}: tile {index}"
+            );
+        }
+        natively
+    }
+
     /// [`tiles`] with the GDAL reads, and the listener of rate limits, of `gdal_worker`.
-    async fn tiles_through(
+    async fn tiles_through<T>(
         params: &GdalDatasetParameters,
         level: usize,
         gdal_worker: GdalPoolDispatcher,
         native: Option<Arc<NativeRasterReader>>,
-    ) -> Vec<RasterTile2D<u8>> {
+    ) -> Vec<RasterTile2D<T>>
+    where
+        T: Pixel + GdalType + FromPrimitive + SupportedRasterDataType,
+    {
         let cache = Arc::new(NewRasterCacheEnum::new_lru(100_000_000));
         let blocks = BlockIo::new(cache, gdal_worker.clone(), CacheTtlSeconds::new(60))
             .with_native_reader(native);
@@ -1438,7 +1474,7 @@ mod tests {
                     })
                 };
                 tiles.push(
-                    assemble_tile::<u8>(plan, mode, &gdal_worker, Some(&blocks))
+                    assemble_tile::<T>(plan, mode, &gdal_worker, Some(&blocks))
                         .await
                         .unwrap(),
                 );
@@ -1447,9 +1483,17 @@ mod tests {
         tiles
     }
 
-    /// Whether the tiles have the same pixels and masks.
-    fn same_grids(a: &[RasterTile2D<u8>], b: &[RasterTile2D<u8>]) -> bool {
-        a.len() == b.len() && a.iter().zip(b).all(|(a, b)| a.grid_array == b.grid_array)
+    /// Whether the grids have the same pixels and masks, NaN being the same as NaN.
+    fn same_grid<T: Pixel>(a: &GridOrEmpty2D<T>, b: &GridOrEmpty2D<T>) -> bool {
+        match (a, b) {
+            (GridOrEmpty::Grid(a), GridOrEmpty::Grid(b)) => {
+                let same = |(a, b): (&T, &T)| equals_or_both_nan(a, b);
+                a.validity_mask == b.validity_mask
+                    && a.inner_grid.shape == b.inner_grid.shape
+                    && a.inner_grid.data.iter().zip(&b.inner_grid.data).all(same)
+            }
+            (a, b) => a == b,
+        }
     }
 
     fn pool() -> Arc<GdalProcessPool> {
@@ -1560,20 +1604,83 @@ mod tests {
             let mut params = remote(&server, file, (600, 600));
             params.properties_mapping = None;
             params.no_data_value = of_dataset;
-            let with_gdal = tiles(&params, 1, &pool(), None).await;
-            let natively_pool = pool();
-            let natively = tiles(&params, 1, &natively_pool, Some(native())).await;
-            assert_eq!(natively_pool.request_stats().headers, 0, "{file}");
-            assert_eq!(natively.len(), with_gdal.len());
-            for (native_tile, gdal_tile) in natively.iter().zip(&with_gdal) {
-                assert_eq!(
-                    native_tile.grid_array, gdal_tile.grid_array,
-                    "{file} with {of_dataset:?}"
-                );
-            }
+            let what = format!("{file} with {of_dataset:?}");
+            let natively = assert_reads_as_gdal::<u8>(&params, 1, &what).await;
             masked.push(natively.iter().filter(|tile| tile.is_empty()).count());
         }
         assert_eq!(masked, [1, 0, 0, 0, 1, 1], "tiles without a valid pixel");
+    }
+
+    /// A TIFF of 600 by 600 pixels in blocks of 256 with `data`, row by row.
+    fn write_tiff<T: GdalType + Copy>(path: &std::path::Path, nodata: Option<f64>, data: Vec<T>) {
+        use gdal::DriverManager;
+        use gdal::raster::{Buffer, RasterCreationOptions};
+        let memory = DriverManager::get_driver_by_name("MEM").unwrap();
+        let mut dataset = memory
+            .create_with_band_type::<T, _>("", 600, 600, 1)
+            .unwrap();
+        dataset
+            .set_geo_transform(&[-10., 0.1, 0., 80., 0., -0.1])
+            .unwrap();
+        let mut raster = dataset.rasterband(1).unwrap();
+        raster.set_no_data_value(nodata).unwrap();
+        raster
+            .write((0, 0), (600, 600), &mut Buffer::new((600, 600), data))
+            .unwrap();
+        let options = ["TILED=YES", "BLOCKXSIZE=256", "BLOCKYSIZE=256"].map(str::to_string);
+        dataset
+            .create_copy(
+                &DriverManager::get_driver_by_name("GTiff").unwrap(),
+                path,
+                &RasterCreationOptions::from_iter(options),
+            )
+            .unwrap();
+    }
+
+    /// Types of more than a byte: a nodata value at the end of the type's range, NaN as the
+    /// file's nodata value, and a dataset's value instead of the file's.
+    #[tokio::test]
+    async fn it_masks_wider_types_by_nodata_values_as_the_gdal_workers_do() {
+        let dir = tempfile::tempdir().unwrap();
+        let pixels = 0..600 * 600_usize;
+        // every third pixel is the nodata value
+        let u16s = pixels.clone().map(|i| [u16::MAX, 1, 2][i % 3]).collect();
+        write_tiff::<u16>(&dir.path().join("u16.tif"), Some(65535.), u16s);
+        let f32s: Vec<f32> = pixels.map(|i| [f32::NAN, 1.5, -2.][i % 3]).collect();
+        write_tiff::<f32>(&dir.path().join("nan.tif"), Some(f64::NAN), f32s.clone());
+        write_tiff::<f32>(&dir.path().join("f32.tif"), None, f32s);
+        let server = RangeServer::start(dir.path().into(), Duration::ZERO);
+        let dataset = |file: &str, nodata: Option<f64>| {
+            let mut params = remote(&server, file, (600, 600));
+            params.properties_mapping = None;
+            params.no_data_value = nodata;
+            params
+        };
+        let masked = |valid: &[bool]| valid.iter().filter(|valid| !**valid).count();
+
+        for nodata in [None, Some(1.)] {
+            let what = format!("u16 with {nodata:?}");
+            let tiles = assert_reads_as_gdal::<u16>(&dataset("u16.tif", nodata), 1, &what).await;
+            let GridOrEmpty::Grid(first) = &tiles[0].grid_array else {
+                panic!("{what}: an empty tile");
+            };
+            assert!((21_000..23_000).contains(&masked(&first.validity_mask.data)));
+        }
+        for (file, nodata, masks) in [
+            ("nan.tif", None, true),
+            ("nan.tif", Some(1.5), true),
+            // Not compared: NaN as the dataset's value for a file without one. The request to a
+            // worker is JSON, which has no NaN, so the workers read such a dataset without a
+            // nodata value; the reader masks by it. The API is JSON too and cannot state it.
+            ("f32.tif", None, false),
+        ] {
+            let what = format!("{file} with {nodata:?}");
+            let tiles = assert_reads_as_gdal::<f32>(&dataset(file, nodata), 1, &what).await;
+            let GridOrEmpty::Grid(first) = &tiles[0].grid_array else {
+                panic!("{what}: an empty tile");
+            };
+            assert_eq!(masked(&first.validity_mask.data) > 0, masks, "{what}");
+        }
     }
 
     /// A TIFF with a negative Y pixel scale is north-up for GDAL, and south-up only with
@@ -1934,20 +2041,10 @@ mod tests {
             params.gdal_open_options = Some(vec!["USE_TILE_AS_BLOCK=YES".to_string()]);
             for band in [1, bands] {
                 params.rasterband_channel = band;
-                let with_gdal = tiles(&params, 1, &pool(), None).await;
-                let natively_pool = pool();
-                let natively = tiles(&params, 1, &natively_pool, Some(native())).await;
-                let stats = natively_pool.request_stats();
-                assert_eq!(
-                    (stats.headers, stats.reads),
-                    (0, 0),
-                    "no worker read the file"
-                );
-                assert_eq!(natively.len(), with_gdal.len());
-                // not `assert_eq!`, which would print the grids
-                assert!(same_grids(&natively, &with_gdal), "band {band} of {bands}");
+                let what = format!("band {band} of {bands}");
+                let tiles = assert_reads_as_gdal::<u8>(&params, 1, &what).await;
                 // the first tile lies within the raster
-                let masked = match &with_gdal[0].grid_array {
+                let masked = match &tiles[0].grid_array {
                     GridOrEmpty::Grid(grid) => grid.validity_mask.data.contains(&false),
                     GridOrEmpty::Empty(_) => true,
                 };
@@ -1958,9 +2055,7 @@ mod tests {
         // the last file has an alpha band that masks nothing: any dataset may read it
         params.allow_alphaband_as_mask = false;
         params.rasterband_channel = 1;
-        let with_gdal = tiles(&params, 1, &pool(), None).await;
-        let natively = tiles(&params, 1, &pool(), Some(native())).await;
-        assert!(same_grids(&natively, &with_gdal));
+        assert_reads_as_gdal::<u8>(&params, 1, "an alpha band that masks nothing").await;
 
         params = remote(&server, "alpha4.jp2", (600, 600));
         params.properties_mapping = None;
@@ -2137,6 +2232,45 @@ mod tests {
             native.target(&params).is_none(),
             "turned down, and remembered"
         );
+    }
+
+    /// A file replaced since the reader opened it is opened anew and read, not left to GDAL.
+    #[tokio::test]
+    async fn it_reads_a_replaced_file_anew() {
+        let dir = tempfile::tempdir().unwrap();
+        // noise, so that a block is more than what opening the file downloads
+        let write = |seed: usize| {
+            let noise = |i: usize| ((i + seed).wrapping_mul(2_654_435_761) >> 7) as u8;
+            let data: Vec<u8> = (0..600 * 600).map(noise).collect();
+            write_tiff(&dir.path().join("a.tif"), None, data);
+        };
+        write(0);
+        let server = RangeServer::start(dir.path().into(), Duration::ZERO);
+        let mut params = remote(&server, "a.tif", (600, 600));
+        params.properties_mapping = None;
+        let read = |native: Arc<NativeRasterReader>, corner: isize| {
+            let params = params.clone();
+            async move {
+                let target = native.target(&params).unwrap();
+                let window =
+                    GridBoundingBox2D::new([corner, corner], [corner + 87, corner + 87]).unwrap();
+                let read = native.read_window::<u8>(&target, &params, NonZeroUsize::MIN, window);
+                read.await.unwrap().unwrap().grid
+            }
+        };
+        let native = native();
+        // the first block; the last one is not downloaded with it
+        read(native.clone(), 0).await;
+        let before = read(self::native(), 512).await;
+
+        write(1);
+        let after = read(native.clone(), 512).await;
+
+        // not `assert_eq!`, which would print the grids
+        let same = |a, b| a == b;
+        assert!(!same(&after, &before), "the pixels of the old file");
+        assert!(same(&after, &read(self::native(), 512).await));
+        assert!(native.target(&params).is_some(), "not turned down");
     }
 
     /// A file that changes again while it is read once more is left to GDAL, and remembered.

@@ -155,10 +155,15 @@ async fn it_refuses_what_it_does_not_read() {
         .unwrap_err();
     assert!(matches!(error, Error::Unsupported { .. }), "{error}");
 
-    let without_decoder = RasterStore::new(RasterStoreConfig::default());
-    let error = Jp2::open(&without_decoder, &location(&server, name))
+    // a file the reader reads, but not without a decoder
+    let readable = write(dir.path(), "readable.jp2", (600, 600), 1, &[]);
+    let (_served_readable, readable_server) = serve(&[&readable]);
+    let readable = location(&readable_server, "readable.jp2");
+    Jp2::open(&store(Arc::new(NoDecoder)), &readable)
         .await
-        .unwrap_err();
+        .unwrap();
+    let without_decoder = RasterStore::new(RasterStoreConfig::default());
+    let error = Jp2::open(&without_decoder, &readable).await.unwrap_err();
     assert!(matches!(error, Error::Unsupported { .. }), "{error}");
 }
 
