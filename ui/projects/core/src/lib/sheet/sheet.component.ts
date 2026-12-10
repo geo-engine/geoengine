@@ -1,9 +1,11 @@
 import {CdkPortalOutlet, ComponentPortal} from '@angular/cdk/portal';
-import {ChangeDetectionStrategy, Component, effect, inject, input, signal, untracked, viewChild} from '@angular/core';
+import {ChangeDetectionStrategy, Component, DestroyRef, effect, inject, input, signal, untracked, viewChild} from '@angular/core';
 import {MatIconButton} from '@angular/material/button';
 import {MatIcon} from '@angular/material/icon';
 import {MatTooltip} from '@angular/material/tooltip';
+import {GeoEngineError, NotificationService} from '@geoengine/common';
 import {LayoutService} from '../layout.service';
+import {LazyComponent} from '../util/lazy-component';
 import {clamp} from '../util/math';
 import {SheetTitleComponent} from './sheet-title.component';
 import {SheetContent, SheetService} from './sheet.service';
@@ -45,6 +47,8 @@ interface Resize {
 export class SheetComponent {
     readonly sheetService = inject(SheetService);
     protected readonly layoutService = inject(LayoutService);
+    private readonly notificationService = inject(NotificationService);
+    private readonly destroyRef = inject(DestroyRef);
 
     /** Whether the sheet is expanded */
     readonly expanded = input(true);
@@ -77,7 +81,7 @@ export class SheetComponent {
             const content = this.content();
 
             if (portalOutlet) {
-                untracked(() => this.renderContent(portalOutlet, content));
+                untracked(() => void this.renderContent(portalOutlet, content));
             }
         });
     }
@@ -154,11 +158,29 @@ export class SheetComponent {
         }
     }
 
-    protected renderContent(portalOutlet: CdkPortalOutlet, content: SheetContent): void {
+    /**
+     * Shows `content` in the outlet: at once, or once its `LazyComponent` is loaded, unless another content replaced it meanwhile.
+     */
+    protected async renderContent(portalOutlet: CdkPortalOutlet, content: SheetContent): Promise<void> {
         if (portalOutlet.hasAttached()) {
-            portalOutlet.detach();
+            portalOutlet.detach(); // not the old content below the new title while the new one loads
         }
 
-        portalOutlet.attach(new ComponentPortal(content.component, null, null, null, content.bindings));
+        let component = content.component;
+        if (component instanceof LazyComponent) {
+            try {
+                component = await component.load();
+            } catch (error) {
+                this.notificationService.error(await GeoEngineError.toText(error, 'The content of the sheet could not be loaded.'));
+                if (this.sheetService.content() === content) {
+                    this.sheetService.close(); // so that showing it again tries to load it again
+                }
+                return;
+            }
+            // the sheet closed or shows another content meanwhile
+            if (this.destroyRef.destroyed || this.content() !== content || portalOutlet.hasAttached()) return;
+        }
+
+        portalOutlet.attach(new ComponentPortal(component, null, null, null, content.bindings));
     }
 }

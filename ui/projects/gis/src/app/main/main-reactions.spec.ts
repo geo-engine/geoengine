@@ -7,7 +7,7 @@ import {
     DEFAULT_CORE_CONFIG,
     FeatureSelection,
     LayoutService,
-    PlotListComponent,
+    LAZY_PANELS,
     ProjectService,
     SheetContent,
     SheetService,
@@ -75,7 +75,7 @@ describe('the reactions of the GIS', () => {
 
         plotAdditions.set(3);
         TestBed.tick();
-        expect(setPanel).toHaveBeenCalledExactlyOnceWith({component: PlotListComponent});
+        expect(setPanel).toHaveBeenCalledExactlyOnceWith({component: LAZY_PANELS.plotList});
     });
 
     it('shows the data table of the layer of a selected feature once', () => {

@@ -1,11 +1,12 @@
-import {ComponentType} from '@angular/cdk/portal';
 import {Binding, Injectable, Signal, computed, signal} from '@angular/core';
+import {ComponentReference} from '../util/lazy-component';
 
 /**
  * A component to display in the sheet below the map
  */
 export interface SheetContent {
-    readonly component: ComponentType<unknown>;
+    /** The component, which a `LazyComponent` loads when the sheet shows it */
+    readonly component: ComponentReference;
     /** The inputs of the component, e.g., `inputBinding('layer', () => layer)` */
     readonly bindings: Array<Binding>;
     /** Identifies the content among the contents with the same component, e.g., the id of the layer of a data table */
@@ -38,7 +39,7 @@ export class SheetService {
      * The sheet empties as soon as `isRemoved` is true, e.g., when the layer of a data table is removed.
      */
     show(config: {
-        readonly component: ComponentType<unknown>;
+        readonly component: ComponentReference;
         readonly bindings?: Array<Binding>;
         readonly id?: string;
         readonly name: string | Signal<string>;

@@ -8,5 +8,6 @@
     "publishConfig": {
         "registry": "https://npm.pkg.github.com/"
     },
-    "peerDependencies": {}
+    "peerDependencies": {},
+    "sideEffects": false
 }

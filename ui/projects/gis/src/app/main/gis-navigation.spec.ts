@@ -3,7 +3,7 @@ import {TestBed} from '@angular/core/testing';
 import {beforeEach, describe, expect, it, vi} from 'vitest';
 import {LayerCollection} from '@geoengine/api-client';
 import {LayersService, UserService} from '@geoengine/common';
-import {DEFAULT_CORE_CONFIG, LayoutService, NavigationButton, ProjectService, TaskListComponent} from '@geoengine/core';
+import {DEFAULT_CORE_CONFIG, LayoutService, LAZY_PANELS, NavigationButton, ProjectService} from '@geoengine/core';
 import {AppConfig} from '../app-config.service';
 import {GisNavigation, gisNavigation} from './gis-navigation';
 
@@ -72,7 +72,7 @@ describe('the navigation of the GIS', () => {
 
     it('offers the tasks only if the configuration makes them available', () => {
         const hasTasks = (nav: GisNavigation): boolean =>
-            nav.utilityButtons.some((button) => button.panelConfig?.component === TaskListComponent);
+            nav.utilityButtons.some((button) => button.panelConfig?.component === LAZY_PANELS.taskList);
 
         expect(hasTasks(navigation(true))).toBe(true);
         TestBed.resetTestingModule();

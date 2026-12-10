@@ -39,6 +39,8 @@ Inside this directory, drop the module prefix from the `just` recipes below (`ju
   Extend the GIS for VAT through the `AppFlavor` interface (`projects/gis/src/app/app-flavor.ts`) instead of copying GIS code.
 - EOdyssey has no project: it keeps its time and projection in `MapStateService` and lint keeps `ProjectService` out of it.
   Parts of core that both apps use, like the map and the footprints, inject the narrow `MapState` instead of `ProjectService`; the GIS provides it with `{provide: MapState, useExisting: ProjectService}`.
+- Panels, sheet contents and operator dialogs load on demand: open them through `LAZY_PANELS` (`projects/core/src/lib/panel/lazy-panels.ts`) or a `lazyComponent(() => import(…))`, not by importing the component.
+  Export a component from `projects/core/src/index.ts` only if an app uses it directly; a barrel export pulls it into the first bundle of every app.
 - `projects/attic` holds legacy dashboards. They are not built, linted or tested; don't change them (see its README).
 - `tsconfig.json` resolves the libraries from `./dist/<lib>` **before** `./projects/<lib>/src`. **Don't leave built `dist/common` or `dist/core` behind**: the apps would compile against stale builds instead of the sources. Only `just ui install` and `just ui run` remove them, so delete them yourself after building a library. Don't build `common` into `dist/` to make another build pass.
 - Every app includes the global styles `projects/common/styles/fonts.css` (Poppins, Noto Sans for the basemap labels and Material Icons from npm) and, if it uses `core`, `projects/core/styles/core.css` (styles of OpenLayers and vis-timeline) in the `styles` of its build in `angular.json`.

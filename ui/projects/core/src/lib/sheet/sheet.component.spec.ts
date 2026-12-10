@@ -1,7 +1,9 @@
 import {ChangeDetectionStrategy, Component, signal} from '@angular/core';
 import {TestBed} from '@angular/core/testing';
 import {beforeEach, describe, expect, it} from 'vitest';
+import {NotificationService} from '@geoengine/common';
 import {LayoutService} from '../layout.service';
+import {LazyComponent} from '../util/lazy-component';
 import {SheetComponent, sheetHeightPercentage} from './sheet.component';
 import {SheetContent} from './sheet.service';
 
@@ -17,6 +19,13 @@ class TestContentComponent {
         createdContents++;
     }
 }
+
+@Component({
+    selector: 'geoengine-other-sheet-content',
+    template: 'other',
+    changeDetection: ChangeDetectionStrategy.OnPush,
+})
+class OtherContentComponent {}
 
 describe('sheetHeightPercentage', () => {
     it('is the percentage of the map height', () => {
@@ -36,7 +45,7 @@ describe('sheetHeightPercentage', () => {
 describe('SheetComponent', () => {
     beforeEach(() => {
         createdContents = 0;
-        TestBed.configureTestingModule({providers: [LayoutService]});
+        TestBed.configureTestingModule({providers: [LayoutService, NotificationService]});
     });
 
     it('keeps its content while it is collapsed', () => {
@@ -56,5 +65,40 @@ describe('SheetComponent', () => {
         expect(section()?.hidden).toBe(false);
         expect(section()?.textContent).toContain('content');
         expect(createdContents).toBe(1);
+    });
+
+    it('shows a lazy content once it is loaded', async () => {
+        const fixture = TestBed.createComponent(SheetComponent);
+        const component = new LazyComponent(() => Promise.resolve(TestContentComponent));
+        fixture.componentRef.setInput('content', {component, bindings: [], name: signal('Test'), subtitle: signal(undefined)});
+        fixture.detectChanges();
+        await component.load();
+        await fixture.whenStable();
+        fixture.detectChanges();
+
+        expect((fixture.nativeElement as HTMLElement).querySelector('section')?.textContent).toContain('content');
+        expect(createdContents).toBe(1);
+    });
+
+    it('drops a lazy content that another content replaced while it loaded', async () => {
+        const fixture = TestBed.createComponent(SheetComponent);
+        let finishLoading = (_component: typeof TestContentComponent): void => undefined;
+        const slow = new LazyComponent(() => new Promise((resolve) => (finishLoading = resolve)));
+        fixture.componentRef.setInput('content', {component: slow, bindings: [], name: signal('Slow'), subtitle: signal(undefined)});
+        fixture.detectChanges();
+
+        fixture.componentRef.setInput('content', {
+            component: OtherContentComponent,
+            bindings: [],
+            name: signal('Other'),
+            subtitle: signal(undefined),
+        });
+        fixture.detectChanges();
+        finishLoading(TestContentComponent);
+        await fixture.whenStable();
+
+        const text = (fixture.nativeElement as HTMLElement).querySelector('section')?.textContent;
+        expect(text).toContain('other');
+        expect(createdContents).toBe(0);
     });
 });

@@ -1,4 +1,3 @@
-import {ComponentType} from '@angular/cdk/portal';
 import {Binding, ChangeDetectionStrategy, Component, computed, inject, input, signal} from '@angular/core';
 import {
     MatNavList,
@@ -12,34 +11,18 @@ import {createIconDataUrl} from '@geoengine/common';
 import {LayoutService} from '../../../layout.service';
 import {PanelHeaderComponent} from '../../../panel/panel-header/panel-header.component';
 import {PanelSearchComponent} from '../../../panel/panel-search/panel-search.component';
+import {ComponentReference, LazyComponent, lazyComponent} from '../../../util/lazy-component';
 import {HighlightPipe} from '../../../util/pipes/highlight.pipe';
 import {SafeHtmlPipe} from '../../../util/pipes/safe-html.pipe';
-import {BandNeighborhoodAggregateComponent} from '../band-neighborhood-aggregate/band-neighborhood-aggregate.component';
-import {BandwiseExpressionOperatorComponent} from '../bandwise-expression-operator/bandwise-expression-operator.component';
-import {BoxPlotOperatorComponent} from '../boxplot-operator/boxplot-operator.component';
-import {ClassHistogramOperatorComponent} from '../class-histogram-operator/class-histogram-operator.component';
-import {ColumnRangeFilterComponent} from '../column-range-filter/column-range-filter.component';
-import {DownsamplingComponent} from '../downsampling/downsampling.component';
-import {ExpressionOperatorComponent} from '../expression-operator/expression-operator.component';
-import {FeatureAttributeOvertimeComponent} from '../feature-attribute-over-time/feature-attribute-over-time.component';
-import {HistogramOperatorComponent} from '../histogram-operator/histogram-operator.component';
-import {InterpolationComponent} from '../interpolation/interpolation.component';
-import {LineSimplificationComponent} from '../line-simplification/line-simplification.component';
-import {MeanRasterPixelValuesOverTimeDialogComponent} from '../mean-raster-pixel-values-over-time-dialog/mean-raster-pixel-values-over-time-dialog.component';
-import {NeighborhoodAggregateComponent} from '../neighborhood-aggregate/neighborhood-aggregate.component';
-import {PieChartComponent} from '../pie-chart/pie-chart.component';
-import {PointInPolygonFilterOperatorComponent} from '../point-in-polygon-filter/point-in-polygon-filter.component';
-import {PolygonRasterizationComponent} from '../polygon-rasterization/polygon-rasterization.component';
-import {RasterScalingComponent} from '../raster-scaling/raster-scaling.component';
-import {RasterStackerComponent} from '../raster-stacker/raster-stacker.component';
-import {RasterTypeConversionComponent} from '../raster-type-conversion/raster-type-conversion.component';
-import {RasterVectorJoinComponent} from '../raster-vector-join/raster-vector-join.component';
-import {RasterizationComponent} from '../rasterization/rasterization.component';
-import {ScatterplotOperatorComponent} from '../scatterplot-operator/scatterplot-operator.component';
-import {StatisticsPlotComponent} from '../statistics-plot/statistics-plot.component';
-import {TemporalRasterAggregationComponent} from '../temporal-raster-aggregation/temporal-raster-aggregation.component';
-import {TimeShiftComponent} from '../time-shift/time-shift.component';
-import {VectorExpressionComponent} from '../vector-expression/vector-expression.component';
+
+/** The operator dialogs, which load together on first use */
+type OperatorDialogs = typeof import('../operator-dialogs');
+
+/** The operator dialog `name`, which loads with all other dialogs when the first one opens */
+/* @__NO_SIDE_EFFECTS__ */
+function operatorDialog(name: keyof OperatorDialogs): LazyComponent {
+    return lazyComponent(() => import('../operator-dialogs').then((dialogs) => dialogs[name]));
+}
 
 /**
  * This type encapsulates…
@@ -48,7 +31,8 @@ import {VectorExpressionComponent} from '../vector-expression/vector-expression.
  *  * a short description text.
  */
 export interface OperatorListType {
-    component: ComponentType<unknown>;
+    /** The dialog, which a `LazyComponent` loads when it opens */
+    component: ComponentReference;
     bindings?: Array<Binding>;
     type: {NAME: string; ICON_URL: string};
     description: string;
@@ -90,7 +74,7 @@ export class OperatorListComponent {
 
     static readonly DEFAULT_MIXED_OPERATOR_DIALOGS: Array<OperatorListType> = [
         {
-            component: RasterVectorJoinComponent,
+            component: operatorDialog('RasterVectorJoinComponent'),
             type: {
                 NAME: 'Raster Vector Join',
                 ICON_URL: createIconDataUrl('Raster Vector Join'),
@@ -98,7 +82,7 @@ export class OperatorListComponent {
             description: 'Attach raster values to multi-point data',
         },
         {
-            component: TimeShiftComponent,
+            component: operatorDialog('TimeShiftComponent'),
             type: {
                 NAME: 'Time Shift',
                 ICON_URL: createIconDataUrl('Time Shift'),
@@ -106,7 +90,7 @@ export class OperatorListComponent {
             description: 'Shift the time validity of the input layer',
         },
         {
-            component: RasterizationComponent,
+            component: operatorDialog('RasterizationComponent'),
             type: {
                 NAME: 'Rasterization',
                 ICON_URL: createIconDataUrl('Rasterization'),
@@ -114,7 +98,7 @@ export class OperatorListComponent {
             description: 'Rasterize points',
         },
         {
-            component: PolygonRasterizationComponent,
+            component: operatorDialog('PolygonRasterizationComponent'),
             type: {
                 NAME: 'Polygon Rasterization',
                 ICON_URL: createIconDataUrl('Polygon Rasterization'),
@@ -133,7 +117,7 @@ export class OperatorListComponent {
 
     static readonly DEFAULT_PLOT_OPERATOR_DIALOGS: Array<OperatorListType> = [
         {
-            component: HistogramOperatorComponent,
+            component: operatorDialog('HistogramOperatorComponent'),
             type: {
                 NAME: 'Histogram',
                 ICON_URL: createIconDataUrl('Histogram'),
@@ -141,7 +125,7 @@ export class OperatorListComponent {
             description: 'Create a histogram from vector or raster data',
         },
         {
-            component: ClassHistogramOperatorComponent,
+            component: operatorDialog('ClassHistogramOperatorComponent'),
             type: {
                 NAME: 'Class Histogram',
                 ICON_URL: createIconDataUrl('Class Histogram'),
@@ -149,7 +133,7 @@ export class OperatorListComponent {
             description: 'Create a class histogram from categorical vector or raster data',
         },
         {
-            component: PieChartComponent,
+            component: operatorDialog('PieChartComponent'),
             type: {
                 NAME: 'Pie Chart',
                 ICON_URL: createIconDataUrl('Pie Chart'),
@@ -157,7 +141,7 @@ export class OperatorListComponent {
             description: 'Plot your data as a pie chart',
         },
         {
-            component: ScatterplotOperatorComponent,
+            component: operatorDialog('ScatterplotOperatorComponent'),
             type: {
                 NAME: 'Scatter Plot',
                 ICON_URL: createIconDataUrl('Scatter Plot'),
@@ -165,7 +149,7 @@ export class OperatorListComponent {
             description: 'Scatter plot your data',
         },
         {
-            component: BoxPlotOperatorComponent,
+            component: operatorDialog('BoxPlotOperatorComponent'),
             type: {
                 NAME: 'Box Plot',
                 ICON_URL: createIconDataUrl('Box Plot'),
@@ -173,7 +157,7 @@ export class OperatorListComponent {
             description: 'Box plot your data',
         },
         {
-            component: StatisticsPlotComponent,
+            component: operatorDialog('StatisticsPlotComponent'),
             type: {
                 NAME: 'Basic Statistics',
                 ICON_URL: createIconDataUrl('Basic Statistics'),
@@ -181,7 +165,7 @@ export class OperatorListComponent {
             description: 'Get statistics for raster or vector layer',
         },
         {
-            component: MeanRasterPixelValuesOverTimeDialogComponent,
+            component: operatorDialog('MeanRasterPixelValuesOverTimeDialogComponent'),
             type: {
                 NAME: 'Temporal Raster Mean Plot',
                 ICON_URL: createIconDataUrl('Temporal Raster Mean Plot'),
@@ -189,7 +173,7 @@ export class OperatorListComponent {
             description: 'Create an area chart over the mean pixel values of the images of a raster time series',
         },
         {
-            component: FeatureAttributeOvertimeComponent,
+            component: operatorDialog('FeatureAttributeOvertimeComponent'),
             type: {
                 NAME: 'Temporal Feature Attribute Plot',
                 ICON_URL: createIconDataUrl('Temporal Feature Attribute Plot'),
@@ -200,7 +184,7 @@ export class OperatorListComponent {
 
     static readonly DEFAULT_RASTER_OPERATOR_DIALOGS: Array<OperatorListType> = [
         {
-            component: BandNeighborhoodAggregateComponent,
+            component: operatorDialog('BandNeighborhoodAggregateComponent'),
             type: {
                 NAME: 'Band Neighborhood Aggregate',
                 ICON_URL: createIconDataUrl('Band Neighborhood Aggregate'),
@@ -208,7 +192,7 @@ export class OperatorListComponent {
             description: 'Compute an aggregate function over neighboring bands.',
         },
         {
-            component: BandwiseExpressionOperatorComponent,
+            component: operatorDialog('BandwiseExpressionOperatorComponent'),
             type: {
                 NAME: 'Bandwise Expression',
                 ICON_URL: createIconDataUrl('Bandwise Expression'),
@@ -216,7 +200,7 @@ export class OperatorListComponent {
             description: 'Calculate an expression on each band a raster',
         },
         {
-            component: ExpressionOperatorComponent,
+            component: operatorDialog('ExpressionOperatorComponent'),
             type: {
                 NAME: 'Expression',
                 ICON_URL: 'assets/operator-type-icons/expression.png',
@@ -224,7 +208,7 @@ export class OperatorListComponent {
             description: 'Calculate an expression on a raster',
         },
         {
-            component: TemporalRasterAggregationComponent,
+            component: operatorDialog('TemporalRasterAggregationComponent'),
             type: {
                 NAME: 'Temporal Raster Aggregation',
                 ICON_URL: createIconDataUrl('Temporal Raster Aggregation'),
@@ -232,7 +216,7 @@ export class OperatorListComponent {
             description: 'Aggregate raster time series',
         },
         {
-            component: RasterStackerComponent,
+            component: operatorDialog('RasterStackerComponent'),
             type: {
                 NAME: 'Raster Stacker',
                 ICON_URL: createIconDataUrl('Raster Stacker'),
@@ -240,7 +224,7 @@ export class OperatorListComponent {
             description: 'Stacks bands of a raster to create a new time series',
         },
         {
-            component: RasterTypeConversionComponent,
+            component: operatorDialog('RasterTypeConversionComponent'),
             type: {
                 NAME: 'Convert Raster Data Type',
                 ICON_URL: createIconDataUrl('Raster Type Conversion'),
@@ -248,7 +232,7 @@ export class OperatorListComponent {
             description: 'Converts (casts) the raster type',
         },
         {
-            component: InterpolationComponent,
+            component: operatorDialog('InterpolationComponent'),
             type: {
                 NAME: 'Interpolation',
                 ICON_URL: createIconDataUrl('Interpolation'),
@@ -256,7 +240,7 @@ export class OperatorListComponent {
             description: 'Interpolates raster data',
         },
         {
-            component: DownsamplingComponent,
+            component: operatorDialog('DownsamplingComponent'),
             type: {
                 NAME: 'Spatial Downsampling',
                 ICON_URL: createIconDataUrl('Downsampling'),
@@ -264,7 +248,7 @@ export class OperatorListComponent {
             description: 'Downsamples raster data',
         },
         {
-            component: RasterScalingComponent,
+            component: operatorDialog('RasterScalingComponent'),
             type: {
                 NAME: 'Scale / Unscale Raster Values',
                 ICON_URL: createIconDataUrl('RasterScaling'),
@@ -272,7 +256,7 @@ export class OperatorListComponent {
             description: 'Transform the values of a raster using offset and scale',
         },
         {
-            component: NeighborhoodAggregateComponent,
+            component: operatorDialog('NeighborhoodAggregateComponent'),
             type: {
                 NAME: 'Neighborhood Aggregate',
                 ICON_URL: createIconDataUrl('Neighborhood Aggregate'),
@@ -291,7 +275,7 @@ export class OperatorListComponent {
 
     static readonly DEFAULT_VECTOR_OPERATOR_DIALOGS: Array<OperatorListType> = [
         {
-            component: ColumnRangeFilterComponent,
+            component: operatorDialog('ColumnRangeFilterComponent'),
             type: {
                 NAME: 'Column Range Filter',
                 ICON_URL: createIconDataUrl('Column Range Filter'),
@@ -299,7 +283,7 @@ export class OperatorListComponent {
             description: 'Filter columns by numbers or strings',
         },
         {
-            component: PointInPolygonFilterOperatorComponent,
+            component: operatorDialog('PointInPolygonFilterOperatorComponent'),
             type: {
                 NAME: 'Point in Polygon',
                 ICON_URL: createIconDataUrl('Point in Polygon'),
@@ -307,7 +291,7 @@ export class OperatorListComponent {
             description: 'Filter points that are enclosed by a polygon',
         },
         {
-            component: LineSimplificationComponent,
+            component: operatorDialog('LineSimplificationComponent'),
             type: {
                 NAME: 'Line Simplification',
                 ICON_URL: createIconDataUrl('Line Simplification'),
@@ -315,7 +299,7 @@ export class OperatorListComponent {
             description: 'Reduce vertices of (multi-)line strings and (multi-)polygons',
         },
         {
-            component: VectorExpressionComponent,
+            component: operatorDialog('VectorExpressionComponent'),
             type: {
                 NAME: 'Vector Expression',
                 ICON_URL: createIconDataUrl('Vector Expression'),
