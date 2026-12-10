@@ -1,4 +1,5 @@
 use crate::source::gdal_worker_process::{GdalProcessPoolError, process_common::IpcProcessError};
+use crate::source::level_source::LevelReadError;
 use geoengine_datatypes::raster::{GridBoundingBox2D, RasterDataType};
 use snafu::Snafu;
 
@@ -24,10 +25,47 @@ pub enum GdalSourceError {
     GdalProcessPoolError {
         source: GdalProcessPoolError,
     },
+
+    /// A raster file was not read, by the GDAL workers or by the native reader.
+    #[snafu(display("{source}"))]
+    RasterRead {
+        source: LevelReadError,
+    },
 }
 
 impl From<GdalProcessPoolError> for GdalSourceError {
     fn from(source: GdalProcessPoolError) -> Self {
         GdalSourceError::GdalProcessPoolError { source }
+    }
+}
+
+/// An error of the workers stays the one it was before block reads had sources.
+impl From<LevelReadError> for GdalSourceError {
+    fn from(source: LevelReadError) -> Self {
+        match source {
+            LevelReadError::Workers { source } => source.into(),
+            source => GdalSourceError::RasterRead { source },
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn it_keeps_errors_of_the_workers_and_names_other_read_errors_as_such() {
+        let of_workers = LevelReadError::from(GdalProcessPoolError::WorkerPanic);
+        assert!(matches!(
+            GdalSourceError::from(of_workers),
+            GdalSourceError::GdalProcessPoolError {
+                source: GdalProcessPoolError::WorkerPanic
+            }
+        ));
+
+        let of_another_source = LevelReadError::failed("a.tif".to_string(), "broken");
+        let error = GdalSourceError::from(of_another_source);
+        assert!(matches!(error, GdalSourceError::RasterRead { .. }));
+        assert_eq!(error.to_string(), "Reading a.tif failed: broken");
     }
 }

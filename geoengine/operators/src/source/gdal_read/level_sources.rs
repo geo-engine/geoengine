@@ -8,28 +8,44 @@ use crate::source::gdal_worker_process::GdalDatasetParameters;
 use crate::source::gdal_worker_process::reader::GdalPoolReader;
 use crate::source::level_source::{HeaderCache, LevelRead, LevelReadError, RasterInfo};
 use crate::source::native_read::{NativeRasterReader, Target};
+use crate::source::read_status::ReadStatusListener;
 use gdal::raster::GdalType;
 use geoengine_datatypes::raster::{GridBoundingBox2D, Pixel};
 use num::FromPrimitive;
 use std::num::NonZeroUsize;
 use std::sync::Arc;
 
-/// The sources of block reads, and the server's cache of the headers they read.
+/// The sources of block reads, and what they share: the server's cache of the headers they
+/// read, and who hears of the rate limited reads of the query.
 #[derive(Clone)]
 pub struct LevelSources {
     gdal: GdalPoolReader,
     native: Option<Arc<NativeRasterReader>>,
     headers: Arc<HeaderCache>,
+    listener: Arc<dyn ReadStatusListener>,
 }
 
 impl LevelSources {
-    /// Reads every file with the GDAL workers.
-    pub fn new(gdal: GdalPoolReader) -> Self {
+    /// Reads every file with the GDAL workers. `headers` is the server's cache of file headers,
+    /// `listener` hears of the rate limited reads; both serve every source.
+    pub fn new(
+        gdal: GdalPoolReader,
+        headers: Arc<HeaderCache>,
+        listener: Arc<dyn ReadStatusListener>,
+    ) -> Self {
         Self {
-            headers: gdal.header_cache(),
             gdal,
             native: None,
+            headers,
+            listener,
         }
+    }
+
+    /// As [`Self::new`], for callers that have a handle of the worker pool and no query: with
+    /// the header cache of the pool and the listener the handle was given.
+    pub fn of_workers(gdal: GdalPoolReader) -> Self {
+        let (headers, listener) = (gdal.header_cache(), gdal.read_status_listener().clone());
+        Self::new(gdal, headers, listener)
     }
 
     /// Reads the files `native` reads with it, and only the others with the GDAL workers.
@@ -61,7 +77,7 @@ impl LevelSources {
         file: &GdalDatasetParameters,
     ) -> Result<Option<RasterInfo>, LevelReadError> {
         if let Some((native, target)) = self.native_for(file) {
-            let listener = &**self.gdal.read_status_listener();
+            let listener = &*self.listener;
             let read = Box::pin(native.raster_info(&target, file));
             match native.reporting_rate_limits(&target, listener, read).await {
                 Err(LevelReadError::NotRead { file, source }) if self.gdal.has_workers() => {
@@ -92,7 +108,7 @@ impl LevelSources {
         window: GridBoundingBox2D,
     ) -> Result<LevelRead<T>, LevelReadError> {
         if let Some((native, target)) = self.native_for(file) {
-            let listener = &**self.gdal.read_status_listener();
+            let listener = &*self.listener;
             // boxed: the futures of block reads that hold it stay small
             let read = Box::pin(native.read_level(&target, file, factor, window));
             match native.reporting_rate_limits(&target, listener, read).await {

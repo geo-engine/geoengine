@@ -23,7 +23,10 @@ use super::{
         IpcProcessError, IpcProcessRasterResult, RasterInfo, WorkerRequest, WorkerResponse,
     },
     process_impl::{ChildProcessGuard, WorkerConfig, spawn_ipc_server_process},
-    throttle::{ObservedThrottle, ReadId, ReadStatusListener, ReportedThrottles, ThrottleEvent},
+};
+use crate::source::read_status::{
+    ObservedThrottle, ReadId, ReadStatusListener, ReportedThrottles, ThrottleEvent,
+    noop_read_status_listener,
 };
 
 // --- Core Structural Parameters & Tuning Constants ---
@@ -1819,7 +1822,7 @@ impl GdalPoolDispatcher {
     pub fn new(pool: Arc<GdalProcessPool>) -> Self {
         Self {
             pool,
-            read_status_listener: super::throttle::noop_read_status_listener(),
+            read_status_listener: noop_read_status_listener(),
         }
     }
 
@@ -2058,7 +2061,7 @@ impl GdalProcessPoolAccess for Arc<GdalProcessPool> {
 
     /// The pool itself serves no query, so there is no user to tell.
     fn read_status_listener(&self) -> Arc<dyn ReadStatusListener> {
-        super::throttle::noop_read_status_listener()
+        noop_read_status_listener()
     }
 }
 

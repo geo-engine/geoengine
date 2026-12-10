@@ -24,7 +24,8 @@ pub use process_pool::{
 };
 pub use reader::{GdalPoolReader, GdalProcessReadResult};
 pub use reader_mode::{GdalReaderMode, OverviewReaderState, ReaderState};
-pub use throttle::{
+// defined in `source::read_status`, whoever reads; under these names for their earlier callers
+pub use crate::source::read_status::{
     NoopReadStatusListener, ObservedThrottle, ReadId, ReadStatusListener, ReportedThrottles,
     ThrottleEvent, noop_read_status_listener,
 };
@@ -79,7 +80,7 @@ pub trait GdalProcessPoolAccess {
     /// Hears about the reads of this context that their data source rate limits, e.g. to tell
     /// the user of a query. Required, so that a new query context decides whether its users
     /// hear about rate limits; contexts without a user to tell return
-    /// [`throttle::noop_read_status_listener`].
+    /// [`noop_read_status_listener`].
     fn read_status_listener(&self) -> std::sync::Arc<dyn ReadStatusListener>;
 
     fn get_gdal_worker(&self) -> GdalPoolDispatcher {

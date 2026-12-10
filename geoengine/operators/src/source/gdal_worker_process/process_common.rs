@@ -13,11 +13,12 @@ use std::{
     hash::{Hash, Hasher},
 };
 
-use super::throttle::{ThrottleEvent, throttling_status_of_error_message};
+use super::throttle::throttling_status_of_error_message;
 use super::{GdalDatasetParameters, GridAndProperties};
 pub use crate::source::level_source::{
     RasterInfo, RasterLevelLayout, largest_overview_level, level_of_factor,
 };
+use crate::source::read_status::ThrottleEvent;
 use crate::util::retry::RetryProgress;
 
 /// This struct is used to advise the GDAL reader how to read the data from the dataset.

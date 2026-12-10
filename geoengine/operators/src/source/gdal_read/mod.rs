@@ -16,14 +16,13 @@ use crate::error::Error;
 use crate::processing::{
     Downsampling, DownsamplingMethod, DownsamplingParams, DownsamplingResolution,
 };
-use crate::source::gdal_worker_process::process_common::{
-    GdalReadAdvise, GdalReadWindow, IpcProcessError,
-};
+use crate::source::gdal_worker_process::process_common::{GdalReadAdvise, GdalReadWindow};
 use crate::source::gdal_worker_process::reader::GdalPoolReader;
 use crate::source::gdal_worker_process::{
-    GdalDatasetParameters, GdalPoolDispatcher, GdalProcessPoolError, GdalProcessReadResult,
-    GdalReaderMode, GridAndProperties,
+    GdalDatasetParameters, GdalPoolDispatcher, GdalProcessReadResult, GdalReaderMode,
+    GridAndProperties,
 };
+use crate::source::level_source::LevelReadError;
 use crate::util::Result;
 use futures::stream::{BoxStream, FuturesOrdered};
 use futures::{Stream, StreamExt};
@@ -119,7 +118,7 @@ pub async fn assemble_tile<T: Pixel + GdalType + FromPrimitive + SupportedRaster
     reader_mode: GdalReaderMode,
     gdal_worker: &GdalPoolDispatcher,
     blocks: Option<&BlockIo>,
-) -> Result<RasterTile2D<T>, GdalProcessPoolError> {
+) -> Result<RasterTile2D<T>, LevelReadError> {
     let tile_bounds = plan.tile.global_pixel_bounds();
     let mut raster: GridOrEmpty<GridBoundingBox2D, T> =
         GridOrEmpty::from(EmptyGrid::new(tile_bounds));
@@ -311,7 +310,7 @@ async fn read_file<T: Pixel + GdalType + FromPrimitive + SupportedRasterDataType
     reader: &GdalPoolReader,
     factor: NonZeroUsize,
     cache_hint: CacheHint,
-) -> Result<FileData<T>, GdalProcessPoolError> {
+) -> Result<FileData<T>, LevelReadError> {
     let FileRead {
         params,
         read_advise,
@@ -319,6 +318,7 @@ async fn read_file<T: Pixel + GdalType + FromPrimitive + SupportedRasterDataType
         erodes,
         file_factor,
     } = file;
+    let file = params.file_path.display().to_string();
     let read = match path {
         ReadPath::Blocks(blocks) => {
             blocks
@@ -339,8 +339,11 @@ async fn read_file<T: Pixel + GdalType + FromPrimitive + SupportedRasterDataType
     let GridAndProperties { grid, properties } = *read;
     let (grid, uncertain) = crate::util::spawn_blocking(move || split_next_to_no_data(grid, area))
         .await
-        .map_err(|source| IpcProcessError::IpcOther {
-            msg: format!("could not split off the pixels next to no data: {source}"),
+        .map_err(|source| {
+            LevelReadError::failed(
+                file,
+                format!("could not split off the pixels next to no data: {source}"),
+            )
         })?;
     Ok(FileData {
         read: GdalProcessReadResult::Grid(Box::new(GridAndProperties { grid, properties })),
@@ -573,14 +576,14 @@ pub(crate) fn level_read_advise(
 }
 
 /// Assembles the tiles of `plans` in their order, with up to `read_ahead` tiles in flight.
-/// `into_error` tags pool errors with the calling source.
+/// `into_error` tags read errors with the calling source.
 pub fn tile_stream<'a, T>(
     plans: impl Stream<Item = Result<TilePlan>> + Send + 'a,
     reader_mode: GdalReaderMode,
     gdal_worker: GdalPoolDispatcher,
     blocks: Option<BlockIo>,
     read_ahead: usize,
-    into_error: fn(GdalProcessPoolError) -> Error,
+    into_error: fn(LevelReadError) -> Error,
 ) -> BoxStream<'a, Result<RasterTile2D<T>>>
 where
     T: Pixel + GdalType + FromPrimitive + SupportedRasterDataType,

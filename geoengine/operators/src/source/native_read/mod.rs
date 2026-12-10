@@ -29,12 +29,14 @@ pub use routing::USE_TILE_AS_BLOCK;
 use routing::*;
 
 use crate::source::gdal_worker_process::{
-    FileNotFoundHandling, GdalDatasetGeoTransform, GdalDatasetParameters, ObservedThrottle, ReadId,
-    ReadStatusListener, ReportedThrottles, ThrottleEvent,
+    FileNotFoundHandling, GdalDatasetGeoTransform, GdalDatasetParameters,
 };
 use crate::source::grid_and_properties::GridAndProperties;
 use crate::source::level_source::{
     DeniedSnafu, LevelRead, LevelReadError, MissingLevelSnafu, NotFoundSnafu, RasterInfo,
+};
+use crate::source::read_status::{
+    ObservedThrottle, ReadId, ReadStatusListener, ReportedThrottles, ThrottleEvent,
 };
 use gdal::raster::GdalType;
 use geoengine_datatypes::raster::{
