@@ -6,6 +6,7 @@ import MultiPolygon from 'ol/geom/MultiPolygon';
 import Polygon from 'ol/geom/Polygon';
 import {toLonLat, transformExtent} from 'ol/proj';
 import type Projection from 'ol/proj/Projection';
+import {offset} from 'ol/sphere';
 
 export interface GeographicCenter {
     longitude: number;
@@ -53,11 +54,6 @@ export function coverageContains(coverage: GeographicCoverage, center: Geographi
     );
 }
 
-/** Metres in a degree of latitude where it is shortest, at the equator. */
-const METRES_PER_DEGREE_LATITUDE = 110_574;
-/** Metres in a degree of longitude on the equator of a sphere with the WGS 84 major radius; never more than on the ellipsoid. */
-const METRES_PER_DEGREE_LONGITUDE = 111_320;
-
 /**
  * Match the unwrapped coverage of the map's OGC tiles. A touching edge counts as overlap.
  * Imagery reaches up to `margin` metres beyond the coverage (`edv:coverageMargin`), e.g. tiles overlapping a UTM zone edge,
@@ -68,16 +64,18 @@ export function viewportOutsideCoverage(coverage: GeographicCoverage, viewport: 
     return extent.every(Number.isFinite) && !coverage.intersectsExtent(buffer(widen(extent, margin), 1e-10));
 }
 
-/** Widen a longitude/latitude extent by at least `margin` metres on every side. */
+/** Widen a longitude/latitude extent by `margin` metres on the ground on every side. */
 function widen([west, south, east, north]: Extent, margin: number): Extent {
     if (margin <= 0) return [west, south, east, north];
-    const latitudeDegrees = margin / METRES_PER_DEGREE_LATITUDE;
+    const latitudeDegrees = offset([0, 0], margin, 0)[1];
     const widenedSouth = Math.max(south - latitudeDegrees, -90);
     const widenedNorth = Math.min(north + latitudeDegrees, 90);
-    // a degree of longitude is shortest at the latitude farthest from the equator
-    const cosine = Math.cos((Math.max(Math.abs(widenedSouth), Math.abs(widenedNorth)) * Math.PI) / 180);
-    const longitudeDegrees = Math.min(margin / (METRES_PER_DEGREE_LONGITUDE * cosine), 360);
-    return [west - longitudeDegrees, widenedSouth, east + longitudeDegrees, widenedNorth];
+    // A degree of longitude is shortest at the latitude farthest from the equator. Going east on a great circle
+    // reaches at least as far in longitude as along the parallel. Near a pole, where it wraps, take every longitude.
+    const poleward = Math.max(Math.abs(widenedSouth), Math.abs(widenedNorth));
+    const longitudeDegrees = poleward < 90 ? offset([0, poleward], margin, Math.PI / 2)[0] : 360;
+    const widening = longitudeDegrees > 0 ? Math.min(longitudeDegrees, 360) : 360;
+    return [west - widening, widenedSouth, east + widening, widenedNorth];
 }
 
 function isUsablePolygon(polygon: Polygon): boolean {
