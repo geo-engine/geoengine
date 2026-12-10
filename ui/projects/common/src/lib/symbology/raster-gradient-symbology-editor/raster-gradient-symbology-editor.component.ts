@@ -27,10 +27,12 @@ import {ColorTableEditorComponent} from '../../colors/color-table-editor/color-t
 import {LinearGradient, LogarithmicGradient} from '../../colors/colorizer.model';
 import {PercentileBreakpointSelectorComponent} from '../../colors/percentile-breakpoint-selector/percentile-breakpoint-selector.component';
 import {UUID} from '../../datasets/dataset.model';
+import {NotificationService} from '../../notification.service';
 import {VegaChartData} from '../../plots/plot.model';
 import {PlotsService} from '../../plots/plots.service';
 import {VegaViewerComponent} from '../../plots/vega-viewer/vega-viewer.component';
 import {ProcessingGraphsService} from '../../processing-graphs/processing-graphs.service';
+import {GeoEngineError} from '../../util/errors';
 import {ColorizerCssGradientPipe} from '../../util/pipes/color-gradients.pipe';
 import {SymbologyQueryParams} from '../symbology.model';
 
@@ -67,6 +69,7 @@ import {SymbologyQueryParams} from '../symbology.model';
 export class RasterGradientSymbologyEditorComponent {
     private readonly processingGraphsService = inject(ProcessingGraphsService);
     private readonly plotsService = inject(PlotsService);
+    private readonly notificationService = inject(NotificationService);
     private changeDetectorRef = inject(ChangeDetectorRef);
 
     readonly colorMapSelector = viewChild.required(ColorMapSelectorComponent);
@@ -239,7 +242,7 @@ export class RasterGradientSymbologyEditorComponent {
             const histogramWorkflowId = await this.createHistogramWorkflowId();
             this.histogramData.set(await this.createHistogram(histogramWorkflowId, histogramParams));
         } catch (error) {
-            console.error('Error:', error);
+            this.notificationService.error(await GeoEngineError.toText(error, 'Could not create the histogram'));
         } finally {
             this.isHistogramLoading.set(false);
         }

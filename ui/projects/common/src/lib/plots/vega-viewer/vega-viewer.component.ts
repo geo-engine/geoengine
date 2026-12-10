@@ -16,6 +16,8 @@ import {Spec as VgSpec} from 'vega';
 import vegaEmbed from 'vega-embed';
 import {TopLevelSpec as VlSpec} from 'vega-lite';
 import {CommonConfig} from '../../config.service';
+import {NotificationService} from '../../notification.service';
+import {GeoEngineError} from '../../util/errors';
 import {VegaChartData} from '../plot.model';
 
 /**
@@ -55,6 +57,7 @@ interface VegaHandle {
 export class VegaViewerComponent {
     protected element = inject<ElementRef<HTMLElement>>(ElementRef);
     protected readonly config = inject(CommonConfig);
+    private readonly notificationService = inject(NotificationService);
 
     readonly chartData = input<VegaChartData>();
 
@@ -164,7 +167,7 @@ export class VegaViewerComponent {
                 height,
             });
         } catch (error) {
-            console.error('Could not display the chart', error);
+            this.notificationService.error(await GeoEngineError.toText(error, 'Could not display the chart'));
             return;
         }
 
