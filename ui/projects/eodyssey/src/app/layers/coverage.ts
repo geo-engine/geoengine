@@ -38,14 +38,6 @@ export function parseCoverage(value: string | undefined): GeographicCoverage | u
     }
 }
 
-/**
- * Where imagery of a region can be: its edv:dataBounds, or its coverage if the catalogue publishes none.
- * Unusable data bounds give no bounds, so that the narrower coverage never tells that imagery is missing where it is not.
- */
-export function parseDataBounds(value: string | undefined, coverage: GeographicCoverage | undefined): GeographicCoverage | undefined {
-    return value === undefined ? coverage : parseCoverage(value);
-}
-
 /** Boundary points count as covered; holes exclude their interior but include their boundary. */
 export function coverageContains(coverage: GeographicCoverage, center: GeographicCenter): boolean {
     if (!Number.isFinite(center.longitude) || !Number.isFinite(center.latitude) || center.latitude < -90 || center.latitude > 90)

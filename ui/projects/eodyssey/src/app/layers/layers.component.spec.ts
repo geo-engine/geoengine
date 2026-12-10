@@ -131,7 +131,11 @@ describe('LayersComponent', () => {
                         source === 'landsat' ? 84 : epsg >= 32700 ? 0 : 84,
                     ),
                 ],
-                ...(source === 'sentinel' && epsg === 32632 ? [['edv:dataBounds', coverage(4, -1, 14, 85)] as [string, string]] : []),
+                ...((source === 'sentinel' && epsg === 32632
+                    ? [['edv:dataBounds', coverage(4, -1, 14, 85)]]
+                    : source === 'sentinel' && epsg === 32755
+                      ? [['edv:dataBounds', coverage(138, -95, 156, 1)]]
+                      : []) as [string, string][]),
             ],
         });
         const pages: Record<string, unknown[]> = {
@@ -848,6 +852,9 @@ describe('LayersComponent', () => {
         fixture.detectChanges();
         await fixture.whenStable();
         expect(eodysseyLayerService.selectedVariant()?.key).toBe('EPSG:32755');
+        // data bounds beyond the south pole are unusable, so it is not known where its imagery can be
+        expect(eodysseyLayerService.selectedVariant()?.coverage).toBeDefined();
+        expect(eodysseyLayerService.selectedVariant()?.dataBounds).toBeUndefined();
         expect(setTime).not.toHaveBeenCalled();
         expect(eodysseyLayerService.mapTileLayer()).toBeUndefined();
     });

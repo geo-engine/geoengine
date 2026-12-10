@@ -4,7 +4,7 @@ import {toLonLat} from 'ol/proj';
 import {CollectionItem, TimeStepFromJSON} from '@geoengine/api-client';
 import {LAYER_DB_PROVIDER_ID, LAYER_DB_ROOT_COLLECTION_ID, LayersService, Time, timeStepDictTotimeStepDuration} from '@geoengine/common';
 import {MapService, ProjectService} from '@geoengine/core';
-import {coverageContains, parseCoverage, parseDataBounds} from './coverage';
+import {coverageContains, parseCoverage} from './coverage';
 import type {GeographicCenter} from './coverage';
 import {DataSourceCategory, DataSourceDefinition, DataSourceLayer, DataSourceVariant, MapExtent, VisualizationPreset} from './data-sources';
 
@@ -368,12 +368,14 @@ export class EOdysseyLayerService {
         const crs = requiredProperty(item, 'edv:crs');
         const properties = getProperties(item);
         const coverage = parseCoverage(properties.get('edv:coverage'));
+        const dataBounds = properties.get('edv:dataBounds');
         return {
             key: crs,
             name: item.name,
             crs,
             coverage,
-            dataBounds: parseDataBounds(properties.get('edv:dataBounds'), coverage),
+            // without data bounds, imagery can be where the coverage is; unusable ones give no notice
+            dataBounds: dataBounds === undefined ? coverage : parseCoverage(dataBounds),
             collectionId: item.id.collectionId,
         };
     }
