@@ -24,7 +24,7 @@ import {
 } from '@geoengine/api-client';
 import {LayoutService} from '../../layout.service';
 import {NotificationService} from '../../notification.service';
-import {errorToText} from '../../util/conversions';
+import {GeoEngineError} from '../../util/errors';
 import {createIconDataUrl} from '../../util/icons';
 import {PagedItems} from '../../util/paged-items';
 import {LayerCollectionLayerComponent} from '../layer-collection-layer/layer-collection-layer.component';
@@ -180,7 +180,9 @@ export class LayerCollectionListComponent {
     }
 
     private load(loading: Promise<void>): void {
-        loading.catch(async (error: unknown) => this.notificationService?.error(await errorToText(error, 'Could not load the layers')));
+        loading.catch(async (error: unknown) =>
+            this.notificationService?.error(await GeoEngineError.toText(error, 'Could not load the layers')),
+        );
     }
 
     protected calculateInitialNumberOfElements(): number {

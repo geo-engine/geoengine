@@ -8,7 +8,6 @@ import {MatMenuTrigger, MatMenu, MatMenuItem} from '@angular/material/menu';
 import {MatSelect} from '@angular/material/select';
 import {NeighborhoodAggregate, NeighborhoodKernel} from '@geoengine/api-client';
 import {
-    errorToText,
     geoengineValidators,
     RasterLayer,
     ResultTypes,
@@ -16,6 +15,7 @@ import {
     FxLayoutAlignDirective,
     FxLayoutGapDirective,
     FxFlexDirective,
+    GeoEngineError,
 } from '@geoengine/common';
 import {SymbologyCreatorComponent} from '../../../layers/symbology/symbology-creator/symbology-creator.component';
 import {LayoutService, PanelConfig} from '../../../layout.service';
@@ -190,7 +190,7 @@ export class NeighborhoodAggregateComponent {
             );
             this.lastError.set(undefined);
         } catch (error) {
-            this.lastError.set(await errorToText(error, 'Could not add the layer'));
+            this.lastError.set(await GeoEngineError.toText(error, 'Could not add the layer'));
         }
     }
 

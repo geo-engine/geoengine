@@ -27,8 +27,8 @@ import {
     FxFlexDirective,
     FxLayoutGapDirective,
     CommonModule,
-    errorToText,
     unixTimestampToIsoString,
+    GeoEngineError,
 } from '@geoengine/common';
 import {CoreConfig} from '../config.service';
 import {MapService} from '../map/map.service';
@@ -231,7 +231,7 @@ export class DownloadLayerComponent implements OnInit {
                     : await this.vectorFile(layer, sref, resultDescriptor);
             downloadFile(file);
         } catch (error) {
-            this.notificationService.error(`File download failed: ${await errorToText(error, 'Unknown error')}`);
+            this.notificationService.error(`File download failed: ${await GeoEngineError.toText(error, 'Unknown error')}`);
         } finally {
             this.isDownloading.set(false);
         }

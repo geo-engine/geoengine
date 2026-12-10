@@ -7,7 +7,6 @@ import {MatFormField, MatHint} from '@angular/material/input';
 import {MatSelect} from '@angular/material/select';
 import {AttributeSelection, Statistics, StatisticsParameters} from '@geoengine/api-client';
 import {
-    errorToText,
     geoengineValidators,
     Layer,
     NotificationService,
@@ -17,6 +16,7 @@ import {
     FxLayoutDirective,
     FxFlexDirective,
     FxLayoutAlignDirective,
+    GeoEngineError,
 } from '@geoengine/common';
 import {DialogSectionHeadingComponent} from '../../../dialogs/dialog-section-heading/dialog-section-heading.component';
 import {PanelHeaderComponent} from '../../../panel/panel-header/panel-header.component';
@@ -160,7 +160,7 @@ export class StatisticsPlotComponent {
 
             await this.projectService.addPlot(new Plot({workflowId, name}));
         } catch (error) {
-            this.notificationService.error(await errorToText(error, 'Could not add the plot'));
+            this.notificationService.error(await GeoEngineError.toText(error, 'Could not add the plot'));
         }
     }
 }

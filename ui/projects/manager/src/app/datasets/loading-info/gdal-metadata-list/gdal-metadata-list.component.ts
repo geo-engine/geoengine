@@ -32,10 +32,10 @@ import {
     GridBoundingBox2D,
     GridIdx2D,
     TimeInterval,
-    errorToText,
     BoundingBox2D,
     SpatialGridDefinition,
     SpatialGridDescriptor,
+    GeoEngineError,
 } from '@geoengine/common';
 import {GdalDatasetParametersComponent, GdalDatasetParametersForm} from '../gdal-dataset-parameters/gdal-dataset-parameters.component';
 
@@ -303,7 +303,7 @@ export class GdalMetadataListComponent implements OnChanges {
             }
             this.setResultDescriptor(gdalMetaDataList.resultDescriptor);
         } catch (error) {
-            const errorMessage = await errorToText(error, 'Metadata suggestion failed.');
+            const errorMessage = await GeoEngineError.toText(error, 'Metadata suggestion failed.');
             this.snackBar.open(errorMessage, 'Close', {panelClass: ['error-snackbar']});
         }
     }

@@ -18,7 +18,6 @@ import {
     VectorOperator,
 } from '@geoengine/api-client';
 import {
-    errorToText,
     geoengineValidators,
     NotificationService,
     RasterDataType,
@@ -32,6 +31,7 @@ import {
     VectorColumnDataTypes,
     VectorLayer,
     VectorLayerMetadata,
+    GeoEngineError,
 } from '@geoengine/common';
 import {SymbologyCreatorComponent} from '../../../layers/symbology/symbology-creator/symbology-creator.component';
 import {PanelHeaderComponent} from '../../../panel/panel-header/panel-header.component';
@@ -396,7 +396,7 @@ export class PolygonRasterizationComponent {
                 new RasterLayer({processingGraphId: workflowId, name: model.name, symbology, isLegendVisible: false, isVisible: true}),
             );
         } catch (error) {
-            this.notificationService.error(await errorToText(error, 'Could not add the layer'));
+            this.notificationService.error(await GeoEngineError.toText(error, 'Could not add the layer'));
         }
     }
 }

@@ -19,7 +19,6 @@ import {
     ResultTypes,
     SingleBandRasterColorizer,
     geoengineValidators,
-    errorToText,
     expressionBandVariables,
     EXPRESSION_FUNCTIONS,
     EXPRESSION_KEYWORDS,
@@ -222,7 +221,7 @@ export class ExpressionOperatorComponent {
             );
             this.lastError.set(undefined);
         } catch (error) {
-            this.lastError.set(await errorToText(error, 'Could not add the layer'));
+            this.lastError.set(await GeoEngineError.toText(error, 'Could not add the layer'));
         }
     }
 

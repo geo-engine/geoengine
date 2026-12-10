@@ -7,7 +7,6 @@ import {MatFormField, MatLabel, MatHint} from '@angular/material/input';
 import {MatSelect} from '@angular/material/select';
 import {RasterOperator, RasterTypeConversionParameters} from '@geoengine/api-client';
 import {
-    errorToText,
     geoengineValidators,
     Layer,
     NotificationService,
@@ -15,6 +14,7 @@ import {
     RasterDataTypes,
     RasterLayer,
     ResultTypes,
+    GeoEngineError,
 } from '@geoengine/common';
 import {PanelHeaderComponent} from '../../../panel/panel-header/panel-header.component';
 import {ProjectService} from '../../../project/project.service';
@@ -104,7 +104,7 @@ export class RasterTypeConversionComponent {
                 }),
             );
         } catch (error) {
-            this.notificationService.error(await errorToText(error, 'Could not add the layer'));
+            this.notificationService.error(await GeoEngineError.toText(error, 'Could not add the layer'));
         }
     }
 }

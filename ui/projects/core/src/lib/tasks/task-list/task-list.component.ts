@@ -22,7 +22,7 @@ import {
 import {MatTooltip} from '@angular/material/tooltip';
 import {Subject} from 'rxjs';
 import {HTTPQuery, TaskFilter, TasksApi, TaskStatusWithId, TaskStatusWithIdFromJSON} from '@geoengine/api-client';
-import {NotificationService, UserService, errorToText, UUID} from '@geoengine/common';
+import {NotificationService, UserService, UUID, GeoEngineError} from '@geoengine/common';
 import {PanelHeaderComponent} from '../../panel/panel-header/panel-header.component';
 
 /**
@@ -173,7 +173,7 @@ export class TaskListComponent {
             const tasksApi = await this.userService.api(TasksApi);
             await tasksApi.abortHandler({id: taskId});
         } catch (error) {
-            const message = await errorToText(error, '');
+            const message = await GeoEngineError.toText(error, '');
             if (message) {
                 this.notificationService.error(message);
             }

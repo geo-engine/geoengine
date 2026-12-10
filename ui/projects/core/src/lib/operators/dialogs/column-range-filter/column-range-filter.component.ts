@@ -18,12 +18,12 @@ import {
     VegaChartData,
     VegaViewerComponent,
     createVectorSymbology,
-    errorToText,
     extentToBboxDict,
     geoengineValidators,
     FxLayoutDirective,
     FxFlexDirective,
     FxLayoutAlignDirective,
+    GeoEngineError,
 } from '@geoengine/common';
 import {DialogSectionHeadingComponent} from '../../../dialogs/dialog-section-heading/dialog-section-heading.component';
 import {MapService} from '../../../map/map.service';
@@ -306,7 +306,7 @@ export class ColumnRangeFilterComponent {
                 }),
             );
         } catch (error) {
-            this.notificationService.error(await errorToText(error, 'Could not add the layer'));
+            this.notificationService.error(await GeoEngineError.toText(error, 'Could not add the layer'));
         }
     }
 

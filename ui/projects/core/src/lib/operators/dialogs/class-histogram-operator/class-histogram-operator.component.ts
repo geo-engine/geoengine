@@ -7,7 +7,6 @@ import {MatInputModule} from '@angular/material/input';
 import {MatSelectModule} from '@angular/material/select';
 import {
     ClassificationMeasurement,
-    errorToText,
     geoengineValidators,
     Layer,
     LayerMetadata,
@@ -18,6 +17,7 @@ import {
     VectorColumnDataTypes,
     VectorLayerMetadata,
     FxLayoutDirective,
+    GeoEngineError,
 } from '@geoengine/common';
 import {PanelHeaderComponent} from '../../../panel/panel-header/panel-header.component';
 import {ProjectService} from '../../../project/project.service';
@@ -154,7 +154,7 @@ export class ClassHistogramOperatorComponent {
             });
             await this.projectService.addPlot(new Plot({workflowId, name}));
         } catch (error) {
-            this.notificationService.error(await errorToText(error, 'Could not add the plot'));
+            this.notificationService.error(await GeoEngineError.toText(error, 'Could not add the plot'));
         }
     }
 }

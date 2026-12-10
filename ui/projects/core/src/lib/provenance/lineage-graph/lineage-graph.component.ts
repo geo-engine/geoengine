@@ -7,7 +7,7 @@ import {MatTooltip} from '@angular/material/tooltip';
 import * as d3 from 'd3';
 import * as dagreD3 from 'dagre-d3';
 import {ProcessingGraph, TypedOperator} from '@geoengine/api-client';
-import {createIconDataUrl, errorToText, Layer, FxLayoutDirective, FxFlexDirective, NotificationService} from '@geoengine/common';
+import {createIconDataUrl, Layer, FxLayoutDirective, FxFlexDirective, NotificationService, GeoEngineError} from '@geoengine/common';
 import {DialogHeaderComponent} from '../../dialogs/dialog-header/dialog-header.component';
 import {DialogSectionHeadingComponent} from '../../dialogs/dialog-section-heading/dialog-section-heading.component';
 import {LayoutService} from '../../layout.service';
@@ -153,7 +153,7 @@ export class LineageGraphComponent implements AfterViewInit {
             workflow = await this.projectService.getProcessingGraph(this.layer.workflowId);
         } catch (error) {
             this.isLoading.set(false);
-            this.notificationService.error(await errorToText(error, 'Could not load the lineage'));
+            this.notificationService.error(await GeoEngineError.toText(error, 'Could not load the lineage'));
             return;
         }
 

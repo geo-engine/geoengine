@@ -22,7 +22,7 @@ import {
     FxLayoutDirective,
     FxFlexDirective,
     FxLayoutAlignDirective,
-    errorToText,
+    GeoEngineError,
 } from '@geoengine/common';
 import {DialogSectionHeadingComponent} from '../../../dialogs/dialog-section-heading/dialog-section-heading.component';
 import {PanelHeaderComponent} from '../../../panel/panel-header/panel-header.component';
@@ -238,7 +238,7 @@ export class VectorExpressionComponent {
             );
             this.lastError.set(undefined);
         } catch (error) {
-            this.lastError.set(await errorToText(error, 'Could not add the layer'));
+            this.lastError.set(await GeoEngineError.toText(error, 'Could not add the layer'));
         }
     }
 }

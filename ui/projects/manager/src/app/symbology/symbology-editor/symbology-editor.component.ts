@@ -10,7 +10,7 @@ import {
     VectorSymbology,
     VectorSymbologyEditorComponent,
     CommonModule,
-    errorToText,
+    GeoEngineError,
 } from '@geoengine/common';
 import {AppConfig} from '../../app-config.service';
 
@@ -102,7 +102,7 @@ export class SymbologyEditorComponent implements OnChanges {
                 this.unappliedChanges = false;
                 this.snackBar.open('Symbology successfully updated.', 'Close', {duration: this.config.DEFAULTS.SNACKBAR_DURATION});
             } catch (error) {
-                const errorMessage = await errorToText(error, 'Updating symbology failed.');
+                const errorMessage = await GeoEngineError.toText(error, 'Updating symbology failed.');
                 this.snackBar.open(errorMessage, 'Close', {panelClass: ['error-snackbar']});
             }
         }
@@ -120,7 +120,7 @@ export class SymbologyEditorComponent implements OnChanges {
                 this.unappliedChanges = false;
                 this.snackBar.open('Symbology successfully updated.', 'Close', {duration: this.config.DEFAULTS.SNACKBAR_DURATION});
             } catch (error) {
-                const errorMessage = await errorToText(error, 'Updating symbology failed.');
+                const errorMessage = await GeoEngineError.toText(error, 'Updating symbology failed.');
                 this.snackBar.open(errorMessage, 'Close', {panelClass: ['error-snackbar']});
             }
         }

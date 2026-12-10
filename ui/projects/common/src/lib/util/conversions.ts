@@ -3,7 +3,7 @@ import {Feature as OlFeature} from 'ol';
 import {Extent as OlExtent} from 'ol/extent';
 import OlFormatGeoJson from 'ol/format/GeoJSON';
 import OlGeometry from 'ol/geom/Geometry';
-import {BoundingBox2D as BBoxDict, FetchError, ResponseError} from '@geoengine/api-client';
+import {BoundingBox2D as BBoxDict} from '@geoengine/api-client';
 import {Time} from '../time/time.model';
 
 /**
@@ -59,42 +59,6 @@ export function featureToHash(feature: OlFeature<OlGeometry>): number {
     const json = JSON.stringify(properties ? jsonObjWithoutProperties : jsonObj);
 
     return hashCode(json);
-}
-
-/**
- * Extracts a human-readable message from an error of unknown type, including the message of a backend error response.
- *
- * It reads the body of a `ResponseError` of the API client and falls back to `errorMessage` for all other errors.
- * A request that did not reach the server (`FetchError`) has no helpful message, so it gives the `defaultMessage`.
- */
-export async function errorToText(error: unknown, defaultMessage: string): Promise<string> {
-    if (error instanceof FetchError) {
-        return defaultMessage;
-    }
-    if (!(error instanceof ResponseError)) {
-        return errorMessage(error, defaultMessage);
-    }
-    const errorJson = (await error.response
-        .clone()
-        .json()
-        .catch(() => ({}))) as {message?: string};
-
-    return errorJson.message ?? defaultMessage;
-}
-
-/**
- * The code of a backend error response, e.g., `Unauthorized`, or `undefined` if the error is no backend error response.
- */
-export async function backendErrorCode(error: unknown): Promise<string | undefined> {
-    if (!(error instanceof ResponseError)) {
-        return undefined;
-    }
-    const errorJson = (await error.response
-        .clone()
-        .json()
-        .catch(() => ({}))) as {error?: unknown};
-
-    return typeof errorJson.error === 'string' ? errorJson.error : undefined;
 }
 
 /**

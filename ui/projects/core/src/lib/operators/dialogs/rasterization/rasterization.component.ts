@@ -6,7 +6,7 @@ import {MatFormField, MatLabel, MatInput, MatHint} from '@angular/material/input
 import {MatRadioGroup, MatRadioButton} from '@angular/material/radio';
 import {MatTabGroup, MatTab} from '@angular/material/tabs';
 import {RasterizationParameters} from '@geoengine/api-client';
-import {errorToText, geoengineValidators, NotificationService, RasterLayer, ResultTypes, VectorLayer} from '@geoengine/common';
+import {geoengineValidators, NotificationService, RasterLayer, ResultTypes, VectorLayer, GeoEngineError} from '@geoengine/common';
 import {SymbologyCreatorComponent} from '../../../layers/symbology/symbology-creator/symbology-creator.component';
 import {PanelHeaderComponent} from '../../../panel/panel-header/panel-header.component';
 import {ProjectService} from '../../../project/project.service';
@@ -137,7 +137,7 @@ export class RasterizationComponent {
                 new RasterLayer({processingGraphId: workflowId, name, symbology, isLegendVisible: false, isVisible: true}),
             );
         } catch (error) {
-            this.notificationService.error(await errorToText(error, 'Could not add the layer'));
+            this.notificationService.error(await GeoEngineError.toText(error, 'Could not add the layer'));
         }
     }
 

@@ -8,7 +8,6 @@ import {MatFormField, MatLabel, MatInput, MatError, MatHint} from '@angular/mate
 import {MatSelect} from '@angular/material/select';
 import {Coordinate2D, RasterOperator, RenameBands} from '@geoengine/api-client';
 import {
-    errorToText,
     geoengineValidators,
     NotificationService,
     RasterDataType,
@@ -16,6 +15,7 @@ import {
     RasterLayerMetadata,
     ResultTypes,
     SpatialGridDefinition,
+    GeoEngineError,
 } from '@geoengine/common';
 import {PanelHeaderComponent} from '../../../panel/panel-header/panel-header.component';
 import {ProjectService} from '../../../project/project.service';
@@ -358,7 +358,7 @@ export class RasterStackerComponent {
     }
 
     private async notifyError(error: unknown, defaultMessage: string): Promise<void> {
-        this.notificationService.error(await errorToText(error, defaultMessage));
+        this.notificationService.error(await GeoEngineError.toText(error, defaultMessage));
     }
 
     private renameBands(): RenameBands {

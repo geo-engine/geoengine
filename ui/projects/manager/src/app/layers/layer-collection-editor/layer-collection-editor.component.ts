@@ -6,7 +6,7 @@ import {MatIcon} from '@angular/material/icon';
 import {MatFormField, MatLabel, MatInput} from '@angular/material/input';
 import {MatSnackBar} from '@angular/material/snack-bar';
 import {LayerCollection, LayerCollectionListing, LayerListing, ProviderLayerCollectionId} from '@geoengine/api-client';
-import {CollectionNavigation, ConfirmationService, errorToText, LayersService} from '@geoengine/common';
+import {CollectionNavigation, ConfirmationService, LayersService, GeoEngineError} from '@geoengine/common';
 import {AppConfig} from '../../app-config.service';
 import {PermissionsComponent} from '../../permissions/permissions.component';
 import {LayerCollectionChildListComponent} from '../layer-collection-child-list/layer-collection-child-list.component';
@@ -83,7 +83,7 @@ export class LayerCollectionEditorComponent implements OnChanges {
             this.collection.set(collection);
             this.setUpForm(collection);
         } catch (error) {
-            const errorMessage = await errorToText(error, 'Loading collection failed.');
+            const errorMessage = await GeoEngineError.toText(error, 'Loading collection failed.');
             this.snackBar.open(errorMessage, 'Close', {panelClass: ['error-snackbar']});
         }
     }
@@ -172,7 +172,7 @@ export class LayerCollectionEditorComponent implements OnChanges {
 
             this.collectionUpdated.emit(undefined);
         } catch (error) {
-            const errorMessage = await errorToText(error, 'Updating collection failed.');
+            const errorMessage = await GeoEngineError.toText(error, 'Updating collection failed.');
             this.snackBar.open(errorMessage, 'Close', {panelClass: ['error-snackbar']});
         }
     }
@@ -193,7 +193,7 @@ export class LayerCollectionEditorComponent implements OnChanges {
             this.snackBar.open('Collection successfully deleted.', 'Close', {duration: this.config.DEFAULTS.SNACKBAR_DURATION});
             this.collectionDeleted.emit(undefined);
         } catch (error) {
-            const errorMessage = await errorToText(error, 'Deleting collection failed.');
+            const errorMessage = await GeoEngineError.toText(error, 'Deleting collection failed.');
             this.snackBar.open(errorMessage, 'Close', {panelClass: ['error-snackbar']});
         }
     }
@@ -213,7 +213,7 @@ export class LayerCollectionEditorComponent implements OnChanges {
             this.snackBar.open('Collection successfully deleted.', 'Close', {duration: this.config.DEFAULTS.SNACKBAR_DURATION});
             this.collectionDeleted.emit(undefined);
         } catch (error) {
-            const errorMessage = await errorToText(error, 'Removing collection failed.');
+            const errorMessage = await GeoEngineError.toText(error, 'Removing collection failed.');
             this.snackBar.open(errorMessage, 'Close', {panelClass: ['error-snackbar']});
         }
     }

@@ -23,7 +23,7 @@ import {
 } from '@angular/material/table';
 import {Observable, Subject, tap} from 'rxjs';
 import {Permission, PermissionListing} from '@geoengine/api-client';
-import {ConfirmationService, PermissionsService, ResourceType, UserService, errorToText} from '@geoengine/common';
+import {ConfirmationService, PermissionsService, ResourceType, UserService, GeoEngineError} from '@geoengine/common';
 import {AppConfig} from '../app-config.service';
 
 export interface PermissionForm {
@@ -116,7 +116,7 @@ export class PermissionsComponent implements AfterViewInit, OnChanges {
             this.snackBar.open('Permission successfully deleted', 'Close', {duration: this.config.DEFAULTS.SNACKBAR_DURATION});
             this.source.refresh();
         } catch (error) {
-            const errorMessage = await errorToText(error, 'Deleting permission failed.');
+            const errorMessage = await GeoEngineError.toText(error, 'Deleting permission failed.');
             this.snackBar.open(errorMessage, 'Close', {panelClass: ['error-snackbar']});
         }
     }
@@ -129,7 +129,7 @@ export class PermissionsComponent implements AfterViewInit, OnChanges {
         try {
             roleId = await this.userService.getRoleByName(roleName);
         } catch (error) {
-            const errorMessage = await errorToText(error, 'Getting role by name failed.');
+            const errorMessage = await GeoEngineError.toText(error, 'Getting role by name failed.');
             this.snackBar.open(errorMessage, 'Close', {panelClass: ['error-snackbar']});
             return;
         }
@@ -139,7 +139,7 @@ export class PermissionsComponent implements AfterViewInit, OnChanges {
             this.snackBar.open('Permission successfully added', 'Close', {duration: this.config.DEFAULTS.SNACKBAR_DURATION});
             this.source.refresh();
         } catch (error) {
-            const errorMessage = await errorToText(error, 'Adding permission failed.');
+            const errorMessage = await GeoEngineError.toText(error, 'Adding permission failed.');
             this.snackBar.open(errorMessage, 'Close', {panelClass: ['error-snackbar']});
         }
     }

@@ -8,7 +8,6 @@ import {MatDivider} from '@angular/material/list';
 import {MatSelect} from '@angular/material/select';
 import {ScalingMode, SlopeOffsetSelection} from '@geoengine/api-client';
 import {
-    errorToText,
     geoengineValidators,
     NotificationService,
     RASTER_METADATA_KEY_PATTERN,
@@ -18,6 +17,7 @@ import {
     FxLayoutAlignDirective,
     FxLayoutGapDirective,
     FxFlexDirective,
+    GeoEngineError,
 } from '@geoengine/common';
 import {SymbologyCreatorComponent} from '../../../layers/symbology/symbology-creator/symbology-creator.component';
 import {PanelHeaderComponent} from '../../../panel/panel-header/panel-header.component';
@@ -161,7 +161,7 @@ export class RasterScalingComponent {
                 new RasterLayer({processingGraphId: workflowId, name, symbology, isLegendVisible: false, isVisible: true}),
             );
         } catch (error) {
-            this.notificationService.error(await errorToText(error, 'Could not add the layer'));
+            this.notificationService.error(await GeoEngineError.toText(error, 'Could not add the layer'));
         }
     }
 }

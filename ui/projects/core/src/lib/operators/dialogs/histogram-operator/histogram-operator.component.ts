@@ -8,7 +8,6 @@ import {MatFormField, MatInput, MatHint} from '@angular/material/input';
 import {MatSelect} from '@angular/material/select';
 import {Histogram, HistogramBounds, HistogramBuckets} from '@geoengine/api-client';
 import {
-    errorToText,
     geoengineValidators,
     Layer,
     NotificationService,
@@ -18,6 +17,7 @@ import {
     VectorColumnDataTypes,
     FxLayoutDirective,
     FxFlexDirective,
+    GeoEngineError,
 } from '@geoengine/common';
 import {PanelHeaderComponent} from '../../../panel/panel-header/panel-header.component';
 import {ProjectService} from '../../../project/project.service';
@@ -170,7 +170,7 @@ export class HistogramOperatorComponent {
             });
             await this.projectService.addPlot(new Plot({workflowId, name}));
         } catch (error) {
-            this.notificationService.error(await errorToText(error, 'Could not add the plot'));
+            this.notificationService.error(await GeoEngineError.toText(error, 'Could not add the plot'));
         }
     }
 }

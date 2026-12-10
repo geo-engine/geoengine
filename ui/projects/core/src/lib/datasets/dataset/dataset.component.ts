@@ -1,7 +1,7 @@
 import {Component, ChangeDetectionStrategy, computed, inject, input} from '@angular/core';
 import {MatListItem, MatListItemIcon, MatListItemTitle, MatListItemLine} from '@angular/material/list';
 import {MatTooltip} from '@angular/material/tooltip';
-import {createIconDataUrl, Dataset, errorToText, NotificationService} from '@geoengine/common';
+import {createIconDataUrl, Dataset, NotificationService, GeoEngineError} from '@geoengine/common';
 import {DatasetService} from '../dataset.service';
 
 @Component({
@@ -24,7 +24,7 @@ export class DatasetComponent {
         try {
             await this.datasetService.addDatasetToMap(this.dataset());
         } catch (error) {
-            this.notificationService.error(await errorToText(error, 'Could not add the dataset to the map'));
+            this.notificationService.error(await GeoEngineError.toText(error, 'Could not add the dataset to the map'));
         }
     }
 }

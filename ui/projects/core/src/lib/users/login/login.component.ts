@@ -4,7 +4,6 @@ import {MatButton} from '@angular/material/button';
 import {MatFormField, MatInput} from '@angular/material/input';
 import {MatProgressSpinner} from '@angular/material/progress-spinner';
 import {
-    backendErrorCode,
     errorMessage,
     geoengineValidators,
     NotificationService,
@@ -12,6 +11,7 @@ import {
     UserService,
     FxLayoutDirective,
     FxFlexDirective,
+    GeoEngineError,
 } from '@geoengine/common';
 import {CoreConfig} from '../../config.service';
 import {PanelHeaderComponent} from '../../panel/panel-header/panel-header.component';
@@ -96,8 +96,7 @@ export class LoginComponent implements OnInit {
             await this.userService.guestLogin();
             this.loginForm.password().value.set('');
         } catch (error) {
-            const code = await backendErrorCode(error);
-            if (code !== 'AnonymousAccessDisabled') {
+            if ((await GeoEngineError.from(error)).code !== 'AnonymousAccessDisabled') {
                 this.notificationService.error(`The backend is currently unavailable (${errorMessage(error)})`);
             }
         }

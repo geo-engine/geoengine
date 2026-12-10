@@ -9,7 +9,6 @@ import {MatSlideToggle} from '@angular/material/slide-toggle';
 import moment, {Moment} from 'moment';
 import {TimeGranularity, TimeShiftParameters} from '@geoengine/api-client';
 import {
-    errorToText,
     geoengineValidators,
     Layer,
     NotificationService,
@@ -19,6 +18,7 @@ import {
     TimeInputComponent,
     timeStepGranularityOptions,
     VectorLayer,
+    GeoEngineError,
 } from '@geoengine/common';
 import {PanelHeaderComponent} from '../../../panel/panel-header/panel-header.component';
 import {ProjectService} from '../../../project/project.service';
@@ -161,7 +161,7 @@ export class TimeShiftComponent {
                 throw new Error(`Invalid processing graph type ${inputWorkflow.type}.`);
             }
         } catch (error) {
-            this.notificationService.error(await errorToText(error, 'Could not add the layer'));
+            this.notificationService.error(await GeoEngineError.toText(error, 'Could not add the layer'));
         }
     }
 

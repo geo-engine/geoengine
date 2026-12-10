@@ -8,7 +8,6 @@ import {MatFormField, MatLabel, MatInput, MatHint} from '@angular/material/input
 import {MatRadioGroup, MatRadioButton} from '@angular/material/radio';
 import {ColumnNames, RasterVectorJoinParameters} from '@geoengine/api-client';
 import {
-    errorToText,
     geoengineValidators,
     NotificationService,
     PointSymbology,
@@ -19,6 +18,7 @@ import {
     StaticColor,
     VectorLayer,
     FxLayoutDirective,
+    GeoEngineError,
 } from '@geoengine/common';
 import {PanelHeaderComponent} from '../../../panel/panel-header/panel-header.component';
 import {ProjectService} from '../../../project/project.service';
@@ -194,7 +194,7 @@ export class RasterVectorJoinComponent {
                 }),
             );
         } catch (error) {
-            this.notificationService.error(await errorToText(error, 'Could not add the layer'));
+            this.notificationService.error(await GeoEngineError.toText(error, 'Could not add the layer'));
         }
     }
 
