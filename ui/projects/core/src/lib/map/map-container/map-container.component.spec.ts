@@ -76,7 +76,8 @@ interface MapContainerInternals {
 describe('MapContainerComponent', () => {
     it('adds a layer to the map that is shown after the map drew its layers', async () => {
         // only the layer list is under test, not drawing with OpenLayers
-        const afterViewInit = vi.spyOn(MapContainerComponent.prototype, 'ngAfterViewInit').mockImplementation(() => undefined);
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        const followProjection = vi.spyOn(MapContainerComponent.prototype as any, 'followProjection').mockImplementation(() => undefined);
         TestBed.configureTestingModule({
             providers: [
                 {provide: CoreConfig, useValue: DEFAULT_CORE_CONFIG},
@@ -121,7 +122,7 @@ describe('MapContainerComponent', () => {
         await fixture.whenStable();
         expect(redraw).not.toHaveBeenCalled();
         redraw.mockRestore();
-        afterViewInit.mockRestore();
+        followProjection.mockRestore();
     });
 
     it('zooms to an extent that it got before it initialized the map, once the map has a size', async () => {

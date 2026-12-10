@@ -1,4 +1,4 @@
-import {AfterViewInit, ChangeDetectionStrategy, ChangeDetectorRef, Component, effect, inject, untracked} from '@angular/core';
+import {afterNextRender, ChangeDetectionStrategy, ChangeDetectorRef, Component, effect, inject, untracked} from '@angular/core';
 import {FormControl, FormGroup, NonNullableFormBuilder, Validators, FormsModule, ReactiveFormsModule} from '@angular/forms';
 import {MatOption} from '@angular/material/autocomplete';
 import {MatButton} from '@angular/material/button';
@@ -37,7 +37,7 @@ export interface TimeConfigForm {
         MatOption,
     ],
 })
-export class TimeConfigComponent implements AfterViewInit {
+export class TimeConfigComponent {
     private projectService = inject(ProjectService);
     private changeDetectorRef = inject(ChangeDetectorRef);
     private formBuilder = inject(NonNullableFormBuilder);
@@ -74,16 +74,14 @@ export class TimeConfigComponent implements AfterViewInit {
                 this.reset();
             });
         });
+
+        afterNextRender(() => this.changeDetectorRef.markForCheck());
     }
 
     timeStepComparator(option: TimeStepDuration, selectedElement: TimeStepDuration): boolean {
         const equalAmount = option.durationAmount === selectedElement.durationAmount;
         const equalUnit = option.durationUnit === selectedElement.durationUnit;
         return equalAmount && equalUnit;
-    }
-
-    ngAfterViewInit(): void {
-        setTimeout(() => this.changeDetectorRef.markForCheck());
     }
 
     async applyTime(): Promise<void> {
