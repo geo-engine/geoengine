@@ -27,6 +27,12 @@ Create `Settings.toml` or environment variables (database connection, bind addre
 Cf. [Settings-default.toml](Settings-default.toml) for all available configuration options.
 To read another file instead of `Settings.toml`, set `GEOENGINE_SETTINGS_FILE` to its path, absolute or relative to the working directory.
 
+ML models (the `Onnx` operator and `POST /ml/models`) run in a separate process, the inference worker.
+Start it with a key of your choice, `API_KEY=<key> just backend run-inference-worker`, and give the server the same key,
+`GEOENGINE__INFERENCE_WORKER__AUTH_VALUE="Bearer <key>" just backend run`.
+The worker listens on `BIND_ADDRESS` (default `127.0.0.1:8000`, cf. `[inference_worker]` in [Settings-default.toml](Settings-default.toml));
+its other limits are environment variables, cf. `Config::from_env` in [inference-worker/src/lib.rs](inference-worker/src/lib.rs).
+
 ## Tests & Formatting
 
 - Format code: `just backend fmt`

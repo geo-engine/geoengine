@@ -5,11 +5,13 @@ Provides a Geo Engine instance for unit testing purposes.
 import logging
 import os
 import random
+import secrets
 import shutil
 import socket
 import string
 import subprocess
 import threading
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from enum import Enum
@@ -98,6 +100,7 @@ class GeoEngineBinaries:
     _build_type: BuildType
     _server_binary_path: Path
     _cli_binary_path: Path
+    _inference_worker_binary_path: Path
 
     def __new__(cls, code_path: Path, build_type: BuildType) -> "GeoEngineBinaries":
         """Create Geo Engine binaries for testing."""
@@ -147,11 +150,13 @@ class GeoEngineBinaries:
 
         self._server_binary_path = self._code_path / "target" / self._build_type.value / "geoengine-server"
         self._cli_binary_path = self._code_path / "target" / self._build_type.value / "geoengine-cli"
+        self._inference_worker_binary_path = (
+            self._code_path / "target" / self._build_type.value / "geoengine-inference-worker"
+        )
 
-        if not self._server_binary_path.exists():
-            raise RuntimeError(f"Server binary not found at {self._server_binary_path}")
-        if not self._cli_binary_path.exists():
-            raise RuntimeError(f"CLI binary not found at {self._cli_binary_path}")
+        for binary_path in (self._server_binary_path, self._cli_binary_path, self._inference_worker_binary_path):
+            if not binary_path.exists():
+                raise RuntimeError(f"Binary not found at {binary_path}")
 
     @property
     def server_binary_path(self) -> Path:
@@ -162,6 +167,11 @@ class GeoEngineBinaries:
     def cli_binary_path(self) -> Path:
         """Get the path to the Geo Engine CLI binary."""
         return self._cli_binary_path
+
+    @property
+    def inference_worker_binary_path(self) -> Path:
+        """Get the path to the inference worker binary, which runs the ML models."""
+        return self._inference_worker_binary_path
 
     @property
     def working_directory(self) -> Path:
@@ -181,6 +191,7 @@ class GeoEngineProcess:
     timeout_seconds: int
 
     process: subprocess.Popen | None = None
+    inference_worker_process: subprocess.Popen | None = None
 
     def __init__(
         self, geo_engine_binaries: GeoEngineBinaries, port: int, db_schema: str, timeout_seconds: int = 60
@@ -200,6 +211,18 @@ class GeoEngineProcess:
         if self.process is not None:
             raise RuntimeError("Process already started")
 
+        inference_worker_address = f"127.0.0.1:{get_open_port()}"
+        inference_worker_key = secrets.token_urlsafe(16)
+        self.inference_worker_process = subprocess.Popen(  # pylint: disable=consider-using-with
+            self.geo_engine_binaries.inference_worker_binary_path,
+            env={
+                "API_KEY": inference_worker_key,
+                "BIND_ADDRESS": inference_worker_address,
+                "PATH": os.environ["PATH"],
+            },
+        )
+        self._wait_for_port(inference_worker_address)
+
         self.process = subprocess.Popen(  # pylint: disable=consider-using-with
             self.geo_engine_binaries.server_binary_path,
             cwd=self.geo_engine_binaries.working_directory,
@@ -214,6 +237,8 @@ class GeoEngineProcess:
                 "GEOENGINE__LOGGING__LOG_SPEC": GE_LOG_SPEC,
                 "GEOENGINE__POSTGRES__CLEAR_DATABASE_ON_START": "true",
                 "GEOENGINE__QUOTA__MODE": "track",
+                "GEOENGINE__INFERENCE_WORKER__ENDPOINT": f"http://{inference_worker_address}",
+                "GEOENGINE__INFERENCE_WORKER__AUTH_VALUE": f"Bearer {inference_worker_key}",
                 "PATH": os.environ["PATH"],
             },
             stderr=subprocess.PIPE,
@@ -228,10 +253,13 @@ class GeoEngineProcess:
 
         terminate_exception: Exception | None = None
 
-        try:
-            self.process.terminate()
-        except Exception as e:  # pylint: disable=broad-except
-            terminate_exception = e
+        for process in (self.process, self.inference_worker_process):
+            if process is None:
+                continue
+            try:
+                process.terminate()
+            except Exception as e:  # pylint: disable=broad-except
+                terminate_exception = e
 
         self._clean_up_schema()
 
@@ -253,6 +281,20 @@ class GeoEngineProcess:
         ):
             cursor.execute(f"DROP SCHEMA IF EXISTS {self.db_schema} CASCADE")
             connection.commit()
+
+    def _wait_for_port(self, address: str) -> None:
+        """Wait until a process listens on `address`."""
+
+        host, port = address.rsplit(":", 1)
+        deadline = time.monotonic() + self.timeout_seconds
+        while True:
+            try:
+                with socket.create_connection((host, int(port)), timeout=1):
+                    return
+            except OSError as e:
+                if time.monotonic() > deadline:
+                    raise RuntimeError(f"Nothing listens on {address}… aborting") from e
+                time.sleep(0.1)
 
     def _bind_address(self) -> str:
         return f"127.0.0.1:{self.port}"

@@ -19,7 +19,7 @@ use actix_web::{App, FromRequest, HttpServer, http, middleware, web};
 use bb8_postgres::tokio_postgres::NoTls;
 use geoengine_datatypes::raster::TilingSpecification;
 use geoengine_operators::{
-    engine::ChunkByteSize, machine_learning::onnx_util::OrtEnvironment,
+    engine::ChunkByteSize, machine_learning::inference::InferenceEnvironment,
     processing::ExpressionEnvironment, util::gdal::register_gdal_drivers_from_list,
 };
 use std::path::PathBuf;
@@ -213,6 +213,13 @@ async fn start_postgres(
             .await
             .expect("successful compilation process is necessary for expression operators to work");
 
+        let inference_environment = InferenceEnvironment::new(
+            config::get_config_element::<config::InferenceWorker>()?.into(),
+        )
+        .map_err(|error| Error::MachineLearning {
+            source: Box::new(error),
+        })?;
+
         let ctx = PostgresContext::new_with_data(
             db_config.pg_config(),
             NoTls,
@@ -227,7 +234,7 @@ async fn start_postgres(
             cache_config,
             quota_config,
             gdal_process_pool_config,
-            OrtEnvironment::default(),
+            inference_environment,
             expression_environment,
         )
         .await?;

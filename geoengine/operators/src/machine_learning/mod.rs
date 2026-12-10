@@ -8,9 +8,9 @@ use geoengine_datatypes::{
 pub use metadata::{
     MlModelInputNoDataHandling, MlModelLoadingInfo, MlModelMetadata, MlModelOutputNoDataHandling,
 };
-use ort::value::TensorElementType;
 use snafu::Snafu;
 pub mod db_types;
+pub mod inference;
 mod metadata;
 pub mod onnx;
 pub mod onnx_util;
@@ -18,12 +18,28 @@ pub mod onnx_util;
 #[derive(Debug, Snafu)]
 #[snafu(context(suffix(false)) /* disables default `Snafu` suffix */, module(error), visibility(pub(crate)))]
 pub enum MachineLearningError {
-    #[snafu(display("Error in Onnx model: {}", source))]
-    Ort { source: ort::Error },
-    #[snafu(display("Onnx model may only have one input. Found {}.", num_inputs))]
+    #[snafu(display("Request to the inference worker failed: {source}"))]
+    WorkerRequest { source: reqwest::Error },
+    #[snafu(display("The inference worker answered {status}: {message}"))]
+    WorkerAnswer {
+        status: reqwest::StatusCode,
+        message: String,
+    },
+    #[snafu(display("The answer of the inference worker is invalid: {reason}"))]
+    InvalidWorkerAnswer { reason: String },
+    #[snafu(display("The settings of the inference worker are invalid: {reason}"))]
+    InvalidWorkerSettings { reason: String },
+    #[snafu(display("Cannot read the model file {}: {source}", path.display()))]
+    ModelFile {
+        source: std::io::Error,
+        path: std::path::PathBuf,
+    },
+    #[snafu(display("{source}"))]
+    ModelLoading {
+        source: std::sync::Arc<MachineLearningError>,
+    },
+    #[snafu(display("Onnx model must have exactly one tensor input. Found {}.", num_inputs))]
     MultipleInputsNotSupported { num_inputs: usize },
-    #[snafu(display("Onnx model must have Tensor input. Found {:?}.", input_type))]
-    InvalidInputType { input_type: ort::value::ValueType },
     #[snafu(display(
         "Onnx model must have two dimensional ([-1, b], b > 0) OR a three/four dimensional ([-1, y, x, b], b > 0) input . Found {:?}.",
         dimensions
@@ -60,17 +76,15 @@ pub enum MachineLearningError {
         "Currently only a single (1) output feature (band) is supported. Found {output_attributes}"
     ))]
     UnsupportedNumberOfOutputAttributes { output_attributes: u32 },
-    #[snafu(display("Onnx model must have Tensor output. Found {:?}.", output_type))]
-    InvalidOutputType { output_type: ort::value::ValueType },
-    #[snafu(display("Onnx tensor element type {:?} is not supported.", element_type))]
-    UnsupportedTensorElementType {
-        element_type: ort::value::TensorElementType,
-    },
+    #[snafu(display("Onnx model must have a tensor output."))]
+    MissingTensorOutput,
+    #[snafu(display("Onnx tensor element type {element_type} is not supported."))]
+    UnsupportedTensorElementType { element_type: String },
     #[snafu(display(
         "The input shape of the model input  ({model_dimensions:?} => {model_shape:?}) does not match the metadata input spec ({metadata_shape:?})."
     ))]
     MetadataModelInputShapeMismatch {
-        model_dimensions: ort::value::Shape,
+        model_dimensions: Vec<i64>,
         model_shape: MlTensorShape3D,
         metadata_shape: MlTensorShape3D,
     },
@@ -78,7 +92,7 @@ pub enum MachineLearningError {
         "The output shape of the model input  ({model_dimensions:?} => {model_shape:?}) does not match the metadata input spec ({metadata_shape:?})."
     ))]
     MetadataModelOutputShapeMismatch {
-        model_dimensions: ort::value::Shape,
+        model_dimensions: Vec<i64>,
         model_shape: MlTensorShape3D,
         metadata_shape: MlTensorShape3D,
     },
@@ -86,7 +100,7 @@ pub enum MachineLearningError {
         "The input type of the model ({model_tensor_type:?} => {model_raster_type:?}) does not match the metadata input type  ({metadata_type:?})."
     ))]
     MetadataModelInputTypeMismatch {
-        model_tensor_type: TensorElementType,
+        model_tensor_type: String,
         model_raster_type: RasterDataType,
         metadata_type: RasterDataType,
     },
@@ -94,7 +108,7 @@ pub enum MachineLearningError {
         "The output type of the model ({model_tensor_type:?} => {model_raster_type:?}) does not match the metadata output type  ({metadata_type:?})."
     ))]
     MetadataModelOutputTypeMismatch {
-        model_tensor_type: TensorElementType,
+        model_tensor_type: String,
         model_raster_type: RasterDataType,
         metadata_type: RasterDataType,
     },

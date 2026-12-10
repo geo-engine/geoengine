@@ -129,6 +129,12 @@ run mode="": common::_clear
     cargo build --bin geoengine-server --bin gdalsource-process {{ mode }}
     cargo run --bin geoengine-server {{ mode }}
 
+# Run the inference worker that runs the ML models, e.g. `API_KEY=<key> just backend run-inference-worker`.
+[arg('mode', pattern='|--release')]
+[group("run")]
+run-inference-worker mode="":
+    cargo run --bin geoengine-inference-worker {{ mode }}
+
 # Run the CLI
 [group("run")]
 [positional-arguments]

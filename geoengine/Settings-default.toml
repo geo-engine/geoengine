@@ -275,6 +275,24 @@ client_id = ""
 client_secret = ""
 scopes = []
 
+[inference_worker]
+# the worker (`geoengine-inference-worker`) that runs and checks all ONNX models
+endpoint = "http://127.0.0.1:8000"
+# the header that carries the worker's API key, and its value "Bearer <key>", with the worker's `API_KEY`.
+# `geoengine-inference-worker` reads `Authorization`; another header only helps a proxy in front of it.
+# Set the value outside this file, e.g. with GEOENGINE__INFERENCE_WORKER__AUTH_VALUE; empty sends none.
+auth_header = "Authorization"
+auth_value = ""
+# tiles of one query at the worker at the same time, so that a query does not wait for each round trip;
+# the worker queues what it cannot run at once (cf. its SESSIONS_PER_MODEL)
+requests_per_query = 4
+# timeout of one request in seconds, also how long a busy worker (which answers 503) is asked again
+request_timeout_seconds = 60
+# milliseconds before a busy worker is asked again
+busy_retry_delay_ms = 50
+# models the server remembers as pushed to the worker, each a name and a few tensor descriptions
+max_known_models = 10_000
+
 [open_telemetry]
 enabled = false
 endpoint = "http://127.0.0.1:4317"

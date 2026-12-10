@@ -1,66 +1,18 @@
 use crate::machine_learning::{
-    MachineLearningError, MlModelLoadingInfo, MlModelMetadata,
+    MachineLearningError, MlModelMetadata,
     error::{
         InvalidInputPixelShape, InvalidInputTensorShape, InvalidOutputPixelShape,
-        InvalidOutputType, MetadataModelInputShapeMismatch, MetadataModelInputTypeMismatch,
-        MetadataModelOutputShapeMismatch, MultipleInputsNotSupported, Ort, UnsupportedInOutMapping,
-        UnsupportedNumberOfOutputAttributes,
+        MetadataModelInputShapeMismatch, MetadataModelInputTypeMismatch,
+        MetadataModelOutputShapeMismatch, MetadataModelOutputTypeMismatch, MissingTensorOutput,
+        UnsupportedInOutMapping, UnsupportedNumberOfOutputAttributes,
     },
+    inference::{ModelMetadata, TensorMetadata},
 };
 use geoengine_datatypes::{
     machine_learning::MlTensorShape3D,
     raster::{GridShape2D, GridSize, RasterDataType},
 };
-use ort::{environment::Environment, session::Session};
-use snafu::{ResultExt, ensure};
-use std::sync::Arc;
-use tokio::sync::OnceCell;
-
-/// The ONNX Runtime environment of an application, created on first use.
-///
-/// ONNX Runtime allows only one environment per process.
-/// Create one `OrtEnvironment` per application and clone it into everything that creates sessions.
-/// Creating it lazily avoids initializing ONNX Runtime (and its log output) if no model is used.
-#[derive(Clone, Debug, Default)]
-pub struct OrtEnvironment(Arc<OnceCell<Environment>>);
-
-impl OrtEnvironment {
-    /// Returns the environment and creates it on first use.
-    pub async fn get(&self) -> Result<&Environment, MachineLearningError> {
-        self.0
-            .get_or_try_init(|| async { create_ort_environment() })
-            .await
-    }
-}
-
-impl From<Environment> for OrtEnvironment {
-    fn from(environment: Environment) -> Self {
-        Self(Arc::new(OnceCell::new_with(Some(environment))))
-    }
-}
-
-/// Creates an ONNX Runtime environment.
-/// Prefer [`OrtEnvironment`], since ONNX Runtime allows only one environment per process.
-pub fn create_ort_environment() -> Result<Environment, MachineLearningError> {
-    ort::init().build().context(Ort)
-}
-
-pub fn load_onnx_model_from_loading_info(
-    ort_environment: &Environment,
-    ml_model_loading_info: &MlModelLoadingInfo,
-) -> Result<Session, MachineLearningError> {
-    Session::builder(ort_environment)
-        .context(Ort)?
-        .commit_from_file(&ml_model_loading_info.storage_path)
-        .context(Ort)
-        .inspect_err(|e| {
-            tracing::debug!(
-                "Could not create ONNX session for {:?}. Error: {}",
-                ml_model_loading_info.storage_path.file_name(),
-                e
-            );
-        })
-}
+use snafu::ensure;
 
 pub fn check_model_shape(
     model_metadata: &MlModelMetadata,
@@ -133,10 +85,8 @@ pub fn check_input_output_mapping_supported(
 }
 
 pub fn try_onnx_tensor_to_ml_tensorshape_3d(
-    tensor_dimensions: &ort::value::Shape,
+    td: &[i64],
 ) -> Result<MlTensorShape3D, MachineLearningError> {
-    let td: &[i64] = tensor_dimensions.as_ref();
-
     match *td {
         [] | [-1..=1] => Ok(MlTensorShape3D {
             x: 1,
@@ -166,53 +116,36 @@ pub fn try_onnx_tensor_to_ml_tensorshape_3d(
     }
 }
 
-///
-/// Check that the session input is a tensor with the dimension specified in the metadata.
-///
-/// # Panics
-///
-/// If the input is a tensor but no `tensor_dimension` is provided.
-///
+/// Checks that the model has one tensor input with the shape and type of the metadata.
 pub fn check_onnx_model_input_matches_metadata(
-    session: &Session,
+    inputs: &[TensorMetadata],
     metadata_input: MlTensorShape3D,
     metadata_input_type: RasterDataType,
 ) -> Result<(), MachineLearningError> {
-    let inputs = &session.inputs();
-    ensure!(
-        inputs.len() == 1,
-        MultipleInputsNotSupported {
-            num_inputs: inputs.len()
-        }
-    );
-
-    let input = &inputs[0];
-
-    let (Some(input_tensor_type), Some(tensor_shape)) =
-        (input.dtype().tensor_type(), input.dtype().tensor_shape())
-    else {
-        return Err(MachineLearningError::InvalidInputType {
-            input_type: input.dtype().clone(),
+    // the worker reports tensors only, so a model with another input has none
+    let [input] = inputs else {
+        return Err(MachineLearningError::MultipleInputsNotSupported {
+            num_inputs: inputs.len(),
         });
     };
 
-    let shape = try_onnx_tensor_to_ml_tensorshape_3d(tensor_shape)?;
+    let shape = try_onnx_tensor_to_ml_tensorshape_3d(&input.shape)?;
 
     ensure!(
         shape == metadata_input,
         MetadataModelInputShapeMismatch {
-            model_dimensions: (*tensor_shape).to_vec(),
+            model_dimensions: input.shape.clone(),
             model_shape: shape,
             metadata_shape: metadata_input
         }
     );
 
-    let input_raster_type = try_raster_datatype_from_tensor_element_type(input_tensor_type)?;
+    let input_raster_type = try_raster_datatype_from_tensor_element_type(&input.datatype)?;
 
     ensure!(
         input_raster_type == metadata_input_type,
         MetadataModelInputTypeMismatch {
-            model_tensor_type: input_tensor_type,
+            model_tensor_type: input.datatype.clone(),
             model_raster_type: input_raster_type,
             metadata_type: metadata_input_type
         }
@@ -221,56 +154,33 @@ pub fn check_onnx_model_input_matches_metadata(
     Ok(())
 }
 
-///
-/// Check that the session output is a tensor with the dimension speified in the metadata.
-///
-/// # Panics
-///
-/// If the output is a tensor but no `tensor_dimension` is provided.
-///
+/// Checks that the first tensor output of the model, which the operator uses, has the shape and type of the metadata.
 pub fn check_onnx_model_output_matches_metadata(
-    session: &Session,
+    outputs: &[TensorMetadata],
     metadata_output: MlTensorShape3D,
     metadata_output_type: RasterDataType,
 ) -> Result<(), MachineLearningError> {
-    let outputs = &session.outputs();
-
     // we assume that the first output is the one to use
     // TODO: make this configurable?
-    let output = &outputs[0];
-    ensure!(
-        output.dtype().is_tensor(),
-        InvalidOutputType {
-            output_type: output.dtype().clone()
-        }
-    );
+    let output = outputs.first().ok_or(MissingTensorOutput.build())?;
 
-    let dimensions = output
-        .dtype()
-        .tensor_shape()
-        .expect("input must be a tensor. checked before!");
-
-    let shape = try_onnx_tensor_to_ml_tensorshape_3d(dimensions)?;
+    let shape = try_onnx_tensor_to_ml_tensorshape_3d(&output.shape)?;
 
     ensure!(
         shape == metadata_output,
         MetadataModelOutputShapeMismatch {
-            model_dimensions: (*dimensions).to_vec(),
+            model_dimensions: output.shape.clone(),
             model_shape: shape,
             metadata_shape: metadata_output
         }
     );
 
-    let output_tensor_type = output
-        .dtype()
-        .tensor_type()
-        .expect("output must be a tensor. ckecked above!");
-    let output_raster_type = try_raster_datatype_from_tensor_element_type(output_tensor_type)?;
+    let output_raster_type = try_raster_datatype_from_tensor_element_type(&output.datatype)?;
 
     ensure!(
         output_raster_type == metadata_output_type,
-        MetadataModelInputTypeMismatch {
-            model_tensor_type: output_tensor_type,
+        MetadataModelOutputTypeMismatch {
+            model_tensor_type: output.datatype.clone(),
             model_raster_type: output_raster_type,
             metadata_type: metadata_output_type
         }
@@ -279,17 +189,18 @@ pub fn check_onnx_model_output_matches_metadata(
     Ok(())
 }
 
+/// Checks the model, as the inference worker reports it, against its metadata.
 pub fn check_onnx_model_matches_metadata(
-    session: &Session,
+    model: &ModelMetadata,
     model_metadata: &MlModelMetadata,
 ) -> Result<(), MachineLearningError> {
     check_onnx_model_input_matches_metadata(
-        session,
+        &model.inputs,
         model_metadata.input_shape,
         model_metadata.input_type,
     )?;
     check_onnx_model_output_matches_metadata(
-        session,
+        &model.outputs,
         model_metadata.output_shape,
         model_metadata.output_type,
     )
@@ -322,25 +233,24 @@ pub fn check_model_input_features(
     Ok(())
 }
 
-// can't implement `TryFrom` here because `RasterDataType` is in operators crate
+/// Maps a `KServe` datatype of the inference worker to a raster data type.
+/// `BOOL` tensors are not supported, since the worker cannot run them.
 pub(crate) fn try_raster_datatype_from_tensor_element_type(
-    value: ort::value::TensorElementType,
+    datatype: &str,
 ) -> Result<RasterDataType, MachineLearningError> {
-    match value {
-        ort::value::TensorElementType::Float32 => Ok(RasterDataType::F32),
-        ort::value::TensorElementType::Uint8 | ort::value::TensorElementType::Bool => {
-            Ok(RasterDataType::U8)
-        }
-        ort::value::TensorElementType::Int8 => Ok(RasterDataType::I8),
-        ort::value::TensorElementType::Uint16 => Ok(RasterDataType::U16),
-        ort::value::TensorElementType::Int16 => Ok(RasterDataType::I16),
-        ort::value::TensorElementType::Int32 => Ok(RasterDataType::I32),
-        ort::value::TensorElementType::Int64 => Ok(RasterDataType::I64),
-        ort::value::TensorElementType::Float64 => Ok(RasterDataType::F64),
-        ort::value::TensorElementType::Uint32 => Ok(RasterDataType::U32),
-        ort::value::TensorElementType::Uint64 => Ok(RasterDataType::U64),
+    match datatype {
+        "FP32" => Ok(RasterDataType::F32),
+        "UINT8" => Ok(RasterDataType::U8),
+        "INT8" => Ok(RasterDataType::I8),
+        "UINT16" => Ok(RasterDataType::U16),
+        "INT16" => Ok(RasterDataType::I16),
+        "INT32" => Ok(RasterDataType::I32),
+        "INT64" => Ok(RasterDataType::I64),
+        "FP64" => Ok(RasterDataType::F64),
+        "UINT32" => Ok(RasterDataType::U32),
+        "UINT64" => Ok(RasterDataType::U64),
         _ => Err(MachineLearningError::UnsupportedTensorElementType {
-            element_type: value,
+            element_type: datatype.to_string(),
         }),
     }
 }

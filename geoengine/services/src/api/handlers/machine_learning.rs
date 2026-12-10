@@ -1,10 +1,7 @@
 use actix_web::{FromRequest, HttpResponse, ResponseError, web};
 use geoengine_datatypes::machine_learning::MlModelName;
 use geoengine_operators::{
-    engine::ExecutionContext,
-    machine_learning::onnx_util::{
-        check_model_shape, check_onnx_model_matches_metadata, load_onnx_model_from_loading_info,
-    },
+    engine::ExecutionContext, machine_learning::onnx_util::check_model_shape,
 };
 
 use crate::{
@@ -84,13 +81,12 @@ pub(crate) async fn add_ml_model<C: ApplicationContext>(
         &ml_model_metadata.metadata,
         exe_context.tiling_specification().tile_size_in_pixels,
     )?;
-    // initialize model
-    let session = load_onnx_model_from_loading_info(
-        exe_context.ort_environment().get().await?,
-        &ml_model_metadata,
-    )?;
-    // Check that the model is initializable and that the types are vaild
-    check_onnx_model_matches_metadata(&session, &ml_model_metadata.metadata)?;
+    // pushes the model to the inference worker, which checks that it can run it,
+    // and checks the model's inputs and outputs against the metadata
+    exe_context
+        .inference_environment()
+        .model(&ml_model_metadata)
+        .await?;
 
     let id_and_name = session_context.db().add_model(model).await?;
     let api_name: crate::api::model::datatypes::MlModelName = id_and_name.name.into();
@@ -180,6 +176,16 @@ mod tests {
 
     #[ge_context::test]
     async fn it_stores_ml_models_for_application(app_ctx: PostgresContext<NoTls>) {
+        let app_ctx = app_ctx.with_inference_environment(
+            geoengine_operators::machine_learning::inference::InferenceEnvironment::new(
+                geoengine_operators::util::test::test_inference_config(
+                    &format!("http://{}", geoengine_inference_worker::test_worker()),
+                    Some(geoengine_inference_worker::TEST_API_KEY),
+                ),
+            )
+            .unwrap(),
+        );
+
         let mut test_data = TestDataUploads::default(); // remember created folder and remove them on drop
 
         let session = app_ctx.create_anonymous_session().await.unwrap();
