@@ -14,7 +14,7 @@ export interface DataSourceVariant {
     name: string;
     crs: string;
     coverage?: GeographicCoverage;
-    /** Where imagery of this region can be, e.g. including tiles that overlap a UTM zone's edge. Defaults to the coverage. */
+    /** Where imagery of this region can be, e.g. including tiles that overlap a UTM zone's edge (see `parseDataBounds`). */
     dataBounds?: GeographicCoverage;
     /** The region collection containing this variant's preset layers. */
     collectionId: string;

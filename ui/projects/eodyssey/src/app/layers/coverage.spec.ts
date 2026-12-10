@@ -1,6 +1,6 @@
 import {get as getProjection, transformExtent} from 'ol/proj';
 import {describe, expect, it} from 'vitest';
-import {coverageContains, parseCoverage, viewportOutsideCoverage} from './coverage';
+import {coverageContains, parseCoverage, parseDataBounds, viewportOutsideCoverage} from './coverage';
 
 const polygon = (coordinates: number[][][]): string => JSON.stringify({type: 'Polygon', coordinates});
 
@@ -66,6 +66,48 @@ describe('geographic coverage', () => {
         expect(viewportOutsideCoverage(coverage!, {extent: [174, -1, 176, 1], projection})).toBe(true);
         expect(viewportOutsideCoverage(coverage!, {extent: [174, -1, 177, 1], projection})).toBe(false);
         expect(viewportOutsideCoverage(coverage!, {extent: [179, -1, 181, 1], projection})).toBe(false);
+    });
+
+    it('takes the data bounds, the coverage without them, and none if they are unusable', () => {
+        const coverage = parseCoverage(
+            polygon([
+                [
+                    [6, 0],
+                    [12, 0],
+                    [12, 84],
+                    [6, 84],
+                    [6, 0],
+                ],
+            ]),
+        );
+        const dataBounds = polygon([
+            [
+                [4, -1],
+                [14, -1],
+                [14, 85],
+                [4, 85],
+                [4, -1],
+            ],
+        ]);
+        expect(parseDataBounds(dataBounds, coverage)?.getExtent()).toEqual([4, -1, 14, 85]);
+        expect(parseDataBounds(undefined, coverage)).toBe(coverage);
+        expect(parseDataBounds(undefined, undefined)).toBeUndefined();
+        expect(parseDataBounds('', coverage)).toBeUndefined();
+        // outside the valid latitudes
+        expect(
+            parseDataBounds(
+                polygon([
+                    [
+                        [4, -1],
+                        [14, -1],
+                        [14, 95],
+                        [4, 95],
+                        [4, -1],
+                    ],
+                ]),
+                coverage,
+            ),
+        ).toBeUndefined();
     });
 
     it('detects complete separation in the projected map viewport', () => {

@@ -4,7 +4,7 @@ import {toLonLat} from 'ol/proj';
 import {CollectionItem, TimeStepFromJSON} from '@geoengine/api-client';
 import {LAYER_DB_PROVIDER_ID, LAYER_DB_ROOT_COLLECTION_ID, LayersService, Time, timeStepDictTotimeStepDuration} from '@geoengine/common';
 import {MapService, ProjectService} from '@geoengine/core';
-import {coverageContains, parseCoverage} from './coverage';
+import {coverageContains, parseCoverage, parseDataBounds} from './coverage';
 import type {GeographicCenter} from './coverage';
 import {DataSourceCategory, DataSourceDefinition, DataSourceLayer, DataSourceVariant, MapExtent, VisualizationPreset} from './data-sources';
 
@@ -367,12 +367,13 @@ export class EOdysseyLayerService {
     private loadVariant(item: Extract<CollectionItem, {type: 'collection'}>): DataSourceVariant {
         const crs = requiredProperty(item, 'edv:crs');
         const properties = getProperties(item);
+        const coverage = parseCoverage(properties.get('edv:coverage'));
         return {
             key: crs,
             name: item.name,
             crs,
-            coverage: parseCoverage(properties.get('edv:coverage')),
-            dataBounds: parseCoverage(properties.get('edv:dataBounds')),
+            coverage,
+            dataBounds: parseDataBounds(properties.get('edv:dataBounds'), coverage),
             collectionId: item.id.collectionId,
         };
     }
