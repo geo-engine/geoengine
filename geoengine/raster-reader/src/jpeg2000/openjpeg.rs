@@ -248,7 +248,8 @@ unsafe extern "C" fn skip(n: i64, cursor: *mut c_void) -> i64 {
         .clamp(0, cursor.len as i64);
     let moved = target - cursor.position as i64;
     cursor.position = target as usize;
-    moved
+    // -1 is the end of the stream: OpenJPEG asks again for what is left after a shorter skip
+    if moved == 0 && n > 0 { -1 } else { moved }
 }
 
 unsafe extern "C" fn seek(position: i64, cursor: *mut c_void) -> c_int {

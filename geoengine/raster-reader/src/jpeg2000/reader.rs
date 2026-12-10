@@ -744,6 +744,8 @@ impl Jp2 {
         let mut widen = 0;
         // rounds whose window showed a tile-part; a round that widens searches the same place again
         let mut step = 0;
+        // the window of the round before: the same bytes show nothing new
+        let mut scanned = None;
         // each round finds a tile-part or widens, so this bounds a search through every one
         for _ in 0..tiles + 48 {
             if let Some(&found) = self.parts[tile].get() {
@@ -792,6 +794,14 @@ impl Jp2 {
             let end = (from + window).min(size);
             if from >= end {
                 break;
+            }
+            if scanned.replace((from, end)) == Some((from, end)) {
+                if step >= 2 * GUESSES {
+                    // the last way to look, from the nearest tile before, found no further one
+                    break;
+                }
+                step += 1;
+                continue;
             }
             let bytes = read_one(source, &self.file, from..end, stats).await?;
             if self.scan(location, &bytes, from)? {

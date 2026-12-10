@@ -1065,13 +1065,23 @@ async fn it_refuses_what_it_does_not_read() {
             "{name}: {result:?}"
         );
     }
+}
 
+/// Blocks of more pixels than the limit, in a file the reader reads otherwise.
+#[tokio::test]
+async fn it_refuses_blocks_beyond_the_limit() {
+    let file = "cloud_optimized_geotiff_from_stream_compressed.tiff";
+    let (_served, server) = serve(&[&test_data(&format!("raster/{file}"))]);
+    assert!(Cog::open(&store(), &location(&server, file)).await.is_ok());
     let small_blocks = store_with(HeaderLimits {
         max_block_pixels: 100,
         ..HeaderLimits::default()
     });
-    let result = Cog::open(&small_blocks, &location(&server, "jpeg.tif")).await;
-    assert!(result.is_err(), "{result:?}");
+    let result = Cog::open(&small_blocks, &location(&server, file)).await;
+    assert!(
+        matches!(result, Err(Error::LimitExceeded { .. })),
+        "{result:?}"
+    );
 }
 
 /// Headers that would make `async-tiff` reserve memory without end, loop or panic.
@@ -1191,6 +1201,39 @@ async fn it_refuses_a_read_beyond_the_decoded_limit() {
         matches!(result, Err(Error::LimitExceeded { .. })),
         "{result:?}"
     );
+}
+
+/// Bands that share their blocks are decoded together: a read of one band counts them all.
+#[tokio::test]
+async fn it_counts_all_bands_of_shared_blocks_for_the_decoded_limit() {
+    let dir = tempfile::tempdir().unwrap();
+    let block = 256 * 256;
+    for (interleave, fits) in [("BAND", true), ("PIXEL", false)] {
+        let name = format!("{interleave}.tif");
+        let interleave = format!("INTERLEAVE={interleave}");
+        let options = ["TILED=YES", "BLOCKXSIZE=256", "BLOCKYSIZE=256", &interleave];
+        let noise = shifted(noise_u8);
+        let path = write_bands::<u8>(
+            dir.path(),
+            &name,
+            "GTiff",
+            (256, 256),
+            3,
+            noise,
+            &options,
+            None,
+            false,
+        );
+        let (_served, server) = serve(&[&path]);
+        // one band of a block, but not three
+        let store = store_with(HeaderLimits {
+            max_decoded_bytes_per_read: 2 * block,
+            ..HeaderLimits::default()
+        });
+        let cog = Cog::open(&store, &location(&server, &name)).await.unwrap();
+        let result = cog.read_blocks(&store, 0, 0, 0..1, 0..1).await;
+        assert_eq!(result.is_ok(), fits, "{name}: {:?}", result.err());
+    }
 }
 
 /// The parsing of the `GDAL_METADATA` tag.

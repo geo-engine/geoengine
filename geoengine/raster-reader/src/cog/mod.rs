@@ -337,9 +337,15 @@ impl Cog {
         let y0 = y.start * info.block_height;
         let width = (x.end * info.block_width).min(info.width) - x0;
         let height = (y.end * info.block_height).min(info.height) - y0;
+        // bands that share their blocks are decoded together
+        let together = match ifds.data.planar_configuration() {
+            PlanarConfiguration::Planar => 1,
+            _ => u64::from(self.header.bands),
+        };
         let decoded = width
             .saturating_mul(height)
-            .saturating_mul(self.header.data_type.size() as u64);
+            .saturating_mul(self.header.data_type.size() as u64)
+            .saturating_mul(together);
         if decoded > limits.max_decoded_bytes_per_read {
             return LimitExceededSnafu {
                 what: format!("a read of {decoded} decoded bytes"),
@@ -407,7 +413,17 @@ impl Cog {
         // a read of one whole block, the common case, is the decoded block itself
         let whole = (width, height) == (area.block_width, area.block_height) && data.len() == 1;
         let pixels = match whole.then(|| data.pop()).flatten() {
-            Some((_, decoded)) => into_pixels(decoded, self.header.data_type, location)?,
+            Some((_, decoded)) => {
+                let pixels = into_pixels(decoded, self.header.data_type, location)?;
+                if pixels.len() != to_usize(width * height) {
+                    return InvalidSnafu {
+                        location,
+                        message: "a block of another size than its level states",
+                    }
+                    .fail();
+                }
+                pixels
+            }
             None => {
                 let fill = self.header.nodata.unwrap_or(0.0);
                 let mut pixels =
