@@ -81,10 +81,6 @@ enum Turn {
 }
 
 impl Pace {
-    fn paced(&self) -> bool {
-        self.interval.is_some()
-    }
-
     fn turn(&mut self, now: Instant, retries: &Retries) -> Turn {
         let Some(interval) = self.interval else {
             return Turn::Go;
@@ -197,7 +193,7 @@ impl Host {
         deadline: Option<Instant>,
     ) -> Result<Option<OwnedSemaphorePermit>, NoTurn> {
         let connection = self.connections.clone().acquire_owned().await.ok();
-        if !self.pace().paced() {
+        if self.pace().interval.is_none() {
             return Ok(connection);
         }
         // the host may have been paced while this request waited for the connection; it holds no
@@ -418,7 +414,7 @@ mod tests {
         let times = times(connections(&host, 8)).await;
         assert_eq!(times, vec![Duration::from_millis(300); 8]);
         assert!(!host.takes_no_requests());
-        assert!(!host.pace().paced());
+        assert!(host.pace().interval.is_none());
     }
 
     #[tokio::test(start_paused = true)]

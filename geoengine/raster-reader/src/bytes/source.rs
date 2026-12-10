@@ -104,21 +104,6 @@ pub struct ReadStats {
     pub shared_chunks: u64,
 }
 
-impl std::ops::Add for ReadStats {
-    type Output = Self;
-
-    fn add(self, other: Self) -> Self {
-        Self {
-            requests: self.requests + other.requests,
-            bytes: self.bytes + other.bytes,
-            joined_requests: self.joined_requests + other.joined_requests,
-            joined_bytes: self.joined_bytes + other.joined_bytes,
-            cached_chunks: self.cached_chunks + other.cached_chunks,
-            shared_chunks: self.shared_chunks + other.shared_chunks,
-        }
-    }
-}
-
 impl ReadStats {
     /// Counts `bytes` of a request of this read (`new`) or of one it joined.
     fn count_request(&mut self, new: bool, bytes: u64) {

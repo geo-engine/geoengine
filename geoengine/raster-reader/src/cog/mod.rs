@@ -124,11 +124,6 @@ const SIDECARS: [(&str, Role); 3] = [
 ];
 
 impl Cog {
-    /// The raster's header.
-    pub fn header(&self) -> &Header {
-        &self.header
-    }
-
     /// The file it was opened from, in the version it had then.
     pub fn file(&self) -> &OpenFile {
         &self.files[0].file
@@ -315,19 +310,6 @@ impl RasterFile for Cog {
         x: Range<u64>,
         y: Range<u64>,
     ) -> Result<(Block, ReadStats)> {
-        self.read(store, band, level, x, y).await
-    }
-}
-
-impl Cog {
-    async fn read(
-        &self,
-        store: &RasterStore,
-        band: u16,
-        level: usize,
-        x: Range<u64>,
-        y: Range<u64>,
-    ) -> Result<(Block, ReadStats)> {
         let (source, decode, limits) = (store.source.clone(), &store.decode, store.limits);
         let location = self.file().location().to_string();
         let (Some(info), Some(ifds)) = (self.header.levels.get(level), self.ifds.get(level)) else {
@@ -418,10 +400,15 @@ impl Cog {
             block_height: info.block_height,
         };
         let block = self.compose(data, mask, &area, &location)?;
-        let stats = mask_reader.map_or(reader.stats(), |mask| reader.stats() + mask.stats());
+        let mut stats = reader.stats();
+        if let Some(mask) = mask_reader {
+            stats += mask.stats();
+        }
         Ok((block, stats))
     }
+}
 
+impl Cog {
     /// The pixels and the mask of `area` from the decoded blocks of the data and of the mask.
     fn compose(
         &self,

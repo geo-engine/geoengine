@@ -121,7 +121,7 @@ impl BlockIo {
         let listener = gdal.read_status_listener().clone();
         Self {
             cache,
-            sources: LevelSources::new(gdal, Arc::default(), listener),
+            sources: LevelSources::new(gdal, None, Arc::default(), listener),
             min_ttl,
             remote_only: false,
         }
@@ -135,7 +135,7 @@ impl BlockIo {
     /// Reads the files `native` reads with it, and only the others with the GDAL workers.
     #[must_use]
     pub fn with_native_reader(mut self, native: Option<Arc<NativeRasterReader>>) -> Self {
-        self.sources = self.sources.with_native(native);
+        self.sources.native = native;
         self
     }
 
@@ -152,10 +152,10 @@ impl BlockIo {
         // what the sources share comes from the context, not from one of them
         let sources = LevelSources::new(
             GdalPoolReader::from(ctx.get_gdal_worker()),
+            io.native.clone(),
             io.headers.clone(),
             ctx.read_status_listener(),
-        )
-        .with_native(io.native.clone());
+        );
         Some(Self {
             cache,
             sources,

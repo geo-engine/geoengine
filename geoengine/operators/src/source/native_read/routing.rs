@@ -10,15 +10,6 @@ use geoengine_raster_reader::{Location, StoreOptions};
 pub const USE_TILE_AS_BLOCK: &str = "USE_TILE_AS_BLOCK=YES";
 
 impl NativeFormat {
-    /// The GDAL open options a dataset of the format may have (compared without case): those
-    /// with which GDAL reports the blocks and levels this reader reads.
-    pub(super) fn open_options(self) -> &'static [&'static str] {
-        match self {
-            Self::Tif => &[],
-            Self::Jp2 => &[USE_TILE_AS_BLOCK],
-        }
-    }
-
     /// Why the reader leaves the file of `params` at `location` to GDAL although it could reach
     /// it: an open option the format does not accept, or what the format itself does not read.
     pub(super) fn left_to_gdal(
@@ -27,9 +18,11 @@ impl NativeFormat {
         params: &GdalDatasetParameters,
         location: &Location,
     ) -> Option<&'static str> {
-        let accepted = |option: &String| {
-            let mut accepted = self.open_options().iter();
-            accepted.any(|accepted| option.eq_ignore_ascii_case(accepted))
+        // the open options a dataset of the format may have: those with which GDAL reports the
+        // blocks and levels this reader reads
+        let accepted = |option: &String| match self {
+            Self::Tif => false,
+            Self::Jp2 => option.eq_ignore_ascii_case(USE_TILE_AS_BLOCK),
         };
         // an option it does not know may change what GDAL reads
         if !params.gdal_open_options.iter().flatten().all(accepted) {
@@ -87,12 +80,6 @@ impl NativeRasterReader {
             .chain(self.followed.iter().rev())
             .find(|(key, _)| key.eq_ignore_ascii_case(name))
             .map(|(_, value)| value.as_str())
-    }
-
-    /// Whether a TIFF's negative Y pixel scale is taken as stated.
-    pub(super) fn honours(&self, params: &GdalDatasetParameters) -> bool {
-        self.option(params, HONOUR_NEGATIVE_SCALE_Y)
-            .is_some_and(cpl_test_bool)
     }
 
     /// The location and format of the file of `params`, if this reader reads it: a remote file

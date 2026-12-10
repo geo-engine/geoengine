@@ -115,11 +115,6 @@ struct TileRead {
 }
 
 impl Jp2 {
-    /// The raster's header.
-    pub fn header(&self) -> &Header {
-        &self.header
-    }
-
     /// The file it was opened from, in the version it had then.
     pub fn file(&self) -> &OpenFile {
         &self.file

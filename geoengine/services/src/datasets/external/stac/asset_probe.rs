@@ -161,15 +161,15 @@ impl AssetProber {
         let info = match cached {
             Some(info) => info,
             None => {
-                let sources = LevelSources::new(reader.clone(), self.headers.clone(), listener)
-                    .with_native(self.native.clone());
+                let (native, headers) = (self.native.clone(), self.headers.clone());
+                let sources = LevelSources::new(reader.clone(), native, headers, listener);
                 let mut info = sources.raster_info(&params).await;
                 // the native reader does not read every georeference of JPEG 2000 files, e.g.
                 // none in a GeoJP2 box; the workers read the others
                 if self.native.is_some()
                     && matches!(&info, Ok(Some(info)) if info.geo_transform.is_none())
                 {
-                    info = sources.gdal_raster_info(&params).await;
+                    info = reader.raster_info(&params).await;
                 }
                 let info = info
                     .context(error::Read { path: &file_path })?

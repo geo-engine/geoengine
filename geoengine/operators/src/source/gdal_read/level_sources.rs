@@ -20,32 +20,27 @@ use std::sync::Arc;
 #[derive(Clone)]
 pub struct LevelSources {
     gdal: GdalPoolReader,
-    native: Option<Arc<NativeRasterReader>>,
+    pub(super) native: Option<Arc<NativeRasterReader>>,
     headers: Arc<HeaderCache>,
     listener: Arc<dyn ReadStatusListener>,
 }
 
 impl LevelSources {
-    /// Reads every file with the GDAL workers. `headers` is the server's cache of file headers,
-    /// `listener` hears of the rate limited reads; both serve every source.
+    /// Reads the files `native` reads with it, and only the others with the GDAL workers.
+    /// `headers` is the server's cache of file headers, `listener` hears of the rate limited
+    /// reads; both serve every source.
     pub fn new(
         gdal: GdalPoolReader,
+        native: Option<Arc<NativeRasterReader>>,
         headers: Arc<HeaderCache>,
         listener: Arc<dyn ReadStatusListener>,
     ) -> Self {
         Self {
             gdal,
-            native: None,
+            native,
             headers,
             listener,
         }
-    }
-
-    /// Reads the files `native` reads with it, and only the others with the GDAL workers.
-    #[must_use]
-    pub fn with_native(mut self, native: Option<Arc<NativeRasterReader>>) -> Self {
-        self.native = native;
-        self
     }
 
     /// See [`GdalPoolReader::has_workers`].
@@ -58,24 +53,26 @@ impl LevelSources {
         &self.headers
     }
 
-    /// The native reader and `file` as it reads it, if `file` is one it reads.
-    fn native_for(&self, file: &GdalDatasetParameters) -> Option<(&NativeRasterReader, Target)> {
-        let native = self.native.as_deref()?;
-        Some((native, native.target(file)?))
+    /// The native reader and `file` as it reads it, or why it does not read `file`.
+    fn native_for(
+        &self,
+        file: &GdalDatasetParameters,
+    ) -> Result<(&NativeRasterReader, Target), &'static str> {
+        let native = self.native.as_deref();
+        let native = native.ok_or("the server has no native raster reader")?;
+        Ok((native, native.target(file)?))
     }
 
-    /// Without workers, the error of a file the native reader does not take: why it does not,
-    /// where the workers' error would only say that there are none.
-    fn workers_for(&self, file: &GdalDatasetParameters) -> Result<(), LevelReadError> {
+    /// Without workers, the error of a file the native reader does not take for `reason`, where
+    /// the workers' error would only say that there are none.
+    fn workers_for(
+        &self,
+        file: &GdalDatasetParameters,
+        reason: &str,
+    ) -> Result<(), LevelReadError> {
         if self.gdal.has_workers() {
             return Ok(());
         }
-        let reason = self
-            .native
-            .as_deref()
-            .map_or("the server has no native raster reader", |native| {
-                native.why_not(file)
-            });
         Err(LevelReadError::not_read(
             file.file_path.display().to_string(),
             format!(
@@ -90,26 +87,19 @@ impl LevelSources {
         &self,
         file: &GdalDatasetParameters,
     ) -> Result<Option<RasterInfo>, LevelReadError> {
-        if let Some((native, target)) = self.native_for(file) {
-            let listener = &*self.listener;
-            let read = Box::pin(native.raster_info(&target, file));
-            match native.reporting_rate_limits(&target, listener, read).await {
-                Err(LevelReadError::NotRead { file, source }) if self.gdal.has_workers() => {
-                    not_read(&file, &*source);
+        match self.native_for(file) {
+            Ok((native, target)) => {
+                let listener = &*self.listener;
+                let read = Box::pin(native.raster_info(&target, file));
+                match native.reporting_rate_limits(&target, listener, read).await {
+                    Err(LevelReadError::NotRead { file, source }) if self.gdal.has_workers() => {
+                        tracing::debug!(file, reason = &*source, "read with the GDAL workers");
+                    }
+                    answer => return answer,
                 }
-                answer => return answer,
             }
+            Err(reason) => self.workers_for(file, reason)?,
         }
-        self.workers_for(file)?;
-        self.gdal_raster_info(file).await
-    }
-
-    /// The header as the GDAL workers read it, also of a file the native reader reads: GDAL
-    /// reads georeferences it does not.
-    pub async fn gdal_raster_info(
-        &self,
-        file: &GdalDatasetParameters,
-    ) -> Result<Option<RasterInfo>, LevelReadError> {
         self.gdal.raster_info(file).await
     }
 
@@ -122,22 +112,20 @@ impl LevelSources {
         factor: NonZeroUsize,
         window: GridBoundingBox2D,
     ) -> Result<LevelRead<T>, LevelReadError> {
-        if let Some((native, target)) = self.native_for(file) {
-            let listener = &*self.listener;
-            // boxed: the futures of block reads that hold it stay small
-            let read = Box::pin(native.read_level(&target, file, factor, window));
-            match native.reporting_rate_limits(&target, listener, read).await {
-                Err(LevelReadError::NotRead { file, source }) if self.gdal.has_workers() => {
-                    not_read(&file, &*source);
+        match self.native_for(file) {
+            Ok((native, target)) => {
+                let listener = &*self.listener;
+                // boxed: the futures of block reads that hold it stay small
+                let read = Box::pin(native.read_level(&target, file, factor, window));
+                match native.reporting_rate_limits(&target, listener, read).await {
+                    Err(LevelReadError::NotRead { file, source }) if self.gdal.has_workers() => {
+                        tracing::debug!(file, reason = &*source, "read with the GDAL workers");
+                    }
+                    answer => return answer,
                 }
-                answer => return answer,
             }
+            Err(reason) => self.workers_for(file, reason)?,
         }
-        self.workers_for(file)?;
         self.gdal.read_level(file, factor, window).await
     }
-}
-
-fn not_read(file: &str, reason: &(dyn std::error::Error + 'static)) {
-    tracing::debug!(file, reason, "read with the GDAL workers");
 }

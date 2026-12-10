@@ -218,28 +218,11 @@ impl<'a> Window<'a> {
         }
     }
 
-    fn u16(&self, at: u64) -> Result<u16, Stop> {
-        Ok(u16::from_be_bytes(
-            self.get(at, 2)?
-                .try_into()
-                .map_err(|_| self.invalid("a short read"))?,
-        ))
-    }
-
-    fn u32(&self, at: u64) -> Result<u32, Stop> {
-        Ok(u32::from_be_bytes(
-            self.get(at, 4)?
-                .try_into()
-                .map_err(|_| self.invalid("a short read"))?,
-        ))
-    }
-
-    fn u64(&self, at: u64) -> Result<u64, Stop> {
-        Ok(u64::from_be_bytes(
-            self.get(at, 8)?
-                .try_into()
-                .map_err(|_| self.invalid("a short read"))?,
-        ))
+    /// The `N` bytes at file offset `at`, of a big-endian number.
+    fn be<const N: usize>(&self, at: u64) -> Result<[u8; N], Stop> {
+        self.get(at, N as u64)?
+            .try_into()
+            .map_err(|_| self.invalid("a short read"))
     }
 
     fn invalid(&self, message: &str) -> Stop {
@@ -265,15 +248,18 @@ pub fn codestream(location: &str, bytes: &[u8], size: u64) -> Result<Parse<Range
         location,
     };
     finish((|| {
-        if b.u16(0)? == SOC {
+        if u16::from_be_bytes(b.be(0)?) == SOC {
             return Ok(0..size);
         }
         let mut position = 0_u64;
         // boxes before the codestream are few; this bounds a file of empty boxes
         for _ in 0..1024 {
-            let (length, kind) = (u64::from(b.u32(position)?), b.get(position + 4, 4)?);
+            let (length, kind) = (
+                u64::from(u32::from_be_bytes(b.be(position)?)),
+                b.get(position + 4, 4)?,
+            );
             let (length, header) = if length == 1 {
-                (b.u64(position + 8)?, 16)
+                (u64::from_be_bytes(b.be(position + 8)?), 16)
             } else {
                 (length, 8)
             };
@@ -315,7 +301,7 @@ pub fn main_header(
         location,
     };
     finish((|| {
-        if b.u16(start)? != SOC {
+        if u16::from_be_bytes(b.be(start)?) != SOC {
             return Err(b.invalid("no start of codestream"));
         }
         let mut position = start + 2;
@@ -332,11 +318,11 @@ pub fn main_header(
                     ),
                 }));
             }
-            let marker = b.u16(position)?;
+            let marker = u16::from_be_bytes(b.be(position)?);
             if marker == SOT {
                 break;
             }
-            let length = u64::from(b.u16(position + 2)?);
+            let length = u64::from(u16::from_be_bytes(b.be(position + 2)?));
             if length < 2 {
                 return Err(b.invalid("a marker segment shorter than its length field"));
             }
@@ -643,7 +629,7 @@ pub fn tile_part(
             if position - start > MAX_HEADER_BYTES || position - start >= u64::from(length) {
                 return Err(b.invalid("a tile-part header without its end (SOD)"));
             }
-            let marker = b.u16(position)?;
+            let marker = u16::from_be_bytes(b.be(position)?);
             if marker == SOD {
                 return Ok(TilePart {
                     tile,
@@ -656,7 +642,7 @@ pub fn tile_part(
                     own_coding,
                 });
             }
-            let segment = u64::from(b.u16(position + 2)?);
+            let segment = u64::from(u16::from_be_bytes(b.be(position + 2)?));
             if segment < 2 {
                 return Err(b.invalid("a marker segment shorter than its length field"));
             }

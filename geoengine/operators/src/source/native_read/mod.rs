@@ -44,7 +44,7 @@ use geoengine_datatypes::raster::{
 };
 use geoengine_raster_reader::{
     Block, Cog, Error as ReaderError, Header, Jp2, Location, OpenJpeg, RasterFile, RasterStore,
-    ReadStats,
+    ReadStats, to_usize,
 };
 pub use geoengine_raster_reader::{
     ByteSourceConfig, Fetch, HeaderLimits, RasterStoreConfig, Retries,
@@ -235,11 +235,15 @@ impl NativeRasterReader {
     /// The file of `params` as this reader reads it, if it does: a remote file (or a local one, if
     /// it reads those) with a listed extension and options it understands, which it has not
     /// turned down lately. Who routes the reads asks once per read and passes the answer on.
-    pub fn target(&self, params: &GdalDatasetParameters) -> Option<Target> {
+    ///
+    /// # Errors
+    /// Why it does not read the file, for who has no other source to read it with.
+    pub fn target(&self, params: &GdalDatasetParameters) -> Result<Target, &'static str> {
         match self.target_or_reason(params) {
-            Ok((location, format)) => {
-                (!self.turned_down.contains_key(&location)).then_some(Target { location, format })
+            Ok((location, _)) if self.turned_down.contains_key(&location) => {
+                Err("a file it turned down in an earlier read")
             }
+            Ok((location, format)) => Ok(Target { location, format }),
             Err(left) => {
                 if left.candidate {
                     // how often and why remote files of its formats are read without it
@@ -250,17 +254,8 @@ impl NativeRasterReader {
                         "left to GDAL"
                     );
                 }
-                None
+                Err(left.reason)
             }
-        }
-    }
-
-    /// Why [`Self::target`] is `None` for the file of `params`, for who has no other source to
-    /// read it with.
-    pub fn why_not(&self, params: &GdalDatasetParameters) -> &'static str {
-        match self.target_or_reason(params) {
-            Ok(_) => "a file it turned down in an earlier read",
-            Err(left) => left.reason,
         }
     }
 
@@ -282,7 +277,16 @@ impl NativeRasterReader {
             "native_raster_read_header",
             dataset = %params.file_path.display(),
         );
-        self.header_of(target, params).instrument(span).await
+        async {
+            let location = target.location.clone();
+            without_sidecars(params, &location).await?;
+            match target.format {
+                NativeFormat::Tif => self.header_in::<Cog>(params, location).await,
+                NativeFormat::Jp2 => self.header_in::<Jp2>(params, location).await,
+            }
+        }
+        .instrument(span)
+        .await
     }
 
     /// The pixels `window` of the level `factor` times coarser than the full resolution, at
@@ -310,9 +314,34 @@ impl NativeRasterReader {
             cached_chunks = Empty,
             shared_chunks = Empty,
         );
-        self.read_window(target, params, factor, window)
-            .instrument(span)
-            .await
+        async {
+            let location = target.location.clone();
+            without_sidecars(params, &location).await?;
+            let request = ReadRequest {
+                factor,
+                window,
+                data_type: T::TYPE,
+            };
+            let read = match target.format {
+                NativeFormat::Tif => self.read_in::<Cog>(params, location, request).await,
+                NativeFormat::Jp2 => self.read_in::<Jp2>(params, location, request).await,
+            };
+            let Some(mut read) = read? else {
+                return Ok(None);
+            };
+            let Some(data) = crop_pixels::<T>(&mut read.block.pixels, &read.crop) else {
+                return Err(LevelReadError::failed(
+                    file_name(params),
+                    "pixels of another type than the read's",
+                ));
+            };
+            Ok(Some(GridAndProperties {
+                grid: grid(window, params, &read, data)?,
+                properties: read.properties,
+            }))
+        }
+        .instrument(span)
+        .await
     }
 }
 
@@ -325,19 +354,6 @@ pub struct Target {
 }
 
 impl NativeRasterReader {
-    async fn header_of(
-        &self,
-        target: &Target,
-        params: &GdalDatasetParameters,
-    ) -> Result<Option<RasterInfo>, LevelReadError> {
-        let location = target.location.clone();
-        without_sidecars(params, &location).await?;
-        match target.format {
-            NativeFormat::Tif => self.header_in::<Cog>(params, location).await,
-            NativeFormat::Jp2 => self.header_in::<Jp2>(params, location).await,
-        }
-    }
-
     async fn header_in<F: RasterFile>(
         &self,
         params: &GdalDatasetParameters,
@@ -350,7 +366,10 @@ impl NativeRasterReader {
                     alpha_mask_allowed(file.header(), params)?;
                     let mut info = raster_info(file.header());
                     let honoured = file.header().geo_transform_of_negative_scale_y;
-                    if let Some(honoured) = honoured.filter(|_| self.honours(params)) {
+                    let honours = self
+                        .option(params, HONOUR_NEGATIVE_SCALE_Y)
+                        .is_some_and(cpl_test_bool);
+                    if let Some(honoured) = honoured.filter(|_| honours) {
                         info.geo_transform = GdalDatasetGeoTransform::try_from(honoured).ok();
                     }
                     return Ok(Some(info));
@@ -365,48 +384,6 @@ impl NativeRasterReader {
             }
         }
         Err(self.kept_changing(location, params).await)
-    }
-
-    async fn read_window<T: Pixel + GdalType + FromPrimitive>(
-        &self,
-        target: &Target,
-        params: &GdalDatasetParameters,
-        factor: NonZeroUsize,
-        window: GridBoundingBox2D,
-    ) -> Result<LevelRead<T>, LevelReadError> {
-        let request = ReadRequest {
-            factor,
-            window,
-            data_type: T::TYPE,
-        };
-        let Some(mut read) = self.read_any(target, params, request).await? else {
-            return Ok(None);
-        };
-        let Some(data) = crop_pixels::<T>(&mut read.block.pixels, &read.crop) else {
-            return Err(LevelReadError::failed(
-                file_name(params),
-                "pixels of another type than the read's",
-            ));
-        };
-        Ok(Some(GridAndProperties {
-            grid: grid(window, params, &read, data)?,
-            properties: read.properties,
-        }))
-    }
-
-    /// The window in the pixels of the file's blocks, in the file's format.
-    async fn read_any(
-        &self,
-        target: &Target,
-        params: &GdalDatasetParameters,
-        request: ReadRequest,
-    ) -> Result<Option<WindowRead>, LevelReadError> {
-        let location = target.location.clone();
-        without_sidecars(params, &location).await?;
-        match target.format {
-            NativeFormat::Tif => self.read_in::<Cog>(params, location, request).await,
-            NativeFormat::Jp2 => self.read_in::<Jp2>(params, location, request).await,
-        }
     }
 
     async fn read_in<F: RasterFile>(
@@ -549,7 +526,11 @@ fn plan(
         .fail();
     };
     let level_info = header.levels[level];
-    let [y0, x0]: [u64; 2] = request.window.min_index().0.map(to_u64);
+    let [y0, x0]: [u64; 2] = request
+        .window
+        .min_index()
+        .0
+        .map(|index| u64::try_from(index).unwrap_or(0));
     let (width, height) = (
         request.window.axis_size_x() as u64,
         request.window.axis_size_y() as u64,
@@ -678,14 +659,6 @@ fn alpha_mask_allowed(
         ));
     }
     Ok(())
-}
-
-fn to_usize(n: u64) -> usize {
-    usize::try_from(n).unwrap_or(usize::MAX)
-}
-
-fn to_u64(n: isize) -> u64 {
-    u64::try_from(n).unwrap_or(0)
 }
 
 #[cfg(test)]
@@ -1184,7 +1157,7 @@ mod tests {
                 // the dataset states the file's transform as GDAL reads it
                 params.geo_transform.y_pixel_size = NonZeroFiniteF64::new_unchecked(0.1);
             }
-            assert!(native().target(&params).is_some(), "{honour:?}");
+            assert!(native().target(&params).is_ok(), "{honour:?}");
             let with_gdal = tiles(&params, 1, &pool(), None).await;
             let natively_pool = pool();
             let natively = tiles(&params, 1, &natively_pool, Some(native())).await;
@@ -1214,7 +1187,7 @@ mod tests {
     async fn it_reads_local_files_only_if_the_settings_say_so() {
         let path = test_data!("raster/geotiff_with_mask_from_stream_compressed.tiff").to_path_buf();
         let params = at(path.to_str().unwrap(), (600, 600));
-        assert!(native().target(&params).is_none());
+        assert!(native().target(&params).is_err());
         let local = Arc::new(NativeRasterReader::new(
             &NativeReaderConfig {
                 local_files: true,
@@ -1222,7 +1195,7 @@ mod tests {
             },
             workers().iter().map(|(k, v)| (k, v)),
         ));
-        assert!(local.target(&params).is_some());
+        assert!(local.target(&params).is_ok());
 
         let with_gdal = tiles(&params, 1, &pool(), None).await;
         let natively_pool = pool();
@@ -1264,7 +1237,7 @@ mod tests {
         let window = GridBoundingBox2D::new([0, 0], [255, 255]).unwrap();
         let target = local.target(&with_sidecar).unwrap();
         let read = local
-            .read_window::<u8>(&target, &with_sidecar, NonZeroUsize::MIN, window)
+            .read_level::<u8>(&target, &with_sidecar, NonZeroUsize::MIN, window)
             .await;
         assert!(
             matches!(read, Err(LevelReadError::NotRead { .. })),
@@ -1368,7 +1341,7 @@ mod tests {
         let native = native();
         let target = native.target(&params).unwrap();
         let read = native
-            .read_window::<u8>(&target, &params, NonZeroUsize::MIN, window)
+            .read_level::<u8>(&target, &params, NonZeroUsize::MIN, window)
             .await;
         assert!(
             matches!(read, Err(LevelReadError::NotRead { .. })),
@@ -1502,7 +1475,7 @@ mod tests {
         let native = native();
         let target = native.target(&params).unwrap();
         let read = native
-            .read_window::<u8>(&target, &params, NonZeroUsize::MIN, window)
+            .read_level::<u8>(&target, &params, NonZeroUsize::MIN, window)
             .await;
         assert!(
             matches!(read, Err(LevelReadError::NotRead { .. })),
@@ -1635,7 +1608,7 @@ mod tests {
         params.geo_transform.origin_coordinate = (-180., 90.).into();
         params.properties_mapping = None;
         let native = native();
-        assert!(native.target(&params).is_some());
+        assert!(native.target(&params).is_ok());
 
         let pool = pool();
         let gdal_worker = pool.get_gdal_worker();
@@ -1666,7 +1639,7 @@ mod tests {
         assert_eq!(natively.grid_array, with_gdal.grid_array);
         assert!(!natively.grid_array.is_empty());
         assert!(
-            native.target(&params).is_none(),
+            native.target(&params).is_err(),
             "turned down, and remembered"
         );
     }
@@ -1691,7 +1664,7 @@ mod tests {
                 let target = native.target(&params).unwrap();
                 let window =
                     GridBoundingBox2D::new([corner, corner], [corner + 87, corner + 87]).unwrap();
-                let read = native.read_window::<u8>(&target, &params, NonZeroUsize::MIN, window);
+                let read = native.read_level::<u8>(&target, &params, NonZeroUsize::MIN, window);
                 read.await.unwrap().unwrap().grid
             }
         };
@@ -1707,7 +1680,7 @@ mod tests {
         let same = |a, b| a == b;
         assert!(!same(&after, &before), "the pixels of the old file");
         assert!(same(&after, &read(self::native(), 512).await));
-        assert!(native.target(&params).is_some(), "not turned down");
+        assert!(native.target(&params).is_ok(), "not turned down");
     }
 
     /// Without GDAL workers, the files the reader reads are read natively, also for tiles whose
@@ -1808,7 +1781,7 @@ mod tests {
         let window = GridBoundingBox2D::new([0, 0], [255, 255]).unwrap();
         let target = native.target(&params).unwrap();
         let read = native
-            .read_window::<u8>(&target, &params, NonZeroUsize::MIN, window)
+            .read_level::<u8>(&target, &params, NonZeroUsize::MIN, window)
             .await;
         stop.store(true, std::sync::atomic::Ordering::Relaxed);
         touch.join().unwrap();
@@ -1819,7 +1792,7 @@ mod tests {
             read.err()
         );
         assert!(
-            native.target(&params).is_none(),
+            native.target(&params).is_err(),
             "turned down, and remembered"
         );
     }
@@ -1840,7 +1813,7 @@ mod tests {
         let target = native.target(&params).unwrap();
         let read = |side: isize| {
             let window = GridBoundingBox2D::new([0, 0], [side - 1, side - 1]).unwrap();
-            native.read_window::<u8>(&target, &params, NonZeroUsize::MIN, window)
+            native.read_level::<u8>(&target, &params, NonZeroUsize::MIN, window)
         };
 
         let large = read(600).await;
@@ -1849,7 +1822,7 @@ mod tests {
             "{:?}",
             large.err()
         );
-        assert!(native.target(&params).is_some(), "not turned down");
+        assert!(native.target(&params).is_ok(), "not turned down");
         assert!(read(100).await.unwrap().is_some(), "a small read");
     }
 
