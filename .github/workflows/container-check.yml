@@ -21,7 +21,6 @@ permissions:
 
 env:
   CONTAINER_REPOSITORY_BRANCH: ${{ github.event.inputs.container_repository_branch || 'main' }}
-  CONTAINER_NAME: geoengine
   # retry transient network failures when downloading dependencies
   CARGO_NET_RETRY: 10
   RUSTUP_MAX_RETRIES: 10
@@ -45,48 +44,17 @@ jobs:
         options: --health-cmd pg_isready --health-interval 10s --health-timeout 5s --health-retries 5
 
     steps:
-      - name: Free Disk Space (Ubuntu)
-        uses: jlumbroso/free-disk-space@main
-        with:
-          tool-cache: true
-          android: true
-          dotnet: true
-          haskell: true
-          large-packages: true
-          docker-images: true
-          swap-storage: true
-
       - name: Checkout code
         uses: actions/checkout@v7
         with:
           path: geoengine
 
-      - name: Checkout container files
-        uses: actions/checkout@v7
+      - name: Build and test the container
+        uses: ./geoengine/.github/actions/build-backend-container
         with:
-          repository: geo-engine/geoengine-container
-          ref: ${{ env.CONTAINER_REPOSITORY_BRANCH }}
+          image: geoengine:check
+          container-repository-branch: ${{ env.CONTAINER_REPOSITORY_BRANCH }}
           ssh-key: ${{ secrets.CONTAINER_GITHUB_TOKEN }}
-          path: "container"
-
-      - name: Build with podman
-        run: |
-          podman build \
-            --tag ${{env.CONTAINER_NAME}}:check \
-            --build-arg GEO_ENGINE_CARGO_BUILD_PARAMS="--release" \
-            --build-arg GEOENGINE_CODE_PATH="/geoengine/geoengine" \
-            --build-arg GEOENGINE_GIT_PATH="/geoengine/.git" \
-            -f container/${{env.CONTAINER_NAME}}/Dockerfile \
-            .
-
-      - name: Test the container
-        working-directory: geoengine/geoengine
-        run: |
-          CONTAINER_ID=${{env.CONTAINER_NAME}}:check
-          POD_ID=$(podman run --rm -d --network=host $CONTAINER_ID)
-          (podman run --rm -i $CONTAINER_ID ./geoengine-cli check-successful-startup --output-stdin) < <(podman logs --follow $POD_ID |& tee)
-          podman run --rm --network=host $CONTAINER_ID ./geoengine-cli heartbeat --server-url http://localhost:8080/api
-          podman stop $POD_ID
 
       - name: Post to a Slack channel in case of failure
         if: failure()

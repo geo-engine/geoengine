@@ -1,0 +1,56 @@
+name: "Build Backend Container"
+description: >
+  Build the backend container with the Dockerfile of the (private) container repository and test that it starts.
+  Expects the repository checked out at `geoengine/` and a `postgres` service on port 5432 for the test.
+inputs:
+  image:
+    description: "Name and tag of the built image, e.g. `geoengine:latest`"
+    required: true
+  container-repository-branch:
+    description: "Branch of the container repository"
+    required: true
+  ssh-key:
+    description: "SSH key to check out the container repository"
+    required: true
+runs:
+  using: "composite"
+  steps:
+    - name: Free Disk Space (Ubuntu)
+      uses: jlumbroso/free-disk-space@main
+      with:
+        tool-cache: true
+        android: true
+        dotnet: true
+        haskell: true
+        large-packages: true
+        docker-images: true
+        swap-storage: true
+
+    - name: Checkout container files
+      uses: actions/checkout@v7
+      with:
+        repository: geo-engine/geoengine-container
+        ref: ${{ inputs.container-repository-branch }}
+        ssh-key: ${{ inputs.ssh-key }}
+        path: "container"
+
+    - name: Build with podman
+      shell: bash
+      run: |
+        podman build \
+          --tag ${{ inputs.image }} \
+          --build-arg GEO_ENGINE_CARGO_BUILD_PARAMS="--release" \
+          --build-arg GEOENGINE_CODE_PATH="/geoengine/geoengine" \
+          --build-arg GEOENGINE_GIT_PATH="/geoengine/.git" \
+          -f container/geoengine/Dockerfile \
+          .
+
+    - name: Test the container
+      shell: bash
+      working-directory: geoengine/geoengine
+      run: |
+        CONTAINER_ID=${{ inputs.image }}
+        POD_ID=$(podman run --rm -d --network=host $CONTAINER_ID)
+        (podman run --rm -i $CONTAINER_ID ./geoengine-cli check-successful-startup --output-stdin) < <(podman logs --follow $POD_ID |& tee)
+        podman run --rm --network=host $CONTAINER_ID ./geoengine-cli heartbeat --server-url http://localhost:8080/api
+        podman stop $POD_ID
