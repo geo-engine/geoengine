@@ -142,7 +142,8 @@ impl BlockIo {
     /// Block reads need the raster cache with a [`BlockReadMode`] other than `Off`; else sources
     /// read windows.
     pub fn from_query_context(ctx: &dyn QueryContext) -> Option<Self> {
-        let cache = ctx.new_raster_cache()?;
+        let io = ctx.raster_io();
+        let cache = io.raster_cache.clone()?;
         let mode = cache.block_read_mode();
         if mode == BlockReadMode::Off {
             return None;
@@ -151,10 +152,10 @@ impl BlockIo {
         // what the sources share comes from the context, not from one of them
         let sources = LevelSources::new(
             GdalPoolReader::from(ctx.get_gdal_worker()),
-            ctx.raster_header_cache(),
+            io.headers.clone(),
             ctx.read_status_listener(),
         )
-        .with_native(ctx.native_raster_reader());
+        .with_native(io.native.clone());
         Some(Self {
             cache,
             sources,

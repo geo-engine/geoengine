@@ -7,6 +7,7 @@ pub mod level_source;
 mod multi_band_gdal_source;
 pub mod native_read;
 mod ogr_source;
+mod raster_io;
 pub mod read_status;
 
 pub use self::csv::{
@@ -34,3 +35,4 @@ pub use self::ogr_source::{
     OgrSourceDatasetTimeType, OgrSourceDurationSpec, OgrSourceErrorSpec, OgrSourceParameters,
     OgrSourceProcessor, OgrSourceTimeFormat, UnixTimeStampType,
 };
+pub use self::raster_io::RasterIo;

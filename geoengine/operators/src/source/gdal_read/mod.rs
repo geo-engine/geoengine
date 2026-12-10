@@ -1102,7 +1102,7 @@ mod tests {
         let blocks = |mode| {
             let mut ctx = crate::engine::MockExecutionContext::test_default()
                 .mock_query_context_test_default();
-            ctx.new_raster_cache = Some(Arc::new(
+            ctx.raster_io.raster_cache = Some(Arc::new(
                 NewRasterCacheEnum::new_lru(1_000_000).with_block_read_mode(mode),
             ));
             BlockIo::from_query_context(&ctx)

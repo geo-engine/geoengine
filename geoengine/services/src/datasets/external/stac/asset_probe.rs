@@ -111,10 +111,13 @@ impl AssetProber {
         }
     }
 
-    /// Reads the headers `reader` reads with it, and only the others with the GDAL workers.
+    /// Reads the headers the native reader of `raster_io` reads with it, and only the others
+    /// with the GDAL workers, and caches probed headers in its header cache. Without it the
+    /// prober has a cache of its own and no native reader.
     #[must_use]
-    pub fn with_native_raster_reader(mut self, reader: Option<Arc<NativeRasterReader>>) -> Self {
-        self.native = reader;
+    pub fn with_raster_io(mut self, raster_io: &geoengine_operators::source::RasterIo) -> Self {
+        self.native.clone_from(&raster_io.native);
+        self.headers = raster_io.headers.clone();
         self
     }
 
@@ -122,13 +125,6 @@ impl AssetProber {
     #[cfg(test)]
     pub(super) fn headers(&self) -> &HeaderCache {
         &self.headers
-    }
-
-    /// Caches probed headers in `headers`; without it the prober has a cache of its own.
-    #[must_use]
-    pub fn with_raster_header_cache(mut self, headers: Arc<HeaderCache>) -> Self {
-        self.headers = headers;
-        self
     }
 
     /// Reads the header of the asset at `file_path` (`http(s)://`, `s3://` or a local path) with
@@ -361,8 +357,13 @@ mod tests {
                 0 => gdal_process_pool_without_workers(),
                 workers => gdal_process_pool_with_workers(workers),
             };
-            let natively =
-                probe(AssetProber::new(pool).with_native_raster_reader(native.clone())).await;
+            let natively = probe(AssetProber::new(pool).with_raster_io(
+                &geoengine_operators::source::RasterIo {
+                    native: native.clone(),
+                    ..Default::default()
+                },
+            ))
+            .await;
             let with_gdal = probe(AssetProber::new(gdal_process_pool_with_workers(1))).await;
 
             assert_eq!(natively, with_gdal, "{}", file_path.display());

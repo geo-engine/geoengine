@@ -179,8 +179,8 @@ async fn read_all(
             let processor = processor.clone();
             let mut query_ctx = env.new_query_ctx();
             if let Some((cache, reader)) = native {
-                query_ctx.new_raster_cache = Some(cache.clone());
-                query_ctx.native_raster_reader = Some(reader.clone());
+                query_ctx.raster_io.raster_cache = Some(cache.clone());
+                query_ctx.raster_io.native = Some(reader.clone());
             }
             tasks.push(tokio::spawn(async move {
                 let query = RasterQueryRectangle::new(
