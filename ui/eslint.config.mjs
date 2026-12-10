@@ -80,6 +80,15 @@ const config = defineConfig([
             '@angular-eslint/no-async-lifecycle-method': 'error',
 
             'no-restricted-imports': ['error', {paths: RESTRICTED_IMPORT_PATHS}],
+            'no-restricted-syntax': [
+                'error',
+                {
+                    selector:
+                        'MethodDefinition[key.name=/^ng(OnChanges|DoCheck|AfterContentInit|AfterContentChecked|AfterViewInit|AfterViewChecked)$/]',
+                    message:
+                        'Only ngOnInit and ngOnDestroy: react to inputs with computed or effect, and to the rendered view with afterNextRender, afterEveryRender or afterRenderEffect.',
+                },
+            ],
 
             'import-x/order': [
                 'error',

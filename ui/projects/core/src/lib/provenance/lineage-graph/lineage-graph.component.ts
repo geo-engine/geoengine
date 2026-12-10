@@ -1,4 +1,4 @@
-import {Component, ChangeDetectionStrategy, ElementRef, AfterViewInit, computed, inject, signal, viewChild} from '@angular/core';
+import {Component, ChangeDetectionStrategy, ElementRef, afterNextRender, computed, inject, signal, viewChild} from '@angular/core';
 import {MAT_DIALOG_DATA, MatDialogRef} from '@angular/material/dialog';
 import {MatLine} from '@angular/material/grid-list';
 import {MatList, MatListItem, MatListSubheaderCssMatStyler, MatDivider} from '@angular/material/list';
@@ -68,7 +68,7 @@ type SvgSelection = d3.Selection<SVGElement, unknown, null, undefined>;
         MatDivider,
     ],
 })
-export class LineageGraphComponent implements AfterViewInit {
+export class LineageGraphComponent {
     private elementRef = inject<ElementRef<HTMLElement>>(ElementRef);
     private projectService = inject(ProjectService);
     private layoutService = inject(LayoutService);
@@ -121,14 +121,15 @@ export class LineageGraphComponent implements AfterViewInit {
     constructor() {
         this.layer = this.config.layer;
         this.title = `Lineage for ${this.layer.name}`;
-    }
 
-    ngAfterViewInit(): void {
-        setTimeout(() => {
-            this.calculateDialogBounds();
-
+        // the graph fills the dialog, so it waits until the dialog has its size
+        afterNextRender(() => {
             setTimeout(() => {
-                void this.drawGraph();
+                this.calculateDialogBounds();
+
+                setTimeout(() => {
+                    void this.drawGraph();
+                });
             });
         });
     }

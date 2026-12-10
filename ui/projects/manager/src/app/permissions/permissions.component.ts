@@ -1,5 +1,5 @@
 import {DataSource} from '@angular/cdk/collections';
-import {AfterViewInit, Component, effect, inject, input, signal, untracked, viewChild, ChangeDetectionStrategy} from '@angular/core';
+import {afterNextRender, Component, effect, inject, input, signal, untracked, viewChild, ChangeDetectionStrategy} from '@angular/core';
 import {FormControl, FormGroup, Validators, FormsModule, ReactiveFormsModule} from '@angular/forms';
 import {MatOption} from '@angular/material/autocomplete';
 import {MatIconButton, MatButton} from '@angular/material/button';
@@ -61,7 +61,7 @@ export interface PermissionForm {
         MatProgressSpinner,
     ],
 })
-export class PermissionsComponent implements AfterViewInit {
+export class PermissionsComponent {
     private readonly permissionsService = inject(PermissionsService);
     private readonly userService = inject(UserService);
     private readonly snackBar = inject(MatSnackBar);
@@ -88,18 +88,19 @@ export class PermissionsComponent implements AfterViewInit {
             this.resourceId();
             untracked(() => this.setUpSource());
         });
+
+        // the paginator exists after the first render
+        afterNextRender(() => {
+            this.paginator()
+                .page.pipe(tap(() => this.loadPermissionsPage()))
+                .subscribe();
+            this.setUpSource();
+        });
     }
 
     /** Only an owner can remove permissions */
     get displayedColumns(): Array<string> {
         return this.source?.isOwner() ? OWNER_COLUMNS : READER_COLUMNS;
-    }
-
-    ngAfterViewInit(): void {
-        this.paginator()
-            .page.pipe(tap(() => this.loadPermissionsPage()))
-            .subscribe();
-        this.setUpSource();
     }
 
     async removePermission(permission: PermissionListing): Promise<void> {

@@ -1,6 +1,5 @@
 import {
-    AfterContentInit,
-    AfterViewInit,
+    afterNextRender,
     ChangeDetectionStrategy,
     ChangeDetectorRef,
     Component,
@@ -88,7 +87,7 @@ interface MapZoom {
     changeDetection: ChangeDetectionStrategy.OnPush,
     imports: [MatGridListModule],
 })
-export class MapContainerComponent implements AfterContentInit, AfterViewInit {
+export class MapContainerComponent {
     private config = inject(CoreConfig);
     private changeDetectorRef = inject(ChangeDetectorRef);
     private mapService = inject(MapService);
@@ -230,14 +229,16 @@ export class MapContainerComponent implements AfterContentInit, AfterViewInit {
             if (shown.every((layer) => this.mapLayers.includes(layer))) return;
             untracked(() => this.redraw());
         });
+
+        // the map needs its elements, which exist after the first render
+        afterNextRender(() => {
+            this.contentInitialized = true;
+            this.followProjection();
+        });
     }
 
-    ngAfterContentInit(): void {
-        this.contentInitialized = true;
-    }
-
-    ngAfterViewInit(): void {
-        // the map starts with the first projection of the project, and redraws its layers for each change of them
+    /** The map starts with the first projection of the project, and redraws its layers for each change of them */
+    private followProjection(): void {
         effect(
             () => {
                 this.mapLayersRaw();
