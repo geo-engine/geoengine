@@ -566,7 +566,7 @@ fn output_grid<TOut: Pixel + NoDataValueOut>(
     }
 
     // transform the output intp a grid
-    let out_grid = Grid2D::new([width, height].into(), out_tensor_data)?;
+    let out_grid = Grid2D::new(tile_shape, out_tensor_data)?;
 
     // update the mask based on out no data value
     if let Some(out_no_data) = out_no_data_value {
@@ -1199,4 +1199,18 @@ mod tests {
         assert!(expected.tiles_equal_ignoring_cache_hint(&result));
     }
 
+    #[test]
+    fn it_builds_the_output_grid_of_a_non_square_tile() {
+        // 2 rows, 3 columns
+        let tile_shape = GridShape::new([2, 3]);
+        let mask = Grid::new_filled(tile_shape, true);
+
+        let grid = super::output_grid(vec![1i64, 2, 3, 4, 5, 6], mask, None, tile_shape).unwrap();
+
+        let GridOrEmpty::Grid(grid) = grid else {
+            panic!("the grid should not be empty");
+        };
+        assert_eq!(grid.inner_grid.shape, tile_shape);
+        assert_eq!(grid.inner_grid.data, vec![1, 2, 3, 4, 5, 6]);
+    }
 }
