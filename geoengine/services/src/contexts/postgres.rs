@@ -157,7 +157,7 @@ where
         gdal_process_pool_config.validate(&cache_config, &native_raster_reader)?;
         let raster_io = RasterIo {
             headers: Arc::new(geoengine_operators::source::level_source::HeaderCache::new(
-                gdal_process_pool_config.header_cache_entries,
+                cache_config.header_cache_entries,
             )),
             native: native_raster_reader.reader(&gdal_process_pool_config.worker),
             raster_cache: cache_config.new_raster_cache(),
@@ -241,7 +241,7 @@ where
         gdal_process_pool_config.validate(&cache_config, &native_raster_reader)?;
         let raster_io = RasterIo {
             headers: Arc::new(geoengine_operators::source::level_source::HeaderCache::new(
-                gdal_process_pool_config.header_cache_entries,
+                cache_config.header_cache_entries,
             )),
             native: native_raster_reader.reader(&gdal_process_pool_config.worker),
             raster_cache: cache_config.new_raster_cache(),
@@ -340,7 +340,7 @@ where
         gdal_process_pool_config.validate(&cache_config, &native_raster_reader)?;
         let raster_io = RasterIo {
             headers: Arc::new(geoengine_operators::source::level_source::HeaderCache::new(
-                gdal_process_pool_config.header_cache_entries,
+                cache_config.header_cache_entries,
             )),
             native: native_raster_reader.reader(&gdal_process_pool_config.worker),
             raster_cache: cache_config.new_raster_cache(),

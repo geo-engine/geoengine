@@ -345,10 +345,6 @@ max_active_processes = 16
 # Max. concurrent reads of a single dataset. Keeps one file from occupying all workers and
 # evicting the other datasets they hold open.
 max_dataset_processes = 8
-# Number of file headers (levels, block sizes) kept for reads through cached file blocks, one per
-# file and band, so that tiles do not wait for a worker to read a header again.
-# The cache belongs to the server, not to the pool: the native raster reader fills it, too.
-header_cache_entries = 4096
 
 [gdal]
 # TODO: find good default
@@ -591,6 +587,10 @@ block_reads = "auto"
 # also for data whose TTL is shorter or 0, so that the tiles of a view share them. The server warns
 # at startup if `default_ttl_seconds` is lower. With 0, data with a TTL of 0 is read in windows.
 min_block_ttl_seconds = 60
+# Unless `block_reads` is "off", the number of file headers (levels, block sizes) kept, one per file
+# and band, so that tiles do not read a header again. The GDAL workers and the native raster reader
+# both fill it.
+header_cache_entries = 4096
 
 [stac_cache]
 # maximum size of the STAC query cache in MB
