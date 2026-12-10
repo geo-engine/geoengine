@@ -42,55 +42,39 @@ pub enum Pixels {
     F64(Vec<f64>),
 }
 
+/// What is the same for every sample type, written once: `$variant` names the type in
+/// [`Pixels`] and [`DataType`], `$type` is its Rust type.
+macro_rules! for_sample_types {
+    ($($variant:ident: $type:ty),*) => {
+        impl Pixels {
+            /// `len` samples of `value`, converted as `as` does.
+            pub(crate) fn filled(data_type: DataType, len: usize, value: f64) -> Self {
+                match data_type {
+                    $(DataType::$variant => Self::$variant(vec![value as $type; len]),)*
+                }
+            }
+
+            /// The type of the samples.
+            pub fn data_type(&self) -> DataType {
+                match self {
+                    $(Self::$variant(_) => DataType::$variant,)*
+                }
+            }
+
+            /// The number of samples.
+            pub fn len(&self) -> usize {
+                match self {
+                    $(Self::$variant(values) => values.len(),)*
+                }
+            }
+        }
+    };
+}
+for_sample_types!(
+    U8: u8, U16: u16, U32: u32, U64: u64, I8: i8, I16: i16, I32: i32, I64: i64, F32: f32, F64: f64
+);
+
 impl Pixels {
-    /// `len` samples of `value`, converted as `as` does.
-    pub(crate) fn filled(data_type: DataType, len: usize, value: f64) -> Self {
-        match data_type {
-            DataType::U8 => Self::U8(vec![value as u8; len]),
-            DataType::U16 => Self::U16(vec![value as u16; len]),
-            DataType::U32 => Self::U32(vec![value as u32; len]),
-            DataType::U64 => Self::U64(vec![value as u64; len]),
-            DataType::I8 => Self::I8(vec![value as i8; len]),
-            DataType::I16 => Self::I16(vec![value as i16; len]),
-            DataType::I32 => Self::I32(vec![value as i32; len]),
-            DataType::I64 => Self::I64(vec![value as i64; len]),
-            DataType::F32 => Self::F32(vec![value as f32; len]),
-            DataType::F64 => Self::F64(vec![value; len]),
-        }
-    }
-
-    /// The type of the samples.
-    pub fn data_type(&self) -> DataType {
-        match self {
-            Self::U8(_) => DataType::U8,
-            Self::U16(_) => DataType::U16,
-            Self::U32(_) => DataType::U32,
-            Self::U64(_) => DataType::U64,
-            Self::I8(_) => DataType::I8,
-            Self::I16(_) => DataType::I16,
-            Self::I32(_) => DataType::I32,
-            Self::I64(_) => DataType::I64,
-            Self::F32(_) => DataType::F32,
-            Self::F64(_) => DataType::F64,
-        }
-    }
-
-    /// The number of samples.
-    pub fn len(&self) -> usize {
-        match self {
-            Self::U8(v) => v.len(),
-            Self::U16(v) => v.len(),
-            Self::U32(v) => v.len(),
-            Self::U64(v) => v.len(),
-            Self::I8(v) => v.len(),
-            Self::I16(v) => v.len(),
-            Self::I32(v) => v.len(),
-            Self::I64(v) => v.len(),
-            Self::F32(v) => v.len(),
-            Self::F64(v) => v.len(),
-        }
-    }
-
     /// Whether it has no sample.
     pub fn is_empty(&self) -> bool {
         self.len() == 0

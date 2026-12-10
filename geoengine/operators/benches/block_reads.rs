@@ -95,8 +95,9 @@ use geoengine_operators::{
     source::{
         GdalMetaDataStatic, GdalProcessPool, GdalSource, GdalSourceParameters,
         MultiBandGdalLoadingInfoPart, MultiBandGdalMetaData, MultiBandGdalSource,
-        MultiBandGdalSourceParameters, TileFile, gdal_worker_process::PoolRequestStats,
-        native_read::NativeRasterReader,
+        MultiBandGdalSourceParameters, TileFile,
+        gdal_worker_process::PoolRequestStats,
+        native_read::{NativeRasterReader, USE_TILE_AS_BLOCK},
     },
     util::gdal::{gdal_open_dataset, gdal_parameters_from_dataset, raster_descriptor_from_dataset},
 };
@@ -838,10 +839,8 @@ fn view_cases(prefix: &str, source: &TypedRasterOperator, size: usize) -> Vec<Ca
         .collect()
 }
 
-const TILE_AS_BLOCK: [(&str, Option<&str>); 2] = [
-    ("tile_as_block", Some("USE_TILE_AS_BLOCK=YES")),
-    ("plain", None),
-];
+const TILE_AS_BLOCK: [(&str, Option<&str>); 2] =
+    [("tile_as_block", Some(USE_TILE_AS_BLOCK)), ("plain", None)];
 
 #[allow(clippy::too_many_lines)]
 fn block_reads(c: &mut Criterion) {

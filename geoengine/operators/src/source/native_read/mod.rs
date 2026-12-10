@@ -25,6 +25,7 @@ mod conversion;
 mod routing;
 
 use conversion::*;
+pub use routing::USE_TILE_AS_BLOCK;
 use routing::*;
 
 use crate::source::gdal_worker_process::{
@@ -810,7 +811,7 @@ mod tests {
             gdal_open_options: std::path::Path::new(path)
                 .extension()
                 .is_some_and(|e| e == "jp2")
-                .then(|| vec!["USE_TILE_AS_BLOCK=YES".to_string()]),
+                .then(|| vec![USE_TILE_AS_BLOCK.to_string()]),
             gdal_config_options: Some(vec![
                 (
                     "GDAL_DISABLE_READDIR_ON_OPEN".to_string(),
@@ -1432,7 +1433,7 @@ mod tests {
             // shortcut: the reader does not read a JPEG 2000 file's metadata; map it by reading
             // such datasets with GDAL
             params.properties_mapping = None;
-            params.gdal_open_options = Some(vec!["USE_TILE_AS_BLOCK=YES".to_string()]);
+            params.gdal_open_options = Some(vec![USE_TILE_AS_BLOCK.to_string()]);
             let with_gdal = tiles(&params, level, &pool(), None).await;
             let natively_pool = pool();
             let natively = tiles(&params, level, &natively_pool, Some(native())).await;
@@ -1469,7 +1470,7 @@ mod tests {
             write_jp2(dir.path(), &name, "ALPHA=YES", bands);
             params = remote(&server, &name, (600, 600));
             params.properties_mapping = None;
-            params.gdal_open_options = Some(vec!["USE_TILE_AS_BLOCK=YES".to_string()]);
+            params.gdal_open_options = Some(vec![USE_TILE_AS_BLOCK.to_string()]);
             for band in [1, bands] {
                 params.rasterband_channel = band;
                 let what = format!("band {band} of {bands}");
@@ -1490,7 +1491,7 @@ mod tests {
 
         params = remote(&server, "alpha4.jp2", (600, 600));
         params.properties_mapping = None;
-        params.gdal_open_options = Some(vec!["USE_TILE_AS_BLOCK=YES".to_string()]);
+        params.gdal_open_options = Some(vec![USE_TILE_AS_BLOCK.to_string()]);
         params.allow_alphaband_as_mask = false;
         let window = GridBoundingBox2D::new([0, 0], [255, 255]).unwrap();
         let native = native();

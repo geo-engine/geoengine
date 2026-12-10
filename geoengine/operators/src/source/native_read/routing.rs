@@ -7,7 +7,7 @@ use crate::source::level_source::LevelReadError;
 use geoengine_raster_reader::{Location, StoreOptions};
 
 /// The open option with which GDAL takes a JPEG 2000 tile as a block, as this reader does.
-pub(super) const USE_TILE_AS_BLOCK: &str = "USE_TILE_AS_BLOCK=YES";
+pub const USE_TILE_AS_BLOCK: &str = "USE_TILE_AS_BLOCK=YES";
 
 impl NativeFormat {
     /// The GDAL open options a dataset of the format may have (compared without case): those

@@ -769,7 +769,9 @@ mod tests {
             file_not_found_handling: FileNotFoundHandling::Error,
             no_data_value: Some(0.),
             properties_mapping: None,
-            gdal_open_options: Some(vec!["USE_TILE_AS_BLOCK=YES".to_string()]),
+            gdal_open_options: Some(vec![
+                crate::source::native_read::USE_TILE_AS_BLOCK.to_string(),
+            ]),
             gdal_config_options: None,
             allow_alphaband_as_mask: false,
             retry: None,
