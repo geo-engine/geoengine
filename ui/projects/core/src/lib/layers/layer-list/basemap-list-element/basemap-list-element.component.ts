@@ -6,8 +6,8 @@ import {MatMenu, MatMenuItem, MatMenuTrigger} from '@angular/material/menu';
 import {MatTooltip} from '@angular/material/tooltip';
 import {CoreConfig} from '../../../config.service';
 import {LayoutService} from '../../../layout.service';
+import {MapState} from '../../../map/map-state';
 import {BasemapSelectorComponent} from '../../../project/basemap-selector/basemap-selector.component';
-import {ProjectService} from '../../../project/project.service';
 import {BasemapService, ShownBasemap, shownBasemap} from '../../basemap.service';
 import {BasemapAttributionComponent} from '../basemap-attribution/basemap-attribution.component';
 
@@ -23,7 +23,7 @@ import {BasemapAttributionComponent} from '../basemap-attribution/basemap-attrib
 })
 export class BasemapListElementComponent {
     private readonly basemapService = inject(BasemapService);
-    private readonly projectService = inject(ProjectService);
+    private readonly mapState = inject(MapState);
     private readonly layoutService = inject(LayoutService);
     private readonly dialog = inject(MatDialog);
     readonly config = inject(CoreConfig);
@@ -32,7 +32,7 @@ export class BasemapListElementComponent {
     readonly basemap = computed<ShownBasemap>(() => {
         const name = this.basemapService.selectedBasemapName();
         const basemap = this.basemapService.basemap();
-        const srsString = this.projectService.spatialReference()?.srsString;
+        const srsString = this.mapState.spatialReference()?.srsString;
         return srsString ? shownBasemap(name, basemap, srsString, this.config.MAP.VALID_CRS) : {name, basemap};
     });
 
@@ -43,7 +43,7 @@ export class BasemapListElementComponent {
             return basemap.ATTRIBUTION;
         }
 
-        const srsString = this.projectService.spatialReference()?.srsString;
+        const srsString = this.mapState.spatialReference()?.srsString;
         return `${unavailableName} is not available in ${srsString}. ${basemap.ATTRIBUTION}`;
     });
 

@@ -17,7 +17,6 @@ import {
     GeoEngineError,
 } from '@geoengine/common';
 import {PanelHeaderComponent} from '../../panel/panel-header/panel-header.component';
-import {ProjectService} from '../../project/project.service';
 import {DatasetService} from '../dataset.service';
 import {DragAndDropComponent} from '../drag-and-drop/drag-and-drop.component';
 
@@ -58,7 +57,6 @@ export class UploadComponent {
     protected datasetsService = inject(DatasetsService);
     protected uploadsService = inject(UploadsService);
     protected notificationService = inject(NotificationService);
-    protected projectService = inject(ProjectService);
     protected userService = inject(UserService);
     protected datasetService = inject(DatasetService);
 
