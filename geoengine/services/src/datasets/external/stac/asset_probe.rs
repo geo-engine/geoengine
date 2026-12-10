@@ -134,12 +134,12 @@ impl AssetProber {
         // identify the file and its options
         let cache_key = file_id(&params);
 
-        // a header without a geo transform is not enough here: the native reader caches such
+        // a header without a geo transform is not enough with the native reader: it caches such
         // headers for JPEG 2000 files whose georeference it does not read (e.g. in a GeoJP2 box)
         let cached = reader
             .header_cache()
             .get(&cache_key)
-            .filter(|info| info.geo_transform.is_some());
+            .filter(|info| info.geo_transform.is_some() || self.native.is_none());
         let info = match cached {
             Some(info) => info,
             None => {

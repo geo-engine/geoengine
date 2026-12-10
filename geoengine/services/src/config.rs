@@ -1006,6 +1006,13 @@ impl NativeRasterReader {
         if let Some((name, _)) = at_least_one.iter().find(|(_, value)| *value == 0) {
             return invalid(format!("{name} must be at least 1"));
         }
+        // a host is compared without its scheme, so such an entry would never match
+        let with_scheme = |host: &&String| host.contains("://") && !host.starts_with("s3://");
+        if let Some(host) = self.jp2.trusted_hosts.iter().find(with_scheme) {
+            return invalid(format!(
+                "jp2.trusted_hosts: `{host}` must be a host without a scheme, `s3://bucket`, `*` or `local`"
+            ));
+        }
         let chunk_kb = self.cache.chunk_kb;
         for (name, mb) in [
             ("requests.max_size_in_mb", self.requests.max_size_in_mb),
@@ -1735,6 +1742,16 @@ mod tests {
         assert!(settings.validate().is_err());
         settings.limits.max_download_mb = 256;
         assert!(settings.validate().is_ok(), "the default settings");
+
+        for (host, valid) in [
+            ("eodata.example:443", true),
+            ("s3://bucket", true),
+            ("*", true),
+            ("https://eodata.example", false),
+        ] {
+            settings.jp2.trusted_hosts = vec![host.to_string()];
+            assert_eq!(settings.validate().is_ok(), valid, "{host}");
+        }
 
         settings.cache.chunk_kb = 0;
         assert!(settings.validate().is_err());

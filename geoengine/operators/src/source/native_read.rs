@@ -91,8 +91,8 @@ pub struct NativeReaderConfig {
 pub struct Jp2Decoding {
     /// threads of one tile decode
     pub threads: NonZeroU16,
-    /// The hosts whose JPEG 2000 files are decoded in the server, as `host` or `host:port` (the
-    /// bucket for S3 without an endpoint); `*` is every remote host, `local` the local files. A
+    /// The hosts whose JPEG 2000 files are decoded in the server, as `host` or `host:port`
+    /// (`s3://bucket` for S3 without an endpoint); `*` is every remote host, `local` the local files. A
     /// crash of the C decoder on a crafted file would end the server, so files of other hosts are
     /// left to the GDAL workers.
     pub trusted_hosts: Vec<String>,
@@ -742,7 +742,7 @@ impl NativeRasterReader {
                 return Err(left("S3 credentials that the options do not state"));
             }
             // GDAL follows AWS to a bucket's region, this reader does not
-            if options.endpoint.is_none() && options.region.is_none() {
+            if options.endpoint.is_none() && options.region().is_none() {
                 return Err(left(
                     "an S3 bucket without a region or endpoint in the options",
                 ));
@@ -843,6 +843,7 @@ struct S3Options {
     virtual_hosting: bool,
     no_sign_request: bool,
     region: Option<String>,
+    default_region: Option<String>,
     access_key_id: Option<String>,
     secret_access_key: Option<String>,
     session_token: Option<String>,
@@ -857,6 +858,7 @@ impl Default for S3Options {
             virtual_hosting: true,
             no_sign_request: false,
             region: None,
+            default_region: None,
             access_key_id: None,
             secret_access_key: None,
             session_token: None,
@@ -868,18 +870,13 @@ impl S3Options {
     /// Takes `key` if it is an S3 setting. Returns whether it was one. Names are compared
     /// ignoring case, as GDAL does: the server's settings spell the workers' options in lower case.
     fn apply(&mut self, key: &str, value: &str) -> bool {
-        let yes = || {
-            matches!(
-                value.to_ascii_uppercase().as_str(),
-                "YES" | "TRUE" | "ON" | "1"
-            )
-        };
         match key.to_ascii_uppercase().as_str() {
             "AWS_S3_ENDPOINT" => self.endpoint = Some(value.to_string()),
-            "AWS_HTTPS" => self.https = yes(),
-            "AWS_VIRTUAL_HOSTING" => self.virtual_hosting = yes(),
-            "AWS_NO_SIGN_REQUEST" => self.no_sign_request = yes(),
-            "AWS_REGION" | "AWS_DEFAULT_REGION" => self.region = Some(value.to_string()),
+            "AWS_HTTPS" => self.https = cpl_test_bool(value),
+            "AWS_VIRTUAL_HOSTING" => self.virtual_hosting = cpl_test_bool(value),
+            "AWS_NO_SIGN_REQUEST" => self.no_sign_request = cpl_test_bool(value),
+            "AWS_REGION" => self.region = Some(value.to_string()),
+            "AWS_DEFAULT_REGION" => self.default_region = Some(value.to_string()),
             "AWS_ACCESS_KEY_ID" => self.access_key_id = Some(value.to_string()),
             "AWS_SECRET_ACCESS_KEY" => self.secret_access_key = Some(value.to_string()),
             "AWS_SESSION_TOKEN" => self.session_token = Some(value.to_string()),
@@ -893,23 +890,39 @@ impl S3Options {
         self.no_sign_request || (self.access_key_id.is_some() && self.secret_access_key.is_some())
     }
 
+    /// The region requests are signed for: as in GDAL, `AWS_DEFAULT_REGION` before `AWS_REGION`.
+    fn region(&self) -> Option<&String> {
+        let stated = |region: &&String| !region.is_empty();
+        self.default_region
+            .as_ref()
+            .filter(stated)
+            .or(self.region.as_ref())
+    }
+
     fn store_options(&self) -> StoreOptions {
-        let scheme = if self.https { "https" } else { "http" };
+        // as in GDAL, a scheme in the endpoint decides, and else `AWS_HTTPS`
+        let endpoint = self.endpoint.as_ref().map(|host| {
+            if host.contains("://") {
+                host.clone()
+            } else if self.https {
+                format!("https://{host}")
+            } else {
+                format!("http://{host}")
+            }
+        });
+        let http = match &endpoint {
+            Some(endpoint) => endpoint.starts_with("http://"),
+            None => !self.https,
+        };
         StoreOptions {
-            endpoint: self.endpoint.as_ref().map(|host| {
-                if host.contains("://") {
-                    host.clone()
-                } else {
-                    format!("{scheme}://{host}")
-                }
-            }),
-            region: self.region.clone(),
+            endpoint,
+            region: self.region().cloned(),
             access_key_id: self.access_key_id.clone(),
             secret_access_key: self.secret_access_key.clone(),
             session_token: self.session_token.clone(),
             skip_signature: self.no_sign_request,
             virtual_hosted_style: self.virtual_hosting,
-            allow_http: !self.https,
+            allow_http: http,
         }
     }
 }
@@ -1207,7 +1220,8 @@ fn properties(header: &Header, band: u16, params: &GdalDatasetParameters) -> Ras
             let item = header.metadata.iter().find(|item| {
                 item.role.is_none()
                     && item.sample == sample
-                    && item.name == mapping.source_key.key
+                    // GDAL finds metadata items by name without case
+                    && item.name.eq_ignore_ascii_case(&mapping.source_key.key)
                     && item.domain.as_deref().unwrap_or("") == domain
             });
             if let Some(item) = item {
@@ -1349,7 +1363,8 @@ mod tests {
             properties_mapping: Some(vec![GdalMetadataMapping {
                 source_key: RasterPropertiesKey {
                     domain: None,
-                    key: "AREA_OR_POINT".to_string(),
+                    // GDAL finds an item by its name without case
+                    key: "Area_Or_Point".to_string(),
                 },
                 target_type: RasterPropertiesEntryType::String,
                 target_key: RasterPropertiesKey {
@@ -2499,5 +2514,30 @@ mod tests {
         assert!(store.allow_http);
         assert!(!store.virtual_hosted_style);
         assert!(harmless("cpl_vsil_curl_chunk_size", "65536"));
+    }
+
+    /// GDAL's rules: a scheme in the endpoint decides over `AWS_HTTPS`, every value but a "no" is
+    /// true, and `AWS_DEFAULT_REGION` goes before `AWS_REGION`.
+    #[test]
+    fn it_reads_s3_options_as_gdal_does() {
+        let store = |options: &[(&str, &str)]| {
+            let mut s3 = S3Options::default();
+            for (key, value) in options {
+                assert!(s3.apply(key, value), "{key}");
+            }
+            s3.store_options()
+        };
+        let http = store(&[("AWS_S3_ENDPOINT", "http://minio:9000")]);
+        assert_eq!(http.endpoint.as_deref(), Some("http://minio:9000"));
+        assert!(http.allow_http, "although AWS_HTTPS is not NO");
+        let https = store(&[("AWS_S3_ENDPOINT", "https://h"), ("AWS_HTTPS", "NO")]);
+        assert!(!https.allow_http);
+        assert!(store(&[("AWS_NO_SIGN_REQUEST", "Y")]).skip_signature);
+        assert!(!store(&[("AWS_NO_SIGN_REQUEST", "off")]).skip_signature);
+
+        let regions = [("AWS_DEFAULT_REGION", "eu-1"), ("AWS_REGION", "us-1")];
+        assert_eq!(store(&regions).region.as_deref(), Some("eu-1"));
+        let regions = [("AWS_DEFAULT_REGION", ""), ("AWS_REGION", "us-1")];
+        assert_eq!(store(&regions).region.as_deref(), Some("us-1"));
     }
 }

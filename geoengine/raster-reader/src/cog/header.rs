@@ -388,11 +388,15 @@ fn data_type(ifd: &ImageFileDirectory) -> Option<DataType> {
 /// scale; shifted by half a pixel for `PixelIsPoint`, as GDAL does by default.
 /// The EPSG code of the projected or else the geographic CRS, if the file names one.
 fn epsg(ifd: &ImageFileDirectory) -> Option<u32> {
+    const MODEL_TYPE_PROJECTED: u16 = 1;
     let keys = ifd.geo_key_directory()?;
-    keys.projected_type
-        .filter(|&code| code != USER_DEFINED)
-        .or(keys.geographic_type.filter(|&code| code != USER_DEFINED))
-        .map(u32::from)
+    // a projection of the file's own has no code; its geographic base CRS is not the raster's
+    let code = if keys.projected_type.is_some() || keys.model_type == Some(MODEL_TYPE_PROJECTED) {
+        keys.projected_type
+    } else {
+        keys.geographic_type
+    };
+    code.filter(|&code| code != USER_DEFINED).map(u32::from)
 }
 
 /// The geo transform as GDAL reads it: from a pixel scale without zeros and a tiepoint, else from

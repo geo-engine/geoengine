@@ -795,6 +795,37 @@ async fn it_reads_overview_and_mask_files_next_to_a_local_file_as_gdal_does() {
     gdal::config::clear_thread_local_config_option("GDAL_TIFF_INTERNAL_MASK").unwrap();
 }
 
+/// A projection of the file's own has no EPSG code, for GDAL and for this reader: the code of its
+/// geographic base CRS is not the raster's.
+#[tokio::test]
+async fn it_names_no_epsg_code_for_a_projection_without_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("sinusoidal.tif");
+    {
+        let memory = gdal::DriverManager::get_driver_by_name("MEM").unwrap();
+        let mut dataset = memory
+            .create_with_band_type::<u8, _>("", 64, 64, 1)
+            .unwrap();
+        let sinusoidal = "+proj=sinu +lon_0=0 +datum=WGS84 +units=m +no_defs";
+        dataset
+            .set_spatial_ref(&SpatialRef::from_proj4(sinusoidal).unwrap())
+            .unwrap();
+        dataset
+            .set_geo_transform(&[0., 10., 0., 0., 0., -10.])
+            .unwrap();
+        let options = gdal::raster::RasterCreationOptions::from_iter(["TILED=YES"]);
+        let tiff = gdal::DriverManager::get_driver_by_name("GTiff").unwrap();
+        dataset.create_copy(&tiff, &path, &options).unwrap();
+    }
+    let gdal = Dataset::open(&path).unwrap();
+    assert!(gdal.spatial_ref().unwrap().auth_code().is_err());
+
+    let local = Location::parse(path.to_str().unwrap(), StoreOptions::default()).unwrap();
+    let cog = Cog::open(&store(), &local).await.unwrap();
+    assert_eq!(cog.header().epsg, None);
+    assert_eq!(cog.header().geo_transform, gdal.geo_transform().ok());
+}
+
 /// The pixels of a palette image are indices into its colours, for GDAL and for this reader.
 #[tokio::test]
 async fn it_reads_the_indices_of_a_palette_image() {
