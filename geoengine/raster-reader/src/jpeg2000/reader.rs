@@ -76,7 +76,7 @@ pub struct Jp2 {
     most_parts: AtomicU32,
     /// the offset of the codestream's end marker, where a last tile-part without length ends
     eoc: u64,
-    /// the component that is the alpha band, which GDAL also reads as mask of the other bands
+    /// the component that is the alpha band; the mask of the other bands if the header says so
     alpha: Option<u16>,
 }
 
@@ -191,6 +191,12 @@ impl Jp2 {
         if main.one_bit.is_some() && (main.one_bit != alpha || main.signed) {
             return unsupported(&location, "a 1-bit component that is not an alpha band");
         }
+        // As for any format (`GDALRasterBand::GetMaskBand`): GDAL takes an alpha band as the mask
+        // of the others only if it is the last of 2 or 4 bands of 8 or 16 bits. Any other alpha
+        // band is a band as the others.
+        let mask_is_alpha = alpha == Some(main.components - 1)
+            && matches!(main.components, 2 | 4)
+            && matches!(data_type, DataType::U8 | DataType::U16);
         let jp2 = Self {
             header: Header {
                 levels,
@@ -201,8 +207,8 @@ impl Jp2 {
                 geo_transform_of_negative_scale_y: None,
                 epsg: georeference.map(|g| g.epsg),
                 bands: main.components,
-                has_mask: alpha.is_some(),
-                mask_is_alpha: alpha.is_some(),
+                has_mask: mask_is_alpha,
+                mask_is_alpha,
                 metadata: Vec::new(),
             },
             // a copy: a slice would keep all that the open downloaded for as long as the header
@@ -373,7 +379,7 @@ impl RasterFile for Jp2 {
         let pixels = self.compose(&location, level, band, area, &decoded)?;
         // the alpha band is the mask of the others, and has none itself
         let mask = match self.alpha {
-            Some(alpha) if alpha != band => Some(opaque(
+            Some(alpha) if alpha != band && self.header.mask_is_alpha => Some(opaque(
                 &self.compose(&location, level, alpha, area, &decoded)?,
             )),
             _ => None,

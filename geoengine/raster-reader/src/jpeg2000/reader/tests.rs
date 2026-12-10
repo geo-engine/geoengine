@@ -1137,7 +1137,7 @@ async fn it_finds_a_tile_among_many_uneven_ones_with_few_requests() {
     clippy::print_stderr,
     reason = "a measurement prints what it measured"
 )]
-async fn tile_search_without_a_tile_index() {
+async fn it_measures_the_tile_search_without_a_tile_index() {
     let Some(data) = std::env::var_os("GEOENGINE_BENCH_NO_TLM") else {
         eprintln!("GEOENGINE_BENCH_NO_TLM is not set");
         return;

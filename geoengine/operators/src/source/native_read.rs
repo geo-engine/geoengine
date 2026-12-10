@@ -1447,6 +1447,11 @@ mod tests {
         tiles
     }
 
+    /// Whether the tiles have the same pixels and masks.
+    fn same_grids(a: &[RasterTile2D<u8>], b: &[RasterTile2D<u8>]) -> bool {
+        a.len() == b.len() && a.iter().zip(b).all(|(a, b)| a.grid_array == b.grid_array)
+    }
+
     fn pool() -> Arc<GdalProcessPool> {
         GdalProcessPool::new(
             2,
@@ -1918,29 +1923,48 @@ mod tests {
     #[tokio::test]
     async fn it_reads_an_alpha_band_as_mask_only_where_the_dataset_allows_it() {
         let dir = tempfile::tempdir().unwrap();
-        write_jp2(dir.path(), "alpha.jp2", "ALPHA=YES", 4);
         let server = RangeServer::start(dir.path().into(), Duration::ZERO);
         let mut params = remote(&server, "alpha.jp2", (600, 600));
-        params.properties_mapping = None;
-        params.gdal_open_options = Some(vec!["USE_TILE_AS_BLOCK=YES".to_string()]);
-        for band in [1, 4] {
-            params.rasterband_channel = band;
-            let with_gdal = tiles(&params, 1, &pool(), None).await;
-            let natively_pool = pool();
-            let natively = tiles(&params, 1, &natively_pool, Some(native())).await;
-            let stats = natively_pool.request_stats();
-            assert_eq!(
-                (stats.headers, stats.reads),
-                (0, 0),
-                "no worker read the file"
-            );
-            assert_eq!(natively.len(), with_gdal.len());
-            for (native_tile, gdal_tile) in natively.iter().zip(&with_gdal) {
-                assert_eq!(native_tile.grid_array, gdal_tile.grid_array, "band {band}");
+        // GDAL takes an alpha band as mask only next to one or three other bands
+        for (bands, masks) in [(2, true), (3, false), (4, true), (5, false)] {
+            let name = format!("alpha{bands}.jp2");
+            write_jp2(dir.path(), &name, "ALPHA=YES", bands);
+            params = remote(&server, &name, (600, 600));
+            params.properties_mapping = None;
+            params.gdal_open_options = Some(vec!["USE_TILE_AS_BLOCK=YES".to_string()]);
+            for band in [1, bands] {
+                params.rasterband_channel = band;
+                let with_gdal = tiles(&params, 1, &pool(), None).await;
+                let natively_pool = pool();
+                let natively = tiles(&params, 1, &natively_pool, Some(native())).await;
+                let stats = natively_pool.request_stats();
+                assert_eq!(
+                    (stats.headers, stats.reads),
+                    (0, 0),
+                    "no worker read the file"
+                );
+                assert_eq!(natively.len(), with_gdal.len());
+                // not `assert_eq!`, which would print the grids
+                assert!(same_grids(&natively, &with_gdal), "band {band} of {bands}");
+                // the first tile lies within the raster
+                let masked = match &with_gdal[0].grid_array {
+                    GridOrEmpty::Grid(grid) => grid.validity_mask.data.contains(&false),
+                    GridOrEmpty::Empty(_) => true,
+                };
+                assert_eq!(masked, masks && band != bands, "band {band} of {bands}");
             }
         }
 
+        // the last file has an alpha band that masks nothing: any dataset may read it
+        params.allow_alphaband_as_mask = false;
         params.rasterband_channel = 1;
+        let with_gdal = tiles(&params, 1, &pool(), None).await;
+        let natively = tiles(&params, 1, &pool(), Some(native())).await;
+        assert!(same_grids(&natively, &with_gdal));
+
+        params = remote(&server, "alpha4.jp2", (600, 600));
+        params.properties_mapping = None;
+        params.gdal_open_options = Some(vec!["USE_TILE_AS_BLOCK=YES".to_string()]);
         params.allow_alphaband_as_mask = false;
         let window = GridBoundingBox2D::new([0, 0], [255, 255]).unwrap();
         let native = native();

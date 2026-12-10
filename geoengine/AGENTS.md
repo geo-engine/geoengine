@@ -22,7 +22,7 @@ Inside this directory, drop the module prefix (`just test` instead of `just back
 - Before committing: `just ci backend` runs the same install → lint → build → test sequence as CI.
 - Tests: `just backend test [filter]`.
   Per crate: `just backend test-services <filter>`, `test-operators`, `test-datatypes`, `test-macros`, `test-raster-reader` (lib tests only).
-  The raster reader's test `gdal_corpus` compares it with GDAL on test files of GDAL's own tests (`raster-reader/test_data/gdal_autotest/`, with a list of what is expected of each file).
+  The raster reader's test in `src/gdal_corpus.rs` (filter `gdal_corpus`) compares it with GDAL on test files of GDAL's own tests (`raster-reader/test_data/gdal_autotest/`, with a list of what is expected of each file).
   Integration tests live in `server` and `operators`: `cargo test -p geoengine-server --test integration`.
   - Doctests: `just backend test-doc`.
   - Single test, e.g.: `cargo test -p geoengine-operators --lib -- processing::expression::tests::it_works --nocapture`

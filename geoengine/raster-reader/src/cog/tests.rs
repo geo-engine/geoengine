@@ -1389,7 +1389,7 @@ async fn it_reads_ahead_only_within_the_level_it_reads() {
     clippy::print_stderr,
     reason = "a measurement prints what it measured"
 )]
-async fn mosaic_view_and_zoom_in() {
+async fn it_measures_a_mosaic_view_and_zoom_in() {
     let Some(data) = std::env::var_os("GEOENGINE_BENCH_DATA") else {
         eprintln!("GEOENGINE_BENCH_DATA is not set");
         return;

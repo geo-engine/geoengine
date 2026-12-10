@@ -386,7 +386,7 @@ const NO_GDAL: &str = "no-gdal";
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 16)]
 #[allow(clippy::print_stdout, reason = "the test reports what it found")]
-async fn gdal_corpus() {
+async fn it_reads_the_files_of_gdals_tests_as_gdal_does_or_refuses_them() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("test_data/gdal_autotest");
     let (files_dir, list) = (dir.join("files"), dir.join("expected.tsv"));
     let server = Arc::new(RangeServer::start(files_dir.clone(), Duration::ZERO));
@@ -426,6 +426,11 @@ async fn gdal_corpus() {
                     "{how}, {name}: {kind} {reason}, but the list says {listed:?}"
                 ));
             }
+        }
+        if !bless {
+            let read = |name: &&String| outcomes.iter().any(|(read, _)| read == *name);
+            let gone = expected.keys().filter(|name| !read(name));
+            problems.extend(gone.map(|name| format!("{how}, {name}: listed, but not a file")));
         }
         if bless && remote && problems.is_empty() {
             let lines: Vec<String> = outcomes
