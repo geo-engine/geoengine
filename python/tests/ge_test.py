@@ -221,7 +221,17 @@ class GeoEngineProcess:
                 "PATH": os.environ["PATH"],
             },
         )
-        self._wait_for_port(inference_worker_address)
+        try:
+            self._wait_for_port(inference_worker_address)
+            self._start_server(inference_worker_address, inference_worker_key)
+        except BaseException:
+            # the worker would otherwise outlive the tests
+            self.inference_worker_process.terminate()
+            self.inference_worker_process = None
+            raise
+
+    def _start_server(self, inference_worker_address: str, inference_worker_key: str) -> None:
+        """Start the Geo Engine server, which uses the inference worker at `inference_worker_address`."""
 
         self.process = subprocess.Popen(  # pylint: disable=consider-using-with
             self.geo_engine_binaries.server_binary_path,
@@ -248,7 +258,7 @@ class GeoEngineProcess:
     def _stop(self) -> None:
         """Stop the Geo Engine process."""
 
-        if self.process is None:
+        if self.process is None and self.inference_worker_process is None:
             raise RuntimeError("Process not started")
 
         terminate_exception: Exception | None = None
