@@ -1,8 +1,8 @@
 //! Runs and checks the ONNX models in a separate inference worker, see the `geoengine-inference-worker` crate.
 //! Geo Engine itself does not link ONNX Runtime.
 //!
-//! The client speaks the subset of the `KServe` v2 REST protocol that the worker offers, over HTTP/2 without TLS.
-//! (Triton offers the same protocol, but only over HTTP/1.1.)
+//! The client speaks the subset of the `KServe` v2 REST protocol that the worker offers: over HTTP/2 without TLS
+//! for an `http://` endpoint, and over the protocol that TLS negotiates for an `https://` endpoint, e.g. a proxy.
 //! It pushes a model to the worker on first use and again if the worker lost it, e.g. after a restart.
 
 use crate::machine_learning::{
@@ -103,14 +103,16 @@ impl InferenceEnvironment {
             })
             .transpose()?;
 
-        let client = reqwest::Client::builder()
-            // the worker accepts HTTP/2 without TLS, so all requests share one connection
-            .http2_prior_knowledge()
+        let mut client = reqwest::Client::builder()
             // tensors are much larger than the default stream window of 64 KB
             .http2_adaptive_window(true)
-            .timeout(config.request_timeout)
-            .build()
-            .context(error::WorkerRequest)?;
+            .timeout(config.request_timeout);
+        if config.endpoint.starts_with("http://") {
+            // the worker accepts HTTP/2 without TLS, so all requests share one connection;
+            // over TLS, the protocol is negotiated, so that a proxy speaking only HTTP/1.1 works
+            client = client.http2_prior_knowledge();
+        }
+        let client = client.build().context(error::WorkerRequest)?;
 
         Ok(Self {
             client,

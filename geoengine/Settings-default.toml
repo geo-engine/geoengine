@@ -277,6 +277,8 @@ scopes = []
 
 [inference_worker]
 # the worker (`geoengine-inference-worker`) that runs and checks all ONNX models
+# An `http://` endpoint must speak HTTP/2 without TLS, as the worker does; with `https://`, e.g. a proxy in front
+# of the worker, TLS negotiates the protocol.
 endpoint = "http://127.0.0.1:8000"
 # the header that carries the worker's API key, and its value "Bearer <key>", with the worker's `web.api_key`.
 # `geoengine-inference-worker` reads `Authorization`; another header only helps a proxy in front of it.
