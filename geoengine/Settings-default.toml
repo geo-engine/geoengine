@@ -149,8 +149,11 @@ max_block_pixels = 16777216
 max_header_values = 1048576
 
 [raster.native_reader.cog]
-# what opening a COG fetches of its start, where its header is
-header_kb = 64
+# what opening a COG fetches of its start, where its header is, and behind it the coarsest level.
+# With 256, a zoomed-out view of Sentinel-2 mosaics on CODE-DE took one request per file, with 64
+# two: the coarsest level ends before 192 KB, so its read needs no request of its own. The next
+# level ends at about 0.8 MB.
+header_kb = 256
 # the least a miss of a COG read downloads: more is fewer requests for more bytes. It reads ahead
 # for the next reads of the file. Measured at 100 ms per request and 8 requests at once: against
 # 1024, 2048 took a quarter to a half fewer requests and 5 to 10% less time for a fifth more bytes;
