@@ -13,7 +13,7 @@ import {
     SheetService,
     CoreModule,
 } from '@geoengine/core';
-import {AppConfig as ManagerAppConfig} from '@geoengine/manager';
+import {AppConfig as ManagerAppConfig} from '@geoengine/manager/config';
 import {AppConfig} from './app/app-config.service';
 import {AppRoutingModule} from './app/app-routing.module';
 import {AppComponent} from './app/app.component';
