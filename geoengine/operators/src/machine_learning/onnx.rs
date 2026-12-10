@@ -9,7 +9,7 @@ use crate::{
     machine_learning::{
         MachineLearningError, MlModelInputNoDataHandling, MlModelLoadingInfo, MlModelMetadata,
         error::InputTypeMismatch,
-        inference::{InferenceEnvironment, RemoteModel},
+        inference::InferenceEnvironment,
         model_checks::{check_model_input_features, check_model_shape},
     },
     optimization::OptimizationError,
@@ -29,6 +29,7 @@ use geoengine_datatypes::raster::{
 use geoengine_datatypes::{machine_learning::MlModelName, raster::GridBoundingBox2D};
 use serde::{Deserialize, Serialize};
 use snafu::ensure;
+use std::sync::Arc;
 
 /// The Onnx operator applies an onnx model to a stack of raster bands and produces a single output tile from each stack.
 /// *Each of the bands might be empty.*
@@ -91,12 +92,6 @@ impl RasterOperator for Onnx {
             }
         );
 
-        // pushes the model to the inference worker, if it does not have it yet
-        let remote_model = context
-            .inference_environment()
-            .model(&model_loading_info)
-            .await?;
-
         let out_descriptor = RasterResultDescriptor {
             data_type: model_loading_info.metadata.output_type,
             spatial_reference: in_descriptor.spatial_reference,
@@ -118,7 +113,6 @@ impl RasterOperator for Onnx {
             model_loading_info,
             tile_shape: context.tiling_specification().grid_shape(),
             inference_environment: context.inference_environment().clone(),
-            remote_model,
         }))
     }
 
@@ -134,7 +128,6 @@ pub struct InitializedOnnx {
     model_loading_info: MlModelLoadingInfo,
     tile_shape: GridShape2D,
     inference_environment: InferenceEnvironment,
-    remote_model: RemoteModel,
 }
 
 impl InitializedRasterOperator for InitializedOnnx {
@@ -155,7 +148,6 @@ impl InitializedRasterOperator for InitializedOnnx {
                         self.model_loading_info.clone(),
                         self.tile_shape,
                         self.inference_environment.clone(),
-                        self.remote_model.clone(),
                     )
                     .boxed()
                 )
@@ -198,7 +190,6 @@ pub(crate) struct OnnxProcessor<TIn, TOut> {
     phantom: std::marker::PhantomData<TOut>,
     tile_shape: GridShape2D,
     inference_environment: InferenceEnvironment,
-    remote_model: RemoteModel,
 }
 
 impl<TIn, TOut> OnnxProcessor<TIn, TOut> {
@@ -208,7 +199,6 @@ impl<TIn, TOut> OnnxProcessor<TIn, TOut> {
         model_loading_info: MlModelLoadingInfo,
         tile_shape: GridShape2D,
         inference_environment: InferenceEnvironment,
-        remote_model: RemoteModel,
     ) -> Self {
         Self {
             source,
@@ -217,7 +207,6 @@ impl<TIn, TOut> OnnxProcessor<TIn, TOut> {
             phantom: Default::default(),
             tile_shape,
             inference_environment,
-            remote_model,
         }
     }
 }
@@ -256,6 +245,14 @@ where
             .map(|v| TOut::from_(v))
             .or(TOut::NO_DATA_OUT_FALLBACK); // Int types return Some or None while float types fallback to Some(NaN)
 
+        // pushes the model to the worker, if it does not have it yet; not at initialization, so that a graph's
+        // metadata is available while the worker is down
+        let remote_model = Arc::new(
+            self.inference_environment
+                .model(&self.model_loading_info)
+                .await?,
+        );
+
         let source_query =
             query.select_attributes((0..num_bands as u32).collect::<Vec<u32>>().try_into()?);
 
@@ -267,71 +264,74 @@ where
             // TODO: this does not scale for large number of bands.
             //       In that case we would need to collect only a fixed number of pixel from each each,
             //       and repeat the process until the whole tile is finished
-            .map(move |chunk| async move {
-                if chunk.len() != num_bands {
-                    // if there are not exactly N tiles, it should mean the last tile was an error and the chunker ended prematurely
-                    if let Some(Err(e)) = chunk.into_iter().next_back() {
-                        return Err(e);
+            .map(move |chunk| {
+                let remote_model = remote_model.clone();
+                async move {
+                    if chunk.len() != num_bands {
+                        // if there are not exactly N tiles, it should mean the last tile was an error and the chunker ended prematurely
+                        if let Some(Err(e)) = chunk.into_iter().next_back() {
+                            return Err(e);
+                        }
+                        // if there is no error, the source did not produce all bands, which likely means a bug in an operator
+                        return Err(error::Error::MustNotHappen {
+                            message: "source did not produce all bands".to_string(),
+                        });
                     }
-                    // if there is no error, the source did not produce all bands, which likely means a bug in an operator
-                    return Err(error::Error::MustNotHappen {
-                        message: "source did not produce all bands".to_string(),
-                    });
-                }
 
-                // TODO: collect into a ndarray directly
-                let tiles = chunk.into_iter().collect::<Result<Vec<_>>>()?;
+                    // TODO: collect into a ndarray directly
+                    let tiles = chunk.into_iter().collect::<Result<Vec<_>>>()?;
 
-                let first_tile = &tiles[0];
-                let time = first_tile.time;
-                let tile_position = first_tile.tile_position;
-                let global_geo_transform = first_tile.global_geo_transform;
-                let cache_hint = first_tile.cache_hint;
-                let tile_shape = self.tile_shape;
+                    let first_tile = &tiles[0];
+                    let time = first_tile.time;
+                    let tile_position = first_tile.tile_position;
+                    let global_geo_transform = first_tile.global_geo_transform;
+                    let cache_hint = first_tile.cache_hint;
+                    let tile_shape = self.tile_shape;
 
-                // the pixel loops take tens of milliseconds per tile; outside the query's task,
-                // the tiles that `buffered` keeps in flight are prepared at the same time
-                let metadata = self.model_loading_info.metadata.clone();
-                let input = crate::util::spawn_blocking(move || {
-                    model_input(&tiles, &metadata, tile_shape, in_no_data_value)
-                })
-                .await??;
-                let Some(ModelInput {
-                    shape,
-                    pixels,
-                    output_mask,
-                }) = input
-                else {
-                    tracing::trace!("Skipping Tile {tile_position:?}");
-                    return Ok(RasterTile2D::new(
+                    // the pixel loops take tens of milliseconds per tile; outside the query's task,
+                    // the tiles that `buffered` keeps in flight are prepared at the same time
+                    let metadata = self.model_loading_info.metadata.clone();
+                    let input = crate::util::spawn_blocking(move || {
+                        model_input(&tiles, &metadata, tile_shape, in_no_data_value)
+                    })
+                    .await??;
+                    let Some(ModelInput {
+                        shape,
+                        pixels,
+                        output_mask,
+                    }) = input
+                    else {
+                        tracing::trace!("Skipping Tile {tile_position:?}");
+                        return Ok(RasterTile2D::new(
+                            time,
+                            tile_position,
+                            0,
+                            global_geo_transform,
+                            EmptyGrid2D::new(tile_shape).into(),
+                            cache_hint,
+                        ));
+                    };
+
+                    // the worker returns the first output, which is the prediction (e.g. not the probabilities of a classification)
+                    let out_tensor_data: Vec<TOut> = self
+                        .inference_environment
+                        .infer(&remote_model, &self.model_loading_info, &shape, pixels)
+                        .await?;
+
+                    let final_grid = crate::util::spawn_blocking(move || {
+                        output_grid(out_tensor_data, output_mask, out_no_data_value, tile_shape)
+                    })
+                    .await??;
+
+                    Ok(RasterTile2D::new(
                         time,
                         tile_position,
                         0,
                         global_geo_transform,
-                        EmptyGrid2D::new(tile_shape).into(),
+                        final_grid,
                         cache_hint,
-                    ));
-                };
-
-                // the worker returns the first output, which is the prediction (e.g. not the probabilities of a classification)
-                let out_tensor_data: Vec<TOut> = self
-                    .inference_environment
-                    .infer(&self.remote_model, &self.model_loading_info, &shape, pixels)
-                    .await?;
-
-                let final_grid = crate::util::spawn_blocking(move || {
-                    output_grid(out_tensor_data, output_mask, out_no_data_value, tile_shape)
-                })
-                .await??;
-
-                Ok(RasterTile2D::new(
-                    time,
-                    tile_position,
-                    0,
-                    global_geo_transform,
-                    final_grid,
-                    cache_hint,
-                ))
+                    ))
+                }
             })
             // works on several tiles at once, so that their preparation and their round trips to the worker overlap;
             // `buffered` keeps the order of the tiles
@@ -1198,4 +1198,5 @@ mod tests {
 
         assert!(expected.tiles_equal_ignoring_cache_hint(&result));
     }
+
 }
