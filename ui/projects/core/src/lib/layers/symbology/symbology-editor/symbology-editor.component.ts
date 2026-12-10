@@ -10,7 +10,7 @@ import {
     VectorLayer,
     VectorSymbology,
     extentToBboxDict,
-    CommonModule,
+    VectorSymbologyEditorComponent,
 } from '@geoengine/common';
 import {CoreConfig} from '../../../config.service';
 import {DialogHelpComponent} from '../../../dialogs/dialog-help/dialog-help.component';
@@ -30,7 +30,7 @@ interface PendingVectorSymbologyChange {
     templateUrl: './symbology-editor.component.html',
     styleUrl: './symbology-editor.component.scss',
     changeDetection: ChangeDetectionStrategy.OnPush,
-    imports: [PanelHeaderComponent, DialogHelpComponent, CommonModule, MatButton],
+    imports: [PanelHeaderComponent, DialogHelpComponent, MatButton, RasterSymbologyEditorComponent, VectorSymbologyEditorComponent],
 })
 export class SymbologyEditorComponent implements OnInit {
     private readonly projectService = inject(ProjectService);

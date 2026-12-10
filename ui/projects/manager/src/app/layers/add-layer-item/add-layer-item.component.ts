@@ -16,7 +16,6 @@ import {
     LAYER_DB_PROVIDER_ID,
     LAYER_DB_ROOT_COLLECTION_ID,
     LayersService,
-    CommonModule,
     FxLayoutDirective,
     FxFlexDirective,
     GeoEngineError,
@@ -45,7 +44,6 @@ enum ChildType {
         MatDialogTitle,
         MatButton,
         MatIcon,
-        CommonModule,
         FormsModule,
         ReactiveFormsModule,
         FxLayoutDirective,
@@ -60,6 +58,8 @@ enum ChildType {
         MatLabel,
         MatInput,
         MatError,
+        CodeEditorComponent,
+        LayerCollectionNavigationComponent,
     ],
 })
 export class AddLayerItemComponent {

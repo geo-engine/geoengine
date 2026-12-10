@@ -12,7 +12,6 @@ import {
 } from '@angular/core';
 import {UserService, VectorData} from '@geoengine/common';
 import {
-    CoreModule,
     LayoutService,
     MapContainerComponent,
     MapOverlayComponent,
@@ -21,6 +20,11 @@ import {
     SheetBarComponent,
     SheetService,
     panelMotionStyles,
+    MapInfoComponent,
+    OlOgcApiMapTileLayerComponent,
+    OlVectorLayerComponent,
+    PanelContainerComponent,
+    SheetComponent,
 } from '@geoengine/core';
 import {AppConfig} from '../app-config.service';
 import {APP_FLAVOR} from '../flavor';
@@ -37,13 +41,17 @@ import {GisTopbarComponent} from './topbar/gis-topbar.component';
     styleUrls: ['./main.component.scss'],
     changeDetection: ChangeDetectionStrategy.OnPush,
     imports: [
-        CoreModule,
         GisTopbarComponent,
         LayerPanelComponent,
         MapContainerComponent,
         MapControlsComponent,
         MapOverlayComponent,
         SheetBarComponent,
+        MapInfoComponent,
+        OlOgcApiMapTileLayerComponent,
+        OlVectorLayerComponent,
+        PanelContainerComponent,
+        SheetComponent,
     ],
     host: {
         // eslint-disable-next-line @typescript-eslint/naming-convention

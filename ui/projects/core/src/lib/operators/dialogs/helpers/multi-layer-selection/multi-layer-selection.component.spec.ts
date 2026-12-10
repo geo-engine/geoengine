@@ -18,7 +18,6 @@ import {
     ResultTypes,
     UnitlessMeasurement,
 } from '@geoengine/common';
-import {MATERIAL_MODULES} from '../../../../core.module';
 import {DialogSectionHeadingComponent} from '../../../../dialogs/dialog-section-heading/dialog-section-heading.component';
 import {ProjectService} from '../../../../project/project.service';
 import {WGS_84} from '../../../../spatial-references/spatial-reference.service';
@@ -139,7 +138,7 @@ describe('MultiLayerSelectionComponent', () => {
 
         await TestBed.configureTestingModule({
             providers: [provideZonelessChangeDetection(), {provide: ProjectService, useValue: projectServiceSpy}],
-            imports: [...MATERIAL_MODULES, MultiLayerSelectionComponent, DialogSectionHeadingComponent],
+            imports: [MultiLayerSelectionComponent, DialogSectionHeadingComponent],
         }).compileComponents();
 
         layersInput = signal([]);

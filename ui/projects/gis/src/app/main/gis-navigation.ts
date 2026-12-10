@@ -7,10 +7,7 @@ import {
     OperatorListButtonGroups,
     OperatorListComponent,
     PanelConfig,
-    PlotListComponent,
     ProjectService,
-    TaskListComponent,
-    WorkspaceSettingsComponent,
 } from '@geoengine/core';
 import {AppConfig} from '../app-config.service';
 import {APP_FLAVOR} from '../flavor';

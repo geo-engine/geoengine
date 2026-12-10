@@ -2,8 +2,6 @@
  * Public API Surface of common
  */
 
-export * from './lib/common.module';
-
 // Services
 export * from './lib/config.service';
 export * from './lib/layout.service';

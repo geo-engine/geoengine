@@ -26,9 +26,9 @@ import {
     FxLayoutDirective,
     FxFlexDirective,
     FxLayoutGapDirective,
-    CommonModule,
     unixTimestampToIsoString,
     GeoEngineError,
+    TimeIntervalInputComponent,
 } from '@geoengine/common';
 import {CoreConfig} from '../config.service';
 import {MapService} from '../map/map.service';
@@ -71,10 +71,10 @@ interface DownloadLayerModel {
         MatLabel,
         MatInput,
         MatButton,
-        CommonModule,
         MatSelect,
         MatOption,
         MatHint,
+        TimeIntervalInputComponent,
     ],
 })
 export class DownloadLayerComponent implements OnInit {

@@ -20,7 +20,7 @@ export interface CollectionForm {
     templateUrl: './layer-collection-child-list.component.html',
     styleUrl: './layer-collection-child-list.component.scss',
     changeDetection: ChangeDetectionStrategy.OnPush,
-    imports: [CommonModule, MatButton, MatIcon],
+    imports: [MatButton, MatIcon, LayerCollectionListComponent],
 })
 export class LayerCollectionChildListComponent {
     private readonly layersService = inject(LayersService);

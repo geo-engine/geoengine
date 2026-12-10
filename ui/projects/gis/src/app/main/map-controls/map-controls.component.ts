@@ -3,7 +3,14 @@ import {MatIconButton} from '@angular/material/button';
 import {MatIcon} from '@angular/material/icon';
 import {MatProgressSpinner} from '@angular/material/progress-spinner';
 import {MatTooltip} from '@angular/material/tooltip';
-import {CoreModule, LayoutService, MapContainerComponent, ProjectService, mapImageDownload, mapImageFilename} from '@geoengine/core';
+import {
+    LayoutService,
+    MapContainerComponent,
+    ProjectService,
+    mapImageDownload,
+    mapImageFilename,
+    ZoomHandlesComponent,
+} from '@geoengine/core';
 
 /** The controls of the map: zoom, the map mode and the download of the map as an image */
 @Component({
@@ -11,7 +18,7 @@ import {CoreModule, LayoutService, MapContainerComponent, ProjectService, mapIma
     templateUrl: './map-controls.component.html',
     styleUrls: ['./map-controls.component.scss'],
     changeDetection: ChangeDetectionStrategy.OnPush,
-    imports: [CoreModule, MatIconButton, MatIcon, MatProgressSpinner, MatTooltip],
+    imports: [MatIconButton, MatIcon, MatProgressSpinner, MatTooltip, ZoomHandlesComponent],
 })
 export class MapControlsComponent {
     readonly map = input.required<MapContainerComponent>();

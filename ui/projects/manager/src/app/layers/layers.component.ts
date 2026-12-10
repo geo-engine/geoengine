@@ -38,9 +38,9 @@ export type ItemId = {type: ItemType.Layer; layer: UUID} | {type: ItemType.Colle
         MatListItem,
         MatListItemTitle,
         MatListItemLine,
-        CommonModule,
         LayerCollectionEditorComponent,
         LayerEditorComponent,
+        LayerCollectionNavigationComponent,
     ],
 })
 export class LayersComponent {

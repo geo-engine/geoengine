@@ -3,7 +3,6 @@
  */
 
 /// Module
-export * from './lib/core.module';
 
 // Services
 export * from './lib/config.service';

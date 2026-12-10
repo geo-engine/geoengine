@@ -26,7 +26,6 @@ import {
     RasterResultDescriptor,
 } from '@geoengine/api-client';
 import {
-    CommonModule,
     DatasetsService,
     GeoTransform,
     GridBoundingBox2D,
@@ -36,6 +35,7 @@ import {
     SpatialGridDefinition,
     SpatialGridDescriptor,
     GeoEngineError,
+    TimeIntervalInputComponent,
 } from '@geoengine/common';
 import {GdalDatasetParametersComponent, GdalDatasetParametersForm} from '../gdal-dataset-parameters/gdal-dataset-parameters.component';
 
@@ -76,8 +76,8 @@ export interface RasterResultDescriptorForm {
         MatListItemTitle,
         MatListItemLine,
         MatError,
-        CommonModule,
         GdalDatasetParametersComponent,
+        TimeIntervalInputComponent,
     ],
 })
 export class GdalMetadataListComponent {

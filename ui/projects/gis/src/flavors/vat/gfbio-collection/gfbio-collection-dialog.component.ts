@@ -19,7 +19,7 @@ import {
 } from '@angular/material/table';
 import {CollectionItem, LayerCollection} from '@geoengine/api-client';
 import {LayerCollectionItem, LayersService, NotificationService} from '@geoengine/common';
-import {ProjectService, CoreModule} from '@geoengine/core';
+import {ProjectService, DialogHeaderComponent} from '@geoengine/core';
 
 enum LayerStatus {
     Ok = 'ok',
@@ -33,7 +33,6 @@ enum LayerStatus {
     styleUrls: ['./gfbio-collection-dialog.component.scss'],
     changeDetection: ChangeDetectionStrategy.OnPush,
     imports: [
-        CoreModule,
         CdkScrollable,
         MatDialogContent,
         MatTable,
@@ -49,6 +48,7 @@ enum LayerStatus {
         MatRow,
         MatButton,
         MatProgressBar,
+        DialogHeaderComponent,
     ],
 })
 export class GfBioCollectionDialogComponent {

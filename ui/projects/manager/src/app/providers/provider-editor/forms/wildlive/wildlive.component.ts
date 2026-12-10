@@ -21,7 +21,7 @@ import {
     instanceOfWildliveDataConnectorDefinition,
     WildliveDataConnectorDefinitionTypeEnum,
 } from '@geoengine/api-client';
-import {isValidUuid, UUID, CommonModule, GeoEngineError, NotificationService} from '@geoengine/common';
+import {isValidUuid, UUID, GeoEngineError, NotificationService} from '@geoengine/common';
 import {OidcPopupMessage} from '../../../../oidc-popup/oidc-popup.component';
 import {oidcRedirectPath} from '../../../../util/location';
 import {IdInputComponent} from '../util/id-input/id-input.component';
@@ -56,7 +56,6 @@ type WildLiveFormRaw = ReturnType<WildLiveComponent['form']['getRawValue']>;
         MatInput,
         MatLabel,
         ReactiveFormsModule,
-        CommonModule,
     ],
     changeDetection: ChangeDetectionStrategy.OnPush,
     providers: [

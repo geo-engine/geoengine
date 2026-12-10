@@ -14,7 +14,7 @@ import {MatButton, MatIconButton} from '@angular/material/button';
 import {MatIcon} from '@angular/material/icon';
 import {MatToolbar} from '@angular/material/toolbar';
 import {MatTooltip} from '@angular/material/tooltip';
-import {CoreModule} from '@geoengine/core';
+import {NavigationComponent, SmallTimeInteractionComponent} from '@geoengine/core';
 import {AppConfig} from '../../app-config.service';
 import {GisNavigation} from '../gis-navigation';
 import {TopbarLevel, TopbarLevelAdjuster} from './topbar-level';
@@ -29,7 +29,16 @@ import {TopbarSearchComponent} from './topbar-search/topbar-search.component';
     templateUrl: './gis-topbar.component.html',
     styleUrls: ['./gis-topbar.component.scss'],
     changeDetection: ChangeDetectionStrategy.OnPush,
-    imports: [MatToolbar, CoreModule, MatButton, MatIconButton, MatIcon, MatTooltip, TopbarSearchComponent],
+    imports: [
+        MatToolbar,
+        MatButton,
+        MatIconButton,
+        MatIcon,
+        MatTooltip,
+        TopbarSearchComponent,
+        NavigationComponent,
+        SmallTimeInteractionComponent,
+    ],
 })
 export class GisTopbarComponent {
     readonly navigation = input.required<GisNavigation>();
