@@ -2,8 +2,8 @@
 //! reads. The choice is made here, per file and before the read; the sources know nothing of
 //! each other.
 
-use crate::source::gdal_worker_process::GdalDatasetParameters;
 use crate::source::gdal_worker_process::reader::GdalPoolReader;
+use crate::source::gdal_worker_process::{GdalDatasetParameters, ReadStatusListener};
 use crate::source::level_source::{HeaderCache, LevelRead, LevelReadError, RasterInfo};
 use crate::source::native_read::{NativeRasterReader, Target};
 use gdal::raster::GdalType;
@@ -12,12 +12,14 @@ use num::FromPrimitive;
 use std::num::NonZeroUsize;
 use std::sync::Arc;
 
-/// The sources of block reads, and the server's cache of the headers they read.
+/// The sources of block reads, and what they share: the server's cache of the headers they
+/// read, and who hears of the rate limited reads of the query.
 #[derive(Clone)]
 pub struct LevelSources {
     gdal: GdalPoolReader,
     native: Option<Arc<NativeRasterReader>>,
     headers: Arc<HeaderCache>,
+    listener: Arc<dyn ReadStatusListener>,
 }
 
 impl LevelSources {
@@ -25,6 +27,7 @@ impl LevelSources {
     pub fn new(gdal: GdalPoolReader) -> Self {
         Self {
             headers: gdal.header_cache(),
+            listener: gdal.read_status_listener().clone(),
             gdal,
             native: None,
         }
@@ -54,7 +57,7 @@ impl LevelSources {
         file: &GdalDatasetParameters,
     ) -> Result<Option<RasterInfo>, LevelReadError> {
         if let Some((native, target)) = self.native_for(file) {
-            let listener = &**self.gdal.read_status_listener();
+            let listener = &*self.listener;
             let read = Box::pin(native.raster_info(&target, file));
             match native.reporting_rate_limits(&target, listener, read).await {
                 Err(LevelReadError::NotRead { file, source }) => not_read(&file, &*source),
@@ -83,7 +86,7 @@ impl LevelSources {
         window: GridBoundingBox2D,
     ) -> Result<LevelRead<T>, LevelReadError> {
         if let Some((native, target)) = self.native_for(file) {
-            let listener = &**self.gdal.read_status_listener();
+            let listener = &*self.listener;
             // boxed: the futures of block reads that hold it stay small
             let read = Box::pin(native.read_level(&target, file, factor, window));
             match native.reporting_rate_limits(&target, listener, read).await {
