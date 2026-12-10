@@ -150,12 +150,12 @@ export class RasterGradientSymbologyEditorComponent {
         }
     }
 
-    updateBounds(histogramSignal: {binStart: [number, number]}): void {
-        if (histogramSignal?.binStart?.length !== 2) {
-            return;
-        }
+    /** Takes the bounds from a selection in the histogram, which its `binStart` signal gives as `[min, max]` */
+    updateBounds(histogramSignal: Record<string, unknown>): void {
+        const binStart = histogramSignal.binStart;
+        if (!isNumberPair(binStart)) return;
 
-        const [min, max] = histogramSignal.binStart;
+        const [min, max] = binStart;
 
         this.updateLayerMinValue(min);
         this.updateLayerMaxValue(max);
@@ -229,19 +229,20 @@ export class RasterGradientSymbologyEditorComponent {
         this.updateLayerMaxValue(breakpoints[breakpoints.length - 1].value);
     }
 
-    updateHistogram(): void {
+    async updateHistogram(): Promise<void> {
         const histogramParams = this.queryParams();
-        if (!histogramParams) {
-            return;
-        }
+        if (!histogramParams) return;
 
         this.histogramCreated = true;
         this.isHistogramLoading.set(true);
-        this.createHistogramWorkflowId()
-            .then((histogramWorkflowId) => this.createHistogram(histogramWorkflowId, histogramParams))
-            .then((histogramData) => this.histogramData.set(histogramData))
-            .catch((error) => console.error('Error:', error))
-            .finally(() => this.isHistogramLoading.set(false));
+        try {
+            const histogramWorkflowId = await this.createHistogramWorkflowId();
+            this.histogramData.set(await this.createHistogram(histogramWorkflowId, histogramParams));
+        } catch (error) {
+            console.error('Error:', error);
+        } finally {
+            this.isHistogramLoading.set(false);
+        }
     }
 
     createColorTable(): void {
@@ -311,3 +312,6 @@ export class RasterGradientSymbologyEditorComponent {
         });
     }
 }
+
+const isNumberPair = (value: unknown): value is [number, number] =>
+    Array.isArray(value) && value.length === 2 && value.every((v) => typeof v === 'number');

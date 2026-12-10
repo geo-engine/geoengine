@@ -47,7 +47,7 @@
                     @if (histogramCreated === true) {
                         <div class="histogram">
                             @if (histogramData(); as histogramData) {
-                                <geoengine-vega-viewer [chartData]="histogramData" (interactionChange)="updateBounds($any($event))" />
+                                <geoengine-vega-viewer [chartData]="histogramData" (interactionChange)="updateBounds($event)" />
                             }
                             @if (isHistogramLoading()) {
                                 <mat-progress-bar mode="indeterminate" />
