@@ -64,6 +64,27 @@ impl LevelSources {
         Some((native, native.target(file)?))
     }
 
+    /// Without workers, the error of a file the native reader does not take: why it does not,
+    /// where the workers' error would only say that there are none.
+    fn workers_for(&self, file: &GdalDatasetParameters) -> Result<(), LevelReadError> {
+        if self.gdal.has_workers() {
+            return Ok(());
+        }
+        let reason = self
+            .native
+            .as_deref()
+            .map_or("the server has no native raster reader", |native| {
+                native.why_not(file)
+            });
+        Err(LevelReadError::not_read(
+            file.file_path.display().to_string(),
+            format!(
+                "{reason}, and there are no GDAL workers ([gdal_process_pool] \
+                 number_of_processes = 0) to read it instead"
+            ),
+        ))
+    }
+
     /// The file's header; `None` if the file is missing and its dataset counts that as no data.
     pub async fn raster_info(
         &self,
@@ -79,6 +100,7 @@ impl LevelSources {
                 answer => return answer,
             }
         }
+        self.workers_for(file)?;
         self.gdal_raster_info(file).await
     }
 
@@ -111,6 +133,7 @@ impl LevelSources {
                 answer => return answer,
             }
         }
+        self.workers_for(file)?;
         self.gdal.read_level(file, factor, window).await
     }
 }

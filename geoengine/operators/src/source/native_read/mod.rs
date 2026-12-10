@@ -255,6 +255,15 @@ impl NativeRasterReader {
         }
     }
 
+    /// Why [`Self::target`] is `None` for the file of `params`, for who has no other source to
+    /// read it with.
+    pub fn why_not(&self, params: &GdalDatasetParameters) -> &'static str {
+        match self.target_or_reason(params) {
+            Ok(_) => "a file it turned down in an earlier read",
+            Err(left) => left.reason,
+        }
+    }
+
     /// The header of the file at `target`; `None` if the file is missing and its dataset counts
     /// that as no data.
     ///
@@ -1760,6 +1769,15 @@ mod tests {
         assert!(
             error.to_string().contains("does not read"),
             "the reason, not only that there are no workers: {error}"
+        );
+
+        // a file the reader declines before the read: its reason, too
+        params.file_path = test_data!("raster/landcover/landcover.tif").into();
+        let error = tile(&params, CacheHint::max_duration()).await.unwrap_err();
+        let error = error.to_string();
+        assert!(
+            error.contains("a local file") && error.contains("no GDAL workers"),
+            "{error}"
         );
         no_workers.clear_caches().await.unwrap();
     }
