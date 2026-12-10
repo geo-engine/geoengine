@@ -28,7 +28,7 @@
     >
         @for (group of groups(); track group.label) {
             <mat-optgroup [label]="group.label">
-                @for (result of group.results; track result) {
+                @for (result of group.results; track resultKey(result)) {
                     <mat-option [value]="result">
                         <ng-container [ngTemplateOutlet]="option" [ngTemplateOutletContext]="{$implicit: result}" />
                     </mat-option>
