@@ -80,11 +80,11 @@ export class InterpolationComponent {
             required(path.interpolation);
             required(path.outputResolution);
             required(path.outputResolutionX);
-            geoengineValidators.largerThan2(path.outputResolutionX, 0);
+            geoengineValidators.largerThan(path.outputResolutionX, 0);
             required(path.outputResolutionY);
-            geoengineValidators.largerThan2(path.outputResolutionY, 0);
+            geoengineValidators.largerThan(path.outputResolutionY, 0);
             required(path.name);
-            geoengineValidators.notOnlyWhitespace2(path.name);
+            geoengineValidators.notOnlyWhitespace(path.name);
         },
         {submission: {action: async (): Promise<void> => this.add()}},
     );

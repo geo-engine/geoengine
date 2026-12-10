@@ -120,7 +120,7 @@ export class RasterScalingComponent {
             apply(path.offset, slopeOffsetSchema);
             required(path.scaleType);
             required(path.name);
-            geoengineValidators.notOnlyWhitespace2(path.name);
+            geoengineValidators.notOnlyWhitespace(path.name);
         },
         {submission: {action: async (): Promise<void> => this.add()}},
     );

@@ -212,16 +212,14 @@ export class DatasetEditorComponent {
 
     async saveProvenance(): Promise<void> {
         const provenanceComponent = this.provenanceComponent();
-        if (!provenanceComponent.form.valid) {
-            return;
-        }
+        if (!provenanceComponent.form().valid()) return;
 
         const provenance = provenanceComponent.getProvenance();
 
         try {
             await this.datasetsService.updateProvenance(this.datasetListing().name, provenance);
             this.snackBar.open('Dataset provenance successfully updated.', 'Close', {duration: this.config.DEFAULTS.SNACKBAR_DURATION});
-            provenanceComponent.form.markAsPristine();
+            provenanceComponent.form().reset();
         } catch (error) {
             const errorMessage = await GeoEngineError.toText(error, 'Updating dataset provenance failed.');
             this.snackBar.open(errorMessage, 'Close', {panelClass: ['error-snackbar']});

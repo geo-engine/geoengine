@@ -87,9 +87,9 @@ export class RasterizationComponent {
 
             hidden(path.grid, (ctx) => ctx.valueOf(path.rasterization) !== 'grid');
             required(path.grid.resX);
-            geoengineValidators.largerThan2(path.grid.resX, 0);
+            geoengineValidators.largerThan(path.grid.resX, 0);
             required(path.grid.resY);
-            geoengineValidators.largerThan2(path.grid.resY, 0);
+            geoengineValidators.largerThan(path.grid.resY, 0);
             required(path.grid.originX);
             required(path.grid.originY);
 
@@ -100,10 +100,10 @@ export class RasterizationComponent {
                 return cutoff !== null && (cutoff < 0 || cutoff >= 1) ? {kind: 'valueNotInRange'} : null;
             });
             required(path.density.stddev);
-            geoengineValidators.largerThan2(path.density.stddev, 0);
+            geoengineValidators.largerThan(path.density.stddev, 0);
 
             required(path.name);
-            geoengineValidators.notOnlyWhitespace2(path.name);
+            geoengineValidators.notOnlyWhitespace(path.name);
         },
         {submission: {action: async (): Promise<void> => this.add()}},
     );

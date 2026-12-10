@@ -22,7 +22,7 @@ export class SaveProjectAsComponent {
         this.model,
         (path) => {
             required(path.name);
-            geoengineValidators.notOnlyWhitespace2(path.name);
+            geoengineValidators.notOnlyWhitespace(path.name);
         },
         {submission: {action: async (): Promise<void> => this.save()}},
     );

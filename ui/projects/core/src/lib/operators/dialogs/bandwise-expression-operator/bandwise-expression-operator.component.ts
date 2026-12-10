@@ -88,7 +88,7 @@ export class BandwiseExpressionOperatorComponent {
             required(path.expression);
             required(path.dataType);
             required(path.name);
-            geoengineValidators.notOnlyWhitespace2(path.name);
+            geoengineValidators.notOnlyWhitespace(path.name);
         },
         {submission: {action: async (): Promise<void> => this.add()}},
     );

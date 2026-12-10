@@ -81,10 +81,10 @@ export class BandNeighborhoodAggregateComponent {
 
             hidden(path.bandDistance, (ctx) => ctx.valueOf(path.neighborhoodAggregate) !== 'firstDerivative');
             required(path.bandDistance);
-            geoengineValidators.largerThan2(path.bandDistance, 0);
+            geoengineValidators.largerThan(path.bandDistance, 0);
 
             required(path.name);
-            geoengineValidators.notOnlyWhitespace2(path.name);
+            geoengineValidators.notOnlyWhitespace(path.name);
         },
         {submission: {action: async (): Promise<void> => this.add()}},
     );

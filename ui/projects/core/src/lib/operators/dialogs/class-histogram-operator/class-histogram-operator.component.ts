@@ -96,7 +96,7 @@ export class ClassHistogramOperatorComponent {
                 return metadata.measurements.get(attribute) instanceof ClassificationMeasurement ? null : {kind: NON_CATEGORICAL};
             });
             required(path.name);
-            geoengineValidators.notOnlyWhitespace2(path.name);
+            geoengineValidators.notOnlyWhitespace(path.name);
         },
         {submission: {action: async (): Promise<void> => this.add()}},
     );

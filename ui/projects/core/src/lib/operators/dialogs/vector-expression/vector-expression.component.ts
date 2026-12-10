@@ -115,16 +115,16 @@ export class VectorExpressionComponent {
             required(path.outputColumnType);
             hidden(path.outputColumnName, (ctx) => ctx.valueOf(path.outputColumnType) !== 'column');
             required(path.outputColumnName);
-            geoengineValidators.notOnlyWhitespace2(path.outputColumnName);
+            geoengineValidators.notOnlyWhitespace(path.outputColumnName);
             validate(path.outputColumnName, ({value}) =>
                 this.columnTypes()?.has(value()) ? {kind: 'duplicateName', message: 'A column with this name already exists.'} : null,
             );
             hidden(path.outputGeometryType, (ctx) => ctx.valueOf(path.outputColumnType) !== 'geometry');
             required(path.expression);
-            geoengineValidators.notOnlyWhitespace2(path.expression);
+            geoengineValidators.notOnlyWhitespace(path.expression);
             disabled(path.geometryColumnName);
             required(path.layerName);
-            geoengineValidators.notOnlyWhitespace2(path.layerName);
+            geoengineValidators.notOnlyWhitespace(path.layerName);
         },
         {submission: {action: async (): Promise<void> => this.add()}},
     );

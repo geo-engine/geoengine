@@ -1,5 +1,5 @@
 import {ChangeDetectionStrategy, Component, effect, inject, input, OnInit, signal} from '@angular/core';
-import {FormControl, FormGroup, ValidatorFn, Validators, FormsModule, ReactiveFormsModule} from '@angular/forms';
+import {form, FormField, hidden, required} from '@angular/forms/signals';
 import {MatOption} from '@angular/material/autocomplete';
 import {MatButton} from '@angular/material/button';
 import {MatCard, MatCardHeader, MatCardTitle, MatCardSubtitle, MatCardContent} from '@angular/material/card';
@@ -37,18 +37,18 @@ import {ProjectService} from '../project/project.service';
 import {SpatialReferenceService} from '../spatial-references/spatial-reference.service';
 import {bboxAsOgcString, gridOffsetsAsOgcString, gridOriginAsOgcString} from '../util/spatial_reference';
 
-export interface DownloadLayerForm {
-    bboxMinX: FormControl<number>;
-    bboxMaxX: FormControl<number>;
-    bboxMinY: FormControl<number>;
-    bboxMaxY: FormControl<number>;
+interface DownloadLayerModel {
+    bboxMinX: number | null;
+    bboxMaxX: number | null;
+    bboxMinY: number | null;
+    bboxMaxY: number | null;
 
-    timeInterval: FormControl<TimeInterval>;
+    timeInterval: TimeInterval;
 
-    interpolationMethod: FormControl<string>;
-    inputResolution: FormControl<string>;
-    inputResolutionX: FormControl<number>;
-    inputResolutionY: FormControl<number>;
+    /** Whether the download has the resolution of the source or the one of `inputResolutionX` and `inputResolutionY` */
+    inputResolution: 'source' | 'value';
+    inputResolutionX: number | null;
+    inputResolutionY: number | null;
 }
 
 @Component({
@@ -58,9 +58,8 @@ export interface DownloadLayerForm {
     changeDetection: ChangeDetectionStrategy.OnPush,
     imports: [
         PanelHeaderComponent,
-        FormsModule,
+        FormField,
         FxLayoutDirective,
-        ReactiveFormsModule,
         FxFlexDirective,
         MatCard,
         MatCardHeader,
@@ -88,12 +87,29 @@ export class DownloadLayerComponent implements OnInit {
 
     readonly layer = input.required<Layer>();
 
-    readonly rasterInterpolationMethods = [
-        ['Nearest Neighbor', 'nearestNeighbor'],
-        ['Bilinear', 'biLinear'],
-    ];
-
-    form: FormGroup<DownloadLayerForm>;
+    // initialize with the current time to have a defined value
+    readonly model = signal<DownloadLayerModel>({
+        bboxMinX: -180.0,
+        bboxMaxX: 180.0,
+        bboxMinY: -90.0,
+        bboxMaxY: 90.0,
+        timeInterval: {start: moment.utc(), timeAsPoint: true, end: moment.utc()},
+        inputResolution: 'source',
+        inputResolutionX: 1.0,
+        inputResolutionY: 1.0,
+    });
+    readonly form = form(this.model, (path) => {
+        required(path.bboxMinX);
+        required(path.bboxMaxX);
+        required(path.bboxMinY);
+        required(path.bboxMaxY);
+        required(path.timeInterval);
+        for (const resolution of [path.inputResolutionX, path.inputResolutionY]) {
+            hidden(resolution, (ctx) => ctx.valueOf(path.inputResolution) !== 'value');
+            required(resolution);
+            geoengineValidators.largerThan(resolution, 0);
+        }
+    });
 
     isSelectingBox = false;
     readonly isDownloading = signal(false);
@@ -106,48 +122,6 @@ export class DownloadLayerComponent implements OnInit {
     private readonly viewportSize = this.mapService.viewportSize;
 
     constructor() {
-        // initialize with the current time to have a defined value
-        const time = new Time(moment.utc(), moment.utc());
-
-        this.form = new FormGroup<DownloadLayerForm>({
-            bboxMinX: new FormControl(-180.0, {
-                nonNullable: true,
-                validators: [Validators.required],
-            }),
-            bboxMaxX: new FormControl(180.0, {
-                nonNullable: true,
-                validators: [Validators.required],
-            }),
-            bboxMinY: new FormControl(-90.0, {
-                nonNullable: true,
-                validators: [Validators.required],
-            }),
-            bboxMaxY: new FormControl(90.0, {
-                nonNullable: true,
-                validators: [Validators.required],
-            }),
-            timeInterval: new FormControl(
-                {start: time.start, timeAsPoint: true, end: time.end},
-                {nonNullable: true, validators: [Validators.required]},
-            ),
-            interpolationMethod: new FormControl(this.rasterInterpolationMethods[0][1], {
-                nonNullable: true,
-                validators: [Validators.required],
-            }),
-            inputResolution: new FormControl('source', {
-                nonNullable: true,
-                validators: [Validators.required],
-            }),
-            inputResolutionX: new FormControl(1.0, {
-                nonNullable: true,
-                validators: [this.resolutionValidator()],
-            }),
-            inputResolutionY: new FormControl(1.0, {
-                nonNullable: true,
-                validators: [this.resolutionValidator()],
-            }),
-        });
-
         this.updateRegionByExtent(olExtentToTuple(this.mapService.viewportSize().extent));
 
         effect(() => {
@@ -159,7 +133,7 @@ export class DownloadLayerComponent implements OnInit {
 
             const newTime = t.clone();
 
-            this.form.controls['timeInterval'].setValue({
+            this.form.timeInterval().value.set({
                 start: newTime.start,
                 end: newTime.end,
                 timeAsPoint: newTime.start.isSame(newTime.end),
@@ -182,7 +156,7 @@ export class DownloadLayerComponent implements OnInit {
 
     ngOnInit(): void {
         if (this.layer().layerType === 'vector') {
-            this.form.controls['inputResolution'].setValue('value');
+            this.form.inputResolution().value.set('value');
         }
     }
 
@@ -203,12 +177,7 @@ export class DownloadLayerComponent implements OnInit {
         this.notificationService.info('Select region on the map');
         this.mapService.startBoxDrawInteraction((feature) => {
             const b = feature.getGeometry()?.getExtent();
-            if (b) {
-                this.form.controls['bboxMinX'].setValue(b[0]);
-                this.form.controls['bboxMaxX'].setValue(b[2]);
-                this.form.controls['bboxMinY'].setValue(b[1]);
-                this.form.controls['bboxMaxY'].setValue(b[3]);
-            }
+            if (b) this.updateRegionByExtent([b[0], b[1], b[2], b[3]]);
             this.isSelectingBox = false;
 
             this.setEditedExtent();
@@ -217,9 +186,7 @@ export class DownloadLayerComponent implements OnInit {
 
     async download(): Promise<void> {
         const sref = this.projectService.spatialReference();
-        if (this.form.invalid || !sref || this.isDownloading()) {
-            return;
-        }
+        if (this.form().invalid() || !sref || this.isDownloading()) return;
 
         const layer = this.layer();
         this.isDownloading.set(true);
@@ -250,16 +217,21 @@ export class DownloadLayerComponent implements OnInit {
         return new File([JSON.stringify(geoJson)], `${layer.name}.json`);
     }
 
-    private updateRegionByExtent(extent: [number, number, number, number]): void {
-        this.form.controls['bboxMinX'].setValue(extent[0]);
-        this.form.controls['bboxMinY'].setValue(extent[1]);
-        this.form.controls['bboxMaxX'].setValue(extent[2]);
-        this.form.controls['bboxMaxY'].setValue(extent[3]);
+    private updateRegionByExtent([bboxMinX, bboxMinY, bboxMaxX, bboxMaxY]: [number, number, number, number]): void {
+        this.model.update((model) => ({...model, bboxMinX, bboxMinY, bboxMaxX, bboxMaxY}));
     }
 
     private updateResolution(resolution: number): void {
-        this.form.controls['inputResolutionX'].setValue(resolution);
-        this.form.controls['inputResolutionY'].setValue(resolution);
+        this.model.update((model) => ({...model, inputResolutionX: resolution, inputResolutionY: resolution}));
+    }
+
+    /** The region of the form, which is valid when it is downloaded */
+    private formToBbox(): {minX: number; maxX: number; minY: number; maxY: number} {
+        const {bboxMinX, bboxMaxX, bboxMinY, bboxMaxY} = this.model();
+        if (bboxMinX === null || bboxMaxX === null || bboxMinY === null || bboxMaxY === null) {
+            throw new Error('The region of the download is incomplete');
+        }
+        return {minX: bboxMinX, maxX: bboxMaxX, minY: bboxMinY, maxY: bboxMaxY};
     }
 
     private makeWcsParams(layer: Layer, sref: SpatialReference, resultDescriptor: TypedResultDescriptor): WcsHandlerRequest {
@@ -272,12 +244,7 @@ export class DownloadLayerComponent implements OnInit {
             throw new Error('Result descriptor is not of type raster');
         }
 
-        const [minX, maxX, minY, maxY] = [
-            this.form.controls['bboxMinX'].value,
-            this.form.controls['bboxMaxX'].value,
-            this.form.controls['bboxMinY'].value,
-            this.form.controls['bboxMaxY'].value,
-        ];
+        const {minX, maxX, minY, maxY} = this.formToBbox();
 
         const bboxOgc = bboxAsOgcString(minX, maxX, minY, maxY, sref.srsString);
 
@@ -305,12 +272,8 @@ export class DownloadLayerComponent implements OnInit {
             throw new Error('Result descriptor is not of type vector');
         }
 
-        const bbox = [
-            this.form.controls['bboxMinX'].value,
-            this.form.controls['bboxMinY'].value,
-            this.form.controls['bboxMaxX'].value,
-            this.form.controls['bboxMaxY'].value,
-        ].join(',');
+        const {minX, maxX, minY, maxY} = this.formToBbox();
+        const bbox = [minX, minY, maxX, maxY].join(',');
 
         const time = this.formToTime().toDict();
 
@@ -327,17 +290,16 @@ export class DownloadLayerComponent implements OnInit {
     }
 
     private formToResolution(sref: SpatialReference, resultDescriptor: RasterResultDescriptor): {x: number; y: number} {
-        if (this.form.controls['inputResolution'].value === 'source') {
-            return sourceResolution(sref, resultDescriptor);
+        const {inputResolution, inputResolutionX, inputResolutionY} = this.model();
+        if (inputResolution === 'source') return sourceResolution(sref, resultDescriptor);
+        if (inputResolutionX === null || inputResolutionY === null) {
+            throw new Error('The resolution of the download is incomplete');
         }
-        return {
-            x: this.form.controls['inputResolutionX'].value,
-            y: this.form.controls['inputResolutionY'].value,
-        };
+        return {x: inputResolutionX, y: inputResolutionY};
     }
 
     private formToTime(): Time {
-        const timeInterval = this.form.get('timeInterval')!.value;
+        const timeInterval = this.model().timeInterval;
 
         const start = timeInterval.start;
         const timeAsPoint = timeInterval.timeAsPoint;
@@ -348,16 +310,6 @@ export class DownloadLayerComponent implements OnInit {
         }
 
         return new Time(start, end);
-    }
-
-    private resolutionValidator(): ValidatorFn {
-        const validator = Validators.compose([Validators.required, geoengineValidators.largerThan(0.0)]);
-
-        if (!validator) {
-            throw Error('Invalid validator');
-        }
-
-        return geoengineValidators.conditionalValidator(validator, () => this.form?.get('inputResolution')?.value === 'value');
     }
 }
 

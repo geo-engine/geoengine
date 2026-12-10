@@ -63,7 +63,7 @@ export class FeatureAttributeOvertimeComponent {
             required(path.idAttribute);
             required(path.valueAttribute);
             required(path.name);
-            geoengineValidators.notOnlyWhitespace2(path.name);
+            geoengineValidators.notOnlyWhitespace(path.name);
         },
         {submission: {action: async (): Promise<void> => this.add()}},
     );

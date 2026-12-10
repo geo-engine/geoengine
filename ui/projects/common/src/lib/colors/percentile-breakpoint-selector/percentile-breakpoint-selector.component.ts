@@ -13,7 +13,6 @@ import {PlotsService} from '../../plots/plots.service';
 import {StatisticsRow, statisticsFromPlotData} from '../../plots/statistics';
 import {ProcessingGraphsService} from '../../processing-graphs/processing-graphs.service';
 import {SymbologyQueryParams} from '../../symbology/symbology.model';
-import {geoengineValidators} from '../../util/form.validators';
 import {RgbaArrayCssGradientPipe} from '../../util/pipes/color-gradients.pipe';
 import {Color, RgbaTuple} from '../color';
 import {ColorBreakpoint} from '../color-breakpoint.model';
@@ -85,8 +84,6 @@ export class PercentileBreakpointSelectorComponent {
     breakpoints?: Array<ColorBreakpoint>;
 
     readonly isLoadingStatistics = signal(false);
-
-    protected readonly largerThanZeroValidator = geoengineValidators.largerThan(0);
 
     constructor() {
         const formBuilder = this.formBuilder;

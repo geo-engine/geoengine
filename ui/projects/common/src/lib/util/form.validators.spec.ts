@@ -29,7 +29,7 @@ describe('Form Validators', () => {
     it('validates that signal form strings are not only whitespace', () => {
         const model = signal({name: ''});
         const nameForm = TestBed.runInInjectionContext(() =>
-            form(model, (schemaPath) => geoengineValidators.notOnlyWhitespace2(schemaPath.name)),
+            form(model, (schemaPath) => geoengineValidators.notOnlyWhitespace(schemaPath.name)),
         );
 
         expect(nameForm.name().valid()).toBe(true);
@@ -49,7 +49,7 @@ describe('Form Validators', () => {
     it('validates that signal form numbers are larger than a bound', () => {
         const model = signal<{value: number | null}>({value: 1});
         const valueForm = TestBed.runInInjectionContext(() =>
-            form(model, (schemaPath) => geoengineValidators.largerThan2(schemaPath.value, 0)),
+            form(model, (schemaPath) => geoengineValidators.largerThan(schemaPath.value, 0)),
         );
 
         expect(valueForm.value().valid()).toBe(true);

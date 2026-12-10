@@ -84,7 +84,7 @@ export class StatisticsPlotComponent {
         (schemaPath) => {
             required(schemaPath.layer);
             required(schemaPath.name);
-            geoengineValidators.notOnlyWhitespace2(schemaPath.name);
+            geoengineValidators.notOnlyWhitespace(schemaPath.name);
             minLength(schemaPath.columnNames, 1, {when: (ctx) => isVectorLayer(ctx.valueOf(schemaPath.layer))});
             applyEach(schemaPath.columnNames, (column) => required(column));
         },

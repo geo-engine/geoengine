@@ -275,9 +275,9 @@ export class PolygonRasterizationComponent {
         (path) => {
             required(path.layer);
             required(path.resolutionX);
-            geoengineValidators.largerThan2(path.resolutionX, 0);
+            geoengineValidators.largerThan(path.resolutionX, 0);
             required(path.resolutionY);
-            geoengineValidators.largerThan2(path.resolutionY, 0);
+            geoengineValidators.largerThan(path.resolutionY, 0);
             required(path.originX);
             required(path.originY);
             required(path.valueMode);
@@ -296,7 +296,7 @@ export class PolygonRasterizationComponent {
             required(path.reference);
 
             required(path.name);
-            geoengineValidators.notOnlyWhitespace2(path.name);
+            geoengineValidators.notOnlyWhitespace(path.name);
         },
         {submission: {action: async (): Promise<void> => this.add()}},
     );
