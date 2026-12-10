@@ -11,23 +11,13 @@ pub const USE_TILE_AS_BLOCK: &str = "USE_TILE_AS_BLOCK=YES";
 
 impl NativeFormat {
     /// Why the reader leaves the file of `params` at `location` to GDAL although it could reach
-    /// it: an open option the format does not accept, or what the format itself does not read.
+    /// it: by the rules of its format.
     pub(super) fn left_to_gdal(
         self,
         reader: &NativeRasterReader,
         params: &GdalDatasetParameters,
         location: &Location,
     ) -> Option<&'static str> {
-        // the open options a dataset of the format may have: those with which GDAL reports the
-        // blocks and levels this reader reads
-        let accepted = |option: &String| match self {
-            Self::Tif => false,
-            Self::Jp2 => option.eq_ignore_ascii_case(USE_TILE_AS_BLOCK),
-        };
-        // an option it does not know may change what GDAL reads
-        if !params.gdal_open_options.iter().flatten().all(accepted) {
-            return Some("open options");
-        }
         match self {
             Self::Tif => cog_left_to_gdal(params),
             Self::Jp2 => jp2_left_to_gdal(reader, params, location),
@@ -35,9 +25,15 @@ impl NativeFormat {
     }
 }
 
-/// The header of a COG gives the items of `GDAL_METADATA` and `AREA_OR_POINT`, not the TIFF tags
-/// and other domains GDAL reports.
+/// An open option the format does not accept may change what GDAL reads.
+const OPEN_OPTIONS: &str = "open options";
+
+/// A COG accepts no open option. Its header gives the items of `GDAL_METADATA` and
+/// `AREA_OR_POINT`, not the TIFF tags and other domains GDAL reports.
 pub(super) fn cog_left_to_gdal(params: &GdalDatasetParameters) -> Option<&'static str> {
+    if params.gdal_open_options.iter().flatten().next().is_some() {
+        return Some(OPEN_OPTIONS);
+    }
     let serves = |mapping: &GdalMetadataMapping| {
         let key = &mapping.source_key;
         key.domain.as_deref().is_none_or(str::is_empty)
@@ -52,10 +48,14 @@ pub(super) fn jp2_left_to_gdal(
     params: &GdalDatasetParameters,
     location: &Location,
 ) -> Option<&'static str> {
+    let open_options = || params.gdal_open_options.iter().flatten();
+    // the only open option it accepts: with it, GDAL reports the blocks and levels this reader reads
+    if !open_options().all(|option| option.eq_ignore_ascii_case(USE_TILE_AS_BLOCK)) {
+        return Some(OPEN_OPTIONS);
+    }
     // without it, GDAL may list other blocks and levels than this reader's, and both share the
     // cache of headers
-    let has_it = |option: &String| option.eq_ignore_ascii_case(USE_TILE_AS_BLOCK);
-    if !params.gdal_open_options.iter().flatten().any(has_it) {
+    if open_options().next().is_none() {
         return Some("JPEG 2000 without the open option USE_TILE_AS_BLOCK=YES");
     }
     // the header gives no metadata

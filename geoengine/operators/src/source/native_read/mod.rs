@@ -1955,6 +1955,20 @@ mod tests {
                 .map(|left| left.reason),
             Some("JPEG 2000 without the open option USE_TILE_AS_BLOCK=YES")
         );
+        let with_another = GdalDatasetParameters {
+            gdal_open_options: Some(vec![
+                USE_TILE_AS_BLOCK.to_string(),
+                "1BIT_ALPHA=YES".to_string(),
+            ]),
+            ..web.clone()
+        };
+        assert_eq!(
+            reader(&["*"])
+                .target_or_reason(&with_another)
+                .err()
+                .map(|left| left.reason),
+            Some("open options")
+        );
         assert!(reads(&reader(&["*"]), &web));
         let some = reader(&["data.example:8443", "EODATA.example", "s3://bucket"]);
         assert!(reads(&some, &web), "host and port, in any case");
