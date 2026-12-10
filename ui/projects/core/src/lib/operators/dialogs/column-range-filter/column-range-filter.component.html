@@ -104,7 +104,7 @@
                                                 <ng-container class="histogram">
                                                     <geoengine-vega-viewer
                                                         [chartData]="histogramData"
-                                                        (interactionChange)="updateBounds($any($event), filterIndex, rangeIndex)"
+                                                        (interactionChange)="updateBounds($event, filterIndex, rangeIndex)"
                                                     />
                                                 </ng-container>
                                             }

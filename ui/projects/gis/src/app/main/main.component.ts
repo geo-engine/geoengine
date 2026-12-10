@@ -10,7 +10,7 @@ import {
     signal,
     viewChild,
 } from '@angular/core';
-import {UserService, VectorData} from '@geoengine/common';
+import {RasterLayer, UserService, VectorData, VectorLayer} from '@geoengine/common';
 import {
     LayoutService,
     MapContainerComponent,
@@ -77,8 +77,13 @@ export class MainComponent implements OnInit {
     protected readonly sessionToken = inject(UserService).sessionToken;
     protected readonly isGrid = this.mapService.isGrid;
 
-    /** The layers from the bottom one to the top one, as the layer components of the map stack them */
-    protected readonly layersReverse = computed(() => this.projectService.layers().slice().reverse());
+    /** The layers from the bottom to the top of the map, typed by their kind, so that the template narrows them by `layerType` */
+    protected readonly layersReverse = computed(() =>
+        this.projectService
+            .layers()
+            .filter((layer): layer is VectorLayer | RasterLayer => layer instanceof VectorLayer || layer instanceof RasterLayer)
+            .reverse(),
+    );
     protected readonly panelOpen = computed(() => this.layoutService.panel() !== undefined);
 
     /** The height of the map, for the height of the layer detail view */

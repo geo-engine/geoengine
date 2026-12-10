@@ -10,7 +10,7 @@
                     <geoengine-ol-vector-layer
                         [layerId]="layer.id"
                         [processingGraph]="layer.workflowId"
-                        [symbology]="$any(layer.symbology)"
+                        [symbology]="layer.symbology"
                         [isVisible]="layer.isVisible"
                         [data]="vectorData(layer.id)"
                         (mapRedraw)="map.layerForcesRedraw()"
@@ -21,7 +21,7 @@
                         [layerId]="layer.id"
                         [dataConnectorId]="projectService.projectsDataConnectorId"
                         [processingGraph]="layer.workflowId"
-                        [symbology]="$any(layer.symbology)"
+                        [symbology]="layer.symbology"
                         [isVisible]="layer.isVisible"
                         [sessionToken]="sessionToken"
                         [spatialReference]="projectSpatialReference"

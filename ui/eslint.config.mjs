@@ -248,6 +248,7 @@ const config = defineConfig([
 
         rules: {
             '@angular-eslint/template/button-has-type': 'error',
+            '@angular-eslint/template/no-any': 'error',
             '@angular-eslint/template/prefer-at-empty': 'error',
             '@angular-eslint/template/prefer-contextual-for-variables': 'error',
             '@angular-eslint/template/prefer-self-closing-tags': 'error',

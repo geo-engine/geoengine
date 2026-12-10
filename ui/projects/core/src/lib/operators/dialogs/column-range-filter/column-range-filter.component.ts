@@ -50,11 +50,6 @@ interface ColumnRangeFilterModel {
     name: string;
 }
 
-/** The selection of a range in an interactive histogram */
-interface HistogramSelection {
-    binStart?: [number, number];
-}
-
 const FILTERABLE_COLUMN_TYPES = [VectorColumnDataTypes.Float, VectorColumnDataTypes.Int, VectorColumnDataTypes.Text];
 
 /** The maximum number of buckets of the histograms that guide the range selection */
@@ -259,10 +254,13 @@ export class ColumnRangeFilterComponent {
         this.form.filters[filterIndex].ranges().value.set([emptyRange()]);
     }
 
-    updateBounds(selection: HistogramSelection | null, filterIndex: number, rangeIndex: number): void {
-        if (selection?.binStart?.length !== 2) return;
+    /** Takes the bounds of the bins that the user selected in the histogram, a Vega selection like `{binStart: [0, 10]}` */
+    updateBounds(selection: Record<string, unknown> | null, filterIndex: number, rangeIndex: number): void {
+        const binStart = selection?.['binStart']; // `null` once the user clears the selection
+        if (!Array.isArray(binStart) || binStart.length !== 2) return;
 
-        const [min, max] = selection.binStart;
+        const [min, max] = binStart as [unknown, unknown];
+        if (typeof min !== 'number' || typeof max !== 'number') return;
         this.form.filters[filterIndex].ranges[rangeIndex]().value.set({min: min.toString(), max: max.toString()});
     }
 

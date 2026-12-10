@@ -2,15 +2,13 @@
     @if (showDefaultStyle()) {
         <div fxLayout="row" fxLayoutAlign="start center" class="single-line">
             <mat-icon>
-                @switch (layer().symbology.symbologyType) {
-                    @case (ST.POINT) {
-                        <geoengine-point-icon [iconStyle]="$any(layer().symbology.iconStyle)" />
-                    }
-                    @case (ST.LINE) {
-                        <geoengine-line-icon [iconStyle]="$any(layer().symbology.iconStyle)" />
-                    }
-                    @case (ST.POLYGON) {
-                        <geoengine-polygon-icon [iconStyle]="$any(layer().symbology.iconStyle)" />
+                @if (defaultIcon(); as icon) {
+                    @if (icon.kind === 'point') {
+                        <geoengine-point-icon [iconStyle]="icon.style" />
+                    } @else if (icon.kind === 'line') {
+                        <geoengine-line-icon [iconStyle]="icon.style" />
+                    } @else {
+                        <geoengine-polygon-icon [iconStyle]="icon.style" />
                     }
                 }
             </mat-icon>

@@ -7,7 +7,7 @@
             placeholder="Search"
             [attr.aria-label]="label"
             [value]="query()"
-            (input)="query.set($any($event.target).value)"
+            (input)="query.set(input.value)"
             (keydown.escape)="clearOrClose()"
             [matAutocomplete]="auto"
             [matAutocompleteConnectedTo]="origin"
