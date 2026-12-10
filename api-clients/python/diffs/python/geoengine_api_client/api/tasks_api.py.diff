@@ -1,6 +1,6 @@
 --- python/geoengine_api_client/api/tasks_api.py
 +++ python/geoengine_api_client/api/tasks_api.py
-@@ -106,7 +106,7 @@
+@@ -107,7 +107,7 @@
              _request_timeout=_request_timeout
          )
          response_data.read()
