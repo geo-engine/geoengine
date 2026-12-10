@@ -58,7 +58,8 @@ pub(super) fn jp2_left_to_gdal(
     if open_options().next().is_none() {
         return Some("JPEG 2000 without the open option USE_TILE_AS_BLOCK=YES");
     }
-    // the header gives no metadata
+    // the header gives the georeference (from a GMLJP2 box) and an alpha band as mask, but no
+    // metadata items to map
     if params.properties_mapping.iter().flatten().next().is_some() {
         return Some(MAPPED_METADATA);
     }
