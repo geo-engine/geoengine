@@ -2,7 +2,7 @@ import {Injector, runInInjectionContext, signal} from '@angular/core';
 import {TestBed} from '@angular/core/testing';
 import moment from 'moment';
 import {describe, expect, it} from 'vitest';
-import {Time} from '@geoengine/common';
+import {SpatialReference, Time} from '@geoengine/common';
 import {QueryAbortSignals, QueryConditions} from './query-abort-signals';
 
 describe('QueryAbortSignals', () => {
@@ -32,6 +32,20 @@ describe('QueryAbortSignals', () => {
 
         expect(abortSignal.aborted).toBe(true);
         expect(abortSignal.reason).toBe('time changed');
+    });
+
+    it('should abort the signals once the projection changes, but not for an equal one', () => {
+        const {queryAbortSignals, conditions} = setUp({time: time('2024-01-01'), spatialReference: new SpatialReference('EPSG:3857')});
+        const abortSignal = queryAbortSignals.create('layer');
+
+        conditions.set({time: time('2024-01-01'), spatialReference: new SpatialReference('EPSG:3857')});
+        TestBed.tick();
+        expect(abortSignal.aborted).toBe(false);
+
+        conditions.set({time: time('2024-01-01'), spatialReference: new SpatialReference('EPSG:4326')});
+        TestBed.tick();
+        expect(abortSignal.aborted).toBe(true);
+        expect(abortSignal.reason).toBe('spatial reference changed');
     });
 
     it('should hand out a new signal when the conditions changed before the effect ran', () => {
