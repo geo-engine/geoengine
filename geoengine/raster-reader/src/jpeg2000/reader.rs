@@ -43,6 +43,7 @@ use crate::store::DecodedTileKey;
 use crate::to_usize;
 use crate::{RasterFile, RasterStore};
 use bytes::Bytes;
+use snafu::ensure;
 use std::ops::Range;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, OnceLock};
@@ -271,12 +272,12 @@ impl RasterFile for Jp2 {
     /// [`Error::Unsupported`] also for a store without a tile decoder. The positions of the
     /// file's tiles are kept with its header as reads find them.
     async fn open(store: &RasterStore, location: &Location) -> Result<Arc<Self>> {
-        if store.jp2_decoder.is_none() {
-            return UnsupportedSnafu {
+        ensure!(
+            store.jp2_decoder.is_some(),
+            UnsupportedSnafu {
                 what: format!("JPEG 2000 without a tile decoder ({location})"),
             }
-            .fail();
-        }
+        );
         let source = &store.source;
         let file = source.open(location, store.jp2s.fetch).await?;
         let version = file.version().to_string();
@@ -327,12 +328,12 @@ impl RasterFile for Jp2 {
             .saturating_mul(height)
             .saturating_mul(self.header.data_type.size() as u64)
             .saturating_mul(u64::from(self.header.bands));
-        if bytes > limits.max_decoded_bytes_per_read {
-            return LimitExceededSnafu {
+        ensure!(
+            bytes <= limits.max_decoded_bytes_per_read,
+            LimitExceededSnafu {
                 what: format!("a read of {width} by {height} pixels of {location}"),
             }
-            .fail();
-        }
+        );
         let mut stats = ReadStats::default();
         // the tiles of the read: its blocks, or with small tiles, whose blocks are not the
         // tiles, those in its area

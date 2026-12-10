@@ -450,8 +450,6 @@ async fn it_reads_the_files_of_gdals_tests_as_gdal_does_or_refuses_them() {
     );
 }
 
-/// What becomes of every file below `files_dir`, read over HTTP from `server` or from the disk,
-/// by the file's path below it. Reasons name no place, so that they are the same for both.
 /// The part of a refusal's reason that is the same in every run. A file of several broken blocks
 /// is refused for the one that fails first, and they are decoded at the same time: the lengths in
 /// that message vary.
@@ -459,6 +457,8 @@ fn stable(reason: &str) -> &str {
     reason.split("Got data length").next().unwrap_or("")
 }
 
+/// What becomes of every file below `files_dir`, read over HTTP from `server` or from the disk,
+/// by the file's path below it. Reasons name no place, so that they are the same for both.
 async fn run(files_dir: &Path, server: &Arc<RangeServer>, remote: bool) -> Vec<(String, Outcome)> {
     let store = Arc::new(store());
     let compared = files(files_dir).into_iter().map(|(path, format)| {

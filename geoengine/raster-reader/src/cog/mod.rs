@@ -24,6 +24,7 @@ use blocks::{
 };
 use futures::FutureExt;
 use header::{Image, Role};
+use snafu::ensure;
 use std::collections::HashSet;
 use std::ops::Range;
 use std::panic::AssertUnwindSafe;
@@ -336,21 +337,21 @@ impl Cog {
             }
             .fail();
         };
-        if band >= self.header.bands {
-            return InvalidSnafu {
+        ensure!(
+            band < self.header.bands,
+            InvalidSnafu {
                 location,
                 message: format!("no band {band}"),
             }
-            .fail();
-        }
+        );
         let (columns, rows) = info.blocks();
-        if x.start >= x.end || y.start >= y.end || x.end > columns || y.end > rows {
-            return InvalidSnafu {
+        ensure!(
+            x.start < x.end && y.start < y.end && x.end <= columns && y.end <= rows,
+            InvalidSnafu {
                 location,
                 message: format!("no blocks {x:?} by {y:?} in level {level}"),
             }
-            .fail();
-        }
+        );
         let x0 = x.start * info.block_width;
         let y0 = y.start * info.block_height;
         let width = (x.end * info.block_width).min(info.width) - x0;
@@ -364,12 +365,12 @@ impl Cog {
             .saturating_mul(height)
             .saturating_mul(self.header.data_type.size() as u64)
             .saturating_mul(together);
-        if decoded > limits.max_decoded_bytes_per_read {
-            return LimitExceededSnafu {
+        ensure!(
+            decoded <= limits.max_decoded_bytes_per_read,
+            LimitExceededSnafu {
                 what: format!("a read of {decoded} decoded bytes"),
             }
-            .fail();
-        }
+        );
 
         // what the level's neighbouring blocks need is read ahead, nothing of other levels
         let file = &self.files[ifds.data_file].file;
@@ -436,13 +437,13 @@ impl Cog {
         let pixels = match whole.then(|| data.pop()).flatten() {
             Some((_, decoded)) => {
                 let pixels = into_pixels(decoded, self.header.data_type, location)?;
-                if pixels.len() != to_usize(width * height) {
-                    return InvalidSnafu {
+                ensure!(
+                    pixels.len() == to_usize(width * height),
+                    InvalidSnafu {
                         location,
                         message: "a block of another size than its level states",
                     }
-                    .fail();
-                }
+                );
                 pixels
             }
             None => {

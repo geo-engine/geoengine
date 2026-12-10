@@ -9,6 +9,7 @@ use async_tiff::tags::{
     Compression, ExtraSamples, PhotometricInterpretation, PlanarConfiguration, Predictor,
     SampleFormat, Tag,
 };
+use snafu::ensure;
 use std::ops::Range;
 
 /// `NewSubfileType` bits: a reduced-resolution image (an overview), a transparency mask.
@@ -56,13 +57,13 @@ pub(super) fn check(
     };
     let sample_type = data_type(first).ok_or_else(|| unsupported(location, "its sample type"))?;
     let bands = first.samples_per_pixel();
-    if bands == 0 {
-        return InvalidSnafu {
+    ensure!(
+        bands > 0,
+        InvalidSnafu {
             location: location.to_string(),
             message: "no samples per pixel".to_string(),
         }
-        .fail();
-    }
+    );
 
     let as_level = |ifd: &ImageFileDirectory| {
         if data_type(ifd) != Some(sample_type) {
@@ -78,13 +79,13 @@ pub(super) fn check(
         mut masks,
         mask_bands,
     } = levels_and_masks(location, images, as_level)?;
-    if levels.is_empty() {
-        return InvalidSnafu {
+    ensure!(
+        !levels.is_empty(),
+        InvalidSnafu {
             location: location.to_string(),
             message: "no image but masks".to_string(),
         }
-        .fail();
-    }
+    );
     levels[1..].sort_by_key(|(level, _, _)| std::cmp::Reverse(level.width));
 
     let first = &levels[0].2;
@@ -326,12 +327,12 @@ fn level_of(location: &str, ifd: &ImageFileDirectory, limits: HeaderLimits) -> R
     } else {
         u64::from(ifd.samples_per_pixel())
     };
-    if block_pixels == 0 || block_pixels.saturating_mul(interleaved) > limits.max_block_pixels {
-        return LimitExceededSnafu {
+    ensure!(
+        block_pixels > 0 && block_pixels.saturating_mul(interleaved) <= limits.max_block_pixels,
+        LimitExceededSnafu {
             what: format!("{location}: blocks of {block_width} by {block_height} pixels"),
         }
-        .fail();
-    }
+    );
     let level = Level {
         width: u64::from(ifd.image_width()),
         height: u64::from(ifd.image_height()),
@@ -346,17 +347,16 @@ fn level_of(location: &str, ifd: &ImageFileDirectory, limits: HeaderLimits) -> R
             .unwrap_or(1),
     );
     let lists_all = |list: Option<&[u64]>| list.is_some_and(|list| list.len() as u64 >= blocks);
-    if !lists_all(ifd.tile_offsets())
-        || !lists_all(ifd.tile_byte_counts())
-        || ifd.bits_per_sample().is_empty()
-    {
-        return InvalidSnafu {
+    ensure!(
+        lists_all(ifd.tile_offsets())
+            && lists_all(ifd.tile_byte_counts())
+            && !ifd.bits_per_sample().is_empty(),
+        InvalidSnafu {
             location,
             message: "fewer block offsets or byte counts than blocks, or no bits per sample"
                 .to_string(),
         }
-        .fail();
-    }
+    );
     Ok(level)
 }
 

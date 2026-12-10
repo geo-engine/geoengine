@@ -18,35 +18,12 @@ use futures::TryFutureExt;
 use std::io::Read;
 use std::sync::Arc;
 
-/// Inflates a block into a buffer of the block's size. The decoder of `async-tiff` starts with an
-/// empty buffer, which grows and is copied several times per block. The size also bounds what a
-/// block may inflate to.
-#[derive(Debug)]
-struct SizedDeflate(usize);
-
-impl Decoder for SizedDeflate {
-    fn decode_tile(
-        &self,
-        buffer: Bytes,
-        _: PhotometricInterpretation,
-        _: Option<&[u8]>,
-        _: u16,
-        _: u16,
-        _: Option<&[u32]>,
-    ) -> AsyncTiffResult<Vec<u8>> {
-        // writes into the reserved space as it is: no fill before, and never more than the size
-        let mut out = Vec::with_capacity(self.0);
-        flate2::Decompress::new(true)
-            .decompress_vec(&buffer, &mut out, flate2::FlushDecompress::Finish)
-            .map_err(std::io::Error::other)?;
-        Ok(out)
-    }
-}
-
-/// Unpacks an LZW, ZSTD or LZMA block into at most the block's size. The decoders of
-/// `async-tiff` unpack whatever a block holds, so that a small block could fill the memory.
+/// Unpacks a DEFLATE, LZW, ZSTD or LZMA block into a buffer of the block's size, and never more.
+/// The decoders of `async-tiff` unpack whatever a block holds, so that a small block could fill
+/// the memory, and start with an empty buffer, which grows and is copied several times per block.
 #[derive(Debug)]
 enum Bounded {
+    Deflate(usize),
     Lzw(usize),
     Zstd(usize),
     Lzma(usize),
@@ -62,10 +39,16 @@ impl Decoder for Bounded {
         _: u16,
         _: Option<&[u32]>,
     ) -> AsyncTiffResult<Vec<u8>> {
-        let (Self::Lzw(size) | Self::Zstd(size) | Self::Lzma(size)) = *self;
+        let (Self::Deflate(size) | Self::Lzw(size) | Self::Zstd(size) | Self::Lzma(size)) = *self;
         let mut out = Vec::with_capacity(size);
         let limit = size as u64;
         match self {
+            Self::Deflate(_) => {
+                // writes into the reserved space as it is: no fill before, and never more
+                flate2::Decompress::new(true)
+                    .decompress_vec(&buffer, &mut out, flate2::FlushDecompress::Finish)
+                    .map_err(std::io::Error::other)?;
+            }
             Self::Lzw(_) => {
                 // as async-tiff sets it up; stops when `out` is full
                 out.resize(size, 0);
@@ -163,12 +146,9 @@ fn decoders(ifd: &ImageFileDirectory, samples: usize) -> DecoderRegistry {
         some => some,
     };
     let mut registry = DecoderRegistry::default();
-    for compression in [Compression::Deflate, Compression::OldDeflate] {
-        registry
-            .as_mut()
-            .insert(compression, Box::new(SizedDeflate(block)));
-    }
-    let bounded: [(Compression, Box<dyn Decoder>); 4] = [
+    let bounded: [(Compression, Box<dyn Decoder>); 6] = [
+        (Compression::Deflate, Box::new(Bounded::Deflate(block))),
+        (Compression::OldDeflate, Box::new(Bounded::Deflate(block))),
         (
             Compression::PackBits,
             Box::new(PackBits {
@@ -693,7 +673,7 @@ mod tests {
                 }),
                 packbits,
             ),
-            (Box::new(SizedDeflate(SIZE)), deflate),
+            (Box::new(Bounded::Deflate(SIZE)), deflate),
         ];
         for (decoder, bomb) in bombs {
             assert!(bomb.len() < zeros.len() / 8, "{decoder:?}: a bomb");

@@ -16,6 +16,7 @@ use dashmap::DashMap;
 use futures::FutureExt;
 use futures::future::Shared;
 use object_store::{GetOptions, GetRange, ObjectStore};
+use snafu::ensure;
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroUsize;
 use std::ops::Range;
@@ -358,12 +359,12 @@ impl ByteSource {
         let total = ranges
             .iter()
             .fold(0_u64, |sum, r| sum.saturating_add(r.end - r.start));
-        if total > self.config.max_bytes_per_read {
-            return LimitExceededSnafu {
+        ensure!(
+            total <= self.config.max_bytes_per_read,
+            LimitExceededSnafu {
                 what: format!("a read of {total} bytes"),
             }
-            .fail();
-        }
+        );
         if file.location().is_local() {
             return self.read_local(file, &ranges).await;
         }
@@ -489,12 +490,12 @@ impl ByteSource {
             }
             self.in_flight
                 .remove_if(&file.id, |_, downloads| downloads.is_empty());
-            if planned > self.config.max_bytes_per_read {
-                return LimitExceededSnafu {
+            ensure!(
+                planned <= self.config.max_bytes_per_read,
+                LimitExceededSnafu {
                     what: format!("a read that downloads {planned} bytes"),
                 }
-                .fail();
-            }
+            );
         }
         Ok((have, pending))
     }
