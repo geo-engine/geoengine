@@ -38,12 +38,39 @@ impl ResponseError for MachineLearningError {
             MachineLearningError::Postgres { .. } | MachineLearningError::Bb8 { .. } => {
                 actix_http::StatusCode::INTERNAL_SERVER_ERROR
             }
+            MachineLearningError::MachineLearning { source } => operator_error_status(source),
             _ => actix_http::StatusCode::BAD_REQUEST,
         }
     }
 
     fn error_response(&self) -> HttpResponse<actix_http::body::BoxBody> {
         HttpResponse::build(self.status_code()).json(ErrorResponse::from(self))
+    }
+}
+
+/// Faults of the inference worker or of its connection are the server's, not the request's.
+fn operator_error_status(
+    error: &geoengine_operators::machine_learning::MachineLearningError,
+) -> actix_http::StatusCode {
+    use actix_http::StatusCode;
+    use geoengine_operators::machine_learning::MachineLearningError as Error;
+
+    match error {
+        Error::ModelLoading { source } => operator_error_status(source),
+        Error::WorkerAnswer { status, .. } if status.as_u16() == 503 => {
+            StatusCode::SERVICE_UNAVAILABLE
+        }
+        // a wrong key is the server's settings; other answers in 4xx reject the model
+        Error::WorkerAnswer { status, .. }
+            if status.is_server_error() || matches!(status.as_u16(), 401 | 403) =>
+        {
+            StatusCode::BAD_GATEWAY
+        }
+        Error::WorkerRequest { .. } | Error::InvalidWorkerAnswer { .. } => StatusCode::BAD_GATEWAY,
+        Error::InvalidWorkerSettings { .. } | Error::ModelFile { .. } => {
+            StatusCode::INTERNAL_SERVER_ERROR
+        }
+        _ => StatusCode::BAD_REQUEST,
     }
 }
 
@@ -173,6 +200,37 @@ mod tests {
         MlModelInputNoDataHandling, MlModelMetadata, MlModelOutputNoDataHandling,
     };
     use tokio_postgres::NoTls;
+
+    #[tokio::test]
+    async fn it_answers_worker_faults_as_server_errors() {
+        use geoengine_operators::machine_learning::MachineLearningError as Error;
+
+        let status = |error: Error| MachineLearningError::from(error).status_code();
+        let answer = |code: u16| Error::WorkerAnswer {
+            status: reqwest::StatusCode::from_u16(code).unwrap(),
+            message: String::new(),
+        };
+
+        assert_eq!(
+            status(answer(503)),
+            actix_http::StatusCode::SERVICE_UNAVAILABLE
+        );
+        assert_eq!(status(answer(500)), actix_http::StatusCode::BAD_GATEWAY);
+        assert_eq!(status(answer(401)), actix_http::StatusCode::BAD_GATEWAY);
+        assert_eq!(status(answer(400)), actix_http::StatusCode::BAD_REQUEST);
+        assert_eq!(
+            status(Error::ModelLoading {
+                source: std::sync::Arc::new(Error::InvalidWorkerAnswer {
+                    reason: String::new()
+                }),
+            }),
+            actix_http::StatusCode::BAD_GATEWAY
+        );
+        assert_eq!(
+            status(Error::MissingTensorOutput),
+            actix_http::StatusCode::BAD_REQUEST
+        );
+    }
 
     #[ge_context::test]
     async fn it_stores_ml_models_for_application(app_ctx: PostgresContext<NoTls>) {
