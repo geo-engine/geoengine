@@ -17,7 +17,9 @@ queue_timeout_ms = 30_000
 max_model_mb = 512
 # Largest input of one inference. A request reads its body before it waits for a slot, so memory is bounded
 # by the number of open requests times this, not by `max_in_flight`.
-max_infer_mb = 64
+# A tile of the server is width × height × bands × the size of the input type, e.g. 512 × 512 × 128 × 8 bytes
+# (F64) = 256 MB.
+max_infer_mb = 256
 
 [onnx]
 # threads of the one ONNX Runtime thread pool of all models, 0 lets ONNX Runtime choose

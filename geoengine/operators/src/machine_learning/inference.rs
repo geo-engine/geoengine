@@ -465,12 +465,20 @@ async fn checked(response: reqwest::Response) -> Result<reqwest::Response, Machi
     if status.is_success() {
         return Ok(response);
     }
-    let mut message = response
-        .json::<ErrorAnswer>()
-        .await
-        .map_or_else(|_| String::new(), |answer| answer.error);
-    if status == StatusCode::UNAUTHORIZED {
-        message.push_str(" (set the key in `[inference_worker] auth_value`)");
+    // the worker's own errors are JSON; those of actix (e.g. a too large body) or of a proxy are text
+    let body = response.text().await.unwrap_or_default();
+    let mut message =
+        serde_json::from_str::<ErrorAnswer>(&body).map_or(body, |answer| answer.error);
+    match status {
+        StatusCode::UNAUTHORIZED => {
+            message.push_str(" (set the key in `[inference_worker] auth_value`)");
+        }
+        StatusCode::PAYLOAD_TOO_LARGE => {
+            message.push_str(
+                " (the input of a tile is larger than the worker's `web.max_infer_mb` allows)",
+            );
+        }
+        _ => {}
     }
     error::WorkerAnswer { status, message }.fail()
 }
