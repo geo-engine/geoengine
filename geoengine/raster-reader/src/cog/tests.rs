@@ -806,9 +806,9 @@ async fn it_names_no_epsg_code_for_a_projection_without_one() {
         let mut dataset = memory
             .create_with_band_type::<u8, _>("", 64, 64, 1)
             .unwrap();
-        let sinusoidal = "+proj=sinu +lon_0=0 +datum=WGS84 +units=m +no_defs";
+        // world sinusoidal, on EPSG:4326
         dataset
-            .set_spatial_ref(&SpatialRef::from_proj4(sinusoidal).unwrap())
+            .set_spatial_ref(&SpatialRef::from_definition("ESRI:54008").unwrap())
             .unwrap();
         dataset
             .set_geo_transform(&[0., 10., 0., 0., 0., -10.])
@@ -817,8 +817,19 @@ async fn it_names_no_epsg_code_for_a_projection_without_one() {
         let tiff = gdal::DriverManager::get_driver_by_name("GTiff").unwrap();
         dataset.create_copy(&tiff, &path, &options).unwrap();
     }
+    // GDAL writes no code for the geographic CRS either; other writers name it, here EPSG:4326
+    let mut bytes = std::fs::read(&path).unwrap();
+    let key: Vec<u8> = [2048_u16, 0, 1, 32767]
+        .iter()
+        .flat_map(|v| v.to_le_bytes())
+        .collect();
+    let at = bytes.windows(8).position(|w| w == key).unwrap();
+    bytes[at + 6..at + 8].copy_from_slice(&4326_u16.to_le_bytes());
+    std::fs::write(&path, bytes).unwrap();
+
     let gdal = Dataset::open(&path).unwrap();
-    assert!(gdal.spatial_ref().unwrap().auth_code().is_err());
+    let authority = gdal.spatial_ref().unwrap().auth_name();
+    assert_ne!(authority.as_deref(), Some("EPSG"));
 
     let local = Location::parse(path.to_str().unwrap(), StoreOptions::default()).unwrap();
     let cog = Cog::open(&store(), &local).await.unwrap();
