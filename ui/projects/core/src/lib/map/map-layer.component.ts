@@ -24,7 +24,6 @@ import TileGrid from 'ol/tilegrid/TileGrid';
 import {NotificationService, UUID} from '@geoengine/common';
 import {
     RasterColorizer,
-    RasterData,
     RasterSymbology,
     SpatialReference,
     Symbology,
@@ -34,7 +33,6 @@ import {
     olExtentToTuple,
 } from '@geoengine/common';
 import {CoreConfig} from '../config.service';
-import {ProjectService} from '../project/project.service';
 import {SpatialReferenceService} from '../spatial-references/spatial-reference.service';
 import {AbortableTileLayer} from './abortable-tile-layer';
 import {MapState} from './map-state';
@@ -192,8 +190,8 @@ export class OlVectorLayerComponent extends MapLayerComponent<
 > {
     override readonly symbology = input<VectorSymbology>();
 
-    /** The vector layer only shows layers of the project, whose data it reads from there */
-    private readonly projectService = inject(ProjectService);
+    /** The features to show; the layer keeps the previous ones while this is `undefined` */
+    readonly data = input<VectorData>();
 
     constructor() {
         super(
@@ -206,15 +204,12 @@ export class OlVectorLayerComponent extends MapLayerComponent<
         );
 
         effect(() => {
-            const data = this.projectService.layerState(this.layerId())?.data();
-            if (data === undefined) {
-                return;
-            }
+            const data = this.data();
+            if (data === undefined) return;
+
             untracked(() => {
                 this.source.clear(); // TODO: check if this is needed always...
-                if (data instanceof VectorData) {
-                    this.source.addFeatures(data.data);
-                }
+                this.source.addFeatures(data.data);
                 this.updateOlLayer({symbology: this.symbology()}); // FIXME: HACK until data is a part of a layer
                 this.dataLoaded.emit();
             });
@@ -257,6 +252,7 @@ export class OlVectorLayerComponent extends MapLayerComponent<
  *
  * The symbology is sent with every request, so it does not have to be stored.
  * Raster layers of a project use {@link OlOgcApiMapTileLayerComponent} instead.
+ * Like it, the layer takes the time and projection as inputs and reports its load state as an output.
  */
 @Component({
     selector: 'geoengine-ol-wms-layer',
@@ -268,20 +264,22 @@ export class OlWmsLayerComponent
     extends MapLayerComponent<OlLayerTile<OlTileWmsSource>, OlTileWmsSource, RasterSymbology>
     implements OnDestroy
 {
-    /** The WMS layer only shows layers of the project, whose data and load state it shares with it */
-    private readonly projectService = inject(ProjectService);
-
     protected notificationService = inject(NotificationService);
 
     override readonly symbology = input<RasterSymbology>();
 
     readonly sessionToken = input<UUID>();
+    readonly spatialReference = input.required<SpatialReference>();
+    readonly time = input.required<Time>();
+
+    /** Emits the load state of the tiles, see {@link TileLoader} */
+    readonly loadState = output<TileLoadState>();
 
     /** Loads the tiles of the current source. */
     private loader?: TileLoader;
 
-    protected spatialReference?: SpatialReference;
-    protected time?: Time;
+    private readonly srsString = computed(() => this.spatialReference().srsString);
+    private readonly sameTime = computed(() => this.time(), {equal: (a, b) => a.isSame(b)});
 
     constructor() {
         super(
@@ -296,19 +294,16 @@ export class OlWmsLayerComponent
                 }),
         );
 
+        // there is no way to change the projection of a source, so a new projection needs a new one
         effect(() => {
-            const rasterData = this.projectService.layerState(this.layerId())?.data();
-            if (!(rasterData instanceof RasterData)) {
-                return;
-            }
+            this.srsString();
+            untracked(() => this.initializeOrReplaceOlSource());
+        });
+
+        effect(() => {
+            this.sameTime();
             untracked(() => {
-                this.updateTime(rasterData.time);
-                this.updateProjection(rasterData.spatialReference);
-
-                if (!this.source) {
-                    this.initializeOrReplaceOlSource();
-                }
-
+                this.updateOlLayerTime();
                 if (this.config.MAP.REFRESH_LAYERS_ON_CHANGE) {
                     this.source.refresh();
                 }
@@ -368,41 +363,20 @@ export class OlWmsLayerComponent
         }
     }
 
-    private updateProjection(p: SpatialReference): void {
-        if (p.srsString !== this.spatialReference?.srsString) {
-            this.spatialReference = p;
-            this.updateOlLayerProjection();
-        }
-    }
-
-    private updateOlLayerProjection(): void {
-        // there is no way to change the projection of a layer. // TODO: check newer OL versions for this
-        this.initializeOrReplaceOlSource();
-    }
-
     private updateOlLayerTime(): void {
         const symbology = this.symbology();
-        if (this.source && this.time && symbology) {
-            this.source.updateParams({
-                time: this.time.asRequestString(),
-                STYLES: this.stylesFromColorizer(symbology.rasterColorizer),
-            });
-        }
-    }
+        if (!symbology) return;
 
-    private updateTime(t: Time): void {
-        if (this.time === undefined || !t.isSame(this.time)) {
-            this.time = t;
-            this.updateOlLayerTime();
-        }
+        this.source.updateParams({
+            time: this.time().asRequestString(),
+            STYLES: this.stylesFromColorizer(symbology.rasterColorizer),
+        });
     }
 
     private initializeOrReplaceOlSource(): void {
         const symbology = this.symbology();
-        const spatialReference = this.spatialReference;
-        if (!this.time || !symbology || !spatialReference) {
-            return;
-        }
+        const spatialReference = this.spatialReference();
+        if (!symbology) return;
 
         // the tiles of the replaced source are not displayed anymore, so their requests can be dropped
         this.unwatchViewportFrames();
@@ -412,7 +386,7 @@ export class OlWmsLayerComponent
             url: `${this.config.wmsBaseUrl}/${this.processingGraph()}`,
             params: {
                 layers: this.processingGraph(),
-                time: this.time.asRequestString(),
+                time: this.time().asRequestString(),
                 STYLES: this.stylesFromColorizer(symbology.rasterColorizer),
                 EXCEPTIONS: 'application/json',
             },
@@ -435,7 +409,7 @@ export class OlWmsLayerComponent
                 } else {
                     this.unwatchViewportFrames(loader);
                 }
-                this.reportDataStatus(state);
+                this.loadState.emit(state);
             },
             onError: (message): void => {
                 this.notificationService.error(message);
@@ -451,10 +425,6 @@ export class OlWmsLayerComponent
 
         this.source = source;
         this.initializeOrUpdateOlMapLayer();
-    }
-
-    private reportDataStatus(state: TileLoadState): void {
-        this.projectService.reportRasterLayerLoadState(this.layerId(), state);
     }
 
     private stylesFromColorizer(colorizer: RasterColorizer): string {
