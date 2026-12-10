@@ -184,6 +184,26 @@ const config = defineConfig([
         },
     },
     {
+        files: ['projects/eodyssey/**/*.ts'],
+
+        rules: {
+            'no-restricted-imports': [
+                'error',
+                {
+                    paths: [
+                        ...RESTRICTED_IMPORT_PATHS,
+                        {
+                            name: '@geoengine/core',
+                            importNames: ['ProjectService', 'CoreModule'],
+                            message:
+                                'EOdyssey has no project: it keeps its state in `EodysseyMapStateService` and imports the standalone parts of core it uses.',
+                        },
+                    ],
+                },
+            ],
+        },
+    },
+    {
         files: ['**/*.html'],
 
         extends: [angular.configs.templateRecommended, eslintConfigPrettier],

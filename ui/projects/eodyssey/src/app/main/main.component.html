@@ -1,4 +1,4 @@
-<mat-toolbar #topToolbar class="top-bar">
+<mat-toolbar class="top-bar">
     <img [src]="config.BRANDING.LOGO_URL" class="logo" alt="EOdyssey" />
 
     <div class="space"></div>
@@ -46,61 +46,48 @@
     </button> -->
 </mat-toolbar>
 
-<mat-drawer-container [style.height.px]="middleContainerHeight()">
-    <!-- The app has no control to reopen the drawer, so Escape (e.g., from an open select inside) must not close it. -->
-    <mat-drawer position="start" mode="side" opened="true" disableClose>
-        <div class="drawer-container">
-            <mat-nav-list>
-                <mat-list-item
-                    [activated]="isLayersActive()"
-                    routerLink="/map/layers"
-                    queryParamsHandling="preserve"
-                    routerLinkActive="active"
-                >
-                    <span matListItemTitle>
-                        <mat-icon>layers</mat-icon>
-                    </span>
-                    <span matListItemLine>Layers</span>
-                </mat-list-item>
-                <mat-list-item
-                    [activated]="isComputeActive()"
-                    routerLink="/map/compute"
-                    queryParamsHandling="preserve"
-                    routerLinkActive="active"
-                >
-                    <span matListItemTitle>
-                        <mat-icon svgIcon="cogs" />
-                    </span>
-                    <span matListItemLine>Compute</span>
-                </mat-list-item>
-                <!-- TODO: Make download available -->
-                <!-- <mat-list-item [activated]="isDownloadActive()" routerLink="/map/download" routerLinkActive="active">
+<div class="workspace">
+    <aside class="side-panel" aria-label="Data and analysis">
+        <mat-nav-list>
+            <mat-list-item [activated]="isLayersActive()" routerLink="/map/layers" queryParamsHandling="preserve" routerLinkActive="active">
+                <span matListItemTitle>
+                    <mat-icon>layers</mat-icon>
+                </span>
+                <span matListItemLine>Layers</span>
+            </mat-list-item>
+            <mat-list-item
+                [activated]="isComputeActive()"
+                routerLink="/map/compute"
+                queryParamsHandling="preserve"
+                routerLinkActive="active"
+            >
+                <span matListItemTitle>
+                    <mat-icon svgIcon="cogs" />
+                </span>
+                <span matListItemLine>Compute</span>
+            </mat-list-item>
+            <!-- TODO: Make download available -->
+            <!-- <mat-list-item [activated]="isDownloadActive()" routerLink="/map/download" routerLinkActive="active">
                     <span matListItemTitle>
                         <mat-icon>cloud_download</mat-icon>
                     </span>
                     <span matListItemLine>Download</span>
                 </mat-list-item> -->
-                <div class="spacer"></div>
-                <mat-list-item
-                    [activated]="isAboutActive()"
-                    routerLink="/map/about"
-                    queryParamsHandling="preserve"
-                    routerLinkActive="active"
-                >
-                    <span matListItemTitle>
-                        <img src="assets/geoengine.png" alt="Geo Engine" class="geoengine-logo" />
-                    </span>
-                    <span matListItemLine>About</span>
-                </mat-list-item>
-            </mat-nav-list>
+            <div class="spacer"></div>
+            <mat-list-item [activated]="isAboutActive()" routerLink="/map/about" queryParamsHandling="preserve" routerLinkActive="active">
+                <span matListItemTitle>
+                    <img src="assets/geoengine.png" alt="Geo Engine" class="geoengine-logo" />
+                </span>
+                <span matListItemLine>About</span>
+            </mat-list-item>
+        </mat-nav-list>
 
-            <div class="drawer-main">
-                <router-outlet />
-            </div>
+        <div class="side-content">
+            <router-outlet />
         </div>
-    </mat-drawer>
+    </aside>
 
-    <mat-drawer-content>
+    <main class="map-area">
         <geoengine-map-container #map [grid]="false">
             @if (sessionToken()) {
                 @let activeLayer = tileLayer();
@@ -198,5 +185,5 @@
                 <mat-icon>image</mat-icon>
             </button>
         </div>
-    </mat-drawer-content>
-</mat-drawer-container>
+    </main>
+</div>

@@ -17,6 +17,7 @@ import {MatFormFieldModule} from '@angular/material/form-field';
 import {MatIconModule} from '@angular/material/icon';
 import {MatProgressSpinnerModule} from '@angular/material/progress-spinner';
 import {MatSelectModule} from '@angular/material/select';
+import {MatTooltipModule} from '@angular/material/tooltip';
 import OlPolygon from 'ol/geom/Polygon';
 import {PlotOutputFormat, RasterBandDescriptor, TypedPlotOperator, TypedRasterOperator, WrappedPlotOutput} from '@geoengine/api-client';
 import {
@@ -31,9 +32,10 @@ import {
     VegaChartData,
     VegaViewerComponent,
 } from '@geoengine/common';
-import {CoreModule, MapService, ProjectService} from '@geoengine/core';
+import {MapService} from '@geoengine/core';
 import {EOdysseyLayerService} from '../layers/layers.service';
 import {LayerIdPair} from '../main/main.component';
+import {EodysseyMapStateService} from '../map-state.service';
 import {PlotDialogComponent} from './plot-dialog.component';
 
 @Component({
@@ -124,12 +126,12 @@ import {PlotDialogComponent} from './plot-dialog.component';
     changeDetection: ChangeDetectionStrategy.OnPush,
     imports: [
         A11yModule,
-        CoreModule,
         MatButtonModule,
         MatFormFieldModule,
         MatIconModule,
         MatSelectModule,
         MatProgressSpinnerModule,
+        MatTooltipModule,
         VegaViewerComponent,
     ],
 })
@@ -140,7 +142,7 @@ export class ComputeComponent {
     private readonly mapService = inject(MapService);
     private readonly notificationService = inject(NotificationService);
     private readonly plotsService = inject(PlotsService);
-    private readonly projectService = inject(ProjectService);
+    private readonly mapState = inject(EodysseyMapStateService);
     private readonly userService = inject(UserService);
     private readonly eodysseyLayerService = inject(EOdysseyLayerService);
 
@@ -265,7 +267,7 @@ export class ComputeComponent {
         const metadata = this.selectedLayerMetadata.value();
         const processingGraphId = this.selectedProcessingGraphId.value();
         const band = this.selectedBand();
-        const time = this.projectService.time();
+        const time = this.mapState.time();
 
         if (!bboxAndSpatialReference || !layer || !band || !processingGraphId || !metadata || !time) return;
 

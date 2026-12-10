@@ -84,47 +84,69 @@ mat-toolbar {
     bottom: 1.5rem;
 }
 
-mat-drawer {
+// the toolbar on top, below it the side panel and the map next to each other, filling the window
+:host {
+    display: flex;
+    flex-direction: column;
+    height: 100dvh;
+}
+
+mat-toolbar {
+    flex: none;
+}
+
+.workspace {
+    flex: 1;
+    display: flex;
+    min-height: 0;
+}
+
+.map-area {
+    position: relative;
+    flex: 1;
+    min-width: 0;
+}
+
+.side-panel {
+    flex: none;
+    box-sizing: border-box;
     width: min(500px, 90vw);
+    border-right: 1px solid var(--mat-sys-outline-variant);
+    display: flex;
+    flex-direction: row;
 
-    .drawer-container {
+    mat-nav-list {
         display: flex;
-        flex-direction: row;
-        height: 100%;
+        flex-direction: column;
+        // The theme keeps the pills of the items at a distance to the edges. The items have half of their padding,
+        // so that the navigation is not wider than without that distance.
+        padding-block: 8px;
+        border-right: 1px solid var(--mat-sys-outline-variant);
 
-        mat-nav-list {
-            display: flex;
-            flex-direction: column;
-            // The theme keeps the pills of the items at a distance to the edges. The items have half of their padding,
-            // so that the navigation is not wider than without that distance.
-            padding-block: 8px;
-            border-right: 1px solid var(--mat-sys-outline-variant);
+        mat-list-item {
+            padding-inline: 8px;
 
-            mat-list-item {
-                padding-inline: 8px;
-
-                span {
-                    text-align: center;
-                }
-            }
-
-            .geoengine-logo {
-                height: 1.5rem;
-                width: auto;
-            }
-
-            .spacer {
-                flex: 1;
+            span {
+                text-align: center;
             }
         }
 
-        .drawer-main {
+        .geoengine-logo {
+            height: 1.5rem;
+            width: auto;
+        }
+
+        .spacer {
             flex: 1;
-            display: flex;
-            flex-direction: column;
-            padding: 0 1rem;
-            overflow: auto;
         }
+    }
+
+    .side-content {
+        flex: 1;
+        display: flex;
+        flex-direction: column;
+        padding: 0 1rem;
+        overflow: auto;
     }
 }
 

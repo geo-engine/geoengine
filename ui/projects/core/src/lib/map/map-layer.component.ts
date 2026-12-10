@@ -40,6 +40,7 @@ import {CoreConfig} from '../config.service';
 import {ProjectService} from '../project/project.service';
 import {SpatialReferenceService} from '../spatial-references/spatial-reference.service';
 import {AbortableTileLayer} from './abortable-tile-layer';
+import {MapState} from './map-state';
 import {MapService} from './map.service';
 import {
     TileDiagnostic,
@@ -58,7 +59,7 @@ import {
 @Directive()
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export abstract class MapLayerComponent<OL extends OlLayer<OS, any>, OS extends OlSource, S extends Symbology> {
-    protected projectService = inject(ProjectService);
+    protected readonly mapState = inject(MapState);
 
     /**
      * The id of the layer. Layers of a project are layers of the projects data connector with
@@ -172,9 +173,9 @@ export abstract class MapLayerComponent<OL extends OlLayer<OS, any>, OS extends 
      */
     abstract getExtent(): [number, number, number, number];
 
-    /** Aborts, with the reason, when the queries of this layer are obsolete, see {@link ProjectService.createQueryAbortSignal} */
+    /** Aborts, with the reason, when the queries of this layer are obsolete, see {@link MapState.createQueryAbortSignal} */
     protected queryAbortion(): AbortSignal {
-        return this.projectService.createQueryAbortSignal(this.layerId());
+        return this.mapState.createQueryAbortSignal(this.layerId());
     }
 
     protected extractChange<T>(change: SimpleChange): T | undefined {
@@ -204,6 +205,9 @@ export class OlVectorLayerComponent
     implements OnChanges
 {
     override readonly symbology = input<VectorSymbology>();
+
+    /** The vector layer only shows layers of the project, whose data it reads from there */
+    private readonly projectService = inject(ProjectService);
 
     constructor() {
         super(
@@ -278,6 +282,9 @@ export class OlWmsLayerComponent
     extends MapLayerComponent<OlLayerTile<OlTileWmsSource>, OlTileWmsSource, RasterSymbology>
     implements OnDestroy, OnChanges
 {
+    /** The WMS layer only shows layers of the project, whose data and load state it shares with it */
+    private readonly projectService = inject(ProjectService);
+
     protected notificationService = inject(NotificationService);
 
     override readonly symbology = input<RasterSymbology>();

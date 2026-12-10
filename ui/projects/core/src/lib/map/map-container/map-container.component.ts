@@ -49,10 +49,10 @@ import {applyBackground, stylefunction} from 'ol-mapbox-style';
 import {olExtentToTuple, SpatialReference, Symbology, VectorSymbology} from '@geoengine/common';
 import {Basemap, CoreConfig, DrawSettingsStyle, FALLBACK_BASEMAP, VectorTiles, withApiKey, Wms} from '../../config.service';
 import {allowedBasemapProjections, BasemapService} from '../../layers/basemap.service';
-import {FeatureSelection, ProjectService} from '../../project/project.service';
 import {SpatialReferenceService, WGS_84} from '../../spatial-references/spatial-reference.service';
 import {AsyncSequencer} from '../../util/sequencer';
 import {MapLayerComponent} from '../map-layer.component';
+import {FeatureSelection, MapState} from '../map-state';
 import {Extent, MapService} from '../map.service';
 import {
     fullMapExtent,
@@ -92,7 +92,7 @@ export class MapContainerComponent implements AfterContentInit, AfterViewInit {
     private config = inject(CoreConfig);
     private changeDetectorRef = inject(ChangeDetectorRef);
     private mapService = inject(MapService);
-    private projectService = inject(ProjectService);
+    private readonly mapState = inject(MapState);
     private readonly injector = inject(Injector);
     private spatialReferenceService = inject(SpatialReferenceService);
 
@@ -219,7 +219,7 @@ export class MapContainerComponent implements AfterContentInit, AfterViewInit {
             const subscriptions = this.mapLayersRaw().map((layer) =>
                 layer.dataLoaded.subscribe(() => {
                     this.resetSelection();
-                    this.performSelection(this.projectService.selectedFeature());
+                    this.performSelection(this.mapState.selectedFeature());
                 }),
             );
             onCleanup(() => subscriptions.forEach((subscription) => subscription.unsubscribe()));
@@ -241,7 +241,7 @@ export class MapContainerComponent implements AfterContentInit, AfterViewInit {
         effect(
             () => {
                 this.mapLayersRaw();
-                const projection = this.projectService.spatialReference();
+                const projection = this.mapState.spatialReference();
                 if (!projection) {
                     return;
                 }
@@ -472,7 +472,7 @@ export class MapContainerComponent implements AfterContentInit, AfterViewInit {
 
     /** Redraws the layers in the projection of the project, once it is loaded */
     private redraw(): void {
-        const projection = this.projectService.spatialReference();
+        const projection = this.mapState.spatialReference();
         if (projection) {
             this.redrawLayers(projection);
         }
@@ -502,15 +502,15 @@ export class MapContainerComponent implements AfterContentInit, AfterViewInit {
                 const layerId = this.mapLayersRaw()
                     .find((layer) => layer.mapLayer === olLayer)
                     ?.layerId();
-                this.projectService.setSelectedFeature(feature, layerId);
+                this.mapState.setSelectedFeature(feature, layerId);
             } else {
-                this.projectService.setSelectedFeature(undefined);
+                this.mapState.setSelectedFeature(undefined);
             }
         });
 
         effect(
             () => {
-                const selection = this.projectService.selectedFeature();
+                const selection = this.mapState.selectedFeature();
                 untracked(() => {
                     this.resetSelection();
                     this.performSelection(selection);

@@ -12,6 +12,8 @@ export * from './lib/footprints/footprints.service';
 export {stepContains} from './lib/footprints/footprints';
 export * from './lib/layout.service';
 export * from './lib/map/map.service';
+export * from './lib/map/map-state';
+export * from './lib/map/query-abort-signals';
 export * from './lib/project/project.service';
 export * from './lib/panel/panel-ref.service';
 export * from './lib/spatial-references/spatial-reference.service';

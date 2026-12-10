@@ -12,9 +12,9 @@ import View from 'ol/View';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {NotificationService, SpatialReference, Time} from '@geoengine/common';
 import {CoreConfig, DEFAULT_CORE_CONFIG} from '../config.service';
-import {ProjectService} from '../project/project.service';
 import {SpatialReferenceService} from '../spatial-references/spatial-reference.service';
 import {OlOgcApiMapTileLayerComponent} from './map-layer.component';
+import {MapState} from './map-state';
 import {MapService} from './map.service';
 
 /** Exercise the native renderer's protected queue-building step without drawing a canvas. */
@@ -46,7 +46,7 @@ describe('OGC map tile resolution cutoff', () => {
     let view: View;
     let source: OGCMapTile;
     let tileRequests: AbortSignal[];
-    /** The reasons that abort the signals of `ProjectService.createQueryAbortSignal`, e.g. `time changed` when a date is picked. */
+    /** The reasons that abort the signals of `MapState.createQueryAbortSignal`, e.g. `time changed` when a date is picked. */
     /** The query abort signals handed out since the last abort */
     let queryAborts: Array<AbortController>;
     /** What the app passes as `holdRequests`, e.g. while a picked date waits. */
@@ -143,7 +143,7 @@ describe('OGC map tile resolution cutoff', () => {
                 MapService,
                 {provide: CoreConfig, useValue: {...DEFAULT_CORE_CONFIG, ogcApiBaseUrl: 'https://tiles.test/ogc'}},
                 {
-                    provide: ProjectService,
+                    provide: MapState,
                     useValue: {
                         createQueryAbortSignal: (): AbortSignal => {
                             const controller = new AbortController();
@@ -655,7 +655,7 @@ describe('OGC map tile projection switching', () => {
             providers: [
                 MapService,
                 {provide: CoreConfig, useValue: {...DEFAULT_CORE_CONFIG, ogcApiBaseUrl: 'https://example.com/ogc'}},
-                {provide: ProjectService, useValue: {createQueryAbortSignal: vi.fn().mockReturnValue(new AbortController().signal)}},
+                {provide: MapState, useValue: {createQueryAbortSignal: vi.fn().mockReturnValue(new AbortController().signal)}},
                 {provide: NotificationService, useValue: {error: vi.fn()}},
                 {provide: SpatialReferenceService, useValue: {getSpatialReferenceSpecification: vi.fn().mockResolvedValue(undefined)}},
             ],

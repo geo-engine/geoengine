@@ -5,8 +5,8 @@ import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {RasterFootprints, TimeStepFootprintStatus} from '@geoengine/api-client';
 import {LayersService, ProcessingGraphsService, RasterLayerMetadata, Time} from '@geoengine/common';
 import type {MapContainerComponent} from '../map/map-container/map-container.component';
+import {MapState} from '../map/map-state';
 import {MapService} from '../map/map.service';
-import {ProjectService} from '../project/project.service';
 import {SpatialReferenceService} from '../spatial-references/spatial-reference.service';
 import {FootprintsService} from './footprints.service';
 
@@ -57,7 +57,7 @@ describe('FootprintsService overlay', () => {
                 },
                 {provide: ProcessingGraphsService, useValue: {getFootprints}},
                 {
-                    provide: ProjectService,
+                    provide: MapState,
                     useValue: {
                         spatialReference: signal({srsString: 'EPSG:3857'}),
                         time: projectTime,

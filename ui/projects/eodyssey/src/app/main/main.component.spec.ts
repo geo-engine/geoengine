@@ -1,14 +1,9 @@
 import {ESCAPE} from '@angular/cdk/keycodes';
 import {NO_ERRORS_SCHEMA, signal, WritableSignal} from '@angular/core';
 import {ComponentFixture, TestBed} from '@angular/core/testing';
-import {MatButtonToggleModule} from '@angular/material/button-toggle';
 import {MatIconRegistry} from '@angular/material/icon';
-import {MatListModule} from '@angular/material/list';
-import {MatMenuModule} from '@angular/material/menu';
-import {MatProgressBarModule} from '@angular/material/progress-bar';
-import {MatDrawer} from '@angular/material/sidenav';
 import {By, DomSanitizer} from '@angular/platform-browser';
-import {provideRouter} from '@angular/router';
+import {Navigation, provideRouter, Router} from '@angular/router';
 import OlLayerVector from 'ol/layer/Vector';
 import OlMap from 'ol/Map';
 import {fromLonLat} from 'ol/proj';
@@ -16,12 +11,13 @@ import View from 'ol/View';
 import {afterEach, beforeEach, describe, expect, it, Mock, vi} from 'vitest';
 import {LayersService, NotificationService, SpatialReference, Time, UserService} from '@geoengine/common';
 import {
-    CoreModule,
+    OidcComponent,
+    OlOgcApiMapTileLayerComponent,
     DEFAULT_CORE_CONFIG,
     FootprintsService,
     MapContainerComponent,
     MapService,
-    ProjectService,
+    MapState,
     ReadStatusService,
     SpatialReferenceService,
 } from '@geoengine/core';
@@ -29,6 +25,7 @@ import {AppConfig} from '../app-config.service';
 import {parseCoverage} from '../layers/coverage';
 import type {DataSourceVariant} from '../layers/data-sources';
 import {EOdysseyLayerService} from '../layers/layers.service';
+import {EodysseyMapStateService} from '../map-state.service';
 import {MainComponent} from './main.component';
 
 // Keep the real toolbar and bindings; the map and its HTTP requests are tested in core.
@@ -79,12 +76,13 @@ describe('EOdyssey debug reprojection', () => {
                         requestDebounceMs: signal(0),
                     },
                 },
+                {provide: MapState, useExisting: EodysseyMapStateService},
                 {
-                    provide: ProjectService,
+                    provide: EodysseyMapStateService,
                     useValue: {
                         spatialReference: signal(new SpatialReference('EPSG:3857')),
                         time: signal(new Time(new Date('2026-04-01T00:00:00Z'))),
-                        setTime: vi.fn().mockResolvedValue(undefined),
+                        setTime: vi.fn(),
                     },
                 },
                 {
@@ -139,13 +137,16 @@ describe('EOdyssey debug reprojection', () => {
                         selectMapCenterVariant,
                         zoomRequired: signal(false),
                         dateMoved: signal(undefined),
+                        shown: signal('preset'),
+                        appliedPresetKey: signal(undefined),
+                        requestStartSelection: vi.fn(),
                     },
                 },
             ],
         })
             .overrideComponent(MainComponent, {
-                remove: {imports: [CoreModule, MapContainerComponent]},
-                add: {imports: [MatButtonToggleModule, MatMenuModule, MatListModule, MatProgressBarModule], schemas: [NO_ERRORS_SCHEMA]},
+                remove: {imports: [MapContainerComponent, OlOgcApiMapTileLayerComponent, OidcComponent]},
+                add: {schemas: [NO_ERRORS_SCHEMA]},
             })
             .compileComponents();
         TestBed.inject(MatIconRegistry).addSvgIconLiteral(
@@ -475,7 +476,9 @@ describe('EOdyssey debug reprojection', () => {
         const action = (): HTMLButtonElement | null => element.querySelector('.map-notice .notice-action');
         expect(action()?.textContent).toContain('Nearest date: 08.04.2026');
         action()?.click();
-        expect((TestBed.inject(ProjectService) as unknown as {setTime: Mock}).setTime).toHaveBeenCalledWith(new Time(Date.UTC(2026, 3, 8)));
+        expect((TestBed.inject(EodysseyMapStateService) as unknown as {setTime: Mock}).setTime).toHaveBeenCalledWith(
+            new Time(Date.UTC(2026, 3, 8)),
+        );
 
         footprints.selectedOutsideData.set({direction: 1, step: {time: {start: Date.UTC(2025, 11, 31), end: Date.UTC(2026, 0, 1)}}});
         fixture.detectChanges();
@@ -487,7 +490,7 @@ describe('EOdyssey debug reprojection', () => {
         fixture.detectChanges();
         const element = fixture.nativeElement as HTMLElement;
         const layers = TestBed.inject(EOdysseyLayerService);
-        const setTime = (TestBed.inject(ProjectService) as unknown as {setTime: Mock}).setTime;
+        const setTime = (TestBed.inject(EodysseyMapStateService) as unknown as {setTime: Mock}).setTime;
         const notice = (): string => element.querySelector('.map-notice')?.textContent ?? '';
         // the date was moved to 10.04.2026, the selected one
         const moved = {from: new Time(Date.UTC(2026, 10, 23)), to: Date.UTC(2026, 3, 10), direction: 1 as const};
@@ -551,14 +554,100 @@ describe('EOdyssey debug reprojection', () => {
         expect(element.querySelector('.map-notice')?.textContent).toContain('No scenes here on 10.04.2026');
     });
 
-    it('keeps the sidebar open when Escape is pressed inside it', () => {
+    describe('the URL', () => {
+        interface LayerServiceMock {
+            appliedDataSource: Mock;
+            selectedDataSource: Mock;
+            appliedPresetKey: WritableSignal<string | undefined>;
+            shown: WritableSignal<'none' | 'preset'>;
+            requestStartSelection: Mock;
+        }
+        const layers = (): LayerServiceMock => TestBed.inject(EOdysseyLayerService) as unknown as LayerServiceMock;
+        const navigate = (): Mock => vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
+
+        it('selects its date, data source and preset at the start, and only then', () => {
+            fixture.componentRef.setInput('date', '2026-04-08');
+            fixture.componentRef.setInput('source', 'clms');
+            fixture.componentRef.setInput('preset', 'ndvi');
+            fixture.detectChanges();
+
+            expect(layers().requestStartSelection).toHaveBeenCalledExactlyOnceWith({source: 'clms', preset: 'ndvi'});
+            expect((TestBed.inject(EodysseyMapStateService) as unknown as {setTime: Mock}).setTime).toHaveBeenCalledWith(
+                new Time(Date.UTC(2026, 3, 8)),
+            );
+
+            // e.g. the echo of the app's own navigation, while the user already picked another date
+            fixture.componentRef.setInput('date', '2026-04-09');
+            fixture.componentRef.setInput('source', 'other');
+            fixture.detectChanges();
+            expect(layers().requestStartSelection).toHaveBeenCalledOnce();
+            expect((TestBed.inject(EodysseyMapStateService) as unknown as {setTime: Mock}).setTime).toHaveBeenCalledOnce();
+        });
+
+        it('ignores a date that is no day', () => {
+            fixture.componentRef.setInput('date', 'yesterday');
+            fixture.detectChanges();
+
+            expect((TestBed.inject(EodysseyMapStateService) as unknown as {setTime: Mock}).setTime).not.toHaveBeenCalled();
+        });
+
+        it('follows the date and the visualization on the map, without new history entries', () => {
+            const spy = navigate();
+            layers().appliedDataSource.mockReturnValue({key: 'clms'});
+            layers().appliedPresetKey.set('ndvi');
+            fixture.detectChanges();
+
+            expect(spy).toHaveBeenCalledWith([], {
+                queryParams: {date: '2026-04-01', source: 'clms', preset: 'ndvi'},
+                queryParamsHandling: 'merge',
+                replaceUrl: true,
+            });
+        });
+
+        it('drops the preset of a hidden visualization, but keeps the data source', () => {
+            const spy = navigate();
+            layers().selectedDataSource.mockReturnValue({key: 'clms'});
+            layers().shown.set('none');
+            fixture.detectChanges();
+
+            expect(spy).toHaveBeenCalledWith(
+                [],
+                expect.objectContaining({queryParams: {date: '2026-04-01', source: 'clms', preset: null}}),
+            );
+        });
+
+        it('keeps the data source and preset of the URL while the visualization loads', async () => {
+            await TestBed.inject(Router).navigateByUrl('/?date=2026-04-01&source=clms&preset=ndvi');
+            const spy = navigate();
+            fixture.detectChanges();
+
+            expect(spy).not.toHaveBeenCalled();
+        });
+
+        it('waits for a running navigation of the app, e.g. to sign in, instead of cancelling it', () => {
+            const spy = navigate();
+            const currentNavigation = signal<Navigation | null>({} as Navigation);
+            Object.defineProperty(TestBed.inject(Router), 'currentNavigation', {value: currentNavigation});
+            layers().appliedDataSource.mockReturnValue({key: 'clms'});
+            layers().appliedPresetKey.set('ndvi');
+            fixture.detectChanges();
+            expect(spy).not.toHaveBeenCalled();
+
+            currentNavigation.set(null);
+            fixture.detectChanges();
+            expect(spy).toHaveBeenCalledOnce();
+        });
+    });
+
+    it('keeps the side panel next to the map when Escape is pressed inside it', () => {
         fixture.detectChanges();
-        const drawer = fixture.debugElement.query(By.directive(MatDrawer));
-        // An open select keeps focus on its trigger in the drawer, so its Escape bubbles up to the drawer.
-        (drawer.nativeElement as HTMLElement)
-            .querySelector('.drawer-main')!
+        const element = fixture.nativeElement as HTMLElement;
+        // An open select keeps focus on its trigger in the side panel, so its Escape bubbles up from there.
+        element
+            .querySelector('.side-content')!
             .dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', keyCode: ESCAPE, bubbles: true}));
         fixture.detectChanges();
-        expect(drawer.injector.get(MatDrawer).opened).toBe(true);
+        expect(element.querySelector('.workspace > aside.side-panel')).not.toBeNull();
+        expect(element.querySelector('.workspace > main.map-area')).not.toBeNull();
     });
 });
