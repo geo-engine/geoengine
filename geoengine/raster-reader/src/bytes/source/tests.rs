@@ -453,6 +453,17 @@ async fn it_does_not_retry_a_missing_file() {
     assert!(matches!(result, Err(Error::NotFound { .. })), "{result:?}");
 }
 
+/// A server that answers a request for a range with the whole file: the file is one the reader
+/// does not support, so that its caller reads it otherwise.
+#[tokio::test]
+async fn it_leaves_a_server_without_ranges() {
+    let result = open_failing(200, 1, config()).await;
+    assert!(
+        matches!(result, Err(Error::Unsupported { .. })),
+        "{result:?}"
+    );
+}
+
 #[tokio::test]
 async fn it_does_not_retry_a_denied_file() {
     let result = open_failing(403, 1, config()).await;
@@ -1006,4 +1017,6 @@ fn it_takes_the_status_of_a_rate_limit_and_not_one_in_the_body() {
         None
     );
     assert_eq!(status("timed out"), None);
+    let shown = error("non-2xx status code: 400: <Token>secret</Token>").to_string();
+    assert!(shown.ends_with("status code: 400"), "{shown}");
 }

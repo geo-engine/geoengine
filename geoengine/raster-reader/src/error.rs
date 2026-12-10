@@ -17,7 +17,7 @@ pub enum Error {
     Changed { location: String },
 
     /// A failure of the store that may pass, e.g. a timeout or a server error after the retries.
-    #[snafu(display("Reading {location} failed: {source}"))]
+    #[snafu(display("Reading {location} failed: {}", without_body(source)))]
     Store {
         location: String,
         source: Arc<object_store::Error>,
@@ -67,6 +67,17 @@ pub enum Error {
     },
 }
 
+/// The text of a store's error up to the HTTP status. The answer's body follows the status, and a
+/// store may repeat in it what was sent, e.g. a token.
+fn without_body(error: &object_store::Error) -> String {
+    const STATUS: &str = "status code: ";
+    let text = error.to_string();
+    match text.find(STATUS) {
+        Some(at) => text.chars().take(at + STATUS.len() + 3).collect(),
+        None => text,
+    }
+}
+
 /// The result of the reader's operations.
 pub type Result<T, E = Error> = std::result::Result<T, E>;
 
@@ -98,6 +109,10 @@ impl Error {
             object_store::Error::PermissionDenied { .. }
             | object_store::Error::Unauthenticated { .. } => Self::Denied { location },
             object_store::Error::Precondition { .. } => Self::Changed { location },
+            // e.g. a web server that answers a request for a range with the whole file
+            object_store::Error::NotSupported { source } => Self::Unsupported {
+                what: format!("{location}: {source}"),
+            },
             other => Self::Store {
                 location,
                 source: Arc::new(other),
