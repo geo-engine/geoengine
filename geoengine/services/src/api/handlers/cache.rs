@@ -80,6 +80,45 @@ mod tests {
         }
     }
 
+    /// The endpoint clears what the server keeps for reading raster files, not only the pool's
+    /// and the tile caches.
+    #[ge_context::test]
+    async fn it_clears_the_raster_header_cache(app_ctx: PostgresContext<NoTls>) {
+        use crate::contexts::{ApplicationContext, SessionContext};
+        use crate::layers::storage::LayerProviderDb;
+        use geoengine_datatypes::primitives::CacheHint;
+        use geoengine_operators::source::level_source::RasterInfo;
+
+        let admin = admin_login(&app_ctx).await;
+        let headers = app_ctx
+            .session_context(admin.clone())
+            .db()
+            .raster_io()
+            .headers
+            .clone();
+        let info = RasterInfo {
+            data_type: geoengine_datatypes::raster::RasterDataType::U8,
+            spatial_reference:
+                geoengine_datatypes::spatial_reference::SpatialReferenceOption::Unreferenced,
+            geo_transform: None,
+            no_data_value: None,
+            levels: vec![],
+        };
+        headers.put("a".into(), info, CacheHint::seconds(60));
+        assert!(headers.get("a").is_some());
+
+        let response = send_test_request(
+            TestRequest::post()
+                .uri("/cache/clear")
+                .append_header((header::AUTHORIZATION, Bearer::new(admin.id().to_string()))),
+            app_ctx.clone(),
+        )
+        .await;
+        assert_eq!(response.status(), 204);
+
+        assert!(headers.get("a").is_none());
+    }
+
     /// With `[cache] block_reads` reading its files through blocks, the second map reads its blocks and header again.
     #[ge_context::test]
     async fn it_renders_the_same_map_after_clearing(app_ctx: PostgresContext<NoTls>) {
