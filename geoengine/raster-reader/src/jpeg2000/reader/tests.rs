@@ -155,10 +155,15 @@ async fn it_refuses_what_it_does_not_read() {
         .unwrap_err();
     assert!(matches!(error, Error::Unsupported { .. }), "{error}");
 
-    let without_decoder = RasterStore::new(RasterStoreConfig::default());
-    let error = Jp2::open(&without_decoder, &location(&server, name))
+    // a file the reader reads, but not without a decoder
+    let readable = write(dir.path(), "readable.jp2", (600, 600), 1, &[]);
+    let (_served_readable, readable_server) = serve(&[&readable]);
+    let readable = location(&readable_server, "readable.jp2");
+    Jp2::open(&store(Arc::new(NoDecoder)), &readable)
         .await
-        .unwrap_err();
+        .unwrap();
+    let without_decoder = RasterStore::new(RasterStoreConfig::default());
+    let error = Jp2::open(&without_decoder, &readable).await.unwrap_err();
     assert!(matches!(error, Error::Unsupported { .. }), "{error}");
 }
 
@@ -1137,7 +1142,7 @@ async fn it_finds_a_tile_among_many_uneven_ones_with_few_requests() {
     clippy::print_stderr,
     reason = "a measurement prints what it measured"
 )]
-async fn tile_search_without_a_tile_index() {
+async fn it_measures_the_tile_search_without_a_tile_index() {
     let Some(data) = std::env::var_os("GEOENGINE_BENCH_NO_TLM") else {
         eprintln!("GEOENGINE_BENCH_NO_TLM is not set");
         return;

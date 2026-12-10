@@ -22,7 +22,7 @@ Inside this directory, drop the module prefix (`just test` instead of `just back
 - Before committing: `just ci backend` runs the same install → lint → build → test sequence as CI.
 - Tests: `just backend test [filter]`.
   Per crate: `just backend test-services <filter>`, `test-operators`, `test-datatypes`, `test-macros`, `test-raster-reader` (lib tests only).
-  The raster reader's test `gdal_corpus` compares it with GDAL on test files of GDAL's own tests (`raster-reader/test_data/gdal_autotest/`, with a list of what is expected of each file).
+  The raster reader's test in `src/gdal_corpus.rs` (filter `gdal_corpus`) compares it with GDAL on test files of GDAL's own tests (`raster-reader/test_data/gdal_autotest/`, with a list of what is expected of each file).
   Integration tests live in `server` and `operators`: `cargo test -p geoengine-server --test integration`.
   - Doctests: `just backend test-doc`.
   - Single test, e.g.: `cargo test -p geoengine-operators --lib -- processing::expression::tests::it_works --nocapture`
@@ -93,8 +93,10 @@ Supporting crates: `expression` (used by `operators` and `services`), `macros` (
   Of the other Geo Engine crates it depends only on `crs-constants`, and not on GDAL (only its tests compare against GDAL).
   A byte source on `object_store` downloads ranges once for concurrent reads, caches them in chunks and limits the connections per host; `async-tiff` reads COGs; JPEG 2000 tiles are cut out by the crate's own index and decoded by the system's OpenJPEG (`libopenjp2`).
   Its modules follow the layers: `bytes/` (locations, stores, byte source), `cog/` and `jpeg2000/` (one format each, index and decode), `raster/` (the header and pixels a read returns), `store.rs` (the entry point).
-  `operators` adapts it in `source/native_read.rs` as one of the two `LevelSource`s of block reads (`source/level_source.rs`); the other is the GDAL workers, and `gdal_read/level_sources.rs` picks one per file.
+  `operators` adapts it in `source/native_read/` (the reader; `routing.rs`: which files it reads; `conversion.rs`: grids and properties as the workers build them) as one of the two sources of block reads (their shared types: `source/level_source.rs`); the other is the GDAL workers, and `gdal_read/level_sources.rs` picks one per file.
   It is off unless `[raster.native_reader] formats` lists a format.
+  Its rule: a file is read as GDAL reads it, or left to GDAL, never read differently.
+  So a change to what it reads needs a test that compares with the GDAL workers (`assert_reads_as_gdal` in `source/native_read/mod.rs`, or the crate's `assert_equal_to_gdal`), and a GDAL option it should follow is added to `FOLLOWED` in `routing.rs`.
 
 ## Processing internals
 

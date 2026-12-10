@@ -1,7 +1,7 @@
 //! The COG reader against GDAL: every level of every test file must give GDAL's pixels and masks.
 //! Variants are written with GDAL at test time, so no binary fixtures are needed.
 
-use crate::bytes::{ByteSourceConfig, Fetch, Location, StoreOptions};
+use crate::bytes::{ByteSourceConfig, Fetch, Location, ReadStats, StoreOptions};
 use crate::raster::Block;
 use crate::raster::HeaderLimits;
 use crate::test_data::{location, serve, values};
@@ -791,8 +791,101 @@ async fn it_reads_overview_and_mask_files_next_to_a_local_file_as_gdal_does() {
         let remote = Cog::open(&store, &location(&server, name)).await.unwrap();
         assert_eq!(remote.header().levels.len(), levels, "{name} over HTTP");
         assert!(!remote.header().has_mask, "{name} over HTTP");
+
+        // a file next to the raster that changes alone, here one that goes, is seen
+        if sidecars.contains(&"ovr") {
+            std::fs::remove_file(d.join(format!("{name}.ovr"))).unwrap();
+            let cog = Cog::open(&store, &local).await.unwrap();
+            assert_eq!(cog.header().levels.len(), 1, "{name} without its overviews");
+        }
     }
     gdal::config::clear_thread_local_config_option("GDAL_TIFF_INTERNAL_MASK").unwrap();
+}
+
+/// A tiled TIFF with overviews added later has their image directories behind its blocks.
+/// Opening it fetches the directories, not the blocks before them.
+#[tokio::test]
+async fn it_opens_a_file_with_directories_at_its_end_without_downloading_the_blocks() {
+    let dir = tempfile::tempdir().unwrap();
+    let options = ["TILED=YES", "BLOCKXSIZE=256", "BLOCKYSIZE=256"];
+    let size = (2048, 2048);
+    let path = write::<u8>(
+        dir.path(),
+        "plain.tif",
+        "GTiff",
+        size,
+        noise_u8,
+        &options,
+        None,
+        false,
+    );
+    let update = DatasetOptions {
+        open_flags: GdalOpenFlags::GDAL_OF_UPDATE,
+        ..DatasetOptions::default()
+    };
+    let mut dataset = Dataset::open_ex(&path, update).unwrap();
+    dataset.build_overviews("NEAREST", &[2, 4], &[]).unwrap();
+    drop(dataset);
+    let bytes = std::fs::read(&path).unwrap();
+    let u32_at = |at: usize| u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;
+    let first = u32_at(4);
+    let tags = usize::from(u16::from_le_bytes([bytes[first], bytes[first + 1]]));
+    let second = u32_at(first + 2 + 12 * tags);
+    assert!(second > 4_000_000, "behind the blocks, at {second}");
+
+    let (_served, server) = serve(&[&path]);
+    let store = store();
+    let cog = Cog::open(&store, &location(&server, "plain.tif"))
+        .await
+        .unwrap();
+    let (requests, downloaded) = server.totals();
+    assert!(
+        downloaded < 512 * 1024,
+        "{downloaded} bytes in {requests} requests"
+    );
+    assert_eq!(cog.header().levels.len(), 3);
+}
+
+/// A projection of the file's own has no EPSG code, for GDAL and for this reader: the code of its
+/// geographic base CRS is not the raster's.
+#[tokio::test]
+async fn it_names_no_epsg_code_for_a_projection_without_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("sinusoidal.tif");
+    {
+        let memory = gdal::DriverManager::get_driver_by_name("MEM").unwrap();
+        let mut dataset = memory
+            .create_with_band_type::<u8, _>("", 64, 64, 1)
+            .unwrap();
+        // world sinusoidal, on EPSG:4326
+        dataset
+            .set_spatial_ref(&SpatialRef::from_definition("ESRI:54008").unwrap())
+            .unwrap();
+        dataset
+            .set_geo_transform(&[0., 10., 0., 0., 0., -10.])
+            .unwrap();
+        let options = gdal::raster::RasterCreationOptions::from_iter(["TILED=YES"]);
+        let tiff = gdal::DriverManager::get_driver_by_name("GTiff").unwrap();
+        dataset.create_copy(&tiff, &path, &options).unwrap();
+    }
+    // GDAL writes no code for the geographic CRS either; other writers name it, here EPSG:4326
+    let mut bytes = std::fs::read(&path).unwrap();
+    let key: Vec<u8> = [2048_u16, 0, 1, 32767]
+        .iter()
+        .flat_map(|v| v.to_le_bytes())
+        .collect();
+    let at = bytes.windows(8).position(|w| w == key).unwrap();
+    bytes[at + 6..at + 8].copy_from_slice(&4326_u16.to_le_bytes());
+    std::fs::write(&path, bytes).unwrap();
+
+    let gdal = Dataset::open(&path).unwrap();
+    let authority = gdal.spatial_ref().unwrap().auth_name();
+    assert_ne!(authority.as_deref(), Some("EPSG"));
+
+    let local = Location::parse(path.to_str().unwrap(), StoreOptions::default()).unwrap();
+    let cog = Cog::open(&store(), &local).await.unwrap();
+    assert_eq!(cog.header().epsg, None);
+    assert_eq!(cog.header().geo_transform, gdal.geo_transform().ok());
 }
 
 /// The pixels of a palette image are indices into its colours, for GDAL and for this reader.
@@ -887,6 +980,48 @@ async fn it_downloads_only_the_blocks_of_the_band_it_reads() {
     assert!(matches!(result, Err(Error::Invalid { .. })), "{result:?}");
 }
 
+/// The reads of the bands of blocks that hold all bands, and of their mask, share one decode: a
+/// second band needs no bytes of the file, and reads what it would read alone.
+#[tokio::test]
+async fn it_decodes_a_block_of_all_bands_once_for_the_reads_of_its_bands() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = write_bands::<u8>(
+        dir.path(),
+        "rgb_mask.tif",
+        "COG",
+        (1000, 700),
+        3,
+        shifted(noise_u8),
+        &["COMPRESS=LZW", "BLOCKSIZE=256", "OVERVIEWS=NONE"],
+        None,
+        true,
+    );
+    let (_served, server) = serve(&[&path]);
+    let location = location(&server, "rgb_mask.tif");
+    let store = store();
+    let cog = Cog::open(&store, &location).await.unwrap();
+    let alone = RasterStore::new(RasterStoreConfig {
+        cog_decoded_blocks_bytes: 0,
+        ..RasterStoreConfig::default()
+    });
+    let cog_alone = Cog::open(&alone, &location).await.unwrap();
+
+    let (first, stats) = cog.read_blocks(&store, 0, 0, 0..4, 0..3).await.unwrap();
+    assert!(stats.requests > 0 && first.mask.is_some());
+    // the downloaded bytes are gone: what the next bands read is decoded blocks
+    store.source.clear();
+    for band in 1..3 {
+        let (shared, stats) = cog.read_blocks(&store, band, 0, 0..4, 0..3).await.unwrap();
+        assert_eq!(stats, ReadStats::default(), "band {band}");
+        assert_eq!(shared, read_level(&alone, &cog_alone, band, 0).await);
+        assert_ne!(shared.pixels, first.pixels);
+    }
+    // of the bands' blocks and of the mask's
+    let kept = store.cog_blocks.as_ref().unwrap();
+    kept.run_pending_tasks().await;
+    assert_eq!(kept.entry_count(), 2 * 4 * 3);
+}
+
 #[tokio::test]
 async fn it_fills_missing_blocks_of_a_sparse_file_as_gdal_does() {
     let dir = tempfile::tempdir().unwrap();
@@ -972,13 +1107,23 @@ async fn it_refuses_what_it_does_not_read() {
             "{name}: {result:?}"
         );
     }
+}
 
+/// Blocks of more pixels than the limit, in a file the reader reads otherwise.
+#[tokio::test]
+async fn it_refuses_blocks_beyond_the_limit() {
+    let file = "cloud_optimized_geotiff_from_stream_compressed.tiff";
+    let (_served, server) = serve(&[&test_data(&format!("raster/{file}"))]);
+    assert!(Cog::open(&store(), &location(&server, file)).await.is_ok());
     let small_blocks = store_with(HeaderLimits {
         max_block_pixels: 100,
         ..HeaderLimits::default()
     });
-    let result = Cog::open(&small_blocks, &location(&server, "jpeg.tif")).await;
-    assert!(result.is_err(), "{result:?}");
+    let result = Cog::open(&small_blocks, &location(&server, file)).await;
+    assert!(
+        matches!(result, Err(Error::LimitExceeded { .. })),
+        "{result:?}"
+    );
 }
 
 /// Headers that would make `async-tiff` reserve memory without end, loop or panic.
@@ -1100,6 +1245,39 @@ async fn it_refuses_a_read_beyond_the_decoded_limit() {
     );
 }
 
+/// Bands that share their blocks are decoded together: a read of one band counts them all.
+#[tokio::test]
+async fn it_counts_all_bands_of_shared_blocks_for_the_decoded_limit() {
+    let dir = tempfile::tempdir().unwrap();
+    let block = 256 * 256;
+    for (interleave, fits) in [("BAND", true), ("PIXEL", false)] {
+        let name = format!("{interleave}.tif");
+        let interleave = format!("INTERLEAVE={interleave}");
+        let options = ["TILED=YES", "BLOCKXSIZE=256", "BLOCKYSIZE=256", &interleave];
+        let noise = shifted(noise_u8);
+        let path = write_bands::<u8>(
+            dir.path(),
+            &name,
+            "GTiff",
+            (256, 256),
+            3,
+            noise,
+            &options,
+            None,
+            false,
+        );
+        let (_served, server) = serve(&[&path]);
+        // one band of a block, but not three
+        let store = store_with(HeaderLimits {
+            max_decoded_bytes_per_read: 2 * block,
+            ..HeaderLimits::default()
+        });
+        let cog = Cog::open(&store, &location(&server, &name)).await.unwrap();
+        let result = cog.read_blocks(&store, 0, 0, 0..1, 0..1).await;
+        assert_eq!(result.is_ok(), fits, "{name}: {:?}", result.err());
+    }
+}
+
 /// The parsing of the `GDAL_METADATA` tag.
 mod metadata {
     use super::super::header::metadata_items;
@@ -1211,7 +1389,7 @@ async fn it_reads_ahead_only_within_the_level_it_reads() {
     clippy::print_stderr,
     reason = "a measurement prints what it measured"
 )]
-async fn mosaic_view_and_zoom_in() {
+async fn it_measures_a_mosaic_view_and_zoom_in() {
     let Some(data) = std::env::var_os("GEOENGINE_BENCH_DATA") else {
         eprintln!("GEOENGINE_BENCH_DATA is not set");
         return;

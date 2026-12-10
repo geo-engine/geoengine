@@ -2,48 +2,28 @@
 //! read's pixels.
 
 use super::tiff_reader::{TiffReader, from_tiff};
+use crate::bytes::OpenFile;
 use crate::decode::DecodePool;
 use crate::error::{Error, InvalidSnafu, Result};
 use crate::raster::Pixels;
+use crate::store::{DecodedBlockKey, DecodedBlocks};
 use crate::to_usize;
 use async_tiff::decoder::{Decoder, DecoderRegistry};
 use async_tiff::error::{AsyncTiffError, AsyncTiffResult};
 use async_tiff::reader::{AsyncFileReader, Endianness};
 use async_tiff::tags::{Compression, PhotometricInterpretation, Predictor};
-use async_tiff::{DataType, ImageFileDirectory, TileByteRange, TypedArray};
+use async_tiff::{DataType, ImageFileDirectory, Tile, TileByteRange, TypedArray};
 use bytes::{Buf, Bytes};
+use futures::TryFutureExt;
 use std::io::Read;
 use std::sync::Arc;
 
-/// Inflates a block into a buffer of the block's size. The decoder of `async-tiff` starts with an
-/// empty buffer, which grows and is copied several times per block. The size also bounds what a
-/// block may inflate to.
-#[derive(Debug)]
-struct SizedDeflate(usize);
-
-impl Decoder for SizedDeflate {
-    fn decode_tile(
-        &self,
-        buffer: Bytes,
-        _: PhotometricInterpretation,
-        _: Option<&[u8]>,
-        _: u16,
-        _: u16,
-        _: Option<&[u32]>,
-    ) -> AsyncTiffResult<Vec<u8>> {
-        // writes into the reserved space as it is: no fill before, and never more than the size
-        let mut out = Vec::with_capacity(self.0);
-        flate2::Decompress::new(true)
-            .decompress_vec(&buffer, &mut out, flate2::FlushDecompress::Finish)
-            .map_err(std::io::Error::other)?;
-        Ok(out)
-    }
-}
-
-/// Unpacks an LZW, ZSTD or LZMA block into at most the block's size. The decoders of
-/// `async-tiff` unpack whatever a block holds, so that a small block could fill the memory.
+/// Unpacks a DEFLATE, LZW, ZSTD or LZMA block into a buffer of the block's size, and never more.
+/// The decoders of `async-tiff` unpack whatever a block holds, so that a small block could fill
+/// the memory, and start with an empty buffer, which grows and is copied several times per block.
 #[derive(Debug)]
 enum Bounded {
+    Deflate(usize),
     Lzw(usize),
     Zstd(usize),
     Lzma(usize),
@@ -59,10 +39,16 @@ impl Decoder for Bounded {
         _: u16,
         _: Option<&[u32]>,
     ) -> AsyncTiffResult<Vec<u8>> {
-        let (Self::Lzw(size) | Self::Zstd(size) | Self::Lzma(size)) = *self;
+        let (Self::Deflate(size) | Self::Lzw(size) | Self::Zstd(size) | Self::Lzma(size)) = *self;
         let mut out = Vec::with_capacity(size);
         let limit = size as u64;
         match self {
+            Self::Deflate(_) => {
+                // writes into the reserved space as it is: no fill before, and never more
+                flate2::Decompress::new(true)
+                    .decompress_vec(&buffer, &mut out, flate2::FlushDecompress::Finish)
+                    .map_err(std::io::Error::other)?;
+            }
             Self::Lzw(_) => {
                 // as async-tiff sets it up; stops when `out` is full
                 out.resize(size, 0);
@@ -160,12 +146,9 @@ fn decoders(ifd: &ImageFileDirectory, samples: usize) -> DecoderRegistry {
         some => some,
     };
     let mut registry = DecoderRegistry::default();
-    for compression in [Compression::Deflate, Compression::OldDeflate] {
-        registry
-            .as_mut()
-            .insert(compression, Box::new(SizedDeflate(block)));
-    }
-    let bounded: [(Compression, Box<dyn Decoder>); 4] = [
+    let bounded: [(Compression, Box<dyn Decoder>); 6] = [
+        (Compression::Deflate, Box::new(Bounded::Deflate(block))),
+        (Compression::OldDeflate, Box::new(Bounded::Deflate(block))),
         (
             Compression::PackBits,
             Box::new(PackBits {
@@ -200,6 +183,24 @@ pub(super) async fn fetch_and_decode(
     blocks: &[(u64, u64)],
     location: &str,
 ) -> Result<Vec<((u64, u64), TypedArray)>> {
+    let tiles = fetch(reader, ifd, blocks, location).await?;
+    let decoders = Arc::new(decoders(ifd, usize::from(ifd.samples_per_pixel())));
+    let decodes = tiles.into_iter().map(|tile| {
+        let block = (tile.x() as u64, tile.y() as u64);
+        decode_block(decode, decoders.clone(), tile, location)
+            .map_ok(move |decoded| (block, decoded))
+    });
+    futures::future::try_join_all(decodes).await
+}
+
+/// The stored ones of `blocks` of `ifd`, as they are in the file, with one read of the byte
+/// source.
+async fn fetch(
+    reader: &TiffReader,
+    ifd: &ImageFileDirectory,
+    blocks: &[(u64, u64)],
+    location: &str,
+) -> Result<Vec<Tile>> {
     let present: Vec<(usize, usize)> = blocks
         .iter()
         .map(|&(x, y)| (to_usize(x), to_usize(y)))
@@ -210,33 +211,109 @@ pub(super) async fn fetch_and_decode(
     if present.is_empty() {
         return Ok(Vec::new());
     }
-    let tiles = ifd
-        .fetch_tiles(&present, reader)
+    ifd.fetch_tiles(&present, reader)
         .await
-        .map_err(|e| from_tiff(location, e))?;
+        .map_err(|e| from_tiff(location, e))
+}
+
+/// Decodes `tile` on a blocking thread.
+async fn decode_block(
+    decode: &DecodePool,
+    decoders: Arc<DecoderRegistry>,
+    tile: Tile,
+    location: &str,
+) -> Result<TypedArray> {
+    decode
+        .run(1, move || {
+            tile.decode(&decoders).map(|array| array.into_inner().0)
+        })
+        .await
+        .ok_or_else(|| {
+            InvalidSnafu {
+                location: location.to_string(),
+                message: "a decode panicked".to_string(),
+            }
+            .build()
+        })?
+        .map_err(|e| from_tiff(location, e))
+}
+
+/// Decoded blocks by their column and row, each shared with the reads that need it too.
+pub(super) type SharedBlocks = Vec<((u64, u64), Arc<TypedArray>)>;
+
+/// Where the decoded blocks of an IFD are kept for the reads that share them.
+pub(super) struct Kept<'a> {
+    pub blocks: &'a DecodedBlocks,
+    /// the file of the IFD
+    pub file: &'a OpenFile,
+    pub level: usize,
+    /// whether the IFD is the level's mask
+    pub mask: bool,
+}
+
+impl Kept<'_> {
+    fn key(&self, block: (u64, u64)) -> DecodedBlockKey {
+        DecodedBlockKey {
+            location: self.file.location().clone(),
+            version: self.file.version().to_string(),
+            level: self.level,
+            mask: self.mask,
+            block,
+        }
+    }
+}
+
+/// As [`fetch_and_decode`], for blocks that several reads need: the bands of blocks interleaved
+/// by pixel, or a mask of several bands. With `kept`, a block is decoded once for them, also
+/// for reads at the same time, and only the blocks not kept are fetched.
+pub(super) async fn fetch_and_decode_shared(
+    reader: &TiffReader,
+    decode: &DecodePool,
+    ifd: &ImageFileDirectory,
+    blocks: &[(u64, u64)],
+    location: &str,
+    kept: Option<&Kept<'_>>,
+) -> Result<SharedBlocks> {
+    let Some(kept) = kept else {
+        let decoded = fetch_and_decode(reader, decode, ifd, blocks, location).await?;
+        return Ok(decoded
+            .into_iter()
+            .map(|(block, decoded)| (block, Arc::new(decoded)))
+            .collect());
+    };
+    let (mut decoded, mut missing) = (Vec::new(), Vec::new());
+    for &block in blocks {
+        match kept.blocks.get(&kept.key(block)).await {
+            Some(array) => decoded.push((block, array)),
+            None => missing.push(block),
+        }
+    }
+    let tiles = fetch(reader, ifd, &missing, location).await?;
     let decoders = Arc::new(decoders(ifd, usize::from(ifd.samples_per_pixel())));
     let decodes = tiles.into_iter().map(|tile| {
-        let location = location.to_string();
-        let decoders = decoders.clone();
         let block = (tile.x() as u64, tile.y() as u64);
-        async move {
-            let decoded = decode
-                .run(1, move || {
-                    tile.decode(&decoders).map(|array| array.into_inner().0)
-                })
-                .await
-                .ok_or_else(|| {
-                    InvalidSnafu {
-                        location: location.clone(),
-                        message: "a decode panicked".to_string(),
-                    }
-                    .build()
-                })?
-                .map_err(|e| from_tiff(&location, e))?;
-            Ok::<_, Error>((block, decoded))
-        }
+        let decoding = decode_block(decode, decoders.clone(), tile, location).map_ok(Arc::new);
+        kept.blocks
+            .try_get_with(kept.key(block), decoding)
+            .map_ok(move |array| (block, array))
+            .map_err(|error: Arc<Error>| (*error).clone())
     });
-    futures::future::try_join_all(decodes).await
+    decoded.extend(futures::future::try_join_all(decodes).await?);
+    Ok(decoded)
+}
+
+/// The bytes of a decoded block in memory.
+pub(crate) fn array_bytes(array: &TypedArray) -> usize {
+    macro_rules! bytes {
+        ($($variant:ident),*) => {
+            match array {
+                $(TypedArray::$variant(values) => size_of_val(values.as_slice()),)*
+            }
+        };
+    }
+    bytes!(
+        Bool, UInt8, UInt16, UInt32, UInt64, Int8, Int16, Int32, Int64, Float32, Float64
+    )
 }
 
 /// One band of a file that stores each band in blocks of its own (`PlanarConfiguration` 2).
@@ -348,7 +425,7 @@ pub(super) async fn fetch_and_decode_band(
 }
 
 /// The samples of `band` (from 0) of a decoded block whose pixels hold `bands` samples each.
-pub(super) fn band_samples(decoded: TypedArray, band: u16, bands: u16) -> TypedArray {
+pub(super) fn band_samples(decoded: &TypedArray, band: u16, bands: u16) -> TypedArray {
     fn every<T: Copy>(values: &[T], band: u16, bands: u16) -> Vec<T> {
         let (band, bands) = (usize::from(band), usize::from(bands));
         values.iter().skip(band).step_by(bands).copied().collect()
@@ -356,7 +433,7 @@ pub(super) fn band_samples(decoded: TypedArray, band: u16, bands: u16) -> TypedA
     macro_rules! pick {
         ($($variant:ident),*) => {
             match decoded {
-                $(TypedArray::$variant(values) => TypedArray::$variant(every(&values, band, bands)),)*
+                $(TypedArray::$variant(values) => TypedArray::$variant(every(values, band, bands)),)*
             }
         };
     }
@@ -596,7 +673,7 @@ mod tests {
                 }),
                 packbits,
             ),
-            (Box::new(SizedDeflate(SIZE)), deflate),
+            (Box::new(Bounded::Deflate(SIZE)), deflate),
         ];
         for (decoder, bomb) in bombs {
             assert!(bomb.len() < zeros.len() / 8, "{decoder:?}: a bomb");

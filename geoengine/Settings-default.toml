@@ -72,13 +72,18 @@ tile_shape_pixels_y = 512
 # or GDAL_HTTP_* variables of the server's environment: a file over HTTP(S) that needs them is
 # denied, not passed on to GDAL. State the credentials in the GDAL config options instead, or
 # leave the format out here.
+# A remote file is read only with GDAL_DISABLE_READDIR_ON_OPEN=EMPTY_DIR among the dataset's or the
+# workers' GDAL config options (the default of `[gdal_process_pool.worker.gdal_config_options]`):
+# without it GDAL looks for files next to a raster (overviews, masks, world files) and reads them
+# with it, which this reader does only for local files. It also follows
+# GTIFF_HONOUR_NEGATIVE_SCALEY as GDAL does; a dataset's value of an option goes before the workers'.
 formats = []
 # threads that decode blocks at the same time, over all reads of the server; 0 = one per core.
 # Further decodes wait. A JPEG 2000 decode counts with its jp2.decode_threads.
 decode_threads = 0
 # how long a file this reader cannot read is read with GDAL before it is tried again
 fallback_ttl_seconds = 3600
-# files whose header is kept in memory, and files the reader turned down that it remembers
+# files the reader turned down that it remembers
 remembered_files = 4096
 # whether it also reads local files (plain paths, not GDAL's /vsizip/ and the like) of the listed
 # formats. Block reads send it local files only with `[cache] block_reads = "on"`; with "auto",
@@ -93,6 +98,9 @@ size_in_mb = 2048
 chunk_kb = 64
 # how long a file's version (its ETag) is trusted before the next read checks it
 version_check_seconds = 60
+# memory for the headers of files, per format: where a file's blocks or tiles are. A header of a
+# Sentinel-2 file takes some KiB; the least recently used ones leave when the memory is full.
+headers_in_mb = 64
 
 # the requests to the stores
 [raster.native_reader.requests]
@@ -128,7 +136,10 @@ rate_limit_pause_ms = 1000
 # megabytes of all requests under way together, which bounds the memory of downloads; further
 # requests wait
 max_download_mb = 256
-# the most one read may download, and the most it may decode to; reads beyond fail
+# the most one read may download, and the most it may decode to. The download counts what the
+# read's own requests ask for, read-ahead included, not only the bytes of its blocks; the decoded
+# size counts all bands of blocks that hold several. A read beyond is left to GDAL; the next read
+# of the file is the reader's again.
 max_read_mb = 256
 max_decoded_mb_per_read = 512
 # the most pixels a block of a file may have; files with larger blocks are read with GDAL
@@ -149,6 +160,11 @@ header_kb = 64
 # level of a Sentinel-2 COG is its first 0.6 MB, and a zoomed-out view of 64 files downloaded
 # 36 MB with the same requests instead of 124 MB; zooming in then costs up to one request more
 fetch_kb = 2048
+# Decoded blocks of files of several bands (e.g. RGB) kept in memory, next to the cache of
+# downloaded bytes: a block that holds all bands, or the mask of all bands, is decoded once, and the
+# reads of the other bands take it from here. Files that store each band in blocks of its own need
+# it only for their mask. 0 keeps none.
+decoded_cache_mb = 64
 
 [raster.native_reader.jp2]
 # what opening a JPEG 2000 file fetches of its start, where its main header and tile index are

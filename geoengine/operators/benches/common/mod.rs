@@ -811,8 +811,8 @@ impl QuotaCheck for NoQuota {
     }
 }
 
-/// The native raster reader as the server's default settings make it, with both formats on and
-/// every host trusted. `GEOENGINE_BENCH_NATIVE_CACHE_MB`, `GEOENGINE_BENCH_CONNECTIONS`,
+/// The native raster reader as the server's settings make it, with both formats on and every
+/// host trusted. `GEOENGINE_BENCH_NATIVE_CACHE_MB`, `GEOENGINE_BENCH_CONNECTIONS`,
 /// `GEOENGINE_BENCH_DECODE_THREADS` and `GEOENGINE_BENCH_JP2_THREADS` change its byte cache,
 /// connections per host, decode threads in all and threads per JPEG 2000 decode;
 /// `GEOENGINE_BENCH_COG_FETCH_KB` and `GEOENGINE_BENCH_JP2_FETCH_KB` what a miss of a COG or JPEG
@@ -859,9 +859,10 @@ pub fn native_reader() -> Arc<geoengine_operators::source::native_read::NativeRa
                 max_decoded_bytes_per_read: 512 * MIB,
                 max_header_values: 1024 * 1024,
             },
-            header_cache_entries: 4096,
+            header_cache_bytes: 64 * MIB,
             decode_threads: env_number("GEOENGINE_BENCH_DECODE_THREADS", 0) as usize,
             jp2_decoded_tiles_bytes: env_number("GEOENGINE_BENCH_JP2_DECODED_MB", 64) * MIB,
+            cog_decoded_blocks_bytes: env_number("GEOENGINE_BENCH_COG_DECODED_MB", 64) * MIB,
         },
         jp2_decoding: Jp2Decoding {
             threads: std::num::NonZeroU16::new(env_number("GEOENGINE_BENCH_JP2_THREADS", 4) as u16)
@@ -869,9 +870,24 @@ pub fn native_reader() -> Arc<geoengine_operators::source::native_read::NativeRa
             trusted_hosts: vec!["*".to_string()],
         },
         fallback_ttl: Duration::from_secs(3600),
+        remembered_files: 4096,
         local_files: false,
     };
-    Arc::new(NativeRasterReader::new(&config, std::iter::empty()))
+    // the workers' options as the server hands them to the reader: without
+    // `GDAL_DISABLE_READDIR_ON_OPEN=EMPTY_DIR` it leaves every remote file to GDAL
+    let worker_options: HashMap<String, String> = setting(
+        &settings(),
+        "gdal_process_pool.worker.gdal_config_options",
+        HashMap::new(),
+    );
+    let worker_options: Vec<(String, String)> = worker_options
+        .into_iter()
+        .map(|(name, value)| (name.to_ascii_uppercase(), value))
+        .collect();
+    Arc::new(NativeRasterReader::new(
+        &config,
+        worker_options.iter().map(|(name, value)| (name, value)),
+    ))
 }
 
 /// The number in the environment variable `name`, or `default`.

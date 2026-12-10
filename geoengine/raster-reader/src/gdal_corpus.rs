@@ -386,7 +386,7 @@ const NO_GDAL: &str = "no-gdal";
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 16)]
 #[allow(clippy::print_stdout, reason = "the test reports what it found")]
-async fn gdal_corpus() {
+async fn it_reads_the_files_of_gdals_tests_as_gdal_does_or_refuses_them() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("test_data/gdal_autotest");
     let (files_dir, list) = (dir.join("files"), dir.join("expected.tsv"));
     let server = Arc::new(RangeServer::start(files_dir.clone(), Duration::ZERO));
@@ -418,13 +418,19 @@ async fn gdal_corpus() {
                 problems.push(format!("{how}, {name}: {outcome:?}"));
                 continue;
             };
-            let listed = expected.get(name).map(|(k, r)| (k.as_str(), r.as_str()));
+            let listed = expected.get(name).map(|(k, r)| (k.as_str(), stable(r)));
             let compared = listed.is_none_or(|(k, _)| k != NO_GDAL) && kind != NO_GDAL;
-            if !bless && (listed.is_none() || (compared && listed != Some((kind, reason)))) {
+            let same = listed == Some((kind, stable(reason)));
+            if !bless && (listed.is_none() || (compared && !same)) {
                 problems.push(format!(
                     "{how}, {name}: {kind} {reason}, but the list says {listed:?}"
                 ));
             }
+        }
+        if !bless {
+            let read = |name: &&String| outcomes.iter().any(|(read, _)| read == *name);
+            let gone = expected.keys().filter(|name| !read(name));
+            problems.extend(gone.map(|name| format!("{how}, {name}: listed, but not a file")));
         }
         if bless && remote && problems.is_empty() {
             let lines: Vec<String> = outcomes
@@ -442,6 +448,13 @@ async fn gdal_corpus() {
         list.display(),
         problems.join("\n")
     );
+}
+
+/// The part of a refusal's reason that is the same in every run. A file of several broken blocks
+/// is refused for the one that fails first, and they are decoded at the same time: the lengths in
+/// that message vary.
+fn stable(reason: &str) -> &str {
+    reason.split("Got data length").next().unwrap_or("")
 }
 
 /// What becomes of every file below `files_dir`, read over HTTP from `server` or from the disk,

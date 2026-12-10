@@ -43,6 +43,7 @@ use crate::store::DecodedTileKey;
 use crate::to_usize;
 use crate::{RasterFile, RasterStore};
 use bytes::Bytes;
+use snafu::ensure;
 use std::ops::Range;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, OnceLock};
@@ -62,8 +63,10 @@ pub struct Jp2 {
     file: OpenFile,
     header: Header,
     main: MainHeader,
-    /// the file from offset 0 to its first tile-part: the boxes and the main header
+    /// the codestream from its start, at `main_base` in the file, to its first tile-part: the
+    /// main header
     main_bytes: Bytes,
+    main_base: u64,
     /// start and length of each tile's first tile-part, once known
     parts: Box<[OnceLock<PartAt>]>,
     /// with a tile index: start and length of every tile-part of each tile, in file order
@@ -74,7 +77,7 @@ pub struct Jp2 {
     most_parts: AtomicU32,
     /// the offset of the codestream's end marker, where a last tile-part without length ends
     eoc: u64,
-    /// the component that is the alpha band, which GDAL also reads as mask of the other bands
+    /// the component that is the alpha band; the mask of the other bands if the header says so
     alpha: Option<u16>,
 }
 
@@ -122,6 +125,13 @@ impl Jp2 {
         &self.file
     }
 
+    /// The bytes its header takes in memory, about: the main header and the tiles' positions.
+    pub(crate) fn header_bytes(&self) -> u64 {
+        let position = size_of::<OnceLock<PartAt>>() + size_of::<Positions>();
+        let indexed = self.indexed.iter().flatten().map(Vec::len).sum::<usize>();
+        (self.main_bytes.len() + self.parts.len() * position + indexed * size_of::<PartAt>()) as u64
+    }
+
     /// Reads and checks the main header of `file`. With a tile index, the tiles' positions come
     /// with it; without, reads search for them.
     async fn parse(source: &ByteSource, file: OpenFile, limits: HeaderLimits) -> Result<Self> {
@@ -130,7 +140,7 @@ impl Jp2 {
         let size = file.size();
         let mut have = Bytes::new();
         let mut want = file.fetch().open_bytes.min(size);
-        let (main, eoc) = loop {
+        let (main, main_base, eoc) = loop {
             if want > size {
                 return invalid(&location, "the file ends inside its header");
             }
@@ -146,7 +156,9 @@ impl Jp2 {
             };
             match index::main_header(&location, &have, 0, codestream.start, limits)? {
                 // the codestream ends with its end marker
-                Parse::Done(main) => break (main, codestream.end.saturating_sub(2)),
+                Parse::Done(main) => {
+                    break (main, codestream.start, codestream.end.saturating_sub(2));
+                }
                 Parse::Need(n) => want = n.max(want * 2).min(size.max(n)),
             }
         };
@@ -165,24 +177,13 @@ impl Jp2 {
         let parts: Box<[OnceLock<PartAt>]> = (0..tiles).map(|_| OnceLock::new()).collect();
         let main_end = usize::try_from(main.first_tile_part).unwrap_or(usize::MAX);
         let indexed = match &main.tile_parts {
-            Some(index) => {
-                let mut by_tile = vec![Vec::new(); tiles];
-                let mut at = main.first_tile_part;
-                for &(tile, length) in index {
-                    let Some(of_tile) = by_tile.get_mut(usize::from(tile)) else {
-                        return invalid(
-                            &location,
-                            &format!("a tile-part of tile {tile}, beyond the tiles"),
-                        );
-                    };
-                    of_tile.push(PartAt { start: at, length });
-                    at += u64::from(length);
-                }
-                if at > size || by_tile.iter().any(Vec::is_empty) {
-                    return invalid(&location, "a tile index that does not fit the file");
-                }
-                Some(by_tile.into_boxed_slice())
-            }
+            Some(index) => Some(indexed(
+                &location,
+                index,
+                main.first_tile_part,
+                tiles,
+                size,
+            )?),
             None => None,
         };
         // the boxes before the codestream are in what was read to find it
@@ -191,6 +192,12 @@ impl Jp2 {
         if main.one_bit.is_some() && (main.one_bit != alpha || main.signed) {
             return unsupported(&location, "a 1-bit component that is not an alpha band");
         }
+        // As for any format (`GDALRasterBand::GetMaskBand`): GDAL takes an alpha band as the mask
+        // of the others only if it is the last of 2 or 4 bands of 8 or 16 bits. Any other alpha
+        // band is a band as the others.
+        let mask_is_alpha = alpha == Some(main.components - 1)
+            && matches!(main.components, 2 | 4)
+            && matches!(data_type, DataType::U8 | DataType::U16);
         let jp2 = Self {
             header: Header {
                 levels,
@@ -201,12 +208,16 @@ impl Jp2 {
                 geo_transform_of_negative_scale_y: None,
                 epsg: georeference.map(|g| g.epsg),
                 bands: main.components,
-                has_mask: alpha.is_some(),
-                mask_is_alpha: alpha.is_some(),
+                has_mask: mask_is_alpha,
+                mask_is_alpha,
                 metadata: Vec::new(),
             },
             // a copy: a slice would keep all that the open downloaded for as long as the header
-            main_bytes: Bytes::copy_from_slice(&have[..main_end.min(have.len())]),
+            main_bytes: Bytes::copy_from_slice(
+                have.get(to_usize(main_base)..main_end.min(have.len()))
+                    .unwrap_or_default(),
+            ),
+            main_base,
             parts,
             indexed,
             longest: AtomicU32::new(0),
@@ -230,19 +241,48 @@ impl Jp2 {
     }
 }
 
+/// The tile-parts of each of the `tiles` by a tile index (TLM), which lists the tile and length
+/// of every tile-part from `first` on, in a file of `size` bytes.
+fn indexed(
+    location: &str,
+    index: &[(u16, u32)],
+    first: u64,
+    tiles: usize,
+    size: u64,
+) -> Result<Box<[Positions]>> {
+    let mut by_tile = vec![Vec::new(); tiles];
+    let mut at = first;
+    for &(tile, length) in index {
+        let Some(of_tile) = by_tile.get_mut(usize::from(tile)) else {
+            return invalid(
+                location,
+                &format!("a tile-part of tile {tile}, beyond the tiles"),
+            );
+        };
+        of_tile.push(PartAt { start: at, length });
+        at += u64::from(length);
+    }
+    if at > size || by_tile.iter().any(Vec::is_empty) {
+        return invalid(location, "a tile index that does not fit the file");
+    }
+    Ok(by_tile.into_boxed_slice())
+}
+
 impl RasterFile for Jp2 {
     /// [`Error::Unsupported`] also for a store without a tile decoder. The positions of the
     /// file's tiles are kept with its header as reads find them.
     async fn open(store: &RasterStore, location: &Location) -> Result<Arc<Self>> {
-        if store.jp2_decoder.is_none() {
-            return UnsupportedSnafu {
+        ensure!(
+            store.jp2_decoder.is_some(),
+            UnsupportedSnafu {
                 what: format!("JPEG 2000 without a tile decoder ({location})"),
             }
-            .fail();
-        }
+        );
         let source = &store.source;
-        let open = |file| async move { Self::parse(source, file, store.limits).await };
-        store.jp2s.open(source, location, open).await
+        let file = source.open(location, store.jp2s.fetch).await?;
+        let version = file.version().to_string();
+        let parse = Self::parse(source, file, store.limits);
+        store.jp2s.header(location, version, parse).await
     }
 
     fn header(&self) -> &Header {
@@ -288,12 +328,12 @@ impl RasterFile for Jp2 {
             .saturating_mul(height)
             .saturating_mul(self.header.data_type.size() as u64)
             .saturating_mul(u64::from(self.header.bands));
-        if bytes > limits.max_decoded_bytes_per_read {
-            return LimitExceededSnafu {
+        ensure!(
+            bytes <= limits.max_decoded_bytes_per_read,
+            LimitExceededSnafu {
                 what: format!("a read of {width} by {height} pixels of {location}"),
             }
-            .fail();
-        }
+        );
         let mut stats = ReadStats::default();
         // the tiles of the read: its blocks, or with small tiles, whose blocks are not the
         // tiles, those in its area
@@ -340,7 +380,7 @@ impl RasterFile for Jp2 {
         let pixels = self.compose(&location, level, band, area, &decoded)?;
         // the alpha band is the mask of the others, and has none itself
         let mask = match self.alpha {
-            Some(alpha) if alpha != band => Some(opaque(
+            Some(alpha) if alpha != band && self.header.mask_is_alpha => Some(opaque(
                 &self.compose(&location, level, alpha, area, &decoded)?,
             )),
             _ => None,
@@ -370,7 +410,13 @@ impl Jp2 {
         tile: u32,
         reduce: u8,
     ) -> Result<Arc<DecodedTile>> {
-        let cut = index::cut_out(location, &self.main, &self.main_bytes, 0, parts);
+        let cut = index::cut_out(
+            location,
+            &self.main,
+            &self.main_bytes,
+            self.main_base,
+            parts,
+        );
         let (decoder, location_owned) = (decoder.clone(), location.to_string());
         let decoded = async move {
             let cut = cut?;
@@ -705,6 +751,8 @@ impl Jp2 {
         let mut widen = 0;
         // rounds whose window showed a tile-part; a round that widens searches the same place again
         let mut step = 0;
+        // the window of the round before: the same bytes show nothing new
+        let mut scanned = None;
         // each round finds a tile-part or widens, so this bounds a search through every one
         for _ in 0..tiles + 48 {
             if let Some(&found) = self.parts[tile].get() {
@@ -753,6 +801,14 @@ impl Jp2 {
             let end = (from + window).min(size);
             if from >= end {
                 break;
+            }
+            if scanned.replace((from, end)) == Some((from, end)) {
+                if step >= 2 * GUESSES {
+                    // the last way to look, from the nearest tile before, found no further one
+                    break;
+                }
+                step += 1;
+                continue;
             }
             let bytes = read_one(source, &self.file, from..end, stats).await?;
             if self.scan(location, &bytes, from)? {

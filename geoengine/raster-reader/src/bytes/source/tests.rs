@@ -327,6 +327,25 @@ async fn it_keeps_a_shared_download_when_one_reader_is_dropped() {
 }
 
 #[tokio::test]
+async fn it_keeps_a_shared_open_when_one_opener_is_dropped() {
+    let (_dir, server, _) = serve(Duration::from_millis(300));
+    let source = Arc::new(ByteSource::new(config()));
+    let location = location(&server, "a.bin");
+
+    let open = |source: Arc<ByteSource>, location: Location| {
+        tokio::spawn(async move { source.open(&location, FETCH).await })
+    };
+    let dropped = open(source.clone(), location.clone());
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    let kept = open(source.clone(), location);
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    dropped.abort();
+
+    kept.await.unwrap().unwrap();
+    assert_eq!(requests(&server), 1, "the request of the dropped opener");
+}
+
+#[tokio::test]
 async fn it_keeps_the_cache_within_its_size() {
     let (_dir, server, _) = serve(Duration::ZERO);
     let source = ByteSource::new(ByteSourceConfig {
@@ -451,6 +470,17 @@ async fn open_failing(
 async fn it_does_not_retry_a_missing_file() {
     let result = open_failing(404, 1, config()).await;
     assert!(matches!(result, Err(Error::NotFound { .. })), "{result:?}");
+}
+
+/// A server that answers a request for a range with the whole file: the file is one the reader
+/// does not support, so that its caller reads it otherwise.
+#[tokio::test]
+async fn it_leaves_a_server_without_ranges() {
+    let result = open_failing(200, 1, config()).await;
+    assert!(
+        matches!(result, Err(Error::Unsupported { .. })),
+        "{result:?}"
+    );
 }
 
 #[tokio::test]
@@ -1006,4 +1036,6 @@ fn it_takes_the_status_of_a_rate_limit_and_not_one_in_the_body() {
         None
     );
     assert_eq!(status("timed out"), None);
+    let shown = error("non-2xx status code: 400: <Token>secret</Token>").to_string();
+    assert!(shown.ends_with("status code: 400"), "{shown}");
 }

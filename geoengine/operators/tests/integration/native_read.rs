@@ -8,7 +8,6 @@ use geoengine_datatypes::util::NonZeroFiniteF64;
 use geoengine_operators::source::gdal_worker_process::{
     FileNotFoundHandling, GdalDatasetGeoTransform, GdalDatasetParameters,
 };
-use geoengine_operators::source::level_source::LevelSource;
 use geoengine_operators::source::native_read::{
     ByteSourceConfig, Fetch, HeaderLimits, Jp2Decoding, NativeFormat, NativeRasterReader,
     NativeReaderConfig, RasterStoreConfig, Retries,
@@ -70,15 +69,17 @@ fn config() -> NativeReaderConfig {
                 max_decoded_bytes_per_read: 512 * MIB,
                 max_header_values: 1024 * 1024,
             },
-            header_cache_entries: 4096,
+            header_cache_bytes: 64 << 20,
             decode_threads: 0,
             jp2_decoded_tiles_bytes: 64 << 20,
+            cog_decoded_blocks_bytes: 64 << 20,
         },
         jp2_decoding: Jp2Decoding {
             threads: NonZeroU16::MIN,
             trusted_hosts: Vec::new(),
         },
         fallback_ttl: Duration::from_secs(60),
+        remembered_files: 4096,
         local_files: false,
     }
 }
@@ -99,7 +100,11 @@ fn remote(url: &str) -> GdalDatasetParameters {
         no_data_value: None,
         properties_mapping: None,
         gdal_open_options: None,
-        gdal_config_options: None,
+        // without it, GDAL looks for files next to a remote file, and the reader leaves it to GDAL
+        gdal_config_options: Some(vec![(
+            "GDAL_DISABLE_READDIR_ON_OPEN".to_string(),
+            "EMPTY_DIR".to_string(),
+        )]),
         allow_alphaband_as_mask: true,
         retry: None,
     }
@@ -122,10 +127,12 @@ async fn it_reports_reads_requests_and_decodes_as_spans() {
     let server = RangeServer::start(test_data!("raster").into(), Duration::ZERO);
     let params = remote(&server.url("cloud_optimized_geotiff_from_stream_compressed.tiff"));
     let reader = NativeRasterReader::new(&config(), std::iter::empty());
-    let header = reader.raster_info(&params).await.unwrap().unwrap();
+    let target = reader.target(&params).unwrap();
+    let header = reader.raster_info(&target, &params).await.unwrap();
+    let header = header.unwrap();
     let window = GridBoundingBox2D::new([0, 0], [255, 255]).unwrap();
     let read = reader
-        .read_level::<u8>(&params, NonZeroUsize::MIN, window)
+        .read_level::<u8>(&target, &params, NonZeroUsize::MIN, window)
         .await
         .unwrap();
     assert!(read.is_some() && !header.levels.is_empty());

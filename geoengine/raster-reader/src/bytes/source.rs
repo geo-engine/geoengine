@@ -16,6 +16,7 @@ use dashmap::DashMap;
 use futures::FutureExt;
 use futures::future::Shared;
 use object_store::{GetOptions, GetRange, ObjectStore};
+use snafu::ensure;
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroUsize;
 use std::ops::Range;
@@ -280,15 +281,37 @@ impl ByteSource {
         };
         let version = if location.is_local() {
             // one `stat`, so that a file rewritten in place is never read with its old header
-            self.load_version(location, fetch.open_bytes).await?
+            self.stat(location).await?
         } else {
-            self.versions
-                .try_get_with(
-                    location.clone(),
-                    self.load_version(location, fetch.open_bytes),
-                )
-                .await
-                .map_err(|e| (*e).clone())?
+            let host = self.host(location);
+            let first_request = FirstRequest {
+                store: self.stores.store(location, self.config.retries, &host)?,
+                host,
+                location: location.clone(),
+                open_bytes: fetch.open_bytes,
+                budget: self.bytes_in_flight.clone(),
+                budget_kib: self.budget_kib,
+                chunks: self.chunks.clone(),
+                chunk_size: cs,
+            };
+            let versions = self.versions.clone();
+            // A task of its own, as the STAC caches load: the opens of a file share the request,
+            // and one of them dropped mid-request must neither end it for the others nor keep its
+            // connection while nothing polls it.
+            let shared = async move {
+                let key = first_request.location.clone();
+                versions.try_get_with(key, first_request.send()).await
+            };
+            match tokio::spawn(shared.in_current_span()).await {
+                Ok(version) => version.map_err(|e| (*e).clone())?,
+                Err(_) => {
+                    return TransientSnafu {
+                        location: location.to_string(),
+                        message: "the request that opens the file failed".to_string(),
+                    }
+                    .fail();
+                }
+            }
         };
         Ok(OpenFile {
             id: Arc::new(FileId {
@@ -302,72 +325,21 @@ impl ByteSource {
         })
     }
 
-    async fn load_version(&self, location: &Location, open_bytes: u64) -> Result<Arc<FileVersion>> {
-        let host = self.host(location);
-        let store = self.stores.store(location, self.config.retries, &host)?;
-        let store_error = |e: object_store::Error| Error::from_store(location, e);
-        if location.is_local() {
-            let meta = store
-                .get_opts(
-                    &location.path,
-                    GetOptions {
-                        head: true,
-                        ..GetOptions::default()
-                    },
-                )
-                .await
-                .map_err(store_error)?
-                .meta;
-            return Ok(Arc::new(version_of(&meta)));
-        }
-
-        let span = tracing::debug_span!(
-            "raster_reader_request",
-            file = %location,
-            offset = 0,
-            bytes = open_bytes,
-            wait_ms = Empty,
-        );
-        let (version, bytes) = async {
-            let waiting = Instant::now();
-            // an open always has a reader and no deadline
-            let connection = host.connection(|| true, None).await.ok().flatten();
-            let request = || async {
-                // with the connection, as a download takes it
-                let budget = self.budget(open_bytes).await;
-                tracing::Span::current().record("wait_ms", millis(waiting));
-                let options = GetOptions {
-                    range: Some(GetRange::Bounded(0..open_bytes)),
-                    ..GetOptions::default()
-                };
-                let result = store
-                    .get_opts(&location.path, options)
-                    .await
-                    .map_err(store_error)?;
-                let version = Arc::new(version_of(&result.meta));
-                let bytes = body(result, open_bytes.min(version.size), location).await?;
-                drop(budget);
-                Ok::<_, Error>((version, bytes))
-            };
-            host.send(connection, request).await
-        }
-        .instrument(span)
-        .await?;
-
-        let id = Arc::new(FileId {
-            location: location.clone(),
-            tag: version.tag.clone(),
-        });
-        let complete = u64::try_from(bytes.len()).unwrap_or(u64::MAX) >= version.size;
-        for (index, chunk) in bytes.chunks(to_usize(self.config.chunk_size)).enumerate() {
-            // a short chunk is complete only at the end of the file
-            if chunk.len() == to_usize(self.config.chunk_size) || complete {
-                self.chunks
-                    .insert((id.clone(), index as u64), Bytes::copy_from_slice(chunk))
-                    .await;
-            }
-        }
-        Ok(version)
+    /// The version of a local file.
+    async fn stat(&self, location: &Location) -> Result<Arc<FileVersion>> {
+        let store = self
+            .stores
+            .store(location, self.config.retries, &self.host(location))?;
+        let head = GetOptions {
+            head: true,
+            ..GetOptions::default()
+        };
+        let meta = store
+            .get_opts(&location.path, head)
+            .await
+            .map_err(|e| Error::from_store(location, e))?
+            .meta;
+        Ok(Arc::new(version_of(&meta)))
     }
 
     /// The bytes of `ranges` of `file`, clamped to its size, and what reading them cost.
@@ -387,12 +359,12 @@ impl ByteSource {
         let total = ranges
             .iter()
             .fold(0_u64, |sum, r| sum.saturating_add(r.end - r.start));
-        if total > self.config.max_bytes_per_read {
-            return LimitExceededSnafu {
+        ensure!(
+            total <= self.config.max_bytes_per_read,
+            LimitExceededSnafu {
                 what: format!("a read of {total} bytes"),
             }
-            .fail();
-        }
+        );
         if file.location().is_local() {
             return self.read_local(file, &ranges).await;
         }
@@ -518,12 +490,12 @@ impl ByteSource {
             }
             self.in_flight
                 .remove_if(&file.id, |_, downloads| downloads.is_empty());
-            if planned > self.config.max_bytes_per_read {
-                return LimitExceededSnafu {
+            ensure!(
+                planned <= self.config.max_bytes_per_read,
+                LimitExceededSnafu {
                     what: format!("a read that downloads {planned} bytes"),
                 }
-                .fail();
-            }
+            );
         }
         Ok((have, pending))
     }
@@ -736,19 +708,84 @@ impl ByteSource {
         self.host(location).rate_limits()
     }
 
-    async fn budget(&self, bytes: u64) -> Option<tokio::sync::OwnedSemaphorePermit> {
-        let permits = kib(bytes).min(self.budget_kib);
-        self.bytes_in_flight
-            .clone()
-            .acquire_many_owned(permits)
-            .await
-            .ok()
-    }
-
     #[cfg(test)]
     async fn cached_bytes(&self) -> u64 {
         self.chunks.run_pending_tasks().await;
         self.chunks.weighted_size()
+    }
+}
+
+/// The first request of a remote file: it tells the file's version and brings the first bytes.
+/// Owns what it needs, so that it runs as a task.
+struct FirstRequest {
+    store: Arc<dyn ObjectStore>,
+    host: Arc<Host>,
+    location: Location,
+    open_bytes: u64,
+    budget: Arc<Semaphore>,
+    /// all permits of `budget`: a request asks for at most these
+    budget_kib: u32,
+    chunks: moka::future::Cache<ChunkKey, Bytes>,
+    chunk_size: u64,
+}
+
+impl FirstRequest {
+    /// Sends the request, caches the bytes as chunks and returns the version.
+    async fn send(self) -> Result<Arc<FileVersion>> {
+        let (location, open_bytes) = (&self.location, self.open_bytes);
+        let span = tracing::debug_span!(
+            "raster_reader_request",
+            file = %location,
+            offset = 0,
+            bytes = open_bytes,
+            wait_ms = Empty,
+        );
+        let (version, bytes) = async {
+            let waiting = Instant::now();
+            // an open always has a reader and no deadline
+            let connection = self.host.connection(|| true, None).await.ok().flatten();
+            let request = || async {
+                // with the connection, as a download takes it
+                let budget = self
+                    .budget
+                    .clone()
+                    .acquire_many_owned(kib(open_bytes).min(self.budget_kib))
+                    .await
+                    .ok();
+                tracing::Span::current().record("wait_ms", millis(waiting));
+                let options = GetOptions {
+                    range: Some(GetRange::Bounded(0..open_bytes)),
+                    ..GetOptions::default()
+                };
+                let result = self
+                    .store
+                    .get_opts(&location.path, options)
+                    .await
+                    .map_err(|e| Error::from_store(location, e))?;
+                let version = Arc::new(version_of(&result.meta));
+                let bytes = body(result, open_bytes.min(version.size), location).await?;
+                drop(budget);
+                Ok::<_, Error>((version, bytes))
+            };
+            self.host.send(connection, request).await
+        }
+        .instrument(span)
+        .await?;
+
+        let id = Arc::new(FileId {
+            location: location.clone(),
+            tag: version.tag.clone(),
+        });
+        let complete = u64::try_from(bytes.len()).unwrap_or(u64::MAX) >= version.size;
+        for (index, chunk) in bytes.chunks(to_usize(self.chunk_size)).enumerate() {
+            // a short chunk is complete only at the end of the file
+            if chunk.len() == to_usize(self.chunk_size) || complete {
+                self.chunks
+                    .insert((id.clone(), index as u64), Bytes::copy_from_slice(chunk))
+                    .await;
+            }
+        }
+        Ok(version)
     }
 }
 

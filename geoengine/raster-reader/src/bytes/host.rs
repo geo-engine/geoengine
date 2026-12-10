@@ -225,7 +225,14 @@ impl Host {
         }
         // with the connection under the gate, the turn is when the request is sent; requests
         // in flight never wait for the gate, so they free the connections
-        let connection = self.connections.clone().acquire_owned().await.ok();
+        let free = self.connections.clone().acquire_owned();
+        let connection = match deadline {
+            Some(deadline) => tokio::time::timeout_at(deadline, free)
+                .await
+                .map_err(|_| NoTurn::Deadline)?
+                .ok(),
+            None => free.await.ok(),
+        };
         self.pace().sent(Instant::now());
         drop(gate);
         Ok(connection)

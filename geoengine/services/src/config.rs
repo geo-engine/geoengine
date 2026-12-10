@@ -885,12 +885,12 @@ pub struct NativeRasterReader {
     pub fallback_ttl_seconds: u64,
     /// whether it also reads local files, which block reads send it with `block_reads = "on"`
     pub local_files: bool,
-    /// files whose header is kept, and files the reader turned down that it remembers
+    /// files the reader turned down that it remembers
     pub remembered_files: u64,
     pub cache: NativeReaderCache,
     pub requests: NativeReaderRequests,
     pub limits: NativeReaderLimits,
-    pub cog: NativeReaderFetch,
+    pub cog: NativeReaderCog,
     pub jp2: NativeReaderJp2,
 }
 
@@ -902,6 +902,8 @@ pub struct NativeReaderCache {
     pub chunk_kb: u64,
     /// how long a file's version is trusted before it is checked again
     pub version_check_seconds: u64,
+    /// memory for the headers of files, per format
+    pub headers_in_mb: u64,
 }
 
 /// The requests to the stores (`[raster.native_reader.requests]`).
@@ -942,28 +944,29 @@ pub struct NativeReaderLimits {
     pub max_header_values: u64,
 }
 
-/// What the reads of a format fetch (`[raster.native_reader.cog]`).
+/// How COGs are read (`[raster.native_reader.cog]`).
 #[derive(Debug, Deserialize, Clone, Copy)]
-pub struct NativeReaderFetch {
+pub struct NativeReaderCog {
     /// what an open fetches of a file's start, where its header is
     pub header_kb: u64,
     /// the least a miss of a read downloads
     pub fetch_kb: u64,
+    /// decoded blocks of files of several bands that are kept, so that a block's bands decode once
+    pub decoded_cache_mb: u64,
 }
 
-impl From<NativeReaderFetch> for Fetch {
-    fn from(fetch: NativeReaderFetch) -> Self {
-        Self {
-            open_bytes: fetch.header_kb * 1024,
-            miss_bytes: fetch.fetch_kb * 1024,
-        }
+/// What the reads of a format fetch.
+fn fetch(header_kb: u64, fetch_kb: u64) -> Fetch {
+    Fetch {
+        open_bytes: header_kb * 1024,
+        miss_bytes: fetch_kb * 1024,
     }
 }
 
 /// How JPEG 2000 files are read (`[raster.native_reader.jp2]`).
 #[derive(Debug, Deserialize, Clone)]
 pub struct NativeReaderJp2 {
-    // not a flattened `NativeReaderFetch`: serde's flatten does not take numbers from environment
+    // not a flattened struct shared with the COGs: serde's flatten does not take numbers from environment
     // variables, which are strings
     /// what an open fetches of a file's start, where its main header and tile index are
     pub header_kb: u64,
@@ -996,6 +999,7 @@ impl NativeRasterReader {
         };
         let at_least_one = [
             ("remembered_files", self.remembered_files),
+            ("cache.headers_in_mb", self.cache.headers_in_mb),
             ("cache.chunk_kb", self.cache.chunk_kb),
             ("requests.max_size_in_mb", self.requests.max_size_in_mb),
             ("limits.max_download_mb", self.limits.max_download_mb),
@@ -1013,6 +1017,13 @@ impl NativeRasterReader {
         ];
         if let Some((name, _)) = at_least_one.iter().find(|(_, value)| *value == 0) {
             return invalid(format!("{name} must be at least 1"));
+        }
+        // a host is compared without its scheme, so such an entry would never match
+        let with_scheme = |host: &&String| host.contains("://") && !host.starts_with("s3://");
+        if let Some(host) = self.jp2.trusted_hosts.iter().find(with_scheme) {
+            return invalid(format!(
+                "jp2.trusted_hosts: `{host}` must be a host without a scheme, `s3://bucket`, `*` or `local`"
+            ));
         }
         let chunk_kb = self.cache.chunk_kb;
         for (name, mb) in [
@@ -1059,26 +1070,24 @@ impl NativeRasterReader {
                         rate_limit_pause: Duration::from_millis(self.requests.rate_limit_pause_ms),
                     },
                 },
-                cog: self.cog.into(),
-                jp2: NativeReaderFetch {
-                    header_kb: self.jp2.header_kb,
-                    fetch_kb: self.jp2.fetch_kb,
-                }
-                .into(),
+                cog: fetch(self.cog.header_kb, self.cog.fetch_kb),
+                jp2: fetch(self.jp2.header_kb, self.jp2.fetch_kb),
                 limits: HeaderLimits {
                     max_block_pixels: self.limits.max_block_pixels,
                     max_decoded_bytes_per_read: self.limits.max_decoded_mb_per_read * MB,
                     max_header_values: self.limits.max_header_values,
                 },
-                header_cache_entries: self.remembered_files,
+                header_cache_bytes: self.cache.headers_in_mb * MB,
                 decode_threads: self.decode_threads,
                 jp2_decoded_tiles_bytes: self.jp2.decoded_cache_mb * MB,
+                cog_decoded_blocks_bytes: self.cog.decoded_cache_mb * MB,
             },
             jp2_decoding: Jp2Decoding {
                 threads: self.jp2.decode_threads,
                 trusted_hosts: self.jp2.trusted_hosts.clone(),
             },
             fallback_ttl: Duration::from_secs(self.fallback_ttl_seconds),
+            remembered_files: self.remembered_files,
             local_files: self.local_files,
         };
         Some(Arc::new(native_read::NativeRasterReader::new(
@@ -1450,6 +1459,7 @@ mod tests {
         let reader: NativeRasterReader = config.get(NativeRasterReader::KEY).unwrap();
         assert_eq!((reader.jp2.fetch_kb, reader.jp2.header_kb), (512, 32));
         assert_eq!(reader.jp2.decoded_cache_mb, 64);
+        assert_eq!(reader.cog.decoded_cache_mb, 64);
         assert_eq!(reader.cog.fetch_kb, 256);
     }
 
@@ -1773,6 +1783,16 @@ mod tests {
         assert!(settings.validate().is_err());
         settings.limits.max_download_mb = 256;
         assert!(settings.validate().is_ok(), "the default settings");
+
+        for (host, valid) in [
+            ("eodata.example:443", true),
+            ("s3://bucket", true),
+            ("*", true),
+            ("https://eodata.example", false),
+        ] {
+            settings.jp2.trusted_hosts = vec![host.to_string()];
+            assert_eq!(settings.validate().is_ok(), valid, "{host}");
+        }
 
         settings.cache.chunk_kb = 0;
         assert!(settings.validate().is_err());

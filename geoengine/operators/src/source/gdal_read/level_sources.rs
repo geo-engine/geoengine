@@ -6,10 +6,8 @@
 
 use crate::source::gdal_worker_process::GdalDatasetParameters;
 use crate::source::gdal_worker_process::reader::GdalPoolReader;
-use crate::source::level_source::{
-    HeaderCache, LevelRead, LevelReadError, LevelSource, RasterInfo,
-};
-use crate::source::native_read::NativeRasterReader;
+use crate::source::level_source::{HeaderCache, LevelRead, LevelReadError, RasterInfo};
+use crate::source::native_read::{NativeRasterReader, Target};
 use gdal::raster::GdalType;
 use geoengine_datatypes::raster::{GridBoundingBox2D, Pixel};
 use num::FromPrimitive;
@@ -51,20 +49,21 @@ impl LevelSources {
         &self.headers
     }
 
-    /// The native reader, if `file` is one it reads.
-    fn native_for(&self, file: &GdalDatasetParameters) -> Option<&NativeRasterReader> {
-        self.native.as_deref().filter(|native| native.reads(file))
+    /// The native reader and `file` as it reads it, if `file` is one it reads.
+    fn native_for(&self, file: &GdalDatasetParameters) -> Option<(&NativeRasterReader, Target)> {
+        let native = self.native.as_deref()?;
+        Some((native, native.target(file)?))
     }
 
-    /// See [`LevelSource::raster_info`].
+    /// The file's header; `None` if the file is missing and its dataset counts that as no data.
     pub async fn raster_info(
         &self,
         file: &GdalDatasetParameters,
     ) -> Result<Option<RasterInfo>, LevelReadError> {
-        if let Some(native) = self.native_for(file) {
+        if let Some((native, target)) = self.native_for(file) {
             let listener = &**self.gdal.read_status_listener();
-            let read = Box::pin(native.raster_info(file));
-            match native.reporting_rate_limits(file, listener, read).await {
+            let read = Box::pin(native.raster_info(&target, file));
+            match native.reporting_rate_limits(&target, listener, read).await {
                 Err(LevelReadError::NotRead { file, source }) if self.gdal.has_workers() => {
                     not_read(&file, &*source);
                 }
@@ -83,18 +82,20 @@ impl LevelSources {
         self.gdal.raster_info(file).await
     }
 
-    /// See [`LevelSource::read_level`].
+    /// The pixels `window` of the level `factor` times coarser than the full resolution, at
+    /// native size and without resampling. `window` is in the level's pixels, in stored row
+    /// order. `None` if the file is missing and its dataset counts that as no data.
     pub async fn read_level<T: Pixel + GdalType + FromPrimitive>(
         &self,
         file: &GdalDatasetParameters,
         factor: NonZeroUsize,
         window: GridBoundingBox2D,
     ) -> Result<LevelRead<T>, LevelReadError> {
-        if let Some(native) = self.native_for(file) {
+        if let Some((native, target)) = self.native_for(file) {
             let listener = &**self.gdal.read_status_listener();
             // boxed: the futures of block reads that hold it stay small
-            let read = Box::pin(native.read_level(file, factor, window));
-            match native.reporting_rate_limits(file, listener, read).await {
+            let read = Box::pin(native.read_level(&target, file, factor, window));
+            match native.reporting_rate_limits(&target, listener, read).await {
                 Err(LevelReadError::NotRead { file, source }) if self.gdal.has_workers() => {
                     not_read(&file, &*source);
                 }
