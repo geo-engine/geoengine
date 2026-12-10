@@ -830,6 +830,69 @@ describe('TileLoader', () => {
         expect(signals[0].aborted).toBe(true);
     });
 
+    it('gives up on a tile whose query is obsolete before its request starts', () => {
+        const signals: AbortSignal[] = [];
+        stubHangingFetch(signals);
+        const onDiagnostic = vi.fn<(diagnostic: TileDiagnostic) => void>();
+        const obsolescence = AbortSignal.abort('resolution changed');
+
+        new TileLoader({
+            authHeaders: (): Record<string, string> => authHeaders,
+            abortWhen: (): AbortSignal => obsolescence,
+            onDiagnostic,
+        }).load(makeTile().tile, 'https://example.com/tile');
+
+        expect(signals.every((signal) => signal.aborted)).toBe(true);
+        expect(onDiagnostic).toHaveBeenCalledWith({event: 'aborted', tile: '0/0/0', reason: 'resolution changed'});
+    });
+
+    it('stops watching the query of a tile once the tile is loaded', async () => {
+        vi.stubGlobal('fetch', vi.fn().mockResolvedValue(imageResponse));
+        const onDiagnostic = vi.fn<(diagnostic: TileDiagnostic) => void>();
+        const obsolete = new Obsolescence();
+        const image = document.createElement('img');
+
+        new TileLoader({
+            authHeaders: (): Record<string, string> => authHeaders,
+            abortWhen: obsolete.signal,
+            onDiagnostic,
+        }).load(makeTile(image).tile, 'https://example.com/tile');
+        await vi.waitFor(() => expect(image.src).toContain('blob:tile'));
+        image.dispatchEvent(new Event('load'));
+
+        obsolete.abort('resolution changed');
+
+        expect(onDiagnostic).not.toHaveBeenCalledWith(expect.objectContaining({event: 'aborted'}));
+    });
+
+    it('watches the query of a tile only once across its retries', async () => {
+        vi.useFakeTimers();
+        const signals: AbortSignal[] = [];
+        const fetchMock = vi
+            .fn()
+            .mockResolvedValueOnce(unavailableResponse)
+            .mockImplementation((_url: string, init: RequestInit) => hangingRequest(signals, init));
+        vi.stubGlobal('fetch', fetchMock);
+        const onDiagnostic = vi.fn<(diagnostic: TileDiagnostic) => void>();
+        const obsolete = new Obsolescence();
+
+        const url = 'https://example.com/tile';
+        const {tile, load} = makeTile();
+        const loader = new TileLoader({authHeaders: (): Record<string, string> => authHeaders, abortWhen: obsolete.signal, onDiagnostic});
+        load.mockImplementation(() => loader.load(tile, url));
+
+        // fail once, so that the retry watches the same query again
+        loader.load(tile, url);
+        await vi.advanceTimersByTimeAsync(0);
+        await vi.advanceTimersByTimeAsync(1000);
+        expect(fetchMock).toHaveBeenCalledTimes(2);
+
+        obsolete.abort('resolution changed');
+
+        expect(signals[0].aborted).toBe(true);
+        expect(onDiagnostic.mock.calls.filter(([diagnostic]) => diagnostic.event === 'aborted')).toHaveLength(1);
+    });
+
     it('reports the aggregated state of all tiles', async () => {
         stubHangingFetch([]);
 
