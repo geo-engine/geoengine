@@ -8,7 +8,6 @@ mod header;
 mod tiff_reader;
 
 use crate::bytes::{ByteSource, Fetch, Location, OpenFile, ReadStats};
-use crate::decode::DecodePool;
 use crate::error::{Error, InvalidSnafu, LimitExceededSnafu, Result};
 use crate::raster::{Block, Header, HeaderLimits, Pixels};
 use crate::to_usize;
@@ -18,9 +17,10 @@ use async_tiff::metadata::{MetadataFetch, TiffMetadataReader};
 use async_tiff::reader::Endianness;
 use async_tiff::tags::PlanarConfiguration;
 use async_tiff::{ImageFileDirectory, TypedArray};
+pub(crate) use blocks::array_bytes;
 use blocks::{
-    Area, Band, band_samples, copy_block, copy_mask, fetch_and_decode, fetch_and_decode_band,
-    into_pixels,
+    Area, Band, Kept, SharedBlocks, band_samples, copy_block, copy_mask, fetch_and_decode,
+    fetch_and_decode_band, fetch_and_decode_shared, into_pixels,
 };
 use futures::FutureExt;
 use header::{Image, Role};
@@ -242,34 +242,52 @@ impl Cog {
     /// The decoded `blocks` of `band` (from 0) of `level`.
     async fn fetch_band(
         &self,
+        store: &RasterStore,
         reader: &TiffReader,
-        decode: &DecodePool,
-        level: &LevelIfds,
+        level: usize,
         band: u16,
         blocks: &[(u64, u64)],
-        location: &str,
     ) -> Result<Vec<((u64, u64), TypedArray)>> {
-        let ifd = &level.data;
+        let (ifds, decode) = (&self.ifds[level], &store.decode);
+        let location = self.file().location().to_string();
+        let ifd = &ifds.data;
         let bands = self.header.bands;
         if bands == 1 {
-            return fetch_and_decode(reader, decode, ifd, blocks, location).await;
+            return fetch_and_decode(reader, decode, ifd, blocks, &location).await;
         }
         if ifd.planar_configuration() != PlanarConfiguration::Planar {
-            // shortcut: bands interleaved by pixel are fetched and decoded whole for the read of
-            // each band; the byte cache shares the bytes, not the decode. Keep decoded blocks if
-            // such files are read often.
-            let decoded = fetch_and_decode(reader, decode, ifd, blocks, location).await?;
+            // a block holds all bands: the reads of the bands share its decode
+            let kept = self.kept(store, level, false);
+            let decoded =
+                fetch_and_decode_shared(reader, decode, ifd, blocks, &location, kept.as_ref())
+                    .await?;
             return Ok(decoded
                 .into_iter()
-                .map(|(block, all)| (block, band_samples(all, band, bands)))
+                .map(|(block, all)| (block, band_samples(&all, band, bands)))
                 .collect());
         }
         let band = Band {
             index: band,
-            endianness: self.files[level.data_file].endianness,
+            endianness: self.files[ifds.data_file].endianness,
             data_type: self.header.data_type,
         };
-        fetch_and_decode_band(reader, decode, ifd, &band, blocks, location).await
+        fetch_and_decode_band(reader, decode, ifd, &band, blocks, &location).await
+    }
+
+    /// Where the decoded blocks of the data or of the mask of `level` are kept, if the file has
+    /// several bands, whose reads share them.
+    fn kept<'a>(&'a self, store: &'a RasterStore, level: usize, mask: bool) -> Option<Kept<'a>> {
+        let ifds = &self.ifds[level];
+        let file = if mask { ifds.mask_file } else { ifds.data_file };
+        Some(Kept {
+            blocks: store
+                .cog_blocks
+                .as_ref()
+                .filter(|_| self.header.bands > 1)?,
+            file: &self.files[file].file,
+            level,
+            mask,
+        })
     }
 }
 
@@ -367,7 +385,7 @@ impl Cog {
             .clone()
             .flat_map(|by| x.clone().map(move |bx| (bx, by)))
             .collect();
-        let data = self.fetch_band(&reader, decode, ifds, band, &blocks, &location);
+        let data = self.fetch_band(store, &reader, level, band, &blocks);
         // the alpha band, the last one, is the mask of the others and has none itself
         let alpha = self.header.bands - 1;
         let mask = async {
@@ -375,14 +393,17 @@ impl Cog {
             match ifds.mask.as_ref().filter(|_| for_band) {
                 Some(ifd) => {
                     let reader = mask_reader.as_ref().unwrap_or(&reader);
-                    fetch_and_decode(reader, decode, ifd, &blocks, &location)
+                    let kept = self.kept(store, level, true);
+                    let kept = kept.as_ref();
+                    fetch_and_decode_shared(reader, decode, ifd, &blocks, &location, kept)
                         .await
                         .map(Some)
                 }
-                None if self.header.mask_is_alpha && band != alpha => self
-                    .fetch_band(&reader, decode, ifds, alpha, &blocks, &location)
-                    .await
-                    .map(Some),
+                None if self.header.mask_is_alpha && band != alpha => {
+                    let alpha = self.fetch_band(store, &reader, level, alpha, &blocks);
+                    let shared = |(block, decoded)| (block, Arc::new(decoded));
+                    Ok(Some(alpha.await?.into_iter().map(shared).collect()))
+                }
                 None => Ok(None),
             }
         };
@@ -404,7 +425,7 @@ impl Cog {
     fn compose(
         &self,
         mut data: Vec<((u64, u64), TypedArray)>,
-        mask: Option<Vec<((u64, u64), TypedArray)>>,
+        mask: Option<SharedBlocks>,
         area: &Area,
         location: &str,
     ) -> Result<Block> {

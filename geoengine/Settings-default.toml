@@ -152,6 +152,11 @@ header_kb = 64
 # level of a Sentinel-2 COG is its first 0.6 MB, and a zoomed-out view of 64 files downloaded
 # 36 MB with the same requests instead of 124 MB; zooming in then costs up to one request more
 fetch_kb = 2048
+# Decoded blocks of files of several bands (e.g. RGB) kept in memory, next to the cache of
+# downloaded bytes: a block that holds all bands, or the mask of all bands, is decoded once, and the
+# reads of the other bands take it from here. Files that store each band in blocks of its own need
+# it only for their mask. 0 keeps none.
+decoded_cache_mb = 64
 
 [raster.native_reader.jp2]
 # what opening a JPEG 2000 file fetches of its start, where its main header and tile index are

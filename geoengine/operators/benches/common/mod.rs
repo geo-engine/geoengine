@@ -862,6 +862,7 @@ pub fn native_reader() -> Arc<geoengine_operators::source::native_read::NativeRa
             header_cache_bytes: 64 * MIB,
             decode_threads: env_number("GEOENGINE_BENCH_DECODE_THREADS", 0) as usize,
             jp2_decoded_tiles_bytes: env_number("GEOENGINE_BENCH_JP2_DECODED_MB", 64) * MIB,
+            cog_decoded_blocks_bytes: env_number("GEOENGINE_BENCH_COG_DECODED_MB", 64) * MIB,
         },
         jp2_decoding: Jp2Decoding {
             threads: std::num::NonZeroU16::new(env_number("GEOENGINE_BENCH_JP2_THREADS", 4) as u16)

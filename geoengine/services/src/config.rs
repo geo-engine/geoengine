@@ -882,7 +882,7 @@ pub struct NativeRasterReader {
     pub cache: NativeReaderCache,
     pub requests: NativeReaderRequests,
     pub limits: NativeReaderLimits,
-    pub cog: NativeReaderFetch,
+    pub cog: NativeReaderCog,
     pub jp2: NativeReaderJp2,
 }
 
@@ -936,28 +936,29 @@ pub struct NativeReaderLimits {
     pub max_header_values: u64,
 }
 
-/// What the reads of a format fetch (`[raster.native_reader.cog]`).
+/// How COGs are read (`[raster.native_reader.cog]`).
 #[derive(Debug, Deserialize, Clone, Copy)]
-pub struct NativeReaderFetch {
+pub struct NativeReaderCog {
     /// what an open fetches of a file's start, where its header is
     pub header_kb: u64,
     /// the least a miss of a read downloads
     pub fetch_kb: u64,
+    /// decoded blocks of files of several bands that are kept, so that a block's bands decode once
+    pub decoded_cache_mb: u64,
 }
 
-impl From<NativeReaderFetch> for Fetch {
-    fn from(fetch: NativeReaderFetch) -> Self {
-        Self {
-            open_bytes: fetch.header_kb * 1024,
-            miss_bytes: fetch.fetch_kb * 1024,
-        }
+/// What the reads of a format fetch.
+fn fetch(header_kb: u64, fetch_kb: u64) -> Fetch {
+    Fetch {
+        open_bytes: header_kb * 1024,
+        miss_bytes: fetch_kb * 1024,
     }
 }
 
 /// How JPEG 2000 files are read (`[raster.native_reader.jp2]`).
 #[derive(Debug, Deserialize, Clone)]
 pub struct NativeReaderJp2 {
-    // not a flattened `NativeReaderFetch`: serde's flatten does not take numbers from environment
+    // not a flattened struct shared with the COGs: serde's flatten does not take numbers from environment
     // variables, which are strings
     /// what an open fetches of a file's start, where its main header and tile index are
     pub header_kb: u64,
@@ -1061,12 +1062,8 @@ impl NativeRasterReader {
                         rate_limit_pause: Duration::from_millis(self.requests.rate_limit_pause_ms),
                     },
                 },
-                cog: self.cog.into(),
-                jp2: NativeReaderFetch {
-                    header_kb: self.jp2.header_kb,
-                    fetch_kb: self.jp2.fetch_kb,
-                }
-                .into(),
+                cog: fetch(self.cog.header_kb, self.cog.fetch_kb),
+                jp2: fetch(self.jp2.header_kb, self.jp2.fetch_kb),
                 limits: HeaderLimits {
                     max_block_pixels: self.limits.max_block_pixels,
                     max_decoded_bytes_per_read: self.limits.max_decoded_mb_per_read * MB,
@@ -1075,6 +1072,7 @@ impl NativeRasterReader {
                 header_cache_bytes: self.cache.headers_in_mb * MB,
                 decode_threads: self.decode_threads,
                 jp2_decoded_tiles_bytes: self.jp2.decoded_cache_mb * MB,
+                cog_decoded_blocks_bytes: self.cog.decoded_cache_mb * MB,
             },
             jp2_decoding: Jp2Decoding {
                 threads: self.jp2.decode_threads,
@@ -1423,6 +1421,7 @@ mod tests {
         let reader: NativeRasterReader = config.get(NativeRasterReader::KEY).unwrap();
         assert_eq!((reader.jp2.fetch_kb, reader.jp2.header_kb), (512, 32));
         assert_eq!(reader.jp2.decoded_cache_mb, 64);
+        assert_eq!(reader.cog.decoded_cache_mb, 64);
         assert_eq!(reader.cog.fetch_kb, 256);
     }
 

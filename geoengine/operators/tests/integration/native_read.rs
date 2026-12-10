@@ -72,6 +72,7 @@ fn config() -> NativeReaderConfig {
             header_cache_bytes: 64 << 20,
             decode_threads: 0,
             jp2_decoded_tiles_bytes: 64 << 20,
+            cog_decoded_blocks_bytes: 64 << 20,
         },
         jp2_decoding: Jp2Decoding {
             threads: NonZeroU16::MIN,

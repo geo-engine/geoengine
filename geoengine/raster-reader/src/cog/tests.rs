@@ -1,7 +1,7 @@
 //! The COG reader against GDAL: every level of every test file must give GDAL's pixels and masks.
 //! Variants are written with GDAL at test time, so no binary fixtures are needed.
 
-use crate::bytes::{ByteSourceConfig, Fetch, Location, StoreOptions};
+use crate::bytes::{ByteSourceConfig, Fetch, Location, ReadStats, StoreOptions};
 use crate::raster::Block;
 use crate::raster::HeaderLimits;
 use crate::test_data::{location, serve, values};
@@ -978,6 +978,48 @@ async fn it_downloads_only_the_blocks_of_the_band_it_reads() {
     );
     let result = cog.read_blocks(&store, 4, 0, 0..1, 0..1).await;
     assert!(matches!(result, Err(Error::Invalid { .. })), "{result:?}");
+}
+
+/// The reads of the bands of blocks that hold all bands, and of their mask, share one decode: a
+/// second band needs no bytes of the file, and reads what it would read alone.
+#[tokio::test]
+async fn it_decodes_a_block_of_all_bands_once_for_the_reads_of_its_bands() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = write_bands::<u8>(
+        dir.path(),
+        "rgb_mask.tif",
+        "COG",
+        (1000, 700),
+        3,
+        shifted(noise_u8),
+        &["COMPRESS=LZW", "BLOCKSIZE=256", "OVERVIEWS=NONE"],
+        None,
+        true,
+    );
+    let (_served, server) = serve(&[&path]);
+    let location = location(&server, "rgb_mask.tif");
+    let store = store();
+    let cog = Cog::open(&store, &location).await.unwrap();
+    let alone = RasterStore::new(RasterStoreConfig {
+        cog_decoded_blocks_bytes: 0,
+        ..RasterStoreConfig::default()
+    });
+    let cog_alone = Cog::open(&alone, &location).await.unwrap();
+
+    let (first, stats) = cog.read_blocks(&store, 0, 0, 0..4, 0..3).await.unwrap();
+    assert!(stats.requests > 0 && first.mask.is_some());
+    // the downloaded bytes are gone: what the next bands read is decoded blocks
+    store.source.clear();
+    for band in 1..3 {
+        let (shared, stats) = cog.read_blocks(&store, band, 0, 0..4, 0..3).await.unwrap();
+        assert_eq!(stats, ReadStats::default(), "band {band}");
+        assert_eq!(shared, read_level(&alone, &cog_alone, band, 0).await);
+        assert_ne!(shared.pixels, first.pixels);
+    }
+    // of the bands' blocks and of the mask's
+    let kept = store.cog_blocks.as_ref().unwrap();
+    kept.run_pending_tasks().await;
+    assert_eq!(kept.entry_count(), 2 * 4 * 3);
 }
 
 #[tokio::test]
