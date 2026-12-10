@@ -1,6 +1,6 @@
 import {Signal, computed, inputBinding} from '@angular/core';
 import {Layer, VectorData} from '@geoengine/common';
-import {LAZY_PANELS} from '../panel/lazy-panels';
+import {PANELS} from '../panel/panels';
 import {ProjectService} from '../project/project.service';
 import {SheetContent, SheetService} from '../sheet/sheet.service';
 
@@ -11,7 +11,7 @@ export function openLayerDatatable(sheetService: SheetService, projectService: P
     sheetService.show({
         name: computed(() => projectService.layerState(layer.id)?.layer().name ?? layer.name),
         subtitle: layerDatatableSubtitle(projectService, layer),
-        component: LAZY_PANELS.dataTable,
+        component: PANELS.dataTable,
         bindings: [inputBinding('layer', () => layer)],
         id: layer.id,
         isRemoved: computed(() => projectService.layerState(layer.id) === undefined),
@@ -22,7 +22,7 @@ export function openLayerDatatable(sheetService: SheetService, projectService: P
  * Whether `content` is the data table of the layer with the id `layerId`.
  */
 export function isLayerDatatable(content: SheetContent | undefined, layerId: string): boolean {
-    return content?.component === LAZY_PANELS.dataTable && content.id === layerId;
+    return content?.component === PANELS.dataTable && content.id === layerId;
 }
 
 /**

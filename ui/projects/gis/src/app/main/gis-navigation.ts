@@ -6,7 +6,7 @@ import {
     NavigationComponent,
     OperatorListButtonGroups,
     OperatorListComponent,
-    LAZY_PANELS,
+    PANELS,
     PanelConfig,
     ProjectService,
 } from '@geoengine/core';
@@ -47,7 +47,7 @@ export function gisNavigation(): GisNavigation {
                 tooltip: 'Operators',
             },
             {
-                panelConfig: {component: LAZY_PANELS.plotList},
+                panelConfig: {component: PANELS.plotList},
                 icon: {type: 'icon', name: 'equalizer'},
                 tooltip: 'Plots',
             },
@@ -58,7 +58,7 @@ export function gisNavigation(): GisNavigation {
         ...(config.COMPONENTS.TASKS.AVAILABLE
             ? [
                   {
-                      panelConfig: {component: LAZY_PANELS.taskList},
+                      panelConfig: {component: PANELS.taskList},
                       icon: {type: 'icon', name: 'assignment'},
                       tooltip: 'Tasks',
                   } satisfies NavigationButton,
@@ -69,7 +69,7 @@ export function gisNavigation(): GisNavigation {
 
     const accountButtons: Array<NavigationButton> = [
         {
-            panelConfig: {component: LAZY_PANELS.workspaceSettings},
+            panelConfig: {component: PANELS.workspaceSettings},
             icon: {type: 'icon', name: 'settings'},
             tooltip: computed(() => {
                 const projectName = projectService.name();

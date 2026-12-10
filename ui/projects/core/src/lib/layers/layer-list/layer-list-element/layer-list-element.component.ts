@@ -38,7 +38,7 @@ import {openLayerDatatable} from '../../../datatable/layer-datatable';
 import {LayoutService} from '../../../layout.service';
 import {MapService} from '../../../map/map.service';
 import {ReadStatusService} from '../../../map/read-status.service';
-import {LAZY_PANELS} from '../../../panel/lazy-panels';
+import {PANELS} from '../../../panel/panels';
 import {LoadingState} from '../../../project/loading-state.model';
 import {ProjectService} from '../../../project/project.service';
 import {SheetService} from '../../../sheet/sheet.service';
@@ -170,7 +170,7 @@ export class LayerListElementComponent {
     showProvenance(layer: Layer): void {
         this.sheetService.show({
             name: computed(() => 'Provenance of ' + (this.projectService.layerState(layer.id)?.layer().name ?? layer.name)),
-            component: LAZY_PANELS.provenanceTable,
+            component: PANELS.provenanceTable,
             bindings: [inputBinding('layer', () => layer)],
             id: layer.id,
             isRemoved: computed(() => this.projectService.layerState(layer.id) === undefined),
@@ -184,7 +184,7 @@ export class LayerListElementComponent {
     }
 
     showSymbologyEditor(layer: Layer): void {
-        this.layoutService.setPanel({component: LAZY_PANELS.symbologyEditor, bindings: [inputBinding('layer', () => layer)]});
+        this.layoutService.setPanel({component: PANELS.symbologyEditor, bindings: [inputBinding('layer', () => layer)]});
     }
 
     copyWorkflowIdToClipboard(layer: Layer): void {
@@ -212,7 +212,7 @@ export class LayerListElementComponent {
     }
 
     showDownload(layer: Layer): void {
-        this.layoutService.setPanel({component: LAZY_PANELS.downloadLayer, bindings: [inputBinding('layer', () => layer)]});
+        this.layoutService.setPanel({component: PANELS.downloadLayer, bindings: [inputBinding('layer', () => layer)]});
     }
 }
 

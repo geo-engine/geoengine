@@ -4,7 +4,7 @@ import {MatIcon} from '@angular/material/icon';
 import {MatTooltip} from '@angular/material/tooltip';
 import {Time, TimeStepDuration} from '@geoengine/common';
 import {LayoutService} from '../../layout.service';
-import {LAZY_PANELS} from '../../panel/lazy-panels';
+import {PANELS} from '../../panel/panels';
 import {ProjectService} from '../../project/project.service';
 import {compactTimeString} from './compact-time';
 
@@ -40,7 +40,7 @@ export class SmallTimeInteractionComponent {
     });
 
     /** Whether the panel shows the time configuration */
-    readonly isTimeConfigOpen: Signal<boolean> = computed(() => this.layoutService.visiblePanel()?.component === LAZY_PANELS.timeConfig);
+    readonly isTimeConfigOpen: Signal<boolean> = computed(() => this.layoutService.visiblePanel()?.component === PANELS.timeConfig);
 
     async timeForward(): Promise<void> {
         const time = this.time();
@@ -64,6 +64,6 @@ export class SmallTimeInteractionComponent {
 
     /** Opens the time configuration, or closes it if it is open, like the buttons of the navigation */
     toggleTimeConfig(): void {
-        this.layoutService.setPanel(this.isTimeConfigOpen() ? undefined : {component: LAZY_PANELS.timeConfig});
+        this.layoutService.setPanel(this.isTimeConfigOpen() ? undefined : {component: PANELS.timeConfig});
     }
 }

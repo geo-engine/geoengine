@@ -1,6 +1,6 @@
 import {DestroyRef, effect, inject, untracked} from '@angular/core';
 import {Title} from '@angular/platform-browser';
-import {LAZY_PANELS, LayoutService, ProjectService, SheetService, isLayerDatatable, openLayerDatatable} from '@geoengine/core';
+import {PANELS, LayoutService, ProjectService, SheetService, isLayerDatatable, openLayerDatatable} from '@geoengine/core';
 import {AppConfig} from '../app-config.service';
 import {pageTitle} from './page-title';
 
@@ -26,7 +26,7 @@ export function openPlotListOnNewPlot(): void {
 
     effect(() => {
         if (projectService.plotAdditions() === plotAdditionsBefore) return;
-        untracked(() => layoutService.setPanel({component: LAZY_PANELS.plotList}));
+        untracked(() => layoutService.setPanel({component: PANELS.plotList}));
     });
 }
 

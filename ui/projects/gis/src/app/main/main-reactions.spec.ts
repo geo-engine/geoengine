@@ -3,15 +3,7 @@ import {TestBed} from '@angular/core/testing';
 import {Title} from '@angular/platform-browser';
 import {beforeEach, describe, expect, it, vi} from 'vitest';
 import {Layer} from '@geoengine/common';
-import {
-    DEFAULT_CORE_CONFIG,
-    FeatureSelection,
-    LayoutService,
-    LAZY_PANELS,
-    ProjectService,
-    SheetContent,
-    SheetService,
-} from '@geoengine/core';
+import {DEFAULT_CORE_CONFIG, FeatureSelection, LayoutService, PANELS, ProjectService, SheetContent, SheetService} from '@geoengine/core';
 import {AppConfig} from '../app-config.service';
 import {openPlotListOnNewPlot, showDatatableOfSelectedFeature, showProjectNameInPageTitle} from './main-reactions';
 
@@ -75,7 +67,7 @@ describe('the reactions of the GIS', () => {
 
         plotAdditions.set(3);
         TestBed.tick();
-        expect(setPanel).toHaveBeenCalledExactlyOnceWith({component: LAZY_PANELS.plotList});
+        expect(setPanel).toHaveBeenCalledExactlyOnceWith({component: PANELS.plotList});
     });
 
     it('shows the data table of the layer of a selected feature once', () => {

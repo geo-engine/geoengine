@@ -17,7 +17,7 @@ export * from './lib/project/project.service';
 export * from './lib/panel/panel-ref.service';
 export * from './lib/spatial-references/spatial-reference.service';
 export * from './lib/sheet/sheet.service';
-export * from './lib/panel/lazy-panels';
+export * from './lib/panel/panels';
 export * from './lib/util/lazy-component';
 
 // Components

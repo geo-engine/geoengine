@@ -1,12 +1,12 @@
 import {lazyComponent} from '../util/lazy-component';
 
 /**
- * The panels and sheet contents of core that the apps load on demand, together with their libraries,
+ * The panels and sheet contents of core. Each loads on its first open, together with its libraries,
  * e.g., Vega for the plots or CodeMirror for the operators.
  *
  * There is one instance each, so that the navigation recognizes an open panel by its component.
  */
-export const LAZY_PANELS = {
+export const PANELS = {
     addProcessingGraph: lazyComponent(() =>
         import('../datasets/add-processing-graph/add-processing-graph.component').then((m) => m.AddProcessingGraphComponent),
     ),

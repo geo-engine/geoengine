@@ -3,8 +3,8 @@ import {MatIcon} from '@angular/material/icon';
 import {MatNavList, MatListItem, MatListItemIcon, MatListItemTitle, MatListItemLine} from '@angular/material/list';
 import {LayersService} from '@geoengine/common';
 import {LayoutService, PanelConfig} from '../../layout.service';
-import {LAZY_PANELS} from '../../panel/lazy-panels';
 import {PanelHeaderComponent} from '../../panel/panel-header/panel-header.component';
+import {PANELS} from '../../panel/panels';
 
 export interface AddDataButton {
     name: string;
@@ -57,7 +57,7 @@ export class AddDataComponent {
                     description: item.description,
                     icon: 'layers',
                     panelConfig: {
-                        component: LAZY_PANELS.layerCollectionSelection,
+                        component: PANELS.layerCollectionSelection,
                         keepParent: true,
                         bindings: [inputBinding('collectionId', () => item.id), inputBinding('collectionName', () => item.name)],
                     },
@@ -72,7 +72,7 @@ export class AddDataComponent {
             name: 'Upload',
             description: 'Upload data from your local computer',
             icon: 'publish',
-            panelConfig: {component: LAZY_PANELS.upload, keepParent: true},
+            panelConfig: {component: PANELS.upload, keepParent: true},
         };
     }
 
@@ -84,7 +84,7 @@ export class AddDataComponent {
             name: 'Draw Features',
             description: 'Draw features on the map',
             icon: 'create',
-            panelConfig: {component: LAZY_PANELS.drawFeatures, keepParent: true},
+            panelConfig: {component: PANELS.drawFeatures, keepParent: true},
         };
     }
 
@@ -96,7 +96,7 @@ export class AddDataComponent {
             name: 'Add Processing Graph by Id',
             description: 'Add a processing graph by its id',
             icon: 'build',
-            panelConfig: {component: LAZY_PANELS.addProcessingGraph, keepParent: true},
+            panelConfig: {component: PANELS.addProcessingGraph, keepParent: true},
         };
     }
 }

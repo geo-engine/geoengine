@@ -7,7 +7,7 @@ import {MatTooltip} from '@angular/material/tooltip';
 import {CoreConfig} from '../../../config.service';
 import {LayoutService} from '../../../layout.service';
 import {MapState} from '../../../map/map-state';
-import {LAZY_PANELS} from '../../../panel/lazy-panels';
+import {PANELS} from '../../../panel/panels';
 import {BasemapService, ShownBasemap, shownBasemap} from '../../basemap.service';
 import {BasemapAttributionComponent} from '../basemap-attribution/basemap-attribution.component';
 
@@ -48,7 +48,7 @@ export class BasemapListElementComponent {
     });
 
     changeBasemap(): void {
-        this.layoutService.setPanel({component: LAZY_PANELS.basemapSelector});
+        this.layoutService.setPanel({component: PANELS.basemapSelector});
     }
 
     showAttribution(): void {
