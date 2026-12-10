@@ -70,7 +70,7 @@ fn config() -> NativeReaderConfig {
                 max_decoded_bytes_per_read: 512 * MIB,
                 max_header_values: 1024 * 1024,
             },
-            header_cache_entries: 4096,
+            header_cache_bytes: 64 << 20,
             decode_threads: 0,
             jp2_decoded_tiles_bytes: 64 << 20,
         },
@@ -79,6 +79,7 @@ fn config() -> NativeReaderConfig {
             trusted_hosts: Vec::new(),
         },
         fallback_ttl: Duration::from_secs(60),
+        remembered_files: 4096,
         local_files: false,
     }
 }

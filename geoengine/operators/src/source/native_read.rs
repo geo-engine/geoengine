@@ -74,9 +74,10 @@ impl NativeFormat {
 pub struct NativeReaderConfig {
     /// the formats it reads; empty: none
     pub formats: Vec<NativeFormat>,
-    /// How the store fetches, caches, limits and decodes. As many files that the reader turned
-    /// down are remembered as its `header_cache_entries`.
+    /// how the store fetches, caches, limits and decodes
     pub store: RasterStoreConfig,
+    /// files the reader turned down that it remembers
+    pub remembered_files: u64,
     /// how JPEG 2000 tiles are decoded, and whose
     pub jp2_decoding: Jp2Decoding,
     /// how long a file the reader cannot read is read with GDAL before it is tried again
@@ -171,7 +172,7 @@ impl NativeRasterReader {
             base,
             turned_down: moka::future::Cache::builder()
                 .time_to_live(config.fallback_ttl)
-                .max_capacity(config.store.header_cache_entries)
+                .max_capacity(config.remembered_files)
                 // moka's default keeps a new entry out of a full cache
                 .eviction_policy(moka::policy::EvictionPolicy::lru())
                 .build(),
@@ -1301,7 +1302,7 @@ mod tests {
                     max_decoded_bytes_per_read: 512 * MIB,
                     max_header_values: 1024 * 1024,
                 },
-                header_cache_entries: 4096,
+                header_cache_bytes: 64 << 20,
                 decode_threads: 0,
                 jp2_decoded_tiles_bytes: 64 << 20,
             },
@@ -1310,6 +1311,7 @@ mod tests {
                 trusted_hosts: vec!["*".to_string()],
             },
             fallback_ttl: Duration::from_secs(60),
+            remembered_files: 4096,
             local_files: false,
         }
     }

@@ -78,7 +78,7 @@ formats = []
 decode_threads = 0
 # how long a file this reader cannot read is read with GDAL before it is tried again
 fallback_ttl_seconds = 3600
-# files whose header is kept in memory, and files the reader turned down that it remembers
+# files the reader turned down that it remembers
 remembered_files = 4096
 # whether it also reads local files (plain paths, not GDAL's /vsizip/ and the like) of the listed
 # formats. Block reads send it local files only with `[cache] block_reads = "on"`; with "auto",
@@ -93,6 +93,9 @@ size_in_mb = 2048
 chunk_kb = 64
 # how long a file's version (its ETag) is trusted before the next read checks it
 version_check_seconds = 60
+# memory for the headers of files, per format: where a file's blocks or tiles are. A header of a
+# Sentinel-2 file takes some KiB; the least recently used ones leave when the memory is full.
+headers_in_mb = 64
 
 # the requests to the stores
 [raster.native_reader.requests]

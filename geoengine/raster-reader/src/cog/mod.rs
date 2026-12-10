@@ -7,14 +7,13 @@ mod blocks;
 mod header;
 mod tiff_reader;
 
-use crate::bytes::{ByteSource, Location, OpenFile, ReadStats};
+use crate::bytes::{ByteSource, Fetch, Location, OpenFile, ReadStats};
 use crate::decode::DecodePool;
 use crate::error::{Error, InvalidSnafu, LimitExceededSnafu, Result};
 use crate::raster::{Block, Header, HeaderLimits, Pixels};
 use crate::to_usize;
 use crate::{RasterFile, RasterStore};
 use async_tiff::error::AsyncTiffResult;
-use async_tiff::metadata::cache::ReadaheadMetadataCache;
 use async_tiff::metadata::{MetadataFetch, TiffMetadataReader};
 use async_tiff::reader::Endianness;
 use async_tiff::tags::PlanarConfiguration;
@@ -29,7 +28,7 @@ use std::collections::HashSet;
 use std::ops::Range;
 use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
-use tiff_reader::{TiffReader, from_tiff};
+use tiff_reader::{TiffReader, Window, from_tiff};
 
 /// What a COG has per level: the image file directories (IFDs) of its data and of its mask, and
 /// the bytes of their blocks.
@@ -61,6 +60,8 @@ pub struct Cog {
     files: Vec<TiffFile>,
     header: Header,
     ifds: Vec<LevelIfds>,
+    /// the tags and their values in the headers of all its files
+    header_values: u64,
 }
 
 /// The number of tags of the image (IFD) at `offset` and of their values, from its table of tags;
@@ -132,27 +133,45 @@ impl Cog {
         &self.files[0].file
     }
 
-    /// Reads and checks the header of `file`, and of the files next to a local one that GDAL
-    /// reads with it. The byte source fetched the file's start when it was opened, so a COG's
-    /// header usually costs no request of its own.
-    async fn parse(source: Arc<ByteSource>, file: OpenFile, limits: HeaderLimits) -> Result<Self> {
-        let location = file.location().clone();
-        let mut opened = vec![(Role::Raster, file)];
-        // shortcut: a file that is added next to an opened raster is not seen before the raster
-        // changes or leaves the header cache
+    /// The bytes its header takes in memory, about: the values of its tags.
+    pub(crate) fn header_bytes(&self) -> u64 {
+        self.header_values.saturating_mul(8)
+    }
+
+    /// The file at `location` and the files next to it that GDAL reads with it, opened.
+    async fn open_files(
+        source: &ByteSource,
+        location: &Location,
+        fetch: Fetch,
+    ) -> Result<Vec<(Role, OpenFile)>> {
+        let mut opened = vec![(Role::Raster, source.open(location, fetch).await?)];
         for (suffix, role) in SIDECARS.iter().filter(|_| location.with_neighbours()) {
             let Some(sidecar) = location.with_suffix(suffix) else {
                 continue;
             };
-            match source.open(&sidecar, opened[0].1.fetch()).await {
+            match source.open(&sidecar, fetch).await {
                 Ok(file) => opened.push((*role, file)),
                 Err(Error::NotFound { .. }) => {}
                 Err(error) => return Err(error),
             }
         }
-        let (mut files, mut images) = (Vec::new(), Vec::new());
+        Ok(opened)
+    }
+
+    /// Reads and checks the headers of the `opened` files of a raster. The byte source fetched
+    /// each file's start when it was opened, so a COG's header usually costs no request of its
+    /// own.
+    async fn parse(
+        source: Arc<ByteSource>,
+        opened: Vec<(Role, OpenFile)>,
+        limits: HeaderLimits,
+    ) -> Result<Self> {
+        let location = opened[0].1.location().clone();
+        let (mut files, mut images, mut header_values) = (Vec::new(), Vec::new(), 0);
         for (role, file) in opened {
-            let (endianness, ifds) = Self::read_ifds(source.clone(), file.clone(), limits).await?;
+            let (endianness, ifds, values) =
+                Self::read_ifds(source.clone(), file.clone(), limits).await?;
+            header_values += values;
             let images_of_file = ifds.into_iter().map(|ifd| Image {
                 file: files.len(),
                 role,
@@ -166,6 +185,7 @@ impl Cog {
             files,
             header,
             ifds,
+            header_values,
         })
     }
 
@@ -175,11 +195,12 @@ impl Cog {
         source: Arc<ByteSource>,
         file: OpenFile,
         limits: HeaderLimits,
-    ) -> Result<(Endianness, Vec<ImageFileDirectory>)> {
-        // reads ahead as much as the open fetched, so a header that fits costs no request
-        let open_bytes = file.fetch().open_bytes;
+    ) -> Result<(Endianness, Vec<ImageFileDirectory>, u64)> {
+        // The header is read in stretches as long as what the open fetched: one at the file's
+        // start costs no request. An image further on, e.g. overviews added behind the blocks,
+        // is read from where it is, so the blocks in between are not downloaded.
         let reader = TiffReader::new(source, file.clone());
-        let cache = ReadaheadMetadataCache::new(reader.clone()).with_initial_size(open_bytes);
+        let cache = Window::new(reader, file.fetch().open_bytes);
         let location = file.location().to_string();
         // shortcut: async-tiff 0.4 panics on some broken headers (missing required tags, unknown
         // tag types); a panic is an invalid file. Drop this once async-tiff returns errors.
@@ -211,7 +232,7 @@ impl Cog {
                 values += of_image;
                 ifds.extend(meta.read_next_ifd(&cache).await.map_err(tiff)?);
             }
-            Ok((meta.endianness(), ifds))
+            Ok((meta.endianness(), ifds, values))
         })
         .catch_unwind()
         .await;
@@ -255,8 +276,11 @@ impl Cog {
 impl RasterFile for Cog {
     async fn open(store: &RasterStore, location: &Location) -> Result<Arc<Self>> {
         let source = &store.source;
-        let open = |file| Self::parse(source.clone(), file, store.limits);
-        store.cogs.open(source, location, open).await
+        let opened = Self::open_files(source, location, store.cogs.fetch).await?;
+        // of all its files: one next to the raster may change alone
+        let versions: Vec<&str> = opened.iter().map(|(_, file)| file.version()).collect();
+        let parse = Self::parse(source.clone(), opened.clone(), store.limits);
+        store.cogs.header(location, versions.join("|"), parse).await
     }
 
     fn header(&self) -> &Header {
@@ -272,13 +296,7 @@ impl RasterFile for Cog {
         x: Range<u64>,
         y: Range<u64>,
     ) -> Result<(Block, ReadStats)> {
-        let read = self.read(store, band, level, x, y).await;
-        if matches!(read, Err(Error::Changed { .. })) && self.files.len() > 1 {
-            // a file next to the raster may be the one that changed, which the next open of the
-            // raster would not see
-            store.cogs.forget(self.file()).await;
-        }
-        read
+        self.read(store, band, level, x, y).await
     }
 }
 

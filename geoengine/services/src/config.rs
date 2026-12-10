@@ -877,7 +877,7 @@ pub struct NativeRasterReader {
     pub fallback_ttl_seconds: u64,
     /// whether it also reads local files, which block reads send it with `block_reads = "on"`
     pub local_files: bool,
-    /// files whose header is kept, and files the reader turned down that it remembers
+    /// files the reader turned down that it remembers
     pub remembered_files: u64,
     pub cache: NativeReaderCache,
     pub requests: NativeReaderRequests,
@@ -894,6 +894,8 @@ pub struct NativeReaderCache {
     pub chunk_kb: u64,
     /// how long a file's version is trusted before it is checked again
     pub version_check_seconds: u64,
+    /// memory for the headers of files, per format
+    pub headers_in_mb: u64,
 }
 
 /// The requests to the stores (`[raster.native_reader.requests]`).
@@ -988,6 +990,7 @@ impl NativeRasterReader {
         };
         let at_least_one = [
             ("remembered_files", self.remembered_files),
+            ("cache.headers_in_mb", self.cache.headers_in_mb),
             ("cache.chunk_kb", self.cache.chunk_kb),
             ("requests.max_size_in_mb", self.requests.max_size_in_mb),
             ("limits.max_download_mb", self.limits.max_download_mb),
@@ -1069,7 +1072,7 @@ impl NativeRasterReader {
                     max_decoded_bytes_per_read: self.limits.max_decoded_mb_per_read * MB,
                     max_header_values: self.limits.max_header_values,
                 },
-                header_cache_entries: self.remembered_files,
+                header_cache_bytes: self.cache.headers_in_mb * MB,
                 decode_threads: self.decode_threads,
                 jp2_decoded_tiles_bytes: self.jp2.decoded_cache_mb * MB,
             },
@@ -1078,6 +1081,7 @@ impl NativeRasterReader {
                 trusted_hosts: self.jp2.trusted_hosts.clone(),
             },
             fallback_ttl: Duration::from_secs(self.fallback_ttl_seconds),
+            remembered_files: self.remembered_files,
             local_files: self.local_files,
         };
         Some(Arc::new(native_read::NativeRasterReader::new(

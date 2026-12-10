@@ -859,7 +859,7 @@ pub fn native_reader() -> Arc<geoengine_operators::source::native_read::NativeRa
                 max_decoded_bytes_per_read: 512 * MIB,
                 max_header_values: 1024 * 1024,
             },
-            header_cache_entries: 4096,
+            header_cache_bytes: 64 * MIB,
             decode_threads: env_number("GEOENGINE_BENCH_DECODE_THREADS", 0) as usize,
             jp2_decoded_tiles_bytes: env_number("GEOENGINE_BENCH_JP2_DECODED_MB", 64) * MIB,
         },
@@ -869,6 +869,7 @@ pub fn native_reader() -> Arc<geoengine_operators::source::native_read::NativeRa
             trusted_hosts: vec!["*".to_string()],
         },
         fallback_ttl: Duration::from_secs(3600),
+        remembered_files: 4096,
         local_files: false,
     };
     Arc::new(NativeRasterReader::new(&config, std::iter::empty()))

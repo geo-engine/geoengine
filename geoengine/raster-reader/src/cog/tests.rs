@@ -791,8 +791,59 @@ async fn it_reads_overview_and_mask_files_next_to_a_local_file_as_gdal_does() {
         let remote = Cog::open(&store, &location(&server, name)).await.unwrap();
         assert_eq!(remote.header().levels.len(), levels, "{name} over HTTP");
         assert!(!remote.header().has_mask, "{name} over HTTP");
+
+        // a file next to the raster that changes alone, here one that goes, is seen
+        if sidecars.contains(&"ovr") {
+            std::fs::remove_file(d.join(format!("{name}.ovr"))).unwrap();
+            let cog = Cog::open(&store, &local).await.unwrap();
+            assert_eq!(cog.header().levels.len(), 1, "{name} without its overviews");
+        }
     }
     gdal::config::clear_thread_local_config_option("GDAL_TIFF_INTERNAL_MASK").unwrap();
+}
+
+/// A tiled TIFF with overviews added later has their image directories behind its blocks.
+/// Opening it fetches the directories, not the blocks before them.
+#[tokio::test]
+async fn it_opens_a_file_with_directories_at_its_end_without_downloading_the_blocks() {
+    let dir = tempfile::tempdir().unwrap();
+    let options = ["TILED=YES", "BLOCKXSIZE=256", "BLOCKYSIZE=256"];
+    let size = (2048, 2048);
+    let path = write::<u8>(
+        dir.path(),
+        "plain.tif",
+        "GTiff",
+        size,
+        noise_u8,
+        &options,
+        None,
+        false,
+    );
+    let update = DatasetOptions {
+        open_flags: GdalOpenFlags::GDAL_OF_UPDATE,
+        ..DatasetOptions::default()
+    };
+    let mut dataset = Dataset::open_ex(&path, update).unwrap();
+    dataset.build_overviews("NEAREST", &[2, 4], &[]).unwrap();
+    drop(dataset);
+    let bytes = std::fs::read(&path).unwrap();
+    let u32_at = |at: usize| u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;
+    let first = u32_at(4);
+    let tags = usize::from(u16::from_le_bytes([bytes[first], bytes[first + 1]]));
+    let second = u32_at(first + 2 + 12 * tags);
+    assert!(second > 4_000_000, "behind the blocks, at {second}");
+
+    let (_served, server) = serve(&[&path]);
+    let store = store();
+    let cog = Cog::open(&store, &location(&server, "plain.tif"))
+        .await
+        .unwrap();
+    let (requests, downloaded) = server.totals();
+    assert!(
+        downloaded < 512 * 1024,
+        "{downloaded} bytes in {requests} requests"
+    );
+    assert_eq!(cog.header().levels.len(), 3);
 }
 
 /// A projection of the file's own has no EPSG code, for GDAL and for this reader: the code of its
