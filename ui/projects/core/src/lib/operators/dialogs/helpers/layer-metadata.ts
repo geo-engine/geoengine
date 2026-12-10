@@ -47,9 +47,7 @@ export function layerMetadataResource(
  * It is empty for raster layers and without metadata.
  */
 export function vectorColumns(metadata: LayerMetadata | undefined, dataTypes?: Array<VectorColumnDataType>): Array<string> {
-    if (!(metadata instanceof VectorLayerMetadata)) {
-        return [];
-    }
+    if (!(metadata instanceof VectorLayerMetadata)) return [];
     return metadata.dataTypes
         .filter((dataType) => !dataTypes || dataTypes.includes(dataType))
         .keySeq()
