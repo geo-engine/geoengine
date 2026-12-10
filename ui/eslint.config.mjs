@@ -198,6 +198,11 @@ const config = defineConfig([
                             message:
                                 'EOdyssey has no project: it keeps its state in `MapStateService` and imports the standalone parts of core it uses.',
                         },
+                        {
+                            name: '@geoengine/common',
+                            importNames: ['CommonModule'],
+                            message: 'EOdyssey imports the standalone parts of common it uses, so its bundle only contains these.',
+                        },
                     ],
                 },
             ],
