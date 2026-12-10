@@ -10,7 +10,7 @@ import {MatSelect} from '@angular/material/select';
 import {MatSnackBar} from '@angular/material/snack-bar';
 import {filter, merge} from 'rxjs';
 import {DataPath, MetaDataDefinition, Volume as VolumeDict} from '@geoengine/api-client';
-import {ConfirmationService, DatasetsService, errorToText, OgrDatasetComponent} from '@geoengine/common';
+import {ConfirmationService, DatasetsService, OgrDatasetComponent, GeoEngineError} from '@geoengine/common';
 import {GdalMetadataListComponent} from '../loading-info/gdal-metadata-list/gdal-metadata-list.component';
 
 enum DataPaths {
@@ -220,7 +220,7 @@ export class AddDatasetComponent {
             const datasetName = await this.datasetsService.createDataset(this.dataPath(), definition);
             this.dialogRef.close(datasetName);
         } catch (error) {
-            const errorMessage = await errorToText(error, 'Creating dataset failed.');
+            const errorMessage = await GeoEngineError.toText(error, 'Creating dataset failed.');
             this.snackBar.open(errorMessage, 'Close', {panelClass: ['error-snackbar']});
         }
     }

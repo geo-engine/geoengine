@@ -26,11 +26,10 @@ describe('TimeInputComponent', () => {
     }
 
     it('shows the time of a signal form without writing it back', () => {
-        // a signal form registers the value accessor before its field is set, so registering must not report a value
         const {host, input} = render();
         const time = host.model().time;
 
-        expect(input.time.isSame(time)).toBe(true);
+        expect(input.value().isSame(time)).toBe(true);
         expect(host.model().time).toBe(time);
     });
 
@@ -44,13 +43,5 @@ describe('TimeInputComponent', () => {
         expect(after).not.toBe(before);
         expect(after.toISOString()).toBe('2020-04-01T12:30:00.000Z');
         expect(before.toISOString()).toBe('2014-04-01T12:30:00.000Z');
-    });
-
-    it('keeps its time when a form writes null, e.g. on reset', () => {
-        const {input} = render();
-
-        input.writeValue(null);
-
-        expect(input.time.toISOString()).toBe('2014-04-01T12:30:00.000Z');
     });
 });

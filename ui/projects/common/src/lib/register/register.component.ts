@@ -8,8 +8,8 @@ import {Router, RouterLink} from '@angular/router';
 import {CommonConfig} from '../config.service';
 import {NotificationService} from '../notification.service';
 import {UserService} from '../user/user.service';
-import {errorToText} from '../util/conversions';
 import {FxLayoutDirective, FxLayoutAlignDirective, FxLayoutGapDirective} from '../util/directives/flexbox-legacy.directive';
+import {GeoEngineError} from '../util/errors';
 import {geoengineValidators} from '../util/form.validators';
 
 @Component({
@@ -77,7 +77,7 @@ export class RegisterComponent {
             this.notificationService.info('Registration successful!');
             await this.redirectToMainView();
         } catch (error) {
-            this.registrationError.set(await errorToText(error, 'Registration failed.'));
+            this.registrationError.set(await GeoEngineError.toText(error, 'Registration failed.'));
         }
     }
 

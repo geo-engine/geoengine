@@ -7,7 +7,6 @@ import {MatFormField, MatLabel, MatHint} from '@angular/material/input';
 import {MatSelect} from '@angular/material/select';
 import {RasterOperator, RasterTypeConversionParameters} from '@geoengine/api-client';
 import {
-    errorToText,
     geoengineValidators,
     Layer,
     NotificationService,
@@ -15,6 +14,7 @@ import {
     RasterDataTypes,
     RasterLayer,
     ResultTypes,
+    GeoEngineError,
 } from '@geoengine/common';
 import {PanelHeaderComponent} from '../../../panel/panel-header/panel-header.component';
 import {ProjectService} from '../../../project/project.service';
@@ -64,7 +64,7 @@ export class RasterTypeConversionComponent {
             required(path.layer);
             required(path.dataType);
             required(path.name);
-            geoengineValidators.notOnlyWhitespace2(path.name);
+            geoengineValidators.notOnlyWhitespace(path.name);
         },
         {submission: {action: async (): Promise<void> => this.add()}},
     );
@@ -76,9 +76,7 @@ export class RasterTypeConversionComponent {
 
     async add(): Promise<void> {
         const {layer, dataType, name} = this.model();
-        if (!(layer instanceof RasterLayer)) {
-            return;
-        }
+        if (!(layer instanceof RasterLayer)) return;
 
         try {
             const inputWorkflow = await this.projectService.getProcessingGraph(layer.workflowId);
@@ -104,7 +102,7 @@ export class RasterTypeConversionComponent {
                 }),
             );
         } catch (error) {
-            this.notificationService.error(await errorToText(error, 'Could not add the layer'));
+            this.notificationService.error(await GeoEngineError.toText(error, 'Could not add the layer'));
         }
     }
 }

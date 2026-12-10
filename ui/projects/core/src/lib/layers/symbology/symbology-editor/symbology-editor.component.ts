@@ -49,9 +49,7 @@ export class SymbologyEditorComponent implements OnInit {
         const time = this.projectService.time();
         const spatialReference = this.projectService.spatialReference();
         const viewport = this.mapService.viewportSize();
-        if (!time || !spatialReference) {
-            return undefined;
-        }
+        if (!time || !spatialReference) return undefined;
         return {
             time,
             bbox: extentToBboxDict(viewport.extent),
@@ -114,9 +112,7 @@ export class SymbologyEditorComponent implements OnInit {
 
     private applyPendingVectorChange(): void {
         const change = this.pendingVectorChange;
-        if (!change) {
-            return;
-        }
+        if (!change) return;
         clearTimeout(change.timeout);
         this.pendingVectorChange = undefined;
         void this.projectService.changeLayer(change.layer, {symbology: change.symbology});

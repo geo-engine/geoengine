@@ -4,11 +4,8 @@ import {
     computed,
     Directive,
     DestroyRef,
-    OnChanges,
     OnDestroy,
-    SimpleChange,
     Signal,
-    SimpleChanges,
     effect,
     inject,
     input,
@@ -177,18 +174,6 @@ export abstract class MapLayerComponent<OL extends OlLayer<OS, any>, OS extends 
     protected queryAbortion(): AbortSignal {
         return this.mapState.createQueryAbortSignal(this.layerId());
     }
-
-    protected extractChange<T>(change: SimpleChange): T | undefined {
-        if (!change) {
-            return undefined;
-        }
-
-        if (!change.isFirstChange() && change.currentValue === change.previousValue) {
-            return undefined;
-        }
-
-        return change.currentValue as T;
-    }
 }
 
 /**
@@ -200,10 +185,11 @@ export abstract class MapLayerComponent<OL extends OlLayer<OS, any>, OS extends 
     providers: [{provide: MapLayerComponent, useExisting: OlVectorLayerComponent}],
     changeDetection: ChangeDetectionStrategy.OnPush,
 })
-export class OlVectorLayerComponent
-    extends MapLayerComponent<OlLayerVector<OlVectorSource<OlFeature>>, OlVectorSource<OlFeature>, VectorSymbology>
-    implements OnChanges
-{
+export class OlVectorLayerComponent extends MapLayerComponent<
+    OlLayerVector<OlVectorSource<OlFeature>>,
+    OlVectorSource<OlFeature>,
+    VectorSymbology
+> {
     override readonly symbology = input<VectorSymbology>();
 
     /** The vector layer only shows layers of the project, whose data it reads from there */
@@ -233,6 +219,16 @@ export class OlVectorLayerComponent
                 this.dataLoaded.emit();
             });
         });
+
+        effect(() => {
+            const isVisible = this.isVisible();
+            untracked(() => this.updateOlLayer({isVisible}));
+        });
+
+        effect(() => {
+            const symbology = this.symbology();
+            untracked(() => this.updateOlLayer({symbology}));
+        });
     }
 
     getExtent(): [number, number, number, number] {
@@ -243,17 +239,7 @@ export class OlVectorLayerComponent
         return olExtentToTuple(extent);
     }
 
-    ngOnChanges(changes: SimpleChanges): void {
-        if (Object.keys(changes).length > 0) {
-            this.updateOlLayer({
-                isVisible: this.extractChange<boolean>(changes.isVisible),
-                symbology: this.extractChange<VectorSymbology>(changes.symbology),
-                processingGraph: this.extractChange<UUID>(changes.processingGraph),
-            });
-        }
-    }
-
-    private updateOlLayer(changes: {isVisible?: boolean; symbology?: VectorSymbology; processingGraph?: UUID}): void {
+    private updateOlLayer(changes: {isVisible?: boolean; symbology?: VectorSymbology}): void {
         if (changes.isVisible !== undefined) {
             this.mapLayer.setVisible(this.isVisible());
             this.mapRedraw.emit();
@@ -280,7 +266,7 @@ export class OlVectorLayerComponent
 })
 export class OlWmsLayerComponent
     extends MapLayerComponent<OlLayerTile<OlTileWmsSource>, OlTileWmsSource, RasterSymbology>
-    implements OnDestroy, OnChanges
+    implements OnDestroy
 {
     /** The WMS layer only shows layers of the project, whose data and load state it shares with it */
     private readonly projectService = inject(ProjectService);
@@ -328,16 +314,22 @@ export class OlWmsLayerComponent
                 }
             });
         });
-    }
 
-    ngOnChanges(changes: SimpleChanges): void {
-        if (Object.keys(changes).length > 0) {
-            this.updateOlLayer({
-                isVisible: this.extractChange<boolean>(changes.isVisible),
-                symbology: this.extractChange<RasterSymbology>(changes.symbology),
-                processingGraph: this.extractChange<UUID>(changes.processingGraph),
-            });
-        }
+        effect(() => {
+            const isVisible = this.isVisible();
+            untracked(() => this.updateOlLayer({isVisible}));
+        });
+
+        effect(() => {
+            const symbology = this.symbology();
+            untracked(() => this.updateOlLayer({symbology}));
+        });
+
+        effect(() => {
+            const processingGraph = this.processingGraph();
+            const sessionToken = this.sessionToken();
+            untracked(() => this.updateOlLayer({processingGraph, sessionToken}));
+        });
     }
 
     ngOnDestroy(): void {

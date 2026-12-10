@@ -7,7 +7,7 @@ import {MatIcon} from '@angular/material/icon';
 import {MatFormField, MatHint} from '@angular/material/input';
 import {MatSelect} from '@angular/material/select';
 import {MeanRasterPixelValuesOverTimeParameters} from '@geoengine/api-client';
-import {errorToText, NotificationService, Plot, RasterLayer, ResultTypes, geoengineValidators} from '@geoengine/common';
+import {NotificationService, Plot, RasterLayer, ResultTypes, geoengineValidators, GeoEngineError} from '@geoengine/common';
 import {PanelHeaderComponent} from '../../../panel/panel-header/panel-header.component';
 import {ProjectService} from '../../../project/project.service';
 import {LayerSelectionComponent} from '../helpers/layer-selection/layer-selection.component';
@@ -76,7 +76,7 @@ export class MeanRasterPixelValuesOverTimeDialogComponent {
         (path) => {
             required(path.layer);
             required(path.name);
-            geoengineValidators.notOnlyWhitespace2(path.name);
+            geoengineValidators.notOnlyWhitespace(path.name);
         },
         {submission: {action: async (): Promise<void> => this.add()}},
     );
@@ -92,9 +92,7 @@ export class MeanRasterPixelValuesOverTimeDialogComponent {
      */
     async add(): Promise<void> {
         const {layer, timePosition, area, name} = this.model();
-        if (!layer) {
-            return;
-        }
+        if (!layer) return;
 
         try {
             const inputWorkflow = await this.projectService.getProcessingGraph(layer.workflowId);
@@ -112,7 +110,7 @@ export class MeanRasterPixelValuesOverTimeDialogComponent {
             });
             await this.projectService.addPlot(new Plot({workflowId, name}));
         } catch (error) {
-            this.notificationService.error(await errorToText(error, 'Could not add the plot'));
+            this.notificationService.error(await GeoEngineError.toText(error, 'Could not add the plot'));
         }
     }
 }

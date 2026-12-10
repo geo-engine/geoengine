@@ -19,7 +19,6 @@ import {
     ResultTypes,
     SingleBandRasterColorizer,
     geoengineValidators,
-    errorToText,
     expressionBandVariables,
     EXPRESSION_FUNCTIONS,
     EXPRESSION_KEYWORDS,
@@ -111,9 +110,9 @@ export class ExpressionOperatorComponent {
             required(path.expression);
             required(path.dataType);
             required(path.outputBandName);
-            geoengineValidators.notOnlyWhitespace2(path.outputBandName);
+            geoengineValidators.notOnlyWhitespace(path.outputBandName);
             required(path.name);
-            geoengineValidators.notOnlyWhitespace2(path.name);
+            geoengineValidators.notOnlyWhitespace(path.name);
         },
         {submission: {action: async (): Promise<void> => this.add()}},
     );
@@ -167,9 +166,7 @@ export class ExpressionOperatorComponent {
             const firstBand = this.bandVariables().at(0);
             untracked(() => {
                 const expression = this.form.expression().value;
-                if (!firstBand || expression() !== this.suggestedExpression) {
-                    return;
-                }
+                if (!firstBand || expression() !== this.suggestedExpression) return;
                 this.suggestedExpression = `1 * ${firstBand.variable}`;
                 expression.set(this.suggestedExpression);
             });
@@ -222,7 +219,7 @@ export class ExpressionOperatorComponent {
             );
             this.lastError.set(undefined);
         } catch (error) {
-            this.lastError.set(await errorToText(error, 'Could not add the layer'));
+            this.lastError.set(await GeoEngineError.toText(error, 'Could not add the layer'));
         }
     }
 

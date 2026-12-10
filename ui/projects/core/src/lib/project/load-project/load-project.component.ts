@@ -4,7 +4,7 @@ import {MatButton} from '@angular/material/button';
 import {MatProgressSpinner} from '@angular/material/progress-spinner';
 import {MatRadioGroup, MatRadioButton} from '@angular/material/radio';
 import {ProjectsApi} from '@geoengine/api-client';
-import {NotificationService, UserService, FxLayoutDirective, FxFlexDirective, UUID, errorToText} from '@geoengine/common';
+import {NotificationService, UserService, FxLayoutDirective, FxFlexDirective, UUID, GeoEngineError} from '@geoengine/common';
 import {PanelHeaderComponent} from '../../panel/panel-header/panel-header.component';
 import {ProjectService} from '../project.service';
 
@@ -59,7 +59,7 @@ export class LoadProjectComponent {
                 });
                 return projectListings.map(({id, name, description}) => ({id, name, description}));
             } catch (error) {
-                this.notificationService.error(await errorToText(error, 'Could not load the projects'));
+                this.notificationService.error(await GeoEngineError.toText(error, 'Could not load the projects'));
                 return [];
             }
         },
@@ -71,7 +71,7 @@ export class LoadProjectComponent {
             const project = await this.projectService.loadAndSetProject(this.model().projectId);
             this.notificationService.info(`Switched to project »${project.name}«`);
         } catch (error) {
-            this.notificationService.error(await errorToText(error, 'Could not load the project'));
+            this.notificationService.error(await GeoEngineError.toText(error, 'Could not load the project'));
         }
     }
 }

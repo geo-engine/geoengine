@@ -8,7 +8,6 @@ import {MatMenuTrigger, MatMenu, MatMenuItem} from '@angular/material/menu';
 import {MatSelect} from '@angular/material/select';
 import {NeighborhoodAggregate, NeighborhoodKernel} from '@geoengine/api-client';
 import {
-    errorToText,
     geoengineValidators,
     RasterLayer,
     ResultTypes,
@@ -16,6 +15,7 @@ import {
     FxLayoutAlignDirective,
     FxLayoutGapDirective,
     FxFlexDirective,
+    GeoEngineError,
 } from '@geoengine/common';
 import {SymbologyCreatorComponent} from '../../../layers/symbology/symbology-creator/symbology-creator.component';
 import {LayoutService, PanelConfig} from '../../../layout.service';
@@ -110,7 +110,7 @@ export class NeighborhoodAggregateComponent {
             });
             required(path.aggregateFunction);
             required(path.name);
-            geoengineValidators.notOnlyWhitespace2(path.name);
+            geoengineValidators.notOnlyWhitespace(path.name);
         },
         {submission: {action: async (): Promise<void> => this.add()}},
     );
@@ -190,7 +190,7 @@ export class NeighborhoodAggregateComponent {
             );
             this.lastError.set(undefined);
         } catch (error) {
-            this.lastError.set(await errorToText(error, 'Could not add the layer'));
+            this.lastError.set(await GeoEngineError.toText(error, 'Could not add the layer'));
         }
     }
 
@@ -209,9 +209,7 @@ export class NeighborhoodAggregateComponent {
 
     private kernel(): NeighborhoodKernel | undefined {
         const {neighborhoodType, weights, dimensions} = this.model();
-        if (neighborhoodError(neighborhoodType, weights, dimensions)) {
-            return undefined;
-        }
+        if (neighborhoodError(neighborhoodType, weights, dimensions)) return undefined;
         switch (neighborhoodType) {
             case 'weightsMatrix':
                 return {type: 'weightsMatrix', weights: weights.map((row) => row.map((weight) => weight ?? 0))};
@@ -335,8 +333,6 @@ export function neighborhoodError(
     if (rows % 2 === 0 || cols % 2 === 0) {
         return 'Dimensions must be odd';
     }
-    if (values.some((value) => value === null || !Number.isFinite(value))) {
-        return 'Some values are missing or no numbers';
-    }
+    if (values.some((value) => value === null || !Number.isFinite(value))) return 'Some values are missing or no numbers';
     return undefined;
 }

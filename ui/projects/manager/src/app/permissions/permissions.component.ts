@@ -1,5 +1,5 @@
 import {DataSource} from '@angular/cdk/collections';
-import {AfterViewInit, Component, OnChanges, SimpleChanges, inject, input, signal, viewChild, ChangeDetectionStrategy} from '@angular/core';
+import {AfterViewInit, Component, effect, inject, input, signal, untracked, viewChild, ChangeDetectionStrategy} from '@angular/core';
 import {FormControl, FormGroup, Validators, FormsModule, ReactiveFormsModule} from '@angular/forms';
 import {MatOption} from '@angular/material/autocomplete';
 import {MatIconButton, MatButton} from '@angular/material/button';
@@ -23,7 +23,7 @@ import {
 } from '@angular/material/table';
 import {Observable, Subject, tap} from 'rxjs';
 import {Permission, PermissionListing} from '@geoengine/api-client';
-import {ConfirmationService, PermissionsService, ResourceType, UserService, errorToText} from '@geoengine/common';
+import {ConfirmationService, PermissionsService, ResourceType, UserService, GeoEngineError} from '@geoengine/common';
 import {AppConfig} from '../app-config.service';
 
 export interface PermissionForm {
@@ -61,7 +61,7 @@ export interface PermissionForm {
         MatProgressSpinner,
     ],
 })
-export class PermissionsComponent implements AfterViewInit, OnChanges {
+export class PermissionsComponent implements AfterViewInit {
     private readonly permissionsService = inject(PermissionsService);
     private readonly userService = inject(UserService);
     private readonly snackBar = inject(MatSnackBar);
@@ -81,6 +81,15 @@ export class PermissionsComponent implements AfterViewInit, OnChanges {
 
     source!: PermissionDataSource;
 
+    constructor() {
+        // the permissions of another resource
+        effect(() => {
+            this.resourceType();
+            this.resourceId();
+            untracked(() => this.setUpSource());
+        });
+    }
+
     /** Only an owner can remove permissions */
     get displayedColumns(): Array<string> {
         return this.source?.isOwner() ? OWNER_COLUMNS : READER_COLUMNS;
@@ -91,12 +100,6 @@ export class PermissionsComponent implements AfterViewInit, OnChanges {
             .page.pipe(tap(() => this.loadPermissionsPage()))
             .subscribe();
         this.setUpSource();
-    }
-
-    ngOnChanges(changes: SimpleChanges): void {
-        if (changes.resourceId || changes.resourceType) {
-            this.setUpSource();
-        }
     }
 
     async removePermission(permission: PermissionListing): Promise<void> {
@@ -116,7 +119,7 @@ export class PermissionsComponent implements AfterViewInit, OnChanges {
             this.snackBar.open('Permission successfully deleted', 'Close', {duration: this.config.DEFAULTS.SNACKBAR_DURATION});
             this.source.refresh();
         } catch (error) {
-            const errorMessage = await errorToText(error, 'Deleting permission failed.');
+            const errorMessage = await GeoEngineError.toText(error, 'Deleting permission failed.');
             this.snackBar.open(errorMessage, 'Close', {panelClass: ['error-snackbar']});
         }
     }
@@ -129,7 +132,7 @@ export class PermissionsComponent implements AfterViewInit, OnChanges {
         try {
             roleId = await this.userService.getRoleByName(roleName);
         } catch (error) {
-            const errorMessage = await errorToText(error, 'Getting role by name failed.');
+            const errorMessage = await GeoEngineError.toText(error, 'Getting role by name failed.');
             this.snackBar.open(errorMessage, 'Close', {panelClass: ['error-snackbar']});
             return;
         }
@@ -139,7 +142,7 @@ export class PermissionsComponent implements AfterViewInit, OnChanges {
             this.snackBar.open('Permission successfully added', 'Close', {duration: this.config.DEFAULTS.SNACKBAR_DURATION});
             this.source.refresh();
         } catch (error) {
-            const errorMessage = await errorToText(error, 'Adding permission failed.');
+            const errorMessage = await GeoEngineError.toText(error, 'Adding permission failed.');
             this.snackBar.open(errorMessage, 'Close', {panelClass: ['error-snackbar']});
         }
     }

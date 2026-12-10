@@ -2,7 +2,7 @@ import {Component, ChangeDetectionStrategy, inject, signal} from '@angular/core'
 import {form, FormField, FormRoot, required} from '@angular/forms/signals';
 import {MatButton} from '@angular/material/button';
 import {MatFormField, MatInput, MatHint} from '@angular/material/input';
-import {geoengineValidators, NotificationService, FxLayoutDirective, FxFlexDirective, errorToText} from '@geoengine/common';
+import {geoengineValidators, NotificationService, FxLayoutDirective, FxFlexDirective, GeoEngineError} from '@geoengine/common';
 import {PanelHeaderComponent} from '../../panel/panel-header/panel-header.component';
 import {ProjectService} from '../project.service';
 
@@ -22,7 +22,7 @@ export class SaveProjectAsComponent {
         this.model,
         (path) => {
             required(path.name);
-            geoengineValidators.notOnlyWhitespace2(path.name);
+            geoengineValidators.notOnlyWhitespace(path.name);
         },
         {submission: {action: async (): Promise<void> => this.save()}},
     );
@@ -41,7 +41,7 @@ export class SaveProjectAsComponent {
             this.created.set(true);
             this.notificationService.info(`Saved project to »${project.name}« and switched to it`);
         } catch (error) {
-            this.notificationService.error(await errorToText(error, 'Could not save the project'));
+            this.notificationService.error(await GeoEngineError.toText(error, 'Could not save the project'));
         }
     }
 }

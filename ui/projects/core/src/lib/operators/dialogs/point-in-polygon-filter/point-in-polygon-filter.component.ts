@@ -5,7 +5,6 @@ import {MatIcon} from '@angular/material/icon';
 import {MatHint} from '@angular/material/input';
 import {
     ClusteredPointSymbology,
-    errorToText,
     NotificationService,
     PointSymbology,
     RandomColorService,
@@ -14,6 +13,7 @@ import {
     colorToDict,
     geoengineValidators,
     FxLayoutDirective,
+    GeoEngineError,
 } from '@geoengine/common';
 import {PanelHeaderComponent} from '../../../panel/panel-header/panel-header.component';
 import {ProjectService} from '../../../project/project.service';
@@ -63,16 +63,14 @@ export class PointInPolygonFilterOperatorComponent {
             required(path.pointLayer);
             required(path.polygonLayer);
             required(path.name);
-            geoengineValidators.notOnlyWhitespace2(path.name);
+            geoengineValidators.notOnlyWhitespace(path.name);
         },
         {submission: {action: async (): Promise<void> => this.add()}},
     );
 
     async add(): Promise<void> {
         const {pointLayer, polygonLayer, name} = this.model();
-        if (!pointLayer || !polygonLayer) {
-            return;
-        }
+        if (!pointLayer || !polygonLayer) return;
 
         try {
             const [points, polygons] = await this.projectService.getAutomaticallyProjectedOperatorsFromLayers([pointLayer, polygonLayer]);
@@ -118,7 +116,7 @@ export class PointInPolygonFilterOperatorComponent {
                 }),
             );
         } catch (error) {
-            this.notificationService.error(await errorToText(error, 'Could not add the layer'));
+            this.notificationService.error(await GeoEngineError.toText(error, 'Could not add the layer'));
         }
     }
 }

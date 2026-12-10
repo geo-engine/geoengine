@@ -7,7 +7,7 @@ import {MatListItem, MatNavList} from '@angular/material/list';
 import {MatProgressSpinner} from '@angular/material/progress-spinner';
 import {firstValueFrom} from 'rxjs';
 import {LayerProviderListing} from '@geoengine/api-client';
-import {errorToText, LayersService, NotificationService, PagedItems} from '@geoengine/common';
+import {LayersService, NotificationService, PagedItems, GeoEngineError} from '@geoengine/common';
 import {AddProviderComponent} from '../add-provider/add-provider.component';
 
 @Component({
@@ -109,7 +109,9 @@ export class ProviderListComponent {
     }
 
     private load(loading: Promise<void>): void {
-        loading.catch(async (error: unknown) => this.notificationService.error(await errorToText(error, 'Could not load the providers')));
+        loading.catch(async (error: unknown) =>
+            this.notificationService.error(await GeoEngineError.toText(error, 'Could not load the providers')),
+        );
     }
 
     protected calculateInitialNumberOfElements(): number {

@@ -6,7 +6,7 @@ import {MatFormField, MatLabel, MatInput, MatHint} from '@angular/material/input
 import {MatRadioGroup, MatRadioButton} from '@angular/material/radio';
 import {MatTabGroup, MatTab} from '@angular/material/tabs';
 import {RasterizationParameters} from '@geoengine/api-client';
-import {errorToText, geoengineValidators, NotificationService, RasterLayer, ResultTypes, VectorLayer} from '@geoengine/common';
+import {geoengineValidators, NotificationService, RasterLayer, ResultTypes, VectorLayer, GeoEngineError} from '@geoengine/common';
 import {SymbologyCreatorComponent} from '../../../layers/symbology/symbology-creator/symbology-creator.component';
 import {PanelHeaderComponent} from '../../../panel/panel-header/panel-header.component';
 import {ProjectService} from '../../../project/project.service';
@@ -87,9 +87,9 @@ export class RasterizationComponent {
 
             hidden(path.grid, (ctx) => ctx.valueOf(path.rasterization) !== 'grid');
             required(path.grid.resX);
-            geoengineValidators.largerThan2(path.grid.resX, 0);
+            geoengineValidators.largerThan(path.grid.resX, 0);
             required(path.grid.resY);
-            geoengineValidators.largerThan2(path.grid.resY, 0);
+            geoengineValidators.largerThan(path.grid.resY, 0);
             required(path.grid.originX);
             required(path.grid.originY);
 
@@ -100,10 +100,10 @@ export class RasterizationComponent {
                 return cutoff !== null && (cutoff < 0 || cutoff >= 1) ? {kind: 'valueNotInRange'} : null;
             });
             required(path.density.stddev);
-            geoengineValidators.largerThan2(path.density.stddev, 0);
+            geoengineValidators.largerThan(path.density.stddev, 0);
 
             required(path.name);
-            geoengineValidators.notOnlyWhitespace2(path.name);
+            geoengineValidators.notOnlyWhitespace(path.name);
         },
         {submission: {action: async (): Promise<void> => this.add()}},
     );
@@ -114,9 +114,7 @@ export class RasterizationComponent {
 
     async add(): Promise<void> {
         const {layer, name} = this.model();
-        if (!layer) {
-            return;
-        }
+        if (!layer) return;
 
         try {
             const [points] = await this.projectService.getAutomaticallyProjectedOperatorsFromLayers([layer]);
@@ -137,7 +135,7 @@ export class RasterizationComponent {
                 new RasterLayer({processingGraphId: workflowId, name, symbology, isLegendVisible: false, isVisible: true}),
             );
         } catch (error) {
-            this.notificationService.error(await errorToText(error, 'Could not add the layer'));
+            this.notificationService.error(await GeoEngineError.toText(error, 'Could not add the layer'));
         }
     }
 

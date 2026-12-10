@@ -4,8 +4,6 @@ import {MatButton} from '@angular/material/button';
 import {MatFormField, MatLabel, MatInput, MatHint} from '@angular/material/input';
 import {VectorResultDescriptor} from '@geoengine/api-client';
 import {
-    backendErrorCode,
-    errorToText,
     NotificationService,
     RandomColorService,
     RasterLayer,
@@ -14,6 +12,7 @@ import {
     createVectorSymbology,
     UUID,
     UUID_PATTERN,
+    GeoEngineError,
 } from '@geoengine/common';
 import {DialogHelpComponent} from '../../dialogs/dialog-help/dialog-help.component';
 import {PanelHeaderComponent} from '../../panel/panel-header/panel-header.component';
@@ -110,9 +109,9 @@ export class AddProcessingGraphComponent {
     }
 
     private async errorText(error: unknown, processingGraphId: UUID): Promise<string> {
-        if ((await backendErrorCode(error)) === 'NoProcessingGraphForGivenId') {
+        if ((await GeoEngineError.from(error)).code === 'NoProcessingGraphForGivenId') {
             return `No processing graph found for id: ${processingGraphId}`;
         }
-        return `Unknown error -> ${await errorToText(error, 'Unknown error')}`;
+        return `Unknown error -> ${await GeoEngineError.toText(error, 'Unknown error')}`;
     }
 }

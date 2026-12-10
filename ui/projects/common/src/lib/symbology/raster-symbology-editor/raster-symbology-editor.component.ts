@@ -17,6 +17,7 @@ import {MatCard, MatCardHeader, MatCardTitleGroup, MatCardTitle, MatCardSubtitle
 import {MatIcon} from '@angular/material/icon';
 import {MatFormField, MatLabel} from '@angular/material/input';
 import {MatDivider} from '@angular/material/list';
+import {MatProgressBar} from '@angular/material/progress-bar';
 import {MatSelect} from '@angular/material/select';
 import {MatSlider, MatSliderThumb} from '@angular/material/slider';
 import {RasterBandDescriptor} from '@geoengine/api-client';
@@ -24,7 +25,7 @@ import {BLACK, Color, TRANSPARENT, WHITE} from '../../colors/color';
 import {ColorBreakpoint} from '../../colors/color-breakpoint.model';
 import {Colorizer, ColorizerType, LinearGradient, LogarithmicGradient, PaletteColorizer} from '../../colors/colorizer.model';
 import {ProcessingGraphsService} from '../../processing-graphs/processing-graphs.service';
-import {FxLayoutDirective, FxFlexDirective} from '../../util/directives/flexbox-legacy.directive';
+import {FxFlexDirective} from '../../util/directives/flexbox-legacy.directive';
 import {RasterGradientSymbologyEditorComponent} from '../raster-gradient-symbology-editor/raster-gradient-symbology-editor.component';
 import {RasterMultibandSymbologyEditorComponent} from '../raster-multiband-symbology-editor/raster-multiband-symbology-editor.component';
 import {RasterPaletteSymbologyEditorComponent} from '../raster-palette-symbology-editor/raster-palette-symbology-editor.component';
@@ -55,7 +56,6 @@ const FAUX_RASTER_SYMBOLOGY = new RasterSymbology(
     styleUrls: ['raster-symbology-editor.component.scss'],
     changeDetection: ChangeDetectionStrategy.OnPush,
     imports: [
-        FxLayoutDirective,
         FxFlexDirective,
         MatCard,
         MatCardHeader,
@@ -74,6 +74,7 @@ const FAUX_RASTER_SYMBOLOGY = new RasterSymbology(
         MatLabel,
         MatSelect,
         MatOption,
+        MatProgressBar,
         RasterGradientSymbologyEditorComponent,
         RasterPaletteSymbologyEditorComponent,
         RasterMultibandSymbologyEditorComponent,
@@ -90,6 +91,8 @@ export class RasterSymbologyEditorComponent {
     readonly symbology = signal(FAUX_RASTER_SYMBOLOGY);
     /** The editors show the placeholder symbology until then and would report it as a change */
     readonly isSetUp = signal(false);
+    /** Whether the metadata of the processing graph is loading, e.g., for its bands */
+    readonly isLoading = signal(false);
 
     readonly linearGradientColorizerType = LinearGradient.TYPE_NAME;
     readonly logarithmicGradientColorizerType = LogarithmicGradient.TYPE_NAME;
@@ -300,11 +303,16 @@ export class RasterSymbologyEditorComponent {
         const symbologyWorkflow = this.symbologyWorkflow();
         const symbology = symbologyWorkflow.symbology.clone();
 
-        // TODO: loading indicator
-        const _resultDescriptor = await this.processingGraphsService.getMetadata(symbologyWorkflow.workflowId);
-        if (symbologyWorkflow !== this.symbologyWorkflow()) {
-            return;
+        this.isLoading.set(true);
+        let _resultDescriptor;
+        try {
+            _resultDescriptor = await this.processingGraphsService.getMetadata(symbologyWorkflow.workflowId);
+        } finally {
+            if (symbologyWorkflow === this.symbologyWorkflow()) {
+                this.isLoading.set(false);
+            }
         }
+        if (symbologyWorkflow !== this.symbologyWorkflow()) return;
 
         if (_resultDescriptor.type !== 'raster') {
             throw Error('expected raster result descriptor');

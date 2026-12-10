@@ -39,9 +39,7 @@ export class ReadStatusService {
         const isLoadingLong = signal(false);
         effect(
             (onCleanup) => {
-                if (!loading()) {
-                    return;
-                }
+                if (!loading()) return;
                 const timeout = setTimeout(() => isLoadingLong.set(true), this.config.DELAYS.READ_STATUS.AFTER_LOADING);
                 onCleanup(() => {
                     clearTimeout(timeout);
@@ -73,9 +71,7 @@ export class ReadStatusService {
             this.schedulePoll(0);
         }
         return (): void => {
-            if (--this.pollers > 0) {
-                return;
-            }
+            if (--this.pollers > 0) return;
             clearTimeout(this.pollTimeout);
             this.pollGeneration++;
             this.statuses.set([]);
@@ -89,9 +85,7 @@ export class ReadStatusService {
 
     private async poll(generation: number): Promise<void> {
         const statuses = await this.fetchStatuses();
-        if (generation !== this.pollGeneration) {
-            return;
-        }
+        if (generation !== this.pollGeneration) return;
         this.statuses.set(statuses);
         this.schedulePoll(this.config.DELAYS.READ_STATUS.POLL_INTERVAL);
     }

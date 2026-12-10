@@ -8,7 +8,6 @@ import {MatFormField, MatLabel, MatInput, MatHint} from '@angular/material/input
 import {MatRadioGroup, MatRadioButton} from '@angular/material/radio';
 import {ColumnNames, RasterVectorJoinParameters} from '@geoengine/api-client';
 import {
-    errorToText,
     geoengineValidators,
     NotificationService,
     PointSymbology,
@@ -19,6 +18,7 @@ import {
     StaticColor,
     VectorLayer,
     FxLayoutDirective,
+    GeoEngineError,
 } from '@geoengine/common';
 import {PanelHeaderComponent} from '../../../panel/panel-header/panel-header.component';
 import {ProjectService} from '../../../project/project.service';
@@ -125,7 +125,7 @@ export class RasterVectorJoinComponent {
             required(path.columnNamesType);
             validate(path.columnNamesValues, () => (this.columnNameErrors().some((error) => error) ? {kind: 'invalidColumnNames'} : null));
             required(path.name);
-            geoengineValidators.notOnlyWhitespace2(path.name);
+            geoengineValidators.notOnlyWhitespace(path.name);
         },
         {submission: {action: async (): Promise<void> => this.add()}},
     );
@@ -152,9 +152,7 @@ export class RasterVectorJoinComponent {
 
     async add(): Promise<void> {
         const {vectorLayer, rasterLayers, name, ...model} = this.model();
-        if (!vectorLayer || rasterLayers.length === 0) {
-            return;
-        }
+        if (!vectorLayer || rasterLayers.length === 0) return;
 
         const params: RasterVectorJoinParameters = {
             names: this.columnNames(),
@@ -194,7 +192,7 @@ export class RasterVectorJoinComponent {
                 }),
             );
         } catch (error) {
-            this.notificationService.error(await errorToText(error, 'Could not add the layer'));
+            this.notificationService.error(await GeoEngineError.toText(error, 'Could not add the layer'));
         }
     }
 
@@ -253,15 +251,9 @@ export function columnNameErrors(
             : values.map((value) => [value]);
 
     return values.map((value, i) => {
-        if (columnNamesType === 'names' && value.trim().length === 0) {
-            return 'The name must be non-empty';
-        }
-        if (newColumns[i].some((column) => existingColumns.includes(column))) {
-            return 'Conflict with existing column names';
-        }
-        if (newColumns.some((columns, j) => j !== i && columns.some((column) => newColumns[i].includes(column)))) {
-            return 'Duplicate Name';
-        }
+        if (columnNamesType === 'names' && value.trim().length === 0) return 'The name must be non-empty';
+        if (newColumns[i].some((column) => existingColumns.includes(column))) return 'Conflict with existing column names';
+        if (newColumns.some((columns, j) => j !== i && columns.some((column) => newColumns[i].includes(column)))) return 'Duplicate Name';
         return undefined;
     });
 }

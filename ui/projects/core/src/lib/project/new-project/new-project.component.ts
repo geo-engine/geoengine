@@ -8,10 +8,10 @@ import {
     NamedSpatialReference,
     NotificationService,
     SpatialReference,
-    errorToText,
     extentToBboxDict,
     FxLayoutDirective,
     FxFlexDirective,
+    GeoEngineError,
 } from '@geoengine/common';
 import {PanelHeaderComponent} from '../../panel/panel-header/panel-header.component';
 import {SpatialReferenceService, WEB_MERCATOR} from '../../spatial-references/spatial-reference.service';
@@ -94,7 +94,7 @@ export class NewProjectComponent {
             this.isCreated.set(true);
             this.notificationService.info(`Created and switched to new project »${project.name}«`);
         } catch (error) {
-            this.notificationService.error(await errorToText(error, 'Could not create the project'));
+            this.notificationService.error(await GeoEngineError.toText(error, 'Could not create the project'));
         }
     }
 }

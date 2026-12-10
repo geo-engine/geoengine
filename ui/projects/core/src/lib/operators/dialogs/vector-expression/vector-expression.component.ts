@@ -22,7 +22,7 @@ import {
     FxLayoutDirective,
     FxFlexDirective,
     FxLayoutAlignDirective,
-    errorToText,
+    GeoEngineError,
 } from '@geoengine/common';
 import {DialogSectionHeadingComponent} from '../../../dialogs/dialog-section-heading/dialog-section-heading.component';
 import {PanelHeaderComponent} from '../../../panel/panel-header/panel-header.component';
@@ -115,16 +115,16 @@ export class VectorExpressionComponent {
             required(path.outputColumnType);
             hidden(path.outputColumnName, (ctx) => ctx.valueOf(path.outputColumnType) !== 'column');
             required(path.outputColumnName);
-            geoengineValidators.notOnlyWhitespace2(path.outputColumnName);
+            geoengineValidators.notOnlyWhitespace(path.outputColumnName);
             validate(path.outputColumnName, ({value}) =>
                 this.columnTypes()?.has(value()) ? {kind: 'duplicateName', message: 'A column with this name already exists.'} : null,
             );
             hidden(path.outputGeometryType, (ctx) => ctx.valueOf(path.outputColumnType) !== 'geometry');
             required(path.expression);
-            geoengineValidators.notOnlyWhitespace2(path.expression);
+            geoengineValidators.notOnlyWhitespace(path.expression);
             disabled(path.geometryColumnName);
             required(path.layerName);
-            geoengineValidators.notOnlyWhitespace2(path.layerName);
+            geoengineValidators.notOnlyWhitespace(path.layerName);
         },
         {submission: {action: async (): Promise<void> => this.add()}},
     );
@@ -146,9 +146,7 @@ export class VectorExpressionComponent {
     readonly availableAttributes = computed(() => {
         const usedColumns = this.model().inputColumns;
         const columnTypes = this.columnTypes();
-        if (!columnTypes) {
-            return [];
-        }
+        if (!columnTypes) return [];
         return columnTypes
             .filter((columnType, columnName) => ALLOWED_EXPRESSION_COLUMN_TYPES.includes(columnType) && !usedColumns.includes(columnName))
             .entrySeq()
@@ -186,9 +184,7 @@ export class VectorExpressionComponent {
     }
 
     addColumn(): void {
-        if (this.addColumnDisabled()) {
-            return;
-        }
+        if (this.addColumnDisabled()) return;
         this.form.inputColumns().value.update((columns) => [...columns, null]);
     }
 
@@ -199,9 +195,7 @@ export class VectorExpressionComponent {
     async add(): Promise<void> {
         const {source, inputColumns, outputColumnType, outputColumnName, outputGeometryType, expression, geometryColumnName, layerName} =
             this.model();
-        if (!source) {
-            return;
-        }
+        if (!source) return;
 
         const outputColumn: OutputColumn =
             outputColumnType === 'column' ? {type: 'column', value: outputColumnName} : {type: 'geometry', value: outputGeometryType};
@@ -238,7 +232,7 @@ export class VectorExpressionComponent {
             );
             this.lastError.set(undefined);
         } catch (error) {
-            this.lastError.set(await errorToText(error, 'Could not add the layer'));
+            this.lastError.set(await GeoEngineError.toText(error, 'Could not add the layer'));
         }
     }
 }

@@ -6,7 +6,6 @@ import {MatIcon} from '@angular/material/icon';
 import {MatFormField, MatHint} from '@angular/material/input';
 import {MatSelect} from '@angular/material/select';
 import {
-    errorToText,
     geoengineValidators,
     Layer,
     NotificationService,
@@ -14,6 +13,7 @@ import {
     ResultTypes,
     VectorColumnDataTypes,
     VectorLayer,
+    GeoEngineError,
 } from '@geoengine/common';
 import {PanelHeaderComponent} from '../../../panel/panel-header/panel-header.component';
 import {ProjectService} from '../../../project/project.service';
@@ -67,7 +67,7 @@ export class ScatterplotOperatorComponent {
             required(path.columnX);
             required(path.columnY);
             required(path.name);
-            geoengineValidators.notOnlyWhitespace2(path.name);
+            geoengineValidators.notOnlyWhitespace(path.name);
         },
         {submission: {action: async (): Promise<void> => this.add()}},
     );
@@ -88,9 +88,7 @@ export class ScatterplotOperatorComponent {
      */
     async add(): Promise<void> {
         const {layer, columnX, columnY, name} = this.model();
-        if (!(layer instanceof VectorLayer) || !columnX || !columnY) {
-            return;
-        }
+        if (!(layer instanceof VectorLayer) || !columnX || !columnY) return;
 
         try {
             const inputWorkflow = await this.projectService.getProcessingGraph(layer.workflowId);
@@ -108,7 +106,7 @@ export class ScatterplotOperatorComponent {
             });
             await this.projectService.addPlot(new Plot({workflowId, name}));
         } catch (error) {
-            this.notificationService.error(await errorToText(error, 'Could not add the plot'));
+            this.notificationService.error(await GeoEngineError.toText(error, 'Could not add the plot'));
         }
     }
 }

@@ -6,13 +6,13 @@ import {MatFormField, MatHint} from '@angular/material/form-field';
 import {MatIcon} from '@angular/material/icon';
 import {MatSelect} from '@angular/material/select';
 import {
-    errorToText,
     geoengineValidators,
     NotificationService,
     Plot,
     ResultTypes,
     VectorColumnDataTypes,
     VectorLayer,
+    GeoEngineError,
 } from '@geoengine/common';
 import {PanelHeaderComponent} from '../../../panel/panel-header/panel-header.component';
 import {ProjectService} from '../../../project/project.service';
@@ -63,7 +63,7 @@ export class FeatureAttributeOvertimeComponent {
             required(path.idAttribute);
             required(path.valueAttribute);
             required(path.name);
-            geoengineValidators.notOnlyWhitespace2(path.name);
+            geoengineValidators.notOnlyWhitespace(path.name);
         },
         {submission: {action: async (): Promise<void> => this.add()}},
     );
@@ -95,9 +95,7 @@ export class FeatureAttributeOvertimeComponent {
 
     async add(): Promise<void> {
         const {layer, idAttribute, valueAttribute, name} = this.model();
-        if (!layer || !idAttribute || !valueAttribute) {
-            return;
-        }
+        if (!layer || !idAttribute || !valueAttribute) return;
 
         try {
             const inputWorkflow = await this.projectService.getProcessingGraph(layer.workflowId);
@@ -115,7 +113,7 @@ export class FeatureAttributeOvertimeComponent {
             });
             await this.projectService.addPlot(new Plot({workflowId, name}));
         } catch (error) {
-            this.notificationService.error(await errorToText(error, 'Could not add the plot'));
+            this.notificationService.error(await GeoEngineError.toText(error, 'Could not add the plot'));
         }
     }
 }

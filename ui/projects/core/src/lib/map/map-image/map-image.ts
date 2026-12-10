@@ -8,7 +8,7 @@ import {MapContainerComponent} from '../map-container/map-container.component';
  */
 export function mapImageFilename(time: string | undefined, name: string | undefined, fallbackName = 'map'): string {
     const [date] = (time ?? new Date().toISOString()).split('T');
-    const usableName = (name ?? '').replace(/[^\p{L}\p{N}._-]+/gu, '_').replace(/^_+|_+$/g, '') || fallbackName;
+    const usableName = (name ?? '').replace(/[^\p{L}\p{N}.-]+/gu, '_').replace(/^_|_$/g, '') || fallbackName;
     return `${date}_${usableName}.png`;
 }
 

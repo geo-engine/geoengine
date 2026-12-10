@@ -21,35 +21,9 @@ import {
 } from '@angular/material/table';
 import {MatTooltip} from '@angular/material/tooltip';
 import {Subject} from 'rxjs';
-import {HTTPQuery, TaskFilter, TasksApi, TaskStatusWithId, TaskStatusWithIdFromJSON} from '@geoengine/api-client';
-import {NotificationService, UserService, errorToText, UUID} from '@geoengine/common';
+import {TaskFilter, TasksApi, TaskStatusWithId} from '@geoengine/api-client';
+import {NotificationService, UserService, UUID, GeoEngineError} from '@geoengine/common';
 import {PanelHeaderComponent} from '../../panel/panel-header/panel-header.component';
-
-/**
- * The `TasksApi` with the list parameters in the query: the OpenAPI spec declares them as path parameters,
- * so the generated client neither sends them nor accepts a missing filter.
- *
- * TODO: remove it, once the backend declares them as query parameters.
- */
-class TaskListApi extends TasksApi {
-    async listTasks(
-        {filter, offset, limit}: {filter?: TaskFilter; offset: number; limit: number},
-        initOverrides?: RequestInit,
-    ): Promise<Array<TaskStatusWithId>> {
-        const query: HTTPQuery = {offset, limit};
-        if (filter) {
-            query['filter'] = filter;
-        }
-        const headers: Record<string, string> = {};
-        const sessionToken = await this.configuration.accessToken?.('session_token', []);
-        if (sessionToken) {
-            headers['Authorization'] = `Bearer ${sessionToken}`;
-        }
-        const response = await this.request({path: '/tasks/list', method: 'GET', headers, query}, initOverrides);
-        const tasks = (await response.json()) as Array<unknown>;
-        return tasks.map(TaskStatusWithIdFromJSON);
-    }
-}
 
 @Injectable()
 export class MyCustomPaginatorIntl implements MatPaginatorIntl {
@@ -127,8 +101,8 @@ export class TaskListComponent {
         params: () =>
             this.userService.sessionToken() ? {filter: this.filter(), pageIndex: this.pageIndex(), refresh: this.refreshes()} : undefined,
         loader: async ({params: {filter, pageIndex}, abortSignal}): Promise<TaskPage> => {
-            const tasksApi = await this.userService.api(TaskListApi);
-            const tasks = await tasksApi.listTasks(
+            const tasksApi = await this.userService.api(TasksApi);
+            const tasks = await tasksApi.listHandler(
                 // we query one more to check if there is a next page
                 {filter, offset: pageIndex * this.pageSize, limit: this.pageSize + 1},
                 {signal: abortSignal},
@@ -173,7 +147,7 @@ export class TaskListComponent {
             const tasksApi = await this.userService.api(TasksApi);
             await tasksApi.abortHandler({id: taskId});
         } catch (error) {
-            const message = await errorToText(error, '');
+            const message = await GeoEngineError.toText(error, '');
             if (message) {
                 this.notificationService.error(message);
             }

@@ -6,7 +6,7 @@ import {MatIcon} from '@angular/material/icon';
 import {MatFormField, MatLabel, MatInput, MatHint} from '@angular/material/input';
 import {MatSelect} from '@angular/material/select';
 import {LineSimplificationAlgorithm, VectorOperator} from '@geoengine/api-client';
-import {errorToText, geoengineValidators, Layer, NotificationService, ResultTypes, VectorLayer} from '@geoengine/common';
+import {geoengineValidators, Layer, NotificationService, ResultTypes, VectorLayer, GeoEngineError} from '@geoengine/common';
 import {PanelHeaderComponent} from '../../../panel/panel-header/panel-header.component';
 import {ProjectService} from '../../../project/project.service';
 import {LayerSelectionComponent} from '../helpers/layer-selection/layer-selection.component';
@@ -59,9 +59,9 @@ export class LineSimplificationComponent {
             required(path.layer);
             required(path.algorithm);
             required(path.epsilon);
-            geoengineValidators.largerThan2(path.epsilon, 0);
+            geoengineValidators.largerThan(path.epsilon, 0);
             required(path.name);
-            geoengineValidators.notOnlyWhitespace2(path.name);
+            geoengineValidators.notOnlyWhitespace(path.name);
         },
         {submission: {action: async (): Promise<void> => this.add()}},
     );
@@ -73,9 +73,7 @@ export class LineSimplificationComponent {
 
     async add(): Promise<void> {
         const {layer, algorithm, epsilon, name} = this.model();
-        if (!(layer instanceof VectorLayer) || epsilon === null) {
-            return;
-        }
+        if (!(layer instanceof VectorLayer) || epsilon === null) return;
 
         try {
             const sourceWorkflow = await this.projectService.getProcessingGraph(layer.workflowId);
@@ -99,7 +97,7 @@ export class LineSimplificationComponent {
                 }),
             );
         } catch (error) {
-            this.notificationService.error(await errorToText(error, 'Could not add the layer'));
+            this.notificationService.error(await GeoEngineError.toText(error, 'Could not add the layer'));
         }
     }
 }

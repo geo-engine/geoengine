@@ -5,9 +5,10 @@
             matInput
             type="number"
             maxLength="4"
-            [ngModel]="time.year()"
+            [ngModel]="value().year()"
             (ngModelChange)="update('year', $event)"
-            [disabled]="isDisabled()"
+            [disabled]="isInputDisabled()"
+            (blur)="touch.emit()"
         />
     </mat-form-field>
     <div>-</div>
@@ -17,9 +18,10 @@
             matInput
             type="number"
             maxLength="2"
-            [ngModel]="time.month() + 1"
+            [ngModel]="value().month() + 1"
             (ngModelChange)="update('month', $event - 1)"
-            [disabled]="isDisabled()"
+            [disabled]="isInputDisabled()"
+            (blur)="touch.emit()"
         />
     </mat-form-field>
     <div>-</div>
@@ -29,9 +31,10 @@
             matInput
             type="number"
             maxLength="2"
-            [ngModel]="time.date()"
+            [ngModel]="value().date()"
             (ngModelChange)="updateDate($event)"
-            [disabled]="isDisabled()"
+            [disabled]="isInputDisabled()"
+            (blur)="touch.emit()"
         />
     </mat-form-field>
     <span fxFlex="0.5rem"></span>
@@ -41,9 +44,10 @@
             matInput
             type="number"
             maxLength="2"
-            [ngModel]="time.hour()"
+            [ngModel]="value().hour()"
             (ngModelChange)="update('hour', $event)"
-            [disabled]="isDisabled()"
+            [disabled]="isInputDisabled()"
+            (blur)="touch.emit()"
         />
     </mat-form-field>
     <span>:</span>
@@ -53,9 +57,10 @@
             matInput
             type="number"
             maxLength="2"
-            [ngModel]="time.minute()"
+            [ngModel]="value().minute()"
             (ngModelChange)="update('minute', $event)"
-            [disabled]="isDisabled()"
+            [disabled]="isInputDisabled()"
+            (blur)="touch.emit()"
         />
     </mat-form-field>
     <span>:</span>
@@ -65,9 +70,10 @@
             matInput
             type="number"
             maxLength="2"
-            [ngModel]="time.second()"
+            [ngModel]="value().second()"
             (ngModelChange)="update('second', $event)"
-            [disabled]="isDisabled()"
+            [disabled]="isInputDisabled()"
+            (blur)="touch.emit()"
         />
     </mat-form-field>
 </div>

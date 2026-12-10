@@ -14,6 +14,11 @@ describe('mapImageFilename', () => {
         expect(mapImageFilename('2014-04-01T12:00:00.000Z', '???')).toBe('2014-04-01_map.png');
         expect(mapImageFilename('2014-04-01T12:00:00.000Z', '', 'eodyssey-map')).toBe('2014-04-01_eodyssey-map.png');
     });
+
+    it('collapses runs of separators and trims them', () => {
+        expect(mapImageFilename('2014-04-01T12:00:00.000Z', '__My  __ Project__')).toBe('2014-04-01_My_Project.png');
+        expect(mapImageFilename('2014-04-01T12:00:00.000Z', `a${'_'.repeat(100_000)}b`)).toBe('2014-04-01_a_b.png');
+    });
 });
 
 describe('mapImageDownload', () => {

@@ -127,9 +127,7 @@ export class RasterMultibandSymbologyEditorComponent {
     constructor() {
         effect(() => {
             const {red, green, blue, noDataColor} = this.model();
-            if (this.form().invalid()) {
-                return;
-            }
+            if (this.form().invalid()) return;
 
             untracked(() => {
                 const colorizer = this.colorizer().withParams(

@@ -10,9 +10,7 @@ export class LogInGuard {
     private router = inject(Router);
 
     async canActivate(_route: ActivatedRouteSnapshot, state: RouterStateSnapshot): Promise<boolean | UrlTree> {
-        if (await this.userService.isLoggedIn()) {
-            return true;
-        }
+        if (await this.userService.isLoggedIn()) return true;
         return this.router.createUrlTree(['/signin'], {queryParams: {returnUrl: state.url}});
     }
 }

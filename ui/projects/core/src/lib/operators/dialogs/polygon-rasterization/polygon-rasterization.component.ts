@@ -18,7 +18,6 @@ import {
     VectorOperator,
 } from '@geoengine/api-client';
 import {
-    errorToText,
     geoengineValidators,
     NotificationService,
     RasterDataType,
@@ -32,6 +31,7 @@ import {
     VectorColumnDataTypes,
     VectorLayer,
     VectorLayerMetadata,
+    GeoEngineError,
 } from '@geoengine/common';
 import {SymbologyCreatorComponent} from '../../../layers/symbology/symbology-creator/symbology-creator.component';
 import {PanelHeaderComponent} from '../../../panel/panel-header/panel-header.component';
@@ -91,12 +91,8 @@ interface PolygonRasterizationModel extends Omit<PolygonRasterizationFormValues,
  */
 function formValues(model: PolygonRasterizationModel): PolygonRasterizationFormValues | undefined {
     const {resolutionX, resolutionY, originX, originY, constant, step, outputType} = model;
-    if (resolutionX === null || resolutionY === null || originX === null || originY === null) {
-        return undefined;
-    }
-    if ((model.valueMode === 'constant' && constant === null) || (model.timeMode === 'regular' && step === null)) {
-        return undefined;
-    }
+    if (resolutionX === null || resolutionY === null || originX === null || originY === null) return undefined;
+    if ((model.valueMode === 'constant' && constant === null) || (model.timeMode === 'regular' && step === null)) return undefined;
     return {
         ...model,
         resolutionX,
@@ -275,9 +271,9 @@ export class PolygonRasterizationComponent {
         (path) => {
             required(path.layer);
             required(path.resolutionX);
-            geoengineValidators.largerThan2(path.resolutionX, 0);
+            geoengineValidators.largerThan(path.resolutionX, 0);
             required(path.resolutionY);
-            geoengineValidators.largerThan2(path.resolutionY, 0);
+            geoengineValidators.largerThan(path.resolutionY, 0);
             required(path.originX);
             required(path.originY);
             required(path.valueMode);
@@ -296,7 +292,7 @@ export class PolygonRasterizationComponent {
             required(path.reference);
 
             required(path.name);
-            geoengineValidators.notOnlyWhitespace2(path.name);
+            geoengineValidators.notOnlyWhitespace(path.name);
         },
         {submission: {action: async (): Promise<void> => this.add()}},
     );
@@ -310,9 +306,7 @@ export class PolygonRasterizationComponent {
     /** The numeric and categorical columns of the selected layer, which can be burned into the raster */
     readonly columns = computed(() => {
         const metadata = this.layerMetadata.value();
-        if (!(metadata instanceof VectorLayerMetadata)) {
-            return [];
-        }
+        if (!(metadata instanceof VectorLayerMetadata)) return [];
         return metadata.dataTypes
             .filter((columnType) => columnType.isNumeric || columnType === VectorColumnDataTypes.Category)
             .keySeq()
@@ -364,9 +358,7 @@ export class PolygonRasterizationComponent {
     async add(): Promise<void> {
         const model = this.model();
         const values = formValues(model);
-        if (!model.layer || !values) {
-            return;
-        }
+        if (!model.layer || !values) return;
 
         try {
             const polygons = await this.projectService.getProcessingGraph(model.layer.workflowId);
@@ -396,7 +388,7 @@ export class PolygonRasterizationComponent {
                 new RasterLayer({processingGraphId: workflowId, name: model.name, symbology, isLegendVisible: false, isVisible: true}),
             );
         } catch (error) {
-            this.notificationService.error(await errorToText(error, 'Could not add the layer'));
+            this.notificationService.error(await GeoEngineError.toText(error, 'Could not add the layer'));
         }
     }
 }

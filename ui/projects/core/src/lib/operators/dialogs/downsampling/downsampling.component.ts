@@ -6,7 +6,7 @@ import {MatIcon} from '@angular/material/icon';
 import {MatFormField, MatLabel, MatInput, MatHint} from '@angular/material/input';
 import {MatSelect} from '@angular/material/select';
 import {DownsamplingMethod, DownsamplingResolution} from '@geoengine/api-client';
-import {errorToText, geoengineValidators, NotificationService, RasterLayer, ResultTypes, FxLayoutDirective} from '@geoengine/common';
+import {geoengineValidators, NotificationService, RasterLayer, ResultTypes, FxLayoutDirective, GeoEngineError} from '@geoengine/common';
 import {SymbologyCreatorComponent} from '../../../layers/symbology/symbology-creator/symbology-creator.component';
 import {PanelHeaderComponent} from '../../../panel/panel-header/panel-header.component';
 import {ProjectService} from '../../../project/project.service';
@@ -77,11 +77,11 @@ export class DownsamplingComponent {
             required(path.samplingMethod);
             required(path.outputResolution);
             required(path.outputResolutionX);
-            geoengineValidators.largerThan2(path.outputResolutionX, 0);
+            geoengineValidators.largerThan(path.outputResolutionX, 0);
             required(path.outputResolutionY);
-            geoengineValidators.largerThan2(path.outputResolutionY, 0);
+            geoengineValidators.largerThan(path.outputResolutionY, 0);
             required(path.name);
-            geoengineValidators.notOnlyWhitespace2(path.name);
+            geoengineValidators.notOnlyWhitespace(path.name);
         },
         {submission: {action: async (): Promise<void> => this.add()}},
     );
@@ -93,9 +93,7 @@ export class DownsamplingComponent {
 
     async add(): Promise<void> {
         const {layer, samplingMethod, outputResolution, outputResolutionX, outputResolutionY, name} = this.model();
-        if (!layer || outputResolutionX === null || outputResolutionY === null) {
-            return;
-        }
+        if (!layer || outputResolutionX === null || outputResolutionY === null) return;
 
         try {
             const inputWorkflow = await this.projectService.getProcessingGraph(layer.workflowId);
@@ -120,7 +118,7 @@ export class DownsamplingComponent {
                 new RasterLayer({processingGraphId: workflowId, name, symbology, isLegendVisible: false, isVisible: true}),
             );
         } catch (error) {
-            this.notificationService.error(await errorToText(error, 'Could not add the layer'));
+            this.notificationService.error(await GeoEngineError.toText(error, 'Could not add the layer'));
         }
     }
 }

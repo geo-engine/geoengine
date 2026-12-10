@@ -7,7 +7,7 @@ import {MatIcon} from '@angular/material/icon';
 import {MatFormField, MatLabel, MatHint} from '@angular/material/input';
 import {MatSelect} from '@angular/material/select';
 import {PieChartParametersTypeEnum, VectorOperator} from '@geoengine/api-client';
-import {errorToText, geoengineValidators, Layer, NotificationService, Plot, ResultTypes, VectorLayer} from '@geoengine/common';
+import {geoengineValidators, Layer, NotificationService, Plot, ResultTypes, VectorLayer, GeoEngineError} from '@geoengine/common';
 import {PanelHeaderComponent} from '../../../panel/panel-header/panel-header.component';
 import {ProjectService} from '../../../project/project.service';
 import {layerMetadataResource, vectorColumns} from '../helpers/layer-metadata';
@@ -64,7 +64,7 @@ export class PieChartComponent {
             disabled(path.type);
             required(path.attribute);
             required(path.name);
-            geoengineValidators.notOnlyWhitespace2(path.name);
+            geoengineValidators.notOnlyWhitespace(path.name);
         },
         {submission: {action: async (): Promise<void> => this.add()}},
     );
@@ -92,9 +92,7 @@ export class PieChartComponent {
      */
     async add(): Promise<void> {
         const {layer, type, attribute: columnName, donut, name} = this.model();
-        if (!(layer instanceof VectorLayer) || !columnName) {
-            return;
-        }
+        if (!(layer instanceof VectorLayer) || !columnName) return;
 
         try {
             const inputWorkflow = await this.projectService.getProcessingGraph(layer.workflowId);
@@ -110,7 +108,7 @@ export class PieChartComponent {
             });
             await this.projectService.addPlot(new Plot({workflowId, name}));
         } catch (error) {
-            this.notificationService.error(await errorToText(error, 'Could not add the plot'));
+            this.notificationService.error(await GeoEngineError.toText(error, 'Could not add the plot'));
         }
     }
 }

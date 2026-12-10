@@ -8,7 +8,6 @@ import {MatFormField, MatInput, MatHint} from '@angular/material/input';
 import {MatSelect} from '@angular/material/select';
 import {Histogram, HistogramBounds, HistogramBuckets} from '@geoengine/api-client';
 import {
-    errorToText,
     geoengineValidators,
     Layer,
     NotificationService,
@@ -18,6 +17,7 @@ import {
     VectorColumnDataTypes,
     FxLayoutDirective,
     FxFlexDirective,
+    GeoEngineError,
 } from '@geoengine/common';
 import {PanelHeaderComponent} from '../../../panel/panel-header/panel-header.component';
 import {ProjectService} from '../../../project/project.service';
@@ -109,7 +109,7 @@ export class HistogramOperatorComponent {
             max(path.numberOfBuckets, this.maxNumberOfBuckets, {message: bucketsMessage});
 
             required(path.name);
-            geoengineValidators.notOnlyWhitespace2(path.name);
+            geoengineValidators.notOnlyWhitespace(path.name);
         },
         {submission: {action: async (): Promise<void> => this.add()}},
     );
@@ -118,9 +118,7 @@ export class HistogramOperatorComponent {
     private readonly layerMetadata = layerMetadataResource(this.projectService, this.layer);
     readonly attributes = computed(() => {
         const metadata = this.layerMetadata.value();
-        if (metadata instanceof RasterLayerMetadata) {
-            return metadata.bands.map((band) => band.name);
-        }
+        if (metadata instanceof RasterLayerMetadata) return metadata.bands.map((band) => band.name);
         return vectorColumns(metadata, [VectorColumnDataTypes.Float, VectorColumnDataTypes.Int]);
     });
 
@@ -143,9 +141,7 @@ export class HistogramOperatorComponent {
      */
     async add(): Promise<void> {
         const {layer, attribute, rangeType, range, autoBuckets, numberOfBuckets, name} = this.model();
-        if (!layer || attribute === null) {
-            return;
-        }
+        if (!layer || attribute === null) return;
 
         const bounds: HistogramBounds = rangeType === 'custom' ? {min: range.min ?? 0, max: range.max ?? 0} : 'data';
 
@@ -170,7 +166,7 @@ export class HistogramOperatorComponent {
             });
             await this.projectService.addPlot(new Plot({workflowId, name}));
         } catch (error) {
-            this.notificationService.error(await errorToText(error, 'Could not add the plot'));
+            this.notificationService.error(await GeoEngineError.toText(error, 'Could not add the plot'));
         }
     }
 }

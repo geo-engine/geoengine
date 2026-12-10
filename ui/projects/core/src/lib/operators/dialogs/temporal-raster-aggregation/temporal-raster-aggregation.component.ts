@@ -10,7 +10,6 @@ import {MatSelect} from '@angular/material/select';
 import moment, {Moment} from 'moment';
 import {Aggregation, RasterDataType as ApiRasterDataType, TimeGranularity} from '@geoengine/api-client';
 import {
-    errorToText,
     geoengineValidators,
     NotificationService,
     RasterDataType,
@@ -20,6 +19,7 @@ import {
     ResultTypes,
     TimeInputComponent,
     timeStepGranularityOptions,
+    GeoEngineError,
 } from '@geoengine/common';
 import {SymbologyCreatorComponent} from '../../../layers/symbology/symbology-creator/symbology-creator.component';
 import {PanelHeaderComponent} from '../../../panel/panel-header/panel-header.component';
@@ -123,7 +123,7 @@ export class TemporalRasterAggregationComponent {
                 return percentile !== null && (percentile <= 0 || percentile >= 1) ? {kind: 'valueNotInRange'} : null;
             });
             required(path.name);
-            geoengineValidators.notOnlyWhitespace2(path.name);
+            geoengineValidators.notOnlyWhitespace(path.name);
         },
         {submission: {action: async (): Promise<void> => this.add()}},
     );
@@ -153,9 +153,7 @@ export class TemporalRasterAggregationComponent {
             dataType,
             name,
         } = this.model();
-        if (!layer || windowSize === null) {
-            return;
-        }
+        if (!layer || windowSize === null) return;
 
         const aggregationParams: Aggregation =
             aggregation === 'percentileEstimate'
@@ -186,7 +184,7 @@ export class TemporalRasterAggregationComponent {
                 new RasterLayer({processingGraphId: workflowId, name, symbology, isLegendVisible: false, isVisible: true}),
             );
         } catch (error) {
-            this.notificationService.error(await errorToText(error, 'Could not add the layer'));
+            this.notificationService.error(await GeoEngineError.toText(error, 'Could not add the layer'));
         }
     }
 }

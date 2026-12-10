@@ -12,13 +12,14 @@ import {CommonConfig} from '../config.service';
 import {NotificationService} from '../notification.service';
 import {User} from '../user/user.model';
 import {UserService} from '../user/user.service';
-import {backendErrorCode, errorMessage} from '../util/conversions';
+import {errorMessage} from '../util/conversions';
 import {
     FxLayoutDirective,
     FxLayoutAlignDirective,
     FxLayoutGapDirective,
     FxFlexDirective,
 } from '../util/directives/flexbox-legacy.directive';
+import {GeoEngineError} from '../util/errors';
 import {geoengineValidators} from '../util/form.validators';
 
 enum FormStatus {
@@ -177,8 +178,7 @@ export class LoginComponent implements OnInit {
             await this.userService.guestLogin();
             this.loginForm.password().value.set('');
         } catch (error) {
-            const code = await backendErrorCode(error);
-            if (code !== 'AnonymousAccessDisabled') {
+            if ((await GeoEngineError.from(error)).code !== 'AnonymousAccessDisabled') {
                 this.notificationService.error(`The backend is currently unavailable (${errorMessage(error)})`);
             }
         }

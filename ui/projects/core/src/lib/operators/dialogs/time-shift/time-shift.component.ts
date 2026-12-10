@@ -9,7 +9,6 @@ import {MatSlideToggle} from '@angular/material/slide-toggle';
 import moment, {Moment} from 'moment';
 import {TimeGranularity, TimeShiftParameters} from '@geoengine/api-client';
 import {
-    errorToText,
     geoengineValidators,
     Layer,
     NotificationService,
@@ -19,6 +18,7 @@ import {
     TimeInputComponent,
     timeStepGranularityOptions,
     VectorLayer,
+    GeoEngineError,
 } from '@geoengine/common';
 import {PanelHeaderComponent} from '../../../panel/panel-header/panel-header.component';
 import {ProjectService} from '../../../project/project.service';
@@ -93,12 +93,8 @@ export class TimeShiftComponent {
             required(path.value);
             validate(path.value, ({value}) => {
                 const step = value();
-                if (step === null) {
-                    return null;
-                }
-                if (step === 0) {
-                    return {kind: 'valueIsZero', message: 'The step size must not be zero.'};
-                }
+                if (step === null) return null;
+                if (step === 0) return {kind: 'valueIsZero', message: 'The step size must not be zero.'};
                 return Number.isInteger(step) ? null : {kind: 'notAnInteger', message: 'The step size must be an integer.'};
             });
 
@@ -109,7 +105,7 @@ export class TimeShiftComponent {
             });
 
             required(path.name);
-            geoengineValidators.notOnlyWhitespace2(path.name);
+            geoengineValidators.notOnlyWhitespace(path.name);
         },
         {submission: {action: async (): Promise<void> => this.add()}},
     );
@@ -122,9 +118,7 @@ export class TimeShiftComponent {
     async add(): Promise<void> {
         const {source, name} = this.model();
         const params = this.timeShiftParams();
-        if (!source || !params) {
-            return;
-        }
+        if (!source || !params) return;
 
         try {
             const inputWorkflow = await this.projectService.getProcessingGraph(source.workflowId);
@@ -161,7 +155,7 @@ export class TimeShiftComponent {
                 throw new Error(`Invalid processing graph type ${inputWorkflow.type}.`);
             }
         } catch (error) {
-            this.notificationService.error(await errorToText(error, 'Could not add the layer'));
+            this.notificationService.error(await GeoEngineError.toText(error, 'Could not add the layer'));
         }
     }
 

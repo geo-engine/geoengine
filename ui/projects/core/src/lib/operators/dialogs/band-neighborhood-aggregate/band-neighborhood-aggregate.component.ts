@@ -5,15 +5,7 @@ import {MatButtonToggleGroup, MatButtonToggle} from '@angular/material/button-to
 import {MatIcon} from '@angular/material/icon';
 import {MatFormField, MatLabel, MatInput, MatError, MatHint} from '@angular/material/input';
 import {BandNeighborhoodAggregateMethod} from '@geoengine/api-client';
-import {
-    errorToText,
-    GeoEngineError,
-    geoengineValidators,
-    RasterLayer,
-    RasterSymbology,
-    ResultTypes,
-    SingleBandRasterColorizer,
-} from '@geoengine/common';
+import {GeoEngineError, geoengineValidators, RasterLayer, RasterSymbology, ResultTypes, SingleBandRasterColorizer} from '@geoengine/common';
 import {SymbologyCreatorComponent} from '../../../layers/symbology/symbology-creator/symbology-creator.component';
 import {PanelHeaderComponent} from '../../../panel/panel-header/panel-header.component';
 import {ProjectService} from '../../../project/project.service';
@@ -89,10 +81,10 @@ export class BandNeighborhoodAggregateComponent {
 
             hidden(path.bandDistance, (ctx) => ctx.valueOf(path.neighborhoodAggregate) !== 'firstDerivative');
             required(path.bandDistance);
-            geoengineValidators.largerThan2(path.bandDistance, 0);
+            geoengineValidators.largerThan(path.bandDistance, 0);
 
             required(path.name);
-            geoengineValidators.notOnlyWhitespace2(path.name);
+            geoengineValidators.notOnlyWhitespace(path.name);
         },
         {submission: {action: async (): Promise<void> => this.add()}},
     );
@@ -132,7 +124,7 @@ export class BandNeighborhoodAggregateComponent {
             );
             this.lastError.set(undefined);
         } catch (error) {
-            this.lastError.set(await errorToText(error, 'Could not add the layer'));
+            this.lastError.set(await GeoEngineError.toText(error, 'Could not add the layer'));
         }
     }
 

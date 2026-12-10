@@ -108,11 +108,11 @@ async function example() {
   const api = new TasksApi(config);
 
   const body = {
-    // TaskFilter
+    // TaskFilter (optional)
     filter: ...,
-    // number
+    // number (optional)
     offset: 0,
-    // number
+    // number (optional)
     limit: 20,
   } satisfies ListHandlerRequest;
 
@@ -133,9 +133,9 @@ example().catch(console.error);
 
 | Name | Type | Description  | Notes |
 |------------- | ------------- | ------------- | -------------|
-| **filter** | `TaskFilter` |  | [Defaults to `undefined`] [Enum: running, aborted, failed, completed] |
-| **offset** | `number` |  | [Defaults to `undefined`] |
-| **limit** | `number` |  | [Defaults to `undefined`] |
+| **filter** | `TaskFilter` |  | [Optional] [Defaults to `undefined`] [Enum: running, aborted, failed, completed] |
+| **offset** | `number` |  | [Optional] [Defaults to `undefined`] |
+| **limit** | `number` |  | [Optional] [Defaults to `undefined`] |
 
 ### Return type
 

@@ -99,9 +99,7 @@ export class LayerSelectionComponent implements FormValueControl<Layer | null> {
     constructor() {
         // select the first layer if the selected one is not available (anymore)
         effect(() => {
-            if (this.layers.isLoading()) {
-                return;
-            }
+            if (this.layers.isLoading()) return;
             const layers = this.layers.value();
             untracked(() => {
                 const selectedLayer = this.value();

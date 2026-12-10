@@ -170,14 +170,6 @@ function keywordSignalValidator<TPathKind extends PathKind = PathKind.Root>(
     });
 }
 
-const notOnlyWhitespace = (control: AbstractControl): {onlyWhitespace: true} | null => {
-    const text = control.value as string;
-    if (!text) {
-        return null;
-    }
-    return text.trim().length <= 0 ? {onlyWhitespace: true} : null;
-};
-
 function notOnlyWhitespaceSignalValidator<TPathKind extends PathKind = PathKind.Root>(
     path: SchemaPath<string, SchemaPathRules.Supported, TPathKind>,
 ): void {
@@ -305,25 +297,6 @@ function largerThanSignalValidator<TPathKind extends PathKind = PathKind.Root>(
 }
 
 /**
- * A validator that checks if values are larger than the given value.
- */
-const largerThan =
-    (lowerBound: number): ((_: AbstractControl) => ValidationErrors | null) =>
-    (control: AbstractControl): ValidationErrors | null => {
-        const value: unknown = control.value;
-
-        const errors: {
-            valueNotLarger?: boolean;
-        } = {};
-
-        if (isFiniteNumber(value) && value <= lowerBound) {
-            errors.valueNotLarger = true;
-        }
-
-        return Object.keys(errors).length > 0 ? errors : null;
-    };
-
-/**
  * A validator that checks if values are in the given value range.
  */
 const inRange =
@@ -448,10 +421,8 @@ export const geoengineValidators = {
     keyword: keywordValidator,
     keyword2: keywordSignalValidator,
     minAndMax,
-    notOnlyWhitespace,
-    notOnlyWhitespace2: notOnlyWhitespaceSignalValidator,
-    largerThan,
-    largerThan2: largerThanSignalValidator,
+    notOnlyWhitespace: notOnlyWhitespaceSignalValidator,
+    largerThan: largerThanSignalValidator,
     inRange,
     validRasterMetadataKey,
     oneOrBoth,

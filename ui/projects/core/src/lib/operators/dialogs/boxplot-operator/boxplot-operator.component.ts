@@ -7,7 +7,6 @@ import {MatFormField, MatHint} from '@angular/material/input';
 import {MatSelect} from '@angular/material/select';
 import {AttributeSelection, BoxPlot} from '@geoengine/api-client';
 import {
-    errorToText,
     geoengineValidators,
     Layer,
     NotificationService,
@@ -17,6 +16,7 @@ import {
     FxLayoutDirective,
     FxFlexDirective,
     FxLayoutAlignDirective,
+    GeoEngineError,
 } from '@geoengine/common';
 import {DialogSectionHeadingComponent} from '../../../dialogs/dialog-section-heading/dialog-section-heading.component';
 import {PanelHeaderComponent} from '../../../panel/panel-header/panel-header.component';
@@ -74,7 +74,7 @@ export class BoxPlotOperatorComponent {
             minLength(path.columnNames, 1, {when: (ctx) => ctx.valueOf(path.layer)?.isVectorLayer ?? false});
             applyEach(path.columnNames, (column) => required(column));
             required(path.name);
-            geoengineValidators.notOnlyWhitespace2(path.name);
+            geoengineValidators.notOnlyWhitespace(path.name);
         },
         {submission: {action: async (): Promise<void> => this.add()}},
     );
@@ -114,9 +114,7 @@ export class BoxPlotOperatorComponent {
      */
     async add(): Promise<void> {
         const {layer, columnNames, name} = this.model();
-        if (!layer) {
-            return;
-        }
+        if (!layer) return;
 
         // for rasters, select all bands
         const attributes: AttributeSelection = layer.isVectorLayer
@@ -139,7 +137,7 @@ export class BoxPlotOperatorComponent {
             });
             await this.projectService.addPlot(new Plot({workflowId, name}));
         } catch (error) {
-            this.notificationService.error(await errorToText(error, 'Could not add the plot'));
+            this.notificationService.error(await GeoEngineError.toText(error, 'Could not add the plot'));
         }
     }
 }

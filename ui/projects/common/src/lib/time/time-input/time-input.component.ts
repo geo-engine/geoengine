@@ -1,17 +1,8 @@
-import {
-    Component,
-    ChangeDetectionStrategy,
-    ChangeDetectorRef,
-    AfterViewInit,
-    forwardRef,
-    OnChanges,
-    SimpleChange,
-    inject,
-    input,
-} from '@angular/core';
-import {ControlValueAccessor, NG_VALUE_ACCESSOR, FormsModule} from '@angular/forms';
+import {Component, ChangeDetectionStrategy, computed, input, model, output} from '@angular/core';
+import {FormsModule} from '@angular/forms';
+import {FormValueControl} from '@angular/forms/signals';
 import {MatFormField, MatLabel, MatInput} from '@angular/material/input';
-import moment, {Moment, unitOfTime} from 'moment';
+import {Moment, unitOfTime} from 'moment';
 import {
     FxLayoutDirective,
     FxLayoutGapDirective,
@@ -19,12 +10,16 @@ import {
     FxFlexDirective,
 } from '../../util/directives/flexbox-legacy.directive';
 
+/**
+ * An input for a point in time, for a field of a signal form.
+ *
+ * It never changes the time of its value in place, but sets a changed copy.
+ */
 @Component({
     selector: 'geoengine-time-input',
     templateUrl: './time-input.component.html',
     styleUrls: ['./time-input.component.scss'],
     changeDetection: ChangeDetectionStrategy.OnPush,
-    providers: [{provide: NG_VALUE_ACCESSOR, useExisting: forwardRef(() => TimeInputComponent), multi: true}],
     imports: [
         FxLayoutDirective,
         FxLayoutGapDirective,
@@ -36,95 +31,30 @@ import {
         FormsModule,
     ],
 })
-export class TimeInputComponent implements ControlValueAccessor, AfterViewInit, OnChanges {
-    private changeDetectorRef = inject(ChangeDetectorRef);
+export class TimeInputComponent implements FormValueControl<Moment> {
+    readonly value = model.required<Moment>();
 
-    // TODO: also react on disabled state in `ControlValueAccessor`
+    /** Whether the field of the form is disabled */
+    readonly disabled = input(false);
+
+    /** Disables the input independently of its field, e.g., the end of a time interval that is a point in time */
     readonly isDisabled = input(false);
 
-    onTouched?: () => void;
-    onChange?: (_: Moment) => void = undefined;
+    readonly touch = output<void>();
 
-    private _time: Moment = moment.utc();
-
-    get time(): Moment {
-        return this._time;
-    }
-
-    // set accessor including call the onchange callback
-    set time(time: Moment) {
-        if (time !== this._time) {
-            this._time = time;
-            if (this.onChange) {
-                this.onChange(time);
-            }
-        }
-    }
-
-    ngAfterViewInit(): void {
-        setTimeout(() => this.changeDetectorRef.markForCheck(), 0);
-    }
-
-    ngOnChanges(_changes: Record<string, SimpleChange>): void {
-        this.changeDetectorRef.markForCheck();
-    }
-
-    // Set touched on blur
-    onBlur(): void {
-        if (this.onTouched) {
-            this.onTouched();
-        }
-    }
-
-    writeValue(time: Moment | null): void {
-        if (!time) {
-            // e.g. on `reset()`: keep showing the current time
-            return;
-        }
-        // work on a copy, since the input changes its time in place, and don't report the written value back
-        this._time = time.clone();
-        this.changeDetectorRef.markForCheck();
-    }
-
-    registerOnChange(fn: (_: Moment) => void): void {
-        // don't report the current time back: the form has its value already, and a signal form registers this before its field is set
-        this.onChange = fn;
-    }
-
-    registerOnTouched(fn: () => void): void {
-        this.onTouched = fn;
-    }
+    protected readonly isInputDisabled = computed(() => this.disabled() || this.isDisabled());
 
     update(timeUnit: unitOfTime.Base, value?: number): void {
-        if (typeof value !== 'number') {
-            return;
-        }
+        if (typeof value !== 'number') return;
+        if (this.value().get(timeUnit) === value) return;
 
-        if (this.time.get(timeUnit) === value) {
-            return; // don't update if there is nothing to update
-        }
-
-        this.time.set(timeUnit, value);
-        this.propagateChange();
+        this.value.set(this.value().clone().set(timeUnit, value));
     }
 
     updateDate(value?: number): void {
-        if (typeof value !== 'number') {
-            return;
-        }
+        if (typeof value !== 'number') return;
+        if (this.value().date() === value) return;
 
-        if (this.time.date() === value) {
-            return; // don't update if there is nothing to update
-        }
-
-        this.time.date(value);
-        this.propagateChange();
-    }
-
-    private propagateChange(): void {
-        if (this.onChange) {
-            // a new object, so that forms with signals notice the change
-            this.onChange(this.time.clone());
-        }
+        this.value.set(this.value().clone().date(value));
     }
 }

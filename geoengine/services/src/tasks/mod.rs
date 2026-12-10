@@ -421,6 +421,7 @@ impl TaskStatusInfo for () {}
 impl TaskStatusInfo for String {}
 
 #[derive(Debug, Serialize, Deserialize, Clone, ToSchema, IntoParams, Validate)]
+#[into_params(parameter_in = Query)]
 pub struct TaskListOptions {
     #[serde(default)]
     pub filter: Option<TaskFilter>,

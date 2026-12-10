@@ -20,10 +20,11 @@ import {
 import {CommonConfig} from '../config.service';
 import {UUID} from '../datasets/dataset.model';
 import {NotificationService} from '../notification.service';
-import {backendErrorCode, errorMessage, errorToText} from '../util/conversions';
+import {errorMessage} from '../util/conversions';
+import {GeoEngineError} from '../util/errors';
 import {Waiters} from '../util/waiters';
 import {Session} from './session.model';
-import {BackendStatus, backendStatusError, Quota, User} from './user.model';
+import {BackendStatus, Quota, User} from './user.model';
 
 /**
  * A service that is responsible for retrieving user information and modifying the current user.
@@ -182,9 +183,9 @@ export class UserService {
                 this.setSession(session);
             } catch (error) {
                 // only show error if we did not expect it
-                const code = await backendErrorCode(error);
-                if (code !== undefined && code !== 'Unauthorized') {
-                    this.notificationService.error(await errorToText(error, code));
+                const geoEngineError = await GeoEngineError.from(error);
+                if (geoEngineError.response && geoEngineError.code !== 'Unauthorized') {
+                    this.notificationService.error(geoEngineError.message);
                 }
                 this.setSession(undefined);
             }
@@ -198,7 +199,7 @@ export class UserService {
             await this.backendApi().availableHandler();
             status = {available: true};
         } catch (error) {
-            status = {available: false, error: backendStatusError(error)};
+            status = {available: false, error: await GeoEngineError.from(error)};
         }
 
         this._backendStatus.set(status);

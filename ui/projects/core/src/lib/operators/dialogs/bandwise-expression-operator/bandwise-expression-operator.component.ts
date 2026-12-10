@@ -17,7 +17,6 @@ import {
     ResultTypes,
     SingleBandRasterColorizer,
     geoengineValidators,
-    errorToText,
 } from '@geoengine/common';
 import {SymbologyCreatorComponent} from '../../../layers/symbology/symbology-creator/symbology-creator.component';
 import {LayoutService, PanelConfig} from '../../../layout.service';
@@ -89,7 +88,7 @@ export class BandwiseExpressionOperatorComponent {
             required(path.expression);
             required(path.dataType);
             required(path.name);
-            geoengineValidators.notOnlyWhitespace2(path.name);
+            geoengineValidators.notOnlyWhitespace(path.name);
         },
         {submission: {action: async (): Promise<void> => this.add()}},
     );
@@ -153,7 +152,7 @@ export class BandwiseExpressionOperatorComponent {
             );
             this.lastError.set(undefined);
         } catch (error) {
-            this.lastError.set(await errorToText(error, 'Could not add the layer'));
+            this.lastError.set(await GeoEngineError.toText(error, 'Could not add the layer'));
         }
     }
 

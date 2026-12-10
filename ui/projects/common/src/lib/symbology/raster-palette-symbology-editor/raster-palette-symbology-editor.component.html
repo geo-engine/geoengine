@@ -34,7 +34,7 @@
     </mat-card-header>
     <mat-card-content>
         <geoengine-color-table-editor
-            [colorTable]="colorTable"
+            [colorTable]="colorTable()"
             (colorTableChanged)="updateColorTable($event)"
             [measurement]="measurement()"
         />

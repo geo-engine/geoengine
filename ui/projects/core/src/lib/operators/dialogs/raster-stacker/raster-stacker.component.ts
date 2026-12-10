@@ -8,7 +8,6 @@ import {MatFormField, MatLabel, MatInput, MatError, MatHint} from '@angular/mate
 import {MatSelect} from '@angular/material/select';
 import {Coordinate2D, RasterOperator, RenameBands} from '@geoengine/api-client';
 import {
-    errorToText,
     geoengineValidators,
     NotificationService,
     RasterDataType,
@@ -16,6 +15,7 @@ import {
     RasterLayerMetadata,
     ResultTypes,
     SpatialGridDefinition,
+    GeoEngineError,
 } from '@geoengine/common';
 import {PanelHeaderComponent} from '../../../panel/panel-header/panel-header.component';
 import {ProjectService} from '../../../project/project.service';
@@ -188,14 +188,10 @@ export class RasterStackerComponent {
         defaultValue: [] as Array<RasterLayerMetadata>,
         params: () => ({inputs: this.inputs.hasValue() ? this.inputs.value() : undefined, spatialReference: this.spatialReference()}),
         loader: async ({params: {inputs, spatialReference}}): Promise<Array<RasterLayerMetadata>> => {
-            if (!inputs) {
-                return [];
-            }
+            if (!inputs) return [];
             return await Promise.all(
                 inputs.operators.map(async (operator, i) => {
-                    if (inputs.metadata[i].spatialReference.srsString === spatialReference) {
-                        return inputs.metadata[i];
-                    }
+                    if (inputs.metadata[i].spatialReference.srsString === spatialReference) return inputs.metadata[i];
                     const workflowId = await this.projectService.registerProcessingGraph({
                         type: 'Raster',
                         operator: {type: 'Reprojection', params: {targetSpatialReference: spatialReference}, sources: {source: operator}},
@@ -243,7 +239,7 @@ export class RasterStackerComponent {
             required(path.spatialReference);
             required(path.regrid);
             required(path.name);
-            geoengineValidators.notOnlyWhitespace2(path.name);
+            geoengineValidators.notOnlyWhitespace(path.name);
         },
         {submission: {action: async (): Promise<void> => this.add()}},
     );
@@ -256,9 +252,7 @@ export class RasterStackerComponent {
             untracked(() => {
                 this.form.renameValues().value.set(defaultRenameValues(renameBands, metadata));
 
-                if (metadata.length === 0) {
-                    return;
-                }
+                if (metadata.length === 0) return;
                 const {dataType, spatialReference} = this.model();
                 if (!dataType || !metadata.some((input) => input.dataType === dataType)) {
                     this.form.dataType().value.set(metadata[0].dataType);
@@ -324,9 +318,7 @@ export class RasterStackerComponent {
                     reprojectedMetadata[index].spatialGrid.spatialGrid,
                     regrid,
                 );
-                if (inputs.metadata[index].dataType === dataType) {
-                    return regridded;
-                }
+                if (inputs.metadata[index].dataType === dataType) return regridded;
                 return {
                     type: 'RasterTypeConversion',
                     params: {outputDataType: dataType.getCode()},
@@ -358,7 +350,7 @@ export class RasterStackerComponent {
     }
 
     private async notifyError(error: unknown, defaultMessage: string): Promise<void> {
-        this.notificationService.error(await errorToText(error, defaultMessage));
+        this.notificationService.error(await GeoEngineError.toText(error, defaultMessage));
     }
 
     private renameBands(): RenameBands {

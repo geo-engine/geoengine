@@ -8,7 +8,6 @@ import {MatDivider} from '@angular/material/list';
 import {MatSelect} from '@angular/material/select';
 import {ScalingMode, SlopeOffsetSelection} from '@geoengine/api-client';
 import {
-    errorToText,
     geoengineValidators,
     NotificationService,
     RASTER_METADATA_KEY_PATTERN,
@@ -18,6 +17,7 @@ import {
     FxLayoutAlignDirective,
     FxLayoutGapDirective,
     FxFlexDirective,
+    GeoEngineError,
 } from '@geoengine/common';
 import {SymbologyCreatorComponent} from '../../../layers/symbology/symbology-creator/symbology-creator.component';
 import {PanelHeaderComponent} from '../../../panel/panel-header/panel-header.component';
@@ -120,7 +120,7 @@ export class RasterScalingComponent {
             apply(path.offset, slopeOffsetSchema);
             required(path.scaleType);
             required(path.name);
-            geoengineValidators.notOnlyWhitespace2(path.name);
+            geoengineValidators.notOnlyWhitespace(path.name);
         },
         {submission: {action: async (): Promise<void> => this.add()}},
     );
@@ -134,9 +134,7 @@ export class RasterScalingComponent {
 
     async add(): Promise<void> {
         const {layer, slope, offset, scaleType, name} = this.model();
-        if (!layer) {
-            return;
-        }
+        if (!layer) return;
 
         try {
             const inputWorkflow = await this.projectService.getProcessingGraph(layer.workflowId);
@@ -161,7 +159,7 @@ export class RasterScalingComponent {
                 new RasterLayer({processingGraphId: workflowId, name, symbology, isLegendVisible: false, isVisible: true}),
             );
         } catch (error) {
-            this.notificationService.error(await errorToText(error, 'Could not add the layer'));
+            this.notificationService.error(await GeoEngineError.toText(error, 'Could not add the layer'));
         }
     }
 }

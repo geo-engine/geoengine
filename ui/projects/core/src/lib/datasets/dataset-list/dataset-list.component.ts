@@ -2,7 +2,7 @@ import {CdkVirtualScrollViewport, CdkFixedSizeVirtualScroll, CdkVirtualForOf} fr
 import {Component, ChangeDetectionStrategy, afterNextRender, inject, input, viewChild} from '@angular/core';
 import {MatNavList} from '@angular/material/list';
 import {MatProgressSpinner} from '@angular/material/progress-spinner';
-import {Dataset, errorToText, NotificationService, PagedItems, UUID} from '@geoengine/common';
+import {Dataset, NotificationService, PagedItems, UUID, GeoEngineError} from '@geoengine/common';
 import {LayoutService} from '../../layout.service';
 import {PanelHeaderComponent} from '../../panel/panel-header/panel-header.component';
 import {DatasetComponent} from '../dataset/dataset.component';
@@ -71,6 +71,8 @@ export class DatasetListComponent {
     }
 
     private load(loading: Promise<void>): void {
-        loading.catch(async (error: unknown) => this.notificationService.error(await errorToText(error, 'Could not load the datasets')));
+        loading.catch(async (error: unknown) =>
+            this.notificationService.error(await GeoEngineError.toText(error, 'Could not load the datasets')),
+        );
     }
 }

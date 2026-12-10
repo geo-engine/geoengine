@@ -13,7 +13,7 @@ import {
     MatRow,
 } from '@angular/material/table';
 import {Provenance} from '@geoengine/api-client';
-import {errorToText, Layer, NotificationService} from '@geoengine/common';
+import {Layer, NotificationService, GeoEngineError} from '@geoengine/common';
 import {LayoutService} from '../../layout.service';
 import {ProjectService} from '../../project/project.service';
 
@@ -66,7 +66,7 @@ export class ProvenanceTableComponent {
                 const entries = await this.projectService.getProcessingGraphProvenance(workflowId);
                 return entries.map(({provenance}) => provenance);
             } catch (error) {
-                this.notificationService.error(await errorToText(error, 'Could not load the provenance'));
+                this.notificationService.error(await GeoEngineError.toText(error, 'Could not load the provenance'));
                 return [];
             }
         },
