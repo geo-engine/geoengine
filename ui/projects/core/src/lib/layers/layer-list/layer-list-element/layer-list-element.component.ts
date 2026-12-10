@@ -28,6 +28,7 @@ import {
     PolygonIconComponent,
     RasterIconComponent,
     FxFlexDirective,
+    RasterLayerMetadata,
 } from '@geoengine/common';
 import {CoreConfig} from '../../../config.service';
 import {openLayerDatatable} from '../../../datatable/layer-datatable';
@@ -94,6 +95,12 @@ export class LayerListElementComponent {
 
     /** The metadata and the data of this layer */
     readonly state = computed(() => this.projectService.layerState(this.layer().id));
+
+    /** The metadata for the legend of a raster layer, `undefined` while it loads */
+    protected readonly rasterMetadata = computed(() => {
+        const metadata = this.state()?.metadata();
+        return metadata instanceof RasterLayerMetadata ? metadata : undefined;
+    });
 
     /** Whether the tiles of this layer are loading; only raster layers read tiles. */
     private readonly tilesLoading = computed(

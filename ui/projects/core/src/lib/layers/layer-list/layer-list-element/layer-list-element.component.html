@@ -204,7 +204,7 @@
                     }
                     @case (ST.RASTER) {
                         <div class="legend raster-legend no-drag">
-                            <geoengine-raster-legend [layer]="$any(layer())" />
+                            <geoengine-raster-legend [layer]="$any(layer())" [metadata]="rasterMetadata()" />
                             <button
                                 type="button"
                                 mat-icon-button

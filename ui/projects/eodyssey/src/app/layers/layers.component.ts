@@ -13,7 +13,7 @@ import {MatSlideToggleModule} from '@angular/material/slide-toggle';
 import {MatTooltipModule} from '@angular/material/tooltip';
 import {TimeStepFootprintStatus} from '@geoengine/api-client';
 import {LayersService, RasterColorizer, RasterLayer, RasterLayerMetadata, RasterSymbology, Time} from '@geoengine/common';
-import {FootprintCalendarHeaderComponent, FootprintsService, RasterLegendViewComponent, stepContains} from '@geoengine/core';
+import {FootprintCalendarHeaderComponent, FootprintsService, RasterLegendComponent, stepContains} from '@geoengine/core';
 import {MapStateService} from '../map-state.service';
 import {DataSourceNavigationComponent} from './data-source-navigation.component';
 import {formatDate} from './format-date';
@@ -271,7 +271,7 @@ const STRIP_DATES = 15;
                     <span class="legend-error">Failed to load legend</span>
                 } @else if (legend(); as legend) {
                     <span class="legend-layer-name" [matTooltip]="legend.layer.name">{{ legend.layer.name }}</span>
-                    <geoengine-raster-legend-view [layer]="legend.layer" [metadata]="legend.metadata" />
+                    <geoengine-raster-legend [layer]="legend.layer" [metadata]="legend.metadata" />
                 }
             </section>
         }
@@ -696,7 +696,7 @@ const STRIP_DATES = 15;
         MatProgressSpinnerModule,
         MatSlideToggleModule,
         MatTooltipModule,
-        RasterLegendViewComponent,
+        RasterLegendComponent,
         DataSourceNavigationComponent,
     ],
 })
