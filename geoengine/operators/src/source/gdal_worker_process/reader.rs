@@ -1,6 +1,4 @@
-use crate::source::level_source::{
-    HeaderCache, LevelRead, LevelReadError, LevelSource, WorkersSnafu,
-};
+use crate::source::level_source::{HeaderCache, LevelRead, LevelReadError, WorkersSnafu};
 use gdal::raster::GdalType;
 use geoengine_datatypes::raster::{
     GridBoundingBox2D, GridBounds, GridOrEmpty, GridShapeAccess, MaskedGrid, Pixel,
@@ -63,8 +61,12 @@ impl From<GdalPoolDispatcher> for GdalPoolReader {
     }
 }
 
-impl LevelSource for GdalPoolReader {
-    async fn raster_info(
+impl GdalPoolReader {
+    /// The file's header; `None` if the file is missing and its dataset counts that as no data.
+    ///
+    /// # Errors
+    /// Fails if the workers fail to read the file.
+    pub async fn raster_info(
         &self,
         file: &GdalDatasetParameters,
     ) -> Result<Option<RasterInfo>, LevelReadError> {
@@ -73,7 +75,12 @@ impl LevelSource for GdalPoolReader {
             .context(WorkersSnafu)
     }
 
-    async fn read_level<T: Pixel + GdalType + FromPrimitive>(
+    /// The pixels `window` of the level `factor` times coarser than the full resolution, at
+    /// native size and without resampling. `window` is in the level's pixels, in stored row order.
+    ///
+    /// # Errors
+    /// Fails if the workers fail to read the file.
+    pub async fn read_level<T: Pixel + GdalType + FromPrimitive>(
         &self,
         file: &GdalDatasetParameters,
         factor: NonZeroUsize,

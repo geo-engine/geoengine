@@ -93,7 +93,7 @@ Supporting crates: `expression` (used by `operators` and `services`), `macros` (
   Of the other Geo Engine crates it depends only on `crs-constants`, and not on GDAL (only its tests compare against GDAL).
   A byte source on `object_store` downloads ranges once for concurrent reads, caches them in chunks and limits the connections per host; `async-tiff` reads COGs; JPEG 2000 tiles are cut out by the crate's own index and decoded by the system's OpenJPEG (`libopenjp2`).
   Its modules follow the layers: `bytes/` (locations, stores, byte source), `cog/` and `jpeg2000/` (one format each, index and decode), `raster/` (the header and pixels a read returns), `store.rs` (the entry point).
-  `operators` adapts it in `source/native_read.rs` as one of the two `LevelSource`s of block reads (`source/level_source.rs`); the other is the GDAL workers, and `gdal_read/level_sources.rs` picks one per file.
+  `operators` adapts it in `source/native_read.rs` as one of the two sources of block reads (their shared types: `source/level_source.rs`); the other is the GDAL workers, and `gdal_read/level_sources.rs` picks one per file.
   It is off unless `[raster.native_reader] formats` lists a format.
 
 ## Processing internals

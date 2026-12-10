@@ -1,24 +1,19 @@
 //! What block reads ask of a raster file, whoever reads it: its header, and the pixels of a window
 //! of one level at native size.
 //!
-//! [`LevelSource`] is the contract. The GDAL workers
-//! ([`crate::source::gdal_worker_process::GdalPoolReader`]) and the native reader
-//! ([`crate::source::native_read::NativeRasterReader`]) implement it and know nothing of each
-//! other; [`crate::source::gdal_read::LevelSources`] picks one per file.
+//! The GDAL workers ([`crate::source::gdal_worker_process::GdalPoolReader`]) and the native reader
+//! ([`crate::source::native_read::NativeRasterReader`]) both answer with the types of this
+//! module and know nothing of each other; [`crate::source::gdal_read::LevelSources`] picks one
+//! per file.
 
-use crate::source::gdal_worker_process::{
-    GdalDatasetGeoTransform, GdalDatasetParameters, GdalProcessPoolError,
-};
+use crate::source::gdal_worker_process::{GdalDatasetGeoTransform, GdalProcessPoolError};
 use crate::source::grid_and_properties::GridAndProperties;
 use crate::util::safe_lock_mutex;
-use gdal::raster::GdalType;
 use geoengine_datatypes::primitives::CacheHint;
-use geoengine_datatypes::raster::{GridBoundingBox2D, Pixel, RasterDataType};
+use geoengine_datatypes::raster::{GridBoundingBox2D, RasterDataType};
 use lru::LruCache;
-use num::FromPrimitive;
 use serde::{Deserialize, Serialize};
 use snafu::Snafu;
-use std::future::Future;
 use std::num::{NonZeroU32, NonZeroUsize};
 use std::sync::{Arc, Mutex};
 
@@ -26,32 +21,10 @@ use std::sync::{Arc, Mutex};
 /// dataset counts that as no data.
 pub type LevelRead<T> = Option<GridAndProperties<T, GridBoundingBox2D>>;
 
-/// Reads headers and levels of raster files for block reads. The file is named by its dataset's
-/// loading information.
-///
-/// Its methods return futures and it is not `#[async_trait]`, as `read_level` is generic over the
-/// pixel type: the sources are called through their types, not through `dyn LevelSource`.
-pub trait LevelSource {
-    /// The file's header; `None` if the file is missing and its dataset counts that as no data.
-    fn raster_info(
-        &self,
-        file: &GdalDatasetParameters,
-    ) -> impl Future<Output = Result<Option<RasterInfo>, LevelReadError>> + Send;
-
-    /// The pixels `window` of the level `factor` times coarser than the full resolution, at
-    /// native size and without resampling. `window` is in the level's pixels, in stored row order.
-    fn read_level<T: Pixel + GdalType + FromPrimitive>(
-        &self,
-        file: &GdalDatasetParameters,
-        factor: NonZeroUsize,
-        window: GridBoundingBox2D,
-    ) -> impl Future<Output = Result<LevelRead<T>, LevelReadError>> + Send;
-}
-
 /// The cause of an error of a source, which the contract does not know: each source has its own.
 pub type Cause = Box<dyn std::error::Error + Send + Sync>;
 
-/// Why a [`LevelSource`] did not answer.
+/// Why a source of block reads did not answer.
 #[derive(Debug, Snafu)]
 #[snafu(visibility(pub(crate)))]
 pub enum LevelReadError {
