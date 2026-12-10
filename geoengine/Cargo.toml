@@ -120,8 +120,8 @@ clap = { version = "4.6", features = ["derive"] }
 config = "0.15"
 convert_case = "0.12"
 criterion = { package = "codspeed-criterion-compat", version = "6.1", features = ["async_tokio"], default-features = false }
-crs-definitions = { version = "0.6.0", features = ["proj4"] }
 crossbeam-queue = "0.3"
+crs-definitions = { version = "0.6.0", features = ["proj4"] }
 csv = "1.4"
 dashmap = "6.2"
 erased-serde = "0.4"

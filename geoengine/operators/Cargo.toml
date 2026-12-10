@@ -70,11 +70,11 @@ typed_floats = { workspace = true }
 uuid = { workspace = true }
 
 [dev-dependencies]
-geoengine-inference-worker = { path = "../inference-worker", features = ["test-util"] }
 approx = { workspace = true }
 async-stream = { workspace = true }
 config = { workspace = true }
 criterion = { workspace = true }
+geoengine-inference-worker = { path = "../inference-worker", features = ["test-util"] }
 httptest = { workspace = true }
 indoc = { workspace = true }
 rand = { workspace = true }
