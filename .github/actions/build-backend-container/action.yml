@@ -2,6 +2,7 @@ name: "Build Backend Container"
 description: >
   Build the backend container with the Dockerfile of the (private) container repository and test that it starts.
   Expects the repository checked out at `geoengine/` and a `postgres` service on port 5432 for the test.
+  Free disk space before, since the build needs it, and before installing tools, since freeing the tool cache removes them.
 inputs:
   image:
     description: "Name and tag of the built image, e.g. `geoengine:latest`"
@@ -15,17 +16,6 @@ inputs:
 runs:
   using: "composite"
   steps:
-    - name: Free Disk Space (Ubuntu)
-      uses: jlumbroso/free-disk-space@main
-      with:
-        tool-cache: true
-        android: true
-        dotnet: true
-        haskell: true
-        large-packages: true
-        docker-images: true
-        swap-storage: true
-
     - name: Checkout container files
       uses: actions/checkout@v7
       with:
@@ -36,9 +26,11 @@ runs:
 
     - name: Build with podman
       shell: bash
+      env:
+        IMAGE: ${{ inputs.image }}
       run: |
         podman build \
-          --tag ${{ inputs.image }} \
+          --tag "$IMAGE" \
           --build-arg GEO_ENGINE_CARGO_BUILD_PARAMS="--release" \
           --build-arg GEOENGINE_CODE_PATH="/geoengine/geoengine" \
           --build-arg GEOENGINE_GIT_PATH="/geoengine/.git" \
@@ -48,8 +40,10 @@ runs:
     - name: Test the container
       shell: bash
       working-directory: geoengine/geoengine
+      env:
+        IMAGE: ${{ inputs.image }}
       run: |
-        CONTAINER_ID=${{ inputs.image }}
+        CONTAINER_ID="$IMAGE"
         POD_ID=$(podman run --rm -d --network=host $CONTAINER_ID)
         (podman run --rm -i $CONTAINER_ID ./geoengine-cli check-successful-startup --output-stdin) < <(podman logs --follow $POD_ID |& tee)
         podman run --rm --network=host $CONTAINER_ID ./geoengine-cli heartbeat --server-url http://localhost:8080/api
