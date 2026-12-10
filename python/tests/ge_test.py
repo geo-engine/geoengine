@@ -216,8 +216,8 @@ class GeoEngineProcess:
         self.inference_worker_process = subprocess.Popen(  # pylint: disable=consider-using-with
             self.geo_engine_binaries.inference_worker_binary_path,
             env={
-                "API_KEY": inference_worker_key,
-                "BIND_ADDRESS": inference_worker_address,
+                "INFERENCE_WORKER__WEB__API_KEY": inference_worker_key,
+                "INFERENCE_WORKER__WEB__BIND_ADDRESS": inference_worker_address,
                 "PATH": os.environ["PATH"],
             },
         )

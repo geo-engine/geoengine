@@ -1,0 +1,47 @@
+# The defaults of the inference worker; they are compiled into the binary.
+# Override them in a `Settings-inference-worker.toml` in the working directory or with environment variables
+# `INFERENCE_WORKER__<SECTION>__<KEY>`, e.g. `INFERENCE_WORKER__WEB__API_KEY=<key>`.
+
+[web]
+bind_address = "127.0.0.1:8000"
+# Clients send it as `Authorization: Bearer <api_key>`. Required: the worker does not start without one.
+# Set it outside of files, with INFERENCE_WORKER__WEB__API_KEY.
+api_key = ""
+# HTTP worker threads, 0 for one per core
+http_workers = 0
+# inference requests in progress at the same time, each holding its input and output
+max_in_flight = 64
+# how long a request waits for a free slot before it gets 503
+queue_timeout_ms = 30_000
+# largest model file, base64-encoded
+max_model_mb = 512
+# Largest input of one inference. A request reads its body before it waits for a slot, so memory is bounded
+# by the number of open requests times this, not by `max_in_flight`.
+max_infer_mb = 64
+
+[onnx]
+# threads of the one ONNX Runtime thread pool of all models, 0 lets ONNX Runtime choose
+intra_threads = 0
+# inferences of one model running at the same time, each in a session of its own
+sessions_per_model = 4
+# models kept loaded
+max_models = 16
+
+[logging]
+# Parsed by `tracing_subscriber::EnvFilter`, as in the server, e.g. `info,geoengine_inference_worker=debug`.
+# ONNX Runtime logs every step of loading a model at info.
+log_spec = "info,ort=warn"
+
+# Whether the logs should be also written to files.
+# Log files are rotated once per day. The last 7 files will be kept.
+log_to_file = false
+
+# Changes the first part of the log filename.
+filename_prefix = "inference_worker"
+
+# By default logs are saved in the current working directory.
+#log_directory = "/var/log/"
+
+[open_telemetry]
+enabled = false
+endpoint = "http://127.0.0.1:4317"

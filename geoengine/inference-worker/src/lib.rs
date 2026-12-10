@@ -7,7 +7,9 @@
 //! - `GET /v2/models/{name}` and `GET /v2/models/{name}/ready`
 //! - `POST /v2/models/{name}/infer` with the binary tensor extension (JSON header, then raw little-endian bytes)
 //!
-//! Every other route requires `Authorization: Bearer <API_KEY>`.
+//! Every other route requires `Authorization: Bearer <web.api_key>`.
+
+pub mod settings;
 
 use actix_web::{
     App, HttpRequest, HttpResponse, HttpServer, ResponseError,
@@ -28,8 +30,7 @@ use ort::{
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
-    borrow::Cow, collections::HashMap, fmt::Debug, net::SocketAddr, str::FromStr, sync::Arc,
-    time::Duration,
+    borrow::Cow, collections::HashMap, fmt::Debug, net::SocketAddr, sync::Arc, time::Duration,
 };
 use tokio::{
     sync::{OwnedSemaphorePermit, Semaphore},
@@ -39,7 +40,7 @@ use tokio::{
 /// The header of the binary tensor extension that tells the length of the JSON part of a body.
 pub const INFERENCE_HEADER_CONTENT_LENGTH: &str = "Inference-Header-Content-Length";
 
-/// Limits of the worker, read from environment variables by [`Config::from_env`].
+/// Limits of the worker, from its [`settings::Settings`].
 #[derive(Clone, Debug)]
 pub struct Config {
     /// Clients send it as `Authorization: Bearer <api_key>`
@@ -61,37 +62,6 @@ pub struct Config {
     pub max_infer_bytes: usize,
     /// HTTP worker threads, 0 for one per core
     pub http_workers: usize,
-}
-
-impl Config {
-    /// Reads the configuration from environment variables. Only `API_KEY` is required.
-    pub fn from_env() -> Result<Self, String> {
-        let api_key = std::env::var("API_KEY").unwrap_or_default();
-        if api_key.is_empty() {
-            return Err("API_KEY must be set, the worker does not run without one".to_string());
-        }
-
-        Ok(Self {
-            api_key,
-            intra_threads: env_or("INTRA_THREADS", 0)?,
-            sessions_per_model: env_or("SESSIONS_PER_MODEL", 4)?,
-            max_models: env_or("MAX_MODELS", 16)?,
-            max_in_flight: env_or("MAX_IN_FLIGHT", 64)?,
-            queue_timeout: Duration::from_millis(env_or("QUEUE_TIMEOUT_MS", 30_000)?),
-            max_model_bytes: env_or::<usize>("MAX_MODEL_MB", 512)? * 1024 * 1024,
-            max_infer_bytes: env_or::<usize>("MAX_INFER_MB", 64)? * 1024 * 1024,
-            http_workers: env_or("HTTP_WORKERS", 0)?,
-        })
-    }
-}
-
-fn env_or<T: FromStr>(name: &str, default: T) -> Result<T, String> {
-    match std::env::var(name) {
-        Ok(value) => value
-            .parse()
-            .map_err(|_| format!("{name} has an invalid value `{value}`")),
-        Err(_) => Ok(default),
-    }
 }
 
 /// Creates the ONNX Runtime environment, whose sessions share one thread pool.
