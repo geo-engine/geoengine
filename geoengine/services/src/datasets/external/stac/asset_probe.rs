@@ -19,9 +19,9 @@ use geoengine_datatypes::spatial_reference::SpatialReference;
 use geoengine_datatypes::util::NonZeroFiniteF64;
 use geoengine_operators::source::gdal_read::{LevelSources, file_id};
 use geoengine_operators::source::gdal_worker_process::{
-    GdalPoolDispatcher, GdalPoolReader, GdalProcessPool, GdalProcessPoolError, RasterInfo,
-    ReadStatusListener,
+    GdalPoolDispatcher, GdalPoolReader, GdalProcessPool, RasterInfo, ReadStatusListener,
 };
+use geoengine_operators::source::level_source::LevelReadError;
 use geoengine_operators::source::native_read::{NativeRasterReader, USE_TILE_AS_BLOCK};
 use geoengine_operators::source::{
     FileNotFoundHandling, GdalDatasetGeoTransform, GdalDatasetParameters,
@@ -50,7 +50,7 @@ pub enum AssetProbeError {
     #[snafu(display("Could not read the header of {}: {source}", path.display()))]
     Read {
         path: PathBuf,
-        source: GdalProcessPoolError,
+        source: LevelReadError,
     },
     #[snafu(display("{} does not exist", path.display()))]
     Missing { path: PathBuf },
@@ -72,16 +72,19 @@ impl AssetProbeError {
     /// `userfaultfd` syscall, which the GDAL netCDF driver needs for remote files.
     #[cfg(test)]
     pub fn is_userfaultfd_unavailable(&self) -> bool {
+        use geoengine_operators::source::gdal_worker_process::GdalProcessPoolError;
         use geoengine_operators::source::gdal_worker_process::process_common::{
             IpcProcessError, IpcProcessGdalErrorKind,
         };
         matches!(
             self,
             Self::Read {
-                source: GdalProcessPoolError::IpcProcessError {
-                    source: IpcProcessError::GdalError {
-                        kind: IpcProcessGdalErrorKind::UserfaultfdUnavailable,
-                        ..
+                source: LevelReadError::Workers {
+                    source: GdalProcessPoolError::IpcProcessError {
+                        source: IpcProcessError::GdalError {
+                            kind: IpcProcessGdalErrorKind::UserfaultfdUnavailable,
+                            ..
+                        }
                     }
                 },
                 ..
@@ -143,7 +146,8 @@ impl AssetProber {
         let info = match cached {
             Some(info) => info,
             None => {
-                let sources = LevelSources::new(reader.clone()).with_native(self.native.clone());
+                let sources =
+                    LevelSources::of_workers(reader.clone()).with_native(self.native.clone());
                 let mut info = sources.raster_info(&params).await;
                 // the native reader does not read every georeference of JPEG 2000 files, e.g.
                 // none in a GeoJP2 box; the workers read the others
@@ -153,7 +157,6 @@ impl AssetProber {
                     info = sources.gdal_raster_info(&params).await;
                 }
                 let info = info
-                    .map_err(GdalProcessPoolError::from)
                     .context(error::Read { path: &file_path })?
                     .context(error::Missing { path: &file_path })?;
                 if let Some(ttl) = cache_ttl {
@@ -536,12 +539,13 @@ mod tests {
     fn it_recognizes_a_missing_userfaultfd() {
         let error = AssetProbeError::Read {
             path: PathBuf::from("https://example.com/NDVI.nc"),
-            source: GdalProcessPoolError::IpcProcessError {
+            source: geoengine_operators::source::gdal_worker_process::GdalProcessPoolError::IpcProcessError {
                 source: IpcProcessError::GdalError {
                     kind: IpcProcessGdalErrorKind::UserfaultfdUnavailable,
                     details: "requires Linux userfaultfd".to_string(),
                 },
-            },
+            }
+            .into(),
         };
         assert!(error.is_userfaultfd_unavailable());
         assert!(format!("{error:?}").contains("seccomp"));

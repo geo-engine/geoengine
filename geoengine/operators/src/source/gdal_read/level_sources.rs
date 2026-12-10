@@ -2,10 +2,11 @@
 //! reads. The choice is made here, per file and before the read; the sources know nothing of
 //! each other.
 
+use crate::source::gdal_worker_process::GdalDatasetParameters;
 use crate::source::gdal_worker_process::reader::GdalPoolReader;
-use crate::source::gdal_worker_process::{GdalDatasetParameters, ReadStatusListener};
 use crate::source::level_source::{HeaderCache, LevelRead, LevelReadError, RasterInfo};
 use crate::source::native_read::{NativeRasterReader, Target};
+use crate::source::read_status::ReadStatusListener;
 use gdal::raster::GdalType;
 use geoengine_datatypes::raster::{GridBoundingBox2D, Pixel};
 use num::FromPrimitive;
@@ -23,14 +24,26 @@ pub struct LevelSources {
 }
 
 impl LevelSources {
-    /// Reads every file with the GDAL workers.
-    pub fn new(gdal: GdalPoolReader) -> Self {
+    /// Reads every file with the GDAL workers. `headers` is the server's cache of file headers,
+    /// `listener` hears of the rate limited reads; both serve every source.
+    pub fn new(
+        gdal: GdalPoolReader,
+        headers: Arc<HeaderCache>,
+        listener: Arc<dyn ReadStatusListener>,
+    ) -> Self {
         Self {
-            headers: gdal.header_cache(),
-            listener: gdal.read_status_listener().clone(),
             gdal,
             native: None,
+            headers,
+            listener,
         }
+    }
+
+    /// As [`Self::new`], for callers that have a handle of the worker pool and no query: with
+    /// the header cache of the pool and the listener the handle was given.
+    pub fn of_workers(gdal: GdalPoolReader) -> Self {
+        let (headers, listener) = (gdal.header_cache(), gdal.read_status_listener().clone());
+        Self::new(gdal, headers, listener)
     }
 
     /// Reads the files `native` reads with it, and only the others with the GDAL workers.

@@ -22,10 +22,12 @@ use std::sync::{Arc, Mutex};
 pub type LevelRead<T> = Option<GridAndProperties<T, GridBoundingBox2D>>;
 
 /// The cause of an error of a source, which the contract does not know: each source has its own.
-pub type Cause = Box<dyn std::error::Error + Send + Sync>;
+/// Shared, because reads that wait for the same blocks get the same error.
+pub type Cause = Arc<dyn std::error::Error + Send + Sync>;
 
-/// Why a source of block reads did not answer.
-#[derive(Debug, Snafu)]
+/// Why a raster file was not read, whoever read it: the error of block reads and of the tiles
+/// built from them.
+#[derive(Debug, Clone, Snafu)]
 #[snafu(visibility(pub(crate)))]
 pub enum LevelReadError {
     #[snafu(display("{file} does not exist"))]
@@ -167,48 +169,31 @@ impl HeaderCache {
 
 impl LevelReadError {
     /// See [`LevelReadError::NotRead`].
-    pub fn not_read(file: String, cause: impl Into<Cause>) -> Self {
+    pub fn not_read(
+        file: String,
+        cause: impl Into<Box<dyn std::error::Error + Send + Sync>>,
+    ) -> Self {
         Self::NotRead {
             file,
-            source: cause.into(),
+            source: cause.into().into(),
         }
     }
 
     /// See [`LevelReadError::Failed`].
-    pub fn failed(file: String, cause: impl Into<Cause>) -> Self {
+    pub fn failed(
+        file: String,
+        cause: impl Into<Box<dyn std::error::Error + Send + Sync>>,
+    ) -> Self {
         Self::Failed {
             file,
-            source: cause.into(),
+            source: cause.into().into(),
         }
     }
 }
 
-/// Block reads report errors as the GDAL sources do, whoever read the file.
-impl From<LevelReadError> for GdalProcessPoolError {
-    fn from(error: LevelReadError) -> Self {
-        use crate::source::gdal_worker_process::process_common::{
-            IpcProcessError, IpcProcessGdalErrorKind,
-        };
-        let details = error.to_string();
-        match error {
-            LevelReadError::Workers { source } => source,
-            LevelReadError::NotFound { .. } => IpcProcessError::GdalError {
-                kind: IpcProcessGdalErrorKind::FileNotFound,
-                details,
-            }
-            .into(),
-            LevelReadError::Denied { .. } => IpcProcessError::GdalError {
-                kind: IpcProcessGdalErrorKind::AccessDenied,
-                details,
-            }
-            .into(),
-            LevelReadError::MissingLevel { file, factor } => {
-                IpcProcessError::MissingOverviewLevel { file, factor }.into()
-            }
-            LevelReadError::NotRead { .. } | LevelReadError::Failed { .. } => {
-                IpcProcessError::IpcOther { msg: details }.into()
-            }
-        }
+impl From<GdalProcessPoolError> for LevelReadError {
+    fn from(source: GdalProcessPoolError) -> Self {
+        Self::Workers { source }
     }
 }
 

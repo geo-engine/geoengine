@@ -1,5 +1,6 @@
 use std::io;
 
+use crate::source::level_source::LevelReadError;
 use geoengine_datatypes::raster::{GridBoundingBox2D, RasterDataType};
 use ipc_channel::IpcError;
 use snafu::Snafu;
@@ -57,10 +58,26 @@ pub enum GdalSourceError {
     GdalProcessPoolError {
         source: GdalProcessPoolError,
     },
+
+    /// A raster file was not read, by the GDAL workers or by the native reader.
+    #[snafu(display("{source}"))]
+    RasterRead {
+        source: LevelReadError,
+    },
 }
 
 impl From<GdalProcessPoolError> for GdalSourceError {
     fn from(source: GdalProcessPoolError) -> Self {
         GdalSourceError::GdalProcessPoolError { source }
+    }
+}
+
+/// An error of the workers stays the one it was before block reads had sources.
+impl From<LevelReadError> for GdalSourceError {
+    fn from(source: LevelReadError) -> Self {
+        match source {
+            LevelReadError::Workers { source } => source.into(),
+            source => GdalSourceError::RasterRead { source },
+        }
     }
 }

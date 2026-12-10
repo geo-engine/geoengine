@@ -7,6 +7,7 @@ pub mod level_source;
 mod multi_band_gdal_source;
 pub mod native_read;
 mod ogr_source;
+pub mod read_status;
 
 pub use self::csv::{
     CsvGeometrySpecification, CsvSource, CsvSourceParameters, CsvSourceStream, CsvTimeSpecification,
