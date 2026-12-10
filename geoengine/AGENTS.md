@@ -95,6 +95,8 @@ Supporting crates: `expression` (used by `operators` and `services`), `macros` (
   Its modules follow the layers: `bytes/` (locations, stores, byte source), `cog/` and `jpeg2000/` (one format each, index and decode), `raster/` (the header and pixels a read returns), `store.rs` (the entry point).
   `operators` adapts it in `source/native_read/` (the reader; `routing.rs`: which files it reads; `conversion.rs`: grids and properties as the workers build them) as one of the two sources of block reads (their shared types: `source/level_source.rs`); the other is the GDAL workers, and `gdal_read/level_sources.rs` picks one per file.
   It is off unless `[raster.native_reader] formats` lists a format.
+  Its rule: a file is read as GDAL reads it, or left to GDAL, never read differently.
+  So a change to what it reads needs a test that compares with the GDAL workers (`assert_reads_as_gdal` in `source/native_read/mod.rs`, or the crate's `assert_equal_to_gdal`), and a GDAL option it should follow is added to `FOLLOWED` in `routing.rs`.
 
 ## Processing internals
 

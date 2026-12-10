@@ -72,6 +72,11 @@ tile_shape_pixels_y = 512
 # or GDAL_HTTP_* variables of the server's environment: a file over HTTP(S) that needs them is
 # denied, not passed on to GDAL. State the credentials in the GDAL config options instead, or
 # leave the format out here.
+# A remote file is read only with GDAL_DISABLE_READDIR_ON_OPEN=EMPTY_DIR among the dataset's or the
+# workers' GDAL config options (the default of `[gdal_process_pool.worker.gdal_config_options]`):
+# without it GDAL looks for files next to a raster (overviews, masks, world files) and reads them
+# with it, which this reader does only for local files. It also follows
+# GTIFF_HONOUR_NEGATIVE_SCALEY as GDAL does; a dataset's value of an option goes before the workers'.
 formats = []
 # threads that decode blocks at the same time, over all reads of the server; 0 = one per core.
 # Further decodes wait. A JPEG 2000 decode counts with its jp2.decode_threads.
@@ -131,7 +136,10 @@ rate_limit_pause_ms = 1000
 # megabytes of all requests under way together, which bounds the memory of downloads; further
 # requests wait
 max_download_mb = 256
-# the most one read may download, and the most it may decode to; reads beyond fail
+# the most one read may download, and the most it may decode to. The download counts what the
+# read's own requests ask for, read-ahead included, not only the bytes of its blocks; the decoded
+# size counts all bands of blocks that hold several. A read beyond is left to GDAL; the next read
+# of the file is the reader's again.
 max_read_mb = 256
 max_decoded_mb_per_read = 512
 # the most pixels a block of a file may have; files with larger blocks are read with GDAL
