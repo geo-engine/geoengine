@@ -9,7 +9,7 @@ bind_address = "127.0.0.1:8000"
 api_key = ""
 # HTTP worker threads, 0 for one per core
 http_workers = 0
-# inference requests in progress at the same time, each holding its input and output
+# inference requests in progress at the same time, each holding its input and output; at least 1
 max_in_flight = 64
 # how long a request waits for a free slot before it gets 503
 queue_timeout_ms = 30_000
@@ -24,7 +24,7 @@ max_infer_mb = 256
 [onnx]
 # threads of the one ONNX Runtime thread pool of all models, 0 lets ONNX Runtime choose
 intra_threads = 0
-# inferences of one model running at the same time, each in a session of its own
+# inferences of one model running at the same time, each in a session of its own; at least 1
 sessions_per_model = 4
 # models kept loaded
 max_models = 16

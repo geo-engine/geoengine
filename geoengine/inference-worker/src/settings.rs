@@ -4,7 +4,7 @@
 use crate::Config;
 use config::{Environment, File, FileFormat};
 use serde::Deserialize;
-use std::time::Duration;
+use std::{num::NonZeroUsize, time::Duration};
 
 #[derive(Deserialize)]
 pub struct Settings {
@@ -20,7 +20,7 @@ pub struct Web {
     pub bind_address: String,
     pub api_key: String,
     pub http_workers: usize,
-    pub max_in_flight: usize,
+    pub max_in_flight: NonZeroUsize,
     pub queue_timeout_ms: u64,
     pub max_model_mb: usize,
     pub max_infer_mb: usize,
@@ -29,7 +29,7 @@ pub struct Web {
 #[derive(Deserialize)]
 pub struct Onnx {
     pub intra_threads: usize,
-    pub sessions_per_model: usize,
+    pub sessions_per_model: NonZeroUsize,
     pub max_models: u64,
 }
 
@@ -73,9 +73,9 @@ impl Settings {
         Ok(Config {
             api_key: self.web.api_key.clone(),
             intra_threads: self.onnx.intra_threads,
-            sessions_per_model: self.onnx.sessions_per_model,
+            sessions_per_model: self.onnx.sessions_per_model.get(),
             max_models: self.onnx.max_models,
-            max_in_flight: self.web.max_in_flight,
+            max_in_flight: self.web.max_in_flight.get(),
             queue_timeout: Duration::from_millis(self.web.queue_timeout_ms),
             max_model_bytes: self.web.max_model_mb * 1024 * 1024,
             max_infer_bytes: self.web.max_infer_mb * 1024 * 1024,
@@ -97,6 +97,21 @@ mod tests {
         settings.web.api_key = "key".to_string();
         let config = settings.config().unwrap();
         assert_eq!(config.sessions_per_model, 4);
-        assert_eq!(config.max_infer_bytes, 64 * 1024 * 1024);
+        assert_eq!(config.max_infer_bytes, 256 * 1024 * 1024);
+    }
+
+    #[test]
+    fn it_rejects_zero_sessions_per_model() {
+        let settings = config::Config::builder()
+            .add_source(File::from_str(
+                include_str!("../Settings-default.toml"),
+                FileFormat::Toml,
+            ))
+            .set_override("onnx.sessions_per_model", 0)
+            .unwrap()
+            .build()
+            .unwrap()
+            .try_deserialize::<Settings>();
+        assert!(settings.is_err());
     }
 }
