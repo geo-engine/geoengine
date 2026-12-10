@@ -12,8 +12,8 @@ use snafu::Snafu;
 pub mod db_types;
 pub mod inference;
 mod metadata;
+pub mod model_checks;
 pub mod onnx;
-pub mod onnx_util;
 
 #[derive(Debug, Snafu)]
 #[snafu(context(suffix(false)) /* disables default `Snafu` suffix */, module(error), visibility(pub(crate)))]

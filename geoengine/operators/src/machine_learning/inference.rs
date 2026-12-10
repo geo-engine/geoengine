@@ -6,7 +6,7 @@
 //! It pushes a model to the worker on first use and again if the worker lost it, e.g. after a restart.
 
 use crate::machine_learning::{
-    MachineLearningError, MlModelLoadingInfo, error, onnx_util::check_onnx_model_matches_metadata,
+    MachineLearningError, MlModelLoadingInfo, error, model_checks::check_model_matches_metadata,
 };
 use base64::Engine;
 use bytes::Bytes;
@@ -154,7 +154,7 @@ impl InferenceEnvironment {
             .context(error::ModelLoading)?;
 
         // the same file may be registered with other metadata, so this check is not cached
-        check_onnx_model_matches_metadata(&worker_model.metadata, &loading_info.metadata)?;
+        check_model_matches_metadata(&worker_model.metadata, &loading_info.metadata)?;
         let (Some(input), Some(output)) = (
             worker_model.metadata.inputs.first(),
             worker_model.metadata.outputs.first(),

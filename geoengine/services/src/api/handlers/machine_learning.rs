@@ -1,7 +1,7 @@
 use actix_web::{FromRequest, HttpResponse, ResponseError, web};
 use geoengine_datatypes::machine_learning::MlModelName;
 use geoengine_operators::{
-    engine::ExecutionContext, machine_learning::onnx_util::check_model_shape,
+    engine::ExecutionContext, machine_learning::model_checks::check_model_shape,
 };
 
 use crate::{

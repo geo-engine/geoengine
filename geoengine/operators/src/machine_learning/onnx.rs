@@ -10,7 +10,7 @@ use crate::{
         MachineLearningError, MlModelInputNoDataHandling, MlModelLoadingInfo, MlModelMetadata,
         error::InputTypeMismatch,
         inference::{InferenceEnvironment, RemoteModel},
-        onnx_util::{check_model_input_features, check_model_shape},
+        model_checks::{check_model_input_features, check_model_shape},
     },
     optimization::OptimizationError,
     util::Result,

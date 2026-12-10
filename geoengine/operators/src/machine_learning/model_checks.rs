@@ -84,7 +84,7 @@ pub fn check_input_output_mapping_supported(
     Ok(())
 }
 
-pub fn try_onnx_tensor_to_ml_tensorshape_3d(
+pub fn try_tensor_to_ml_tensorshape_3d(
     td: &[i64],
 ) -> Result<MlTensorShape3D, MachineLearningError> {
     match *td {
@@ -117,7 +117,7 @@ pub fn try_onnx_tensor_to_ml_tensorshape_3d(
 }
 
 /// Checks that the model has one tensor input with the shape and type of the metadata.
-pub fn check_onnx_model_input_matches_metadata(
+pub fn check_model_input_matches_metadata(
     inputs: &[TensorMetadata],
     metadata_input: MlTensorShape3D,
     metadata_input_type: RasterDataType,
@@ -129,7 +129,7 @@ pub fn check_onnx_model_input_matches_metadata(
         });
     };
 
-    let shape = try_onnx_tensor_to_ml_tensorshape_3d(&input.shape)?;
+    let shape = try_tensor_to_ml_tensorshape_3d(&input.shape)?;
 
     ensure!(
         shape == metadata_input,
@@ -155,7 +155,7 @@ pub fn check_onnx_model_input_matches_metadata(
 }
 
 /// Checks that the first tensor output of the model, which the operator uses, has the shape and type of the metadata.
-pub fn check_onnx_model_output_matches_metadata(
+pub fn check_model_output_matches_metadata(
     outputs: &[TensorMetadata],
     metadata_output: MlTensorShape3D,
     metadata_output_type: RasterDataType,
@@ -164,7 +164,7 @@ pub fn check_onnx_model_output_matches_metadata(
     // TODO: make this configurable?
     let output = outputs.first().ok_or(MissingTensorOutput.build())?;
 
-    let shape = try_onnx_tensor_to_ml_tensorshape_3d(&output.shape)?;
+    let shape = try_tensor_to_ml_tensorshape_3d(&output.shape)?;
 
     ensure!(
         shape == metadata_output,
@@ -190,16 +190,16 @@ pub fn check_onnx_model_output_matches_metadata(
 }
 
 /// Checks the model, as the inference worker reports it, against its metadata.
-pub fn check_onnx_model_matches_metadata(
+pub fn check_model_matches_metadata(
     model: &ModelMetadata,
     model_metadata: &MlModelMetadata,
 ) -> Result<(), MachineLearningError> {
-    check_onnx_model_input_matches_metadata(
+    check_model_input_matches_metadata(
         &model.inputs,
         model_metadata.input_shape,
         model_metadata.input_type,
     )?;
-    check_onnx_model_output_matches_metadata(
+    check_model_output_matches_metadata(
         &model.outputs,
         model_metadata.output_shape,
         model_metadata.output_type,
