@@ -1,4 +1,4 @@
-use crate::source::level_source::{HeaderCache, LevelRead, LevelReadError, WorkersSnafu};
+use crate::source::level_source::{LevelRead, LevelReadError, WorkersSnafu};
 use gdal::raster::GdalType;
 use geoengine_datatypes::raster::{
     GridBoundingBox2D, GridBounds, GridOrEmpty, GridShapeAccess, MaskedGrid, Pixel,
@@ -222,11 +222,6 @@ impl GdalPoolReader {
             self.read_header(dataset_params).await,
             file_not_found_as_no_data,
         )
-    }
-
-    /// The server's cache of file headers.
-    pub fn header_cache(&self) -> Arc<HeaderCache> {
-        self.dispatcher().header_cache()
     }
 
     async fn read_header(

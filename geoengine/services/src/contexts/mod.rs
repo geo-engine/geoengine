@@ -174,6 +174,7 @@ pub struct QueryContextImpl {
     cache: Option<Arc<SharedCache>>,
     new_raster_cache: Option<Arc<NewRasterCacheEnum>>,
     native_raster_reader: Option<Arc<NativeRasterReader>>,
+    raster_header_cache: Arc<geoengine_operators::source::level_source::HeaderCache>,
     quota_tracking: Option<QuotaTracking>,
     quota_checker: Option<QuotaChecker>,
     abort_registration: QueryAbortRegistration,
@@ -209,6 +210,7 @@ impl QueryContextImpl {
             cache: None,
             new_raster_cache: None,
             native_raster_reader: None,
+            raster_header_cache: Arc::default(),
             quota_tracking: None,
             quota_checker: None,
             abort_registration,
@@ -247,6 +249,7 @@ impl QueryContextImpl {
             cache,
             new_raster_cache,
             native_raster_reader: None,
+            raster_header_cache: Arc::default(),
             quota_checker,
             quota_tracking,
             abort_registration,
@@ -281,6 +284,16 @@ impl QueryContextImpl {
     #[must_use]
     pub fn with_native_raster_reader(mut self, reader: Option<Arc<NativeRasterReader>>) -> Self {
         self.native_raster_reader = reader;
+        self
+    }
+
+    /// Shares the server's cache of raster file headers; a context without it has its own.
+    #[must_use]
+    pub fn with_raster_header_cache(
+        mut self,
+        headers: Arc<geoengine_operators::source::level_source::HeaderCache>,
+    ) -> Self {
+        self.raster_header_cache = headers;
         self
     }
 }
@@ -339,6 +352,10 @@ impl QueryContext for QueryContextImpl {
 
     fn native_raster_reader(&self) -> Option<Arc<NativeRasterReader>> {
         self.native_raster_reader.clone()
+    }
+
+    fn raster_header_cache(&self) -> Arc<geoengine_operators::source::level_source::HeaderCache> {
+        self.raster_header_cache.clone()
     }
 
     fn processing_runtime(&self) -> tokio::runtime::Handle {

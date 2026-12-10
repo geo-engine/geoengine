@@ -103,6 +103,10 @@ pub trait QueryContext: Send + Sync + GdalProcessPoolAccess {
         None
     }
 
+    /// The server's cache of raster file headers, whoever read them: the GDAL workers or the
+    /// native reader. Required, so that a new query context states which cache its queries share.
+    fn raster_header_cache(&self) -> Arc<crate::source::level_source::HeaderCache>;
+
     /// The runtime that runs query tasks, see [`crate::util::spawn_query`].
     fn processing_runtime(&self) -> tokio::runtime::Handle;
 
@@ -233,6 +237,8 @@ pub struct MockQueryContext {
     pub new_raster_cache: Option<Arc<crate::cache::new_raster_cache::NewRasterCacheEnum>>,
     /// see [`QueryContext::native_raster_reader`]; the constructors set none
     pub native_raster_reader: Option<Arc<crate::source::native_read::NativeRasterReader>>,
+    /// see [`QueryContext::raster_header_cache`]; the constructors set one of its own
+    pub raster_header_cache: Arc<crate::source::level_source::HeaderCache>,
     /// see [`QueryContext::gdal_read_ahead`]; the server reads it from `[query_context]`
     pub gdal_read_ahead: GdalReadAhead,
 
@@ -268,6 +274,7 @@ impl MockQueryContext {
                 crate::cache::new_raster_cache::NewRasterCacheEnum::new_fifo(1_073_741_824),
             )),
             native_raster_reader: None,
+            raster_header_cache: Arc::default(),
             gdal_read_ahead: GdalReadAhead::default(),
             abort_registration,
             abort_trigger: Some(abort_trigger),
@@ -300,6 +307,7 @@ impl MockQueryContext {
                 crate::cache::new_raster_cache::NewRasterCacheEnum::new_fifo(1_073_741_824),
             )),
             native_raster_reader: None,
+            raster_header_cache: Arc::default(),
             gdal_read_ahead: GdalReadAhead::default(),
             abort_registration,
             abort_trigger: Some(abort_trigger),
@@ -331,6 +339,7 @@ impl MockQueryContext {
                 crate::cache::new_raster_cache::NewRasterCacheEnum::new_fifo(1_073_741_824),
             )),
             native_raster_reader: None,
+            raster_header_cache: Arc::default(),
             gdal_read_ahead: GdalReadAhead::default(),
             abort_registration,
             abort_trigger: Some(abort_trigger),
@@ -400,6 +409,10 @@ impl QueryContext for MockQueryContext {
 
     fn native_raster_reader(&self) -> Option<Arc<crate::source::native_read::NativeRasterReader>> {
         self.native_raster_reader.clone()
+    }
+
+    fn raster_header_cache(&self) -> Arc<crate::source::level_source::HeaderCache> {
+        self.raster_header_cache.clone()
     }
 }
 

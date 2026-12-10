@@ -846,6 +846,12 @@ where
         self.native_raster_reader.clone()
     }
 
+    fn raster_header_cache(
+        &self,
+    ) -> std::sync::Arc<geoengine_operators::source::level_source::HeaderCache> {
+        self.raster_header_cache.clone()
+    }
+
     async fn add_layer_provider(
         &self,
         provider: TypedDataProviderDefinition,
@@ -974,6 +980,7 @@ where
                     stac_request_registry: self.stac_request_registry.clone(),
                     gdal_process_pool: self.gdal_process_pool.clone(),
                     native_raster_reader: self.native_raster_reader.clone(),
+                    raster_header_cache: self.raster_header_cache.clone(),
                 };
 
                 async move {

@@ -414,7 +414,8 @@ impl<D: GeoEngineDb> DataProviderDefinition<D> for StacDataProviderDefinition {
             db.stac_request_registry().clone(),
             db.gdal_process_pool().clone(),
         )?
-        .with_native_raster_reader(db.native_raster_reader());
+        .with_native_raster_reader(db.native_raster_reader())
+        .with_raster_header_cache(db.raster_header_cache());
 
         provider.client = provider.client.with_authentication(authentication).await?;
 
@@ -584,6 +585,16 @@ impl StacDataProvider {
     #[must_use]
     pub fn with_native_raster_reader(mut self, reader: Option<Arc<NativeRasterReader>>) -> Self {
         self.asset_prober = self.asset_prober.with_native_raster_reader(reader);
+        self
+    }
+
+    /// Caches probed headers in `headers`, where the tiles of the server's queries find them.
+    #[must_use]
+    pub fn with_raster_header_cache(
+        mut self,
+        headers: Arc<geoengine_operators::source::level_source::HeaderCache>,
+    ) -> Self {
+        self.asset_prober = self.asset_prober.with_raster_header_cache(headers);
         self
     }
 

@@ -39,13 +39,6 @@ impl LevelSources {
         }
     }
 
-    /// As [`Self::new`], for callers that have a handle of the worker pool and no query: with
-    /// the header cache of the pool and the listener the handle was given.
-    pub fn of_workers(gdal: GdalPoolReader) -> Self {
-        let (headers, listener) = (gdal.header_cache(), gdal.read_status_listener().clone());
-        Self::new(gdal, headers, listener)
-    }
-
     /// Reads the files `native` reads with it, and only the others with the GDAL workers.
     #[must_use]
     pub fn with_native(mut self, native: Option<Arc<NativeRasterReader>>) -> Self {

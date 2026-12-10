@@ -33,7 +33,7 @@ use crate::source::gdal_worker_process::reader::{GdalPoolReader, flip_grid_y_if_
 use crate::source::gdal_worker_process::{
     GdalDatasetParameters, GdalPoolDispatcher, GdalProcessReadResult, GridAndProperties, RasterInfo,
 };
-use crate::source::level_source::LevelReadError;
+use crate::source::level_source::{HeaderCache, LevelReadError};
 use crate::source::native_read::NativeRasterReader;
 use futures::StreamExt;
 use futures::future::{join_all, try_join_all};
@@ -109,18 +109,27 @@ pub enum UnitRead {
 }
 
 impl BlockIo {
-    /// `min_ttl` is the least time blocks and headers live.
+    /// Block reads with the GDAL workers alone and a header cache of their own, for tests; a
+    /// server builds them [`Self::from_query_context`]. `min_ttl` is the least time blocks and
+    /// headers live.
     pub fn new(
         cache: Arc<NewRasterCacheEnum>,
         gdal_worker: GdalPoolDispatcher,
         min_ttl: CacheTtlSeconds,
     ) -> Self {
+        let gdal = GdalPoolReader::from(gdal_worker);
+        let listener = gdal.read_status_listener().clone();
         Self {
             cache,
-            sources: LevelSources::of_workers(GdalPoolReader::from(gdal_worker)),
+            sources: LevelSources::new(gdal, Arc::default(), listener),
             min_ttl,
             remote_only: false,
         }
+    }
+
+    /// The cache of the headers of the files it reads.
+    pub fn headers(&self) -> &HeaderCache {
+        self.sources.headers()
     }
 
     /// Reads the files `native` reads with it, and only the others with the GDAL workers.
@@ -139,12 +148,10 @@ impl BlockIo {
             return None;
         }
         let min_ttl = cache.min_block_ttl();
-        let gdal_worker = ctx.get_gdal_worker();
         // what the sources share comes from the context, not from one of them
-        let headers = gdal_worker.header_cache();
         let sources = LevelSources::new(
-            GdalPoolReader::from(gdal_worker),
-            headers,
+            GdalPoolReader::from(ctx.get_gdal_worker()),
+            ctx.raster_header_cache(),
             ctx.read_status_listener(),
         )
         .with_native(ctx.native_raster_reader());

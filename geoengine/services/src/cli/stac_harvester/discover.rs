@@ -24,9 +24,7 @@ use crate::datasets::external::stac::{
 use crate::util::retry::{RetryPolicy, retry_http};
 use futures::StreamExt;
 use geoengine_operators::engine::SpatialGridDescriptor as GeoOpSpatialGridDescriptor;
-use geoengine_operators::source::gdal_worker_process::{
-    DEFAULT_HEADER_CACHE_ENTRIES, GdalProcessPool, WorkerConfig,
-};
+use geoengine_operators::source::gdal_worker_process::{GdalProcessPool, WorkerConfig};
 
 // ---------------------------------------------------------------------------
 // Discover Mapping
@@ -963,7 +961,6 @@ async fn probe_netcdf_sample_assets(
         workers,
         workers,
         workers,
-        DEFAULT_HEADER_CACHE_ENTRIES,
         WorkerConfig::default(),
     ));
     let prober = &prober;

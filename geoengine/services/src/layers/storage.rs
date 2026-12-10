@@ -140,6 +140,12 @@ pub trait LayerProviderDb: Send + Sync + 'static {
         &self,
     ) -> Option<std::sync::Arc<geoengine_operators::source::native_read::NativeRasterReader>>;
 
+    /// The cache of raster file headers of this database's application context, for data
+    /// connectors that read file headers: tiles find the headers they cached.
+    fn raster_header_cache(
+        &self,
+    ) -> std::sync::Arc<geoengine_operators::source::level_source::HeaderCache>;
+
     async fn add_layer_provider(
         &self,
         provider: TypedDataProviderDefinition,
