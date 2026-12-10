@@ -34,6 +34,7 @@ pub fn test_ort_config() -> OrtConfig {
     OrtConfig {
         intra_threads: 2,
         sessions_per_model: const { NonZeroUsize::new(2).expect("2 is not zero") },
+        tiles_per_query: const { NonZeroUsize::new(2).expect("2 is not zero") },
         max_cached_models: 16,
         idle_ttl: Duration::from_mins(15),
         sweep_interval: Duration::from_secs(30),

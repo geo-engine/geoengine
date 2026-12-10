@@ -120,6 +120,7 @@ impl RasterOperator for Onnx {
             model_loading_info,
             tile_shape: context.tiling_specification().grid_shape(),
             session_pool,
+            tiles_per_query: context.ort_environment().tiles_per_query(),
         }))
     }
 
@@ -135,6 +136,7 @@ pub struct InitializedOnnx {
     model_loading_info: MlModelLoadingInfo,
     tile_shape: GridShape2D,
     session_pool: Arc<SessionPool>,
+    tiles_per_query: usize,
 }
 
 impl InitializedRasterOperator for InitializedOnnx {
@@ -155,6 +157,7 @@ impl InitializedRasterOperator for InitializedOnnx {
                         self.model_loading_info.clone(),
                         self.tile_shape,
                         self.session_pool.clone(),
+                        self.tiles_per_query,
                     )
                     .boxed()
                 )
@@ -197,6 +200,7 @@ pub(crate) struct OnnxProcessor<TIn, TOut> {
     phantom: std::marker::PhantomData<TOut>,
     tile_shape: GridShape2D,
     session_pool: Arc<SessionPool>,
+    tiles_per_query: usize,
 }
 
 impl<TIn, TOut> OnnxProcessor<TIn, TOut> {
@@ -206,6 +210,7 @@ impl<TIn, TOut> OnnxProcessor<TIn, TOut> {
         model_loading_info: MlModelLoadingInfo,
         tile_shape: GridShape2D,
         session_pool: Arc<SessionPool>,
+        tiles_per_query: usize,
     ) -> Self {
         Self {
             source,
@@ -214,6 +219,7 @@ impl<TIn, TOut> OnnxProcessor<TIn, TOut> {
             phantom: Default::default(),
             tile_shape,
             session_pool,
+            tiles_per_query,
         }
     }
 }
@@ -277,7 +283,7 @@ where
                 // TODO: collect into a ndarray directly
                 chunk.into_iter().collect::<Result<Vec<_>>>()
             })
-            .and_then(move |tiles| async move {
+            .map_ok(move |tiles| async move {
                 let first_tile = &tiles[0];
                 let time = first_tile.time;
                 let tile_position = first_tile.tile_position;
@@ -332,7 +338,10 @@ where
                     grid,
                     cache_hint,
                 ))
-            });
+            })
+            // predicts several tiles at once, so that one large query uses several cores;
+            // `try_buffered` keeps the order of the tiles
+            .try_buffered(self.tiles_per_query);
 
         Ok(stream.boxed())
     }

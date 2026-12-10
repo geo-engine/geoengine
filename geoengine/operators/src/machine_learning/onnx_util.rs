@@ -33,6 +33,8 @@ pub struct OrtConfig {
     pub intra_threads: usize,
     /// How many inferences of one model run at the same time, each in its own session
     pub sessions_per_model: NonZeroUsize,
+    /// How many tiles of one query are predicted at the same time
+    pub tiles_per_query: NonZeroUsize,
     /// How many models stay loaded
     pub max_cached_models: u64,
     /// How long a model stays loaded without being requested
@@ -91,6 +93,11 @@ impl OrtEnvironment {
             .set(environment)
             .expect("the environment of a new `OrtEnvironment` is not set yet");
         this
+    }
+
+    /// How many tiles of one query are predicted at the same time
+    pub fn tiles_per_query(&self) -> usize {
+        self.0.config.tiles_per_query.get()
     }
 
     /// Returns the environment and creates it on first use.

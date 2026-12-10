@@ -803,6 +803,8 @@ pub struct MachineLearning {
     pub intra_threads: usize,
     /// Inferences of one model running at the same time
     pub sessions_per_model: NonZeroUsize,
+    /// Tiles of one query predicted at the same time
+    pub tiles_per_query: NonZeroUsize,
     /// Models kept loaded
     pub max_cached_models: u64,
     /// Seconds a model stays loaded without being requested
@@ -816,6 +818,7 @@ impl From<MachineLearning> for OrtConfig {
         Self {
             intra_threads: config.intra_threads,
             sessions_per_model: config.sessions_per_model,
+            tiles_per_query: config.tiles_per_query,
             max_cached_models: config.max_cached_models,
             idle_ttl: Duration::from_secs(config.session_idle_ttl_seconds),
             sweep_interval: Duration::from_secs(config.session_sweep_interval_seconds.get()),

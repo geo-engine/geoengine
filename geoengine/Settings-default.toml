@@ -110,6 +110,8 @@ intra_threads = 0
 # inferences of one model running at the same time, each in a session that holds the model's
 # working memory; further tiles wait
 sessions_per_model = 4
+# tiles of one query predicted at the same time, so that one large query uses several cores
+tiles_per_query = 4
 # models kept loaded
 max_cached_models = 16
 # seconds a model stays loaded without being requested; running queries keep theirs in any case
