@@ -4,7 +4,7 @@
     padding: 0;
     width: 100vw;
     height: 100vh;
-    background: var(--geoengine-primary-color);
+    background: var(--mat-sys-primary);
 }
 
 .login {
@@ -36,7 +36,7 @@ mat-card-actions button {
 }
 
 .error {
-    color: var(--geoengine-warn-color, red);
+    color: var(--mat-sys-error, red);
 }
 
 mat-spinner {

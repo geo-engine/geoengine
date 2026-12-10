@@ -19,7 +19,7 @@ import {map, mergeMap} from 'rxjs/operators';
 import {ProjectsApi} from '@geoengine/api-client';
 import {NotificationService, UserService, FxLayoutDirective, FxFlexDirective, apiConfigurationWithAccessKey} from '@geoengine/common';
 import {UUID} from '../../backend/backend.model';
-import {SidenavHeaderComponent} from '../../sidenav/sidenav-header/sidenav-header.component';
+import {PanelHeaderComponent} from '../../panel/panel-header/panel-header.component';
 import {ProjectService} from '../project.service';
 
 const notCurrentProject =
@@ -48,7 +48,7 @@ interface ProjectListing {
     styleUrls: ['./load-project.component.scss'],
     changeDetection: ChangeDetectionStrategy.OnPush,
     imports: [
-        SidenavHeaderComponent,
+        PanelHeaderComponent,
         FormsModule,
         FxLayoutDirective,
         ReactiveFormsModule,

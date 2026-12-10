@@ -9,7 +9,7 @@ import {concatMap, filter, first, scan, tap} from 'rxjs/operators';
 import {Dataset} from '@geoengine/common';
 import {UUID} from '../../backend/backend.model';
 import {LayoutService} from '../../layout.service';
-import {SidenavHeaderComponent} from '../../sidenav/sidenav-header/sidenav-header.component';
+import {PanelHeaderComponent} from '../../panel/panel-header/panel-header.component';
 import {DatasetComponent} from '../dataset/dataset.component';
 import {DatasetService} from '../dataset.service';
 
@@ -19,7 +19,7 @@ import {DatasetService} from '../dataset.service';
     styleUrls: ['./dataset-list.component.scss'],
     changeDetection: ChangeDetectionStrategy.OnPush,
     imports: [
-        SidenavHeaderComponent,
+        PanelHeaderComponent,
         CdkVirtualScrollViewport,
         CdkFixedSizeVirtualScroll,
         MatNavList,

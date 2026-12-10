@@ -5,13 +5,13 @@ import {MatOption} from '@angular/material/autocomplete';
 import {MatButton} from '@angular/material/button';
 import {MatButtonToggleGroup, MatButtonToggle} from '@angular/material/button-toggle';
 import {MatCard, MatCardHeader, MatCardTitle, MatCardContent} from '@angular/material/card';
-import {MatDialog, MatDialogRef, MatDialogTitle} from '@angular/material/dialog';
+import {MatDialogRef, MatDialogTitle} from '@angular/material/dialog';
 import {MatFormField, MatLabel, MatInput} from '@angular/material/input';
 import {MatSelect} from '@angular/material/select';
 import {MatSnackBar} from '@angular/material/snack-bar';
-import {BehaviorSubject, filter, firstValueFrom, merge} from 'rxjs';
+import {BehaviorSubject, filter, merge} from 'rxjs';
 import {DataPath, MetaDataDefinition, Volume as VolumeDict} from '@geoengine/api-client';
-import {ConfirmationComponent, DatasetsService, errorToText, OgrDatasetComponent} from '@geoengine/common';
+import {ConfirmationService, DatasetsService, errorToText, OgrDatasetComponent} from '@geoengine/common';
 import {GdalMetadataListComponent} from '../loading-info/gdal-metadata-list/gdal-metadata-list.component';
 
 enum DataPaths {
@@ -64,7 +64,7 @@ export class AddDatasetComponent {
     private readonly datasetsService = inject(DatasetsService);
     private readonly snackBar = inject(MatSnackBar);
     private readonly dialogRef = inject<MatDialogRef<AddDatasetComponent, string>>(MatDialogRef);
-    private readonly dialog = inject(MatDialog);
+    private readonly confirmationService = inject(ConfirmationService);
 
     DataPaths = DataPaths;
     DataTypes = DataTypes;
@@ -115,11 +115,7 @@ export class AddDatasetComponent {
                     return;
                 }
 
-                const confirmDialogRef = this.dialog.open<ConfirmationComponent, {message: string}, boolean>(ConfirmationComponent, {
-                    data: {message: 'Do you really want to stop creating the dataset? All changes will be lost.'},
-                });
-
-                const confirm = await firstValueFrom(confirmDialogRef.afterClosed());
+                const confirm = await this.confirmationService.confirm({action: 'discard', subject: 'new dataset'});
 
                 if (confirm) {
                     this.dialogRef.close();

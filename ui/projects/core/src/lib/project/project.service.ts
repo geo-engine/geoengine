@@ -79,21 +79,23 @@ import {
     PlotsService,
     PROJECTS_PROVIDER_ID,
 } from '@geoengine/common';
-import {Project} from './project.model';
-import {CoreConfig} from '../config.service';
-import {LoadingState} from './loading-state.model';
 import {BBoxDict, ToDict, UUID} from '../backend/backend.model';
 import {BackendService} from '../backend/backend.service';
+import {CoreConfig} from '../config.service';
 import {MapService, ViewportSize} from '../map/map.service';
 import type {TileLoadState} from '../map/tile-loader';
 import {SpatialReferenceService} from '../spatial-references/spatial-reference.service';
 import {Session} from '../users/session.model';
 import {getProjectionTarget} from '../util/spatial_reference';
+import {LoadingState} from './loading-state.model';
+import {Project} from './project.model';
 
 export type FeatureId = string | number;
 
 export interface FeatureSelection {
     feature?: FeatureId;
+    /** The layer of the feature, if known */
+    layerId?: string;
 }
 
 /***
@@ -1021,8 +1023,8 @@ export class ProjectService implements OnDestroy {
         return this.selectedFeature$.asObservable();
     }
 
-    setSelectedFeature(feature?: OlFeature<OlGeometry>): void {
-        this.selectedFeature$.next({feature: feature?.getId()});
+    setSelectedFeature(feature?: OlFeature<OlGeometry>, layerId?: string): void {
+        this.selectedFeature$.next({feature: feature?.getId(), layerId: feature ? layerId : undefined});
     }
 
     getSelectedFeature(): FeatureSelection {

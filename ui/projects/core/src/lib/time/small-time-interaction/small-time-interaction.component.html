@@ -1,25 +1,36 @@
-@if (hasTimeRepresentation()) {
+@if (timeRepresentation(); as timeRepresentation) {
     <div class="container">
+        @if (showSteps()) {
+            <button
+                mat-icon-button
+                (click)="timeBackwards()"
+                [attr.aria-label]="'Backwards ' + timeStepDuration().durationAmount + ' ' + timeStepDuration().durationUnit"
+                matTooltip="Backwards {{ timeStepDuration().durationAmount }} {{ timeStepDuration().durationUnit }}"
+            >
+                <mat-icon>navigate_before</mat-icon>
+            </button>
+        }
         <button
-            mat-icon-button
-            (click)="timeBackwards()"
-            matTooltip="Backwards {{ timeStepDuration().durationAmount }} {{ timeStepDuration().durationUnit }}"
-        >
-            <mat-icon>navigate_before</mat-icon>
-        </button>
-        <button
-            class="text-btn"
+            class="time-button"
             mat-button
-            (click)="openTimeConfig()"
-            [innerHtml]="timeRepresentation() | geoengineSafeHtml"
-            matTooltip="Time Configuration"
-        ></button>
-        <button
-            mat-icon-button
-            (click)="timeForward()"
-            matTooltip="Forward {{ timeStepDuration().durationAmount }} {{ timeStepDuration().durationUnit }}"
+            [class.active]="isTimeConfigOpen()"
+            [attr.aria-pressed]="isTimeConfigOpen()"
+            (click)="toggleTimeConfig()"
+            [attr.aria-label]="timeRepresentation + ' (click to change)'"
+            [matTooltip]="timeTooltip() + ' (click to change)'"
         >
-            <mat-icon>navigate_next</mat-icon>
+            <mat-icon>schedule</mat-icon>
+            {{ timeRepresentation }}
         </button>
+        @if (showSteps()) {
+            <button
+                mat-icon-button
+                (click)="timeForward()"
+                [attr.aria-label]="'Forward ' + timeStepDuration().durationAmount + ' ' + timeStepDuration().durationUnit"
+                matTooltip="Forward {{ timeStepDuration().durationAmount }} {{ timeStepDuration().durationUnit }}"
+            >
+                <mat-icon>navigate_next</mat-icon>
+            </button>
+        }
     </div>
 }
