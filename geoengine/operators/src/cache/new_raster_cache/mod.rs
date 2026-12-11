@@ -11,7 +11,7 @@ use crate::optimization::OptimizationError;
 use crate::source::gdal_read::{UnitRead, UnitResult};
 use crate::util::{Result, safe_lock_mutex, safe_read_rwlock, safe_write_rwlock};
 use async_trait::async_trait;
-use dashmap::DashSet;
+use dashmap::{DashMap, DashSet};
 use futures::Stream;
 use futures::StreamExt;
 use futures::stream;
@@ -39,6 +39,23 @@ pub struct NewRasterCache<Store> {
     min_block_ttl: CacheTtlSeconds,
     /// which files GDAL sources read through file blocks, see [`BlockReadMode`]
     block_read_mode: BlockReadMode,
+    /// see [`NewRasterCacheEnum::with_single_flight`]
+    single_flight: bool,
+    /// see [`NewRasterCacheEnum::with_single_flight_errors`]
+    single_flight_errors: SingleFlightErrors,
+}
+
+/// What the misses that joined a failed computation of a tile get, see
+/// [`NewRasterCacheEnum::with_single_flight_errors`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SingleFlightErrors {
+    /// the error of the failed computation: the joined misses fail with it too, without
+    /// computing the tile again
+    #[default]
+    Share,
+    /// the joined misses look the tile up again, and one of them computes it
+    Retry,
 }
 
 /// Which files the GDAL sources read through cached file blocks instead of windows.
@@ -77,10 +94,13 @@ impl TestDefault for NewRasterCacheEnum {
                 total_size: Arc::new(AtomicUsize::new(0)),
                 storing: DashSet::default(),
                 block_reads: SingleRead::default(),
+                tile_flights: TileFlights::default(),
                 counters: CacheCounters::default(),
             },
             min_block_ttl: CacheTtlSeconds::new(DEFAULT_MIN_BLOCK_TTL_SECONDS),
             block_read_mode: BlockReadMode::Off,
+            single_flight: false,
+            single_flight_errors: SingleFlightErrors::Share,
         })
     }
 }
@@ -102,10 +122,13 @@ impl NewRasterCacheEnum {
                 total_size: Arc::new(AtomicUsize::new(0)),
                 storing: DashSet::default(),
                 block_reads: SingleRead::default(),
+                tile_flights: TileFlights::default(),
                 counters: CacheCounters::default(),
             },
             min_block_ttl: CacheTtlSeconds::new(DEFAULT_MIN_BLOCK_TTL_SECONDS),
             block_read_mode: BlockReadMode::Off,
+            single_flight: false,
+            single_flight_errors: SingleFlightErrors::Share,
         })
     }
 
@@ -117,10 +140,13 @@ impl NewRasterCacheEnum {
                 total_size: Arc::new(AtomicUsize::new(0)),
                 storing: DashSet::default(),
                 block_reads: SingleRead::default(),
+                tile_flights: TileFlights::default(),
                 counters: CacheCounters::default(),
             },
             min_block_ttl: CacheTtlSeconds::new(DEFAULT_MIN_BLOCK_TTL_SECONDS),
             block_read_mode: BlockReadMode::Off,
+            single_flight: false,
+            single_flight_errors: SingleFlightErrors::Share,
         })
     }
 
@@ -160,16 +186,131 @@ impl NewRasterCacheEnum {
         self
     }
 
+    /// Whether concurrent misses of the same tile share one computation, see
+    /// [`Self::with_single_flight`].
+    pub fn single_flight(&self) -> bool {
+        match self {
+            Self::InMemoryCompressedRasterTile2DFifo(cache) => cache.single_flight,
+            Self::InMemoryCompressedRasterTile2DLru(cache) => cache.single_flight,
+        }
+    }
+
+    /// What the misses that joined a failed computation get, see [`Self::with_single_flight_errors`].
+    pub fn single_flight_errors(&self) -> SingleFlightErrors {
+        match self {
+            Self::InMemoryCompressedRasterTile2DFifo(cache) => cache.single_flight_errors,
+            Self::InMemoryCompressedRasterTile2DLru(cache) => cache.single_flight_errors,
+        }
+    }
+
+    /// Joins concurrent misses of the same tile into one computation, off unless set. The first
+    /// miss computes the tile and stores it; the others wait for it and get a clone of it. A waiter
+    /// counts as neither hit nor miss, but as `tiles_joined`, see [`CacheStats::tiles_joined`].
+    ///
+    /// If the computation fails, its waiters get the error that [`Self::with_single_flight_errors`]
+    /// selects. If its caller is dropped before it ends, the waiters are released without a tile:
+    /// each of them looks the tile up again, and one of them computes it. A failed computation is
+    /// not stored, so a later miss computes the tile again.
+    #[must_use]
+    pub fn with_single_flight(mut self, single_flight: bool) -> Self {
+        match &mut self {
+            Self::InMemoryCompressedRasterTile2DFifo(cache) => cache.single_flight = single_flight,
+            Self::InMemoryCompressedRasterTile2DLru(cache) => cache.single_flight = single_flight,
+        }
+        self
+    }
+
+    /// What the misses that joined a failed computation of a tile get, with
+    /// [`Self::with_single_flight`]. [`SingleFlightErrors::Share`] (the default) gives them the
+    /// error of the computation, so a failing source is queried once for all of them.
+    /// [`SingleFlightErrors::Retry`] makes them look the tile up again, and one of them computes
+    /// it, so a failing source is queried once for each of them.
+    #[must_use]
+    pub fn with_single_flight_errors(mut self, errors: SingleFlightErrors) -> Self {
+        match &mut self {
+            Self::InMemoryCompressedRasterTile2DFifo(cache) => cache.single_flight_errors = errors,
+            Self::InMemoryCompressedRasterTile2DLru(cache) => cache.single_flight_errors = errors,
+        }
+        self
+    }
+
     async fn get(
         &self,
         key: &CacheKey,
     ) -> Result<Option<Arc<SizeTrackedEntry<TypedCompressedRasterTile2D>>>> {
+        self.lookup(key, true).await
+    }
+
+    /// Like [`Self::get`], but a miss is not counted: the miss that computes the tile counts it, so
+    /// that a miss which waits for a computation counts as joined instead, see [`Self::join_or_lead`].
+    async fn get_uncounted(
+        &self,
+        key: &CacheKey,
+    ) -> Result<Option<Arc<SizeTrackedEntry<TypedCompressedRasterTile2D>>>> {
+        self.lookup(key, false).await
+    }
+
+    async fn lookup(
+        &self,
+        key: &CacheKey,
+        count_miss: bool,
+    ) -> Result<Option<Arc<SizeTrackedEntry<TypedCompressedRasterTile2D>>>> {
         match self {
             NewRasterCacheEnum::InMemoryCompressedRasterTile2DFifo(cache) => {
-                cache.store.get(key).await
+                cache.store.get(key, count_miss).await
             }
             NewRasterCacheEnum::InMemoryCompressedRasterTile2DLru(cache) => {
-                cache.store.get(key).await
+                cache.store.get(key, count_miss).await
+            }
+        }
+    }
+
+    /// Joins the computation of `key` that is in flight, or starts one, see
+    /// [`Self::with_single_flight`].
+    fn join_or_lead(&self, key: &CacheKey) -> Flight<'_> {
+        match self {
+            NewRasterCacheEnum::InMemoryCompressedRasterTile2DFifo(cache) => {
+                cache.store.join_or_lead(key)
+            }
+            NewRasterCacheEnum::InMemoryCompressedRasterTile2DLru(cache) => {
+                cache.store.join_or_lead(key)
+            }
+        }
+    }
+
+    /// Counts a miss that [`Self::get_uncounted`] did not count.
+    fn count_miss(&self) {
+        match self {
+            NewRasterCacheEnum::InMemoryCompressedRasterTile2DFifo(cache) => {
+                cache.store.count_miss();
+            }
+            NewRasterCacheEnum::InMemoryCompressedRasterTile2DLru(cache) => {
+                cache.store.count_miss();
+            }
+        }
+    }
+
+    /// Counts a tile that waited for the computation of another miss, see [`CacheStats::tiles_joined`].
+    fn record_tile_joined(&self) {
+        match self {
+            NewRasterCacheEnum::InMemoryCompressedRasterTile2DFifo(cache) => {
+                cache.store.count_tile_joined();
+            }
+            NewRasterCacheEnum::InMemoryCompressedRasterTile2DLru(cache) => {
+                cache.store.count_tile_joined();
+            }
+        }
+    }
+
+    /// The computations in flight, see [`Self::join_or_lead`].
+    #[cfg(test)]
+    fn tile_flights(&self) -> &TileFlights {
+        match self {
+            NewRasterCacheEnum::InMemoryCompressedRasterTile2DFifo(cache) => {
+                &cache.store.tile_flights
+            }
+            NewRasterCacheEnum::InMemoryCompressedRasterTile2DLru(cache) => {
+                &cache.store.tile_flights
             }
         }
     }
@@ -243,7 +384,8 @@ trait CacheStore: Send + Sync + 'static {
     type SF: Send + Sync + 'static;
     type ES: EvictionStrategy;
 
-    async fn get(&self, key: &CacheKey) -> Result<Option<Arc<Self::SF>>>;
+    /// The entry of `key`, unless it is missing or expired. A miss is counted only if `count_miss` is set.
+    async fn get(&self, key: &CacheKey, count_miss: bool) -> Result<Option<Arc<Self::SF>>>;
 
     async fn insert(&self, key: Arc<CacheKey>, tile: TypedRasterTile2D) -> Result<()>;
 }
@@ -727,6 +869,9 @@ pub struct InMemoryCacheStore<SF, ES> {
     storing: DashSet<Arc<CacheKey>>,
     /// See [`NewRasterCacheEnum::block_reads`].
     block_reads: SingleRead<BlockKey, UnitRead>,
+    /// The tile computations in flight, see [`NewRasterCacheEnum::with_single_flight`]. An entry
+    /// is present while its leader computes the tile; the leader removes it when it ends.
+    tile_flights: TileFlights,
     counters: CacheCounters,
 }
 
@@ -736,6 +881,7 @@ struct CacheCounters {
     misses: AtomicU64,
     stored: AtomicU64,
     inserts_joined: AtomicU64,
+    tiles_joined: AtomicU64,
 }
 
 /// What a cache was asked since it was created.
@@ -749,6 +895,12 @@ pub struct CacheStats {
     pub inserts_joined: u64,
     /// block reads that waited for a read of the same unit another caller had started
     pub reads_joined: u64,
+    /// tiles that waited for the computation of a concurrent miss of the same tile, with
+    /// [`NewRasterCacheEnum::with_single_flight`], and got its tile. Such a tile is neither a hit
+    /// nor a miss: the computation it waited for counts as the miss. A miss that waited for a
+    /// failed computation is not counted, as it got no tile, see
+    /// [`NewRasterCacheEnum::with_single_flight_errors`].
+    pub tiles_joined: u64,
 }
 
 impl<SF, ES> InMemoryCacheStore<SF, ES> {
@@ -760,7 +912,16 @@ impl<SF, ES> InMemoryCacheStore<SF, ES> {
             stored: counters.stored.load(Ordering::Relaxed),
             inserts_joined: counters.inserts_joined.load(Ordering::Relaxed),
             reads_joined: self.block_reads.joined(),
+            tiles_joined: counters.tiles_joined.load(Ordering::Relaxed),
         }
+    }
+
+    fn count_miss(&self) {
+        self.counters.misses.fetch_add(1, Ordering::Relaxed);
+    }
+
+    fn count_tile_joined(&self) {
+        self.counters.tiles_joined.fetch_add(1, Ordering::Relaxed);
     }
 }
 
@@ -798,6 +959,103 @@ impl<SF, ES> InMemoryCacheStore<SF, ES> {
         let mut strategy = safe_lock_mutex(&self.eviction_strategy);
         strategy.clear();
         cache.clear();
+    }
+
+    /// The computation of `key` in flight, joined, or else a new one that the caller leads.
+    fn join_or_lead(&self, key: &CacheKey) -> Flight<'_> {
+        match self.tile_flights.entry(key.clone()) {
+            dashmap::mapref::entry::Entry::Occupied(running) => {
+                Flight::Join(running.get().subscribe())
+            }
+            dashmap::mapref::entry::Entry::Vacant(vacant) => {
+                let (sender, _receiver) = tokio::sync::watch::channel(FlightState::Running);
+                vacant.insert(sender);
+                Flight::Lead(FlightLead {
+                    flights: &self.tile_flights,
+                    key: Some(key.clone()),
+                })
+            }
+        }
+    }
+}
+
+/// The tile computations in flight, by key, see [`InMemoryCacheStore::tile_flights`]. The sender
+/// of a computation is in the map while it runs, and its waiters hold receivers of it.
+type TileFlights = DashMap<CacheKey, tokio::sync::watch::Sender<FlightState>>;
+
+/// The state of a tile computation that misses share.
+enum FlightState {
+    /// the leader computes the tile
+    Running,
+    /// the leader stored the tile (if it could) and ends with it
+    Done(Box<TypedRasterTile2D>),
+    /// the computation of the leader failed with this error, see [`SingleFlightErrors`]
+    Failed(Arc<str>),
+    /// the leader was dropped before it ended, e.g. because its query was cancelled
+    Abandoned,
+}
+
+/// How the computation that a miss joined ended.
+enum Joined {
+    Tile(Box<TypedRasterTile2D>),
+    Failed(Arc<str>),
+    Abandoned,
+}
+
+/// What a miss does with a computation of its tile that may be in flight.
+enum Flight<'a> {
+    /// another miss computes the tile: wait for its state
+    Join(tokio::sync::watch::Receiver<FlightState>),
+    /// this miss computes the tile and ends the computation with the lead
+    Lead(FlightLead<'a>),
+}
+
+/// The lead of a tile computation. It ends the computation with the tile or its error, see
+/// [`Self::end`]. If it is dropped before, e.g. because its query was cancelled, the computation is
+/// abandoned, so that its waiters do not wait forever.
+struct FlightLead<'a> {
+    flights: &'a TileFlights,
+    /// `None` once the computation has ended
+    key: Option<CacheKey>,
+}
+
+impl FlightLead<'_> {
+    /// Ends the computation with `state`. Call it after the tile is stored, so that a miss which
+    /// finds no computation in flight finds the tile in the cache.
+    fn end(mut self, state: FlightState) {
+        if let Some(key) = self.key.take() {
+            Self::finish(self.flights, &key, state);
+        }
+    }
+
+    fn finish(flights: &TileFlights, key: &CacheKey, state: FlightState) {
+        // the entry is removed first: only the leader removes it, so it removes its own computation
+        if let Some((_, sender)) = flights.remove(key) {
+            sender.send_replace(state);
+        }
+    }
+}
+
+impl Drop for FlightLead<'_> {
+    fn drop(&mut self) {
+        if let Some(key) = self.key.take() {
+            Self::finish(self.flights, &key, FlightState::Abandoned);
+        }
+    }
+}
+
+/// Waits for the computation that a miss joined to end.
+async fn await_flight(mut receiver: tokio::sync::watch::Receiver<FlightState>) -> Joined {
+    let Ok(state) = receiver
+        .wait_for(|state| !matches!(state, FlightState::Running))
+        .await
+    else {
+        return Joined::Abandoned;
+    };
+    match &*state {
+        FlightState::Done(tile) => Joined::Tile(tile.clone()),
+        FlightState::Failed(reason) => Joined::Failed(reason.clone()),
+        FlightState::Running | FlightState::Abandoned => Joined::Abandoned,
     }
 }
 
@@ -1008,7 +1266,7 @@ where
     type SF = SizeTrackedEntry<SF>;
     type ES = ES;
 
-    async fn get(&self, key: &CacheKey) -> Result<Option<Arc<Self::SF>>> {
+    async fn get(&self, key: &CacheKey, count_miss: bool) -> Result<Option<Arc<Self::SF>>> {
         let hit = {
             let cache = safe_read_rwlock(&self.cache);
             cache.get(key).map(Arc::clone)
@@ -1025,13 +1283,15 @@ where
                     eviction_strategy.record_removal(&arc_key);
                 }
 
-                self.counters.misses.fetch_add(1, Ordering::Relaxed);
+                if count_miss {
+                    self.counters.misses.fetch_add(1, Ordering::Relaxed);
+                }
                 return Ok(None);
             }
 
             safe_lock_mutex(&self.eviction_strategy).record_hit(key);
             self.counters.hits.fetch_add(1, Ordering::Relaxed);
-        } else {
+        } else if count_miss {
             self.counters.misses.fetch_add(1, Ordering::Relaxed);
         }
 
@@ -1263,10 +1523,102 @@ where
             .new_raster_cache()
             .expect("Cache should have been created for this operator");
 
-        if let Some(stored_tile) = cache_store.get(&key).await? {
-            tracing::trace!("Cache HIT for tile {:?}", key);
-            return T::map_enum_to_tile(StorageFormat::load(stored_tile).await?);
+        if !cache_store.single_flight() {
+            if let Some(stored_tile) = cache_store.get(&key).await? {
+                tracing::trace!("Cache HIT for tile {:?}", key);
+                return T::map_enum_to_tile(StorageFormat::load(stored_tile).await?);
+            }
+            return self
+                .compute_and_store(&cache_store, key, job, time_interval, ctx)
+                .await;
         }
+        self.join_or_compute(&cache_store, key, job, time_interval, ctx)
+            .await
+    }
+
+    /// Like the lookup of [`Self::cached_tile`] without single flight, but a miss joins the
+    /// computation of the tile that is in flight, or leads one. A joined miss gets the tile of that
+    /// computation. If the computation failed, the miss gets its error, or looks the tile up again,
+    /// see [`NewRasterCacheEnum::with_single_flight_errors`]. If it was abandoned, the miss looks
+    /// the tile up again. See [`NewRasterCacheEnum::with_single_flight`].
+    async fn join_or_compute(
+        &self,
+        cache_store: &NewRasterCacheEnum,
+        key: CacheKey,
+        job: &WorkItem,
+        time_interval: TimeInterval,
+        ctx: &dyn QueryContext,
+    ) -> Result<RasterTile2D<T>> {
+        loop {
+            // a hit is counted here; a miss is counted by the miss that computes the tile
+            if let Some(stored_tile) = cache_store.get_uncounted(&key).await? {
+                tracing::trace!("Cache HIT for tile {:?}", key);
+                return T::map_enum_to_tile(StorageFormat::load(stored_tile).await?);
+            }
+
+            match cache_store.join_or_lead(&key) {
+                Flight::Join(receiver) => {
+                    tracing::trace!("Joining the computation of tile {:?}", key);
+                    match await_flight(receiver).await {
+                        Joined::Tile(tile) => {
+                            cache_store.record_tile_joined();
+                            return T::map_enum_to_tile(*tile);
+                        }
+                        Joined::Failed(reason)
+                            if cache_store.single_flight_errors() == SingleFlightErrors::Share =>
+                        {
+                            // not counted: the miss got no tile
+                            return Err(CacheError::JoinedComputationFailed {
+                                reason: reason.to_string(),
+                            }
+                            .into());
+                        }
+                        // the computation failed and its errors are retried, or it was
+                        // abandoned: look the tile up again, and lead it if no other miss has
+                        // started to
+                        Joined::Failed(_) | Joined::Abandoned => {}
+                    }
+                }
+                Flight::Lead(lead) => {
+                    // the tile may have been stored since the lookup above, and its computation ended
+                    if let Some(stored_tile) = cache_store.get_uncounted(&key).await? {
+                        let tile = StorageFormat::load(stored_tile).await?;
+                        lead.end(FlightState::Done(Box::new(tile.clone())));
+                        return T::map_enum_to_tile(tile);
+                    }
+                    cache_store.count_miss();
+                    match self
+                        .compute_and_store(cache_store, key.clone(), job, time_interval, ctx)
+                        .await
+                    {
+                        Ok(tile) => {
+                            // the tile is stored before the computation ends, see `FlightLead::end`
+                            lead.end(FlightState::Done(Box::new(T::map_tile_to_enum(
+                                tile.clone(),
+                            ))));
+                            return Ok(tile);
+                        }
+                        Err(err) => {
+                            // the waiters get the error or retry, see `SingleFlightErrors`; the
+                            // caller gets its error as it is
+                            lead.end(FlightState::Failed(err.to_string().into()));
+                            return Err(err);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Computes the tile of `job` with the source, and stores it under `key`.
+    async fn compute_and_store(
+        &self,
+        cache_store: &NewRasterCacheEnum,
+        key: CacheKey,
+        job: &WorkItem,
+        time_interval: TimeInterval,
+        ctx: &dyn QueryContext,
+    ) -> Result<RasterTile2D<T>> {
         tracing::trace!("Cache MISS for tile {:?}", key);
 
         let mut stream = self
@@ -1611,6 +1963,7 @@ mod tests {
                 stored: 1,
                 inserts_joined: 1,
                 reads_joined: 0,
+                tiles_joined: 0,
             }
         );
     }
@@ -2093,5 +2446,411 @@ mod tests {
             }
             _ => panic!("unexpected tile type"),
         }
+    }
+
+    /// A source for the tile of [`mock_source_with_fill_value`] that counts its queries and holds each
+    /// of them until `gate` is set. The first query fails if `fail_first` is set.
+    struct GatedSource {
+        inner: BoxRasterQueryProcessor<u8>,
+        queries: Arc<AtomicUsize>,
+        fail_first: bool,
+        gate: tokio::sync::watch::Receiver<bool>,
+    }
+
+    #[async_trait]
+    impl QueryProcessor for GatedSource {
+        type Output = RasterTile2D<u8>;
+        type SpatialBounds = GridBoundingBox2D;
+        type Selection = BandSelection;
+        type ResultDescription = RasterResultDescriptor;
+
+        async fn _query<'a>(
+            &'a self,
+            query: RasterQueryRectangle,
+            ctx: &'a dyn QueryContext,
+        ) -> Result<BoxStream<'a, Result<Self::Output>>> {
+            let call = self.queries.fetch_add(1, Ordering::SeqCst);
+            let mut gate = self.gate.clone();
+            gate.wait_for(|open| *open)
+                .await
+                .expect("the gate outlives the source");
+            if self.fail_first && call == 0 {
+                return Err(CacheError::SourceProducedNoTile.into());
+            }
+            self.inner.query(query, ctx).await
+        }
+
+        fn result_descriptor(&self) -> &RasterResultDescriptor {
+            self.inner.result_descriptor()
+        }
+    }
+
+    #[async_trait]
+    impl RasterQueryProcessor for GatedSource {
+        type RasterType = u8;
+
+        async fn _time_query<'a>(
+            &'a self,
+            query: TimeInterval,
+            ctx: &'a dyn QueryContext,
+        ) -> Result<BoxStream<'a, Result<TimeInterval>>> {
+            self.inner.time_query(query, ctx).await
+        }
+
+        async fn _footprint_query<'a>(
+            &'a self,
+            query: RasterQueryRectangle,
+            detail: crate::engine::FootprintDetail,
+            ctx: &'a dyn QueryContext,
+        ) -> Result<BoxStream<'a, Result<crate::engine::Footprint>>> {
+            self.inner.footprint_query(query, detail, ctx).await
+        }
+    }
+
+    /// Waiters of a test besides the leader of its computation.
+    const WAITERS: usize = 3;
+
+    /// Yields to the other tasks of a test until `condition` holds.
+    async fn until(condition: impl Fn() -> bool) {
+        tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            while !condition() {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("the condition holds");
+    }
+
+    /// Everything the single-flight tests share: the processor of one tile, whose source is gated,
+    /// the cache and query context it uses, and the tile that the source returns.
+    struct FlightFixture {
+        processor: Arc<RasterCacheQueryProcessor<u8>>,
+        ctx: Arc<crate::engine::MockQueryContext>,
+        cache: Arc<NewRasterCacheEnum>,
+        queries: Arc<AtomicUsize>,
+        gate: tokio::sync::watch::Sender<bool>,
+        bounds: GridBoundingBox2D,
+        expected: RasterTile2D<u8>,
+    }
+
+    /// The fixture with `cache`, whose source is gated: its queries wait until the gate is set.
+    async fn flight_fixture(cache: NewRasterCacheEnum, fail_first: bool) -> FlightFixture {
+        let (source, expected, bounds, tiling_specification) = mock_source_with_fill_value(7);
+        let exe_ctx = MockExecutionContext::new_with_tiling_spec(tiling_specification);
+        let initialized_source = source
+            .initialize(ProcessingGraphOperatorPath::initialize_root(), &exe_ctx)
+            .await
+            .unwrap();
+        let inner = initialized_source
+            .query_processor()
+            .unwrap()
+            .get_u8()
+            .unwrap();
+
+        let queries = Arc::new(AtomicUsize::new(0));
+        let (gate, gate_receiver) = tokio::sync::watch::channel(false);
+        let processor = Arc::new(RasterCacheQueryProcessor {
+            source: Box::new(GatedSource {
+                inner,
+                queries: queries.clone(),
+                fail_first,
+                gate: gate_receiver,
+            }),
+            canonic_operator_name: CanonicOperatorName::new(&"gated_source").unwrap(),
+        });
+
+        let mut ctx = exe_ctx.mock_query_context_with_query_extensions(
+            ChunkByteSize::test_default(),
+            None,
+            None,
+            None,
+        );
+        let cache = Arc::new(cache);
+        ctx.new_raster_cache = Some(cache.clone());
+
+        FlightFixture {
+            processor,
+            ctx: Arc::new(ctx),
+            cache,
+            queries,
+            gate,
+            bounds,
+            expected,
+        }
+    }
+
+    impl FlightFixture {
+        /// The key of the tile.
+        fn key(&self) -> CacheKey {
+            CacheKey::Tile((
+                self.processor.canonic_operator_name.clone(),
+                0,
+                TimeInterval::default(),
+                GridIdx2D::new([0, 0]),
+            ))
+        }
+
+        /// A query of the tile, in its own task, so that several can run at once.
+        fn spawn_query(&self) -> tokio::task::JoinHandle<Result<Vec<RasterTile2D<u8>>>> {
+            let processor = self.processor.clone();
+            let ctx = self.ctx.clone();
+            let bounds = self.bounds;
+            tokio::spawn(async move { query_tile(&processor, bounds, &*ctx).await })
+        }
+
+        /// The number of lookups that wait for the computation of the tile in flight.
+        fn waiting(&self) -> usize {
+            self.cache
+                .tile_flights()
+                .get(&self.key())
+                .map_or(0, |sender| sender.receiver_count())
+        }
+
+        /// Whether a computation of the tile is in flight.
+        fn in_flight(&self) -> bool {
+            !self.cache.tile_flights().is_empty()
+        }
+
+        /// The number of queries of the source.
+        fn queries(&self) -> usize {
+            self.queries.load(Ordering::SeqCst)
+        }
+    }
+
+    /// The tiles that a query of `processor` returns for `bounds`.
+    async fn query_tile(
+        processor: &RasterCacheQueryProcessor<u8>,
+        bounds: GridBoundingBox2D,
+        ctx: &dyn QueryContext,
+    ) -> Result<Vec<RasterTile2D<u8>>> {
+        let query = RasterQueryRectangle::new(
+            bounds,
+            TimeInterval::default(),
+            BandSelection::new_single(0),
+        );
+        processor
+            .query(query, ctx)
+            .await?
+            .collect::<Vec<_>>()
+            .await
+            .into_iter()
+            .collect()
+    }
+
+    /// The tiles of each query, in the order of `queries`.
+    async fn tiles_of(
+        queries: Vec<tokio::task::JoinHandle<Result<Vec<RasterTile2D<u8>>>>>,
+    ) -> Vec<Vec<RasterTile2D<u8>>> {
+        let mut tiles = Vec::new();
+        for query in queries {
+            tiles.push(query.await.unwrap().unwrap());
+        }
+        tiles
+    }
+
+    #[tokio::test]
+    async fn it_computes_a_tile_once_for_concurrent_misses_with_single_flight() {
+        let fixture = flight_fixture(
+            NewRasterCacheEnum::new_lru(1 << 20).with_single_flight(true),
+            false,
+        )
+        .await;
+        assert!(fixture.cache.single_flight());
+
+        let leader = fixture.spawn_query();
+        until(|| fixture.queries() == 1).await;
+        let waiters: Vec<_> = (0..WAITERS).map(|_| fixture.spawn_query()).collect();
+        until(|| fixture.waiting() == WAITERS).await;
+        fixture.gate.send_replace(true);
+
+        for tiles in tiles_of(std::iter::once(leader).chain(waiters).collect()).await {
+            assert_eq!(
+                tiles,
+                vec![fixture.expected.clone()],
+                "each miss gets the tile"
+            );
+        }
+        assert_eq!(fixture.queries(), 1, "the source computes the tile once");
+
+        let stats = fixture.cache.stats();
+        assert_eq!(stats.misses, 1, "only the computation is a miss");
+        assert_eq!(stats.hits, 0);
+        assert_eq!(stats.stored, 1);
+        assert_eq!(stats.tiles_joined, WAITERS as u64);
+        assert!(!fixture.in_flight(), "the computation has ended");
+    }
+
+    #[tokio::test]
+    async fn it_computes_every_concurrent_miss_without_single_flight() {
+        let fixture = flight_fixture(NewRasterCacheEnum::new_lru(1 << 20), false).await;
+        assert!(
+            !fixture.cache.single_flight(),
+            "single flight is off unless set"
+        );
+
+        let queries: Vec<_> = (0..=WAITERS).map(|_| fixture.spawn_query()).collect();
+        until(|| fixture.queries() == WAITERS + 1).await;
+        fixture.gate.send_replace(true);
+
+        for tiles in tiles_of(queries).await {
+            assert_eq!(tiles, vec![fixture.expected.clone()]);
+        }
+        assert_eq!(fixture.queries(), WAITERS + 1);
+        let stats = fixture.cache.stats();
+        assert_eq!(stats.misses, (WAITERS + 1) as u64);
+        assert_eq!(stats.tiles_joined, 0);
+    }
+
+    #[tokio::test]
+    async fn it_fails_the_computation_and_its_waiters_compute_the_tile_again() {
+        let fixture = flight_fixture(
+            NewRasterCacheEnum::new_lru(1 << 20)
+                .with_single_flight(true)
+                .with_single_flight_errors(SingleFlightErrors::Retry),
+            true,
+        )
+        .await;
+
+        let leader = fixture.spawn_query();
+        until(|| fixture.queries() == 1).await;
+        let waiters: Vec<_> = (0..WAITERS).map(|_| fixture.spawn_query()).collect();
+        until(|| fixture.waiting() == WAITERS).await;
+        fixture.gate.send_replace(true);
+
+        assert!(
+            leader.await.unwrap().is_err(),
+            "the leader gets the error of its computation"
+        );
+        for tiles in tiles_of(waiters).await {
+            assert_eq!(
+                tiles,
+                vec![fixture.expected.clone()],
+                "a waiter computes the tile after the failure"
+            );
+        }
+        assert_eq!(fixture.queries(), 2, "the failed computation and one retry");
+
+        let stats = fixture.cache.stats();
+        assert_eq!(stats.misses, 2, "the failed miss and the miss that retried");
+        assert_eq!(stats.stored, 1);
+        assert_eq!(
+            stats.hits + stats.tiles_joined,
+            (WAITERS - 1) as u64,
+            "the other waiters joined the retry or found its tile"
+        );
+    }
+
+    #[tokio::test]
+    async fn it_shares_the_error_of_a_failed_computation_with_its_waiters() {
+        // the errors are shared unless set otherwise
+        let fixture = flight_fixture(
+            NewRasterCacheEnum::new_lru(1 << 20).with_single_flight(true),
+            true,
+        )
+        .await;
+        assert_eq!(
+            fixture.cache.single_flight_errors(),
+            SingleFlightErrors::Share
+        );
+
+        let leader = fixture.spawn_query();
+        until(|| fixture.queries() == 1).await;
+        let waiters: Vec<_> = (0..WAITERS).map(|_| fixture.spawn_query()).collect();
+        until(|| fixture.waiting() == WAITERS).await;
+        fixture.gate.send_replace(true);
+
+        let original: crate::error::Error = CacheError::SourceProducedNoTile.into();
+        let joined: crate::error::Error = CacheError::JoinedComputationFailed {
+            reason: original.to_string(),
+        }
+        .into();
+        let leader_error = leader
+            .await
+            .unwrap()
+            .expect_err("the leader fails with its computation");
+        assert_eq!(
+            leader_error.to_string(),
+            original.to_string(),
+            "the leader gets the error of its computation unchanged"
+        );
+        for waiter in waiters {
+            let error = waiter
+                .await
+                .unwrap()
+                .expect_err("a waiter fails with the failed computation");
+            assert_eq!(
+                error.to_string(),
+                joined.to_string(),
+                "a waiter gets the error of the computation it joined"
+            );
+        }
+        assert_eq!(
+            fixture.queries(),
+            1,
+            "the failed computation is not repeated"
+        );
+
+        let stats = fixture.cache.stats();
+        assert_eq!(stats.misses, 1, "only the computation is a miss");
+        assert_eq!(stats.hits, 0);
+        assert_eq!(
+            stats.tiles_joined, 0,
+            "a waiter that gets an error is not counted"
+        );
+        assert_eq!(stats.stored, 0);
+        assert_eq!(fixture.cache.byte_size(), 0, "nothing is stored");
+        assert!(!fixture.in_flight(), "the failed computation has ended");
+
+        // errors are not cached: a later query computes the tile, which the source now returns
+        assert_eq!(
+            tiles_of(vec![fixture.spawn_query()]).await,
+            vec![vec![fixture.expected.clone()]]
+        );
+        assert_eq!(
+            fixture.queries(),
+            2,
+            "the failed computation and the later one"
+        );
+        assert_eq!(fixture.cache.stats().stored, 1);
+    }
+
+    #[tokio::test]
+    async fn it_releases_the_waiters_of_a_dropped_leader() {
+        let fixture = flight_fixture(
+            NewRasterCacheEnum::new_lru(1 << 20).with_single_flight(true),
+            false,
+        )
+        .await;
+
+        let leader = fixture.spawn_query();
+        until(|| fixture.queries() == 1).await;
+        let waiters: Vec<_> = (0..WAITERS).map(|_| fixture.spawn_query()).collect();
+        until(|| fixture.waiting() == WAITERS).await;
+
+        // the leader's query is cancelled while its source holds it at the gate
+        leader.abort();
+        until(|| leader.is_finished()).await;
+        fixture.gate.send_replace(true);
+
+        for tiles in tiles_of(waiters).await {
+            assert_eq!(tiles, vec![fixture.expected.clone()]);
+        }
+        assert_eq!(
+            fixture.queries(),
+            2,
+            "the dropped leader queried once, and one waiter computed the tile again"
+        );
+
+        let stats = fixture.cache.stats();
+        assert_eq!(
+            stats.misses, 2,
+            "the miss of the dropped leader and the miss that computed the tile again"
+        );
+        assert_eq!(
+            stats.hits + stats.tiles_joined,
+            (WAITERS - 1) as u64,
+            "the other waiters joined the retry or found its tile"
+        );
+        assert!(!fixture.in_flight(), "the computation has ended");
     }
 }
