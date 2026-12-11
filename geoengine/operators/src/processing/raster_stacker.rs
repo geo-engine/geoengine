@@ -31,6 +31,8 @@ use snafu::ensure;
 #[serde(rename_all = "camelCase")]
 pub struct RasterStackerParams {
     pub rename_bands: RenameBands,
+    /// The output grid is anchored at the pixel edge of the first input nearest to this origin.
+    /// If `None`, the first input's origin is used.
     // omitted when unset, so processing graph ids (a hash of the JSON) of existing stackers stay the same
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub output_origin: Option<Coordinate2D>,
@@ -96,21 +98,18 @@ impl RasterOperator for RasterStacker {
 
         // All inputs must share the same resolution and be pixel-aligned to the output grid.
         // The output grid uses the first input's pixel size; its origin is the first input's
-        // origin unless overridden via `output_origin`. Inputs that need a different resolution
-        // or a non-aligned origin must be re-tiled/resampled before stacking.
+        // pixel edge nearest to `output_origin`, or the first input's origin. Inputs that need a
+        // different resolution or a non-aligned origin must be re-tiled/resampled before stacking.
         let first_spatial_grid = in_descriptors[0].spatial_grid_descriptor();
-        let output_origin = self
-            .params
-            .output_origin
-            .unwrap_or_else(|| first_spatial_grid.geo_transform().origin_coordinate);
-
-        let mut result_grid = first_spatial_grid
-            .spatial_grid
-            .with_moved_origin_exact_grid(output_origin)
-            .ok_or(crate::error::Error::RasterInputsNotReTileCompatible {
-                origin: output_origin,
-                index: 0,
-            })?;
+        let mut result_grid =
+            self.params
+                .output_origin
+                .map_or(first_spatial_grid.spatial_grid, |origin| {
+                    first_spatial_grid
+                        .spatial_grid
+                        .with_moved_origin_to_nearest_grid_edge(origin)
+                });
+        let output_origin = result_grid.geo_transform().origin_coordinate;
 
         for (idx, descriptor) in in_descriptors.iter().enumerate() {
             let aligned_grid = descriptor
@@ -176,6 +175,7 @@ impl RasterOperator for RasterStacker {
             path,
             result_descriptor,
             rename_bands: self.params.rename_bands.clone(),
+            output_origin: self.params.output_origin,
             raster_sources,
             bands_per_source,
         }))
@@ -189,6 +189,7 @@ pub struct InitializedRasterStacker {
     path: ProcessingGraphOperatorPath,
     result_descriptor: RasterResultDescriptor,
     rename_bands: RenameBands,
+    output_origin: Option<Coordinate2D>,
     raster_sources: Vec<Box<dyn InitializedRasterOperator>>,
     bands_per_source: Vec<u32>,
 }
@@ -268,12 +269,7 @@ impl InitializedRasterOperator for InitializedRasterStacker {
         Ok(RasterStacker {
             params: RasterStackerParams {
                 rename_bands: self.rename_bands.clone(),
-                output_origin: Some(
-                    self.result_descriptor
-                        .spatial_grid_descriptor()
-                        .geo_transform()
-                        .origin_coordinate,
-                ),
+                output_origin: self.output_origin,
             },
             sources: MultipleRasterSources {
                 rasters: self
@@ -1243,6 +1239,68 @@ mod tests {
                 .spatial_grid,
             expected_grid
         );
+    }
+
+    /// A stacker of the NDVI with `output_origin`, initialized and optimized to an overview level
+    async fn optimized_ndvi_stacker(output_origin: Option<Coordinate2D>) -> TypedRasterOperator {
+        let mut exe_ctx = MockExecutionContext::test_default();
+        let ndvi = GdalSource {
+            params: GdalSourceParameters::new(add_ndvi_dataset(&mut exe_ctx)),
+        }
+        .typed();
+        let optimized = RasterStacker {
+            params: RasterStackerParams {
+                rename_bands: RenameBands::Default,
+                output_origin,
+            },
+            sources: MultipleRasterSources {
+                rasters: vec![ndvi],
+            },
+        }
+        .typed()
+        .initialize(ProcessingGraphOperatorPath::initialize_root(), &exe_ctx)
+        .await
+        .unwrap()
+        .optimize(SpatialResolution::new_unchecked(0.4, 0.4))
+        .unwrap();
+
+        let initialized = optimized
+            .clone()
+            .initialize(ProcessingGraphOperatorPath::initialize_root(), &exe_ctx)
+            .await
+            .unwrap();
+        assert_eq!(
+            initialized
+                .result_descriptor()
+                .spatial_grid_descriptor()
+                .spatial_resolution(),
+            SpatialResolution::new_unchecked(0.4, 0.4)
+        );
+
+        optimized
+    }
+
+    fn optimized_output_origin(operator: &TypedRasterOperator) -> Option<Coordinate2D> {
+        let TypedRasterOperator::RasterStacker(stacker) = operator else {
+            panic!("the optimized operator should be a stacker, was {operator:?}");
+        };
+        stacker.params.output_origin
+    }
+
+    #[tokio::test]
+    async fn it_initializes_on_an_overview_level_with_an_output_origin_one_pixel_off() {
+        let output_origin = Some(Coordinate2D::new(-180.1, 90.));
+
+        let optimized = optimized_ndvi_stacker(output_origin).await;
+
+        assert_eq!(optimized_output_origin(&optimized), output_origin);
+    }
+
+    #[tokio::test]
+    async fn it_keeps_an_unset_output_origin_when_optimized() {
+        let optimized = optimized_ndvi_stacker(None).await;
+
+        assert_eq!(optimized_output_origin(&optimized), None);
     }
 
     #[tokio::test]

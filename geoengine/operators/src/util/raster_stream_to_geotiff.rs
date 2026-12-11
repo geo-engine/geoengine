@@ -20,8 +20,8 @@ use geoengine_datatypes::primitives::{
 use geoengine_datatypes::primitives::{CacheHint, CacheTtlSeconds};
 use geoengine_datatypes::raster::{
     ChangeGridBounds, GeoTransform, GridBlit, GridBoundingBox2D, GridBounds, GridIntersection,
-    GridOrEmpty, GridSize, MapElements, MaskedGrid2D, NoDataValueGrid, Pixel, RasterTile2D,
-    TileOverlap, TilingStrategy,
+    GridOrEmpty, GridShapeAccess, GridSize, MapElements, MaskedGrid2D, NoDataValueGrid, Pixel,
+    RasterTile2D, TileOverlap, TilingStrategy,
 };
 use geoengine_datatypes::spatial_reference::SpatialReference;
 use serde::{Deserialize, Serialize};
@@ -55,7 +55,7 @@ pub async fn raster_stream_to_multiband_geotiff_bytes<T, C: QueryContext + 'stat
     mut query_ctx: C,
     gdal_tiff_metadata: GdalGeoTiffDatasetMetadata,
     gdal_tiff_options: GdalGeoTiffOptions,
-    tile_limit: Option<usize>,
+    pixel_limit: Option<usize>,
     conn_closed: BoxFuture<'_, ()>,
 ) -> Result<(Vec<u8>, CacheHint)>
 where
@@ -84,7 +84,7 @@ where
     // query, GeoTIFF writing and copying the bytes run as one task off the caller's runtime
     let work = async move {
         let tiles =
-            consume_stream_into_vec(processor, query_rect.clone(), query_ctx, tile_limit).await?;
+            consume_stream_into_vec(processor, query_rect.clone(), query_ctx, pixel_limit).await?;
         write_multiband_geotiff_bytes(
             tiles,
             &query_rect,
@@ -345,24 +345,26 @@ async fn consume_stream_into_vec<T, C: QueryContext + 'static>(
     processor: BoxRasterQueryProcessor<T>,
     query_rect: geoengine_datatypes::primitives::RasterQueryRectangle,
     query_ctx: C,
-    tile_limit: Option<usize>,
+    pixel_limit: Option<usize>,
 ) -> Result<Vec<RasterTile2D<T>>>
 where
     T: Pixel + GdalType,
 {
     let mut tile_stream = processor
         .query_into_owned_boxed_stream(query_rect, Box::new(query_ctx))
-        .await?
-        .enumerate();
+        .await?;
     let mut tiles = Vec::new();
-    while let Some((tile_index, tile)) = tile_stream.next().await {
-        if tile_limit.map_or_else(|| false, |limit| tile_index >= limit) {
-            return Err(Error::TileLimitExceeded {
-                limit: tile_limit.expect("limit exist because it is exceeded"),
-            });
+    let mut pixels = 0;
+    while let Some(tile) = tile_stream.next().await {
+        let tile = tile?;
+        pixels += tile.grid_shape().number_of_elements();
+        if let Some(limit) = pixel_limit
+            && pixels > limit
+        {
+            return Err(Error::TileLimitExceeded { limit });
         }
 
-        tiles.push(tile?);
+        tiles.push(tile);
     }
     Ok(tiles)
 }
@@ -1644,6 +1646,60 @@ mod tests {
         .await;
 
         assert!(bytes.is_err());
+    }
+
+    /// Consumes a stream of empty tiles of `tile_size` over `bounds` with a limit of four tiles of the
+    /// service tile size 2×2.
+    async fn consume_with_a_limit_of_four_service_tiles(
+        tile_size: TileSize,
+        bounds: GridBoundingBox2D,
+    ) -> Result<Vec<RasterTile2D<u8>>> {
+        let service_tile_size = TileSize::new_unchecked(2, 2);
+        let ecx =
+            MockExecutionContext::new_with_tiling_spec(TilingSpecification::new(service_tile_size));
+        let mut result_descriptor = RasterResultDescriptor::with_datatype_and_num_bands(
+            RasterDataType::U8,
+            1,
+            bounds,
+            GeoTransform::test_default(),
+            TimeDescriptor::new_irregular(None),
+        );
+        result_descriptor.spatial_grid.tile_size = tile_size;
+        let processor = MockRasterSourceProcessor {
+            result_descriptor,
+            data: vec![],
+            tiling_specification: TilingSpecification::new(tile_size),
+        }
+        .boxed();
+
+        consume_stream_into_vec(
+            processor,
+            RasterQueryRectangle::new(bounds, TimeInterval::default(), BandSelection::first()),
+            ecx.mock_query_context_test_default(),
+            Some(4 * service_tile_size.grid_shape().number_of_elements()),
+        )
+        .await
+    }
+
+    #[tokio::test]
+    async fn it_limits_the_pixels_of_a_stream_to_the_tile_limit() {
+        let large_tiles = consume_with_a_limit_of_four_service_tiles(
+            TileSize::new_unchecked(4, 4),
+            GridBoundingBox2D::new_min_max(0, 3, 0, 7).unwrap(),
+        )
+        .await;
+        assert!(
+            matches!(large_tiles, Err(Error::TileLimitExceeded { .. })),
+            "two tiles of 4×4 pixels exceed four tiles of 2×2 pixels, was {large_tiles:?}"
+        );
+
+        let service_tiles = consume_with_a_limit_of_four_service_tiles(
+            TileSize::new_unchecked(2, 2),
+            GridBoundingBox2D::new_min_max(0, 3, 0, 3).unwrap(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(service_tiles.len(), 4);
     }
 
     #[tokio::test]

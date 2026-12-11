@@ -746,7 +746,7 @@ pub struct ReTileParameters {
     /// Override the output tile size.
     /// If `None`, the configured default tile size is used.
     pub tile_size: Option<crate::api::model::datatypes::TileSize>,
-    /// Override the output tiling origin.
+    /// Override the output tiling origin: the tiles are anchored at the pixel edge of the source nearest to `origin`.
     /// If `None`, the source's own geo-transform origin is used.
     #[schema(examples(json!({ "x": 2.0, "y": -2.0 })))]
     pub origin: Option<crate::api::model::datatypes::Coordinate2D>,
@@ -919,7 +919,7 @@ pub struct RasterStackerParameters {
     /// - `rename`: explicitly provides names for all resulting bands.
     #[schema(examples(json!({ "type": "default" }), json!({ "type": "suffix", "values": ["_a", "_b"] })))]
     pub rename_bands: RenameBands,
-    /// Override the origin of the stacked output grid.
+    /// Override the origin of the stacked output grid: it is anchored at the pixel edge of the first input nearest to `outputOrigin`.
     /// If `None`, the first input's origin is used.
     #[schema(examples(json!({ "x": 2.0, "y": -2.0 })))]
     #[serde(default, skip_serializing_if = "Option::is_none")]

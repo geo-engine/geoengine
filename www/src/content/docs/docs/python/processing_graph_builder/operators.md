@@ -270,6 +270,7 @@ def __init__(source_operator: RasterOperator,
 Creates a new ReTile operator.
 
 `tile_size` is given as a `(rows, columns)` tuple.
+The tiles are anchored at the pixel edge of the source nearest to `output_origin`.
 
 #### from\_operator\_dict
 

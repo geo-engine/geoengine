@@ -3,10 +3,10 @@ use crate::adapters::{
     source_box_mapping, subquery_footprints,
 };
 use crate::engine::{
-    CanonicOperatorName, Footprint, FootprintDetail, InitializedRasterOperator, InitializedSources,
-    Operator, OperatorName, ProcessingGraphOperatorPath, QueryContext, QueryProcessor,
-    RasterOperator, RasterQueryProcessor, RasterResultDescriptor, SingleRasterSource,
-    SpatialGridDescriptor, TypedRasterOperator, TypedRasterQueryProcessor,
+    CanonicOperatorName, ExecutionContext, Footprint, FootprintDetail, InitializedRasterOperator,
+    InitializedSources, Operator, OperatorName, ProcessingGraphOperatorPath, QueryContext,
+    QueryProcessor, RasterOperator, RasterQueryProcessor, RasterResultDescriptor,
+    SingleRasterSource, SpatialGridDescriptor, TypedRasterOperator, TypedRasterQueryProcessor,
 };
 use crate::optimization::OptimizationError;
 use crate::util::Result;
@@ -19,7 +19,7 @@ use geoengine_datatypes::primitives::{
 };
 use geoengine_datatypes::raster::{
     BoundedGrid, ChangeGridBounds, GridBlit, GridBoundingBox2D, GridBounds, GridIdx2D, GridOrEmpty,
-    Pixel, RasterTile2D, TileInformation, TileSize, TilingGrid,
+    Pixel, RasterTile2D, TileInformation, TileSize,
 };
 use rayon::ThreadPool;
 use serde::{Deserialize, Serialize};
@@ -36,7 +36,8 @@ use std::sync::Arc;
 pub struct ReTileParams {
     /// Override the output tile size. If `None`, the global tiling specification's tile size is used.
     pub tile_size: Option<TileSize>,
-    /// Override the output tiling origin. If `None`, the dataset's own geo-transform origin is used
+    /// Override the output tiling origin: the tiles are anchored at the pixel edge of the input
+    /// nearest to `origin`. If `None`, the dataset's own geo-transform origin is used
     /// (i.e. tiles are aligned to the data's native grid).
     pub origin: Option<Coordinate2D>,
 }
@@ -52,7 +53,7 @@ impl RasterOperator for ReTile {
     /// Initializes the `ReTile` operator.
     ///
     /// Derives the output tiling specification from the input dataset's spatial grid:
-    /// - **origin**: from `ReTileParams::origin`, or the input dataset's geo-transform origin
+    /// - **origin**: the input's pixel edge nearest to `ReTileParams::origin`, or the input dataset's geo-transform origin
     /// - **tile size**: from `ReTileParams::tile_size`, or the configured default tile size
     ///
     /// Computes the output spatial grid (same spatial extent and resolution as input, but
@@ -60,7 +61,7 @@ impl RasterOperator for ReTile {
     async fn _initialize(
         self: Box<Self>,
         path: ProcessingGraphOperatorPath,
-        context: &dyn crate::engine::ExecutionContext,
+        context: &dyn ExecutionContext,
     ) -> Result<Box<dyn InitializedRasterOperator>> {
         let name = CanonicOperatorName::from(&self);
         let initialized_source = self
@@ -68,48 +69,10 @@ impl RasterOperator for ReTile {
             .initialize_sources(path.clone(), context)
             .await?;
 
-        let in_descriptor = initialized_source.raster.result_descriptor();
-        let in_spatial_grid = in_descriptor.spatial_grid_descriptor();
-
-        let output_origin = self
-            .params
-            .origin
-            .unwrap_or_else(|| in_spatial_grid.geo_transform().origin_coordinate);
-
-        let output_tile_size = self
-            .params
-            .tile_size
-            .unwrap_or_else(|| context.tiling_specification().tile_size);
-
-        let output_tiling_grid = TilingGrid::from_spatial_grid_with_origin(
-            in_spatial_grid.spatial_grid,
-            output_origin,
-            output_tile_size,
+        Ok(
+            InitializedReTile::new(name, path, self.params, initialized_source.raster, context)
+                .boxed(),
         )
-        .ok_or(crate::error::Error::ReTileGridMismatch {
-            input: in_spatial_grid.spatial_grid,
-            origin: output_origin,
-        })?;
-        let output_spatial_grid = SpatialGridDescriptor::new_source(
-            output_tiling_grid.to_spatial_grid(),
-            output_tile_size,
-        );
-
-        let out_descriptor = RasterResultDescriptor {
-            spatial_reference: in_descriptor.spatial_reference,
-            data_type: in_descriptor.data_type,
-            time: in_descriptor.time,
-            spatial_grid: output_spatial_grid,
-            bands: in_descriptor.bands.clone(),
-        };
-
-        Ok(InitializedReTile {
-            name,
-            path,
-            output_result_descriptor: out_descriptor,
-            raster_source: initialized_source.raster,
-        }
-        .boxed())
     }
 
     span_fn!(ReTile);
@@ -122,8 +85,50 @@ impl RasterOperator for ReTile {
 pub struct InitializedReTile<O: InitializedRasterOperator> {
     name: CanonicOperatorName,
     path: ProcessingGraphOperatorPath,
+    params: ReTileParams,
     output_result_descriptor: RasterResultDescriptor,
     raster_source: O,
+}
+
+impl<O: InitializedRasterOperator> InitializedReTile<O> {
+    /// Re-tiles the initialized `raster_source`, see [`ReTile::_initialize`].
+    pub fn new(
+        name: CanonicOperatorName,
+        path: ProcessingGraphOperatorPath,
+        params: ReTileParams,
+        raster_source: O,
+        context: &dyn ExecutionContext,
+    ) -> Self {
+        let in_descriptor = raster_source.result_descriptor();
+        let in_spatial_grid = in_descriptor.spatial_grid_descriptor().spatial_grid;
+
+        let output_tile_size = params
+            .tile_size
+            .unwrap_or_else(|| context.tiling_specification().tile_size);
+
+        let output_spatial_grid = SpatialGridDescriptor::new_source(
+            params.origin.map_or(in_spatial_grid, |origin| {
+                in_spatial_grid.with_moved_origin_to_nearest_grid_edge(origin)
+            }),
+            output_tile_size,
+        );
+
+        let output_result_descriptor = RasterResultDescriptor {
+            spatial_reference: in_descriptor.spatial_reference,
+            data_type: in_descriptor.data_type,
+            time: in_descriptor.time,
+            spatial_grid: output_spatial_grid,
+            bands: in_descriptor.bands.clone(),
+        };
+
+        Self {
+            name,
+            path,
+            params,
+            output_result_descriptor,
+            raster_source,
+        }
+    }
 }
 
 impl<O: InitializedRasterOperator> InitializedRasterOperator for InitializedReTile<O> {
@@ -160,12 +165,8 @@ impl<O: InitializedRasterOperator> InitializedRasterOperator for InitializedReTi
         &self,
         target_resolution: SpatialResolution,
     ) -> Result<TypedRasterOperator, OptimizationError> {
-        let out_grid = self.output_result_descriptor.spatial_grid_descriptor();
         Ok(ReTile {
-            params: ReTileParams {
-                tile_size: Some(out_grid.tile_size),
-                origin: Some(out_grid.geo_transform().origin_coordinate),
-            },
+            params: self.params.clone(),
             sources: SingleRasterSource {
                 raster: self.raster_source.optimize(target_resolution)?,
             },
@@ -475,7 +476,7 @@ mod tests {
     use crate::mock::{MockRasterSource, MockRasterSourceParams};
     use futures::StreamExt;
     use geoengine_datatypes::raster::{
-        GeoTransform, Grid, GridShape2D, RasterDataType, TileIdx, TileSize,
+        GeoTransform, Grid, GridShape2D, RasterDataType, SpatialGridDefinition, TileIdx, TileSize,
     };
     use geoengine_datatypes::raster::{TileOverlap, TilingSpecification};
     use geoengine_datatypes::spatial_reference::SpatialReference;
@@ -879,6 +880,133 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// Initializes a `ReTile` with `origin` over an empty source of `grid`.
+    async fn retiled_grid(
+        grid: SpatialGridDefinition,
+        origin: Coordinate2D,
+    ) -> SpatialGridDefinition {
+        let source = MockRasterSource::<u8> {
+            params: MockRasterSourceParams {
+                data: vec![],
+                result_descriptor: RasterResultDescriptor {
+                    data_type: RasterDataType::U8,
+                    spatial_reference: SpatialReference::epsg_4326().into(),
+                    time: TimeDescriptor::new_irregular(Some(TimeInterval::default())),
+                    spatial_grid: SpatialGridDescriptor::source_from_parts(
+                        grid.geo_transform(),
+                        grid.grid_bounds(),
+                        TileSize::new_unchecked(4, 4),
+                    ),
+                    bands: RasterBandDescriptors::new_single_band(),
+                },
+            },
+        }
+        .typed();
+        ReTile {
+            params: ReTileParams {
+                tile_size: None,
+                origin: Some(origin),
+            },
+            sources: SingleRasterSource { raster: source },
+        }
+        .typed()
+        .initialize(
+            ProcessingGraphOperatorPath::initialize_root(),
+            &MockExecutionContext::test_default(),
+        )
+        .await
+        .unwrap()
+        .result_descriptor()
+        .spatial_grid_descriptor()
+        .spatial_grid
+    }
+
+    #[tokio::test]
+    async fn it_anchors_the_tiles_at_the_nearest_pixel_edge() {
+        let input = SpatialGridDefinition::new(
+            GeoTransform::new_unchecked(Coordinate2D::new(0., 0.), 1., -1.),
+            GridBoundingBox2D::new_min_max(0, 7, 0, 7).unwrap(),
+        );
+
+        let output = retiled_grid(input, Coordinate2D::new(2.4, -1.6)).await;
+
+        assert_eq!(
+            output.geo_transform().origin_coordinate,
+            Coordinate2D::new(2., -2.)
+        );
+        assert_eq!(
+            output.grid_bounds(),
+            GridBoundingBox2D::new_min_max(-2, 5, -2, 5).unwrap()
+        );
+        assert_eq!(output.spatial_partition(), input.spatial_partition());
+    }
+
+    #[tokio::test]
+    async fn it_keeps_the_number_of_pixels_for_an_origin_one_pixel_off() {
+        let input = SpatialGridDefinition::new(
+            GeoTransform::new_unchecked(Coordinate2D::new(-180., 90.), 0.1, -0.1),
+            GridBoundingBox2D::new_min_max(0, 1799, 0, 3599).unwrap(),
+        );
+
+        let output = retiled_grid(input, Coordinate2D::new(-180.1, 90.)).await;
+
+        assert_eq!(
+            output.grid_bounds(),
+            GridBoundingBox2D::new_min_max(0, 1799, 1, 3600).unwrap()
+        );
+    }
+
+    #[tokio::test]
+    async fn it_initializes_on_an_overview_level_with_an_origin_one_pixel_off() {
+        use crate::source::{GdalSource, GdalSourceParameters};
+        use crate::util::gdal::add_ndvi_dataset;
+
+        let mut exe_ctx = MockExecutionContext::test_default();
+        let ndvi = GdalSource {
+            params: GdalSourceParameters::new(add_ndvi_dataset(&mut exe_ctx)),
+        }
+        .typed();
+        let params = ReTileParams {
+            tile_size: None,
+            origin: Some(Coordinate2D::new(-180.1, 90.)),
+        };
+        let initialized = ReTile {
+            params: params.clone(),
+            sources: SingleRasterSource { raster: ndvi },
+        }
+        .typed()
+        .initialize(ProcessingGraphOperatorPath::initialize_root(), &exe_ctx)
+        .await
+        .unwrap();
+
+        let optimized = initialized
+            .optimize(SpatialResolution::new_unchecked(0.4, 0.4))
+            .unwrap();
+        let TypedRasterOperator::ReTile(optimized_retile) = &optimized else {
+            panic!("the optimized operator should be a ReTile, was {optimized:?}");
+        };
+        assert_eq!(
+            serde_json::to_value(&optimized_retile.params).unwrap(),
+            serde_json::to_value(&params).unwrap(),
+            "optimize keeps the parameters of the user"
+        );
+
+        let optimized = optimized
+            .initialize(ProcessingGraphOperatorPath::initialize_root(), &exe_ctx)
+            .await
+            .unwrap();
+        let grid = optimized.result_descriptor().spatial_grid_descriptor();
+        assert_eq!(
+            grid.spatial_resolution(),
+            SpatialResolution::new_unchecked(0.4, 0.4)
+        );
+        let overview = GeoTransform::new_unchecked(Coordinate2D::new(-180., 90.), 0.4, -0.4);
+        assert!(
+            overview.is_valid_pixel_edge(grid.geo_transform().origin_coordinate),
+            "the output origin is a pixel edge of the overview grid"
+        );
     }
 
     #[tokio::test]

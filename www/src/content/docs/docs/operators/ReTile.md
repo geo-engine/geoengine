@@ -14,10 +14,10 @@ The `ReTile` operator expects exactly one _raster_ input.
 
 ## Parameters
 
-| Name     | Type                 | Description                                                                                     | Examples         |
-| -------- | -------------------- | ----------------------------------------------------------------------------------------------- | ---------------- |
-| tileSize | TileSize or null     | Override the output tile size.<br>If `None`, the configured default tile size is used.          | `[512,512]`      |
-| origin   | Coordinate2D or null | Override the output tiling origin.<br>If `None`, the source's own geo-transform origin is used. | `{"x":2,"y":-2}` |
+| Name     | Type                 | Description                                                                                                                                                                 | Examples         |
+| -------- | -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------- |
+| tileSize | TileSize or null     | Override the output tile size.<br>If `None`, the configured default tile size is used.                                                                                      | `[512,512]`      |
+| origin   | Coordinate2D or null | Override the output tiling origin: the tiles are anchored at the pixel edge of the source nearest to `origin`.<br>If `None`, the source's own geo-transform origin is used. | `{"x":2,"y":-2}` |
 
 ## Sources
 

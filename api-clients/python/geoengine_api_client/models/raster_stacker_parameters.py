@@ -30,7 +30,7 @@ class RasterStackerParameters(BaseModel):
     Parameters for the `RasterStacker` operator.
     """ # noqa: E501
     rename_bands: RenameBands = Field(description="Strategy for deriving output band names.  - `default`: appends ` (n)` with the smallest `n` that avoids a conflict. - `suffix`: appends one suffix per input. - `rename`: explicitly provides names for all resulting bands.", alias="renameBands")
-    output_origin: Optional[Coordinate2D] = Field(default=None, description="Override the origin of the stacked output grid. If `None`, the first input's origin is used.", alias="outputOrigin")
+    output_origin: Optional[Coordinate2D] = Field(default=None, description="Override the origin of the stacked output grid: it is anchored at the pixel edge of the first input nearest to `outputOrigin`. If `None`, the first input's origin is used.", alias="outputOrigin")
     __properties: ClassVar[List[str]] = ["renameBands", "outputOrigin"]
 
     model_config = ConfigDict(

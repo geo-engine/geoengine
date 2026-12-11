@@ -455,10 +455,6 @@ mod tests {
                 "params": {
                     "renameBands": {
                         "type": "default"
-                    },
-                    "outputOrigin": {
-                        "x": -180.0,
-                        "y": 90.0
                     }
                 },
                 "sources": {
@@ -580,10 +576,6 @@ mod tests {
                 "params": {
                     "renameBands": {
                         "type": "default"
-                    },
-                    "outputOrigin": {
-                        "x": -180.0,
-                        "y": 90.0
                     }
                 },
                 "sources": {
@@ -705,10 +697,6 @@ mod tests {
                 "params": {
                     "renameBands": {
                         "type": "default"
-                    },
-                    "outputOrigin": {
-                        "x": -180.0,
-                        "y": 90.0
                     }
                 },
                 "sources": {
@@ -1604,10 +1592,6 @@ mod tests {
                         "params": {
                             "renameBands": {
                                 "type": "default"
-                            },
-                            "outputOrigin": {
-                                "x": -180.0,
-                                "y": 90.0
                             }
                         },
                         "sources": {

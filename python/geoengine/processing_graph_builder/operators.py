@@ -467,6 +467,7 @@ class ReTile(RasterOperator):
         """Creates a new ReTile operator.
 
         ``tile_size`` is given as a ``(rows, columns)`` tuple.
+        The tiles are anchored at the pixel edge of the source nearest to ``output_origin``.
         """
         self.source = source_operator
         self.tile_size = tile_size
