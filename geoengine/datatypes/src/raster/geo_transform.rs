@@ -371,8 +371,10 @@ impl GeoTransform {
     /// this grid. The pixel sizes are compared relatively, since sizes derived from coordinate vectors differ in more
     /// than the last bits.
     pub fn is_compatible_grid(&self, other: GeoTransform) -> bool {
-        let same_size =
-            |a: f64, b: f64| (a - b).abs() <= a.abs().max(b.abs()) * PIXEL_SIZE_TOLERANCE;
+        // the old absolute comparison still holds for pixel sizes too small for the relative one
+        let same_size = |a: f64, b: f64| {
+            approx_eq!(f64, a, b) || (a - b).abs() <= a.abs().max(b.abs()) * PIXEL_SIZE_TOLERANCE
+        };
         self.is_valid_pixel_edge(other.origin_coordinate)
             && same_size(self.x_pixel_size().get(), other.x_pixel_size().get())
             && same_size(self.y_pixel_size().get(), other.y_pixel_size().get())
@@ -764,5 +766,13 @@ mod tests {
         assert!(!global.is_compatible_grid(other));
         let other = GeoTransform::new_unchecked((0., 0.).into(), 0.1, -0.1 * (1. + 1e-9));
         assert!(!global.is_compatible_grid(other));
+    }
+
+    #[test]
+    fn it_keeps_small_pixel_sizes_compatible_within_the_float_epsilon() {
+        let a = GeoTransform::new_unchecked((0., 0.).into(), 1e-5, -1e-5);
+        let b = GeoTransform::new_unchecked((0., 0.).into(), 1e-5 + 1e-16, -1e-5 - 1e-16);
+        assert!(a.is_compatible_grid(b));
+        assert!(b.is_compatible_grid(a));
     }
 }
