@@ -23,6 +23,8 @@ path = "src/bin/geoengine-cli.rs"
 bench = false
 
 [features]
+# RFC 24 spike
+axum-spike = ["geoengine-services/axum-spike"]
 # logs Tokio runtime metrics every second, see `README.md`
 runtime-metrics = ["dep:tokio-metrics"]
 

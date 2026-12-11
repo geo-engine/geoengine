@@ -139,7 +139,9 @@ where
 
 // TODO: Validated Extractors for Path and Form
 
-fn validation_errors_to_string(validation_errors: &validator::ValidationErrors) -> String {
+pub(crate) fn validation_errors_to_string(
+    validation_errors: &validator::ValidationErrors,
+) -> String {
     // TODO: display struct, and list level errors
     validation_errors
         .field_errors()
