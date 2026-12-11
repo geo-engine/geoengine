@@ -812,7 +812,13 @@ pub enum CacheKey {
 
 /// The tile size is part of the key, as the same operator can change its tile size, e.g. when its
 /// dataset is updated.
-type TileKey = (CanonicOperatorName, Band, TimeInterval, TileIndex, TileShape);
+type TileKey = (
+    CanonicOperatorName,
+    Band,
+    TimeInterval,
+    TileIndex,
+    TileShape,
+);
 type Band = u32;
 type TileIndex = GridIdx2D;
 type TileShape = [usize; 2];
