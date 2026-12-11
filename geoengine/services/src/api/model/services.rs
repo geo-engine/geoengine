@@ -1161,6 +1161,12 @@ pub struct StacDataProviderDefinition {
     /// Optional output cache lifetime; omitted values use the global cache default.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cache_ttl_secs: Option<CacheTtlSeconds>,
+    /// How long the files of this provider stay unchanged under their path, in seconds. Block
+    /// reads keep the decoded blocks and headers of the files at least that long, also if
+    /// `cacheTtlSecs` is shorter, e.g. for an archive whose files never change. The tiles keep
+    /// `cacheTtlSecs`. Omitted values keep the blocks as long as the tiles.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub file_cache_ttl_secs: Option<CacheTtlSeconds>,
     /// Target number of square search cells per dataset CRS projected area of use; omitted values use 512.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stac_grid: Option<StacGrid>,
@@ -1264,6 +1270,7 @@ impl From<StacDataProviderDefinition>
             page_limit: value.page_limit,
             query_timeout_secs: value.query_timeout_secs,
             cache_ttl_secs: value.cache_ttl_secs.map(Into::into),
+            file_cache_ttl_secs: value.file_cache_ttl_secs.map(Into::into),
             stac_grid: value.stac_grid.map(Into::into),
             max_concurrent_cell_searches: value.max_concurrent_cell_searches,
             datetime_frequency_aggregation: value.datetime_frequency_aggregation,
@@ -1295,6 +1302,7 @@ impl From<crate::datasets::external::stac::StacDataProviderDefinition>
             page_limit: value.page_limit,
             query_timeout_secs: value.query_timeout_secs,
             cache_ttl_secs: value.cache_ttl_secs.map(Into::into),
+            file_cache_ttl_secs: value.file_cache_ttl_secs.map(Into::into),
             stac_grid: value.stac_grid.map(Into::into),
             max_concurrent_cell_searches: value.max_concurrent_cell_searches,
             datetime_frequency_aggregation: value.datetime_frequency_aggregation,

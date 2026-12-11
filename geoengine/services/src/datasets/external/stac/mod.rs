@@ -134,6 +134,12 @@ pub struct StacDataProviderDefinition {
     pub page_limit: i64,
     /// Optional output cache lifetime; omitted values use the global cache default.
     pub cache_ttl_secs: Option<CacheTtlSeconds>,
+    /// Files of this provider do not change under their path for at least this long, so the
+    /// decoded blocks and headers of block reads are kept that long. The tiles computed from them
+    /// still live for `cache_ttl_secs`. Omitted values keep blocks as long as the tiles, and at
+    /// least for the cache's `min_block_ttl_seconds`.
+    #[serde(default)]
+    pub file_cache_ttl_secs: Option<CacheTtlSeconds>,
     /// Target square cell count per dataset CRS projected area of use for STAC metadata searches.
     #[serde(default)]
     pub stac_grid: Option<StacGrid>,
@@ -493,6 +499,8 @@ pub struct StacDataProvider {
     datasets: Vec<StacProviderDataset>,
     page_limit: i64,
     cache_ttl_secs: Option<CacheTtlSeconds>,
+    /// How long the files do not change under their path
+    file_cache_ttl_secs: Option<CacheTtlSeconds>,
     /// Shared HTTP client, reused across all requests for this provider.
     client: StacClient,
     /// In-memory cache for complete STAC cell results, keyed by dataset, integer
@@ -565,6 +573,7 @@ impl StacDataProvider {
             page_limit: definition.page_limit,
             client,
             cache_ttl_secs: definition.cache_ttl_secs,
+            file_cache_ttl_secs: definition.file_cache_ttl_secs,
             query_cache,
             max_concurrent_cell_searches,
             datetime_frequency_aggregation: definition
@@ -1143,6 +1152,7 @@ mod tests {
         api.item_time = Some(crate::api::model::services::StacItemTime::Range);
         api.max_concurrent_asset_probes = std::num::NonZeroU16::new(2);
         let mut definition = StacDataProviderDefinition::from(api);
+        definition.file_cache_ttl_secs = Some(CacheTtlSeconds::new(86_400));
         let id = db
             .add_layer_provider(definition.clone().into())
             .await
@@ -1185,6 +1195,21 @@ mod tests {
             db.get_layer_provider_definition(id).await.unwrap(),
             definition.into()
         );
+    }
+
+    #[test]
+    fn it_reads_definitions_without_a_file_cache_ttl() {
+        let api: crate::api::model::services::StacDataProviderDefinition = serde_json::from_str(
+            include_str!("../../../../../test_data/provider_defs_api/stac_sentinel2.json"),
+        )
+        .unwrap();
+        let definition = StacDataProviderDefinition::from(api);
+        assert_eq!(definition.file_cache_ttl_secs, None);
+
+        let mut json = serde_json::to_value(&definition).unwrap();
+        json.as_object_mut().unwrap().remove("fileCacheTtlSecs");
+        let without: StacDataProviderDefinition = serde_json::from_value(json).unwrap();
+        assert_eq!(without, definition);
     }
 
     #[test]
