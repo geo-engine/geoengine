@@ -17,7 +17,6 @@ exports.ReTileParametersFromJSON = ReTileParametersFromJSON;
 exports.ReTileParametersFromJSONTyped = ReTileParametersFromJSONTyped;
 exports.ReTileParametersToJSON = ReTileParametersToJSON;
 exports.ReTileParametersToJSONTyped = ReTileParametersToJSONTyped;
-const Coordinate2D_1 = require("./Coordinate2D");
 /**
  * Check if a given object implements the ReTileParameters interface.
  */
@@ -33,7 +32,6 @@ function ReTileParametersFromJSONTyped(json, ignoreDiscriminator) {
     }
     return {
         'tileSize': json['tileSize'] === undefined ? undefined : json['tileSize'] === null ? null : json['tileSize'],
-        'origin': json['origin'] === undefined ? undefined : json['origin'] === null ? null : (0, Coordinate2D_1.Coordinate2DFromJSON)(json['origin']),
     };
 }
 function ReTileParametersToJSON(json) {
@@ -45,6 +43,5 @@ function ReTileParametersToJSONTyped(value, ignoreDiscriminator = false) {
     }
     return {
         'tileSize': value['tileSize'],
-        'origin': (0, Coordinate2D_1.Coordinate2DToJSON)(value['origin']),
     };
 }

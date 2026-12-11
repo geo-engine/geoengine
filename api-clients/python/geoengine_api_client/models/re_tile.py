@@ -26,7 +26,7 @@ from pydantic_core import to_jsonable_python
 
 class ReTile(BaseModel):
     """
-    The `ReTile` operator re-tiles raster data onto a different tile grid without resampling.  Each output pixel maps to exactly one input pixel (identity). The output origin and tile size can be overridden via the parameters; by default the input's tile origin (for a source, the pixel edge nearest to (0, 0)) and the tiling specification's tile size are used.  ## Inputs  The `ReTile` operator expects exactly one _raster_ input.
+    The `ReTile` operator re-tiles raster data onto a different tile grid without resampling.  Each output pixel is the input pixel at the same position (identity). The tile size can be overridden via the parameters; by default the tiling specification's tile size is used. The tiles start at the pixel edge nearest to (0, 0), as those of every raster.  ## Inputs  The `ReTile` operator expects exactly one _raster_ input.
     """ # noqa: E501
     type: StrictStr
     params: ReTileParameters

@@ -8,7 +8,6 @@
  * https://openapi-generator.tech
  * Do not edit the class manually.
  */
-import type { Coordinate2D } from './Coordinate2D';
 /**
  * Parameters for the `ReTile` operator.
  * @export
@@ -20,11 +19,6 @@ export interface ReTileParameters {
      * If `None`, the configured default tile size is used.
      */
     tileSize?: Array<number> | null;
-    /**
-     * Override the output tiling origin: the tiles are anchored at the pixel edge of the source nearest to `origin`.
-     * If `None`, the input's tile origin is used, which for a source is its pixel edge nearest to (0, 0).
-     */
-    origin?: Coordinate2D | null;
 }
 /**
  * Check if a given object implements the ReTileParameters interface.

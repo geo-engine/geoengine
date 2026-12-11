@@ -12,14 +12,6 @@
  */
 
 import { mapValues } from '../runtime';
-import type { Coordinate2D } from './Coordinate2D';
-import {
-    Coordinate2DFromJSON,
-    Coordinate2DFromJSONTyped,
-    Coordinate2DToJSON,
-    Coordinate2DToJSONTyped,
-} from './Coordinate2D';
-
 /**
  * Parameters for the `ReTile` operator.
  * @export
@@ -31,11 +23,6 @@ export interface ReTileParameters {
      * If `None`, the configured default tile size is used.
      */
     tileSize?: Array<number> | null;
-    /**
-     * Override the output tiling origin: the tiles are anchored at the pixel edge of the source nearest to `origin`.
-     * If `None`, the input's tile origin is used, which for a source is its pixel edge nearest to (0, 0).
-     */
-    origin?: Coordinate2D | null;
 }
 
 /**
@@ -56,7 +43,6 @@ export function ReTileParametersFromJSONTyped(json: any, ignoreDiscriminator: bo
     return {
         
         'tileSize': json['tileSize'] === undefined ? undefined : json['tileSize'] === null ? null : json['tileSize'],
-        'origin': json['origin'] === undefined ? undefined : json['origin'] === null ? null : Coordinate2DFromJSON(json['origin']),
     };
 }
 
@@ -72,7 +58,6 @@ export function ReTileParametersToJSONTyped(value?: ReTileParameters | null, ign
     return {
         
         'tileSize': value['tileSize'],
-        'origin': Coordinate2DToJSON(value['origin']),
     };
 }
 

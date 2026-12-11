@@ -8,7 +8,6 @@
  * https://openapi-generator.tech
  * Do not edit the class manually.
  */
-import type { Coordinate2D } from './Coordinate2D';
 import type { RenameBands } from './RenameBands';
 /**
  * Parameters for the `RasterStacker` operator.
@@ -24,11 +23,6 @@ export interface RasterStackerParameters {
      * - `rename`: explicitly provides names for all resulting bands.
      */
     renameBands: RenameBands;
-    /**
-     * Override the origin of the stacked output grid: it is anchored at the pixel edge of the first input nearest to `outputOrigin`.
-     * If `None`, the first input's tile origin is used, which for a source is its pixel edge nearest to (0, 0).
-     */
-    outputOrigin?: Coordinate2D | null;
 }
 /**
  * Check if a given object implements the RasterStackerParameters interface.

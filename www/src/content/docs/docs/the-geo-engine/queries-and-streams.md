@@ -76,8 +76,8 @@ An operator may also query several inputs at the same time, or the same input se
 A raster result is a stream of _tiles_.
 All tiles of a stream have the same size.
 A source uses the tile size of its dataset or, if the dataset sets none, `[raster.tiling_specification]` from the server configuration (512 × 512 pixels by default).
-Tiles start at the pixel edge of the source's grid nearest to (0, 0).
-Operators keep the tile size and tile origin of their input; [`ReTile`](/docs/operators/retile) changes them.
+Tiles start at the pixel edge of the raster's grid nearest to (0, 0).
+Operators keep the tile size of their input; [`ReTile`](/docs/operators/retile) changes it.
 
 Raster streams always have the same order and no gaps:
 
