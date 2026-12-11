@@ -59,10 +59,20 @@ for (const name of appNames) {
     }
 }
 
-const worktree = addWorktree(values.base);
 const servers = [];
 let browser;
+let worktree;
+// `finally` does not run when the script is interrupted, but the servers run in their own process groups
+for (const signal of ['SIGINT', 'SIGTERM']) {
+    process.once(signal, async () => {
+        await cleanUp();
+        process.exit(signal === 'SIGINT' ? 130 : 143);
+    });
+}
 try {
+    worktree = addWorktree(values.base);
+    symlinkSync(join(uiDir, 'node_modules'), join(worktree, 'ui', 'node_modules'), 'dir');
+
     const comparisons = appNames.map((name) => {
         const app = SCREENSHOT_APPS[name];
         return {
@@ -78,8 +88,16 @@ try {
         await compareApp(comparison);
     }
 } finally {
-    await browser?.close();
-    for (const server of servers) {
+    await cleanUp();
+}
+
+/** Stops the browser and the servers and removes the worktree, once. */
+async function cleanUp() {
+    const currentBrowser = browser;
+    const currentWorktree = worktree;
+    browser = worktree = undefined;
+    await currentBrowser?.close();
+    for (const server of servers.splice(0)) {
         try {
             // the server runs in its own process group, which includes the processes that `ng` starts
             process.kill(-server.pid, 'SIGTERM');
@@ -87,7 +105,9 @@ try {
             // already stopped
         }
     }
-    spawnSync('git', ['worktree', 'remove', '--force', worktree], {cwd: uiDir, stdio: 'inherit'});
+    if (currentWorktree) {
+        spawnSync('git', ['worktree', 'remove', '--force', currentWorktree], {cwd: uiDir, stdio: 'inherit'});
+    }
 }
 
 /** Takes the screenshots of one app with both trees and writes the pairs and their `index.html`. */
@@ -116,14 +136,13 @@ async function readFlows(appName) {
     return {...docsFlows, ...extraFlows};
 }
 
-/** Checks out `ref` into a new temporary worktree that uses the installed packages of the working tree. */
+/** Checks out `ref` into a new temporary worktree. */
 function addWorktree(ref) {
     const dir = mkdtempSync(join(tmpdir(), 'geoengine-compare-screenshots-'));
     const result = spawnSync('git', ['worktree', 'add', '--detach', dir, ref], {cwd: uiDir, stdio: 'inherit'});
     if (result.status !== 0) {
-        process.exit(1);
+        throw new Error(`Cannot check out ${ref} into a worktree`);
     }
-    symlinkSync(join(uiDir, 'node_modules'), join(dir, 'ui', 'node_modules'), 'dir');
     return dir;
 }
 

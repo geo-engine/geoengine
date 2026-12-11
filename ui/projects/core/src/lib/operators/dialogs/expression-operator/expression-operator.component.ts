@@ -9,11 +9,10 @@ import {MatFormField, MatLabel, MatInput, MatError} from '@angular/material/inpu
 import {MatSelect} from '@angular/material/select';
 import {Completion} from '@codemirror/autocomplete';
 import {combineLatest, from, Observable, of} from 'rxjs';
-import {map, mergeMap, switchMap} from 'rxjs/operators';
+import {mergeMap, switchMap} from 'rxjs/operators';
 import {Measurement, ProcessingGraph, RasterDataType as ApiRasterDataType} from '@geoengine/api-client';
 import {
     GeoEngineError,
-    Layer,
     MeasurementComponent,
     RasterDataType,
     RasterDataTypes,
@@ -34,6 +33,7 @@ import {SymbologyCreationType, SymbologyCreatorComponent} from '../../../layers/
 import {LayoutService, PanelConfig} from '../../../layout.service';
 import {PanelHeaderComponent} from '../../../panel/panel-header/panel-header.component';
 import {ProjectService} from '../../../project/project.service';
+import {emptyOnError} from '../../../util/observables';
 import {LayerSelectionComponent} from '../helpers/layer-selection/layer-selection.component';
 import {OperatorDialogContainerComponent} from '../helpers/operator-dialog-container/operator-dialog-container.component';
 import {OperatorOutputNameComponent} from '../helpers/operator-output-name/operator-output-name.component';
@@ -135,16 +135,13 @@ export class ExpressionOperatorComponent implements AfterViewInit {
         }),
     });
 
-    readonly projectHasRasterLayers = toSignal(
-        this.projectService.getLayerStream().pipe(map((layers: Array<Layer>) => layers.some((layer) => layer.layerType === 'raster'))),
-        {initialValue: false},
-    );
+    readonly projectHasRasterLayers = computed(() => this.projectService.layers().some((layer) => layer.layerType === 'raster'));
 
     /** The metadata of the selected raster layer. */
     private readonly rasterLayerMetadata = toSignal(
         this.form.controls.rasterLayer.valueChanges.pipe(
             switchMap((rasterLayer: RasterLayer | undefined) =>
-                rasterLayer ? this.projectService.getRasterLayerMetadata(rasterLayer) : of(undefined),
+                rasterLayer ? emptyOnError(this.projectService.layerMetadata(rasterLayer)) : of(undefined),
             ),
         ),
         {initialValue: undefined},

@@ -40,7 +40,15 @@
                     "options": {
                         "runnerConfig": "vitest.config.ts",
                         "coverage": true,
-                        "coverageReporters": ["html", "lcovonly"]
+                        "coverageReporters": ["html", "lcovonly"],
+                        "exclude": ["**/*.integration.spec.ts"]
+                    },
+                    "configurations": {
+                        "integration": {
+                            "runnerConfig": "vitest.integration.config.ts",
+                            "include": ["**/*.integration.spec.ts"],
+                            "exclude": []
+                        }
                     }
                 },
                 "lint": {
@@ -166,7 +174,15 @@
                     "options": {
                         "runnerConfig": "vitest.config.ts",
                         "coverage": true,
-                        "coverageReporters": ["html", "lcovonly"]
+                        "coverageReporters": ["html", "lcovonly"],
+                        "exclude": ["**/*.integration.spec.ts"]
+                    },
+                    "configurations": {
+                        "integration": {
+                            "runnerConfig": "vitest.integration.config.ts",
+                            "include": ["**/*.integration.spec.ts"],
+                            "exclude": []
+                        }
                     }
                 },
                 "lint": {
@@ -326,7 +342,15 @@
                     "options": {
                         "runnerConfig": "vitest.config.ts",
                         "coverage": true,
-                        "coverageReporters": ["html", "lcovonly"]
+                        "coverageReporters": ["html", "lcovonly"],
+                        "exclude": ["**/*.integration.spec.ts"]
+                    },
+                    "configurations": {
+                        "integration": {
+                            "runnerConfig": "vitest.integration.config.ts",
+                            "include": ["**/*.integration.spec.ts"],
+                            "exclude": []
+                        }
                     }
                 },
                 "lint": {
@@ -435,7 +459,15 @@
                     "options": {
                         "runnerConfig": "vitest.config.ts",
                         "coverage": true,
-                        "coverageReporters": ["html", "lcovonly"]
+                        "coverageReporters": ["html", "lcovonly"],
+                        "exclude": ["**/*.integration.spec.ts"]
+                    },
+                    "configurations": {
+                        "integration": {
+                            "runnerConfig": "vitest.integration.config.ts",
+                            "include": ["**/*.integration.spec.ts"],
+                            "exclude": []
+                        }
                     }
                 },
                 "lint": {
@@ -483,7 +515,15 @@
                     "options": {
                         "runnerConfig": "vitest.config.ts",
                         "coverage": true,
-                        "coverageReporters": ["html", "lcovonly"]
+                        "coverageReporters": ["html", "lcovonly"],
+                        "exclude": ["**/*.integration.spec.ts"]
+                    },
+                    "configurations": {
+                        "integration": {
+                            "runnerConfig": "vitest.integration.config.ts",
+                            "include": ["**/*.integration.spec.ts"],
+                            "exclude": []
+                        }
                     }
                 },
                 "lint": {

@@ -1,5 +1,5 @@
 import {Component, ChangeDetectionStrategy, ElementRef, inject, input, output, viewChild, signal, effect, untracked} from '@angular/core';
-import {View} from 'vega';
+import {LoggerInterface, View, Warn, logger} from 'vega';
 import {Spec as VgSpec} from 'vega';
 import vegaEmbed from 'vega-embed';
 import {TopLevelSpec as VlSpec} from 'vega-lite';
@@ -12,6 +12,20 @@ import {VegaChartData} from '../plot.model';
  * It is capped at Vega-Lite's default of 200 pixels.
  */
 export const axisLabelLimit = (height: number): number => Math.min(200, height * 0.5);
+
+/**
+ * Whether a warning of Vega is noise: Vega-Lite drops fitting a chart to its container in a dimension that the rows
+ * of the chart give, e.g. the height of a table, and warns about it, although the chart looks as intended.
+ */
+export const isIgnoredVegaWarning = (message: unknown): boolean => typeof message === 'string' && message.startsWith('Dropping "fit');
+
+/** The logger of Vega, without the warnings of {@link isIgnoredVegaWarning} */
+const chartLogger = (): LoggerInterface => {
+    const vegaLogger = logger(Warn);
+    const warn = vegaLogger.warn.bind(vegaLogger);
+    vegaLogger.warn = (...args: ReadonlyArray<unknown>): LoggerInterface => (isIgnoredVegaWarning(args[0]) ? vegaLogger : warn(...args));
+    return vegaLogger;
+};
 
 interface VegaHandle {
     view: View;
@@ -84,14 +98,19 @@ export class VegaViewerComponent {
         const width = this.width() ?? (div.clientWidth || this.element.nativeElement.clientWidth);
         const height = this.height() ?? width / 2;
 
+        // the font of the app, which it has loaded already, instead of Vega's default Arial
+        const font = getComputedStyle(this.element.nativeElement).fontFamily;
+
         // copy the spec, so that embedding it cannot alter the input
         const spec = structuredClone(chartData.vegaSpec);
 
         vegaEmbed(div, spec, {
             actions: false,
+            logger: chartLogger(),
             theme: this.config.PLOTS.THEME,
             renderer: 'svg',
             config: {
+                font,
                 autosize: {
                     type: 'fit',
                     contains: 'padding',
@@ -104,6 +123,8 @@ export class VegaViewerComponent {
             patch: (s: VgSpec) => {
                 s.width = width;
                 s.height = height;
+                // Vega-Lite paints a white background, but the chart sits on the surface it is embedded in
+                s.background = 'transparent';
                 return s;
             },
             width,

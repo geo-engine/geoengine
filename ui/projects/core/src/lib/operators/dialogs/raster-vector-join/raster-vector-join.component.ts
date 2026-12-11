@@ -36,6 +36,7 @@ import {
 } from '@geoengine/common';
 import {PanelHeaderComponent} from '../../../panel/panel-header/panel-header.component';
 import {ProjectService} from '../../../project/project.service';
+import {emptyOnError} from '../../../util/observables';
 import {LayerSelectionComponent} from '../helpers/layer-selection/layer-selection.component';
 import {LetterNumberConverter, MultiLayerSelectionComponent} from '../helpers/multi-layer-selection/multi-layer-selection.component';
 import {OperatorDialogContainerComponent} from '../helpers/operator-dialog-container/operator-dialog-container.component';
@@ -140,7 +141,7 @@ export class RasterVectorJoinComponent implements OnDestroy {
                         return EMPTY;
                     }
 
-                    const metaData = rasterLayers.map((l) => this.projectService.getRasterLayerMetadata(l));
+                    const metaData = rasterLayers.map((l) => emptyOnError(this.projectService.layerMetadata(l)));
                     return combineLatest(metaData);
                 }),
             )
@@ -154,7 +155,7 @@ export class RasterVectorJoinComponent implements OnDestroy {
         const vectorLayerSubscription = this.form.controls['vectorLayer'].valueChanges
             .pipe(
                 filter((vectorLayer): vectorLayer is VectorLayer => !!vectorLayer),
-                mergeMap((vectorLayer: VectorLayer) => this.projectService.getLayerMetadata(vectorLayer)),
+                mergeMap((vectorLayer: VectorLayer) => emptyOnError(this.projectService.layerMetadata(vectorLayer))),
                 map((metadata) => {
                     if (!(metadata instanceof VectorLayerMetadata)) {
                         throw Error('expected to get vector metadata');

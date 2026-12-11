@@ -7,7 +7,7 @@ import {MatIcon} from '@angular/material/icon';
 import {MatFormField, MatHint} from '@angular/material/input';
 import {MatSelect} from '@angular/material/select';
 import {from, Observable, of, ReplaySubject, Subscription} from 'rxjs';
-import {map, mergeMap, tap} from 'rxjs/operators';
+import {distinctUntilChanged, map, mergeMap, tap} from 'rxjs/operators';
 import {AttributeSelection, BoxPlot, ProcessingGraph, RasterOperator, VectorOperator} from '@geoengine/api-client';
 import {
     Layer,
@@ -25,6 +25,7 @@ import {
 import {DialogSectionHeadingComponent} from '../../../dialogs/dialog-section-heading/dialog-section-heading.component';
 import {PanelHeaderComponent} from '../../../panel/panel-header/panel-header.component';
 import {ProjectService} from '../../../project/project.service';
+import {emptyOnError} from '../../../util/observables';
 import {LayerSelectionComponent} from '../helpers/layer-selection/layer-selection.component';
 import {OperatorDialogContainerComponent} from '../helpers/operator-dialog-container/operator-dialog-container.component';
 import {OperatorOutputNameComponent} from '../helpers/operator-output-name/operator-output-name.component';
@@ -96,6 +97,8 @@ export class BoxPlotOperatorComponent implements AfterViewInit, OnDestroy {
         this.subscriptions.push(
             this.form.controls.layer.valueChanges
                 .pipe(
+                    // a revalidation emits the same layer again, which must keep the selected attributes
+                    distinctUntilChanged(),
                     tap(() => {
                         this.columnNames.clear();
                         if (layerControl.value?.isVectorLayer) {
@@ -104,7 +107,7 @@ export class BoxPlotOperatorComponent implements AfterViewInit, OnDestroy {
                     }),
                     mergeMap((layer: Layer | null) => {
                         if (layer instanceof VectorLayer) {
-                            return this.projectService.getVectorLayerMetadata(layer).pipe(
+                            return emptyOnError(this.projectService.layerMetadata(layer)).pipe(
                                 map((metadata: VectorLayerMetadata) =>
                                     metadata.dataTypes
                                         .filter(

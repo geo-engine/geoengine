@@ -106,10 +106,10 @@ export class UploadComponent implements OnDestroy {
             }),
         });
 
-        this.userService.getSessionOnce().subscribe((session) => {
-            if (session.user) {
-                this.userNamePrefix = session.user.id;
-            }
+        void this.userService.waitForSession().then((session) => {
+            if (!session.user) return;
+
+            this.userNamePrefix = session.user.id;
         });
 
         /**
@@ -118,9 +118,7 @@ export class UploadComponent implements OnDestroy {
         this.displayNameChangeSubscription = this.formNameDescription.controls.displayName.valueChanges.subscribe((value) => {
             const nameControl = this.formNameDescription.controls.name;
 
-            if (nameControl.dirty) {
-                return;
-            }
+            if (nameControl.dirty) return;
 
             const src = /[^a-zA-Z0-9_]/g;
             const target = '_';

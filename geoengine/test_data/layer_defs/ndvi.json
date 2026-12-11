@@ -1,0 +1,42 @@
+{
+  "id": "cd1e7d80-dd84-488c-9440-cf7bac70a143",
+  "name": "NDVI",
+  "description": "Monthly NDVI from MODIS in the first half of 2014",
+  "processingGraph": {
+    "type": "Raster",
+    "operator": {
+      "type": "GdalSource",
+      "params": {
+        "data": "ndvi"
+      }
+    }
+  },
+  "symbology": {
+    "type": "raster",
+    "opacity": 1,
+    "rasterColorizer": {
+      "type": "singleBand",
+      "band": 0,
+      "bandColorizer": {
+        "type": "linearGradient",
+        "breakpoints": [
+          {
+            "value": 1,
+            "color": [166, 97, 26, 255]
+          },
+          {
+            "value": 128,
+            "color": [245, 245, 190, 255]
+          },
+          {
+            "value": 255,
+            "color": [26, 150, 65, 255]
+          }
+        ],
+        "noDataColor": [0, 0, 0, 0],
+        "underColor": [0, 0, 0, 0],
+        "overColor": [26, 150, 65, 255]
+      }
+    }
+  }
+}

@@ -19,7 +19,6 @@ import OlMousePosition from 'ol/control/MousePosition';
 import OlScaleLine from 'ol/control/ScaleLine';
 import {Coordinate} from 'ol/coordinate';
 import {Extent} from 'ol/extent';
-import {map} from 'rxjs';
 import {NotificationService} from '@geoengine/common';
 import {ProjectService} from '../../project/project.service';
 import {SpatialReferenceService} from '../../spatial-references/spatial-reference.service';
@@ -64,11 +63,10 @@ export class MapInfoComponent {
     readonly mode = linkedSignal(() => this.defaultMode());
 
     private readonly viewport = toSignal(this.mapService.getViewportSizeStream());
-    private readonly units = toSignal(
-        this.projectService
-            .getSpatialReferenceStream()
-            .pipe(map((spatialReference) => this.spatialReferenceService.getOlProjection(spatialReference).getUnits())),
-    );
+    private readonly units = computed(() => {
+        const spatialReference = this.projectService.spatialReference();
+        return spatialReference ? this.spatialReferenceService.getOlProjection(spatialReference).getUnits() : undefined;
+    });
 
     readonly resolution = computed(() => {
         const viewport = this.viewport();

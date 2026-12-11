@@ -79,7 +79,7 @@ export class AddProcessingGraphComponent {
             symbology: createVectorSymbology(resultDescriptor.dataType, this.randomColorService.getRandomColorRgba()),
         });
 
-        this.projectService.addLayer(layer);
+        void this.projectService.addLayer(layer);
     }
 
     private addRasterLayer(layerName: string, processingGraphId: UUID, _resultDescriptor: RasterResultDescriptorDict): void {
@@ -108,7 +108,7 @@ export class AddProcessingGraphComponent {
             }),
         });
 
-        this.projectService.addLayer(layer);
+        void this.projectService.addLayer(layer);
     }
 
     private handleError(error: GeoEngineErrorDict, processingGraphId: UUID): void {

@@ -38,13 +38,10 @@ export class SaveProjectAsComponent implements AfterViewInit {
     constructor() {
         this.form = this.formBuilder.group({
             name: this.formBuilder.control(
-                '',
+                this.projectService.name() ?? '',
                 Validators.compose([Validators.required, geoengineValidators.notOnlyWhitespace]),
                 // geoengineValidators.uniqueProjectName(this.storageService), // TODO: check for uniqueness
             ),
-        });
-        this.projectService.getProjectOnce().subscribe((project) => {
-            this.form.controls.name.setValue(project.name);
         });
     }
 
@@ -56,13 +53,12 @@ export class SaveProjectAsComponent implements AfterViewInit {
      * Save project under new name.
      *
      */
-    save(): void {
+    async save(): Promise<void> {
         const projectName = this.form.controls.name.value;
 
-        this.projectService.cloneProject(projectName).subscribe((project) => {
-            this.projectService.setProject(project);
-            this.created$.next(true);
-            this.notificationService.info(`Saved project to »${project.name}« and switched to it`);
-        });
+        const project = await this.projectService.cloneProject(projectName);
+        this.projectService.setProject(project);
+        this.created$.next(true);
+        this.notificationService.info(`Saved project to »${project.name}« and switched to it`);
     }
 }

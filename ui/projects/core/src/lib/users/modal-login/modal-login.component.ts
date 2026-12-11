@@ -5,9 +5,8 @@ import {MatButton} from '@angular/material/button';
 import {MatDialogRef} from '@angular/material/dialog';
 import {MatFormField, MatInput} from '@angular/material/input';
 import {BehaviorSubject, Observable, Subscription} from 'rxjs';
-import {geoengineValidators} from '@geoengine/common';
+import {Session, geoengineValidators} from '@geoengine/common';
 import {CoreConfig} from '../../config.service';
-import {Session} from '../session.model';
 import {User} from '../user.model';
 
 enum FormStatus {

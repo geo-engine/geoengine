@@ -113,7 +113,7 @@ describe('ComputeComponent', () => {
                 },
                 {provide: NotificationService, useValue: {error: vi.fn()}},
                 {provide: PlotsService, useValue: {}},
-                {provide: ProjectService, useValue: {getTimeOnce: vi.fn()}},
+                {provide: ProjectService, useValue: {time: signal(undefined)}},
                 {provide: CoreConfig, useValue: {PLOTS: {THEME: 'excel'}}},
                 {provide: CommonConfig, useExisting: CoreConfig},
                 {provide: UserService, useValue: {getSessionToken: vi.fn()}},

@@ -4,7 +4,13 @@
 @if (hasLayers()) {
     <div class="layer-and-expand">
         <mat-form-field>
-            <mat-select placeholder="Input" [ngModel]="selectedLayer()" (ngModelChange)="setSelectedLayer($event)" (onBlur)="onBlur()">
+            <mat-select
+                placeholder="Input"
+                [ngModel]="selectedLayer()"
+                [ngModelOptions]="{standalone: true}"
+                (ngModelChange)="setSelectedLayer($event)"
+                (onBlur)="onBlur()"
+            >
                 @for (layer of layers.value(); track layer.id) {
                     <mat-option [value]="layer">{{ layer.name }}</mat-option>
                 }

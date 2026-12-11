@@ -4,7 +4,6 @@ import {required, form, FormField} from '@angular/forms/signals';
 import {MatButton} from '@angular/material/button';
 import {MatFormField, MatInput} from '@angular/material/input';
 import {MatProgressSpinner} from '@angular/material/progress-spinner';
-import {firstValueFrom} from 'rxjs';
 import {geoengineValidators, NotificationService, UserService, FxLayoutDirective, FxFlexDirective} from '@geoengine/common';
 import {CoreConfig} from '../../config.service';
 import {PanelHeaderComponent} from '../../panel/panel-header/panel-header.component';
@@ -51,7 +50,7 @@ export class LoginComponent implements OnInit {
     }
 
     async onInit(): Promise<void> {
-        const session = await firstValueFrom(this.userService.getSessionStream());
+        const session = await this.userService.waitForSession();
 
         if (!session.user || session.user.isGuest) {
             this.formStatus.set(FormStatus.LoggedOut);

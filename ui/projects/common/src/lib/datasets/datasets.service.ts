@@ -1,5 +1,4 @@
 import {Injectable, inject} from '@angular/core';
-import {ReplaySubject, firstValueFrom} from 'rxjs';
 import {
     DataPath,
     Dataset,
@@ -16,7 +15,7 @@ import {
     Volume,
     VolumeFileLayersResponse,
 } from '@geoengine/api-client';
-import {UserService, apiConfigurationWithAccessKey} from '../user/user.service';
+import {UserService} from '../user/user.service';
 
 @Injectable({
     providedIn: 'root',
@@ -24,16 +23,8 @@ import {UserService, apiConfigurationWithAccessKey} from '../user/user.service';
 export class DatasetsService {
     private sessionService = inject(UserService);
 
-    datasetApi = new ReplaySubject<DatasetsApi>(1);
-
-    constructor() {
-        this.sessionService.getSessionStream().subscribe({
-            next: (session) => this.datasetApi.next(new DatasetsApi(apiConfigurationWithAccessKey(session.sessionToken))),
-        });
-    }
-
     async getDataset(name: string): Promise<Dataset> {
-        const datasetApi = await firstValueFrom(this.datasetApi);
+        const datasetApi = await this.sessionService.api(DatasetsApi);
 
         return datasetApi.getDatasetHandler({
             dataset: name,
@@ -41,13 +32,13 @@ export class DatasetsService {
     }
 
     async updateDataset(datasetName: string, update: UpdateDataset): Promise<void> {
-        const datasetApi = await firstValueFrom(this.datasetApi);
+        const datasetApi = await this.sessionService.api(DatasetsApi);
 
         return datasetApi.updateDatasetHandler({dataset: datasetName, updateDataset: update});
     }
 
     async getDatasets(offset = 0, limit = 20, filter?: string): Promise<DatasetListing[]> {
-        const datasetApi = await firstValueFrom(this.datasetApi);
+        const datasetApi = await this.sessionService.api(DatasetsApi);
 
         return datasetApi.listDatasetsHandler({
             order: OrderBy.NameAsc,
@@ -58,7 +49,7 @@ export class DatasetsService {
     }
 
     async getLoadingInfo(datasetName: string): Promise<MetaDataDefinition> {
-        const datasetApi = await firstValueFrom(this.datasetApi);
+        const datasetApi = await this.sessionService.api(DatasetsApi);
 
         return datasetApi.getLoadingInfoHandler({
             dataset: datasetName,
@@ -66,13 +57,13 @@ export class DatasetsService {
     }
 
     async suggestMetaData(suggest: SuggestMetaDataHandlerRequest): Promise<MetaDataSuggestion> {
-        const datasetApi = await firstValueFrom(this.datasetApi);
+        const datasetApi = await this.sessionService.api(DatasetsApi);
 
         return datasetApi.suggestMetaDataHandler(suggest);
     }
 
     async updateLoadingInfo(datasetName: string, metaDataDefinition: MetaDataDefinition): Promise<void> {
-        const datasetApi = await firstValueFrom(this.datasetApi);
+        const datasetApi = await this.sessionService.api(DatasetsApi);
 
         return datasetApi.updateLoadingInfoHandler({
             dataset: datasetName,
@@ -81,7 +72,7 @@ export class DatasetsService {
     }
 
     async updateSymbology(datasetName: string, symbology: Symbology): Promise<void> {
-        const datasetApi = await firstValueFrom(this.datasetApi);
+        const datasetApi = await this.sessionService.api(DatasetsApi);
 
         return datasetApi.updateDatasetSymbologyHandler({
             dataset: datasetName,
@@ -90,7 +81,7 @@ export class DatasetsService {
     }
 
     async updateProvenance(datasetName: string, provenances: Array<Provenance>): Promise<void> {
-        const datasetApi = await firstValueFrom(this.datasetApi);
+        const datasetApi = await this.sessionService.api(DatasetsApi);
 
         return datasetApi.updateDatasetProvenanceHandler({
             dataset: datasetName,
@@ -101,7 +92,7 @@ export class DatasetsService {
     }
 
     async deleteDataset(datasetName: string): Promise<void> {
-        const datasetApi = await firstValueFrom(this.datasetApi);
+        const datasetApi = await this.sessionService.api(DatasetsApi);
 
         return datasetApi.deleteDatasetHandler({
             dataset: datasetName,
@@ -109,7 +100,7 @@ export class DatasetsService {
     }
 
     async createDataset(dataPath: DataPath, definition: DatasetDefinition): Promise<string> {
-        const datasetApi = await firstValueFrom(this.datasetApi);
+        const datasetApi = await this.sessionService.api(DatasetsApi);
 
         return datasetApi
             .createDatasetHandler({
@@ -122,13 +113,13 @@ export class DatasetsService {
     }
 
     async getVolumes(): Promise<Volume[]> {
-        const datasetApi = await firstValueFrom(this.datasetApi);
+        const datasetApi = await this.sessionService.api(DatasetsApi);
 
         return datasetApi.listVolumesHandler();
     }
 
     async getVolumeFileLayers(volumeName: string, fileName: string): Promise<VolumeFileLayersResponse> {
-        const uploadsApi = await firstValueFrom(this.datasetApi);
+        const uploadsApi = await this.sessionService.api(DatasetsApi);
 
         return uploadsApi.listVolumeFileLayersHandler({volumeName, fileName});
     }

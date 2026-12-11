@@ -1,5 +1,5 @@
 import {AsyncPipe} from '@angular/common';
-import {AfterViewInit, ChangeDetectionStrategy, Component, OnDestroy, inject, input, viewChild} from '@angular/core';
+import {AfterViewInit, ChangeDetectionStrategy, Component, OnDestroy, computed, inject, input, viewChild} from '@angular/core';
 import {
     AbstractControl,
     FormArray,
@@ -17,10 +17,9 @@ import {MatFormField, MatLabel, MatInput, MatError} from '@angular/material/inpu
 import {MatMenuTrigger, MatMenu, MatMenuItem} from '@angular/material/menu';
 import {MatSelect} from '@angular/material/select';
 import {BehaviorSubject, combineLatest, Observable, of, Subscription} from 'rxjs';
-import {map, mergeMap} from 'rxjs/operators';
+import {mergeMap} from 'rxjs/operators';
 import {NeighborhoodAggregate, NeighborhoodKernel, ProcessingGraph, RasterOperator} from '@geoengine/api-client';
 import {
-    Layer,
     RasterLayer,
     RasterSymbology,
     ResultTypes,
@@ -116,7 +115,7 @@ export class NeighborhoodAggregateComponent implements AfterViewInit, OnDestroy 
 
     readonly lastError$ = new BehaviorSubject<string | undefined>(undefined);
 
-    readonly projectHasRasterLayers$: Observable<boolean>;
+    readonly projectHasRasterLayers = computed(() => this.projectService.layers().some((layer) => layer.layerType === 'raster'));
 
     readonly loading$ = new BehaviorSubject<boolean>(false);
 
@@ -143,10 +142,6 @@ export class NeighborhoodAggregateComponent implements AfterViewInit, OnDestroy 
                 validators: [Validators.required, geoengineValidators.notOnlyWhitespace],
             }),
         });
-
-        this.projectHasRasterLayers$ = this.projectService
-            .getLayerStream()
-            .pipe(map((layers: Array<Layer>) => layers.filter((layer) => layer.layerType === 'raster').length > 0));
     }
 
     ngAfterViewInit(): void {

@@ -268,8 +268,9 @@ export class ComputeComponent {
         const metadata = this.selectedLayerMetadata.value();
         const processingGraphId = this.selectedProcessingGraphId.value();
         const band = this.selectedBand();
+        const time = this.projectService.time();
 
-        if (!bboxAndSpatialReference || !layer || !band || !processingGraphId || !metadata) return;
+        if (!bboxAndSpatialReference || !layer || !band || !processingGraphId || !metadata || !time) return;
 
         this.isComputingHistogram.set(true);
         this.plotData.set(undefined);
@@ -315,7 +316,7 @@ export class ComputeComponent {
             const plotData = await this.plotsService.getPlot(
                 plotWorkflowId,
                 bboxAndSpatialReference.bbox,
-                await this.projectService.getTimeOnce(),
+                time,
                 undefined,
                 bboxAndSpatialReference.spatialReference,
             );

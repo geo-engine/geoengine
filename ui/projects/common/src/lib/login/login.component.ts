@@ -9,7 +9,6 @@ import {MatFormField, MatInput} from '@angular/material/input';
 import {MatProgressSpinner} from '@angular/material/progress-spinner';
 import {MatTooltip} from '@angular/material/tooltip';
 import {Router, RouterLink, ActivatedRoute} from '@angular/router';
-import {firstValueFrom} from 'rxjs';
 import {CommonConfig} from '../config.service';
 import {NotificationService} from '../notification.service';
 import {User} from '../user/user.model';
@@ -126,7 +125,7 @@ export class LoginComponent implements OnInit {
             }
         } catch {
             // OIDC login failed show local login
-            const session = await firstValueFrom(this.userService.getSessionOrUndefinedStream());
+            const session = await this.userService.waitForSessionCheck();
 
             if (!session?.user || session.user.isGuest) {
                 this.formStatus.set(FormStatus.LoggedOut);

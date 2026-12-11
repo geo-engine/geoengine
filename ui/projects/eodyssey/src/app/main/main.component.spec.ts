@@ -13,9 +13,8 @@ import OlLayerVector from 'ol/layer/Vector';
 import OlMap from 'ol/Map';
 import {fromLonLat} from 'ol/proj';
 import View from 'ol/View';
-import {of} from 'rxjs';
 import {afterEach, beforeEach, describe, expect, it, Mock, vi} from 'vitest';
-import {LayersService, SpatialReference, Time, UserService} from '@geoengine/common';
+import {LayersService, NotificationService, SpatialReference, Time, UserService} from '@geoengine/common';
 import {
     CoreModule,
     DEFAULT_CORE_CONFIG,
@@ -69,6 +68,7 @@ describe('EOdyssey debug reprojection', () => {
                     provide: AppConfig,
                     useValue: {...DEFAULT_CORE_CONFIG, DELAYS: {...DEFAULT_CORE_CONFIG.DELAYS, MAP_REQUEST_DEBOUNCE: 400}},
                 },
+                {provide: NotificationService, useValue: {error: vi.fn()}},
                 {
                     provide: MapService,
                     useValue: {
@@ -82,17 +82,16 @@ describe('EOdyssey debug reprojection', () => {
                 {
                     provide: ProjectService,
                     useValue: {
-                        getSpatialReferenceStream: vi.fn().mockReturnValue(of(new SpatialReference('EPSG:3857'))),
-                        getSpatialReferenceOnce: vi.fn().mockReturnValue(of(new SpatialReference('EPSG:3857'))),
-                        getTimeStream: vi.fn().mockReturnValue(of(new Time(new Date('2026-04-01T00:00:00Z')))),
+                        spatialReference: signal(new SpatialReference('EPSG:3857')),
+                        time: signal(new Time(new Date('2026-04-01T00:00:00Z'))),
                         setTime: vi.fn().mockResolvedValue(undefined),
                     },
                 },
                 {
                     provide: UserService,
                     useValue: {
-                        getSessionTokenStream: vi.fn().mockReturnValue(of('session')),
-                        isGuestUserStream: vi.fn().mockReturnValue(of(true)),
+                        sessionToken: signal('session'),
+                        isGuestUser: signal(true),
                     },
                 },
                 {provide: SpatialReferenceService, useValue: {reprojectExtent: vi.fn()}},

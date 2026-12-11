@@ -1,5 +1,6 @@
 import {AsyncPipe} from '@angular/common';
 import {Component, ChangeDetectionStrategy, OnDestroy, inject} from '@angular/core';
+import {toObservable} from '@angular/core/rxjs-interop';
 import {FormArray, FormBuilder, FormControl, FormGroup, Validators, FormsModule, ReactiveFormsModule} from '@angular/forms';
 import {MatOption} from '@angular/material/autocomplete';
 import {MatIconButton, MatButton} from '@angular/material/button';
@@ -8,7 +9,7 @@ import {MatIcon} from '@angular/material/icon';
 import {MatFormField, MatInput, MatHint} from '@angular/material/input';
 import {MatSelect} from '@angular/material/select';
 import {combineLatest, from, Observable, of, ReplaySubject, Subscription} from 'rxjs';
-import {map, mergeMap} from 'rxjs/operators';
+import {filter, map, mergeMap} from 'rxjs/operators';
 import {ProcessingGraph, StringOrNumberRange, VectorOperator} from '@geoengine/api-client';
 import {
     Layer,
@@ -29,12 +30,14 @@ import {
     FxFlexDirective,
     FxLayoutAlignDirective,
     CommonModule,
+    isDefined,
 } from '@geoengine/common';
 import {UUID} from '../../../backend/backend.model';
 import {DialogSectionHeadingComponent} from '../../../dialogs/dialog-section-heading/dialog-section-heading.component';
 import {MapService} from '../../../map/map.service';
 import {PanelHeaderComponent} from '../../../panel/panel-header/panel-header.component';
 import {ProjectService} from '../../../project/project.service';
+import {emptyOnError} from '../../../util/observables';
 import {LayerSelectionComponent} from '../helpers/layer-selection/layer-selection.component';
 import {OperatorDialogContainerComponent} from '../helpers/operator-dialog-container/operator-dialog-container.component';
 import {OperatorOutputNameComponent} from '../helpers/operator-output-name/operator-output-name.component';
@@ -92,6 +95,8 @@ interface RangeForm {
 })
 export class ColumnRangeFilterComponent implements OnDestroy {
     private readonly projectService = inject(ProjectService);
+    private readonly time$ = toObservable(this.projectService.time).pipe(filter(isDefined));
+    private readonly spatialReference$ = toObservable(this.projectService.spatialReference).pipe(filter(isDefined));
     private readonly formBuilder = inject(FormBuilder);
     private randomColorService = inject(RandomColorService);
     protected readonly plotsService = inject(PlotsService);
@@ -124,7 +129,7 @@ export class ColumnRangeFilterComponent implements OnDestroy {
                             // reset filters and ranges only when a new Layer is selected
                             if (this.currentLayerid !== layer.id) this.resetFiltersAndRanges();
                             this.currentLayerid = layer.id;
-                            return this.projectService.getVectorLayerMetadata(layer).pipe(
+                            return emptyOnError(this.projectService.layerMetadata(layer)).pipe(
                                 map((metadata: VectorLayerMetadata) => {
                                     this.dataType = metadata.dataType;
 
@@ -321,18 +326,16 @@ export class ColumnRangeFilterComponent implements OnDestroy {
         return this.columnTypes.get(attribute)?.code === 'text';
     }
 
-    createLayer(workflowId: string, name: string): Observable<void> {
-        return this.projectService
-            .addLayer(
-                new VectorLayer({
-                    processingGraphId: workflowId,
-                    name,
-                    isVisible: true,
-                    isLegendVisible: false,
-                    symbology: createVectorSymbology(this.dataType.getCode(), this.randomColorService.getRandomColorRgba()),
-                }),
-            )
-            .pipe(map(() => undefined));
+    async createLayer(workflowId: string, name: string): Promise<void> {
+        await this.projectService.addLayer(
+            new VectorLayer({
+                processingGraphId: workflowId,
+                name,
+                isVisible: true,
+                isLegendVisible: false,
+                symbology: createVectorSymbology(this.dataType.getCode(), this.randomColorService.getRandomColorRgba()),
+            }),
+        );
     }
 
     addHistogram(filterIndex: number, attribute: string): void {
@@ -352,12 +355,7 @@ export class ColumnRangeFilterComponent implements OnDestroy {
     }
 
     private createHistogramStream(histogramWorkflowId: ReplaySubject<UUID>): Observable<VegaChartData> {
-        return combineLatest([
-            histogramWorkflowId,
-            this.projectService.getTimeStream(),
-            this.mapService.getViewportSizeStream(),
-            this.projectService.getSpatialReferenceStream(),
-        ]).pipe(
+        return combineLatest([histogramWorkflowId, this.time$, this.mapService.getViewportSizeStream(), this.spatialReference$]).pipe(
             mergeMap(([workflowId, time, viewport, sref]) =>
                 // the histogram only guides the range selection, so a fast approximation suffices
                 this.plotsService.getPlot(

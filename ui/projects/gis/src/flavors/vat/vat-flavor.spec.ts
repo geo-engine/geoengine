@@ -1,7 +1,6 @@
 import {TestBed} from '@angular/core/testing';
 import {MatDialog} from '@angular/material/dialog';
 import {ActivatedRoute, convertToParamMap, Params} from '@angular/router';
-import {of} from 'rxjs';
 import {describe, expect, it, vi} from 'vitest';
 import {LayersService, NotificationService, UserService} from '@geoengine/common';
 import {GfBioCollectionDialogComponent} from './gfbio-collection/gfbio-collection-dialog.component';
@@ -20,7 +19,7 @@ describe('VAT flavor', () => {
 
         TestBed.configureTestingModule({
             providers: [
-                {provide: ActivatedRoute, useValue: {queryParamMap: of(convertToParamMap(queryParams))}},
+                {provide: ActivatedRoute, useValue: {snapshot: {queryParamMap: convertToParamMap(queryParams)}}},
                 {provide: MatDialog, useValue: {open}},
                 {provide: LayersService, useValue: {getLayerCollectionItems}},
                 {provide: UserService, useValue: {getSettingFromLocalStorage: vi.fn().mockReturnValue(splashSetting)}},
@@ -31,6 +30,8 @@ describe('VAT flavor', () => {
         const initializeFlavor = APP_FLAVOR.initialize;
         expect(initializeFlavor).toBeDefined();
         TestBed.runInInjectionContext(() => initializeFlavor?.(config));
+        expect(open).not.toHaveBeenCalled(); // the dialogs wait for the view to be rendered
+        TestBed.tick();
 
         return {open, getLayerCollectionItems, error};
     }

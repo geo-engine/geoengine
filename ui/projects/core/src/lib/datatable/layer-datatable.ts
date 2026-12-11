@@ -1,5 +1,4 @@
-import {inputBinding} from '@angular/core';
-import {Observable, combineLatest, last, map, startWith} from 'rxjs';
+import {Signal, computed, inputBinding} from '@angular/core';
 import {Layer, VectorData} from '@geoengine/common';
 import {ProjectService} from '../project/project.service';
 import {SheetContent, SheetService} from '../sheet/sheet.service';
@@ -9,18 +8,13 @@ import {DataTableComponent} from './table/table.component';
  * Shows the data table of `layer` in the sheet below the map, instead of its current content.
  */
 export function openLayerDatatable(sheetService: SheetService, projectService: ProjectService, layer: Layer): void {
-    const layerChanges = projectService.getLayerChangesStream(layer);
-
     sheetService.show({
-        name: layerChanges.pipe(map((l) => l.name)),
+        name: computed(() => projectService.layerState(layer.id)?.layer().name ?? layer.name),
         subtitle: layerDatatableSubtitle(projectService, layer),
         component: DataTableComponent,
         bindings: [inputBinding('layer', () => layer)],
         id: layer.id,
-        removeTrigger: layerChanges.pipe(
-            last(),
-            map(() => undefined),
-        ),
+        isRemoved: computed(() => projectService.layerState(layer.id) === undefined),
     });
 }
 
@@ -39,17 +33,19 @@ export function datatableSubtitle(featureCount: number, selectedCount: number): 
     return selectedCount > 0 ? `${features} · ${selectedCount} selected` : features;
 }
 
-function layerDatatableSubtitle(projectService: ProjectService, layer: Layer): Observable<string> {
-    return combineLatest([projectService.getLayerDataStream(layer), projectService.getSelectedFeatureStream()]).pipe(
-        map(([data, selection]) => {
-            const features = data instanceof VectorData ? data.data : [];
-            const isSelectionOfLayer = selection.layerId === undefined || selection.layerId === layer.id;
-            const selectedCount =
-                isSelectionOfLayer && selection.feature !== undefined && features.some((feature) => feature.getId() === selection.feature)
-                    ? 1
-                    : 0;
-            return datatableSubtitle(features.length, selectedCount);
-        }),
-        startWith(''),
-    );
+function layerDatatableSubtitle(projectService: ProjectService, layer: Layer): Signal<string | undefined> {
+    return computed(() => {
+        const data = projectService.layerState(layer.id)?.data();
+        if (data === undefined) {
+            return undefined;
+        }
+        const features = data instanceof VectorData ? data.data : [];
+        const selection = projectService.selectedFeature();
+        const isSelectionOfLayer = selection.layerId === undefined || selection.layerId === layer.id;
+        const selectedCount =
+            isSelectionOfLayer && selection.feature !== undefined && features.some((feature) => feature.getId() === selection.feature)
+                ? 1
+                : 0;
+        return datatableSubtitle(features.length, selectedCount);
+    });
 }

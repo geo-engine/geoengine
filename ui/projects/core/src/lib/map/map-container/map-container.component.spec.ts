@@ -4,7 +4,6 @@ import {By} from '@angular/platform-browser';
 import {defaults as defaultInteractions, DoubleClickZoom} from 'ol/interaction';
 import OlMap from 'ol/Map';
 import OlView from 'ol/View';
-import {Observable, of} from 'rxjs';
 import {describe, expect, it, beforeAll, vi} from 'vitest';
 import {SpatialReference} from '@geoengine/common';
 import {CoreConfig, DEFAULT_CORE_CONFIG} from '../../config.service';
@@ -67,17 +66,23 @@ class TestLayerComponent {
 })
 class HostComponent {}
 
+/** The private members of the map container that a test sets itself */
+interface MapContainerInternals {
+    view: OlView;
+    maps: Array<OlMap>;
+}
+
 describe('MapContainerComponent', () => {
     it('adds a layer to the map that is shown after the map drew its layers', async () => {
         // only the layer list is under test, not drawing with OpenLayers
-        vi.spyOn(MapContainerComponent.prototype, 'ngAfterViewInit').mockImplementation(() => undefined);
+        const afterViewInit = vi.spyOn(MapContainerComponent.prototype, 'ngAfterViewInit').mockImplementation(() => undefined);
         TestBed.configureTestingModule({
             providers: [
                 {provide: CoreConfig, useValue: DEFAULT_CORE_CONFIG},
                 {provide: MapService, useValue: {}},
                 {
                     provide: ProjectService,
-                    useValue: {getSpatialReferenceStream: (): Observable<SpatialReference> => of(new SpatialReference('EPSG:3857'))},
+                    useValue: {spatialReference: signal(new SpatialReference('EPSG:3857')), selectedFeature: signal({feature: undefined})},
                 },
                 {provide: SpatialReferenceService, useValue: {}},
                 {provide: BasemapService, useValue: {basemap: signal(undefined)}},
@@ -115,6 +120,51 @@ describe('MapContainerComponent', () => {
         await fixture.whenStable();
         expect(redraw).not.toHaveBeenCalled();
         redraw.mockRestore();
+        afterViewInit.mockRestore();
+    });
+
+    it('zooms to an extent that it got before it initialized the map, once the map has a size', async () => {
+        const spatialReference = signal<SpatialReference | undefined>(undefined);
+        TestBed.configureTestingModule({
+            providers: [
+                {provide: CoreConfig, useValue: DEFAULT_CORE_CONFIG},
+                {provide: MapService, useValue: {}},
+                {provide: ProjectService, useValue: {spatialReference, selectedFeature: signal({feature: undefined})}},
+                {provide: SpatialReferenceService, useValue: {}},
+                {provide: BasemapService, useValue: {basemap: signal(undefined)}},
+            ],
+        });
+        // only the order of the zoom and the initialization is under test, not drawing with OpenLayers
+        const prototype = MapContainerComponent.prototype as unknown as Record<string, () => void>;
+        const spies = [
+            vi.spyOn(prototype, 'redrawLayers').mockImplementation(() => undefined),
+            vi.spyOn(prototype, 'initUserSelect').mockImplementation(() => undefined),
+            vi.spyOn(prototype, 'redrawOnGridResize').mockImplementation(() => undefined),
+            vi.spyOn(prototype, 'initOpenlayersMap').mockImplementation(function (this: MapContainerInternals) {
+                this.view = new OlView({center: [0, 0], zoom: 2});
+                this.maps = [new OlMap({view: this.view})];
+            }),
+        ];
+        const fit = vi.spyOn(OlView.prototype, 'fit').mockImplementation(() => undefined);
+        const fixture = TestBed.createComponent(HostComponent);
+        fixture.detectChanges();
+        await fixture.whenStable();
+        const container = fixture.debugElement.query(By.directive(MapContainerComponent)).componentInstance as MapContainerComponent;
+
+        // e.g., from an effect of the parent component, which runs before the effect that initializes the map
+        container.zoomTo([0, 0, 10, 10]);
+        expect(fit).not.toHaveBeenCalled();
+
+        spatialReference.set(new SpatialReference('EPSG:3857'));
+        fixture.detectChanges();
+        await fixture.whenStable();
+        expect(fit).not.toHaveBeenCalled();
+
+        (container as unknown as MapContainerInternals).maps[0].setSize([100, 100]);
+        expect(fit).toHaveBeenCalledExactlyOnceWith([0, 0, 10, 10], expect.anything());
+
+        fit.mockRestore();
+        spies.forEach((spy) => spy.mockRestore());
     });
 });
 

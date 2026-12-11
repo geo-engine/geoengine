@@ -1,4 +1,5 @@
 import {effect, Injectable, signal, Signal} from '@angular/core';
+import {toSignal} from '@angular/core/rxjs-interop';
 import OlControl from 'ol/control/Control';
 import {containsExtent as olExtentContainsExtent, getIntersection as olExtentGetIntersection} from 'ol/extent';
 import OlFeature from 'ol/Feature';
@@ -57,8 +58,11 @@ export class MapService {
         resolution: 1,
     });
 
+    /** The visible extent and the resolution of the map, which changes when the map leaves the last extent or zooms */
+    readonly viewportSize: Signal<ViewportSize> = toSignal(this.getViewportSizeStream(), {requireSync: true});
+
     private mapComponent?: MapContainerComponent;
-    private isGridStream = new BehaviorSubject(false);
+    private readonly _isGrid = signal(false);
     private readonly viewSignal = signal<OlView>(
         new OlView({
             zoom: 0,
@@ -67,6 +71,9 @@ export class MapService {
 
     /** The current map view, including replacements after a projection change. */
     readonly view = this.viewSignal.asReadonly();
+
+    /** Whether the map is in grid mode (one layer per tile) or displays all layers on one tile */
+    readonly isGrid = this._isGrid.asReadonly();
 
     /**
      * How long the view must rest after panning or zooming before map data requests resume. Zero, the default, loads
@@ -113,18 +120,11 @@ export class MapService {
     }
 
     /**
-     * Returns events that indicate if the map is in grid or default mode
-     */
-    public get isGrid$(): Observable<boolean> {
-        return this.isGridStream;
-    }
-
-    /**
      * Define if the map is in grid mode (one layer per tile) or if it displays
      * all layers on one tile.
      */
     public setGrid(isGrid: boolean): void {
-        this.isGridStream.next(isGrid);
+        this._isGrid.set(isGrid);
     }
 
     /**

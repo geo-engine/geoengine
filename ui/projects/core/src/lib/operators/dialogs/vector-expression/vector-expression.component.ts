@@ -45,6 +45,7 @@ import {
 import {DialogSectionHeadingComponent} from '../../../dialogs/dialog-section-heading/dialog-section-heading.component';
 import {PanelHeaderComponent} from '../../../panel/panel-header/panel-header.component';
 import {ProjectService} from '../../../project/project.service';
+import {emptyOnError} from '../../../util/observables';
 import {LayerSelectionComponent} from '../helpers/layer-selection/layer-selection.component';
 import {OperatorDialogContainerComponent} from '../helpers/operator-dialog-container/operator-dialog-container.component';
 import {OperatorOutputNameComponent} from '../helpers/operator-output-name/operator-output-name.component';
@@ -223,7 +224,7 @@ export class VectorExpressionComponent implements AfterViewInit, OnDestroy {
 
                         const usedColumns = inputColumns.filter((column) => column !== null);
 
-                        return this.projectService.getVectorLayerMetadata(source).pipe(
+                        return emptyOnError(this.projectService.layerMetadata(source)).pipe(
                             map<VectorLayerMetadata, [Array<VectorColumn>, Immutable.Map<string, VectorColumnDataType>]>(
                                 (metadata: VectorLayerMetadata) => [
                                     metadata.dataTypes

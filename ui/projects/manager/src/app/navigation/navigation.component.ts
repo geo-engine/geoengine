@@ -55,7 +55,7 @@ export class NavigationComponent {
     selectedType: NavigationType = NavigationType.Datasets;
 
     async logout(): Promise<void> {
-        this.userService.logout();
+        await this.userService.logout();
         const current = this.router.url ?? '';
         const returnUrl = current.split('?')[0];
         await this.router.navigate([this.logoutNavigation()], {queryParams: {returnUrl}});

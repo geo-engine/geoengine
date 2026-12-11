@@ -1,11 +1,21 @@
-import {Component, OnInit, ChangeDetectionStrategy, ChangeDetectorRef, OnDestroy, inject, input, viewChild} from '@angular/core';
+import {
+    Component,
+    OnInit,
+    ChangeDetectionStrategy,
+    ChangeDetectorRef,
+    OnDestroy,
+    effect,
+    inject,
+    input,
+    untracked,
+    viewChild,
+} from '@angular/core';
 import {ElementRef} from '@angular/core';
 import {FormsModule} from '@angular/forms';
 import {MatOption} from '@angular/material/autocomplete';
 import {MatButton} from '@angular/material/button';
 import {MatSelect} from '@angular/material/select';
 import moment, {DurationInputArg2, Moment, MomentInput} from 'moment';
-import {Subscription} from 'rxjs';
 import {DataSet} from 'vis-data/peer';
 import {DataSetDataGroup, DataSetDataItem, DataGroup, DataItem, DateType, IdType, Timeline, TimelineOptions} from 'vis-timeline/peer';
 import {Layer, Time, FxLayoutDirective, FxLayoutGapDirective, FxLayoutAlignDirective} from '@geoengine/common';
@@ -63,18 +73,22 @@ export class TimeSliderComponent implements OnInit, OnDestroy {
 
     readonly timelineContainer = viewChild.required<ElementRef<HTMLElement>>('timeline');
 
-    // inventory of used subscriptions
-    private subscriptions: Array<Subscription> = [];
-
     constructor() {
-        this.subscriptions.push(
-            this.projectService.getLayerStream().subscribe((layerList) => {
-                if (layerList !== this.layerList) {
-                    this.layerList = layerList;
-                }
+        effect(() => {
+            const layerList = this.projectService.layers();
+            untracked(() => {
+                this.layerList = layerList;
                 this.updateTimeline();
-            }),
-        );
+            });
+        });
+
+        // moves the time bars to the time of the project
+        effect(() => {
+            const t = this.projectService.time();
+            if (t) {
+                untracked(() => this.showTime(t));
+            }
+        });
     }
 
     ngOnInit(): void {
@@ -109,25 +123,21 @@ export class TimeSliderComponent implements OnInit, OnDestroy {
             const windowSize = properties.end.getTime() - properties.start.getTime();
             this.changeSelectedScale(windowSize);
         });
+    }
 
-        //Connection to the timestream of the project
-        //changes the position of the Timebars according to the Timestream of the project
-        this.subscriptions.push(
-            this.projectService.getTimeStream().subscribe((t) => {
-                this.startTime = t.start.toDate();
-                this.endTime = t.end.toDate();
-                this.changeDetectorRef.markForCheck();
-                if (this.isRange) {
-                    this.timeline?.removeCustomTime('end');
-                    this.isRange = false;
-                }
-                if (t.end.isAfter(t.start)) {
-                    this.timeline?.addCustomTime(t.end.toDate(), 'end');
-                    this.isRange = true;
-                }
-                this.timeline?.setCustomTime(t.start.toDate(), 'start');
-            }),
-        );
+    private showTime(t: Time): void {
+        this.startTime = t.start.toDate();
+        this.endTime = t.end.toDate();
+        this.changeDetectorRef.markForCheck();
+        if (this.isRange) {
+            this.timeline?.removeCustomTime('end');
+            this.isRange = false;
+        }
+        if (t.end.isAfter(t.start)) {
+            this.timeline?.addCustomTime(t.end.toDate(), 'end');
+            this.isRange = true;
+        }
+        this.timeline?.setCustomTime(t.start.toDate(), 'start');
     }
 
     updateTimeline(): void {
@@ -153,15 +163,11 @@ export class TimeSliderComponent implements OnInit, OnDestroy {
 
     //changes the Timestream of the project according to the Timebars
     async changeTime(): Promise<void> {
-        // TODO: Angular recognizes inifinite loop here --> FIX
-        await this.projectService.getTimeOnce();
-
         const updatedTime = new Time(moment(this.startTime), moment(this.endTime));
         await this.projectService.setTime(updatedTime);
     }
 
     ngOnDestroy(): void {
-        this.subscriptions.forEach((s) => s.unsubscribe());
         this.timeline?.off('timechanged');
     }
 
@@ -169,8 +175,9 @@ export class TimeSliderComponent implements OnInit, OnDestroy {
         this.timeline?.moveTo(this.startTime);
     }
 
-    async changeScale(selectedScale: DurationInputArg2): Promise<void> {
-        const time = await this.projectService.getTimeOnce();
+    changeScale(selectedScale: DurationInputArg2): void {
+        const time = this.projectService.time();
+        if (!time) return;
         const steps = 8;
         const startWindow = time.start.clone().subtract(steps / 2, selectedScale);
         const endWindow = time.start.clone().add(steps / 2, selectedScale);

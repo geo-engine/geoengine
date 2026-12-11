@@ -6,7 +6,7 @@ import {register as olProj4Register} from 'ol/proj/proj4';
 import OlProjection from 'ol/proj/Projection';
 import {Units} from 'ol/proj/Units';
 import proj4 from 'proj4';
-import {merge, Observable, of} from 'rxjs';
+import {defer, merge, Observable, of} from 'rxjs';
 import {map, mergeMap} from 'rxjs/operators';
 import {
     bboxDictToExtent,
@@ -154,7 +154,7 @@ export class SpatialReferenceService {
     }
 
     private getAndRegisterSpec(srsString: SrsString): Observable<SpatialReferenceSpecification> {
-        return this.userService.getSessionTokenForRequest().pipe(
+        return defer(() => this.userService.getSessionToken()).pipe(
             mergeMap((token: UUID) => this.backend.getSpatialReferenceSpecification(token, srsString)),
             map((dict: SpatialReferenceSpecificationDict) => {
                 const spec = SpatialReferenceSpecification.fromDict(dict);

@@ -1,0 +1,50 @@
+// The motion of Material 3, see https://m3.material.io/styles/motion/easing-and-duration/tokens-specs
+// Angular Material has no tokens for it, and the easing curves are part of the spec, so they are constants here.
+
+$emphasized-decelerate: cubic-bezier(0.05, 0.7, 0.1, 1); // for elements that enter
+$emphasized-accelerate: cubic-bezier(0.3, 0, 0.8, 0.15); // for elements that leave
+
+// The durations come from `DELAYS.PANEL_ENTER` and `DELAYS.PANEL_EXIT` of the config, see `panelMotionStyles`.
+// An app that does not set them has no motion.
+$enter-duration: var(--geoengine-panel-enter-duration, 0ms);
+$exit-duration: var(--geoengine-panel-exit-duration, 0ms);
+
+// for the panels that make room for others, e.g., the overlay of the map
+$enter-transition: $enter-duration $emphasized-decelerate;
+$exit-transition: $exit-duration $emphasized-accelerate;
+
+/// An element that `[hidden]` shows and hides slides in from `$offset` and back out when it hides, e.g., from beyond the
+/// edge of the map. It keeps its content while it is hidden, unlike an element that `@if` removes.
+/// While it leaves, it is out of the flow at `$leave-inset` of its container, so that the panels next to it already
+/// make room, at the same time as it slides out.
+@mixin hidden-transition($offset, $leave-inset) {
+    &[hidden] {
+        display: none;
+    }
+
+    @media (prefers-reduced-motion: no-preference) {
+        transition-property: translate, display;
+        transition-behavior: allow-discrete;
+        transition-duration: $enter-duration;
+        transition-timing-function: $emphasized-decelerate;
+
+        @starting-style {
+            translate: $offset;
+        }
+
+        &[hidden] {
+            position: absolute;
+            inset: $leave-inset;
+            translate: $offset;
+            transition-duration: $exit-duration;
+            transition-timing-function: $emphasized-accelerate;
+        }
+    }
+}
+
+/// The animation of an element that `animate.enter` adds, e.g., with the keyframes of `grow-in`.
+@mixin enter-animation($keyframes) {
+    @media (prefers-reduced-motion: no-preference) {
+        animation: $keyframes $enter-duration $emphasized-decelerate;
+    }
+}

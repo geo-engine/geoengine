@@ -1,0 +1,73 @@
+:host {
+    display: block;
+    flex: none;
+    position: relative;
+    z-index: 2; // above the panels on the map
+}
+
+mat-toolbar {
+    // the height of the toolbar at the density of the theme
+    padding: 0 0.75rem 0 1rem;
+    gap: 0.75rem;
+    overflow: hidden;
+
+    border-bottom: 1px solid var(--mat-sys-outline-variant);
+
+    // closer together on phones, since the buttons have their own touch targets
+    &.minimal {
+        padding: 0 0.5rem;
+        gap: 0.25rem;
+    }
+
+    img.logo {
+        flex: none;
+        height: 1.75rem;
+        width: auto;
+    }
+
+    .divider {
+        flex: none;
+        height: 1.5rem;
+        // Halfway between the logo and the arrow of the time: next to it lie the padding of its button and the empty
+        // space of the icon, about 14px, so the divider moves by half of it without moving the time.
+        margin-inline: 7px -7px;
+        border-right: 1px solid var(--mat-sys-outline-variant);
+    }
+
+    geoengine-small-time-interaction {
+        flex: none;
+
+        // a touch target of 44px for the button of the time, round like the buttons of the navigation next to it
+        --mat-button-text-container-height: 44px;
+        --mat-button-text-container-shape: var(--mat-sys-corner-full);
+    }
+
+    .search {
+        flex: 1 1 0;
+    }
+
+    geoengine-navigation {
+        flex: none;
+    }
+
+    .workspace-pill {
+        flex: none;
+        display: flex;
+        align-items: center;
+        border-radius: var(--mat-sys-corner-full);
+        background-color: var(--mat-sys-surface-container-high);
+    }
+}
+
+.homepage-button {
+    flex: none;
+
+    mat-icon {
+        color: inherit; // use color from button
+    }
+
+    img {
+        height: 1.5rem;
+        vertical-align: middle;
+    }
+}

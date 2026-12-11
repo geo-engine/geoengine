@@ -1,10 +1,10 @@
 import {CdkScrollable} from '@angular/cdk/scrolling';
 import {JsonPipe} from '@angular/common';
-import {ChangeDetectionStrategy, Component, ElementRef, afterNextRender, inject, signal, viewChild} from '@angular/core';
-import {rxResource} from '@angular/core/rxjs-interop';
+import {ChangeDetectionStrategy, Component, ElementRef, afterNextRender, computed, inject, signal, viewChild} from '@angular/core';
 import {MAT_DIALOG_DATA, MatDialogContent} from '@angular/material/dialog';
 import {MatProgressBar} from '@angular/material/progress-bar';
 import {Plot, CommonModule} from '@geoengine/common';
+import {PlotDataDict} from '../../backend/backend.model';
 import {DialogHeaderComponent} from '../../dialogs/dialog-header/dialog-header.component';
 import {LayoutService} from '../../layout.service';
 import {ProjectService} from '../../project/project.service';
@@ -33,12 +33,10 @@ export class PlotDetailViewComponent {
     // initially blank pixel
     // imagePlotData$ = new BehaviorSubject('data:image/gif;base64,R0lGODlhAQABAIAAAP///wAAACH5BAEAAAAALAAAAAABAAEAAAICRAEAOw==');
 
-    plotData = rxResource({
-        params: () => ({
-            plot: this.plot,
-        }),
-        stream: ({params}) => this.projectService.getPlotDataStream(params.plot),
-    });
+    private readonly plotState = computed(() => this.projectService.plotState(this.plot.id));
+    readonly plotData = computed<PlotDataDict | undefined>(() => this.plotState()?.data());
+    /** Why the plot could not be computed, while there is no data of it */
+    readonly plotError = computed(() => this.plotState()?.error());
 
     constructor() {
         afterNextRender({

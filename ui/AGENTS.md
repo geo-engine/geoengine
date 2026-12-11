@@ -17,6 +17,14 @@ Inside this directory, drop the module prefix from the `just` recipes below (`ju
   Building `core` or `common` writes to `dist/`; delete that output afterwards (see below).
 - Lint: `just ui lint [--project=gis] [--fix]` (prettier + eslint)
 - Test: `just ui test [--project=gis] [--include=<path>] [--ci] [filter]` (vitest). By default tests run in jsdom. `--ci` runs them in headless Chromium via Playwright, as CI does. Use it when a test passes locally but fails in CI.
+- Integration tests: `just ui test-integration [--prebuilt] [--filter=<regex>]` runs the `*.integration.spec.ts` files against a real Geo Engine, which `testing/geoengine-test-instance.ts` builds with cargo (skip with `--prebuilt`) and starts on a free port, in a schema of its own with the data of `geoengine/test_data`.
+  It needs the PostgreSQL of the development setup and `psql`, which drops the schema afterwards.
+  One server serves the tests of all projects: `testing/with-geoengine.ts` starts it and passes its URL in `GEOENGINE_TEST_API_URL`; without that variable, the global setup of the test run starts one itself.
+  The tests share the server and its database, so give everything they create unique names.
+  Combine related cases into one test along a flow of the app (e.g. register, wrong password, login, restart) instead of many small ones.
+  `just ui test` leaves these files out.
+  Their coverage goes to `coverage/<project>-integration`, next to that of the unit tests in `coverage/<project>`; CI combines all of them into one report for Coveralls.
+  Use them for services that talk to the backend, e.g. the `ProjectService`; the tests reach the backend with `fetch` (`provideHttpClient(withFetch())`), since the XHR of jsdom would need CORS headers.
 - Compare screenshots: `just ui compare-screenshots <app>... [--base=<ref>]` takes screenshots of the working tree and of a git ref (default `main`) side by side, e.g. for the description of a PR that changes the look (see `docs/screenshots.md`). Don't commit the images.
   `node scripts/screenshots.mjs --base <url> --out <dir> --prefix <name> <flows.json>` takes screenshots of a single served app.
 - Docs screenshots: `docs/screenshots.md` shows images from `just ui test-screenshots [app]` (compares) and `just ui update-screenshots [app] [--force]` (rewrites only visibly changed images, all with `--force`).
@@ -41,4 +49,5 @@ Inside this directory, drop the module prefix from the `just` recipes below (`ju
   Avoid `any`.
 - ESLint also requires the `geoengine` prefix on component and directive selectors, warns when signals could replace other state, and makes floating promises an error.
 - Add `*.spec.ts` unit tests next to new or changed logic (services, pipes, utilities).
+  If the logic depends on what the backend answers, add a `*.integration.spec.ts` next to it as well.
 - Interactive elements must work with the keyboard and have accessible names (`aria-label`, `<label>`, or visible text).

@@ -1,5 +1,6 @@
 import {NgClass} from '@angular/common';
 import {ChangeDetectionStrategy, Component, forwardRef, HostListener, OnDestroy, OnInit, inject, input} from '@angular/core';
+import {toObservable} from '@angular/core/rxjs-interop';
 import {
     ControlValueAccessor,
     FormControl,
@@ -12,7 +13,7 @@ import {
 import {MatOption} from '@angular/material/autocomplete';
 import {MatFormField, MatLabel, MatHint, MatInput} from '@angular/material/input';
 import {MatSelect} from '@angular/material/select';
-import {combineLatest, first, from, map, mergeMap, Observable, of, Subject, takeUntil} from 'rxjs';
+import {combineLatest, filter, first, from, map, mergeMap, Observable, of, Subject, takeUntil} from 'rxjs';
 import {
     Colorizer,
     ColorMapSelectorComponent,
@@ -29,6 +30,7 @@ import {
     TRANSPARENT,
     VegaChartData,
     FxFlexDirective,
+    isDefined,
 } from '@geoengine/common';
 import {BBoxDict, RasterResultDescriptorDict, UUID} from '../../../backend/backend.model';
 import {ProjectService} from '../../../project/project.service';
@@ -58,6 +60,7 @@ export enum SymbologyCreationType {
 })
 export class SymbologyCreatorComponent implements OnInit, OnDestroy, ControlValueAccessor {
     protected readonly projectService = inject(ProjectService);
+    private readonly time$ = toObservable(this.projectService.time).pipe(filter(isDefined));
     protected readonly plotsService = inject(PlotsService);
     protected readonly spatialReferenceService = inject(SpatialReferenceService);
 
@@ -234,7 +237,7 @@ export class SymbologyCreatorComponent implements OnInit, OnDestroy, ControlValu
             this.projectService
                 .getProcessingGraphMetaData(workflowId)
                 .pipe(map((resultDescriptor) => RasterResultDescriptor.fromDict(resultDescriptor as RasterResultDescriptorDict))),
-            this.projectService.getTimeOnce(),
+            this.time$.pipe(first()),
         ]).pipe(
             map(([resultDescriptor, time]) => {
                 // if we don't know the bbox of the dataset, we use the projection's whole bbox for guessing the symbology

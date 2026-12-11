@@ -1,5 +1,12 @@
 <!-- hidden instead of removed while collapsed, so that the content keeps its state -->
-<section class="sheet" [hidden]="!expanded()" [style.height.px]="height()" [attr.aria-label]="content().name()">
+<!-- see `MAP_OVERLAY_FOLLOW_ATTRIBUTE` -->
+<section
+    class="sheet"
+    [hidden]="!expanded()"
+    [style.height.px]="height()"
+    [attr.aria-label]="content().name()"
+    [attr.data-geoengine-overlay-follow]="isDragging() ? '' : null"
+>
     <header
         (pointerdown)="startResize($event)"
         (pointermove)="resize($event)"

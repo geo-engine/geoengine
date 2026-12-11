@@ -1,8 +1,6 @@
-import {DestroyRef, inject} from '@angular/core';
-import {takeUntilDestroyed} from '@angular/core/rxjs-interop';
+import {afterNextRender, inject} from '@angular/core';
 import {MatDialog} from '@angular/material/dialog';
 import {ActivatedRoute, ParamMap} from '@angular/router';
-import {mergeMap} from 'rxjs/operators';
 import {LayersService, NotificationService, UserService} from '@geoengine/common';
 import {AppFlavor} from '../../app/app-flavor';
 import {GfBioCollectionDialogComponent} from './gfbio-collection/gfbio-collection-dialog.component';
@@ -68,7 +66,7 @@ export const APP_FLAVOR: AppFlavor<VatConfig> = {
 };
 
 /**
- * Opens the GFBio collection of the query parameter `collectionId`.
+ * Opens the GFBio collection of the query parameter `collectionId` with which the app starts, e.g., from a link of the GFBio portal.
  * Without one, it shows the splash dialog unless the user turned it off.
  */
 function openCollectionOrSplashDialog(config: VatConfig): void {
@@ -88,7 +86,7 @@ function openCollectionOrSplashDialog(config: VatConfig): void {
                 );
                 dialog.open(GfBioCollectionDialogComponent, {data: {result}, maxWidth: '80vw'});
             } catch (error) {
-                // e.g. an unknown collection; a rejection would also end the subscription to the query parameters
+                // e.g. an unknown collection
                 notificationService.error(`Could not open the GFBio collection ${collectionId}: ${(error as Error).message}`);
             }
             return;
@@ -100,10 +98,5 @@ function openCollectionOrSplashDialog(config: VatConfig): void {
         }
     };
 
-    route.queryParamMap
-        .pipe(
-            mergeMap((params) => openDialog(params)),
-            takeUntilDestroyed(inject(DestroyRef)),
-        )
-        .subscribe();
+    afterNextRender(() => void openDialog(route.snapshot.queryParamMap));
 }

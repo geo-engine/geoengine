@@ -1,5 +1,4 @@
 import {Component, ChangeDetectionStrategy, inject} from '@angular/core';
-import {toSignal} from '@angular/core/rxjs-interop';
 import {MatIconButton} from '@angular/material/button';
 import {MatIcon} from '@angular/material/icon';
 import {MatMenuTrigger, MatMenu, MatMenuItem} from '@angular/material/menu';
@@ -23,7 +22,5 @@ export class LayerListMenuComponent {
     /**
      * sends if the map should be a grid (or else a single map)
      */
-    readonly mapIsGrid = toSignal(this.mapService.isGrid$, {
-        initialValue: false,
-    });
+    readonly mapIsGrid = this.mapService.isGrid;
 }

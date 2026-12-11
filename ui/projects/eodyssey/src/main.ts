@@ -36,6 +36,5 @@ bootstrapApplication(AppComponent, {
         provideNativeDateAdapter(),
         {provide: DateAdapter, useClass: MondayDateAdapter},
         provideHttpClient(withInterceptorsFromDi()),
-        // provideAnimations(), // TODO: remove because deprecated
     ],
 }).catch((err) => console.error(err));

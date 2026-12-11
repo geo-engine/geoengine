@@ -59,13 +59,6 @@ export type ProjectFilterDict = 'None' | {name: {term: string}} | {description: 
 
 export type ProjectOrderByDict = 'DateAsc' | 'DateDesc' | 'NameAsc' | 'NameDesc';
 
-export interface BackendInfoDict {
-    buildDate?: Date;
-    commitHash?: string;
-    version?: string;
-    features?: string;
-}
-
 export interface ToDict<T> {
     toDict(): T;
 }

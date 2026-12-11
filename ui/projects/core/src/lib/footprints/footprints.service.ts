@@ -1,5 +1,5 @@
 import {computed, effect, inject, linkedSignal, resource, Service, signal, untracked} from '@angular/core';
-import {toSignal} from '@angular/core/rxjs-interop';
+import {toObservable, toSignal} from '@angular/core/rxjs-interop';
 import {MatCalendarCellClassFunction, MatCalendarView} from '@angular/material/datepicker';
 import {containsExtent} from 'ol/extent';
 import OlFeature from 'ol/Feature';
@@ -7,7 +7,7 @@ import OlGeometry from 'ol/geom/Geometry';
 import OlLayerVector from 'ol/layer/Vector';
 import OlSourceVector from 'ol/source/Vector';
 import {Style} from 'ol/style';
-import {connect, debounce, distinctUntilChanged, firstValueFrom, merge, of, skip, take, timer} from 'rxjs';
+import {connect, debounce, distinctUntilChanged, filter, firstValueFrom, merge, of, skip, take, timer} from 'rxjs';
 import {TimeInterval, TimeStepFootprint, TimeStepFootprintStatus} from '@geoengine/api-client';
 import {
     LayersService,
@@ -18,6 +18,7 @@ import {
     TimeStepDuration,
     timeStepDurationToDurationInputArg2,
     UUID,
+    isDefined,
 } from '@geoengine/common';
 import {MapService, ViewportSize} from '../map/map.service';
 import {ProjectService} from '../project/project.service';
@@ -120,16 +121,17 @@ export class FootprintsService {
     private readonly mapService = inject(MapService);
     private readonly spatialReferenceService = inject(SpatialReferenceService);
 
-    private readonly mapSpatialReference = toSignal(this.projectService.getSpatialReferenceStream());
+    private readonly mapSpatialReference = this.projectService.spatialReference;
     /** The time the footprints are for. */
-    readonly time = toSignal(this.projectService.getTimeStream());
+    readonly time = this.projectService.time;
     /**
      * The selected time for the boxes of the overlay and the imagery of an app: a new date waits until the selection has
      * rested for `MapService.requestDebounceMs`, so stepping through dates does not load each of them. The first time is
      * at once. The calendar, the dates around the time and the dates with data follow `time` at once.
      */
     readonly requestTime = toSignal(
-        this.projectService.getTimeStream().pipe(
+        toObservable(this.projectService.time).pipe(
+            filter(isDefined),
             distinctUntilChanged((a, b) => a.isSame(b)),
             connect((time$) =>
                 merge(
@@ -151,7 +153,7 @@ export class FootprintsService {
         const requestTime = this.requestTime();
         return !!time && !(requestTime && time.isSame(requestTime));
     });
-    private readonly projectTimeStep = toSignal(this.projectService.getTimeStepDurationStream());
+    private readonly projectTimeStep = this.projectService.timeStepDuration;
     /** The layer to show the footprints of. Set by the app. */
     readonly layer = signal<FootprintLayer | undefined>(undefined, {
         // an app sets a new object for the layer it has set already, which must not ask again

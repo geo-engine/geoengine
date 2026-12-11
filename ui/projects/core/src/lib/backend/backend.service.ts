@@ -14,7 +14,6 @@ import {
     DataSetProviderListingDict,
     DatasetOrderByDict,
     LayerCollectionDict,
-    BackendInfoDict,
     WcsParamsDict,
     QuotaDict,
     TaskStatusDict,
@@ -42,10 +41,6 @@ export class BackendService {
 
     get ogcApiBaseUrl(): string {
         return `${this.config.API_URL}/ogc`;
-    }
-
-    getBackendInfo(): Observable<BackendInfoDict> {
-        return this.http.get<BackendInfoDict>(this.config.API_URL + '/info');
     }
 
     getBackendAvailable(): Observable<void> {

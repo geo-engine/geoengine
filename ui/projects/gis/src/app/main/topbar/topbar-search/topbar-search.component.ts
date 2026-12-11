@@ -30,10 +30,10 @@ import {getHeight, getWidth} from 'ol/extent';
 import {toLonLat} from 'ol/proj';
 import {NotificationService, assertNever, errorMessage, olExtentToTuple} from '@geoengine/common';
 import {LayoutService, MapService, OperatorListButtonGroups, ProjectService} from '@geoengine/core';
-import {AppConfig} from '../../app-config.service';
-import {OperatorSearchResult} from '../../search/operator-search';
-import {PlaceSearchResult, placeExtent} from '../../search/place-search';
-import {LayerSearchResult, SearchService} from '../../search/search.service';
+import {AppConfig} from '../../../app-config.service';
+import {OperatorSearchResult} from '../../../search/operator-search';
+import {PlaceSearchResult, placeExtent} from '../../../search/place-search';
+import {LayerSearchResult, SearchService} from '../../../search/search.service';
 import {SearchResultComponent} from './search-result.component';
 
 /** An option of the autocomplete */
@@ -50,6 +50,10 @@ type SearchResult =
     templateUrl: './topbar-search.component.html',
     styleUrls: ['./topbar-search.component.scss'],
     changeDetection: ChangeDetectionStrategy.OnPush,
+    host: {
+        // eslint-disable-next-line @typescript-eslint/naming-convention
+        '[class.with-input]': 'isInputVisible()',
+    },
     imports: [
         MatAutocomplete,
         MatAutocompleteOrigin,

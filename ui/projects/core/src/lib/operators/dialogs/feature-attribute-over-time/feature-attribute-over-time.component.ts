@@ -22,6 +22,7 @@ import {
 } from '@geoengine/common';
 import {PanelHeaderComponent} from '../../../panel/panel-header/panel-header.component';
 import {ProjectService} from '../../../project/project.service';
+import {emptyOnError} from '../../../util/observables';
 import {LayerSelectionComponent} from '../helpers/layer-selection/layer-selection.component';
 import {OperatorDialogContainerComponent} from '../helpers/operator-dialog-container/operator-dialog-container.component';
 import {OperatorOutputNameComponent} from '../helpers/operator-output-name/operator-output-name.component';
@@ -83,7 +84,7 @@ export class FeatureAttributeOvertimeComponent implements AfterViewInit, OnDestr
                     }),
                     mergeMap((layer: Layer) => {
                         if (layer instanceof VectorLayer) {
-                            return this.projectService.getVectorLayerMetadata(layer).pipe(
+                            return emptyOnError(this.projectService.layerMetadata(layer)).pipe(
                                 map((metadata: VectorLayerMetadata) => {
                                     const candidates: AttributeCandidates = {
                                         id: [],

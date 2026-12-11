@@ -10,9 +10,9 @@ import {MatProgressSpinner} from '@angular/material/progress-spinner';
 import {MatSelect} from '@angular/material/select';
 import OlFormatGeoJson from 'ol/format/GeoJSON';
 import {Type as OlGeometryType} from 'ol/geom/Geometry';
-import {BehaviorSubject, of, Subject, Subscription} from 'rxjs';
+import {BehaviorSubject, of, Subject} from 'rxjs';
 import {mergeMap} from 'rxjs/operators';
-import {NotificationService, ResultType, ResultTypes, SpatialReference, errorMessage} from '@geoengine/common';
+import {NotificationService, ResultType, ResultTypes, errorMessage} from '@geoengine/common';
 import {AutoCreateDatasetDict, UploadResponseDict, UUID} from '../../backend/backend.model';
 import {DialogHelpComponent} from '../../dialogs/dialog-help/dialog-help.component';
 import {MapService} from '../../map/map.service';
@@ -76,15 +76,6 @@ export class DrawFeaturesComponent implements OnDestroy, OnInit {
 
     datasetName = 'Drawn Features';
     datasetDescription = '';
-
-    // the projection of the map
-    mapSpatialRef?: SpatialReference;
-    // a subscription providing the map projection and updates if it changes
-    mapProjectionSubscription: Subscription;
-
-    constructor() {
-        this.mapProjectionSubscription = this.projectService.getSpatialReferenceStream().subscribe((p) => (this.mapSpatialRef = p));
-    }
     ngOnInit(): void {
         this.startDrawing();
     }
@@ -93,7 +84,6 @@ export class DrawFeaturesComponent implements OnDestroy, OnInit {
         if (this.state$.value !== State.Finished) {
             this.mapService.endDrawInteraction();
         }
-        this.mapProjectionSubscription.unsubscribe();
     }
 
     updateFeatureType(resultType: ResultType): void {
@@ -139,7 +129,7 @@ export class DrawFeaturesComponent implements OnDestroy, OnInit {
         }
 
         const geoJson = this.olFeatureWriter.writeFeaturesObject(olSource.getFeatures(), {
-            featureProjection: this.mapSpatialRef?.srsString,
+            featureProjection: this.projectService.spatialReference()?.srsString,
             dataProjection: WGS_84.spatialReference.srsString,
         });
 

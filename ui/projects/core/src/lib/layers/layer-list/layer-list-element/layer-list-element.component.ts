@@ -1,8 +1,6 @@
 import {Clipboard} from '@angular/cdk/clipboard';
 import {CdkDragHandle} from '@angular/cdk/drag-drop';
-import {AsyncPipe} from '@angular/common';
 import {Component, ChangeDetectionStrategy, ChangeDetectorRef, computed, inject, input, inputBinding} from '@angular/core';
-import {toObservable, toSignal} from '@angular/core/rxjs-interop';
 import {MatIconButton} from '@angular/material/button';
 import {MatDialog} from '@angular/material/dialog';
 import {MatDivider} from '@angular/material/divider';
@@ -10,15 +8,17 @@ import {MatIcon} from '@angular/material/icon';
 import {MatMenu, MatMenuItem, MatMenuTrigger} from '@angular/material/menu';
 import {MatProgressBar} from '@angular/material/progress-bar';
 import {MatTooltip} from '@angular/material/tooltip';
-import {last, map, Observable, of, startWith, switchMap} from 'rxjs';
-import {RasterBandDescriptor} from '@geoengine/api-client';
 import {
-    IconStyle,
+    ClusteredPointSymbology,
     Layer,
+    LineIconStyle,
+    LineSymbology,
     NotificationService,
-    RasterLayerMetadata,
+    PointIconStyle,
+    PointSymbology,
+    PolygonIconStyle,
+    PolygonSymbology,
     RasterSymbology,
-    Symbology,
     SymbologyType,
     ProcessingGraphsService,
     FxLayoutDirective,
@@ -72,7 +72,6 @@ import {SymbologyEditorComponent} from '../../symbology/symbology-editor/symbolo
         VectorLegendComponent,
         RasterLegendComponent,
         MatProgressBar,
-        AsyncPipe,
     ],
 })
 export class LayerListElementComponent {
@@ -93,17 +92,16 @@ export class LayerListElementComponent {
 
     private readonly readStatusService = inject(ReadStatusService);
 
+    /** The metadata and the data of this layer */
+    readonly state = computed(() => this.projectService.layerState(this.layer().id));
+
     /** Whether the tiles of this layer are loading; only raster layers read tiles. */
-    private readonly tilesLoading = toSignal(
-        toObservable(this.layer).pipe(
-            switchMap((layer) =>
-                layer.layerType === 'raster'
-                    ? this.projectService.getLayerDataStatusStream(layer).pipe(map((state) => state === LoadingState.LOADING))
-                    : of(false),
-            ),
-        ),
-        {initialValue: false},
+    private readonly tilesLoading = computed(
+        () => this.layer().layerType === 'raster' && this.state()?.dataStatus() === LoadingState.LOADING,
     );
+
+    /** What the icon of the layer shows, by the type of its symbology */
+    readonly icon = computed((): LayerIcon | undefined => layerIcon(this.layer()));
 
     /** Whether the tiles of this raster layer wait for reads that their data source rate limits. */
     readonly rateLimited = this.readStatusService.throttled(
@@ -120,22 +118,8 @@ export class LayerListElementComponent {
     /**
      * select a layer
      */
-    toggleLegend(layer: Layer): void {
-        this.projectService.toggleLegend(layer);
-    }
-
-    /**
-     * method to get the symbology stream of a layer. This is used by the icons and legend components.
-     */
-    getLayerSymbologyStream(layer: Layer): Observable<Symbology> {
-        return this.projectService.getLayerChangesStream(layer).pipe(map(() => layer.symbology));
-    }
-
-    getIconStyleStream(layer: Layer): Observable<IconStyle> {
-        return this.projectService.getLayerChangesStream(layer).pipe(
-            startWith(layer),
-            map((l) => l.symbology.getIconStyle()),
-        );
+    async toggleLegend(layer: Layer): Promise<void> {
+        await this.projectService.toggleLegend(layer);
     }
 
     /**
@@ -155,17 +139,12 @@ export class LayerListElementComponent {
     }
 
     showProvenance(layer: Layer): void {
-        const name = this.projectService.getLayerChangesStream(layer).pipe(map((l) => 'Provenance of ' + l.name));
-        const removeTrigger = this.projectService.getLayerChangesStream(layer).pipe(
-            last(),
-            map(() => undefined),
-        );
         this.sheetService.show({
-            name,
+            name: computed(() => 'Provenance of ' + (this.projectService.layerState(layer.id)?.layer().name ?? layer.name)),
             component: ProvenanceTableComponent,
             bindings: [inputBinding('layer', () => layer)],
             id: layer.id,
-            removeTrigger,
+            isRemoved: computed(() => this.projectService.layerState(layer.id) === undefined),
         });
         this.layoutService.setLayerDetailViewVisibility(true);
     }
@@ -177,13 +156,6 @@ export class LayerListElementComponent {
 
     showSymbologyEditor(layer: Layer): void {
         this.layoutService.setPanel({component: SymbologyEditorComponent, bindings: [inputBinding('layer', () => layer)]});
-    }
-
-    getBands(layer: Layer): Observable<Array<RasterBandDescriptor>> {
-        return this.projectService.getLayerMetadata(layer).pipe(
-            map((metaData) => metaData as RasterLayerMetadata),
-            map((metaData) => metaData.bands),
-        );
     }
 
     copyWorkflowIdToClipboard(layer: Layer): void {
@@ -213,8 +185,28 @@ export class LayerListElementComponent {
     showDownload(layer: Layer): void {
         this.layoutService.setPanel({component: DownloadLayerComponent, bindings: [inputBinding('layer', () => layer)]});
     }
+}
 
-    rasterSymbology(layer: Layer): RasterSymbology {
-        return layer.symbology as RasterSymbology;
+/** The icon of a layer: the style of a vector icon or the symbology of a raster icon, by the type of the symbology */
+type LayerIcon =
+    | {readonly type: SymbologyType.POINT; readonly style: PointIconStyle}
+    | {readonly type: SymbologyType.LINE; readonly style: LineIconStyle}
+    | {readonly type: SymbologyType.POLYGON; readonly style: PolygonIconStyle}
+    | {readonly type: SymbologyType.RASTER; readonly symbology: RasterSymbology};
+
+function layerIcon(layer: Layer): LayerIcon | undefined {
+    const symbology = layer.symbology;
+    if (symbology instanceof PointSymbology || symbology instanceof ClusteredPointSymbology) {
+        return {type: SymbologyType.POINT, style: symbology.getIconStyle()};
     }
+    if (symbology instanceof LineSymbology) {
+        return {type: SymbologyType.LINE, style: symbology.getIconStyle()};
+    }
+    if (symbology instanceof PolygonSymbology) {
+        return {type: SymbologyType.POLYGON, style: symbology.getIconStyle()};
+    }
+    if (symbology instanceof RasterSymbology) {
+        return {type: SymbologyType.RASTER, symbology};
+    }
+    return undefined;
 }

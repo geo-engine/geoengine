@@ -1,5 +1,5 @@
 import {Component, ChangeDetectionStrategy, inject, input, computed, model, signal, forwardRef, effect, linkedSignal} from '@angular/core';
-import {rxResource, toSignal} from '@angular/core/rxjs-interop';
+import {rxResource} from '@angular/core/rxjs-interop';
 import {ControlValueAccessor, NG_VALUE_ACCESSOR} from '@angular/forms';
 import {FormValueControl} from '@angular/forms/signals';
 import {MatOption} from '@angular/material/autocomplete';
@@ -7,7 +7,7 @@ import {MatIconButton} from '@angular/material/button';
 import {MatIcon} from '@angular/material/icon';
 import {MatFormField, MatLabel} from '@angular/material/input';
 import {MatSelect} from '@angular/material/select';
-import {of, zip, forkJoin, firstValueFrom} from 'rxjs';
+import {of, zip, forkJoin, firstValueFrom, from} from 'rxjs';
 import {map, mergeMap} from 'rxjs/operators';
 import {
     Layer,
@@ -20,6 +20,7 @@ import {
     LayerCollectionLayerDetailsComponent,
 } from '@geoengine/common';
 import {ProjectService} from '../../../../project/project.service';
+import {emptyOnError} from '../../../../util/observables';
 
 /**
  * Singleton for a letter to number converter for ids.
@@ -133,7 +134,7 @@ export class MultiLayerSelectionComponent implements FormValueControl<Array<Laye
 
     readonly value = model<Array<Layer>>([]);
 
-    readonly allLayers = toSignal(this.projectService.getLayerStream(), {initialValue: []});
+    readonly allLayers = this.projectService.layers;
 
     readonly filteredLayers = rxResource({
         defaultValue: [] as Array<Layer>,
@@ -149,7 +150,7 @@ export class MultiLayerSelectionComponent implements FormValueControl<Array<Laye
             }
             return of(inputLayers).pipe(
                 mergeMap((layers) => {
-                    const layersAndMetadata = layers.map((l) => zip(of(l), this.projectService.getLayerMetadata(l)));
+                    const layersAndMetadata = layers.map((l) => zip(of(l), emptyOnError(this.projectService.layerMetadata(l))));
                     return forkJoin(layersAndMetadata);
                 }),
                 map((layers: Array<[Layer, LayerMetadata]>) =>
@@ -252,7 +253,7 @@ export class MultiLayerSelectionComponent implements FormValueControl<Array<Laye
         if (!layer) return;
 
         if (!details.metadata) {
-            const resultDescriptor = await firstValueFrom(this.projectService.getLayerMetadata(layer));
+            const resultDescriptor = await firstValueFrom(from(this.projectService.layerMetadata(layer)));
             details.metadata = resultDescriptor;
         }
 

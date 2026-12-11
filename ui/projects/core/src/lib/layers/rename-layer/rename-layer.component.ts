@@ -4,7 +4,7 @@ import {FormControl, FormGroup, NonNullableFormBuilder, Validators, FormsModule,
 import {MatButton} from '@angular/material/button';
 import {MAT_DIALOG_DATA, MatDialogRef, MatDialogContent, MatDialogActions} from '@angular/material/dialog';
 import {MatFormField, MatInput} from '@angular/material/input';
-import {Layer} from '@geoengine/common';
+import {Layer, NotificationService, errorMessage} from '@geoengine/common';
 import {DialogHeaderComponent} from '../../dialogs/dialog-header/dialog-header.component';
 import {ProjectService} from '../../project/project.service';
 
@@ -29,6 +29,7 @@ export class RenameLayerComponent implements OnInit {
     private projectService = inject(ProjectService);
     private formBuilder = inject(NonNullableFormBuilder);
     private dialogRef = inject<MatDialogRef<RenameLayerComponent>>(MatDialogRef);
+    private notificationService = inject(NotificationService);
     private config = inject<{
         layer?: Layer;
     }>(MAT_DIALOG_DATA);
@@ -51,21 +52,18 @@ export class RenameLayerComponent implements OnInit {
     /**
      * Save the layer name and close the dialog.
      */
-    save(): void {
-        if (!this.layer || !this.form) {
-            return;
-        }
+    async save(): Promise<void> {
+        if (!this.layer || !this.form) return;
 
         const layerName = this.form.controls.layerName.value;
-        if (layerName === undefined || layerName === this.layer.name) {
-            return;
-        }
+        if (layerName === undefined || layerName === this.layer.name) return;
 
-        this.projectService.changeLayer(this.layer, {name: layerName}).subscribe(
-            () => this.dialogRef.close(),
-            (_error) => {
-                // TODO: handle error
-            },
-        );
+        try {
+            await this.projectService.changeLayer(this.layer, {name: layerName});
+        } catch (error) {
+            this.notificationService.error(`Could not rename the layer: ${errorMessage(error)}`);
+        } finally {
+            this.dialogRef.close();
+        }
     }
 }

@@ -58,20 +58,14 @@
         </mat-table>
     </div>
     <div class="actions">
-        <button
-            [disabled]="(projectHasLayers$ | async) === false || (okLayersInCollection$ | async) === false || (addingLayers$ | async)"
-            mat-flat-button
-            (click)="replaceLayers()"
-        >
+        <button [disabled]="!projectHasLayers() || !okLayersInCollection() || addingLayers()" mat-flat-button (click)="replaceLayers()">
             Replace Layers
         </button>
-        <button mat-flat-button [disabled]="(okLayersInCollection$ | async) === false || (addingLayers$ | async)" (click)="appendLayers()">
-            Add Layers
-        </button>
+        <button mat-flat-button [disabled]="!okLayersInCollection() || addingLayers()" (click)="appendLayers()">Add Layers</button>
     </div>
 
     <ng-container>
-        @if (addingLayers$ | async) {
+        @if (addingLayers()) {
             <mat-progress-bar mode="query"></mat-progress-bar>
         }
     </ng-container>

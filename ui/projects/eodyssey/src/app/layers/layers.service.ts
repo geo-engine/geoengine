@@ -299,7 +299,7 @@ export class EOdysseyLayerService {
             const sourceChanged = source !== this.timeSource();
             this.appliedVisualization.set({source, variant, preset});
             this.timeSource.set(source);
-            if (sourceChanged && source.defaultTimeStep) this.projectService.setTimeStepDuration(source.defaultTimeStep);
+            if (sourceChanged && source.defaultTimeStep) void this.projectService.setTimeStepDuration(source.defaultTimeStep);
         }
     }
 

@@ -16,7 +16,6 @@ import {
     signal,
     viewChild,
 } from '@angular/core';
-import {toSignal} from '@angular/core/rxjs-interop';
 import {MatButtonModule} from '@angular/material/button';
 import {MatButtonToggleModule} from '@angular/material/button-toggle';
 import {MatIconModule} from '@angular/material/icon';
@@ -37,6 +36,9 @@ import {
     SpatialReferenceService,
     TMSId,
     WGS_84,
+    mapImageDownload,
+    mapImageFilename,
+    whenDefined,
 } from '@geoengine/core';
 import {AppConfig} from '../app-config.service';
 import {viewportOutsideCoverage} from '../layers/coverage';
@@ -93,11 +95,11 @@ export class MainComponent {
     readonly topToolbarHeight = signal(64);
     readonly middleContainerHeight = computed(() => this.totalHeight() - this.topToolbarHeight());
 
-    readonly sessionToken = toSignal(this.userService.getSessionTokenStream());
-    readonly isGuestUser = toSignal(this.userService.isGuestUserStream(), {initialValue: true});
+    readonly sessionToken = this.userService.sessionToken;
+    readonly isGuestUser = this.userService.isGuestUser;
 
-    readonly spatialReference = toSignal(this.projectService.getSpatialReferenceStream());
-    readonly currentTime = toSignal(this.projectService.getTimeStream());
+    readonly spatialReference = this.projectService.spatialReference;
+    readonly currentTime = this.projectService.time;
     /** The date of the imagery, which waits until picking dates has rested, see `FootprintsService.requestTime`. */
     readonly imageryTime = this.footprintsService.requestTime;
     /** A date is picked whose imagery waits: no tiles of the date before load meanwhile, see `imageryTime`. */
@@ -274,7 +276,7 @@ export class MainComponent {
 
     readonly MeasurementType = MeasurementType;
 
-    readonly mapImageLoading = signal(false);
+    readonly mapImage = mapImageDownload();
 
     constructor() {
         // imagery and footprints wait until panning, zooming and picking a date have rested; the other apps load at once
@@ -368,14 +370,14 @@ export class MainComponent {
      * reprojected into the map's projection before fitting the view.
      */
     private zoomToGermany(): void {
-        this.projectService.getSpatialReferenceOnce().subscribe((projection) => {
-            const extent = this.spatialReferenceService.reprojectExtent(
-                this.config.DEFAULTS.FOCUS_EXTENT,
-                WGS_84.spatialReference,
-                projection,
-            );
-            this.mapService.zoomTo(extent);
-        });
+        whenDefined(
+            this.spatialReference,
+            (projection) =>
+                this.mapService.zoomTo(
+                    this.spatialReferenceService.reprojectExtent(this.config.DEFAULTS.FOCUS_EXTENT, WGS_84.spatialReference, projection),
+                ),
+            {injector: this.injector},
+        );
     }
 
     onTileLoading(loading: boolean): void {
@@ -398,29 +400,12 @@ export class MainComponent {
      * Downloads the current map view as an image.
      */
     async downloadMapImage(): Promise<void> {
-        if (this.mapImageLoading()) return;
-
         // the date of the imagery on the map, which waits for a picked date, see `imageryTime`
-        const [currentDate] = (this.imageryTime()?.toString() ?? new Date().toISOString()).split('T');
-        const currentLayer = this.layersReverse().at(-1)?.name ?? 'eodyssey-map';
-        const citation = replaceCitationPlaceholders(
-            this.eodysseyLayerService.appliedDataSource()?.citation ?? '',
-            this.imageryTime() ?? new Date(),
-        );
+        const time = this.imageryTime();
+        const citation = replaceCitationPlaceholders(this.eodysseyLayerService.appliedDataSource()?.citation ?? '', time ?? new Date());
+        const filename = mapImageFilename(time?.toString(), this.layersReverse().at(-1)?.name, 'eodyssey-map');
 
-        this.mapImageLoading.set(true);
-
-        try {
-            const mapImage = await this.mapComponent().mapAsImage();
-            const mapImageWithCitation = await addCitationToMapImage(mapImage, citation);
-            const link = document.createElement('a');
-            link.href = mapImageWithCitation;
-            link.download = `${currentDate}_${currentLayer.replace(/[^\p{L}\p{N}._-]+/gu, '_')}.png`;
-            link.click();
-            link.remove();
-        } finally {
-            this.mapImageLoading.set(false);
-        }
+        await this.mapImage.download(this.mapComponent(), filename, (mapImage) => addCitationToMapImage(mapImage, citation));
     }
 
     /** The loaded date with scenes nearest to the selected one, the later one of two as near. */

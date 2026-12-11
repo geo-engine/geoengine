@@ -71,6 +71,7 @@ export * from './lib/plots/plot-data';
 export * from './lib/spatial-references/spatial-reference.model';
 export * from './lib/symbology/symbology.model';
 export * from './lib/time/time.model';
+export * from './lib/user/session.model';
 export * from './lib/user/user.model';
 export * from './lib/spatial-grid/geo-transform.model';
 export * from './lib/spatial-grid/grid-bounding-box.model';

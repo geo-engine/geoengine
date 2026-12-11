@@ -1,5 +1,4 @@
-import {ChangeDetectionStrategy, Component, effect, inject, input, signal, untracked} from '@angular/core';
-import {firstValueFrom} from 'rxjs';
+import {ChangeDetectionStrategy, Component, computed, inject, input} from '@angular/core';
 import {RasterLayer, RasterLayerMetadata} from '@geoengine/common';
 import {ProjectService} from '../../../project/project.service';
 import {RasterLegendViewComponent} from './raster-legend-view.component';
@@ -27,19 +26,8 @@ export class RasterLegendComponent {
     readonly orderValuesDescending = input<boolean>(false);
     readonly showBandNames = input<boolean>(true);
 
-    readonly metadata = signal<RasterLayerMetadata | undefined>(undefined);
-
-    constructor() {
-        effect(() => {
-            const layer = this.layer();
-            untracked(() => {
-                void firstValueFrom(this.projectService.getRasterLayerMetadata(layer)).then((metadata) => {
-                    if (untracked(this.layer) !== layer) {
-                        return; // layer changed in the meantime
-                    }
-                    this.metadata.set(metadata);
-                });
-            });
-        });
-    }
+    readonly metadata = computed(() => {
+        const metadata = this.projectService.layerState(this.layer().id)?.metadata();
+        return metadata instanceof RasterLayerMetadata ? metadata : undefined;
+    });
 }

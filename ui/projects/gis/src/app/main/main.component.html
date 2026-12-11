@@ -1,61 +1,11 @@
-<mat-toolbar class="topbar" [class.minimal]="topbarLevel() === TopbarLevel.Minimal" #topbar>
-    @if (topbarLevel() < TopbarLevel.Minimal) {
-        <img [src]="config.BRANDING.LOGO_URL" class="logo" alt="" />
-
-        <div class="divider"></div>
-    }
-
-    <geoengine-small-time-interaction [showSteps]="topbarLevel() < TopbarLevel.Minimal"></geoengine-small-time-interaction>
-
-    <geoengine-topbar-search
-        class="search"
-        [operators]="operatorListButtons"
-        [isInputVisible]="topbarLevel() === TopbarLevel.Labelled"
-    ></geoengine-topbar-search>
-
-    @if (topbarLevel() < TopbarLevel.Menu) {
-        <geoengine-navigation class="tools" [buttons]="toolButtons()" [labelled]="topbarLevel() < TopbarLevel.Icons"></geoengine-navigation>
-
-        <geoengine-navigation class="utilities" [buttons]="utilityButtons"></geoengine-navigation>
-    } @else {
-        <geoengine-navigation class="tools" [buttons]="menuButtons()" [collapsed]="true"></geoengine-navigation>
-    }
-
-    <!-- the workspace and the account belong together -->
-    <div class="workspace-pill">
-        <geoengine-navigation class="account" [buttons]="accountButtons"></geoengine-navigation>
-    </div>
-
-    @if (config.BRANDING.HOMEPAGE; as homepage) {
-        @if (topbarLevel() < TopbarLevel.Minimal) {
-            <a [href]="homepage.URL" mat-flat-button class="homepage-button" [matTooltip]="homepage.BUTTON_TOOLTIP_TEXT">
-                <mat-icon>keyboard_return</mat-icon>
-                <img [src]="homepage.BUTTON_IMAGE_URL" [alt]="homepage.BUTTON_ALT_TEXT" />
-            </a>
-        } @else {
-            <!-- without its image, e.g., on phones -->
-            <a
-                [href]="homepage.URL"
-                mat-icon-button
-                class="homepage-button"
-                [attr.aria-label]="homepage.BUTTON_ALT_TEXT"
-                [matTooltip]="homepage.BUTTON_TOOLTIP_TEXT"
-            >
-                <mat-icon>keyboard_return</mat-icon>
-            </a>
-        }
-    }
-</mat-toolbar>
+<geoengine-gis-topbar [navigation]="navigation"></geoengine-gis-topbar>
 
 <div class="map-area" #mapArea>
-    <geoengine-map-container
-        #map
-        [grid]="mapIsGrid$ | async | valueDefault: false"
-        [viewPadding]="overlay.viewPadding()"
-        [showAttribution]="false"
-    >
-        @if (userService.getSessionTokenStream() | async; as sessionToken) {
-            @for (layer of layersReverse$ | async; track idFromLayer($index, layer)) {
+    <geoengine-map-container #map [grid]="isGrid()" [viewPadding]="overlay.viewPadding()" [showAttribution]="false">
+        @let projectTime = projectService.time();
+        @let projectSpatialReference = projectService.spatialReference();
+        @if (sessionToken(); as sessionToken) {
+            @for (layer of layersReverse(); track layer.id) {
                 @if (layer.layerType === 'vector') {
                     <geoengine-ol-vector-layer
                         [layerId]="layer.id"
@@ -65,56 +15,26 @@
                         (mapRedraw)="map.layerForcesRedraw()"
                     ></geoengine-ol-vector-layer>
                 }
-                @if (layer.layerType === 'raster') {
-                    @let projectTime = projectService.projectTime();
-                    @let projectSpatialReference = projectService.projectSpatialReference();
-                    @if (projectTime && projectSpatialReference) {
-                        <geoengine-ol-ogc-api-map-tile-layer
-                            [layerId]="layer.id"
-                            [dataConnectorId]="projectService.projectsDataConnectorId"
-                            [processingGraph]="layer.workflowId"
-                            [symbology]="$any(layer.symbology)"
-                            [isVisible]="layer.isVisible"
-                            [sessionToken]="sessionToken"
-                            [spatialReference]="projectSpatialReference"
-                            [time]="projectTime"
-                            (loadState)="projectService.reportRasterLayerLoadState(layer.id, $event)"
-                            (mapRedraw)="map.layerForcesRedraw()"
-                        ></geoengine-ol-ogc-api-map-tile-layer>
-                    }
+                @if (layer.layerType === 'raster' && projectTime && projectSpatialReference) {
+                    <geoengine-ol-ogc-api-map-tile-layer
+                        [layerId]="layer.id"
+                        [dataConnectorId]="projectService.projectsDataConnectorId"
+                        [processingGraph]="layer.workflowId"
+                        [symbology]="$any(layer.symbology)"
+                        [isVisible]="layer.isVisible"
+                        [sessionToken]="sessionToken"
+                        [spatialReference]="projectSpatialReference"
+                        [time]="projectTime"
+                        (loadState)="projectService.reportRasterLayerLoadState(layer.id, $event)"
+                        (mapRedraw)="map.layerForcesRedraw()"
+                    ></geoengine-ol-ogc-api-map-tile-layer>
                 }
             }
         }
     </geoengine-map-container>
 
     <geoengine-map-overlay #overlay>
-        @if (isLayerListVisible()) {
-            <section class="layer-card" aria-labelledby="layer-card-title" geoengineOverlayTopStart>
-                <header class="card-header">
-                    <h2 id="layer-card-title">Layers</h2>
-                    @if (addDataConfig | async; as addDataConfig) {
-                        <button mat-icon-button aria-label="Add data" matTooltip="Add data" (click)="layoutService.setPanel(addDataConfig)">
-                            <mat-icon>add</mat-icon>
-                        </button>
-                    }
-                    <geoengine-layer-list-menu></geoengine-layer-list-menu>
-                    <button
-                        mat-icon-button
-                        aria-label="Collapse the layer list"
-                        matTooltip="Collapse"
-                        (click)="layoutService.setLayerListVisibility(false)"
-                    >
-                        <mat-icon>chevron_left</mat-icon>
-                    </button>
-                </header>
-                <geoengine-layer-list [addAFirstLayerPanelConfig]="addDataConfig | async | valueDefault: undefined"></geoengine-layer-list>
-            </section>
-        } @else if (!layoutService.mapMode()) {
-            <button mat-button class="layer-chip" geoengineOverlayTopStart (click)="layoutService.setLayerListVisibility(true)">
-                <mat-icon>layers</mat-icon>
-                Layers · {{ layerCount() }}
-            </button>
-        }
+        <geoengine-layer-panel geoengineOverlayTopStart [addDataConfig]="navigation.addDataConfig()"></geoengine-layer-panel>
 
         <aside class="panel-card" aria-label="Panel" [hidden]="!panelOpen() || layoutService.mapMode()" geoengineOverlayTopEnd>
             <geoengine-panel-container></geoengine-panel-container>
@@ -123,45 +43,17 @@
         <geoengine-map-info geoengineOverlayBottomStart [defaultMode]="config.COMPONENTS.MAP_INFO.DEFAULT_MODE"></geoengine-map-info>
 
         @let sheetContent = sheetService.content();
-        @if (sheetContent && !layoutService.mapMode() && !isLayerDetailViewVisible()) {
-            <geoengine-sheet-bar geoengineOverlayBottomStart [content]="sheetContent"></geoengine-sheet-bar>
+        @if (sheetContent && !layoutService.mapMode() && !layoutService.isLayerDetailViewVisible()) {
+            <geoengine-sheet-bar geoengineOverlayBottomStart animate.enter="rise-in" [content]="sheetContent"></geoengine-sheet-bar>
         }
 
-        <div class="map-controls-column" geoengineOverlayBottomEnd>
-            <geoengine-zoom-handles class="map-controls" orientation="vertical" (zoomIn)="map.zoomIn()" (zoomOut)="map.zoomOut()">
-                @let mapMode = layoutService.mapMode();
-                <button
-                    mat-icon-button
-                    [attr.aria-label]="mapMode ? 'Exit map mode' : 'Map mode'"
-                    [attr.aria-pressed]="mapMode"
-                    [matTooltip]="mapMode ? 'Exit map mode' : 'Map mode: hide all panels'"
-                    matTooltipPosition="before"
-                    (click)="toggleMapMode()"
-                >
-                    <mat-icon>{{ mapMode ? 'fullscreen_exit' : 'fullscreen' }}</mat-icon>
-                </button>
-                <button
-                    mat-icon-button
-                    aria-label="Download the map as an image"
-                    matTooltip="Download the map as an image"
-                    matTooltipPosition="before"
-                    [disabled]="mapImageLoading()"
-                    (click)="downloadMapImage()"
-                >
-                    @if (mapImageLoading()) {
-                        <mat-spinner diameter="20"></mat-spinner>
-                    } @else {
-                        <mat-icon>download</mat-icon>
-                    }
-                </button>
-            </geoengine-zoom-handles>
-        </div>
+        <geoengine-map-controls geoengineOverlayBottomEnd [map]="map"></geoengine-map-controls>
 
         @if (sheetContent) {
             <geoengine-sheet
                 geoengineOverlayBottom
                 [content]="sheetContent"
-                [expanded]="isLayerDetailViewVisible()"
+                [expanded]="layoutService.isLayerDetailViewVisible()"
                 [height]="layerDetailViewHeight()"
                 [mapHeight]="mapHeight()"
             ></geoengine-sheet>

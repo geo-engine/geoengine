@@ -1,5 +1,4 @@
 import {Component, ChangeDetectionStrategy, Signal, computed, inject, input} from '@angular/core';
-import {toSignal} from '@angular/core/rxjs-interop';
 import {MatIconButton, MatButton} from '@angular/material/button';
 import {MatIcon} from '@angular/material/icon';
 import {MatTooltip} from '@angular/material/tooltip';
@@ -23,7 +22,7 @@ export class SmallTimeInteractionComponent {
     /** Whether it shows the buttons that step the time, which the time configuration also offers, e.g., not on phones */
     readonly showSteps = input(true);
 
-    private readonly time: Signal<Time | undefined> = toSignal(this.projectService.getTimeStream());
+    private readonly time: Signal<Time | undefined> = this.projectService.time;
 
     /** The time as short as possible, in the format of the browser's locale */
     readonly timeRepresentation: Signal<string> = computed(() => {
@@ -33,25 +32,34 @@ export class SmallTimeInteractionComponent {
     /** The exact time */
     readonly timeTooltip: Signal<string> = computed(() => this.time()?.toString() ?? '');
 
-    readonly timeStepDuration: Signal<TimeStepDuration> = toSignal(this.projectService.getTimeStepDurationStream(), {
-        initialValue: {durationAmount: 1, durationUnit: 'months'}, // TODO: get from DEFAULTS?
+    readonly timeStepDuration: Signal<TimeStepDuration | undefined> = this.projectService.timeStepDuration;
+    /** The step of the buttons, e.g., `1 month` */
+    readonly timeStepLabel: Signal<string> = computed(() => {
+        const timeStepDuration = this.timeStepDuration();
+        return timeStepDuration ? `${timeStepDuration.durationAmount} ${timeStepDuration.durationUnit}` : '';
     });
 
     /** Whether the panel shows the time configuration */
     readonly isTimeConfigOpen: Signal<boolean> = computed(() => this.layoutService.visiblePanel()?.component === TimeConfigComponent);
 
     async timeForward(): Promise<void> {
-        const time = await this.projectService.getTimeOnce();
+        const time = this.time();
+        const timeStepDuration = this.timeStepDuration();
+        if (!time || !timeStepDuration) {
+            return;
+        }
 
-        const updatedTime = time.add(this.timeStepDuration().durationAmount, this.timeStepDuration().durationUnit);
-        void this.projectService.setTime(updatedTime);
+        await this.projectService.setTime(time.add(timeStepDuration.durationAmount, timeStepDuration.durationUnit));
     }
 
     async timeBackwards(): Promise<void> {
-        const time = await this.projectService.getTimeOnce();
+        const time = this.time();
+        const timeStepDuration = this.timeStepDuration();
+        if (!time || !timeStepDuration) {
+            return;
+        }
 
-        const updatedTime = time.subtract(this.timeStepDuration().durationAmount, this.timeStepDuration().durationUnit);
-        void this.projectService.setTime(updatedTime);
+        await this.projectService.setTime(time.subtract(timeStepDuration.durationAmount, timeStepDuration.durationUnit));
     }
 
     /** Opens the time configuration, or closes it if it is open, like the buttons of the navigation */

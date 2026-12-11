@@ -3,7 +3,6 @@ import {ComponentFixture, TestBed} from '@angular/core/testing';
 import {provideNativeDateAdapter} from '@angular/material/core';
 import type {MatDatepicker} from '@angular/material/datepicker';
 import View from 'ol/View';
-import {Observable, of} from 'rxjs';
 import {beforeEach, describe, expect, it, type Mock, vi} from 'vitest';
 import type {CollectionItem} from '@geoengine/api-client';
 import {LAYER_DB_ROOT_COLLECTION_ID, LayersService, Time, TimeStepDuration} from '@geoengine/common';
@@ -202,8 +201,8 @@ describe('LayersComponent', () => {
                 {
                     provide: ProjectService,
                     useValue: {
-                        getTimeStream: (): Observable<Time> => of(new Time(new Date('2026-04-01T00:00:00Z'))),
-                        getTimeStepDurationStream: (): Observable<TimeStepDuration> => of({durationAmount: 1, durationUnit: 'month'}),
+                        time: signal(new Time(new Date('2026-04-01T00:00:00Z'))),
+                        timeStepDuration: signal<TimeStepDuration>({durationAmount: 1, durationUnit: 'month'}),
                         setTime,
                         setTimeStepDuration,
                     },

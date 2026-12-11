@@ -8,7 +8,7 @@ import {MatCard, MatCardHeader, MatCardTitle, MatCardSubtitle, MatCardContent} f
 import {MatFormField, MatLabel, MatInput, MatHint} from '@angular/material/input';
 import {MatSelect} from '@angular/material/select';
 import moment from 'moment';
-import {combineLatest, mergeMap} from 'rxjs';
+import {combineLatest, defer, mergeMap} from 'rxjs';
 import {TypedResultDescriptor} from '@geoengine/api-client';
 import {
     Layer,
@@ -100,7 +100,7 @@ export class DownloadLayerComponent implements OnInit {
     private editedResolution = false;
     private editedTime = false;
 
-    private readonly projectTime = toSignal(this.projectService.getTimeStream());
+    private readonly projectTime = this.projectService.time;
     private readonly viewportSize = toSignal(this.mapService.getViewportSizeStream());
 
     constructor() {
@@ -226,13 +226,15 @@ export class DownloadLayerComponent implements OnInit {
     }
 
     private rasterDownload(): void {
+        const sref = this.projectService.spatialReference();
+        if (!sref) return;
+
         combineLatest([
-            this.projectService.getSpatialReferenceOnce(),
-            this.userService.getSessionTokenForRequest(),
+            defer(() => this.userService.getSessionToken()),
             this.projectService.getProcessingGraphMetaData(this.layer().workflowId),
         ])
             .pipe(
-                mergeMap(([sref, sessionToken, resultDescriptor]) => {
+                mergeMap(([sessionToken, resultDescriptor]) => {
                     const params: WcsParamsDict = this.makeWcsParams(sref, resultDescriptor);
 
                     return this.backend.downloadRasterLayer(this.layer().workflowId, sessionToken, params);
@@ -260,13 +262,15 @@ export class DownloadLayerComponent implements OnInit {
     }
 
     private vectorDownload(): void {
+        const sref = this.projectService.spatialReference();
+        if (!sref) return;
+
         combineLatest([
-            this.projectService.getSpatialReferenceOnce(),
-            this.userService.getSessionTokenForRequest(),
+            defer(() => this.userService.getSessionToken()),
             this.projectService.getProcessingGraphMetaData(this.layer().workflowId),
         ])
             .pipe(
-                mergeMap(([sref, sessionToken, resultDescriptor]) => {
+                mergeMap(([sessionToken, resultDescriptor]) => {
                     const params: WfsParamsDict = this.makeWfsParams(sref, resultDescriptor);
 
                     return this.backend.wfsGetFeature(params, sessionToken);
