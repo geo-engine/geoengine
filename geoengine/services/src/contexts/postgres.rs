@@ -5472,6 +5472,7 @@ mod tests {
                     geoengine_operators::machine_learning::MlModelInputNoDataHandling::SkipIfNoData,
                 output_no_data_handling:
                     geoengine_operators::machine_learning::MlModelOutputNoDataHandling::NanIsNoData,
+                resolution_independent: true,
             },
             name: MlModelName::try_new(None::<&str>, "myUnrealModel").unwrap(),
             upload: upload_id,

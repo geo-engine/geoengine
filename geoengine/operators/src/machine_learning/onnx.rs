@@ -74,6 +74,7 @@ impl RasterOperator for Onnx {
         context: &dyn ExecutionContext,
     ) -> Result<Box<dyn InitializedRasterOperator>> {
         let name = CanonicOperatorName::from(&self);
+        let source_operator = self.sources.raster.clone();
 
         let source = self
             .sources
@@ -135,6 +136,7 @@ impl RasterOperator for Onnx {
             params: self.params,
             result_descriptor: out_descriptor,
             source,
+            source_operator,
             model_loading_info,
             tiling,
             ort_environment: context.ort_environment().clone(),
@@ -150,6 +152,8 @@ pub struct InitializedOnnx {
     params: OnnxParams,
     result_descriptor: RasterResultDescriptor,
     source: Box<dyn InitializedRasterOperator>,
+    /// the source as given, for `optimize` of a model that must run on the full resolution
+    source_operator: TypedRasterOperator,
     model_loading_info: MlModelLoadingInfo,
     tiling: ModelTiling,
     ort_environment: OrtEnvironment,
@@ -196,11 +200,16 @@ impl InitializedRasterOperator for InitializedOnnx {
         &self,
         target_resolution: SpatialResolution,
     ) -> Result<TypedRasterOperator, OptimizationError> {
+        // a model that is not resolution independent runs on the full resolution, and the
+        // operators above downsample its output
+        let raster = if self.model_loading_info.metadata.resolution_independent {
+            self.source.optimize(target_resolution)?
+        } else {
+            self.source_operator.clone()
+        };
         Ok(Onnx {
             params: self.params.clone(),
-            sources: SingleRasterSource {
-                raster: self.source.optimize(target_resolution)?,
-            },
+            sources: SingleRasterSource { raster },
         }
         .typed())
     }
@@ -854,6 +863,7 @@ mod tests {
                 output_type: RasterDataType::I64,
                 input_no_data_handling: MlModelInputNoDataHandling::SkipIfNoData,
                 output_no_data_handling: MlModelOutputNoDataHandling::NanIsNoData,
+                resolution_independent: false,
             },
         };
 
@@ -1085,6 +1095,7 @@ mod tests {
                 output_type: RasterDataType::F32,
                 input_no_data_handling: MlModelInputNoDataHandling::SkipIfNoData,
                 output_no_data_handling: MlModelOutputNoDataHandling::NanIsNoData,
+                resolution_independent: false,
             },
         };
 
@@ -1247,6 +1258,7 @@ mod tests {
                 output_type: RasterDataType::F32,
                 input_no_data_handling: MlModelInputNoDataHandling::SkipIfNoData,
                 output_no_data_handling: MlModelOutputNoDataHandling::NanIsNoData,
+                resolution_independent: false,
             },
         };
 
@@ -1364,6 +1376,7 @@ pub(crate) mod window_tests {
                     no_data_value: 0.,
                 },
                 output_no_data_handling: MlModelOutputNoDataHandling::NanIsNoData,
+                resolution_independent: false,
             },
         }
     }
@@ -1379,6 +1392,7 @@ pub(crate) mod window_tests {
                 output_type: RasterDataType::F32,
                 input_no_data_handling,
                 output_no_data_handling: MlModelOutputNoDataHandling::NanIsNoData,
+                resolution_independent: false,
             },
         }
     }
@@ -1914,5 +1928,53 @@ pub(crate) mod window_tests {
             }
         }
         assert!(tiles.iter().any(|tile| data(tile).is_some()));
+    }
+
+    #[tokio::test]
+    async fn it_runs_on_overview_levels_only_if_resolution_independent() {
+        use crate::source::{GdalSource, GdalSourceParameters};
+        use crate::util::gdal::add_ndvi_dataset;
+        use geoengine_datatypes::primitives::SpatialResolution;
+
+        for resolution_independent in [true, false] {
+            let mut exe_ctx = MockExecutionContext::test_default();
+            let ndvi = add_ndvi_dataset(&mut exe_ctx);
+            exe_ctx.ml_models.insert(
+                model_name(),
+                MlModelLoadingInfo {
+                    storage_path: test_data!("ml/onnx/test_classification.onnx").to_owned(),
+                    metadata: MlModelMetadata {
+                        input_type: RasterDataType::U8,
+                        output_type: RasterDataType::F32,
+                        input_shape: MlTensorShape3D::new_single_pixel_bands(1),
+                        output_shape: MlTensorShape3D::new_single_pixel_single_band(),
+                        input_no_data_handling: MlModelInputNoDataHandling::SkipIfNoData,
+                        output_no_data_handling: MlModelOutputNoDataHandling::NanIsNoData,
+                        resolution_independent,
+                    },
+                },
+            );
+            let gdal = GdalSource {
+                params: GdalSourceParameters {
+                    data: ndvi,
+                    overview_level: None,
+                },
+            }
+            .typed();
+
+            let optimized = onnx(gdal.clone(), None)
+                .initialize(ProcessingGraphOperatorPath::initialize_root(), &exe_ctx)
+                .await
+                .unwrap()
+                .optimize(SpatialResolution::new(0.8, 0.8).unwrap())
+                .unwrap();
+
+            let source = &serde_json::to_value(&optimized).unwrap()["sources"]["raster"];
+            if resolution_independent {
+                assert_eq!(source["params"]["overviewLevel"], 8);
+            } else {
+                assert_eq!(source, &serde_json::to_value(&gdal).unwrap());
+            }
+        }
     }
 }

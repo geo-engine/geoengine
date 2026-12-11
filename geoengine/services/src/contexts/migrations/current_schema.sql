@@ -1170,7 +1170,8 @@ CREATE TYPE "MlModelMetadata" AS (
     input_shape "MlTensorShape3D",
     output_shape "MlTensorShape3D",
     input_no_data_handling "MlModelInputNoDataHandling",
-    output_no_data_handling "MlModelOutputNoDataHandling"
+    output_no_data_handling "MlModelOutputNoDataHandling",
+    resolution_independent boolean
 );
 
 CREATE TYPE "MlModelName" AS (namespace text, name text);

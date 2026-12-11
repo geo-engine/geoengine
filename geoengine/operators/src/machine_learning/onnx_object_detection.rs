@@ -23,8 +23,8 @@ use crate::engine::{
     BoxRasterQueryProcessor, CanonicOperatorName, ExecutionContext, InitializedRasterOperator,
     InitializedSources, InitializedVectorOperator, Operator, OperatorName,
     ProcessingGraphOperatorPath, QueryContext, QueryProcessor, RasterQueryProcessor,
-    SingleRasterSource, TypedVectorOperator, TypedVectorQueryProcessor, VectorColumnInfo,
-    VectorOperator, VectorQueryProcessor, VectorResultDescriptor,
+    SingleRasterSource, TypedRasterOperator, TypedVectorOperator, TypedVectorQueryProcessor,
+    VectorColumnInfo, VectorOperator, VectorQueryProcessor, VectorResultDescriptor,
 };
 use crate::error;
 use crate::machine_learning::{
@@ -115,6 +115,7 @@ impl VectorOperator for OnnxObjectDetection {
     ) -> Result<Box<dyn InitializedVectorOperator>> {
         let name = CanonicOperatorName::from(&self);
         let params = self.params;
+        let source_operator = self.sources.raster.clone();
 
         let source = self
             .sources
@@ -203,6 +204,7 @@ impl VectorOperator for OnnxObjectDetection {
             params,
             result_descriptor,
             source,
+            source_operator,
             model_loading_info,
             core,
             ort_environment: context.ort_environment().clone(),
@@ -218,6 +220,8 @@ pub struct InitializedOnnxObjectDetection {
     params: OnnxObjectDetectionParams,
     result_descriptor: VectorResultDescriptor,
     source: Box<dyn InitializedRasterOperator>,
+    /// the source as given: the model has a fixed `expected_resolution`, so it is never optimized
+    source_operator: TypedRasterOperator,
     model_loading_info: MlModelLoadingInfo,
     core: TileSize,
     ort_environment: OrtEnvironment,
@@ -261,12 +265,12 @@ impl InitializedVectorOperator for InitializedOnnxObjectDetection {
 
     fn optimize(
         &self,
-        target_resolution: SpatialResolution,
+        _target_resolution: SpatialResolution,
     ) -> Result<TypedVectorOperator, OptimizationError> {
         Ok(OnnxObjectDetection {
             params: self.params.clone(),
             sources: SingleRasterSource {
-                raster: self.source.optimize(target_resolution)?,
+                raster: self.source_operator.clone(),
             },
         }
         .typed())
@@ -719,6 +723,7 @@ mod tests {
                     output_shape: MlTensorShape3D::new_y_x_bands(6, 4, 1),
                     input_no_data_handling: MlModelInputNoDataHandling::SkipIfNoData,
                     output_no_data_handling: MlModelOutputNoDataHandling::NanIsNoData,
+                    resolution_independent: false,
                 },
             },
         );
@@ -858,6 +863,7 @@ mod window_tests {
                     output_shape: MlTensorShape3D::new_y_x_bands(6, 64, 1),
                     input_no_data_handling: MlModelInputNoDataHandling::SkipIfNoData,
                     output_no_data_handling: MlModelOutputNoDataHandling::NanIsNoData,
+                    resolution_independent: false,
                 },
             },
         );

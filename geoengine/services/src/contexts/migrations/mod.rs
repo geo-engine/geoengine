@@ -31,6 +31,7 @@ pub use crate::contexts::migrations::{
     migration_0044_stac_datetime_frequency_aggregation::Migration0044StacDatetimeFrequencyAggregation,
     migration_0045_stac_time_bounds::Migration0045StacTimeBounds,
     migration_0046_gdal_tile_size::Migration0046GdalTileSize,
+    migration_0047_ml_model_resolution_independent::Migration0047MlModelResolutionIndependent,
 };
 pub use database_migration::{
     DatabaseVersion, Migration, MigrationResult, initialize_database, migrate_database,
@@ -69,6 +70,7 @@ mod migration_0043_project_layer_ids;
 mod migration_0044_stac_datetime_frequency_aggregation;
 mod migration_0045_stac_time_bounds;
 mod migration_0046_gdal_tile_size;
+mod migration_0047_ml_model_resolution_independent;
 
 #[cfg(test)]
 mod schema_info;
@@ -121,6 +123,7 @@ pub fn all_migrations() -> Vec<Box<dyn Migration>> {
         Box::new(Migration0044StacDatetimeFrequencyAggregation),
         Box::new(Migration0045StacTimeBounds),
         Box::new(Migration0046GdalTileSize),
+        Box::new(Migration0047MlModelResolutionIndependent),
     ]
 }
 

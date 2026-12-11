@@ -66,6 +66,9 @@ pub struct MlModelMetadata {
     pub output_shape: MlTensorShape3D, // TODO: output measurement, e.g. classification or regression, label names for classification. This would have to be provided by the model creator along the model file as it cannot be extracted from the model file(?)
     pub input_no_data_handling: MlModelInputNoDataHandling,
     pub output_no_data_handling: MlModelOutputNoDataHandling,
+    /// The model also gives meaningful results on coarser pixels than its training data, so it
+    /// may run on overview levels.
+    pub resolution_independent: bool,
 }
 
 impl MlModelMetadata {
@@ -165,6 +168,7 @@ mod tests {
             output_shape: MlTensorShape3D::new_y_x_bands(output, output, 1),
             input_no_data_handling: MlModelInputNoDataHandling::SkipIfNoData,
             output_no_data_handling: MlModelOutputNoDataHandling::NanIsNoData,
+            resolution_independent: false,
         }
     }
 
