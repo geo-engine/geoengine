@@ -128,6 +128,7 @@ impl TryFrom<MdGdalSource> for OperatorsMdGdalSource {
                 data: serde_json::from_str::<geoengine_datatypes::dataset::NamedData>(
                     &serde_json::to_string(&value.params.data)?,
                 )?,
+                overview_level: None,
             },
         })
     }
