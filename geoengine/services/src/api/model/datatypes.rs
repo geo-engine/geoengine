@@ -2493,6 +2493,9 @@ mod tests {
         assert!(serde_json::from_str::<super::TileSize>("[0, 512]").is_err());
         assert!(serde_json::from_str::<super::TileSize>("[4096, 4096]").is_ok());
         assert!(serde_json::from_str::<super::TileSize>("[512, 4097]").is_err());
+        assert!(serde_json::from_str::<super::TileSize>("[64, 64]").is_ok());
+        assert!(serde_json::from_str::<super::TileSize>("[63, 512]").is_err());
+        assert!(serde_json::from_str::<super::TileSize>("[512, 1]").is_err());
     }
 
     #[test]
@@ -2580,12 +2583,37 @@ mod tests {
 /// Larger tiles let a single request allocate huge grids.
 pub const MAX_TILE_SIZE_AXIS: usize = 4096;
 
+/// The smallest tile size accepted from API users, per axis.
+/// Smaller tiles make one sub-query per tiny tile, e.g. in `ReTile`, each reading a whole input tile.
+pub const MIN_TILE_SIZE_AXIS: usize = 64;
+
 /// A tile size in pixels `[rows, columns]`.
-/// Both axes must be greater than zero and at most 4096.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+/// Both axes must be at least 64 and at most 4096.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "[usize; 2]", into = "[usize; 2]")]
-#[schema(value_type = Vec<usize>, examples(json!([512, 512])))]
 pub struct TileSize(geoengine_datatypes::raster::TileSize);
+
+impl PartialSchema for TileSize {
+    fn schema() -> utoipa::openapi::RefOr<utoipa::openapi::Schema> {
+        use utoipa::openapi::schema::{ArrayBuilder, ObjectBuilder, SchemaType, Type};
+        ArrayBuilder::new()
+            .items(
+                ObjectBuilder::new()
+                    .schema_type(SchemaType::Type(Type::Integer))
+                    .minimum(Some(MIN_TILE_SIZE_AXIS as f64))
+                    .maximum(Some(MAX_TILE_SIZE_AXIS as f64)),
+            )
+            .min_items(Some(2))
+            .max_items(Some(2))
+            .description(Some(
+                "A tile size in pixels `[rows, columns]`.\nBoth axes must be at least 64 and at most 4096.",
+            ))
+            .examples([serde_json::json!([512, 512])])
+            .into()
+    }
+}
+
+impl ToSchema for TileSize {}
 
 impl TryFrom<[usize; 2]> for TileSize {
     type Error = String;
@@ -2594,6 +2622,11 @@ impl TryFrom<[usize; 2]> for TileSize {
         if y > MAX_TILE_SIZE_AXIS || x > MAX_TILE_SIZE_AXIS {
             return Err(format!(
                 "tile size {y}x{x} exceeds the maximum of {MAX_TILE_SIZE_AXIS} pixels per axis"
+            ));
+        }
+        if y < MIN_TILE_SIZE_AXIS || x < MIN_TILE_SIZE_AXIS {
+            return Err(format!(
+                "tile size {y}x{x} is below the minimum of {MIN_TILE_SIZE_AXIS} pixels per axis"
             ));
         }
         geoengine_datatypes::raster::TileSize::new(y, x)

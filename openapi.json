@@ -16771,15 +16771,18 @@
         "type": "array",
         "items": {
           "type": "integer",
-          "examples": [
-            [
-              512,
-              512
-            ]
-          ],
-          "minimum": 0
+          "maximum": 4096,
+          "minimum": 64
         },
-        "description": "A tile size in pixels `[rows, columns]`.\nBoth axes must be greater than zero and at most 4096."
+        "description": "A tile size in pixels `[rows, columns]`.\nBoth axes must be at least 64 and at most 4096.",
+        "examples": [
+          [
+            512,
+            512
+          ]
+        ],
+        "maxItems": 2,
+        "minItems": 2
       },
       "TilesCrs": {
         "oneOf": [
