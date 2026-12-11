@@ -1314,7 +1314,7 @@ where
 
         let tile_info_iterator = result_descriptor
             .tiling_grid_definition()
-            .tiling_strategy()
+            .generate_data_tiling_strategy()
             .tile_information_iterator_from_pixel_bounds(query.spatial_bounds());
 
         let work: Vec<WorkItem> = tile_info_iterator

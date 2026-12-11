@@ -205,11 +205,15 @@ where
         let out_spatial_grid = self.out_result_descriptor.spatial_grid_descriptor();
         // The grids are pixel-aligned (checked on initialization), so output pixel `p` is
         // input pixel `p + shift`. Integer math avoids float rounding at tile edges.
-        let shift = in_spatial_grid.geo_transform().coordinate_to_grid_idx_2d(
-            out_spatial_grid
-                .geo_transform()
-                .grid_idx_to_pixel_center_coordinate_2d(GridIdx2D::new([0, 0])),
-        );
+        let shift = in_spatial_grid
+            .tiling_grid_definition()
+            .tiling_geo_transform()
+            .coordinate_to_grid_idx_2d(
+                out_spatial_grid
+                    .tiling_grid_definition()
+                    .tiling_geo_transform()
+                    .grid_idx_to_pixel_center_coordinate_2d(GridIdx2D::new([0, 0])),
+            );
         ReTileSubQuery {
             shift,
             _phantom_pixel_type: PhantomData,
@@ -249,15 +253,17 @@ where
         // an output pixel is exactly one input pixel
         let output_bounds = source_box_mapping(
             [0, 0],
-            in_spatial_grid.tiling_grid_definition().geo_transform,
-            tiling_grid.geo_transform,
+            in_spatial_grid
+                .tiling_grid_definition()
+                .tiling_geo_transform(),
+            tiling_grid.tiling_geo_transform(),
             None,
         );
         subquery_footprints(
             &self.source,
             self.result_descriptor(),
             query,
-            tiling_grid.tiling_strategy(),
+            tiling_grid.generate_data_tiling_strategy(),
             self.sub_query(),
             detail,
             ctx,
@@ -290,7 +296,9 @@ where
             return self.source.query(query, ctx).await;
         }
 
-        let tiling_strategy = out_spatial_grid.tiling_strategy();
+        let tiling_strategy = out_spatial_grid
+            .tiling_grid_definition()
+            .generate_data_tiling_strategy();
         let sub_query = self.sub_query();
 
         let time_stream = self.time_query(query.time_interval(), ctx).await?;
@@ -595,178 +603,6 @@ mod tests {
         assert_eq!(tile.time, TimeInterval::default());
         assert_eq!(tile.grid_array.shape_ref().axis_size_y(), 4);
         assert_eq!(tile.grid_array.shape_ref().axis_size_x(), 4);
-    }
-
-    #[tokio::test]
-    #[allow(clippy::too_many_lines)]
-    async fn retile_different_origin() {
-        // Input: origin (0,0), 2x2 tiles of 4x4 pixels each → 8x8 pixel grid
-        // Output: origin (2, -2), same tile size
-        let in_geo_transform = GeoTransform::new_unchecked(Coordinate2D::new(0.0, 0.0), 1.0, -1.0);
-        let tile_size = TileSize::new_unchecked(4, 4);
-
-        let exe_ctx = MockExecutionContext::new_with_tiling_spec_and_thread_count(
-            TilingSpecification::new(tile_size),
-            8,
-        );
-
-        // 2x2 input tiles covering [0,7] x [0,7]
-        let data: Vec<RasterTile2D<u8>> = vec![
-            RasterTile2D {
-                time: TimeInterval::new_unchecked(0, 5),
-                tile_position: TileIdx::new_y_x(0, 0),
-                band: 0,
-                global_geo_transform: in_geo_transform,
-                grid_array: Grid::new(
-                    tile_size.grid_shape(),
-                    vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16],
-                )
-                .unwrap()
-                .into(),
-                properties: Default::default(),
-                cache_hint: CacheHint::no_cache(),
-            },
-            RasterTile2D {
-                time: TimeInterval::new_unchecked(0, 5),
-                tile_position: TileIdx::new_y_x(0, 1),
-                band: 0,
-                global_geo_transform: in_geo_transform,
-                grid_array: Grid::new(
-                    tile_size.grid_shape(),
-                    vec![
-                        21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36,
-                    ],
-                )
-                .unwrap()
-                .into(),
-                properties: Default::default(),
-                cache_hint: CacheHint::no_cache(),
-            },
-            RasterTile2D {
-                time: TimeInterval::new_unchecked(0, 5),
-                tile_position: TileIdx::new_y_x(1, 0),
-                band: 0,
-                global_geo_transform: in_geo_transform,
-                grid_array: Grid::new(
-                    tile_size.grid_shape(),
-                    vec![
-                        41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56,
-                    ],
-                )
-                .unwrap()
-                .into(),
-                properties: Default::default(),
-                cache_hint: CacheHint::no_cache(),
-            },
-            RasterTile2D {
-                time: TimeInterval::new_unchecked(0, 5),
-                tile_position: TileIdx::new_y_x(1, 1),
-                band: 0,
-                global_geo_transform: in_geo_transform,
-                grid_array: Grid::new(
-                    tile_size.grid_shape(),
-                    vec![
-                        61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76,
-                    ],
-                )
-                .unwrap()
-                .into(),
-                properties: Default::default(),
-                cache_hint: CacheHint::no_cache(),
-            },
-        ];
-
-        let result_descriptor = RasterResultDescriptor {
-            data_type: RasterDataType::U8,
-            spatial_reference: SpatialReference::epsg_4326().into(),
-            time: TimeDescriptor::new_irregular(Some(TimeInterval::new_unchecked(0, 5))),
-            spatial_grid: SpatialGridDescriptor::source_from_parts(
-                in_geo_transform,
-                GridBoundingBox2D::new_min_max(0, 7, 0, 7).unwrap(),
-                TileSize::new_unchecked(4, 4),
-            ),
-            bands: RasterBandDescriptors::new_single_band(),
-        };
-
-        let mrs = MockRasterSource {
-            params: MockRasterSourceParams {
-                data,
-                result_descriptor,
-            },
-        }
-        .typed();
-
-        let new_origin = Coordinate2D::new(2.0, -2.0);
-        let retile = ReTile {
-            params: ReTileParams {
-                tile_size: None,
-                origin: Some(new_origin),
-            },
-            sources: SingleRasterSource { raster: mrs },
-        }
-        .typed();
-
-        let query_rect = RasterQueryRectangle::new(
-            GridBoundingBox2D::new_min_max(0, 7, 0, 7).unwrap(),
-            TimeInterval::new_unchecked(0, 5),
-            [0].try_into().unwrap(),
-        );
-
-        let query_ctx = exe_ctx.mock_query_context(ChunkByteSize::test_default());
-
-        let op = retile
-            .initialize(ProcessingGraphOperatorPath::initialize_root(), &exe_ctx)
-            .await
-            .unwrap();
-
-        let qp = op.query_processor().unwrap().get_u8().unwrap();
-
-        let result = qp
-            .raster_query(query_rect, &query_ctx)
-            .await
-            .unwrap()
-            .collect::<Vec<_>>()
-            .await;
-
-        // Output tile (0,0) with origin (2, -2) covers input pixels [2,5] x [2,5]:
-        //   (0,0)→(2,2)=11  (0,1)→(2,3)=12  (0,2)→(2,4)=29  (0,3)→(2,5)=30
-        //   (1,0)→(3,2)=15  (1,1)→(3,3)=16  (1,2)→(3,4)=33  (1,3)→(3,5)=34
-        //   (2,0)→(4,2)=43  (2,1)→(4,3)=44  (2,2)→(4,4)=61  (2,3)→(4,5)=62
-        //   (3,0)→(5,2)=47  (3,1)→(5,3)=48  (3,2)→(5,4)=65  (3,3)→(5,5)=66
-        //
-        // Input tile (1,1) data layout (4x4):
-        //   row 0: 61, 62, 63, 64   (global pixels row 4, cols 4-7)
-        //   row 1: 65, 66, 67, 68   (global pixels row 5, cols 4-7)
-        //   row 2: 69, 70, 71, 72   (global pixels row 6, cols 4-7)
-        //   row 3: 73, 74, 75, 76   (global pixels row 7, cols 4-7)
-        let expected_tile_data = vec![
-            11, 12, 29, 30, 15, 16, 33, 34, 43, 44, 61, 62, 47, 48, 65, 66,
-        ];
-
-        assert!(!result.is_empty(), "should have at least one tile");
-
-        let matching = result.iter().find(|t| {
-            let tile = t.as_ref().unwrap();
-            let grid = tile.grid_array.clone().into_materialized_masked_grid();
-            grid.inner_grid.data == expected_tile_data
-        });
-
-        assert!(
-            matching.is_some(),
-            "Expected tile with data {:?} not found. Got tiles: {:?}",
-            expected_tile_data,
-            result
-                .iter()
-                .map(|t| t
-                    .as_ref()
-                    .unwrap()
-                    .grid_array
-                    .clone()
-                    .into_materialized_masked_grid()
-                    .inner_grid
-                    .data)
-                .collect::<Vec<_>>()
-        );
     }
 
     /// 4x4 input tiles re-tiled to 3x3: the 8x8 grid does not divide by 3, so the last

@@ -468,7 +468,7 @@ mod tests {
                         },
                         {
                             "params": {
-                                "outputOriginReference": {"x": 0.0, "y": 0.0},
+                                "outputOriginReference": {"x": -180.0, "y": 90.0},
                                 "outputResolution": {
                                     "x": 0.2,
                                     "y": 0.2
@@ -589,7 +589,7 @@ mod tests {
                         },
                         {
                             "params": {
-                                "outputOriginReference": {"x": 0.0, "y": 0.0},
+                                "outputOriginReference": {"x": -180.0, "y": 90.0},
                                 "outputResolution": {
                                     "x": 0.8,
                                     "y": 0.8
@@ -710,7 +710,7 @@ mod tests {
                         },
                         {
                             "params": {
-                                "outputOriginReference": {"x": 0.0, "y": 0.0},
+                                "outputOriginReference": {"x": -180.0, "y": 90.0},
                                 "outputResolution": {
                                     "x": 0.6,
                                     "y": 0.6
@@ -808,10 +808,9 @@ mod tests {
                         "x": 28_510.031_017_633_697,
                         "y": 28_510.031_017_633_697
                     },
-                    // the pixel edge nearest to (0, 0) of the grid whose edges include (-20_037_508.342_789_244, 20_100_884.943_711_966)
                     "outputOriginReference": {
-                        "x": 5_043.462_607_245_892,
-                        "y": 1_313.076_280_210_167_2
+                        "x": -20_037_508.342_789_244,
+                        "y": 20_100_884.943_711_966
                     }
                 },
                 "sources": {
@@ -1651,7 +1650,7 @@ mod tests {
                                                         "rasters": [
                                                             {
                                                                 "params": {
-                                                                    "outputOriginReference": {"x": 0.0, "y": 0.0},
+                                                                    "outputOriginReference": {"x": -180.0, "y": 90.0},
                                                                     "outputResolution": {
                                                                         "x": 0.6,
                                                                         "y": 0.6

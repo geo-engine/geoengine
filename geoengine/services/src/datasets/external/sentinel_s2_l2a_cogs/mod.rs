@@ -930,6 +930,7 @@ mod tests {
         ))?;
 
         let session_context = app_ctx.session_context(app_ctx.create_anonymous_session().await?);
+
         let provider = Box::new(def).initialize(session_context.db()).await?;
 
         let meta: Box<dyn MetaData<GdalLoadingInfo, RasterResultDescriptor, RasterQueryRectangle>> =
@@ -951,12 +952,13 @@ mod tests {
                 .unwrap();
 
         let raster_result_descriptor = meta.result_descriptor().await.unwrap();
-        let geo_transform = raster_result_descriptor
+        let tiling_grid_definition = raster_result_descriptor
             .spatial_grid_descriptor()
-            .spatial_grid
-            .geo_transform;
+            .tiling_grid_definition();
 
-        let data_bounds_in_pixel_grid = geo_transform.spatial_to_grid_bounds(&data_bounds);
+        let data_bounds_in_pixel_grid = tiling_grid_definition
+            .tiling_geo_transform()
+            .spatial_to_grid_bounds(&data_bounds);
 
         let loading_info = meta
             .loading_info(RasterQueryRectangle::new(
@@ -1075,8 +1077,8 @@ mod tests {
         let sp = processor
             .raster_result_descriptor()
             .spatial_grid_descriptor()
-            .spatial_grid
-            .geo_transform
+            .tiling_grid_definition()
+            .tiling_geo_transform()
             .spatial_to_grid_bounds(&sp);
 
         let query = RasterQueryRectangle::new(
@@ -1094,7 +1096,7 @@ mod tests {
             .await;
 
         // This are 5 x 5 tiles since the sentinel tile intersects 5 x5 geo engine tiles
-        assert_eq!(result.len(), 25);
+        assert_eq!(result.len(), 25); // 
 
         Ok(())
     }
@@ -1233,6 +1235,7 @@ mod tests {
             ]),
         );
 
+        // GET request of the COG tile
         server.expect(
             Expectation::matching(all_of![
                 request::method_path(
@@ -1250,7 +1253,7 @@ mod tests {
                     std::time::Duration::from_secs(2),
                     responders::status_code(500)
                 ),
-                // then return incomplete tile
+                // then return incomplete tile (to force error "band 1: IReadBlock failed at X offset 0, Y offset 0: TIFFReadEncodedTile() failed.")
                 responders::status_code(206)
                     .append_header("Content-Type", "application/json")
                     .body(
@@ -1258,8 +1261,7 @@ mod tests {
                             "../../../../../test_data/stac_responses/cog-tile.bin"
                         )[0..2]
                         .to_vec()
-                    )
-                    .append_header(
+                    ).append_header(
                         "x-amz-id-2",
                         "avRd0/ks4ATH99UNXBCfqZAEQ3BckuLJTj7iG1jQrGoxOtwswqHrok10u+VMHO3twVIhUmQKLwg=",
                     )
@@ -1276,19 +1278,30 @@ mod tests {
                     )
                     .append_header("Server", "AmazonS3")
                     .append_header("Content-Length", "2"),
-                // then succeed
+                 // then succeed
                 responders::status_code(206)
                     .append_header("Content-Type", "application/json")
                     .body(
-                        include_bytes!("../../../../../test_data/stac_responses/cog-tile.bin")
-                            .to_vec()
+                        include_bytes!(
+                            "../../../../../test_data/stac_responses/cog-tile.bin"
+                        )
+                        .to_vec()
+                    ).append_header(
+                        "x-amz-id-2",
+                        "avRd0/ks4ATH99UNXBCfqZAEQ3BckuLJTj7iG1jQrGoxOtwswqHrok10u+VMHO3twVIhUmQKLwg=",
                     )
+                    .append_header("x-amz-request-id", "VVHWX1P45NP7KNWV")
+                    .append_header("Date", "Tue, 11 Oct 2022 16:06:03 GMT")
+                    .append_header("Last-Modified", "Fri, 09 Sep 2022 00:32:25 GMT")
+                    .append_header("ETag", "\"09a4c36021930e67dd1c71ed303cdf4e-24\"")
+                    .append_header("Cache-Control", "public, max-age=31536000, immutable")
                     .append_header("Accept-Ranges", "bytes")
                     .append_header("Content-Range", "bytes 46170112-46186495/173560205")
                     .append_header(
                         "Content-Type",
                         "image/tiff; application=geotiff; profile=cloud-optimized",
                     )
+                    .append_header("Server", "AmazonS3")
                     .append_header("Content-Length", "16384"),
             ]),
         );
@@ -1336,8 +1349,8 @@ mod tests {
 
         let tiling_geo_transform = result_descriptor
             .spatial_grid_descriptor()
-            .spatial_grid
-            .geo_transform;
+            .tiling_grid_definition()
+            .tiling_geo_transform();
 
         let sp: geoengine_datatypes::raster::GridBoundingBox<[isize; 2]> =
             tiling_geo_transform.spatial_to_grid_bounds(&data_bounds);
@@ -1443,12 +1456,8 @@ mod tests {
             (499_990., 9_804_810.).into(),
         );
 
-        let sp: geoengine_datatypes::raster::GridBoundingBox<[isize; 2]> = gdal_source
-            .raster_result_descriptor()
-            .spatial_grid_descriptor()
-            .spatial_grid
-            .geo_transform
-            .spatial_to_grid_bounds(&data_bounds);
+        let sp: geoengine_datatypes::raster::GridBoundingBox<[isize; 2]> =
+            tiling_geo_transform.spatial_to_grid_bounds(&data_bounds);
 
         let stream = gdal_source
             .raster_query(
@@ -1465,7 +1474,7 @@ mod tests {
         let result = stream.collect::<Vec<_>>().await;
 
         assert_eq!(result.len(), 1);
-        assert!(result[0].is_ok(), "{:?}", result[0]);
+        assert!(result[0].is_ok());
     }
 
     #[test]

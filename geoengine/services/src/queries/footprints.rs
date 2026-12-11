@@ -65,7 +65,7 @@ pub async fn raster_footprints<C: SessionContext>(
     let geo_transform = initialized_operator
         .result_descriptor()
         .tiling_grid_definition()
-        .geo_transform;
+        .tiling_geo_transform();
     let query_bounds = geo_transform.spatial_to_grid_bounds(&spatial_bounds);
 
     let query_ctx = ctx.query_context(processing_graph_id, ComputationId::new())?;

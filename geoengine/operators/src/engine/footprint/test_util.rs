@@ -202,7 +202,7 @@ async fn checked_footprints_and_bounds(
         .result_descriptor()
         .spatial_grid_descriptor()
         .tiling_grid_definition()
-        .pixel_bounds;
+        .tiling_grid_bounds();
     let query = RasterQueryRectangle::new(
         bounds,
         TimeInterval::new_unchecked(0, 10),

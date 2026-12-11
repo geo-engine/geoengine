@@ -23,7 +23,7 @@ use crate::{
 };
 use geoengine_datatypes::util::NonZeroFiniteF64;
 use geoengine_datatypes::{
-    raster::{GridShape2D, GridSize, TileSize, TilingGrid},
+    raster::{GridShape2D, GridSize, TileSize, TilingSpatialGridDefinition},
     test_data,
 };
 use tokio_postgres::NoTls;
@@ -174,10 +174,10 @@ pub async fn session_and_4326_rgb_layer_id(
 }
 
 /// Calculates the number of tiles in x and y direction for a given tiling grid.
-pub fn calculate_number_of_tiles(tiling_grid: &TilingGrid) -> GridShape2D {
-    let tiling_strategy = tiling_grid.tiling_strategy();
-    let tile_bounds =
-        tiling_strategy.global_pixel_grid_bounds_to_tile_grid_bounds(tiling_grid.pixel_bounds);
+pub fn calculate_number_of_tiles(tiling_grid: &TilingSpatialGridDefinition) -> GridShape2D {
+    let tiling_strategy = tiling_grid.generate_data_tiling_strategy();
+    let tile_bounds = tiling_strategy
+        .global_pixel_grid_bounds_to_tile_grid_bounds(tiling_grid.tiling_grid_bounds());
 
     GridShape2D::new(tile_bounds.grid_bounds().axis_size())
 }

@@ -467,7 +467,7 @@ impl<T: Pixel> QueryProcessor for PolygonRasterizationQueryProcessor<T> {
     ) -> Result<BoxStream<'a, Result<Self::Output>>> {
         let tiling_grid = self.shared.result_descriptor.tiling_grid_definition();
         let tile_infos = tiling_grid
-            .tiling_strategy()
+            .generate_data_tiling_strategy()
             .tile_information_iterator_from_pixel_bounds(query.spatial_bounds());
 
         let time_slices = self.time_query(query.time_interval(), ctx).await?;

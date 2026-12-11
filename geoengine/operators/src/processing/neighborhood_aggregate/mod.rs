@@ -281,7 +281,7 @@ where
                     .source
                     .result_descriptor()
                     .tiling_grid_definition()
-                    .tiling_strategy();
+                    .generate_data_tiling_strategy();
 
                 let sq = RasterSubQueryAdapter::<'a, P, _, _, _>::new(
                     &self.source,
@@ -336,15 +336,15 @@ where
                 self.neighborhood.y_radius() as isize,
                 self.neighborhood.x_radius() as isize,
             ],
-            tiling_grid.geo_transform,
-            tiling_grid.geo_transform,
+            tiling_grid.tiling_geo_transform(),
+            tiling_grid.tiling_geo_transform(),
             None,
         );
         crate::adapters::subquery_footprints(
             &self.source,
             self.result_descriptor(),
             query,
-            tiling_grid.tiling_strategy(),
+            tiling_grid.generate_data_tiling_strategy(),
             NeighborhoodAggregateTileNeighborhood::<P, A>::new(self.neighborhood.clone()),
             detail,
             ctx,
@@ -637,7 +637,7 @@ mod tests {
         let query_rect = RasterQueryRectangle::new(
             result_descriptor
                 .tiling_grid_definition()
-                .geo_transform
+                .tiling_geo_transform()
                 .spatial_to_grid_bounds(
                     &SpatialPartition2D::new((-180., 90.).into(), (180., -90.).into()).unwrap(),
                 ),
@@ -711,7 +711,7 @@ mod tests {
         let query_rect = RasterQueryRectangle::new(
             result_descriptor
                 .tiling_grid_definition()
-                .geo_transform
+                .tiling_geo_transform()
                 .spatial_to_grid_bounds(
                     &SpatialPartition2D::new((-180., 90.).into(), (180., -90.).into()).unwrap(),
                 ),

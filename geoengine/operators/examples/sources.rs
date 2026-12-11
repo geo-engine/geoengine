@@ -9,8 +9,7 @@ use geoengine_datatypes::raster::{
 use geoengine_datatypes::{
     primitives::{RasterQueryRectangle, TimeInterval},
     raster::{
-        GeoTransform, Grid2D, GridOrEmpty2D, GridSize, Pixel, RasterTile2D, TilingGrid,
-        TilingSpecification,
+        GeoTransform, Grid2D, GridOrEmpty2D, GridSize, Pixel, RasterTile2D, TilingSpecification,
     },
     util::test::TestDefault,
 };
@@ -29,12 +28,10 @@ fn setup_gdal_source(
     meta_data: GdalMetaDataRegular,
     tiling_specification: TilingSpecification,
 ) -> GdalSourceProcessor<u8> {
+    let mut produced_result_descriptor = meta_data.result_descriptor.clone();
+    produced_result_descriptor.spatial_grid.tile_size = tiling_specification.tile_size;
     GdalSourceProcessor::<u8> {
-        produced_result_descriptor: meta_data.result_descriptor.clone(),
-        tiling_grid: TilingGrid::from_spatial_grid(
-            meta_data.result_descriptor.spatial_grid.spatial_grid,
-            tiling_specification.tile_size,
-        ),
+        produced_result_descriptor,
         overview_level: std::num::NonZeroU32::MIN,
         meta_data: Box::new(meta_data),
         original_resolution_spatial_grid: None,

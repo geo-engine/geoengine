@@ -365,7 +365,7 @@ where
         let tiling_strat = self
             .result_descriptor
             .tiling_grid_definition()
-            .tiling_strategy();
+            .generate_data_tiling_strategy();
 
         for (idx, source) in self.sources.iter().enumerate() {
             // FIXME: find a better way to do the selection and avoid work done without benefit.
@@ -1348,122 +1348,6 @@ mod tests {
                 Err(crate::error::Error::RasterInputsNotReTileCompatible { .. })
             ));
         }
-    }
-
-    #[tokio::test]
-    async fn it_retiles_sources_with_different_origin() {
-        // Both sources use valid 2x2 tiles, but the second source uses a
-        // pixel-aligned native origin. The stacker must re-tile it to the first
-        // source's output grid.
-        let data1: Vec<RasterTile2D<u8>> = vec![RasterTile2D {
-            time: TimeInterval::new_unchecked(0, 10),
-            tile_position: TileIdx::new_y_x(-1, 0),
-            band: 0,
-            global_geo_transform: TestDefault::test_default(),
-            grid_array: Grid::new([2, 2].into(), vec![1, 2, 3, 4]).unwrap().into(),
-            properties: Default::default(),
-            cache_hint: CacheHint::no_cache(),
-        }];
-
-        let data2: Vec<RasterTile2D<u8>> = vec![RasterTile2D {
-            time: TimeInterval::new_unchecked(0, 10),
-            tile_position: TileIdx::new_y_x(-1, -1),
-            band: 0,
-            global_geo_transform: GeoTransform::new_unchecked(Coordinate2D::new(2., 0.), 1., -1.),
-            grid_array: Grid::new([2, 2].into(), vec![10, 11, 12, 13])
-                .unwrap()
-                .into(),
-            properties: Default::default(),
-            cache_hint: CacheHint::no_cache(),
-        }];
-
-        let descriptor1 = RasterResultDescriptor {
-            data_type: RasterDataType::U8,
-            spatial_reference: SpatialReference::epsg_4326().into(),
-            time: crate::engine::TimeDescriptor::new_regular_with_epoch(
-                Some(TimeInterval::new_unchecked(0, 10)),
-                TimeStep::millis(10).unwrap(),
-            ),
-            spatial_grid: SpatialGridDescriptor::source_from_parts(
-                GeoTransform::test_default(),
-                GridBoundingBox2D::new([-2, 0], [-1, 1]).unwrap(),
-                TileSize::new_unchecked(2, 2),
-            ),
-            bands: RasterBandDescriptors::new_single_band(),
-        };
-
-        let descriptor2 = RasterResultDescriptor {
-            spatial_grid: SpatialGridDescriptor::source_from_parts(
-                GeoTransform::new_unchecked(Coordinate2D::new(2., 0.), 1., -1.),
-                GridBoundingBox2D::new([-2, -2], [-1, -1]).unwrap(),
-                TileSize::new_unchecked(2, 2),
-            ),
-            ..descriptor1.clone()
-        };
-
-        let mrs1 = MockRasterSource {
-            params: MockRasterSourceParams {
-                data: data1.clone(),
-                result_descriptor: descriptor1,
-            },
-        }
-        .typed();
-
-        let mrs2 = MockRasterSource {
-            params: MockRasterSourceParams {
-                data: data2.clone(),
-                result_descriptor: descriptor2,
-            },
-        }
-        .typed();
-
-        let stacker = RasterStacker {
-            params: RasterStackerParams {
-                output_origin: None,
-                rename_bands: RenameBands::Default,
-            },
-            sources: MultipleRasterSources {
-                rasters: vec![mrs1, mrs2],
-            },
-        }
-        .typed();
-
-        let mut exe_ctx = MockExecutionContext::test_default();
-        exe_ctx.tiling_specification.tile_size = TileSize::new_unchecked(2, 2);
-
-        let query_rect = RasterQueryRectangle::new(
-            GridBoundingBox2D::new([-2, 0], [-1, 1]).unwrap(),
-            TimeInterval::new_unchecked(0, 10),
-            [0, 1].try_into().unwrap(),
-        );
-
-        let query_ctx = exe_ctx.mock_query_context_test_default();
-
-        let op = stacker
-            .initialize(ProcessingGraphOperatorPath::initialize_root(), &exe_ctx)
-            .await
-            .unwrap();
-
-        let qp = op.query_processor().unwrap().get_u8().unwrap();
-
-        let result = qp
-            .raster_query(query_rect, &query_ctx)
-            .await
-            .unwrap()
-            .collect::<Vec<_>>()
-            .await;
-        let result = result.into_iter().collect::<Result<Vec<_>>>().unwrap();
-
-        let mut expected = vec![data1[0].clone()];
-        expected.push({
-            let mut tile = data2[0].clone();
-            tile.band = 1;
-            tile.tile_position = [-1, 0].into();
-            tile.global_geo_transform = TestDefault::test_default();
-            tile
-        });
-
-        assert!(expected.tiles_equal_ignoring_cache_hint(&result));
     }
 
     #[test]

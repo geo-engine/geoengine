@@ -459,7 +459,7 @@ async fn run(
     let scene = processor
         .result_descriptor()
         .tiling_grid_definition()
-        .pixel_bounds;
+        .tiling_grid_bounds();
     let processor = processor.query_processor().unwrap();
 
     // the windows are relative to the file, the query is in the tiling grid

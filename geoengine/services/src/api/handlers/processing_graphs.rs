@@ -1734,7 +1734,9 @@ mod tests {
     }
 
     fn test_download_all_metadata_zip_tiling_spec() -> TilingSpecification {
-        TilingSpecification::new(TileSize::new_unchecked(600, 600))
+        TilingSpecification {
+            tile_size: TileSize::new_unchecked(600, 600),
+        }
     }
 
     #[ge_context::test(tiling_spec = "test_download_all_metadata_zip_tiling_spec")]
@@ -1823,15 +1825,15 @@ mod tests {
                 "spatialGrid": {
                     "descriptor": "source",
                     "spatialGrid" : {
-                        "geoTransform": {"originCoordinate":{"x":0.0,"y":0.0}, "xPixelSize": 0.1, "yPixelSize": -0.1},
+                        "geoTransform": {"originCoordinate":{"x":-180.0,"y":90.0}, "xPixelSize": 0.1, "yPixelSize": -0.1},
                         "gridBounds": {
                             "bottomRightIdx": {
-                                "xIdx": 1799,
-                                "yIdx": 899
+                                "xIdx": 3599,
+                                "yIdx": 1799
                             },
                             "topLeftIdx": {
-                                "xIdx": -1800,
-                                "yIdx": -900
+                                "xIdx": 0,
+                                "yIdx": 0
                             }
                         }
                     }
@@ -1996,6 +1998,87 @@ mod tests {
             false,
         )
         .await;
+    }
+
+    /// Without a query, the dataset covers all of the graph's data: the query is in the pixels of
+    /// the tiling grid, whose origin is not the NDVI's origin.
+    #[ge_context::test]
+    async fn dataset_from_processing_graph_without_query_covers_the_data(
+        app_ctx: PostgresContext<NoTls>,
+    ) {
+        let session = app_ctx.create_anonymous_session().await.unwrap();
+        let ctx = app_ctx.session_context(session.clone());
+        let (_, dataset) = add_ndvi_to_datasets(&app_ctx).await;
+
+        let processing_graph_id = ctx
+            .db()
+            .register_processing_graph(ServicesProcessingGraph {
+                operator: TypedOperator::Raster(RasterOperator::GdalSource(GdalSource {
+                    r#type: Default::default(),
+                    params: GdalSourceParameters {
+                        data: dataset.into(),
+                    },
+                }))
+                .try_into()
+                .unwrap(),
+            })
+            .await
+            .unwrap();
+
+        // the API always sends a query, a layer turned into a dataset has none
+        let task_id = crate::datasets::schedule_raster_dataset_from_processing_graph_task(
+            "test".to_string(),
+            processing_graph_id,
+            Arc::new(ctx.clone()),
+            crate::datasets::RasterDatasetFromProcessingGraphParams {
+                name: None,
+                display_name: "foo".to_string(),
+                description: None,
+                query: None,
+                as_cog: true,
+            },
+            get_config_element::<crate::config::Gdal>()
+                .unwrap()
+                .compression_num_threads,
+        )
+        .await
+        .unwrap();
+        let tasks = Arc::new(ctx.tasks());
+        wait_for_task_to_finish(tasks.clone(), task_id).await;
+        let TaskStatus::Completed { info, .. } = tasks.get_task_status(task_id).await.unwrap()
+        else {
+            panic!("Task must be completed");
+        };
+        let response = info
+            .as_any_arc()
+            .downcast::<RasterDatasetFromProcessingGraphResult>()
+            .unwrap()
+            .as_ref()
+            .clone();
+        let _test_uploads = TestDataUploads {
+            uploads: vec![response.upload],
+        };
+
+        let created = geoengine_operators::source::GdalSource {
+            params: geoengine_operators::source::GdalSourceParameters {
+                data: response.dataset.into(),
+                overview_level: None,
+            },
+        }
+        .typed()
+        .initialize(
+            geoengine_operators::engine::ProcessingGraphOperatorPath::initialize_root(),
+            &ctx.execution_context().unwrap(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            created.result_descriptor().spatial_bounds(),
+            geoengine_datatypes::primitives::SpatialPartition2D::new_unchecked(
+                (-180., 90.).into(),
+                (180., -90.).into()
+            )
+        );
     }
 
     #[ge_context::test]

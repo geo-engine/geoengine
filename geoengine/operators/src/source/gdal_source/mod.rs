@@ -27,12 +27,12 @@ use geoengine_datatypes::raster::TileSize;
 use geoengine_datatypes::{
     dataset::NamedData,
     primitives::{
-        BandSelection, CacheHint, CacheTtlSeconds, Coordinate2D, RasterQueryRectangle,
-        SpatialResolution, TimeInterval, TryIrregularTimeFillIterExt, TryRegularTimeFillIterExt,
+        BandSelection, CacheHint, CacheTtlSeconds, RasterQueryRectangle, SpatialResolution,
+        TimeInterval, TryIrregularTimeFillIterExt, TryRegularTimeFillIterExt,
     },
     raster::{
-        GridBoundingBox2D, Pixel, RasterDataType, RasterTile2D, SpatialGridDefinition, TilingGrid,
-        TilingStrategy,
+        GridBoundingBox2D, Pixel, RasterDataType, RasterTile2D, SpatialGridDefinition,
+        TilingSpecification, TilingStrategy,
     },
 };
 use itertools::Itertools;
@@ -105,7 +105,6 @@ where
     T: Pixel,
 {
     pub produced_result_descriptor: RasterResultDescriptor,
-    pub tiling_grid: TilingGrid,
     pub meta_data: GdalMetaData,
     pub overview_level: NonZeroU32,
     pub original_resolution_spatial_grid: Option<SpatialGridDefinition>,
@@ -119,14 +118,12 @@ where
 {
     pub fn new(
         produced_result_descriptor: RasterResultDescriptor,
-        tiling_grid: TilingGrid,
         meta_data: GdalMetaData,
         overview_level: NonZeroU32,
         original_resolution_spatial_grid: Option<SpatialGridDefinition>,
     ) -> Self {
         Self {
             produced_result_descriptor,
-            tiling_grid,
             meta_data,
             overview_level,
             original_resolution_spatial_grid,
@@ -135,29 +132,31 @@ where
         }
     }
 
-    /// A processor for the full resolution of `meta_data`, with the tiles anchored as
-    /// [`GdalSource`] anchors them.
+    /// A processor for the full resolution of `meta_data`, with the tile size of `tiling_specification`.
     pub fn new_no_overview(
-        meta_data_result_descriptor: RasterResultDescriptor,
+        produced_result_descriptor: RasterResultDescriptor,
+        tiling_specification: TilingSpecification,
         meta_data: GdalMetaData,
     ) -> Self {
-        let produced_result_descriptor = with_tiles_anchored_near_zero(meta_data_result_descriptor);
-        Self::new(
-            produced_result_descriptor.clone(),
-            produced_result_descriptor.tiling_grid_definition(),
-            meta_data,
-            NonZeroU32::MIN,
-            None,
-        )
+        let produced_result_descriptor = RasterResultDescriptor {
+            spatial_grid: produced_result_descriptor
+                .spatial_grid
+                .with_tile_size(tiling_specification.tile_size),
+            ..produced_result_descriptor
+        };
+        Self::new(produced_result_descriptor, meta_data, NonZeroU32::MIN, None)
     }
 }
 
 impl<T: Pixel> GdalSourceProcessor<T> {
     /// `query` in the pixels of the meta data's own grid (its native origin, full resolution), for
-    /// `loading_info`: the pixels of the produced grid that `query` refers to have another origin
-    /// and, at an overview level, another size.
+    /// `loading_info`: `query` is in the pixels of the tiling grid, which start near (0, 0) and,
+    /// at an overview level, have another size.
     async fn meta_data_query(&self, query: &RasterQueryRectangle) -> Result<RasterQueryRectangle> {
-        let produced = self.produced_result_descriptor.spatial_grid.geo_transform();
+        let produced = self
+            .produced_result_descriptor
+            .tiling_grid_definition()
+            .tiling_geo_transform();
         let own = self
             .meta_data
             .result_descriptor()
@@ -204,7 +203,8 @@ where
             .source_spatial_grid_definition()
             .expect("the source grid definition should be present in a source...");
 
-        let tiling_strategy = self.tiling_grid.tiling_strategy();
+        let produced_tiling_grid = result_descriptor.tiling_grid_definition();
+        let tiling_strategy = produced_tiling_grid.generate_data_tiling_strategy();
 
         // only levels from 2 up have an overview grid, see `overview_level_spatial_grid`
         let reader_mode = match (
@@ -231,7 +231,7 @@ where
             "Reader mode: {:?}. Original grid: {:?} and target grid: {:?}. Loadinginfo  start_time_of_output_stream: {:?}, end_time_of_output_stream: {:?}",
             reader_mode,
             self.original_resolution_spatial_grid,
-            self.tiling_grid,
+            produced_tiling_grid,
             loading_info.start_time_of_output_stream,
             loading_info.end_time_of_output_stream
         );
@@ -312,7 +312,7 @@ where
         let q_bounds = self
             .raster_result_descriptor()
             .tiling_grid_definition()
-            .pixel_bounds;
+            .tiling_grid_bounds();
         let q_rect = RasterQueryRectangle::new(q_bounds, query, BandSelection::first());
         let ldif = self
             .meta_data
@@ -474,27 +474,12 @@ impl RasterOperator for GdalSource {
     span_fn!(GdalSource);
 }
 
-/// Sources anchor their tiles at the pixel edge nearest to (0, 0), so that the tiles of all sources on one pixel
-/// grid line up, whatever the origins of their files. The pixel grid and the extent stay the same.
-/// Compute an overview grid before, from the native origin: the moved origin need not lie on the file's overview grid.
-pub(crate) fn with_tiles_anchored_near_zero(
-    result_descriptor: RasterResultDescriptor,
-) -> RasterResultDescriptor {
-    let mut result_descriptor = result_descriptor;
-    result_descriptor.spatial_grid.spatial_grid = result_descriptor
-        .spatial_grid
-        .spatial_grid
-        .with_moved_origin_to_nearest_grid_edge(Coordinate2D::new(0., 0.));
-    result_descriptor
-}
-
 #[derive(Clone)]
 pub struct InitializedGdalSourceOperator {
     pub name: CanonicOperatorName,
     path: ProcessingGraphOperatorPath,
     pub meta_data: GdalMetaData,
     pub produced_result_descriptor: RasterResultDescriptor,
-    pub tiling_grid: TilingGrid,
     pub data_name: NamedData,
     // the overview level to use. 0/1 means the highest resolution
     pub overview_level: NonZeroU32,
@@ -514,11 +499,10 @@ impl InitializedGdalSourceOperator {
         tile_size: TileSize,
         default_cache_ttl: CacheTtlSeconds,
     ) -> Self {
-        let result_descriptor = with_tiles_anchored_near_zero(RasterResultDescriptor {
+        let result_descriptor = RasterResultDescriptor {
             spatial_grid: result_descriptor.spatial_grid.with_tile_size(tile_size),
             ..result_descriptor
-        });
-        let tiling_grid = result_descriptor.spatial_grid.tiling_grid_definition();
+        };
         InitializedGdalSourceOperator {
             name,
             path,
@@ -526,7 +510,6 @@ impl InitializedGdalSourceOperator {
             max_overview_level: result_descriptor.spatial_grid.max_overview_level(),
             produced_result_descriptor: result_descriptor,
             meta_data,
-            tiling_grid,
             overview_level: NonZeroU32::MIN,
             original_resolution_spatial_grid: None,
             default_cache_ttl,
@@ -575,16 +558,12 @@ impl InitializedGdalSourceOperator {
                 None,
             )
         };
-        let result_descriptor = with_tiles_anchored_near_zero(result_descriptor);
-
-        let tiling_grid = result_descriptor.spatial_grid.tiling_grid_definition();
 
         InitializedGdalSourceOperator {
             name,
             path,
             produced_result_descriptor: result_descriptor,
             meta_data,
-            tiling_grid,
             data_name,
             overview_level,
             original_resolution_spatial_grid: original_grid,
@@ -598,7 +577,6 @@ impl InitializedGdalSourceOperator {
     fn processor<P: Pixel>(&self) -> GdalSourceProcessor<P> {
         GdalSourceProcessor {
             produced_result_descriptor: self.produced_result_descriptor.clone(),
-            tiling_grid: self.tiling_grid,
             meta_data: self.meta_data.clone(),
             overview_level: self.overview_level,
             original_resolution_spatial_grid: self.original_resolution_spatial_grid,
@@ -1378,7 +1356,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn it_anchors_the_tiles_at_the_pixel_edge_nearest_to_zero() {
+    async fn it_starts_the_tiles_at_the_pixel_edge_nearest_to_zero_and_keeps_the_native_origin() {
         use geoengine_datatypes::raster::GridIndexAccess;
 
         let mut exe_ctx = MockExecutionContext::test_default();
@@ -1387,9 +1365,18 @@ mod tests {
 
         let initialized = initialize_gdal_source(&exe_ctx, ndvi.clone(), None).await;
         let grid = initialized.result_descriptor().spatial_grid.spatial_grid;
-        assert_eq!(grid.geo_transform().origin_coordinate, (0., 0.).into());
+        assert_eq!(grid.geo_transform().origin_coordinate, (-180., 90.).into());
         assert_eq!(
             grid.grid_bounds(),
+            GridBoundingBox2D::new([0, 0], [1799, 3599]).unwrap()
+        );
+        let tiling_grid = initialized.result_descriptor().tiling_grid_definition();
+        assert_eq!(
+            tiling_grid.tiling_geo_transform().origin_coordinate,
+            (0., 0.).into()
+        );
+        assert_eq!(
+            tiling_grid.tiling_grid_bounds(),
             GridBoundingBox2D::new([-900, -1800], [899, 1799]).unwrap()
         );
 
@@ -1537,7 +1524,10 @@ mod tests {
                 .unwrap()
                 .raster_query(
                     RasterQueryRectangle::new(
-                        grid.grid_bounds(),
+                        initialized
+                            .result_descriptor()
+                            .tiling_grid_definition()
+                            .tiling_grid_bounds(),
                         TimeInterval::default(),
                         BandSelection::first(),
                     ),
@@ -1588,7 +1578,12 @@ mod tests {
         for tile_size in [512, 1024, 4096] {
             exe_ctx.tiling_specification.tile_size = TileSize::new_unchecked(tile_size, tile_size);
             let initialized = initialize_gdal_source(&exe_ctx, ndvi.clone(), None).await;
-            tilings.push(initialized.result_descriptor().tiling_strategy());
+            tilings.push(
+                initialized
+                    .result_descriptor()
+                    .tiling_grid_definition()
+                    .generate_data_tiling_strategy(),
+            );
         }
 
         // every tile edge of a larger tile size is a tile edge of the smaller ones
@@ -1660,7 +1655,11 @@ mod tests {
 
         for overview_level in [None, Some(2)] {
             let initialized = initialize_gdal_source(&exe_ctx, name.clone(), overview_level).await;
-            let produced = initialized.result_descriptor().spatial_grid.spatial_grid;
+            // the query is in the pixels of the tiling grid, whose origin is not the file's
+            let produced = initialized
+                .result_descriptor()
+                .tiling_grid_definition()
+                .tiling_geo_transform();
             let query = GridBoundingBox2D::new([-10, 5], [9, 24]).unwrap();
             initialized
                 .query_processor()
@@ -1685,7 +1684,7 @@ mod tests {
                 native
                     .geo_transform()
                     .grid_to_spatial_bounds(&recorded.spatial_bounds()),
-                produced.geo_transform().grid_to_spatial_bounds(&query),
+                produced.grid_to_spatial_bounds(&query),
                 "overview level {overview_level:?}"
             );
         }

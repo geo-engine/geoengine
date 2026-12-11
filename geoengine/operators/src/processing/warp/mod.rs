@@ -362,8 +362,10 @@ impl<O: InitializedRasterOperator> InitializedWarp<O> {
             in_spatial_grid: in_descriptor
                 .spatial_grid_descriptor()
                 .tiling_grid_definition()
-                .to_spatial_grid(),
-            out_spatial_grid: out_grid.tiling_grid_definition().to_spatial_grid(),
+                .tiling_spatial_grid_definition(),
+            out_spatial_grid: out_grid
+                .tiling_grid_definition()
+                .tiling_spatial_grid_definition(),
             poles: if source_srs == target_srs {
                 PoleBounds::none()
             } else {
@@ -1054,24 +1056,24 @@ mod tests {
             Coordinate2D::new(0.5, 0.5)
         );
         // each output pixel center lies on a corner of four input pixels and takes the one below and
-        // to the right of it, so the values move up by one row; the tiles start at the new origin
+        // to the right of it, so the values move up by one row
         assert_raster_tiles_eq_ascii(
             &tiles,
             &AsciiRasterTiles::new(indoc! {"
                 [0, 10)
                 +----------+----------+----------+
-                |  _  _  0 |  1  2  3 |  4  5  _ |
                 |  _  _ 10 | 11 12 13 | 14 15  _ |
                 |  _  _ 20 | 21 22 23 | 24 25  _ |
-                +----------+----------+----------+
                 |  _  _ 30 | 31 32 33 | 34 35  _ |
+                +----------+----------+----------+
                 |  _  _ 40 | 41 42 43 | 44 45  _ |
                 |  _  _ 50 | 51 52 53 | 54 55  _ |
+                |  _  _  _ |  _  _  _ |  _  _  _ |
                 +----------+----------+----------+
             "})
             .tile_origin([-2, -1])
             .geo_transform(GeoTransform::new_unchecked(
-                Coordinate2D::new(0.5, 0.5),
+                Coordinate2D::new(0.5, -0.5),
                 1.,
                 -1.,
             )),
@@ -1218,7 +1220,7 @@ mod tests {
                 .result_descriptor()
                 .spatial_grid
                 .tiling_grid_definition()
-                .geo_transform
+                .tiling_geo_transform()
                 .coordinate_to_grid_idx_2d((1_113_195., 6_446_276.).into())
                 .0;
             let [min_y, min_x] =
@@ -1354,7 +1356,7 @@ mod tests {
             .result_descriptor()
             .spatial_grid
             .tiling_grid_definition()
-            .pixel_bounds;
+            .tiling_grid_bounds();
         let [center_y, center_x] = [0, 1].map(|axis| {
             (grid.min_index().0[axis] + grid.max_index().0[axis]).div_euclid(2 * 512) * 512
         });
@@ -1431,7 +1433,7 @@ mod tests {
                 .result_descriptor()
                 .spatial_grid
                 .tiling_grid_definition()
-                .geo_transform;
+                .tiling_geo_transform();
             let pole =
                 tiling_geo_transform.coordinate_to_grid_idx_2d((2_000_000., 2_000_000.).into());
             // the pixels around the pole, in up to four tiles
@@ -1516,7 +1518,7 @@ mod tests {
                     .result_descriptor()
                     .spatial_grid
                     .tiling_grid_definition()
-                    .to_spatial_grid();
+                    .tiling_spatial_grid_definition();
                 let bounds = grid.spatial_partition();
                 let pole_y = if sign > 0. {
                     bounds.upper_left().y
@@ -2274,7 +2276,7 @@ mod tests {
             .result_descriptor()
             .spatial_grid
             .tiling_grid_definition()
-            .geo_transform;
+            .tiling_geo_transform();
         let [min_y, min_x] = out_geo_transform
             .coordinate_to_grid_idx_2d(
                 expected_geo_transform.grid_idx_to_pixel_center_coordinate_2d([0, 0].into()),

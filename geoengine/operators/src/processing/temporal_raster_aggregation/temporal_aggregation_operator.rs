@@ -294,7 +294,9 @@ where
         );
 
         let grid_desc = self.result_descriptor.spatial_grid_descriptor();
-        let tiling_strategy = grid_desc.tiling_grid_definition().tiling_strategy();
+        let tiling_strategy = grid_desc
+            .tiling_grid_definition()
+            .generate_data_tiling_strategy();
 
         let time_stream: std::pin::Pin<
             Box<

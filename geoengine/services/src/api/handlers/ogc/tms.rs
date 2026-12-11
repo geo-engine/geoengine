@@ -179,7 +179,7 @@ mod tests {
     use actix_web::{http::header, test::TestRequest};
     use actix_web_httpauth::headers::authorization::Bearer;
     use float_cmp::assert_approx_eq;
-    use geoengine_datatypes::raster::{GridShape2D, TilingGrid};
+    use geoengine_datatypes::raster::{GridShape2D, TilingSpatialGridDefinition};
     use geoengine_operators::engine::RasterResultDescriptor;
     use ogcapi_types::{
         common::Crs,
@@ -259,15 +259,15 @@ mod tests {
         execution_context: &ExecutionContextImpl<PostgresDb<NoTls>>,
         descriptor: &RasterResultDescriptor,
     ) -> GridShape2D {
-        let tiling_grid = TilingGrid::from_spatial_grid(
+        let tiling_grid = TilingSpatialGridDefinition::new(
             descriptor.spatial_grid_descriptor().spatial_grid,
             execution_context.tiling_specification().tile_size,
         );
 
-        let tiling_strategy = tiling_grid.tiling_strategy();
+        let tiling_strategy = tiling_grid.generate_data_tiling_strategy();
 
         let (x_indices, y_indices) = tiling_strategy
-            .tile_idx_iterator_from_grid_bounds(tiling_grid.pixel_bounds)
+            .tile_idx_iterator_from_grid_bounds(tiling_grid.tiling_grid_bounds())
             .fold(
                 (HashSet::<isize>::new(), HashSet::<isize>::new()),
                 |acc, tile_idx| {

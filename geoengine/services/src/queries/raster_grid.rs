@@ -94,7 +94,7 @@ pub async fn raster_grid<C: SessionContext>(
         .result_descriptor
         .spatial_grid_descriptor()
         .tiling_grid_definition()
-        .to_spatial_grid()
+        .tiling_spatial_grid_definition()
         .spatial_bounds_to_compatible_spatial_grid(query.bounds)
         .grid_bounds();
 
@@ -185,7 +185,7 @@ fn misses_data(
     let intersects_space = result_descriptor
         .spatial_grid
         .tiling_grid_definition()
-        .pixel_bounds
+        .tiling_grid_bounds()
         .intersects(&grid_bounds);
 
     if !intersects_time || !intersects_space {

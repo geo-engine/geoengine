@@ -5,10 +5,10 @@ use futures::StreamExt;
 use geoengine_datatypes::{
     dataset::DataProviderId,
     primitives::{BandSelection, DateTime, RasterQueryRectangle, SpatialPartition2D, TimeInterval},
-    raster::{GridBoundingBox2D, GridBounds, SpatialGridDefinition, TilingGrid},
+    raster::{GridBoundingBox2D, GridBounds, SpatialGridDefinition},
     util::Identifier,
 };
-use geoengine_operators::engine::{ExecutionContext, ProcessingGraphOperatorPath};
+use geoengine_operators::engine::ProcessingGraphOperatorPath;
 use geoengine_services::{
     api::model::services::StacDataProviderDefinition as ApiStacDataProviderDefinition,
     contexts::{ApplicationContext, PostgresContext, SessionContext},
@@ -142,15 +142,12 @@ async fn run_profile_query(
     )
     .context("creating query bounds")?;
 
-    let full_query_grid = TilingGrid::from_spatial_grid(
-        initialized
-            .result_descriptor()
-            .spatial_grid_descriptor()
-            .spatial_grid,
-        execution_ctx.tiling_specification().tile_size,
-    )
-    .to_spatial_grid()
-    .spatial_bounds_to_compatible_spatial_grid(query_bounds);
+    let full_query_grid = initialized
+        .result_descriptor()
+        .spatial_grid_descriptor()
+        .tiling_grid_definition()
+        .tiling_spatial_grid_definition()
+        .spatial_bounds_to_compatible_spatial_grid(query_bounds);
 
     // Clamp to a single tile: use only the top-left tile index from the computed grid
     let single_tile_idx = full_query_grid.grid_bounds().min_index();

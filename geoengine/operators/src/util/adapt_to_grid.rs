@@ -818,8 +818,8 @@ mod tests {
 
         let tiling = wrapped.result_descriptor.tiling_grid_definition();
         let first_tile = tiling
-            .tiling_strategy()
-            .tile_information_iterator_from_pixel_bounds(tiling.pixel_bounds)
+            .generate_data_tiling_strategy()
+            .tile_information_iterator_from_pixel_bounds(tiling.tiling_grid_bounds())
             .next()
             .unwrap();
         let processor = wrapped

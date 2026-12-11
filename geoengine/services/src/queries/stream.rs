@@ -46,7 +46,7 @@ pub async fn raster_stream<C: SessionContext>(
     let query_bounds = initialized_operator
         .result_descriptor()
         .tiling_grid_definition()
-        .geo_transform
+        .tiling_geo_transform()
         .spatial_to_grid_bounds(&spatial_bounds);
     let query_rectangle = RasterQueryRectangle::new(query_bounds, time_interval, bands);
 

@@ -16,7 +16,6 @@ use crate::{
 use async_trait::async_trait;
 use geoengine_datatypes::error::ErrorSource;
 use geoengine_datatypes::primitives::{BandSelection, TimeInterval};
-use geoengine_datatypes::raster::TilingGrid;
 use geoengine_datatypes::spatial_reference::SpatialReference;
 use geoengine_datatypes::util::Identifier;
 use geoengine_operators::call_on_generic_raster_processor_gdal_types;
@@ -134,8 +133,8 @@ impl<C: SessionContext> RasterDatasetFromProcessingGraphTask<C> {
         let query_rect = if let Some(sq) = self.info.query {
             let grid_bounds = result_descriptor
                 .spatial_grid_descriptor()
-                .spatial_grid
-                .geo_transform
+                .tiling_grid_definition()
+                .tiling_geo_transform()
                 .spatial_to_grid_bounds(&sq.spatial_bounds.into());
 
             geoengine_datatypes::primitives::RasterQueryRectangle::new(
@@ -145,9 +144,8 @@ impl<C: SessionContext> RasterDatasetFromProcessingGraphTask<C> {
             )
         } else {
             let grid_bounds = result_descriptor
-                .spatial_grid_descriptor()
-                .spatial_grid
-                .grid_bounds;
+                .tiling_grid_definition()
+                .tiling_grid_bounds();
 
             let qt = result_descriptor.time.bounds.ok_or(
                 crate::error::Error::LayerResultDescriptorMissingFields {
@@ -324,16 +322,12 @@ async fn create_dataset<C: SessionContext>(
         .end();
     let result_time_interval = TimeInterval::new(first_start, last_end)?;
 
-    let source_tiling_grid = origin_result_descriptor
-        .spatial_grid_descriptor()
-        .tiling_grid_definition();
-    let query_tiling_grid = TilingGrid {
-        pixel_bounds: query_rectangle.spatial_bounds(),
-        ..source_tiling_grid
-    };
+    let source_tiling_spatial_grid = origin_result_descriptor.tiling_grid_definition();
+    let query_tiling_spatial_grid =
+        source_tiling_spatial_grid.with_other_bounds(query_rectangle.spatial_bounds());
     let result_descriptor_bounds = origin_result_descriptor
         .spatial_grid_descriptor()
-        .intersection_with_tiling_grid(&query_tiling_grid)
+        .intersection_with_tiling_grid(&query_tiling_spatial_grid)
         .ok_or(error::Error::EmptyDatasetCannotBeImported)?; // TODO: maybe allow empty datasets?
 
     // TODO: this is not how it is intended to work with the spatial grid descriptor. The source should propably not need that defined in its params since it can be derived from the dataset!

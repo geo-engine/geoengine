@@ -63,7 +63,7 @@ where
 {
     let result_descriptor = processor.raster_result_descriptor(); // TODO: we can now push the "real" data bounds to the GTiff?
     let tiling_grid_def = result_descriptor.tiling_grid_definition();
-    let tiling_strategy = tiling_grid_def.tiling_strategy();
+    let tiling_strategy = tiling_grid_def.generate_data_tiling_strategy();
 
     let band_order = band_order.unwrap_or_else(|| query_rect.attributes().as_vec());
     let geotiff_band_positions = geotiff_band_positions(query_rect.attributes(), &band_order)?;
@@ -489,7 +489,7 @@ where
         .result_descriptor()
         .spatial_grid_descriptor()
         .tiling_grid_definition()
-        .tiling_strategy();
+        .generate_data_tiling_strategy();
 
     // TODO: create file path if it doesn't exist
 
@@ -1233,14 +1233,13 @@ mod tests {
         BandSelection, CacheHint, DateTime, Duration, SpatialPartition2D, TimeInterval,
     };
     use geoengine_datatypes::raster::{
-        Grid, GridBoundingBox2D, RasterDataType, TilingSpecification,
+        Grid, GridBoundingBox2D, RasterDataType, TileIdx, TilingSpecification,
     };
     use geoengine_datatypes::test_data;
     use geoengine_datatypes::util::test::TestDefault;
     use geoengine_datatypes::util::{ImageFormat, assert_image_equals_with_format};
 
     use super::*;
-    use geoengine_datatypes::raster::TileIdx;
 
     #[tokio::test]
     async fn geotiff_with_no_data_from_stream() {
@@ -1253,6 +1252,7 @@ mod tests {
 
         let gdal_source = GdalSourceProcessor::<u8>::new_no_overview(
             metadata.result_descriptor.clone(),
+            ctx.tiling_specification(),
             Box::new(metadata),
         );
 
@@ -1303,6 +1303,7 @@ mod tests {
 
         let gdal_source = GdalSourceProcessor::<u8>::new_no_overview(
             metadata.result_descriptor.clone(),
+            ctx.tiling_specification(),
             Box::new(metadata),
         );
 
@@ -1348,6 +1349,7 @@ mod tests {
 
         let gdal_source = GdalSourceProcessor::<u8>::new_no_overview(
             metadata.result_descriptor.clone(),
+            ctx.tiling_specification(),
             Box::new(metadata),
         );
 
@@ -1398,6 +1400,7 @@ mod tests {
 
         let gdal_source = GdalSourceProcessor::<u8>::new_no_overview(
             metadata.result_descriptor.clone(),
+            ctx.tiling_specification(),
             Box::new(metadata),
         );
 
@@ -1450,6 +1453,7 @@ mod tests {
 
         let gdal_source = GdalSourceProcessor::<u8>::new_no_overview(
             metadata.result_descriptor.clone(),
+            ctx.tiling_specification(),
             Box::new(metadata),
         );
 
@@ -1502,6 +1506,7 @@ mod tests {
 
         let gdal_source = GdalSourceProcessor::<u8>::new_no_overview(
             metadata.result_descriptor.clone(),
+            ctx.tiling_specification(),
             Box::new(metadata),
         );
 
@@ -1574,6 +1579,7 @@ mod tests {
 
         let gdal_source = GdalSourceProcessor::<u8>::new_no_overview(
             metadata.result_descriptor.clone(),
+            ctx.tiling_specification(),
             Box::new(metadata),
         );
 
@@ -1614,6 +1620,7 @@ mod tests {
 
         let gdal_source = GdalSourceProcessor::<u8>::new_no_overview(
             metadata.result_descriptor.clone(),
+            ctx.tiling_specification(),
             Box::new(metadata),
         );
 
@@ -1719,6 +1726,7 @@ mod tests {
 
         let gdal_source = GdalSourceProcessor::<u8>::new_no_overview(
             metadata.result_descriptor.clone(),
+            ctx.tiling_specification(),
             Box::new(metadata),
         );
 
@@ -1770,7 +1778,7 @@ mod tests {
             .result_descriptor
             .spatial_grid_descriptor()
             .tiling_grid_definition()
-            .tiling_strategy();
+            .generate_data_tiling_strategy();
 
         let file_path = PathBuf::from(format!("/vsimem/{}/", uuid::Uuid::new_v4()));
         let mut dataset_holder: GdalDatasetHolder<u8> = GdalDatasetHolder::new_with_tiling_strat(
@@ -1828,11 +1836,12 @@ mod tests {
         let query_grid_bounds = metadata
             .result_descriptor
             .tiling_grid_definition()
-            .geo_transform
+            .tiling_geo_transform()
             .spatial_to_grid_bounds(&query_bbox);
 
         let gdal_source = GdalSourceProcessor::<u8>::new_no_overview(
             metadata.result_descriptor.clone(),
+            ctx.tiling_specification(),
             Box::new(metadata),
         );
 
@@ -2045,6 +2054,7 @@ mod tests {
 
         let gdal_source = GdalSourceProcessor::<u8>::new_no_overview(
             metadata.result_descriptor.clone(),
+            ctx.tiling_specification(),
             Box::new(metadata),
         );
 

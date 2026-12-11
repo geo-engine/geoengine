@@ -133,7 +133,7 @@ where
 
         let pixel_bounds = rd
             .tiling_grid_definition()
-            .geo_transform
+            .tiling_geo_transform()
             .bounding_box_2d_to_intersecting_grid_bounds(&spatial_bounds);
 
         let query = RasterQueryRectangle::new(
