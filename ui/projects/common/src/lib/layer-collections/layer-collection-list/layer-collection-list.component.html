@@ -1,3 +1,7 @@
+@if (showDescription() && description(); as description) {
+    <p class="collection-description">{{ description }}</p>
+}
+
 <cdk-virtual-scroll-viewport [itemSize]="itemSizePx" (scrolledIndexChange)="onScrolledIndexChange($event)">
     <mat-nav-list>
         <ng-container *cdkVirtualFor="let item of items().items(); trackBy: trackById">

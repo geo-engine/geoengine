@@ -1,7 +1,37 @@
 @use '@angular/material' as mat;
 
+:host {
+    display: flex;
+    flex-direction: column;
+}
+
+// a box with the description of the collection between the breadcrumbs and the items, e.g. how a data connector accesses its data source
+.collection-description {
+    flex-shrink: 0;
+    // centers a single line in the minimal height
+    display: flex;
+    align-items: center;
+    box-sizing: border-box;
+    min-height: 48px;
+    // as wide as the items; with the padding below the breadcrumbs, as far from them as from the first item below
+    margin: 0.375rem 0.5rem 0;
+    // the text starts in the column of the icons of the items
+    padding: 0.75rem;
+    border-radius: var(--mat-sys-corner-large);
+    background: var(--mat-sys-surface-container-high);
+    color: var(--mat-sys-on-surface-variant);
+    font-size: var(--mat-list-list-item-supporting-text-size, 0.875rem);
+    line-height: 1.25rem;
+    letter-spacing: var(--mat-list-list-item-supporting-text-tracking, normal);
+    overflow-wrap: anywhere;
+    // takes the width of the list instead of widening the grid of the navigation around it
+    contain: inline-size;
+}
+
 cdk-virtual-scroll-viewport {
     height: 100%;
+    // shrinks to make room for the description
+    min-height: 0;
 }
 
 :host ::ng-deep .cdk-virtual-scroll-content-wrapper {
@@ -105,10 +135,10 @@ mat-list-item {
             letter-spacing: var(--mat-list-list-item-supporting-text-tracking, normal);
         }
     }
+}
 
-    .secondary-text {
-        color: var(--mat-sys-on-surface-variant);
-    }
+.secondary-text {
+    color: var(--mat-sys-on-surface-variant);
 }
 
 .selected {

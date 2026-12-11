@@ -14,6 +14,7 @@ use crate::{
             add_datasets_from_directory, add_layer_collections_from_directory,
             add_layers_from_directory, add_providers_from_directory,
         },
+        external::DataConnectorSession,
         provider_registry::DataConnectorRegistry,
     },
     machine_learning::error::MachineLearningError,
@@ -21,7 +22,7 @@ use crate::{
     queries::read_status::{ProcessingGraphReadStatus, ReadStatusRegistry},
     quota::{ComputationId, QuotaTrackingFactory, initialize_quota_tracking},
     tasks::{SimpleTaskManagerContext, TypedTaskManagerBackend, UserTaskManager},
-    users::{OidcManager, UserAuth, UserSession},
+    users::{OidcManager, UserAuth, UserId, UserSession, oidc_access_token_of_session},
 };
 use async_trait::async_trait;
 use bb8_postgres::{
@@ -43,6 +44,7 @@ use geoengine_operators::{
     source::gdal_worker_process::{GdalProcessPool, GdalProcessPoolAccess},
     util::create_rayon_thread_pool,
 };
+use oauth2::AccessToken;
 use rayon::ThreadPool;
 use snafu::ResultExt;
 use std::{path::PathBuf, sync::Arc};
@@ -162,6 +164,7 @@ where
             provider_registry.clone(),
             stac_request_registry.clone(),
             gdal_process_pool.clone(),
+            OidcManager::default(),
         );
         let quota = initialize_quota_tracking(
             quota_config.mode,
@@ -243,6 +246,7 @@ where
             provider_registry.clone(),
             stac_request_registry.clone(),
             gdal_process_pool.clone(),
+            OidcManager::default(),
         );
         let quota = initialize_quota_tracking(
             quota_config.mode,
@@ -336,6 +340,7 @@ where
             provider_registry.clone(),
             stac_request_registry.clone(),
             gdal_process_pool.clone(),
+            OidcManager::default(),
         );
         let quota = initialize_quota_tracking(
             quota_config.mode,
@@ -603,6 +608,7 @@ where
             self.context.provider_registry.clone(),
             self.context.stac_request_registry.clone(),
             self.context.gdal_process_pool.clone(),
+            self.context.oidc_manager.clone(),
         )
     }
 
@@ -702,6 +708,7 @@ where
     pub(crate) provider_registry: Arc<DataConnectorRegistry>,
     pub(crate) stac_request_registry: StacRequestRegistry,
     pub(crate) gdal_process_pool: Arc<GdalProcessPool>,
+    pub(crate) oidc_manager: OidcManager,
 }
 
 impl<Tls> PostgresDb<Tls>
@@ -717,6 +724,7 @@ where
         provider_registry: Arc<DataConnectorRegistry>,
         stac_request_registry: StacRequestRegistry,
         gdal_process_pool: Arc<GdalProcessPool>,
+        oidc_manager: OidcManager,
     ) -> Self {
         Self {
             conn_pool,
@@ -724,6 +732,7 @@ where
             provider_registry,
             stac_request_registry,
             gdal_process_pool,
+            oidc_manager,
         }
     }
 
@@ -766,6 +775,27 @@ where
     <Tls as MakeTlsConnect<Socket>>::TlsConnect: Send,
     <<Tls as MakeTlsConnect<Socket>>::TlsConnect as TlsConnect<Socket>>::Future: Send,
 {
+}
+
+#[async_trait]
+impl<Tls> DataConnectorSession for PostgresDb<Tls>
+where
+    Tls: MakeTlsConnect<Socket> + Clone + Send + Sync + 'static + std::fmt::Debug,
+    <Tls as MakeTlsConnect<Socket>>::Stream: Send + Sync,
+    <Tls as MakeTlsConnect<Socket>>::TlsConnect: Send,
+    <<Tls as MakeTlsConnect<Socket>>::TlsConnect as TlsConnect<Socket>>::Future: Send,
+{
+    fn session_id(&self) -> SessionId {
+        self.session.id
+    }
+
+    fn user_id(&self) -> UserId {
+        self.session.user.id
+    }
+
+    async fn oidc_access_token(&self) -> Result<Option<AccessToken>> {
+        oidc_access_token_of_session(&self.conn_pool, &self.oidc_manager, self.session.id).await
+    }
 }
 
 #[cfg(test)]

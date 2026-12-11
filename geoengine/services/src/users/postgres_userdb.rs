@@ -8,7 +8,7 @@ use crate::{
     users::{
         SessionTokenStore, StoredOidcTokens, User, UserCredentials, UserDb, UserId, UserInfo,
         UserRegistration, UserSession,
-        oidc::{FlatMaybeEncryptedOidcTokens, OidcTokens, UserClaims},
+        oidc::{FlatMaybeEncryptedOidcTokens, OidcManager, OidcTokens, UserClaims},
         userdb::{
             Bb8RoleDbError, CannotRevokeRoleThatIsNotAssignedRoleDbError, PermissionDbRoleDbError,
             PostgresRoleDbError, RoleDb, RoleDbError, RoleIdDoesNotExistRoleDbError, UserAuth,
@@ -18,7 +18,8 @@ use crate::{
 };
 use async_trait::async_trait;
 use bb8_postgres::{
-    tokio_postgres::Socket, tokio_postgres::tls::MakeTlsConnect, tokio_postgres::tls::TlsConnect,
+    PostgresConnectionManager, bb8::Pool, tokio_postgres::Socket,
+    tokio_postgres::tls::MakeTlsConnect, tokio_postgres::tls::TlsConnect,
 };
 use geoengine_operators::meta::quota::ComputationUnit;
 use oauth2::AccessToken;
@@ -500,129 +501,153 @@ where
         session: SessionId,
         tx: &Transaction<'_>,
     ) -> Result<StoredOidcTokens> {
-        let stmt = tx
-            .prepare(
-                "
-            SELECT
-                refresh_token,
-                refresh_token_encryption_nonce
-            FROM
-                oidc_session_tokens
-            WHERE session_id = $1 AND refresh_token IS NOT NULL;",
-            )
-            .await?;
-
-        let rows = tx.query_opt(&stmt, &[&session]).await?;
-
-        if let Some(refresh_string) = rows {
-            let string_field_and_nonce = MaybeEncryptedBytes {
-                value: refresh_string.get(0),
-                nonce: refresh_string.get(1),
-            };
-
-            let refresh_token = self
-                .oidc_manager()
-                .maybe_decrypt_refresh_token(string_field_and_nonce)?;
-
-            let oidc_manager = self.oidc_manager();
-
-            let oidc_tokens = oidc_manager
-                .get_client()
-                .await?
-                .refresh_access_token(refresh_token)
-                .await?;
-
-            let flat_tokens: FlatMaybeEncryptedOidcTokens = self
-                .oidc_manager()
-                .maybe_encrypt_tokens(&oidc_tokens)?
-                .into();
-
-            let update_session_tokens = tx.prepare("
-                UPDATE
-                    oidc_session_tokens
-                SET
-                    access_token = $2, access_token_encryption_nonce = $3, access_token_valid_until = CURRENT_TIMESTAMP + make_interval(secs:=$4), refresh_token = $5, refresh_token_encryption_nonce = $6
-                WHERE
-                    session_id = $1;",
-
-            ).await?;
-
-            tx.execute(
-                &update_session_tokens,
-                &[
-                    &session,
-                    &flat_tokens.access_token_value,
-                    &flat_tokens.access_token_nonce,
-                    &(oidc_tokens.expires_in.num_seconds() as f64),
-                    &flat_tokens.refresh_token_value,
-                    &flat_tokens.refresh_token_nonce,
-                ],
-            )
-            .await?;
-
-            let expiration = tx
-                .query_one(
-                    "
-                    UPDATE
-                        sessions
-                    SET
-                        valid_until = CURRENT_TIMESTAMP + make_interval(secs:=$2)
-                    WHERE
-                        id = $1
-                    RETURNING
-                        valid_until;
-                    ",
-                    &[&session, &(oidc_tokens.expires_in.num_seconds() as f64)],
-                )
-                .await?
-                .get(0);
-
-            return Ok(StoredOidcTokens {
-                oidc_tokens,
-                db_valid_until: expiration,
-            });
-        }
-
-        Err(Error::InvalidSession)
+        refresh_oidc_session_tokens(self.oidc_manager(), session, tx).await
     }
 
     async fn get_access_token(&self, session: SessionId) -> Result<AccessToken> {
-        let mut conn = self.pool.get().await?;
+        oidc_access_token_of_session(&self.pool, self.oidc_manager(), session)
+            .await?
+            .ok_or(Error::InvalidSession)
+    }
+}
 
-        let tx = conn.build_transaction().start().await?;
+/// Refreshes the identity provider tokens of the session and extends the session accordingly.
+pub(crate) async fn refresh_oidc_session_tokens(
+    oidc_manager: &OidcManager,
+    session: SessionId,
+    tx: &Transaction<'_>,
+) -> Result<StoredOidcTokens> {
+    let stmt = tx
+        .prepare(
+            "
+        SELECT
+            refresh_token,
+            refresh_token_encryption_nonce
+        FROM
+            oidc_session_tokens
+        WHERE session_id = $1 AND refresh_token IS NOT NULL;",
+        )
+        .await?;
 
-        let stmt = tx
-            .prepare(
-                "
-            SELECT
-                access_token,
-                access_token_encryption_nonce
-            FROM
-                oidc_session_tokens
-            WHERE session_id = $1 AND (CURRENT_TIMESTAMP < access_token_valid_until);",
-            )
-            .await?;
+    let rows = tx.query_opt(&stmt, &[&session]).await?;
 
-        let rows = tx.query_opt(&stmt, &[&session]).await?;
-
-        let access_token = if let Some(token_row) = rows {
-            let string_field_and_nonce = MaybeEncryptedBytes {
-                value: token_row.get(0),
-                nonce: token_row.get(1),
-            };
-            self.oidc_manager()
-                .maybe_decrypt_access_token(string_field_and_nonce)?
-        } else {
-            self.refresh_oidc_session_tokens(session, &tx)
-                .await?
-                .oidc_tokens
-                .access
+    if let Some(refresh_string) = rows {
+        let string_field_and_nonce = MaybeEncryptedBytes {
+            value: refresh_string.get(0),
+            nonce: refresh_string.get(1),
         };
 
-        tx.commit().await?;
+        let refresh_token = oidc_manager.maybe_decrypt_refresh_token(string_field_and_nonce)?;
 
-        Ok(access_token)
+        let oidc_tokens = oidc_manager
+            .get_client()
+            .await?
+            .refresh_access_token(refresh_token)
+            .await?;
+
+        let flat_tokens: FlatMaybeEncryptedOidcTokens =
+            oidc_manager.maybe_encrypt_tokens(&oidc_tokens)?.into();
+
+        let update_session_tokens = tx.prepare("
+            UPDATE
+                oidc_session_tokens
+            SET
+                access_token = $2, access_token_encryption_nonce = $3, access_token_valid_until = CURRENT_TIMESTAMP + make_interval(secs:=$4), refresh_token = $5, refresh_token_encryption_nonce = $6
+            WHERE
+                session_id = $1;",
+
+        ).await?;
+
+        tx.execute(
+            &update_session_tokens,
+            &[
+                &session,
+                &flat_tokens.access_token_value,
+                &flat_tokens.access_token_nonce,
+                &(oidc_tokens.expires_in.num_seconds() as f64),
+                &flat_tokens.refresh_token_value,
+                &flat_tokens.refresh_token_nonce,
+            ],
+        )
+        .await?;
+
+        let expiration = tx
+            .query_one(
+                "
+                UPDATE
+                    sessions
+                SET
+                    valid_until = CURRENT_TIMESTAMP + make_interval(secs:=$2)
+                WHERE
+                    id = $1
+                RETURNING
+                    valid_until;
+                ",
+                &[&session, &(oidc_tokens.expires_in.num_seconds() as f64)],
+            )
+            .await?
+            .get(0);
+
+        return Ok(StoredOidcTokens {
+            oidc_tokens,
+            db_valid_until: expiration,
+        });
     }
+
+    Err(Error::InvalidSession)
+}
+
+/// Returns the identity provider's access token of the session, refreshing it if it expired.
+///
+/// Returns `None` if the session was not created by an OIDC login, e.g. anonymous sessions.
+pub(crate) async fn oidc_access_token_of_session<Tls>(
+    pool: &Pool<PostgresConnectionManager<Tls>>,
+    oidc_manager: &OidcManager,
+    session: SessionId,
+) -> Result<Option<AccessToken>>
+where
+    Tls: MakeTlsConnect<Socket> + Clone + Send + Sync + 'static + std::fmt::Debug,
+    <Tls as MakeTlsConnect<Socket>>::Stream: Send + Sync,
+    <Tls as MakeTlsConnect<Socket>>::TlsConnect: Send,
+    <<Tls as MakeTlsConnect<Socket>>::TlsConnect as TlsConnect<Socket>>::Future: Send,
+{
+    let mut conn = pool.get().await?;
+
+    let tx = conn.build_transaction().start().await?;
+
+    let row = tx
+        .query_opt(
+            "
+            SELECT
+                access_token,
+                access_token_encryption_nonce,
+                CURRENT_TIMESTAMP < access_token_valid_until
+            FROM
+                oidc_session_tokens
+            WHERE session_id = $1;",
+            &[&session],
+        )
+        .await?;
+
+    let Some(row) = row else {
+        return Ok(None);
+    };
+
+    let access_token = if row.get::<_, bool>(2) {
+        oidc_manager.maybe_decrypt_access_token(MaybeEncryptedBytes {
+            value: row.get(0),
+            nonce: row.get(1),
+        })?
+    } else {
+        refresh_oidc_session_tokens(oidc_manager, session, &tx)
+            .await?
+            .oidc_tokens
+            .access
+    };
+
+    tx.commit().await?;
+
+    Ok(Some(access_token))
 }
 
 #[async_trait]
