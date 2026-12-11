@@ -90,6 +90,7 @@ impl RasterOperator for RasterStacker {
         let first_spatial_grid = in_descriptors[0].spatial_grid_descriptor();
         let mut result_grid = first_spatial_grid.spatial_grid;
         let output_origin = result_grid.geo_transform().origin_coordinate;
+        let mut aligned_grids = Vec::with_capacity(in_descriptors.len());
 
         for (idx, descriptor) in in_descriptors.iter().enumerate() {
             let aligned_grid = descriptor
@@ -106,6 +107,7 @@ impl RasterOperator for RasterStacker {
                     index: idx,
                 },
             )?;
+            aligned_grids.push(aligned_grid);
         }
 
         // the largest tile size, the first of equal areas: each of its tiles is read once, the
@@ -122,7 +124,28 @@ impl RasterOperator for RasterStacker {
                 }
             })
             .expect("there must be at least one input");
+        // a source only if all inputs are sources of the same grid, with their common overview levels
         let result_spatial_grid = SpatialGridDescriptor::new_source(result_grid, tile_size);
+        let result_spatial_grid = if in_descriptors
+            .iter()
+            .all(|descriptor| descriptor.spatial_grid.is_source())
+            && aligned_grids
+                .iter()
+                .all(|grid| grid.grid_bounds() == result_grid.grid_bounds())
+        {
+            let max_overview_level = first_spatial_grid.max_overview_level();
+            result_spatial_grid.with_max_overview_level(
+                in_descriptors
+                    .iter()
+                    .all(|descriptor| {
+                        descriptor.spatial_grid.max_overview_level() == max_overview_level
+                    })
+                    .then_some(max_overview_level)
+                    .flatten(),
+            )
+        } else {
+            result_spatial_grid.as_derived()
+        };
 
         let time = in_descriptors.iter().skip(1).map(|rd| rd.time).fold(
             in_descriptors
@@ -731,6 +754,62 @@ mod tests {
                 "})
             .tile_origin([-1, 0]),
         );
+    }
+
+    /// Only a stack of sources on the same grid is a source, see [`SpatialGridDescriptor::is_source`].
+    #[tokio::test]
+    async fn it_is_a_source_only_if_all_inputs_are_sources_on_the_same_grid() {
+        let input = |grid: SpatialGridDescriptor| {
+            MockRasterSource {
+                params: MockRasterSourceParams {
+                    data: Vec::<RasterTile2D<u8>>::new(),
+                    result_descriptor: RasterResultDescriptor {
+                        data_type: RasterDataType::U8,
+                        spatial_reference: SpatialReference::epsg_4326().into(),
+                        time: TimeDescriptor::new_irregular(None),
+                        spatial_grid: grid,
+                        bands: RasterBandDescriptors::new_single_band(),
+                    },
+                },
+            }
+            .typed()
+        };
+        let grid = |max_x: isize| {
+            SpatialGridDescriptor::source_from_parts(
+                GeoTransform::test_default(),
+                GridBoundingBox2D::new([-2, 0], [-1, max_x]).unwrap(),
+                TileSize::new_unchecked(2, 2),
+            )
+            .with_max_overview_level(std::num::NonZeroU32::new(4))
+        };
+        let exe_ctx = MockExecutionContext::test_default();
+
+        for (inputs, is_source) in [
+            (vec![grid(3), grid(3)], true),
+            (vec![grid(3), grid(5)], false),
+            (vec![grid(3), grid(3).as_derived()], false),
+        ] {
+            let stacked = RasterStacker {
+                params: RasterStackerParams {
+                    rename_bands: RenameBands::Default,
+                },
+                sources: MultipleRasterSources {
+                    rasters: inputs.into_iter().map(input).collect(),
+                },
+            }
+            .typed()
+            .initialize(ProcessingGraphOperatorPath::initialize_root(), &exe_ctx)
+            .await
+            .unwrap()
+            .result_descriptor()
+            .spatial_grid;
+
+            assert_eq!(stacked.is_source(), is_source, "{stacked:?}");
+            assert_eq!(
+                stacked.max_overview_level(),
+                std::num::NonZeroU32::new(4).filter(|_| is_source)
+            );
+        }
     }
 
     #[tokio::test]
