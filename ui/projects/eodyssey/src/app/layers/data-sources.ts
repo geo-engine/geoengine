@@ -14,6 +14,8 @@ export interface DataSourceVariant {
     name: string;
     crs: string;
     coverage?: GeographicCoverage;
+    /** Where imagery of this region can be, e.g. including tiles that overlap a UTM zone's edge. Undefined if the catalogue's are unusable. */
+    dataBounds?: GeographicCoverage;
     /** The region collection containing this variant's preset layers. */
     collectionId: string;
 }

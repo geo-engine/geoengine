@@ -131,6 +131,11 @@ describe('LayersComponent', () => {
                         source === 'landsat' ? 84 : epsg >= 32700 ? 0 : 84,
                     ),
                 ],
+                ...((source === 'sentinel' && epsg === 32632
+                    ? [['edv:dataBounds', coverage(4, -1, 14, 85)]]
+                    : source === 'sentinel' && epsg === 32755
+                      ? [['edv:dataBounds', coverage(138, -95, 156, 1)]]
+                      : []) as [string, string][]),
             ],
         });
         const pages: Record<string, unknown[]> = {
@@ -832,6 +837,8 @@ describe('LayersComponent', () => {
         fixture.detectChanges();
         await fixture.whenStable();
         expect(eodysseyLayerService.selectedVariant()?.key).toBe('EPSG:32632');
+        expect(eodysseyLayerService.selectedVariant()?.dataBounds?.getExtent()).toEqual([4, -1, 14, 85]);
+        expect(eodysseyLayerService.selectedVariant()?.coverage?.getExtent()).toEqual([6, 0, 12, 84]);
 
         mapView.setCenter([148.5, -35.5]);
         expect(eodysseyLayerService.selectedVariant()?.key).toBe('EPSG:32632');
@@ -839,10 +846,15 @@ describe('LayersComponent', () => {
         fixture.detectChanges();
         await fixture.whenStable();
         expect(eodysseyLayerService.selectedVariant()?.key).toBe('EPSG:32655');
+        // without data bounds, its imagery can be where its coverage is
+        expect(eodysseyLayerService.selectedVariant()?.dataBounds).toBe(eodysseyLayerService.selectedVariant()?.coverage);
         eodysseyLayerService.setSelectedDataSource('sentinel');
         fixture.detectChanges();
         await fixture.whenStable();
         expect(eodysseyLayerService.selectedVariant()?.key).toBe('EPSG:32755');
+        // data bounds beyond the south pole are unusable, so it is not known where its imagery can be
+        expect(eodysseyLayerService.selectedVariant()?.coverage).toBeDefined();
+        expect(eodysseyLayerService.selectedVariant()?.dataBounds).toBeUndefined();
         expect(setTime).not.toHaveBeenCalled();
         expect(eodysseyLayerService.mapTileLayer()).toBeUndefined();
     });

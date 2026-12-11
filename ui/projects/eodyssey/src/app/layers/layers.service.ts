@@ -366,11 +366,16 @@ export class EOdysseyLayerService {
 
     private loadVariant(item: Extract<CollectionItem, {type: 'collection'}>): DataSourceVariant {
         const crs = requiredProperty(item, 'edv:crs');
+        const properties = getProperties(item);
+        const coverage = parseCoverage(properties.get('edv:coverage'));
+        const dataBounds = properties.get('edv:dataBounds');
         return {
             key: crs,
             name: item.name,
             crs,
-            coverage: parseCoverage(getProperties(item).get('edv:coverage')),
+            coverage,
+            // without data bounds, imagery can be where the coverage is; unusable ones give no notice
+            dataBounds: dataBounds === undefined ? coverage : parseCoverage(dataBounds),
             collectionId: item.id.collectionId,
         };
     }
