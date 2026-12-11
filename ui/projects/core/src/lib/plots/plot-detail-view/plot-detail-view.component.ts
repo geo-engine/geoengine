@@ -21,6 +21,9 @@ export class PlotDetailViewComponent {
     plot = inject<Plot>(MAT_DIALOG_DATA);
 
     readonly matDialogContent = viewChild.required<MatDialogContent, ElementRef<HTMLElement>>(MatDialogContent, {read: ElementRef});
+    private readonly dialogHeader = viewChild.required<DialogHeaderComponent, ElementRef<HTMLElement>>(DialogHeaderComponent, {
+        read: ElementRef,
+    });
 
     // TODO: implement strategy for PNGs
 
@@ -49,6 +52,6 @@ export class PlotDetailViewComponent {
 
     private onResize(): void {
         this.maxWidth.set(window.innerWidth - 2 * LayoutService.remInPx);
-        this.maxHeight.set(window.innerHeight - 2 * LayoutService.remInPx - LayoutService.getToolbarHeightPx());
+        this.maxHeight.set(window.innerHeight - 2 * LayoutService.remInPx - this.dialogHeader().nativeElement.offsetHeight);
     }
 }

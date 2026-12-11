@@ -1,4 +1,4 @@
-<geoengine-sidenav-header>Load Project</geoengine-sidenav-header>
+<geoengine-panel-header>Load Project</geoengine-panel-header>
 <form [formGroup]="form" (ngSubmit)="$event.preventDefault(); load()" fxLayout="column">
     @if ((loading$ | async) === false) {
         <mat-radio-group formControlName="projectId" fxFlex>
@@ -10,7 +10,7 @@
             }
         </mat-radio-group>
     }
-    <button mat-raised-button color="primary" type="submit" [disabled]="(form.statusChanges | async) !== 'VALID'">Load</button>
+    <button mat-flat-button type="submit" [disabled]="(form.statusChanges | async) !== 'VALID'">Load</button>
 </form>
 @if (loading$ | async) {
     <mat-progress-spinner mode="indeterminate"></mat-progress-spinner>

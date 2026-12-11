@@ -443,7 +443,7 @@ function parseContentDispositionFilename(headers) {
 function decodeExtValue(value) {
     const match = value === undefined ? null : /^utf-8'[^']*'(.*)$/i.exec(value);
     try {
-        return match ? decodeURIComponent(match[1]) : undefined;
+        return (match === null || match === void 0 ? void 0 : match[1]) !== undefined ? decodeURIComponent(match[1]) : undefined;
     }
     catch (_a) {
         return undefined;
@@ -455,13 +455,14 @@ function decodeExtValue(value) {
  * backslash escapes resolved, and the first occurrence of a name wins.
  */
 function parseHeaderParameters(value) {
+    var _a, _b;
     const params = new Map();
     const parameter = /(?:^|;)\s*([^=;]+?)\s*=\s*(?:"((?:[^"\\]|\\.)*)"?|([^;]*))/g;
     let match;
     while ((match = parameter.exec(value)) !== null) {
-        const name = match[1].toLowerCase();
+        const name = ((_a = match[1]) !== null && _a !== void 0 ? _a : '').toLowerCase();
         if (!params.has(name)) {
-            params.set(name, match[2] !== undefined ? match[2].replace(/\\(.)/g, '$1') : match[3].trim());
+            params.set(name, match[2] !== undefined ? match[2].replace(/\\(.)/g, '$1') : ((_b = match[3]) !== null && _b !== void 0 ? _b : '').trim());
         }
     }
     return params;

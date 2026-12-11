@@ -1,0 +1,83 @@
+@if (collapsed()) {
+    <button
+        mat-icon-button
+        [class.geoengine-primary]="isAnyActive()"
+        [matMenuTriggerFor]="menu"
+        [attr.aria-label]="menuLabel()"
+        [matTooltip]="menuLabel()"
+        matTooltipPosition="below"
+    >
+        <mat-icon>more_vert</mat-icon>
+    </button>
+    <mat-menu #menu="matMenu">
+        @for (button of buttons(); track button.tooltip) {
+            @let color = button.color ? button.color() : undefined;
+            @let active = isActive(button.panelConfig);
+            <button
+                mat-menu-item
+                [class]="color ? 'geoengine-' + color : ''"
+                [class.active]="active"
+                [attr.aria-current]="active ? 'true' : undefined"
+                (click)="button.panelConfig ? toggleComponent(button.panelConfig) : undefined"
+            >
+                <ng-container *ngTemplateOutlet="buttonIcon; context: {$implicit: button}"></ng-container>
+                <span class="mat-body-medium">{{ text(button.tooltip) }}</span>
+            </button>
+        }
+    </mat-menu>
+} @else {
+    <div class="buttons">
+        @for (button of buttons(); track button.tooltip) {
+            @let color = button.color ? button.color() : buttonColor(button.panelConfig);
+            @let tooltip = text(button.tooltip);
+            @let active = isActive(button.panelConfig);
+            @if (labelled()) {
+                <button
+                    mat-button
+                    class="labelled-button"
+                    [class]="color ? 'geoengine-' + color : ''"
+                    [class.active]="active"
+                    [attr.aria-pressed]="button.panelConfig ? active : undefined"
+                    (click)="button.panelConfig ? toggleComponent(button.panelConfig) : undefined"
+                >
+                    <!-- the icons are direct children, so that the button places them in front of the label -->
+                    @if (button.icon.type === 'icon') {
+                        <mat-icon>{{ text(button.icon.name) }}</mat-icon>
+                    }
+                    @if (button.icon.type === 'svg') {
+                        <mat-icon [svgIcon]="button.icon.name"></mat-icon>
+                    }
+                    @if (button.icon.type === 'loading') {
+                        <mat-spinner diameter="18"></mat-spinner>
+                    }
+                    {{ tooltip }}
+                </button>
+            } @else {
+                <button
+                    mat-icon-button
+                    [class]="color ? 'geoengine-' + color : ''"
+                    [attr.aria-label]="tooltip"
+                    [attr.aria-pressed]="button.panelConfig ? active : undefined"
+                    (click)="button.panelConfig ? toggleComponent(button.panelConfig) : undefined"
+                    [matTooltip]="tooltip"
+                    matTooltipPosition="below"
+                >
+                    <ng-container *ngTemplateOutlet="buttonIcon; context: {$implicit: button}"></ng-container>
+                </button>
+            }
+        }
+    </div>
+}
+
+<ng-template #buttonIcon let-button>
+    <!-- we don't use switch-case because type narrowing is not yet supported: https://github.com/angular/angular/issues/20780 -->
+    @if (button.icon.type === 'icon') {
+        <mat-icon>{{ text(button.icon.name) }}</mat-icon>
+    }
+    @if (button.icon.type === 'svg') {
+        <mat-icon [svgIcon]="button.icon.name"></mat-icon>
+    }
+    @if (button.icon.type === 'loading') {
+        <mat-spinner diameter="24"></mat-spinner>
+    }
+</ng-template>

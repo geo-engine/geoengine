@@ -1,0 +1,34 @@
+<mat-menu #basemapMenu="matMenu">
+    <button mat-menu-item (click)="changeBasemap()">
+        <mat-icon>swap_horiz</mat-icon>
+        <span class="mat-body-medium">Change Basemap</span>
+    </button>
+    <button mat-menu-item (click)="showAttribution()">
+        <mat-icon>copyright</mat-icon>
+        <span class="mat-body-medium">Attribution</span>
+    </button>
+</mat-menu>
+
+<mat-icon
+    class="basemap-icon"
+    role="img"
+    aria-label="Basemap"
+    matTooltip="Basemap"
+    matTooltipPosition="after"
+    [matTooltipShowDelay]="config.DELAYS.TOOLTIP"
+    >public</mat-icon
+>
+<div class="text" [matTooltip]="tooltip()" matTooltipPosition="after" [matTooltipShowDelay]="config.DELAYS.TOOLTIP">
+    <div class="name">{{ basemap().name }}</div>
+    <div class="attribution">{{ basemap().basemap.ATTRIBUTION }}</div>
+</div>
+<button
+    mat-icon-button
+    [matMenuTriggerFor]="basemapMenu"
+    [attr.aria-label]="'Actions for basemap ' + basemap().name"
+    matTooltip="Basemap Actions"
+    matTooltipPosition="after"
+    [matTooltipShowDelay]="config.DELAYS.TOOLTIP"
+>
+    <mat-icon>more_vert</mat-icon>
+</button>

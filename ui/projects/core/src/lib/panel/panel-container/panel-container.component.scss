@@ -1,0 +1,49 @@
+:host {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    min-height: 0;
+}
+
+// the same header as the other cards over the map
+.header {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 0.25rem;
+    height: 56px;
+    padding: 0 10px 0 1rem; // the title and the icons 16px from the edge, with icon buttons of 36px
+
+    &:has(> button:first-child) {
+        padding-left: 10px;
+    }
+
+    h2 {
+        flex: 1;
+        min-width: 0;
+        margin: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        font: var(--mat-sys-title-medium);
+    }
+}
+
+mat-toolbar {
+    flex: none;
+    width: 100%;
+    height: auto;
+    padding: 0 1rem 0.5rem;
+    background: none;
+}
+
+.content {
+    flex: 1 1 0;
+    min-height: 0;
+    width: 100%;
+    overflow: auto;
+}
+
+.search-form {
+    width: 100%;
+}

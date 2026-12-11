@@ -65,8 +65,9 @@ import {SymbologyCreatorComponent} from './layers/symbology/symbology-creator/sy
 import {SymbologyEditorComponent} from './layers/symbology/symbology-editor/symbology-editor.component';
 import {VatLogoComponent} from './logo.component';
 import {MapContainerComponent} from './map/map-container/map-container.component';
-import {MapResolutionExtentOverlayComponent} from './map/map-info/map-resolution-extent-overlay.component';
+import {MapInfoComponent} from './map/map-info/map-info.component';
 import {OlOgcApiMapTileLayerComponent, OlWmsLayerComponent, OlVectorLayerComponent} from './map/map-layer.component';
+import {MapOverlayComponent} from './map/map-overlay/map-overlay.component';
 import {ZoomHandlesComponent} from './map/zoom-handles/zoom-handles.component';
 import {BandNeighborhoodAggregateComponent} from './operators/dialogs/band-neighborhood-aggregate/band-neighborhood-aggregate.component';
 import {BandwiseExpressionOperatorComponent} from './operators/dialogs/bandwise-expression-operator/bandwise-expression-operator.component';
@@ -99,6 +100,10 @@ import {StatisticsPlotComponent} from './operators/dialogs/statistics-plot/stati
 import {TemporalRasterAggregationComponent} from './operators/dialogs/temporal-raster-aggregation/temporal-raster-aggregation.component';
 import {TimeShiftComponent} from './operators/dialogs/time-shift/time-shift.component';
 import {VectorExpressionComponent} from './operators/dialogs/vector-expression/vector-expression.component';
+import {NavigationComponent} from './panel/navigation/navigation.component';
+import {PanelContainerComponent} from './panel/panel-container/panel-container.component';
+import {PanelHeaderComponent} from './panel/panel-header/panel-header.component';
+import {PanelSearchComponent} from './panel/panel-search/panel-search.component';
 import {PlotDetailViewComponent} from './plots/plot-detail-view/plot-detail-view.component';
 import {PlotListComponent} from './plots/plot-list/plot-list.component';
 import {PlotListEntryComponent} from './plots/plot-list-entry/plot-list-entry.component';
@@ -111,11 +116,8 @@ import {SaveProjectAsComponent} from './project/save-project-as/save-project-as.
 import {WorkspaceSettingsComponent} from './project/workspace-settings/workspace-settings.component';
 import {LineageGraphComponent} from './provenance/lineage-graph/lineage-graph.component';
 import {ProvenanceTableComponent} from './provenance/table/provenance-table.component';
-import {NavigationComponent} from './sidenav/navigation/navigation.component';
-import {SidenavContainerComponent} from './sidenav/sidenav-container/sidenav-container.component';
-import {SidenavHeaderComponent} from './sidenav/sidenav-header/sidenav-header.component';
-import {SidenavSearchComponent, SidenavSearchRightDirective} from './sidenav/sidenav-search/sidenav-search.component';
-import {TabsComponent} from './tabs/tabs.component';
+import {SheetBarComponent} from './sheet/sheet-bar.component';
+import {SheetComponent} from './sheet/sheet.component';
 import {TaskListComponent} from './tasks/task-list/task-list.component';
 import {SmallTimeInteractionComponent} from './time/small-time-interaction/small-time-interaction.component';
 import {TimeConfigComponent} from './time/time-config/time-config.component';
@@ -207,7 +209,6 @@ const CORE_COMPONENTS = [
     LineSimplificationComponent,
     LoadProjectComponent,
     LoginComponent,
-    MapResolutionExtentOverlayComponent,
     MeanRasterPixelValuesOverTimeDialogComponent,
     MediaviewComponent,
     MediaviewDialogComponent,
@@ -241,14 +242,14 @@ const CORE_COMPONENTS = [
     RolesComponent,
     SaveProjectAsComponent,
     ScatterplotOperatorComponent,
-    SidenavContainerComponent,
-    SidenavSearchComponent,
-    SidenavSearchRightDirective,
+    PanelContainerComponent,
+    PanelSearchComponent,
     SmallTimeInteractionComponent,
     StatisticsPlotComponent,
     SymbologyCreatorComponent,
     SymbologyEditorComponent,
-    TabsComponent,
+    SheetComponent,
+    SheetBarComponent,
     TaskListComponent,
     TemporalRasterAggregationComponent,
     TimeConfigComponent,
@@ -262,6 +263,8 @@ const CORE_COMPONENTS = [
     VectorExpressionComponent,
     VectorLegendComponent,
     ZoomHandlesComponent,
+    MapOverlayComponent,
+    MapInfoComponent,
 ];
 
 const CORE_COMPONENT_IMPORTS = [
@@ -275,7 +278,7 @@ const CORE_COMPONENT_IMPORTS = [
     OperatorOutputNameComponent,
     RasterLegendComponent,
     RasterLegendViewComponent,
-    SidenavHeaderComponent,
+    PanelHeaderComponent,
     WorkspaceSettingsComponent,
 ];
 

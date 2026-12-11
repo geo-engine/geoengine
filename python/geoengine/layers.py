@@ -7,12 +7,11 @@ from __future__ import annotations
 import json
 import os
 from dataclasses import dataclass
-from enum import auto
+from enum import StrEnum, auto
 from io import StringIO
 from typing import Any, Generic, Literal, TypeVar, cast
 
 import geoengine_api_client
-from strenum import LowercaseStrEnum
 from typing_extensions import deprecated
 
 from geoengine._deprecation import renamed_parameter
@@ -26,7 +25,7 @@ from geoengine.tasks import Task, TaskId
 from geoengine.types import Symbology
 
 
-class LayerCollectionListingType(LowercaseStrEnum):
+class LayerCollectionListingType(StrEnum):
     LAYER = auto()
     COLLECTION = auto()
 

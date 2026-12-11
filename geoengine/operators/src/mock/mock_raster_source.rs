@@ -71,11 +71,11 @@ where
         tiling_specification: TilingSpecification,
     ) -> Self {
         // use expect here since the mock source should not be used in production and this provides valuable debug information
-        Self::_new(result_descriptor, data, tiling_specification)
+        Self::try_new(result_descriptor, data, tiling_specification)
             .expect("can initialize from inputs")
     }
 
-    fn _new(
+    fn try_new(
         result_descriptor: RasterResultDescriptor,
         data: Vec<RasterTile2D<T>>,
         tiling_specification: TilingSpecification,

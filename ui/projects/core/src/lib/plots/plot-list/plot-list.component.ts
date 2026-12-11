@@ -6,9 +6,9 @@ import {filter, first} from 'rxjs/operators';
 import {Plot, AsyncNumberSanitizer, AsyncValueDefault} from '@geoengine/common';
 import {LayoutService} from '../../layout.service';
 import {OperatorListComponent} from '../../operators/dialogs/operator-list/operator-list.component';
+import {PanelHeaderComponent} from '../../panel/panel-header/panel-header.component';
 import {LoadingState} from '../../project/loading-state.model';
 import {ProjectService} from '../../project/project.service';
-import {SidenavHeaderComponent} from '../../sidenav/sidenav-header/sidenav-header.component';
 import {PlotListEntryComponent} from '../plot-list-entry/plot-list-entry.component';
 
 /**
@@ -19,7 +19,7 @@ import {PlotListEntryComponent} from '../plot-list-entry/plot-list-entry.compone
     templateUrl: './plot-list.component.html',
     styleUrls: ['./plot-list.component.scss'],
     changeDetection: ChangeDetectionStrategy.OnPush,
-    imports: [SidenavHeaderComponent, MatButton, PlotListEntryComponent, AsyncPipe, AsyncNumberSanitizer, AsyncValueDefault],
+    imports: [PanelHeaderComponent, MatButton, PlotListEntryComponent, AsyncPipe, AsyncNumberSanitizer, AsyncValueDefault],
 })
 export class PlotListComponent implements AfterViewInit, OnDestroy {
     readonly projectService = inject(ProjectService);
@@ -61,10 +61,10 @@ export class PlotListComponent implements AfterViewInit, OnDestroy {
     }
 
     /**
-     * Loads the component in `operatorsListConfig` into the sidenav
+     * Loads the component in `operatorsListConfig` into the panel
      */
     goToOperatorsTab(): void {
-        this.layoutService.setSidenavContentComponent(this.operatorsListConfig());
+        this.layoutService.setPanel(this.operatorsListConfig());
     }
 
     idOfPlot(index: number, plot: Plot): string {

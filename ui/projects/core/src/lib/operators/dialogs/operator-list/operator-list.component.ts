@@ -1,5 +1,6 @@
+import {ComponentType} from '@angular/cdk/portal';
 import {AsyncPipe} from '@angular/common';
-import {ChangeDetectionStrategy, Component, OnChanges, OnInit, SimpleChanges, Type, inject, input} from '@angular/core';
+import {Binding, ChangeDetectionStrategy, Component, OnChanges, OnInit, SimpleChanges, inject, input} from '@angular/core';
 import {
     MatNavList,
     MatListSubheaderCssMatStyler,
@@ -12,8 +13,8 @@ import {BehaviorSubject, combineLatest, Observable, ReplaySubject} from 'rxjs';
 import {map} from 'rxjs/operators';
 import {createIconDataUrl} from '@geoengine/common';
 import {LayoutService} from '../../../layout.service';
-import {SidenavHeaderComponent} from '../../../sidenav/sidenav-header/sidenav-header.component';
-import {SidenavSearchComponent} from '../../../sidenav/sidenav-search/sidenav-search.component';
+import {PanelHeaderComponent} from '../../../panel/panel-header/panel-header.component';
+import {PanelSearchComponent} from '../../../panel/panel-search/panel-search.component';
 import {HighlightPipe} from '../../../util/pipes/highlight.pipe';
 import {SafeHtmlPipe} from '../../../util/pipes/safe-html.pipe';
 import {BandNeighborhoodAggregateComponent} from '../band-neighborhood-aggregate/band-neighborhood-aggregate.component';
@@ -50,10 +51,8 @@ import {VectorExpressionComponent} from '../vector-expression/vector-expression.
  *  * a short description text.
  */
 export interface OperatorListType {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    component: Type<any>;
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    config?: Record<string, any>;
+    component: ComponentType<unknown>;
+    bindings?: Array<Binding>;
     type: {NAME: string; ICON_URL: string};
     description: string;
 }
@@ -77,8 +76,8 @@ export type OperatorListButtonGroups = Array<{
     styleUrls: ['./operator-list.component.scss'],
     changeDetection: ChangeDetectionStrategy.OnPush,
     imports: [
-        SidenavHeaderComponent,
-        SidenavSearchComponent,
+        PanelHeaderComponent,
+        PanelSearchComponent,
         MatNavList,
         MatListSubheaderCssMatStyler,
         MatListItem,
@@ -392,10 +391,9 @@ export class OperatorListComponent implements OnInit, OnChanges {
     }
 
     /**
-     * Load a selected dialog into the sidenav
+     * Load a selected dialog into the panel
      */
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    load(component: Type<any>, config?: Record<string, any>): void {
-        this.layoutService.setSidenavContentComponent({component, config, keepParent: true});
+    load(operator: OperatorListType): void {
+        this.layoutService.setPanel({component: operator.component, bindings: operator.bindings, keepParent: true});
     }
 }

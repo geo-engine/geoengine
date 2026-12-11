@@ -1,4 +1,4 @@
-<geoengine-sidenav-header>Rasterization</geoengine-sidenav-header>
+<geoengine-panel-header>Rasterization</geoengine-panel-header>
 
 <form [formGroup]="form" (ngSubmit)="$event.preventDefault(); add()">
     <geoengine-operator-dialog-container [loading]="loading$ | async | valueDefault: false">
@@ -46,7 +46,7 @@
             </geoengine-operator-output-name>
         </ng-container>
         <ng-container actions>
-            <button type="submit" mat-raised-button color="primary" [disabled]="form.invalid || (loading$ | async)">Create</button>
+            <button type="submit" mat-flat-button [disabled]="form.invalid || (loading$ | async)">Create</button>
         </ng-container>
     </geoengine-operator-dialog-container>
 </form>

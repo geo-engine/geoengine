@@ -20,7 +20,7 @@
                     @switch (formStatus()) {
                         @case (FormStatus.Oidc) {
                             <mat-card-actions class="login-buttons">
-                                <button mat-raised-button (click)="oidcLogin()" color="primary">Sign in using OIDC</button>
+                                <button mat-flat-button (click)="oidcLogin()">Sign in using OIDC</button>
                                 @if (config.USER.LOCAL_LOGIN_AVAILABLE) {
                                     <button mat-raised-button (click)="formStatus.set(FormStatus.LoggedOut)">Use local login</button>
                                 }
@@ -61,10 +61,9 @@
                         @switch (formStatus()) {
                             @case (FormStatus.LoggedOut) {
                                 <button
-                                    mat-raised-button
+                                    mat-flat-button
                                     type="submit"
                                     [disabled]="loginForm.email().invalid() || !config.USER.LOCAL_LOGIN_AVAILABLE"
-                                    color="primary"
                                     fxFlex
                                 >
                                     Login
@@ -75,7 +74,7 @@
                             }
                             @case (FormStatus.LoggedIn) {
                                 <button mat-raised-button (click)="$event.preventDefault(); redirectToMainView()" fxFlex>To App</button>
-                                <button mat-raised-button (click)="$event.preventDefault(); logout()" fxFlex color="primary">Logout</button>
+                                <button mat-flat-button (click)="$event.preventDefault(); logout()" fxFlex>Logout</button>
                             }
                         }
                     </mat-card-actions>
@@ -84,7 +83,7 @@
 
             @if (config.BRANDING.HOMEPAGE; as homepage) {
                 <div class="homepage-wrapper">
-                    <a [href]="homepage.URL" mat-flat-button color="accent" class="homepage-button">
+                    <a [href]="homepage.URL" mat-flat-button class="homepage-button geoengine-tertiary">
                         <mat-icon>keyboard_return</mat-icon>
                         <span></span>
                         <img

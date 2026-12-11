@@ -25,6 +25,7 @@ See `just backend build` for just building without running.
 
 Create `Settings.toml` or environment variables (database connection, bind address, API keys) as required by your environment.
 Cf. [Settings-default.toml](Settings-default.toml) for all available configuration options.
+To read another file instead of `Settings.toml`, set `GEOENGINE_SETTINGS_FILE` to its path, absolute or relative to the working directory.
 
 ## Tests & Formatting
 
