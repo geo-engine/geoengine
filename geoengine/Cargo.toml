@@ -186,6 +186,7 @@ stac = "0.17"
 stac-extensions = "0.1.17"
 strum = { version = "0.28", features = ["derive"] }
 strum_macros = "0.28"
+subtle = "2.6"
 syn = { version = "3.0", features = ["full", "extra-traits"] }
 tempfile = "3.27"
 tokio = { version = "1.54", features = ["fs", "io-std", "macros", "signal", "sync", "rt-multi-thread", "time"] }

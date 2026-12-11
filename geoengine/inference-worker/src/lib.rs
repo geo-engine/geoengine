@@ -28,10 +28,10 @@ use ort::{
     value::{DynValue, PrimitiveTensorElementType, TensorElementType, TensorRef},
 };
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use std::{
     borrow::Cow, collections::HashMap, fmt::Debug, net::SocketAddr, sync::Arc, time::Duration,
 };
+use subtle::ConstantTimeEq;
 use tokio::{
     sync::{OwnedSemaphorePermit, Semaphore},
     time::Instant,
@@ -79,8 +79,8 @@ pub struct State {
     environment: Environment,
     models: Cache<String, Arc<Model>>,
     in_flight: Arc<Semaphore>,
-    /// SHA-256 of the expected `Authorization` header, so that comparing it takes the same time for every key
-    authorization_digest: Vec<u8>,
+    /// the expected `Authorization` header
+    authorization: Vec<u8>,
     config: Config,
 }
 
@@ -91,7 +91,7 @@ impl State {
             environment,
             models: Cache::builder().max_capacity(config.max_models).build(),
             in_flight: Arc::new(Semaphore::new(config.max_in_flight)),
-            authorization_digest: Sha256::digest(format!("Bearer {}", config.api_key)).to_vec(),
+            authorization: format!("Bearer {}", config.api_key).into_bytes(),
             config,
         }
     }
@@ -206,9 +206,8 @@ async fn require_api_key(
     let authorized = request
         .headers()
         .get(actix_web::http::header::AUTHORIZATION)
-        .is_some_and(|value| {
-            Sha256::digest(value.as_bytes()).as_slice() == state.authorization_digest
-        });
+        // in constant time, so that the time of an answer tells nothing about the key
+        .is_some_and(|value| value.as_bytes().ct_eq(&state.authorization).into());
 
     if !authorized {
         return Err(ApiError::new(StatusCode::UNAUTHORIZED, "missing or wrong API key").into());
