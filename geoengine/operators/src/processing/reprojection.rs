@@ -25,7 +25,7 @@ use geoengine_datatypes::{
     collections::FeatureCollection,
     operations::reproject::{Reproject, ReprojectClipped, reproject_spatial_query},
     primitives::{
-        BandSelection, BoundingBox2D, ColumnSelection, Geometry, RasterQueryRectangle,
+        BandSelection, AxisAlignedRectangle, BoundingBox2D, ColumnSelection, Coordinate2D, Geometry, RasterQueryRectangle,
         SpatialPartition2D, SpatialResolution, VectorQueryRectangle,
     },
     raster::{GridBoundingBox2D, Pixel, RasterTile2D},
@@ -138,6 +138,9 @@ pub fn compute_output_spatial_grid(
 ) -> Result<SpatialGridDescriptor> {
     let proj_from_to =
         DefaultCoordinateProjector::from_known_srs(in_srs, params.target_spatial_reference)?;
+    // the output pixel grid derives from the upper left of the input, wherever the input's tiles are anchored
+    let in_spatial_grid_descriptor = in_spatial_grid_descriptor
+        .with_moved_origin_to_nearest_grid_edge(in_spatial_grid_descriptor.spatial_partition().upper_left());
     let out_spatial_grid = match params.derive_out_spec {
         DeriveOutRasterSpecsSource::DataBounds => {
             in_spatial_grid_descriptor.reproject_clipped(&proj_from_to)?
@@ -161,8 +164,10 @@ pub fn compute_output_spatial_grid(
     // input, e.g. an overview level. Clipped, all input resolutions give the same bounds.
     let target_area: SpatialPartition2D =
         params.target_spatial_reference.area_of_use_projected()?;
+    // the tiles are anchored at the pixel edge nearest to (0, 0), as those of the sources
     out_spatial_grid.try_map(|grid| {
         grid.intersection(&grid.spatial_bounds_to_compatible_spatial_grid(target_area))
+            .map(|grid| grid.with_moved_origin_to_nearest_grid_edge(Coordinate2D::new(0., 0.)))
             .ok_or(error::Error::ReprojectionFailed)
     })
 }
@@ -1094,7 +1099,7 @@ mod tests {
             .spatial_grid_descriptor()
             .tiling_grid_definition()
             .tiling_strategy();
-        let query_tl_pixel = tlz.tile_idx_to_global_pixel_idx(TileIdx::new_y_x(0, 0));
+        let query_tl_pixel = tlz.tile_idx_to_global_pixel_idx(TileIdx::new_y_x(-1, 0));
         let query_bounds =
             GridBoundingBox2D::new(query_tl_pixel, query_tl_pixel + [511, 511]).unwrap();
 
@@ -1288,9 +1293,8 @@ mod tests {
             .collect::<Vec<RasterTile2D<u8>>>()
             .await;
 
-        // the test should generate 18x10 tiles. However, since the real product pixel size is < 0.1 we get 20 tiles on the x-axis
-        // with tiling aligned to the output grid origin we get 19x9 tiles
-        assert_eq!(tiles.len(), /*18*/ 19 * 9);
+        // the test should generate 18x10 tiles. However, since the real procucrd pixel size is < 0.1 we will get 20 tiles on the x-axis
+        assert_eq!(tiles.len(), /*18*/ 20 * 10);
 
         // none of the tiles should be empty
         assert!(tiles.iter().all(|t| !t.is_empty()));
@@ -1675,6 +1679,67 @@ mod tests {
             out_spatial_grid.grid_bounds,
             GridBoundingBox2D::new_min_max(-1405, 1405, -1410, 1409).unwrap()
         );
+    }
+
+    /// Only the tile anchor of the output moves: both ways to derive the output grid keep the
+    /// pixel size and the pixel edges of main, whose sources started at their upper left.
+    #[test]
+    fn it_keeps_the_output_pixel_grid_and_anchors_its_tiles_near_zero() {
+        use crate::source::gdal_source::with_tiles_anchored_near_zero;
+        use crate::util::gdal::create_ndvi_result_descriptor;
+
+        let native = create_ndvi_result_descriptor(true);
+        let anchored = with_tiles_anchored_near_zero(native.clone());
+        assert_ne!(native.spatial_grid, anchored.spatial_grid);
+
+        // main's pixel size and a pixel edge of main's output grid
+        for (derive_out_spec, main_edge) in [
+            (
+                DeriveOutRasterSpecsSource::ProjectionBounds,
+                Coordinate2D::new(-20_037_508.342_789_244, 20_100_884.943_711_966),
+            ),
+            (
+                DeriveOutRasterSpecsSource::DataBounds,
+                Coordinate2D::new(-58_354_990.030_488_94, 58_418_366.631_411_66),
+            ),
+        ] {
+            let out = |descriptor: &RasterResultDescriptor| {
+                compute_output_spatial_grid(
+                    descriptor.spatial_grid,
+                    descriptor.spatial_bounds(),
+                    SpatialReference::epsg_4326(),
+                    ReprojectionParams {
+                        target_spatial_reference: SpatialReference::web_mercator(),
+                        derive_out_spec,
+                    },
+                )
+                .unwrap()
+                .spatial_grid
+            };
+            let from_native = out(&native);
+            let from_anchored = out(&anchored);
+
+            assert_approx_eq!(
+                SpatialResolution,
+                from_anchored.geo_transform.spatial_resolution(),
+                SpatialResolution::new_unchecked(14_255.015_508_816_849, 14_255.015_508_816_849)
+            );
+            assert!(
+                from_anchored.geo_transform.is_valid_pixel_edge(main_edge),
+                "{derive_out_spec:?}: {:?}",
+                from_anchored.geo_transform
+            );
+            assert_eq!(
+                from_anchored.geo_transform.spatial_resolution(),
+                from_native.geo_transform.spatial_resolution()
+            );
+            assert_eq!(from_anchored, from_native, "{derive_out_spec:?}");
+            assert_eq!(
+                from_anchored.geo_transform.nearest_pixel_edge(Coordinate2D::new(0., 0.)),
+                [0, 0].into(),
+                "{derive_out_spec:?}: the tiles are anchored at the pixel edge nearest to (0, 0)"
+            );
+        }
     }
 
     /// A `Reprojection` with `dataBounds` optimizes to a `Warp` that derives its grid from the
