@@ -46,13 +46,7 @@
                     }
                 </mat-select>
             </mat-form-field>
-            <button
-                mat-raised-button
-                class="add-permission"
-                color="primary"
-                [disabled]="form.pristine || !form.valid"
-                (click)="addPermission()"
-            >
+            <button mat-flat-button class="add-permission" [disabled]="form.pristine || !form.valid" (click)="addPermission()">
                 Add permission
             </button>
         </div>

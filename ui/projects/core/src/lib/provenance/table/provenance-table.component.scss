@@ -1,6 +1,6 @@
 #table-container {
     overflow: auto;
-    background-color: var(--geoengine-card-background-color);
+    background-color: var(--mat-sys-surface);
 
     height: calc(100% - 56px);
 }
@@ -19,4 +19,9 @@ table {
 
 mat-spinner {
     margin: 0.5rem auto;
+}
+
+a {
+    color: var(--mat-sys-primary);
+    overflow-wrap: anywhere;
 }

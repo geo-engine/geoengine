@@ -1,4 +1,5 @@
 import {defineConfig, devices} from '@playwright/test';
+import {SCREENSHOT_APPS, SCREENSHOT_BROWSER, serveCommand} from './e2e/screenshot-apps';
 
 /**
  * Screenshots of the apps for the docs (`docs/screenshots.md`), compared with the committed images.
@@ -7,31 +8,10 @@ import {defineConfig, devices} from '@playwright/test';
  * Use `just ui test-screenshots [app]` to compare and `just ui update-screenshots [app]` to update changed images.
  */
 
-interface ScreenshotApp {
-    /** Arguments of `ng` that serve the app against the local backend of `just ui screenshot-backend`. */
-    readonly ngArgs: string;
-    readonly port: number;
-}
-
-const APPS: Readonly<Record<string, ScreenshotApp>> = {
-    gis: {
-        ngArgs: 'serve gis --configuration development --proxy-config proxy-local.conf.json',
-        port: 4301,
-    },
-    vat: {
-        ngArgs: 'serve gis --configuration vat --proxy-config proxy-local.conf.json',
-        port: 4302,
-    },
-    eodyssey: {
-        ngArgs: 'serve eodyssey --configuration development --proxy-config proxy-local.conf.json',
-        port: 4303,
-    },
-};
-
 const appName = process.env['SCREENSHOT_APP'] ?? 'gis';
-const app = APPS[appName];
+const app = SCREENSHOT_APPS[appName];
 if (!app) {
-    throw new Error(`Unknown SCREENSHOT_APP "${appName}", expected one of ${Object.keys(APPS).join(', ')}`);
+    throw new Error(`Unknown SCREENSHOT_APP "${appName}", expected one of ${Object.keys(SCREENSHOT_APPS).join(', ')}`);
 }
 const baseURL = `http://localhost:${app.port}/`;
 
@@ -62,16 +42,12 @@ export default defineConfig({
             grep: new RegExp(`@${appName}\\b`),
             use: {
                 ...devices['Desktop Chrome'],
-                viewport: {width: 1440, height: 900},
-                deviceScaleFactor: 1,
-                locale: 'en-US',
-                timezoneId: 'UTC',
-                colorScheme: 'dark',
+                ...SCREENSHOT_BROWSER,
             },
         },
     ],
     webServer: {
-        command: `node --dns-result-order ipv4first ./node_modules/@angular/cli/bin/ng ${app.ngArgs} --port ${app.port}`,
+        command: serveCommand(app),
         url: baseURL,
         reuseExistingServer: !process.env['CI'],
         timeout: 300_000,

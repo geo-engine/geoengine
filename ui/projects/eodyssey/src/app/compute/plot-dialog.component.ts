@@ -29,6 +29,9 @@ export class PlotDialogComponent {
     readonly destroyRef = inject(DestroyRef);
     readonly hostElement = inject(ElementRef).nativeElement as HTMLElement;
     readonly matDialogContent = viewChild.required<MatDialogContent, ElementRef<HTMLElement>>(MatDialogContent, {read: ElementRef});
+    private readonly dialogHeader = viewChild.required<DialogHeaderComponent, ElementRef<HTMLElement>>(DialogHeaderComponent, {
+        read: ElementRef,
+    });
 
     constructor() {
         afterNextRender({
@@ -42,7 +45,7 @@ export class PlotDialogComponent {
 
     private onResize(): void {
         this.plotWidth.set(DIALOG_SIZE_PCT * window.innerWidth - DIALOG_PADDING);
-        this.plotHeight.set(DIALOG_SIZE_PCT * window.innerHeight - DIALOG_PADDING - LayoutService.getToolbarHeightPx());
+        this.plotHeight.set(DIALOG_SIZE_PCT * window.innerHeight - DIALOG_PADDING - this.dialogHeader().nativeElement.offsetHeight);
     }
 }
 

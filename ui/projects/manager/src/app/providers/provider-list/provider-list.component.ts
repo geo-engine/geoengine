@@ -102,6 +102,7 @@ export class ProviderListComponent implements AfterContentInit {
     async addProvider(): Promise<void> {
         const dialogRef = this.dialog.open<AddProviderComponent, unknown, string>(AddProviderComponent, {
             width: '60%',
+            maxWidth: '80vw',
             height: 'calc(90%)',
             autoFocus: false,
         });

@@ -12,11 +12,19 @@
     text-overflow: ellipsis;
     white-space: nowrap;
     overflow: hidden;
-    padding-top: calc(1rem / 3);
 }
 
 .list-element-inner-container {
     width: 100%;
+
+    // As high as a list item with one line at the density of -1. The icon buttons keep their touch target of 48px at
+    // this density and reach 2px into the rows above and below, as in the dense components of Angular Material.
+    // The icons start and end 16px from the edge of the card, as in a list of Material 3: their buttons of 36px
+    // at the density of -1 are 10px from the edge.
+    > div:first-child {
+        min-height: 44px;
+        padding-inline: 10px;
+    }
 }
 
 .only-large {
@@ -54,7 +62,7 @@ mat-progress-bar {
 }
 
 .active-layer {
-    background-color: var(--geoengine-faded-accent-color, grey);
+    background-color: color-mix(in srgb, var(--mat-sys-tertiary, grey) 32%, transparent);
 }
 
 .lineThrough {
@@ -65,19 +73,25 @@ mat-progress-bar {
         auto;
 }
 
+// the toggle of the legend below the menu button of the layer
+.legend {
+    padding-right: 10px;
+}
+
 .raster-legend {
     position: relative;
+    padding-right: 0;
 
     // only the legend header makes room for the toggle, the rest uses the full width
     .legend-toggle {
         position: absolute;
         top: 0;
-        right: 0;
+        right: 10px;
     }
 
     geoengine-raster-legend {
-        --geoengine-legend-header-end-inset: 2.5rem;
-        padding: 0.25rem 0.5rem 0.5rem;
+        --geoengine-legend-header-end-inset: calc(36px + 10px);
+        padding: 0.25rem 1rem 0.5rem;
     }
 }
 
@@ -86,9 +100,9 @@ mat-progress-bar {
     display: flex;
     align-items: center;
     gap: 0.5rem;
-    padding: 0.25rem 0.5rem;
+    padding: 0.25rem 1rem;
     font-size: 0.75rem;
-    color: var(--geoengine-foreground-text-color);
+    color: var(--mat-sys-on-surface);
 
     mat-icon {
         flex-shrink: 0;

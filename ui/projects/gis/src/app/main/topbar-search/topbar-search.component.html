@@ -1,0 +1,93 @@
+<ng-template #searchField>
+    <label class="search-field" #origin="matAutocompleteOrigin" matAutocompleteOrigin>
+        <mat-icon aria-hidden="true">search</mat-icon>
+        <input
+            #input
+            type="search"
+            placeholder="Search"
+            [attr.aria-label]="label"
+            [value]="query()"
+            (input)="query.set($any($event.target).value)"
+            (keydown.escape)="clearOrClose()"
+            [matAutocomplete]="auto"
+            [matAutocompleteConnectedTo]="origin"
+        />
+        @if (query()) {
+            <button mat-icon-button type="button" class="clear" aria-label="Clear search" matTooltip="Clear search" (click)="clear()">
+                <mat-icon>close</mat-icon>
+            </button>
+        }
+    </label>
+    <mat-autocomplete
+        #auto="matAutocomplete"
+        class="topbar-search-panel"
+        panelWidth="min(25rem, calc(100vw - 2rem))"
+        [autoActiveFirstOption]="true"
+        [displayWith]="displayNothing"
+        (optionSelected)="open($event)"
+    >
+        @for (group of groups(); track group.label) {
+            <mat-optgroup [label]="group.label">
+                @for (result of group.results; track result) {
+                    <mat-option [value]="result">
+                        <ng-container [ngTemplateOutlet]="option" [ngTemplateOutletContext]="{$implicit: result}"></ng-container>
+                    </mat-option>
+                }
+            </mat-optgroup>
+        }
+        @if (query().trim() && !groups().length && !isSearching()) {
+            <mat-option disabled>No result for “{{ query().trim() }}”</mat-option>
+        }
+    </mat-autocomplete>
+</ng-template>
+
+<ng-template #option let-option>
+    @let result = asResult(option);
+    @switch (result.kind) {
+        @case ('operator') {
+            <geoengine-search-result
+                [iconUrl]="result.operator.type.ICON_URL"
+                [name]="result.operator.type.NAME"
+                [description]="result.operator.description"
+                [group]="result.group"
+            />
+        }
+        @case ('layer') {
+            <geoengine-search-result icon="layers" [name]="result.name" [description]="result.description" group="Data Catalog" />
+        }
+        @case ('place') {
+            <geoengine-search-result icon="place" [name]="result.name" [description]="result.label" [group]="result.type" />
+        }
+    }
+</ng-template>
+
+@if (isInputVisible()) {
+    <ng-container [ngTemplateOutlet]="searchField"></ng-container>
+} @else {
+    <button
+        mat-icon-button
+        cdkOverlayOrigin
+        #trigger="cdkOverlayOrigin"
+        aria-label="Search"
+        matTooltip="Search"
+        [attr.aria-expanded]="isPopupOpen()"
+        (click)="isPopupOpen.set(!isPopupOpen())"
+    >
+        <mat-icon>search</mat-icon>
+    </button>
+    <ng-template
+        cdkConnectedOverlay
+        [cdkConnectedOverlayOrigin]="trigger"
+        [cdkConnectedOverlayOpen]="isPopupOpen()"
+        [cdkConnectedOverlayPositions]="popupPositions"
+        [cdkConnectedOverlayHasBackdrop]="true"
+        cdkConnectedOverlayBackdropClass="cdk-overlay-transparent-backdrop"
+        (backdropClick)="isPopupOpen.set(false)"
+        (detach)="isPopupOpen.set(false)"
+        (attach)="focusInput()"
+    >
+        <div class="topbar-search-popup">
+            <ng-container [ngTemplateOutlet]="searchField"></ng-container>
+        </div>
+    </ng-template>
+}

@@ -43,8 +43,8 @@ import {
     errorMessage,
 } from '@geoengine/common';
 import {DialogSectionHeadingComponent} from '../../../dialogs/dialog-section-heading/dialog-section-heading.component';
+import {PanelHeaderComponent} from '../../../panel/panel-header/panel-header.component';
 import {ProjectService} from '../../../project/project.service';
-import {SidenavHeaderComponent} from '../../../sidenav/sidenav-header/sidenav-header.component';
 import {LayerSelectionComponent} from '../helpers/layer-selection/layer-selection.component';
 import {OperatorDialogContainerComponent} from '../helpers/operator-dialog-container/operator-dialog-container.component';
 import {OperatorOutputNameComponent} from '../helpers/operator-output-name/operator-output-name.component';
@@ -78,7 +78,7 @@ interface VectorColumn {
     styleUrls: ['./vector-expression.component.scss'],
     changeDetection: ChangeDetectionStrategy.OnPush,
     imports: [
-        SidenavHeaderComponent,
+        PanelHeaderComponent,
         FormsModule,
         ReactiveFormsModule,
         OperatorDialogContainerComponent,

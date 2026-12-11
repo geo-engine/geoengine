@@ -1,8 +1,9 @@
-<div class="container">
-    <button mat-icon-button (click)="zoomIn.emit()" matTooltip="Zoom In">
-        <mat-icon>zoom_in</mat-icon>
+<div class="container" [class.vertical]="orientation() === 'vertical'" role="group" aria-label="Zoom">
+    <button mat-icon-button (click)="zoomIn.emit()" aria-label="Zoom in" matTooltip="Zoom In" [matTooltipPosition]="tooltipPosition()">
+        <mat-icon>{{ orientation() === 'vertical' ? 'add' : 'zoom_in' }}</mat-icon>
     </button>
-    <button mat-icon-button (click)="zoomOut.emit()" matTooltip="Zoom Out">
-        <mat-icon>zoom_out</mat-icon>
+    <button mat-icon-button (click)="zoomOut.emit()" aria-label="Zoom out" matTooltip="Zoom Out" [matTooltipPosition]="tooltipPosition()">
+        <mat-icon>{{ orientation() === 'vertical' ? 'remove' : 'zoom_out' }}</mat-icon>
     </button>
+    <ng-content></ng-content>
 </div>

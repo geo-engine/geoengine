@@ -11,7 +11,7 @@ mat-toolbar {
         flex: 1;
     }
 
-    border-bottom: 1px solid var(--geoengine-divider-color);
+    border-bottom: 1px solid var(--mat-sys-outline-variant);
 
     button[matIconButton],
     a[matIconButton] {
@@ -27,39 +27,65 @@ mat-toolbar {
     z-index: 10;
 }
 
-/* A hint on top of the map that never takes the pointer from it. */
-.map-prompt {
+// at the top edge, never over the middle: the map stays usable, only the buttons take clicks
+.map-notice {
     position: absolute;
+    top: 1rem;
     left: 50%;
+    transform: translateX(-50%);
     display: flex;
     align-items: center;
     gap: 0.75rem;
-    max-width: calc(100% - 10rem);
-    padding: 1rem;
+    box-sizing: border-box;
+    width: min(36rem, calc(100% - 10rem));
+    padding: 0.5rem 0.5rem 0.5rem 1rem;
     border-radius: 0.5rem;
-    background: var(--geoengine-card-background-color);
-    color: var(--geoengine-foreground-text-color);
-    @include mat.elevation(3);
+    background: var(--mat-sys-surface);
+    color: var(--mat-sys-on-surface);
+    @include mat.elevation(1);
     pointer-events: none;
 
     mat-icon {
         flex-shrink: 0;
+        color: var(--mat-sys-on-surface-variant);
+    }
+
+    .notice-text {
+        display: flex;
+        flex-direction: column;
+        flex-grow: 1;
+        min-width: 0;
+    }
+
+    .notice-title {
+        font-weight: 500;
+    }
+
+    .notice-detail {
+        font-size: 0.85rem;
+        color: var(--mat-sys-on-surface-variant);
+    }
+
+    .notice-action,
+    .notice-close {
+        flex-shrink: 0;
+        pointer-events: auto;
+    }
+
+    // a region name like "UTM 35N" must not break across lines
+    .notice-action {
+        white-space: nowrap;
     }
 }
 
-.zoom-prompt {
-    top: 50%;
-    transform: translate(-50%, -50%);
-}
-
-/* Next to the loading indicator, so the map stays visible while the tiles arrive. */
-.rate-limit-prompt {
+// next to the loading indicator, so the map stays visible while the tiles arrive
+.map-notice.rate-limit-prompt {
+    top: auto;
     bottom: 1.5rem;
-    transform: translateX(-50%);
 }
 
 mat-drawer {
-    width: 360px;
+    width: min(500px, 90vw);
 
     .drawer-container {
         display: flex;
@@ -69,10 +95,17 @@ mat-drawer {
         mat-nav-list {
             display: flex;
             flex-direction: column;
-            border-right: 1px solid var(--geoengine-divider-color);
+            // The theme keeps the pills of the items at a distance to the edges. The items have half of their padding,
+            // so that the navigation is not wider than without that distance.
+            padding-block: 8px;
+            border-right: 1px solid var(--mat-sys-outline-variant);
 
-            mat-list-item span {
-                text-align: center;
+            mat-list-item {
+                padding-inline: 8px;
+
+                span {
+                    text-align: center;
+                }
             }
 
             .geoengine-logo {
@@ -89,7 +122,7 @@ mat-drawer {
             flex: 1;
             display: flex;
             flex-direction: column;
-            padding: 0 0.5rem;
+            padding: 0 1rem;
             overflow: auto;
         }
     }
@@ -111,7 +144,7 @@ mat-drawer {
         gap: 1px;
 
         box-shadow: var(--mat-fab-small-pressed-container-elevation-shadow);
-        border-radius: 50%;
+        border-radius: var(--mat-fab-small-container-shape, var(--mat-sys-corner-medium));
         background: solid 1px var(--mat-button-toggle-divider-color);
 
         .zoom-in {

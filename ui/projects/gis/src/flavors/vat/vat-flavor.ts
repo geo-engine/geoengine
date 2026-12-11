@@ -4,10 +4,10 @@ import {MatDialog} from '@angular/material/dialog';
 import {ActivatedRoute, ParamMap} from '@angular/router';
 import {mergeMap} from 'rxjs/operators';
 import {LayersService, NotificationService, UserService} from '@geoengine/common';
+import {AppFlavor} from '../../app/app-flavor';
 import {GfBioCollectionDialogComponent} from './gfbio-collection/gfbio-collection-dialog.component';
 import {HelpComponent} from './help/help.component';
 import {SplashDialogComponent} from './splash-dialog/splash-dialog.component';
-import {AppFlavor} from '../../app/app-flavor';
 
 /** The configuration that only VAT uses, in the section `FLAVOR` of `assets/config.json`. */
 export interface VatConfig {
@@ -26,8 +26,8 @@ export interface VatConfig {
 export const APP_FLAVOR: AppFlavor<VatConfig> = {
     configDefaults: {
         COMPONENTS: {
-            MAP_RESOLUTION_EXTENT_OVERLAY: {
-                AVAILABLE: true,
+            MAP_INFO: {
+                DEFAULT_MODE: 'resolution',
             },
             TASKS: {
                 AVAILABLE: false,
@@ -56,7 +56,7 @@ export const APP_FLAVOR: AppFlavor<VatConfig> = {
     },
     additionalNavigationButtons: [
         {
-            sidenavConfig: {component: HelpComponent},
+            panelConfig: {component: HelpComponent},
             icon: {
                 type: 'icon',
                 name: 'help',
@@ -86,7 +86,7 @@ function openCollectionOrSplashDialog(config: VatConfig): void {
                     config.GFBIO_COLLECTIONS.DATA_CONNECTOR_ID,
                     `collections/${collectionId}`,
                 );
-                dialog.open(GfBioCollectionDialogComponent, {data: {result}});
+                dialog.open(GfBioCollectionDialogComponent, {data: {result}, maxWidth: '80vw'});
             } catch (error) {
                 // e.g. an unknown collection; a rejection would also end the subscription to the query parameters
                 notificationService.error(`Could not open the GFBio collection ${collectionId}: ${(error as Error).message}`);
@@ -96,7 +96,7 @@ function openCollectionOrSplashDialog(config: VatConfig): void {
 
         const showSplash = userService.getSettingFromLocalStorage(SplashDialogComponent.SPLASH_DIALOG_NAME);
         if (showSplash === null || JSON.parse(showSplash)) {
-            dialog.open(SplashDialogComponent, {});
+            dialog.open(SplashDialogComponent, {maxWidth: '80vw'});
         }
     };
 

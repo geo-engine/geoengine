@@ -5,7 +5,7 @@ import {MatFormField} from '@angular/material/input';
 import {MatSelect} from '@angular/material/select';
 import {Subscription} from 'rxjs/internal/Subscription';
 import {NamedSpatialReference, SpatialReference} from '@geoengine/common';
-import {SidenavHeaderComponent} from '../../sidenav/sidenav-header/sidenav-header.component';
+import {PanelHeaderComponent} from '../../panel/panel-header/panel-header.component';
 import {SpatialReferenceService} from '../../spatial-references/spatial-reference.service';
 import {ProjectService} from '../project.service';
 
@@ -14,7 +14,7 @@ import {ProjectService} from '../project.service';
     templateUrl: './change-spatial-reference.component.html',
     styleUrls: ['./change-spatial-reference.component.scss'],
     changeDetection: ChangeDetectionStrategy.OnPush,
-    imports: [SidenavHeaderComponent, MatFormField, MatSelect, FormsModule, MatOption],
+    imports: [PanelHeaderComponent, MatFormField, MatSelect, FormsModule, MatOption],
 })
 export class ChangeSpatialReferenceComponent implements OnDestroy {
     projectService = inject(ProjectService);

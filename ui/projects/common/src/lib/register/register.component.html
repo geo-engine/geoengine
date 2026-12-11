@@ -32,7 +32,7 @@
             </mat-card-content>
             @if (notLoading$ | async) {
                 <mat-card-actions fxLayout="row" fxLayoutGap="1rem" fxLayoutAlign="space-between center">
-                    <button mat-raised-button type="submit" [disabled]="formIsInvalid$ | async" color="primary">Register</button>
+                    <button mat-flat-button type="submit" [disabled]="formIsInvalid$ | async">Register</button>
                     <a routerLink="/signin">Login</a>
                 </mat-card-actions>
             }

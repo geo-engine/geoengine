@@ -30,8 +30,8 @@ import {RasterResultDescriptorDict, WcsParamsDict, WfsParamsDict} from '../backe
 import {BackendService} from '../backend/backend.service';
 import {CoreConfig} from '../config.service';
 import {MapService} from '../map/map.service';
+import {PanelHeaderComponent} from '../panel/panel-header/panel-header.component';
 import {ProjectService} from '../project/project.service';
-import {SidenavHeaderComponent} from '../sidenav/sidenav-header/sidenav-header.component';
 import {SpatialReferenceService} from '../spatial-references/spatial-reference.service';
 import {bboxAsOgcString, gridOffsetsAsOgcString, gridOriginAsOgcString} from '../util/spatial_reference';
 
@@ -55,7 +55,7 @@ export interface DownloadLayerForm {
     styleUrls: ['./download-layer.component.scss'],
     changeDetection: ChangeDetectionStrategy.OnPush,
     imports: [
-        SidenavHeaderComponent,
+        PanelHeaderComponent,
         FormsModule,
         FxLayoutDirective,
         ReactiveFormsModule,

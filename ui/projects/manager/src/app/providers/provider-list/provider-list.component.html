@@ -7,7 +7,7 @@
         >
     } @else {
         <div class="flex-container">
-            <button mat-raised-button color="primary" class="add-dataset" (click)="addProvider()"><mat-icon>add</mat-icon></button>
+            <button mat-flat-button class="add-dataset" (click)="addProvider()"><mat-icon>add</mat-icon></button>
         </div>
         <cdk-virtual-scroll-viewport class="bottom" itemSize="itemSizePx" (scrolledIndexChange)="onScrolledIndexChange($event)">
             <mat-nav-list>

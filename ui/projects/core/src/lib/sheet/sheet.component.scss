@@ -1,0 +1,83 @@
+:host {
+    display: block;
+}
+
+.sheet {
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+
+    border-radius: var(--mat-sys-corner-large);
+    background-color: var(--mat-sys-surface);
+    box-shadow: var(--mat-sys-level2);
+
+    &[hidden] {
+        display: none;
+    }
+}
+
+// The header is the drag area of the sheet, with the drag handle of Material 3 at its top edge. The handle is a button
+// for the keyboard, and a click on it collapses the sheet.
+header {
+    flex: none;
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    height: 56px;
+    box-sizing: border-box;
+    padding: 12px 10px 0 1rem; // the title and the last icon 16px from the edge, as in the other cards
+
+    border-bottom: 1px solid var(--mat-sys-outline-variant);
+    cursor: ns-resize;
+    touch-action: none; // the pointer resizes instead of scrolling the page
+
+    .spacer {
+        flex: 1;
+    }
+
+    button:not(.handle) {
+        cursor: pointer;
+    }
+}
+
+.handle {
+    position: absolute;
+    top: 0;
+    left: 50%;
+    translate: -50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 48px;
+    height: 16px;
+    padding: 0;
+
+    border: none;
+    border-radius: var(--mat-sys-corner-extra-small);
+    background: none;
+    cursor: inherit;
+
+    &:hover span,
+    &:focus-visible span {
+        background-color: var(--mat-sys-on-surface-variant);
+    }
+
+    &:focus-visible {
+        outline: 2px solid var(--mat-sys-primary);
+        outline-offset: -2px;
+    }
+
+    span {
+        width: 32px;
+        height: 4px;
+        border-radius: 2px;
+        background-color: var(--mat-sys-outline-variant);
+    }
+}
+
+.content {
+    flex: 1 1 0;
+    min-height: 0;
+    overflow: auto;
+}

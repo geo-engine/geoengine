@@ -1,4 +1,4 @@
-<geoengine-sidenav-header>Point in Polygon Filter</geoengine-sidenav-header>
+<geoengine-panel-header>Point in Polygon Filter</geoengine-panel-header>
 
 <form [formGroup]="form" (ngSubmit)="$event.preventDefault(); add()" fxLayout="column">
     <geoengine-operator-dialog-container>
@@ -24,7 +24,7 @@
         </ng-container>
 
         <ng-container actions>
-            <button type="submit" mat-raised-button color="primary" [disabled]="form.invalid">Apply</button>
+            <button type="submit" mat-flat-button [disabled]="form.invalid">Apply</button>
         </ng-container>
     </geoengine-operator-dialog-container>
 </form>

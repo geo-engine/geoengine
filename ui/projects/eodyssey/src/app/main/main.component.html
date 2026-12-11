@@ -103,10 +103,10 @@
     <mat-drawer-content>
         <geoengine-map-container #map [grid]="false">
             @if (sessionToken()) {
-                @let activeLayer = mapTileLayer();
+                @let activeLayer = tileLayer();
                 @let currentSessionToken = sessionToken();
                 @let currentSpatialReference = spatialReference();
-                @let mapTileDate = currentTime();
+                @let mapTileDate = imageryTime();
                 @if (activeLayer && currentSessionToken && currentSpatialReference && mapTileDate) {
                     <geoengine-ol-ogc-api-map-tile-layer
                         [layerId]="activeLayer.layerId"
@@ -114,21 +114,35 @@
                         [sessionToken]="currentSessionToken"
                         [spatialReference]="currentSpatialReference"
                         [time]="mapTileDate"
+                        [holdRequests]="imageryTimePending"
                         [tmsId]="tileMatrixSet()"
-                        [minTileMatrixIndex]="minTileMatrixIndex()"
-                        [minTileMatrixSetId]="'CustomWebMercator'"
-                        [isVisible]="testIsVisible()"
+                        [maxResolution]="maxResolution()"
+                        [isVisible]="activeLayer.isVisible"
                         (loading)="onTileLoading($event)"
                         (zoomRequired)="zoomRequired.set($event)"
+                        (tilesLoadable)="tilesLoadable.set($event)"
                     ></geoengine-ol-ogc-api-map-tile-layer>
                 }
             }
         </geoengine-map-container>
 
-        @if (mapTileLayer() && zoomRequired()) {
-            <div class="map-prompt zoom-prompt" role="status">
-                <mat-icon aria-hidden="true">zoom_in</mat-icon>
-                <span>Zoom in further to load the selected layer.</span>
+        @if (mapNotice(); as notice) {
+            <div class="map-notice" role="status">
+                <mat-icon aria-hidden="true">{{ notice.icon }}</mat-icon>
+                <div class="notice-text">
+                    <span class="notice-title">{{ notice.title }}</span>
+                    @if (notice.detail) {
+                        <span class="notice-detail">{{ notice.detail }}</span>
+                    }
+                </div>
+                @if (notice.action; as action) {
+                    <button mat-stroked-button type="button" class="notice-action" (click)="action.run()">{{ action.label }}</button>
+                }
+                @if (notice.close; as close) {
+                    <button mat-icon-button type="button" class="notice-close" aria-label="Close" (click)="close()">
+                        <mat-icon>close</mat-icon>
+                    </button>
+                }
             </div>
         }
 
@@ -137,7 +151,7 @@
         }
 
         @if (tilesRateLimited()) {
-            <div class="map-prompt rate-limit-prompt" role="status">
+            <div class="map-notice rate-limit-prompt" role="status">
                 <mat-icon aria-hidden="true">hourglass_empty</mat-icon>
                 <span>The data source is limiting requests right now. Tiles will load with a delay.</span>
             </div>
@@ -145,10 +159,10 @@
 
         <div class="side-buttons">
             <div class="zoom-buttons">
-                <button type="button" matMiniFab aria-label="Zoom In" color class="zoom-in" (click)="map.zoomIn()">
+                <button type="button" matMiniFab aria-label="Zoom In" class="zoom-in" (click)="map.zoomIn()">
                     <mat-icon>add</mat-icon>
                 </button>
-                <button type="button" matMiniFab aria-label="Zoom Out" color class="zoom-out" (click)="map.zoomOut()">
+                <button type="button" matMiniFab aria-label="Zoom Out" class="zoom-out" (click)="map.zoomOut()">
                     <mat-icon>remove</mat-icon>
                 </button>
             </div>
@@ -159,7 +173,7 @@
                 matMiniFab
                 aria-label="Measure"
                 [disabled]="boxButton.isActive()"
-                [color]="measureButton.isActive() ? 'primary' : null"
+                [class.geoengine-primary]="measureButton.isActive()"
                 [geoengineMeasure]="map"
                 [measurementType]="MeasurementType.Line"
             >
@@ -173,21 +187,14 @@
                 aria-label="Box"
                 matTooltip="Click two opposite corners to draw a box"
                 [disabled]="measureButton.isActive()"
-                [color]="boxButton.isActive() ? 'primary' : null"
+                [class.geoengine-primary]="boxButton.isActive()"
                 [geoengineMeasure]="map"
                 [measurementType]="MeasurementType.Box"
             >
                 <mat-icon>crop_square</mat-icon>
             </button>
 
-            <button
-                type="button"
-                matMiniFab
-                aria-label="Download"
-                color="secondary"
-                (click)="downloadMapImage()"
-                [disabled]="mapImageLoading()"
-            >
+            <button type="button" matMiniFab aria-label="Download" (click)="downloadMapImage()" [disabled]="mapImageLoading()">
                 <mat-icon>image</mat-icon>
             </button>
         </div>

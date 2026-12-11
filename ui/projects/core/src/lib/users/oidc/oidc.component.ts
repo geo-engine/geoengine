@@ -5,7 +5,7 @@ import {MatCard, MatCardHeader, MatCardTitle, MatCardContent} from '@angular/mat
 import {Router} from '@angular/router';
 import {firstValueFrom} from 'rxjs';
 import {UserService} from '@geoengine/common';
-import {SidenavHeaderComponent} from '../../sidenav/sidenav-header/sidenav-header.component';
+import {PanelHeaderComponent} from '../../panel/panel-header/panel-header.component';
 import {IfGuestDirective} from '../../util/directives/if-guest.directive';
 import {IfLoggedInDirective} from '../../util/directives/if-logged-in.directive';
 import {QuotaInfoComponent} from '../quota/quota-info/quota-info.component';
@@ -20,7 +20,7 @@ import {User} from '../user.model';
     changeDetection: ChangeDetectionStrategy.OnPush,
     imports: [
         NgTemplateOutlet,
-        SidenavHeaderComponent,
+        PanelHeaderComponent,
         MatCard,
         MatCardHeader,
         MatCardTitle,

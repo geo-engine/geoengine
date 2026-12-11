@@ -1,16 +1,32 @@
-import {ChangeDetectionStrategy, Component, inject} from '@angular/core';
+import {afterNextRender, ChangeDetectionStrategy, Component, computed, ElementRef, inject, Injector, signal} from '@angular/core';
+import {MatButtonModule} from '@angular/material/button';
 import {MatExpansionModule} from '@angular/material/expansion';
+import {MatIconModule} from '@angular/material/icon';
 import {MatListModule} from '@angular/material/list';
 import {MatTooltipModule} from '@angular/material/tooltip';
+import {AppConfig} from '../app-config.service';
+import type {DataSourceCategory, DataSourceDefinition} from './data-sources';
 import {EOdysseyLayerService} from './layers.service';
+
+/** What the button below a long list of data sources does, if it is shown. */
+export type SourceListToggle = 'showAll' | 'showFewer';
+
+/** A category with the data sources its list shows. */
+export interface NavigationCategory {
+    readonly category: DataSourceCategory;
+    readonly visibleSources: readonly DataSourceDefinition[];
+    readonly toggle: SourceListToggle | undefined;
+}
 
 @Component({
     selector: 'geoengine-data-source-navigation',
     changeDetection: ChangeDetectionStrategy.OnPush,
-    imports: [MatExpansionModule, MatListModule, MatTooltipModule],
+    imports: [MatButtonModule, MatExpansionModule, MatIconModule, MatListModule, MatTooltipModule],
     template: `
         <mat-accordion displayMode="flat" [multi]="false" [attr.aria-busy]="layers.catalogueLoading()">
-            @for (category of layers.categories(); track category.key) {
+            @for (entry of navigationCategories(); track entry.category.key) {
+                @let category = entry.category;
+                @let listId = 'geoengine-data-source-list-' + $index;
                 <mat-expansion-panel
                     [expanded]="layers.selectedCategory()?.key === category.key"
                     (opened)="layers.setSelectedCategory(category.key)"
@@ -19,13 +35,15 @@ import {EOdysseyLayerService} from './layers.service';
                         <mat-panel-title>{{ category.name }}</mat-panel-title>
                     </mat-expansion-panel-header>
                     <mat-selection-list
-                        color="primary"
+                        [id]="listId"
                         [multiple]="false"
                         [attr.aria-label]="category.name + ' data sources'"
                         (selectionChange)="selectSource($event.options)"
                     >
-                        @for (source of category.sources; track source.key) {
+                        @for (source of entry.visibleSources; track source.key) {
+                            <!-- options added by "Show all" have no tabindex otherwise, so they could not get the focus -->
                             <mat-list-option
+                                tabindex="-1"
                                 [value]="source.key"
                                 [selected]="layers.selectedDataSource()?.key === source.key"
                                 [matTooltip]="source.name"
@@ -34,6 +52,19 @@ import {EOdysseyLayerService} from './layers.service';
                             </mat-list-option>
                         }
                     </mat-selection-list>
+                    @if (entry.toggle) {
+                        <button
+                            mat-button
+                            type="button"
+                            class="toggle-sources"
+                            [attr.aria-expanded]="entry.toggle === 'showFewer'"
+                            [attr.aria-controls]="listId"
+                            (click)="toggleSources(category.key, listId)"
+                        >
+                            <mat-icon>{{ entry.toggle === 'showAll' ? 'expand_more' : 'expand_less' }}</mat-icon>
+                            {{ entry.toggle === 'showAll' ? 'Show all ' + category.sources.length : 'Show fewer' }}
+                        </button>
+                    }
                     @if (!category.sources.length) {
                         <p role="status">No data sources are available in this category.</p>
                     }
@@ -50,49 +81,41 @@ import {EOdysseyLayerService} from './layers.service';
         mat-accordion {
             display: block;
             overflow: hidden;
-            border: 1px solid var(--geoengine-divider-color);
+            border: 1px solid var(--mat-sys-outline-variant);
             border-radius: 0.5rem;
 
             --mat-expansion-container-shape: 0;
             --mat-expansion-container-elevation-shadow: none;
             --mat-expansion-header-collapsed-state-height: 48px;
             --mat-expansion-header-expanded-state-height: 48px;
-            --mat-expansion-header-hover-state-layer-color: color-mix(
-                in srgb,
-                var(--geoengine-primary-color) 8%,
-                var(--geoengine-card-background-color)
-            );
-            --mat-expansion-header-focus-state-layer-color: color-mix(
-                in srgb,
-                var(--geoengine-primary-color) 10%,
-                var(--geoengine-card-background-color)
-            );
+            --mat-expansion-header-hover-state-layer-color: color-mix(in srgb, var(--mat-sys-primary) 8%, var(--mat-sys-surface));
+            --mat-expansion-header-focus-state-layer-color: color-mix(in srgb, var(--mat-sys-primary) 10%, var(--mat-sys-surface));
         }
 
         mat-expansion-panel + mat-expansion-panel {
-            border-top: 1px solid var(--geoengine-divider-color);
+            border-top: 1px solid var(--mat-sys-outline-variant);
         }
 
         mat-expansion-panel-header {
             padding: 0 0.75rem;
-            background: color-mix(in srgb, var(--geoengine-primary-color) 4%, var(--geoengine-card-background-color));
+            background: color-mix(in srgb, var(--mat-sys-primary) 4%, var(--mat-sys-surface));
 
             &.mat-expanded {
-                border-bottom: 1px solid var(--geoengine-divider-color);
-                box-shadow: inset 3px 0 var(--geoengine-primary-color);
+                border-bottom: 1px solid var(--mat-sys-outline-variant);
+                box-shadow: inset 3px 0 var(--mat-sys-primary);
 
-                --mat-expansion-header-text-color: var(--geoengine-primary-color);
-                --mat-expansion-header-indicator-color: var(--geoengine-primary-color);
+                --mat-expansion-header-text-color: var(--mat-sys-primary);
+                --mat-expansion-header-indicator-color: var(--mat-sys-primary);
             }
 
             &.mat-expanded,
             &.mat-expanded:hover,
             &.mat-expanded:focus {
-                background: color-mix(in srgb, var(--geoengine-primary-color) 12%, var(--geoengine-card-background-color));
+                background: color-mix(in srgb, var(--mat-sys-primary) 12%, var(--mat-sys-surface));
             }
 
             &:focus-visible {
-                outline: 2px solid var(--geoengine-primary-color);
+                outline: 2px solid var(--mat-sys-primary);
                 outline-offset: -3px;
             }
         }
@@ -115,11 +138,11 @@ import {EOdysseyLayerService} from './layers.service';
             --mat-list-list-item-label-text-line-height: 1.5;
 
             &[aria-selected='true'] {
-                background: color-mix(in srgb, var(--geoengine-primary-color) 7%, var(--geoengine-card-background-color));
+                background: color-mix(in srgb, var(--mat-sys-primary) 7%, var(--mat-sys-surface));
             }
 
             &:focus-visible {
-                outline: 2px solid var(--geoengine-primary-color);
+                outline: 2px solid var(--mat-sys-primary);
                 outline-offset: -2px;
             }
 
@@ -132,11 +155,24 @@ import {EOdysseyLayerService} from './layers.service';
             }
         }
 
+        .toggle-sources {
+            width: 100%;
+            justify-content: flex-start;
+            padding-inline: 0.5rem;
+            font-size: 0.85rem;
+            --mat-button-text-label-text-color: var(--geoengine-primary-color);
+
+            &:focus-visible {
+                outline: 2px solid var(--geoengine-primary-color);
+                outline-offset: -2px;
+            }
+        }
+
         p {
             margin: 0;
             padding: 0.5rem;
             font-size: 0.85rem;
-            color: var(--geoengine-foreground-secondary-text-color);
+            color: var(--mat-sys-on-surface-variant);
         }
 
         :host ::ng-deep .mat-expansion-panel-body {
@@ -155,6 +191,50 @@ import {EOdysseyLayerService} from './layers.service';
 })
 export class DataSourceNavigationComponent {
     readonly layers = inject(EOdysseyLayerService);
+    private readonly config = inject(AppConfig);
+    private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
+    private readonly injector = inject(Injector);
+
+    /** The keys of the categories whose long list of data sources the user expanded. */
+    private readonly expandedCategories = signal<ReadonlySet<string>>(new Set());
+
+    readonly navigationCategories = computed<NavigationCategory[]>(() => {
+        const {VISIBLE_SOURCES, MIN_HIDDEN_SOURCES} = this.config.DATA_SOURCE_NAVIGATION;
+        const expandedCategories = this.expandedCategories();
+        const selectedKey = this.layers.selectedDataSource()?.key;
+
+        return this.layers.categories().map((category): NavigationCategory => {
+            if (category.sources.length < VISIBLE_SOURCES + MIN_HIDDEN_SOURCES) {
+                return {category, visibleSources: category.sources, toggle: undefined};
+            }
+            // collapsing must not hide the selected data source
+            if (category.sources.findIndex((source) => source.key === selectedKey) >= VISIBLE_SOURCES) {
+                return {category, visibleSources: category.sources, toggle: undefined};
+            }
+            if (expandedCategories.has(category.key)) {
+                return {category, visibleSources: category.sources, toggle: 'showFewer'};
+            }
+            return {category, visibleSources: category.sources.slice(0, VISIBLE_SOURCES), toggle: 'showAll'};
+        });
+    });
+
+    toggleSources(categoryKey: string, listId: string): void {
+        const expanded = new Set(this.expandedCategories());
+        if (expanded.delete(categoryKey)) {
+            this.expandedCategories.set(expanded);
+            return;
+        }
+        this.expandedCategories.set(expanded.add(categoryKey));
+
+        // continue with the first data source that was hidden, e.g. when navigating with the keyboard
+        afterNextRender(
+            () => {
+                const options = this.host.nativeElement.querySelectorAll<HTMLElement>(`#${listId} mat-list-option`);
+                Array.from(options).at(this.config.DATA_SOURCE_NAVIGATION.VISIBLE_SOURCES)?.focus();
+            },
+            {injector: this.injector},
+        );
+    }
 
     selectSource(options: readonly {value: string}[]): void {
         const key = options[0]?.value;
