@@ -21,7 +21,8 @@ Inside this directory, drop the module prefix (`just test` instead of `just back
   - SQL only: `just backend lint-sql`.
 - Before committing: `just ci backend` runs the same install → lint → build → test sequence as CI.
 - Tests: `just backend test [filter]`.
-  Per crate: `just backend test-services <filter>`, `test-operators`, `test-datatypes`, `test-macros` (lib tests only).
+  Per crate: `just backend test-services <filter>`, `test-operators`, `test-datatypes`, `test-macros`, `test-raster-reader` (lib tests only).
+  The raster reader's test in `src/gdal_corpus.rs` (filter `gdal_corpus`) compares it with GDAL on test files of GDAL's own tests (`raster-reader/test_data/gdal_autotest/`, with a list of what is expected of each file).
   Integration tests live in `server` and `operators`: `cargo test -p geoengine-server --test integration`.
   - Doctests: `just backend test-doc`.
   - Single test, e.g.: `cargo test -p geoengine-operators --lib -- processing::expression::tests::it_works --nocapture`
@@ -58,7 +59,7 @@ If port 3030 is taken, also set `GEOENGINE__WEB__BIND_ADDRESS=127.0.0.1:3031` (t
 
 Core layering: `server` depends on `services`, which depends on `operators`, which depends on `datatypes`; lower crates never depend on higher ones.
 `server` only holds the `geoengine-server` and `geoengine-cli` binaries, their integration tests and the build-info `build.rs`, so a new commit does not recompile `services`.
-Supporting crates: `expression` (used by `operators` and `services`), `macros` (used by `services`) and `crs-constants` (used by `datatypes`).
+Supporting crates: `expression` (used by `operators` and `services`), `macros` (used by `services`), `crs-constants` (used by `datatypes` and `raster-reader`) and `raster-reader` (used by `operators`).
 
 - **`datatypes`**: primitives (time intervals, bounding boxes, spatial references), feature collections (Arrow-backed), raster tiles/grids, plots.
 - **`operators`**: the processing engine.
@@ -88,6 +89,15 @@ Supporting crates: `expression` (used by `operators` and `services`), `macros` (
 - **`macros`** (`geoengine-macros`): `#[ge_context::test]` spins up a DB-backed app/context for service tests, with options like `user = "admin"`, `test_execution = "serial"`, `tiling_spec = …`.
   Also `#[api_operator]` and `#[type_tag]` for OpenAPI-friendly tagged types.
 - **`crs-constants`**: zero-dependency static CRS metadata (EPSG bounds), generated from PROJ's EPSG database.
+- **`raster-reader`** (`geoengine-raster-reader`): reads whole blocks of remote COG and JPEG 2000 files without GDAL, in the server process.
+  Of the other Geo Engine crates it depends only on `crs-constants`, and not on GDAL (only its tests compare against GDAL).
+  A byte source on `object_store` downloads ranges once for concurrent reads, caches them in chunks and limits the connections per host; `async-tiff` reads COGs; JPEG 2000 tiles are cut out by the crate's own index and decoded by the system's OpenJPEG (`libopenjp2`).
+  Its modules follow the layers: `bytes/` (locations, stores, byte source), `cog/` and `jpeg2000/` (one format each, index and decode), `raster/` (the header and pixels a read returns), `store.rs` (the entry point).
+  `operators` adapts it in `source/native_read/` (the reader; `routing.rs`: which files it reads; `conversion.rs`: grids and properties as the workers build them) as one of the two sources of block reads (their shared types: `source/level_source.rs`); the other is the GDAL workers, and `gdal_read/level_sources.rs` picks one per file.
+  What both sources share is not owned by either: the header cache (in `RasterIo`, which the application context creates once, with the native reader and the raster cache, and hands out as `QueryContext::raster_io` and `GeoEngineDb::raster_io`; one `clear` for all three) and the read status listener (`source/read_status.rs`) are handed to `LevelSources` when it is built from the query context, and block reads report `LevelReadError`, in which an error of the workers stays what it was (`Workers`).
+  It is off unless `[raster.native_reader] formats` lists a format.
+  Its rule: a file is read as GDAL reads it, or left to GDAL, never read differently.
+  So a change to what it reads needs a test that compares with the GDAL workers (`assert_reads_as_gdal` in `source/native_read/mod.rs`, or the crate's `assert_equal_to_gdal`), and a GDAL option it should follow is added to `FOLLOWED` in `routing.rs`.
 
 ## Processing internals
 

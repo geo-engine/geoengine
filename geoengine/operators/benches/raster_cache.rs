@@ -46,7 +46,10 @@ fn raster_cache(c: &mut Criterion) {
     let mut env = Env::new();
     let cache = Arc::new(NewRasterCacheEnum::new_lru(CACHE_BYTES));
     // before any case shares the query context
-    Arc::get_mut(&mut env.query_ctx).unwrap().new_raster_cache = Some(cache.clone());
+    Arc::get_mut(&mut env.query_ctx)
+        .unwrap()
+        .raster_io
+        .raster_cache = Some(cache.clone());
 
     let cached = |initialized: Box<dyn InitializedRasterOperator>| {
         RasterCacheOperator::wrap_operator(initialized).boxed()

@@ -5,6 +5,7 @@ members = [
     "expression",
     "macros",
     "operators",
+    "raster-reader",
     "server",
     "services",
 ]
@@ -109,6 +110,7 @@ arrow-ord = "60.2"
 arrow-schema = { version = "60.2", features = ["serde"] }
 assert_cmd = "2.2"
 async-stream = "0.3"
+async-tiff = { version = "0.4.0", default-features = false, features = ["lzma"] }
 async-trait = "0.1"
 base64 = "0.23"
 bb8-postgres = { version = "0.9", features = ["with-uuid-1", "with-chrono-0_4", "with-serde_json-1"] }
@@ -124,6 +126,7 @@ csv = "1.4"
 dashmap = "6.2"
 erased-serde = "0.4"
 fallible-iterator = "=0.2.0" # only for postgres-protocol
+flate2 = { version = "1.1", features = ["zlib-rs"] }
 flexi_logger = { version = "0.32", features = ["trc"] }
 float-cmp = "0.10"
 futures = "0.3"
@@ -133,6 +136,7 @@ gdal-sys = "0.12"
 geo = "0.34.0" # when changing geo version also adapt the Cargo.toml in the expression "deps-workspace"!
 geodesy = { version = "0.15" }
 geojson = { version = "1.0", features = ["geo-types"] }
+http = "1.5"
 httptest = "0.16"
 image = { version = "0.25", default-features = false, features = ["png", "rayon", "tiff"] }
 indoc = "2.0"
@@ -141,12 +145,14 @@ itertools = "0.15"
 libloading = "0.9"
 lru = "0.19"
 lz4_flex = "0.14"
+lzma-rust2 = { version = "0.20", features = ["xz"] }
 mime = "0.3"
 moka = { version = "0.12.16", features = ["future"] }
 ndarray = { version = "0.17", features = ["approx"] } # has to match with `ort`
 num = "0.4"
 num-traits = "0.2"
 oauth2 = "5.0"
+object_store = { version = "0.14.2", default-features = false, features = ["aws", "fs", "http"] }
 ogcapi-types = { git = "https://github.com/georust/ogcapi", branch = "main", features = ["common", "tiles", "utoipa"], default-features = false }
 openidconnect = "4.1"
 opentelemetry = { version = "0.33", default-features = false, features = ["trace"] } # version has to be compatible with `tracing-opentelemetry` & `opentelemetry-*`
@@ -167,6 +173,7 @@ proc-macro2 = "1.0"
 proj = "=0.28.0" # needs to stay fixed to use fixed proj version
 proj-sys = "=0.25.0" # needs to stay fixed to use fixed proj version
 pwhash = "1.0"
+quick-xml = "0.41"
 quote = "1.0"
 rand = "0.10"
 rayon = "1.12"
@@ -206,6 +213,8 @@ validator = { version = "0.21", features = ["derive"] }
 vergen = "10.1"
 vergen-gitcl = "10.1"
 walkdir = "2.5"
+weezl = "0.2"
 wkt = "0.15"
 xml = "1.4"
 zip = "9.9"
+zstd = "0.14"

@@ -23,27 +23,26 @@
 //! the blocks and headers of its files.
 
 use super::level_read_advise;
+use super::level_sources::LevelSources;
 use crate::cache::new_raster_cache::{
     BlockKey, BlockReadMode, NewRasterCacheEnum, SupportedRasterDataType,
 };
 use crate::engine::QueryContext;
-use crate::source::gdal_worker_process::process_common::{
-    GdalReadAdvise, GdalReadWindow, IpcProcessError,
-};
+use crate::source::gdal_worker_process::process_common::{GdalReadAdvise, GdalReadWindow};
 use crate::source::gdal_worker_process::reader::{GdalPoolReader, flip_grid_y_if_needed};
 use crate::source::gdal_worker_process::{
-    GdalDatasetParameters, GdalPoolDispatcher, GdalProcessPoolError, GdalProcessReadResult,
-    GridAndProperties, RasterInfo,
+    GdalDatasetParameters, GdalPoolDispatcher, GdalProcessReadResult, GridAndProperties, RasterInfo,
 };
+use crate::source::level_source::{HeaderCache, LevelReadError};
+use crate::source::native_read::NativeRasterReader;
 use futures::StreamExt;
 use futures::future::{join_all, try_join_all};
 use futures::stream::FuturesUnordered;
 use gdal::raster::GdalType;
 use geoengine_datatypes::primitives::{CacheHint, CacheTtlSeconds, TimeInterval};
 use geoengine_datatypes::raster::{
-    ChangeGridBounds, EmptyGrid, GeoTransform, Grid, GridBlit, GridBoundingBox2D, GridBounds,
-    GridIdx2D, GridOrEmpty, GridShape2D, GridShapeAccess, GridSize, MaskedGrid, Pixel,
-    RasterTile2D,
+    ChangeGridBounds, EmptyGrid, GeoTransform, Grid, GridBlit, GridBoundingBox2D, GridIdx2D,
+    GridOrEmpty, GridShape2D, GridSize, MaskedGrid, Pixel, RasterTile2D,
 };
 use num::FromPrimitive;
 use std::num::NonZeroUsize;
@@ -65,7 +64,8 @@ const VIRTUAL_UNIT_SIZE: usize = 512;
 #[derive(Clone)]
 pub struct BlockIo {
     cache: Arc<NewRasterCacheEnum>,
-    reader: GdalPoolReader,
+    /// who reads the files: the GDAL workers, or the native reader for the files it reads
+    sources: LevelSources,
     min_ttl: CacheTtlSeconds,
     /// read only remote files through blocks, see [`BlockReadMode::Auto`]
     remote_only: bool,
@@ -90,7 +90,7 @@ struct LevelWindow {
 type Block<T> = GridAndProperties<T, GridBoundingBox2D>;
 
 /// The read of a unit: `None` if the file is missing and counts as no data.
-pub type UnitResult<T> = Result<Option<Arc<Block<T>>>, GdalProcessPoolError>;
+pub type UnitResult<T> = Result<Option<Arc<Block<T>>>, LevelReadError>;
 
 /// The read of a unit of any pixel type, so that the reads of all of them share one
 /// [`crate::cache::single_read::SingleRead`].
@@ -109,32 +109,58 @@ pub enum UnitRead {
 }
 
 impl BlockIo {
-    /// `min_ttl` is the least time blocks and headers live.
+    /// Block reads with the GDAL workers alone and a header cache of their own, for tests; a
+    /// server builds them [`Self::from_query_context`]. `min_ttl` is the least time blocks and
+    /// headers live.
     pub fn new(
         cache: Arc<NewRasterCacheEnum>,
         gdal_worker: GdalPoolDispatcher,
         min_ttl: CacheTtlSeconds,
     ) -> Self {
+        let gdal = GdalPoolReader::from(gdal_worker);
+        let listener = gdal.read_status_listener().clone();
         Self {
             cache,
-            reader: GdalPoolReader::from(gdal_worker),
+            sources: LevelSources::new(gdal, None, Arc::default(), listener),
             min_ttl,
             remote_only: false,
         }
     }
 
+    /// The cache of the headers of the files it reads.
+    pub fn headers(&self) -> &HeaderCache {
+        self.sources.headers()
+    }
+
+    /// Reads the files `native` reads with it, and only the others with the GDAL workers.
+    #[must_use]
+    pub fn with_native_reader(mut self, native: Option<Arc<NativeRasterReader>>) -> Self {
+        self.sources.native = native;
+        self
+    }
+
     /// Block reads need the raster cache with a [`BlockReadMode`] other than `Off`; else sources
     /// read windows.
     pub fn from_query_context(ctx: &dyn QueryContext) -> Option<Self> {
-        let cache = ctx.new_raster_cache()?;
+        let io = ctx.raster_io();
+        let cache = io.raster_cache.clone()?;
         let mode = cache.block_read_mode();
         if mode == BlockReadMode::Off {
             return None;
         }
         let min_ttl = cache.min_block_ttl();
+        // what the sources share comes from the context, not from one of them
+        let sources = LevelSources::new(
+            GdalPoolReader::from(ctx.get_gdal_worker()),
+            io.native.clone(),
+            io.headers.clone(),
+            ctx.read_status_listener(),
+        );
         Some(Self {
+            cache,
+            sources,
+            min_ttl,
             remote_only: mode == BlockReadMode::Auto,
-            ..Self::new(cache, ctx.get_gdal_worker(), min_ttl)
         })
     }
 
@@ -150,6 +176,11 @@ impl BlockIo {
         block_cache_hint(cache_hint, self.min_ttl).may_cache()
     }
 
+    /// Whether files the native reader does not read can be read by GDAL workers.
+    pub fn has_workers(&self) -> bool {
+        self.sources.has_workers()
+    }
+
     /// The file's header: its levels with their sizes and block sizes, which a block read needs
     /// to find the level and map the read onto whole blocks. `None` if the file does not exist
     /// and its dataset counts a missing file as no data.
@@ -162,8 +193,8 @@ impl BlockIo {
         params: &GdalDatasetParameters,
         file: &Arc<str>,
         cache_hint: CacheHint,
-    ) -> Result<Option<Header>, GdalProcessPoolError> {
-        if let Some(info) = self.reader.cached_header(file) {
+    ) -> Result<Option<Header>, LevelReadError> {
+        if let Some(info) = self.sources.headers().get(file) {
             return Ok(Some(Header {
                 info,
                 newly_cached: false,
@@ -171,14 +202,10 @@ impl BlockIo {
         }
         // A missing file is not cached: every read asks a worker again, as the window read does,
         // so a file that appears later is read at once.
-        let Some(info) = self
-            .reader
-            .read_raster_info_or_no_data(params.clone())
-            .await?
-        else {
+        let Some(info) = self.sources.raster_info(params).await? else {
             return Ok(None);
         };
-        let newly_cached = self.reader.cache_header(
+        let newly_cached = self.sources.headers().put(
             file.clone(),
             info.clone(),
             block_cache_hint(cache_hint, self.min_ttl),
@@ -221,7 +248,7 @@ impl BlockIo {
         factor: NonZeroUsize,
         file_factor: NonZeroUsize,
         cache_hint: CacheHint,
-    ) -> Result<GdalProcessReadResult<T>, GdalProcessPoolError>
+    ) -> Result<GdalProcessReadResult<T>, LevelReadError>
     where
         T: Pixel + GdalType + FromPrimitive + SupportedRasterDataType,
     {
@@ -242,24 +269,23 @@ impl BlockIo {
             })
             .or_else(|| finer_level(&info, own_factor))
         else {
-            return Err(IpcProcessError::MissingOverviewLevel {
-                file: params.file_path.display().to_string(),
+            return Err(LevelReadError::MissingLevel {
+                file: file_name(params),
                 factor,
-            }
-            .into());
+            });
         };
-        let not_inside = || -> GdalProcessPoolError {
-            IpcProcessError::IpcOther {
-                msg: format!(
-                    "read {:?} of {} is not inside its level {factor}",
-                    read_advise.gdal_read_widow,
-                    params.file_path.display()
+        let not_inside = || {
+            LevelReadError::failed(
+                file_name(params),
+                format!(
+                    "read {:?} is not inside its level {factor}",
+                    read_advise.gdal_read_widow
                 ),
-            }
-            .into()
+            )
         };
+        // debug: at a coarse zoom every file of a view takes this path
         if file_level.factor.checked_mul(file_factor) != Some(factor) && newly_cached {
-            tracing::info!(
+            tracing::debug!(
                 "{} has no overview level {factor}, its level {} is read and resampled",
                 params.file_path.display(),
                 file_level.factor,
@@ -316,8 +342,11 @@ impl BlockIo {
             (grid, properties)
         })
         .await
-        .map_err(|source| IpcProcessError::IpcOther {
-            msg: format!("could not compose blocks: {source}"),
+        .map_err(|source| {
+            LevelReadError::failed(
+                file_name(params),
+                format!("could not compose blocks: {source}"),
+            )
         })?;
         let grid = grid.map_err(|source| grid_error(params, source))?;
 
@@ -342,7 +371,7 @@ impl BlockIo {
         picked: &Picked,
         read_advise: GdalReadAdvise,
         cache_hint: CacheHint,
-    ) -> Result<GdalProcessReadResult<T>, GdalProcessPoolError>
+    ) -> Result<GdalProcessReadResult<T>, LevelReadError>
     where
         T: Pixel + GdalType + FromPrimitive + SupportedRasterDataType,
     {
@@ -442,6 +471,7 @@ impl BlockIo {
         }
 
         let this = self.clone();
+        let name = file_name(params);
         let (params, file_id, level_window) = (params.clone(), file.clone(), *level_window);
         let unit_key = block_key::<T>(file, &level_window, level_window.unit_of(piece));
         let unit = self
@@ -454,12 +484,9 @@ impl BlockIo {
                 )
             })
             .await
-            .map_err(|source| IpcProcessError::IpcOther {
-                msg: source.to_string(),
-            })?;
-        T::map_enum_to_unit(unit).map_err(|source| IpcProcessError::IpcOther {
-            msg: source.to_string(),
-        })?
+            .map_err(|source| LevelReadError::failed(name.clone(), source.to_string()))?;
+        T::map_enum_to_unit(unit)
+            .map_err(|source| LevelReadError::failed(name, source.to_string()))?
     }
 
     /// Reads the unit of `piece` and caches all its pieces.
@@ -475,21 +502,18 @@ impl BlockIo {
         T: Pixel + GdalType + FromPrimitive + SupportedRasterDataType,
     {
         let unit_bounds = level_window.unit_bounds(piece);
-        let read_advise = GdalReadAdvise {
-            gdal_read_widow: GdalReadWindow::new(unit_bounds.min_index(), unit_bounds.grid_shape()),
-            read_window_bounds: unit_bounds,
-            bounds_of_target: unit_bounds,
-            flip_y: false,
-        };
-        let data = match self
-            .reader
-            .read_level_data::<T>(params, level_window.factor, read_advise)
+        let Some(data) = self
+            .sources
+            .read_level::<T>(&params, level_window.factor, unit_bounds)
             .await?
-        {
-            GdalProcessReadResult::Grid(data) => *data,
-            GdalProcessReadResult::FileNotFoundAsNoData => return Ok(None),
+        else {
+            return Ok(None);
         };
         let unit = Arc::new(data);
+        // without workers, block reads also serve tiles whose blocks are not kept
+        if !self.caches(cache_hint) {
+            return Ok(Some(unit));
+        }
 
         let units = std::slice::from_ref(&unit);
         let inserts = level_window.pieces_in(unit_bounds).map(|other| {
@@ -753,17 +777,16 @@ fn source_pixels(
 }
 
 /// The pixels read from a file do not form the grid of the read.
-fn grid_error(
-    params: &GdalDatasetParameters,
-    source: impl std::fmt::Display,
-) -> GdalProcessPoolError {
-    IpcProcessError::IpcOther {
-        msg: format!(
-            "could not build the grid of a read of {}: {source}",
-            params.file_path.display()
-        ),
-    }
-    .into()
+fn grid_error(params: &GdalDatasetParameters, source: impl std::fmt::Display) -> LevelReadError {
+    LevelReadError::failed(
+        file_name(params),
+        format!("could not build the grid of a read: {source}"),
+    )
+}
+
+/// The file as errors name it.
+fn file_name(params: &GdalDatasetParameters) -> String {
+    params.file_path.display().to_string()
 }
 
 /// Identifies a file and everything that changes how its pixels and properties are read.

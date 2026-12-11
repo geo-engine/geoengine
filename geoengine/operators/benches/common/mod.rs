@@ -34,7 +34,6 @@
 )]
 
 pub mod metrics;
-pub mod range_server;
 
 use config::{Config, ConfigError, Environment, File, Map, Source, Value, ValueKind};
 use criterion::{BenchmarkGroup, Criterion, SamplingMode, measurement::WallTime};
@@ -71,7 +70,7 @@ use geoengine_operators::{
     source::{
         GdalMetaDataRegular, GdalProcessPool, GdalSource, GdalSourceParameters,
         MultiBandGdalMetaData,
-        gdal_worker_process::{DEFAULT_HEADER_CACHE_ENTRIES, WorkerConfig, WorkerRetryConfig},
+        gdal_worker_process::{WorkerConfig, WorkerRetryConfig},
     },
     util::{
         AdaptToGrid, TargetGrid, WarpMethods, create_rayon_thread_pool,
@@ -297,11 +296,6 @@ impl Env {
             setting(&settings, "gdal_process_pool.number_of_processes", 32),
             setting(&settings, "gdal_process_pool.max_active_processes", 16),
             setting(&settings, "gdal_process_pool.max_dataset_processes", 8),
-            setting(
-                &settings,
-                "gdal_process_pool.header_cache_entries",
-                DEFAULT_HEADER_CACHE_ENTRIES,
-            ),
             WorkerConfig {
                 // without the server's options GDAL caches 5% of the RAM per worker
                 gdal_config_options: Some(
@@ -810,4 +804,91 @@ impl QuotaCheck for NoQuota {
     async fn ensure_quota_available(&self) -> geoengine_operators::util::Result<()> {
         Ok(())
     }
+}
+
+/// The native raster reader as the server's settings make it, with both formats on and every
+/// host trusted. `GEOENGINE_BENCH_NATIVE_CACHE_MB`, `GEOENGINE_BENCH_CONNECTIONS`,
+/// `GEOENGINE_BENCH_DECODE_THREADS` and `GEOENGINE_BENCH_JP2_THREADS` change its byte cache,
+/// connections per host, decode threads in all and threads per JPEG 2000 decode;
+/// `GEOENGINE_BENCH_COG_FETCH_KB` and `GEOENGINE_BENCH_JP2_FETCH_KB` what a miss of a COG or JPEG
+/// 2000 read fetches.
+pub fn native_reader() -> Arc<geoengine_operators::source::native_read::NativeRasterReader> {
+    use geoengine_operators::source::native_read::{
+        ByteSourceConfig, Fetch, HeaderLimits, Jp2Decoding, NativeFormat, NativeRasterReader,
+        NativeReaderConfig, RasterStoreConfig, Retries,
+    };
+    const MIB: u64 = 1024 * 1024;
+    let config = NativeReaderConfig {
+        formats: vec![NativeFormat::Tif, NativeFormat::Jp2],
+        store: RasterStoreConfig {
+            bytes: ByteSourceConfig {
+                chunk_size: 64 * 1024,
+                merge_gap: MIB,
+                max_request_size: 16 * MIB,
+                cache_size: env_number("GEOENGINE_BENCH_NATIVE_CACHE_MB", 2048) * MIB,
+                connections_per_host: std::num::NonZeroUsize::new(env_number(
+                    "GEOENGINE_BENCH_CONNECTIONS",
+                    8,
+                ) as usize)
+                .unwrap(),
+                max_bytes_in_flight: 256 * MIB,
+                max_bytes_per_read: 256 * MIB,
+                version_check: Duration::from_secs(60),
+                retries: Retries {
+                    max: 3,
+                    timeout: Duration::from_secs(30),
+                    rate_limit_timeout: Duration::from_secs(180),
+                    rate_limit_pause: Duration::from_secs(1),
+                },
+            },
+            cog: Fetch {
+                open_bytes: 64 * 1024,
+                miss_bytes: env_number("GEOENGINE_BENCH_COG_FETCH_KB", 2048) * 1024,
+            },
+            jp2: Fetch {
+                open_bytes: 64 * 1024,
+                miss_bytes: env_number("GEOENGINE_BENCH_JP2_FETCH_KB", 4096) * 1024,
+            },
+            limits: HeaderLimits {
+                max_block_pixels: 4096 * 4096,
+                max_decoded_bytes_per_read: 512 * MIB,
+                max_header_values: 1024 * 1024,
+            },
+            header_cache_bytes: 64 * MIB,
+            decode_threads: env_number("GEOENGINE_BENCH_DECODE_THREADS", 0) as usize,
+            jp2_decoded_tiles_bytes: env_number("GEOENGINE_BENCH_JP2_DECODED_MB", 64) * MIB,
+            cog_decoded_blocks_bytes: env_number("GEOENGINE_BENCH_COG_DECODED_MB", 64) * MIB,
+        },
+        jp2_decoding: Jp2Decoding {
+            threads: std::num::NonZeroU16::new(env_number("GEOENGINE_BENCH_JP2_THREADS", 4) as u16)
+                .unwrap(),
+            trusted_hosts: vec!["*".to_string()],
+        },
+        fallback_ttl: Duration::from_secs(3600),
+        remembered_files: 4096,
+        local_files: false,
+    };
+    // the workers' options as the server hands them to the reader: without
+    // `GDAL_DISABLE_READDIR_ON_OPEN=EMPTY_DIR` it leaves every remote file to GDAL
+    let worker_options: HashMap<String, String> = setting(
+        &settings(),
+        "gdal_process_pool.worker.gdal_config_options",
+        HashMap::new(),
+    );
+    let worker_options: Vec<(String, String)> = worker_options
+        .into_iter()
+        .map(|(name, value)| (name.to_ascii_uppercase(), value))
+        .collect();
+    Arc::new(NativeRasterReader::new(
+        &config,
+        worker_options.iter().map(|(name, value)| (name, value)),
+    ))
+}
+
+/// The number in the environment variable `name`, or `default`.
+fn env_number(name: &str, default: u64) -> u64 {
+    std::env::var(name)
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(default)
 }

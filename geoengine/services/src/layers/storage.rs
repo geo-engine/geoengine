@@ -134,6 +134,11 @@ pub trait LayerProviderDb: Send + Sync + 'static {
         &self,
     ) -> &std::sync::Arc<geoengine_operators::source::gdal_worker_process::GdalProcessPool>;
 
+    /// What this database's application context keeps for reading raster files, for data
+    /// connectors that read file headers: they read with its native reader, and tiles find the
+    /// headers they cached.
+    fn raster_io(&self) -> &geoengine_operators::source::RasterIo;
+
     async fn add_layer_provider(
         &self,
         provider: TypedDataProviderDefinition,

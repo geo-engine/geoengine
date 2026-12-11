@@ -1,0 +1,456 @@
+gcore/data/1bit_2bands.tif	refused	the file: its sample type is not supported
+gcore/data/3376.tif	same	
+gcore/data/6band_wrong_number_extrasamples.tif	refused	the file: strips is not supported
+gcore/data/GTModelTypeGeoKey_only.tif	refused	the file: strips is not supported
+gcore/data/ModelTiepointTag_z_non_zero_but_ModelPixelScaleTag_z_zero.tif	refused	the file: strips is not supported
+gcore/data/WGS_1984_Web_Mercator.tif	refused	the file: strips is not supported
+gcore/data/WGS_1984_Web_Mercator_Auxiliary_Sphere.tif	refused	the file: strips is not supported
+gcore/data/alos/IMG-md_alos.tif	refused	the file: strips is not supported
+gcore/data/arcgis93_geodataxform_gcp.tif	same	
+gcore/data/arcgis_geodataxform_coeffx_coeffy.tif	refused	the file: strips is not supported
+gcore/data/bigtiff_four_strip_be_short.tif	refused	the file: strips is not supported
+gcore/data/bigtiff_four_strip_short.tif	refused	the file: strips is not supported
+gcore/data/bigtiff_header_extract.tif	refused	the file is not a TIFF the reader can read: failed to fill whole buffer
+gcore/data/bigtiff_one_block_be_long8.tif	same	
+gcore/data/bigtiff_one_block_long8.tif	same	
+gcore/data/bigtiff_one_strip_be_long.tif	refused	the file: strips is not supported
+gcore/data/bigtiff_one_strip_be_long8.tif	refused	the file: strips is not supported
+gcore/data/bigtiff_one_strip_long.tif	refused	the file: strips is not supported
+gcore/data/bigtiff_one_strip_long8.tif	refused	the file: strips is not supported
+gcore/data/bigtiff_two_strip_be_long.tif	refused	the file: strips is not supported
+gcore/data/bigtiff_two_strip_be_long8.tif	refused	the file: strips is not supported
+gcore/data/bigtiff_two_strip_long.tif	refused	the file: strips is not supported
+gcore/data/bigtiff_two_strip_long8.tif	refused	the file: strips is not supported
+gcore/data/block_width_above_32bit.tif	no-gdal	
+gcore/data/bug4468.tif	refused	the file: strips is not supported
+gcore/data/bug_gh_1439_to_be_updated_lzw.tif	refused	the file: strips is not supported
+gcore/data/bug_gh_1439_update_lzw.tif	refused	the file: strips is not supported
+gcore/data/byte.tif	refused	the file: strips is not supported
+gcore/data/byte_bigtiff_invalid_slong8_for_stripoffsets.tif	refused	the file is not a TIFF the reader can read: Format error: Expected unsigned integer, SignedBig(496) found.
+gcore/data/byte_bigtiff_strip5lines.tif	refused	the file: strips is not supported
+gcore/data/byte_buggy_packbits.tif	refused	the file: strips is not supported
+gcore/data/byte_gcp.tif	refused	the file: strips is not supported
+gcore/data/byte_gcp_pixelispoint.tif	refused	the file: strips is not supported
+gcore/data/byte_jpg_tablesmodezero.tif	refused	the file: strips is not supported
+gcore/data/byte_jpg_unusual_jpegtable.tif	refused	the file: strips is not supported
+gcore/data/byte_lerc.tif	refused	the file: strips is not supported
+gcore/data/byte_nogeoref.tif	refused	the file: strips is not supported
+gcore/data/byte_ovr_jpeg_tablesmode0.tif	refused	the file: strips is not supported
+gcore/data/byte_ovr_jpeg_tablesmode1.tif	refused	the file: strips is not supported
+gcore/data/byte_ovr_jpeg_tablesmode2.tif	refused	the file: strips is not supported
+gcore/data/byte_ovr_jpeg_tablesmode3.tif	refused	the file: strips is not supported
+gcore/data/byte_ovr_jpeg_tablesmode_not_correctly_set_on_ovr.tif	refused	the file: strips is not supported
+gcore/data/byte_point.tif	refused	the file: strips is not supported
+gcore/data/byte_rpc.tif	refused	the file: strips is not supported
+gcore/data/byte_truncated.tif	refused	the file: strips is not supported
+gcore/data/byte_user_defined_geokeys.tif	refused	the file: strips is not supported
+gcore/data/byte_with_ovr.tif	refused	the file: strips is not supported
+gcore/data/byte_zstd.tif	refused	the file: strips is not supported
+gcore/data/byte_zstd_corrupted.tif	refused	the file: strips is not supported
+gcore/data/byte_zstd_corrupted2.tif	refused	the file: strips is not supported
+gcore/data/cfloat32.tif	refused	the file: its sample type is not supported
+gcore/data/cfloat64.tif	refused	the file: its sample type is not supported
+gcore/data/cielab.tif	refused	the file: strips is not supported
+gcore/data/cint16.tif	refused	the file: its sample type is not supported
+gcore/data/cint32.tif	refused	the file: its sample type is not supported
+gcore/data/cint_sar.tif	refused	the file: its sample type is not supported
+gcore/data/citation_mixedcase.tif	refused	the file: strips is not supported
+gcore/data/classictiff_four_strip_be_short.tif	refused	the file: strips is not supported
+gcore/data/classictiff_four_strip_short.tif	refused	the file: strips is not supported
+gcore/data/classictiff_one_block_be_long.tif	same	
+gcore/data/classictiff_one_block_byte.tif	same	
+gcore/data/classictiff_one_block_long.tif	same	
+gcore/data/classictiff_one_strip_be_long.tif	refused	the file: strips is not supported
+gcore/data/classictiff_one_strip_long.tif	refused	the file: strips is not supported
+gcore/data/classictiff_two_strip_be_short.tif	refused	the file: strips is not supported
+gcore/data/classictiff_two_strip_short.tif	refused	the file: strips is not supported
+gcore/data/cog/byte_little_endian_blocksize_16_predictor_standard_golden.tif	same	
+gcore/data/cog/byte_little_endian_golden.tif	same	
+gcore/data/cog_sparse_strile_arrays_zeroified_when_possible.tif	refused	the file: a stored block without a byte count is not supported
+gcore/data/cog_strile_arrays_zeroified_when_possible.tif	refused	the file: a stored block without a byte count is not supported
+gcore/data/complex_float32.tif	refused	the file: its sample type is not supported
+gcore/data/complex_int32.tif	refused	the file: its sample type is not supported
+gcore/data/contig_strip.tif	refused	the file: strips is not supported
+gcore/data/contig_tiled.tif	same	
+gcore/data/corrupted_deflate_singlestrip.tif	refused	the file is invalid: a header the TIFF parser panicked on
+gcore/data/corrupted_gtiff_tags.tif	refused	the file is not a TIFF the reader can read: failed to fill whole buffer
+gcore/data/dbl_min.tif	refused	the file: strips is not supported
+gcore/data/dstsize_larger_than_source.tif	refused	the file: strips is not supported
+gcore/data/empty1bit.tif	refused	the file: its sample type is not supported
+gcore/data/empty_nodata.tif	refused	the file: strips is not supported
+gcore/data/epsg26711_3855_geotiff1_1.tif	refused	the file: strips is not supported
+gcore/data/epsg26711_geotiff1_1.tif	refused	the file: strips is not supported
+gcore/data/epsg26730_with_linear_units_set.tif	refused	the file: strips is not supported
+gcore/data/epsg32631_4979_geotiff1_1.tif	refused	the file: strips is not supported
+gcore/data/epsg4326_3855_geotiff1_1.tif	refused	the file: strips is not supported
+gcore/data/epsg4326_5030_geotiff1_1.tif	refused	the file: strips is not supported
+gcore/data/epsg4326_geotiff1_1.tif	refused	the file: strips is not supported
+gcore/data/epsg4979_geotiff1_1.tif	refused	the file: strips is not supported
+gcore/data/epsg_2853_with_us_feet.tif	refused	the file: strips is not supported
+gcore/data/excessive-memory-TIFFFillStrip.tif	refused	the file is not a TIFF the reader can read: failed to fill whole buffer
+gcore/data/excessive-memory-TIFFFillStrip2.tif	refused	the file: a header of more than 1048576 values, or one that is cut off exceeds a limit
+gcore/data/excessive-memory-TIFFFillTile.tif	refused	band 0 level 0: the file is not a TIFF the reader can read: General error: Internal error: incorrect shape or data length passed to Array::try_new. Got data length 1024, expected 256
+gcore/data/exif_and_gps.tif	refused	the file: strips is not supported
+gcore/data/f2r23.tif	same	
+gcore/data/float16.tif	refused	the file: its sample type is not supported
+gcore/data/float24.tif	refused	the file: its sample type is not supported
+gcore/data/float32.tif	refused	the file: strips is not supported
+gcore/data/float32_almost_nodata_max_float32.tif	refused	the file: strips is not supported
+gcore/data/float32_minwhite.tif	refused	the file: strips is not supported
+gcore/data/float32_with_nodata_slightly_above_float_max.tif	refused	the file: strips is not supported
+gcore/data/float64.tif	refused	the file: strips is not supported
+gcore/data/flt_min.tif	refused	the file: strips is not supported
+gcore/data/geoloc_triangles.tif	refused	the file: strips is not supported
+gcore/data/geolocation_arrays_lon180_lon360.tif	refused	the file: strips is not supported
+gcore/data/geomatrix.tif	refused	the file: strips is not supported
+gcore/data/gtiff/GeogGeodeticDatumGeoKey_reserved.tif	refused	the file: strips is not supported
+gcore/data/gtiff/VerticalUnitsGeoKey_private_range.tif	refused	the file: strips is not supported
+gcore/data/gtiff/buggy_sentinel1_ellipsoid_code_4326.tif	refused	the file: strips is not supported
+gcore/data/gtiff/byte_5_bands_LZW_predictor_2.tif	refused	the file: strips is not supported
+gcore/data/gtiff/byte_DEFLATE.tif	refused	the file: strips is not supported
+gcore/data/gtiff/byte_DEFLATE_tiled.tif	same	
+gcore/data/gtiff/byte_JPEG.tif	refused	the file: strips is not supported
+gcore/data/gtiff/byte_JPEG_tiled.tif	refused	the file: ModernJPEG compression is not supported
+gcore/data/gtiff/byte_JXL.tif	no-gdal	
+gcore/data/gtiff/byte_JXL_tiled.tif	no-gdal	
+gcore/data/gtiff/byte_LERC.tif	refused	the file: strips is not supported
+gcore/data/gtiff/byte_LERC_DEFLATE.tif	refused	the file: strips is not supported
+gcore/data/gtiff/byte_LERC_DEFLATE_tiled.tif	refused	the file: LERC compression is not supported
+gcore/data/gtiff/byte_LERC_ZSTD.tif	refused	the file: strips is not supported
+gcore/data/gtiff/byte_LERC_ZSTD_tiled.tif	refused	the file: LERC compression is not supported
+gcore/data/gtiff/byte_LERC_tiled.tif	refused	the file: LERC compression is not supported
+gcore/data/gtiff/byte_LZMA.tif	refused	the file: strips is not supported
+gcore/data/gtiff/byte_LZMA_tiled.tif	same	
+gcore/data/gtiff/byte_LZW.tif	refused	the file: strips is not supported
+gcore/data/gtiff/byte_LZW_predictor_2.tif	refused	the file: strips is not supported
+gcore/data/gtiff/byte_LZW_tiled.tif	same	
+gcore/data/gtiff/byte_NONE.tif	refused	the file: strips is not supported
+gcore/data/gtiff/byte_NONE_tiled.tif	same	
+gcore/data/gtiff/byte_ZSTD.tif	refused	the file: strips is not supported
+gcore/data/gtiff/byte_ZSTD_tiled.tif	same	
+gcore/data/gtiff/byte_coord_epoch.tif	refused	the file: strips is not supported
+gcore/data/gtiff/byte_jxl_dng_1_7_52546.tif	no-gdal	
+gcore/data/gtiff/cint32_big_endian.tif	refused	the file: its sample type is not supported
+gcore/data/gtiff/compdcrs_no_citation.tif	refused	the file: strips is not supported
+gcore/data/gtiff/compdcrs_without_gtcitation.tif	refused	the file: strips is not supported
+gcore/data/gtiff/complex_non_zero_real_zero_imag.tif	refused	the file: its sample type is not supported
+gcore/data/gtiff/compound_with_VerticalCitationGeoKey_only.tif	refused	the file: strips is not supported
+gcore/data/gtiff/epsg_2193_override.tif	refused	the file: strips is not supported
+gcore/data/gtiff/epsg_27563_allgeokeys.tif	refused	the file: strips is not supported
+gcore/data/gtiff/esri_geodataxform_no_resolutionunit.tif	refused	the file: strips is not supported
+gcore/data/gtiff/esri_pcs_gcs_ellipsoid_names.tif	refused	the file: strips is not supported
+gcore/data/gtiff/float32_LZW_predictor_2.tif	refused	the file: strips is not supported
+gcore/data/gtiff/float32_LZW_predictor_3.tif	refused	the file: strips is not supported
+gcore/data/gtiff/float32_little_endian_golden.tif	refused	the file: strips is not supported
+gcore/data/gtiff/float32_lzw_predictor_3_big_endian.tif	refused	the file: strips is not supported
+gcore/data/gtiff/float64_LZW_predictor_2.tif	refused	the file: strips is not supported
+gcore/data/gtiff/float64_LZW_predictor_3.tif	refused	the file: strips is not supported
+gcore/data/gtiff/huge_raster_with_ovr_huge_block.tif	refused	the file: strips is not supported
+gcore/data/gtiff/inconsistent_invflattening.tif	refused	the file: strips is not supported
+gcore/data/gtiff/int16_big_endian.tif	refused	the file: strips is not supported
+gcore/data/gtiff/int64_full_range.tif	refused	the file: strips is not supported
+gcore/data/gtiff/invalid_GeogAngularUnitSizeGeoKey.tif	refused	the file: strips is not supported
+gcore/data/gtiff/invalid_semimajoraxis_compound.tif	refused	the file: strips is not supported
+gcore/data/gtiff/jxl-rgbi.tif	no-gdal	
+gcore/data/gtiff/lzw_corrupted.tif	refused	the file: strips is not supported
+gcore/data/gtiff/miniswhite.tif	refused	the file: its sample type is not supported
+gcore/data/gtiff/missing_extrasamples.tif	refused	the file: strips is not supported
+gcore/data/gtiff/missing_tilebytecounts_and_offsets.tif	refused	the file is not a TIFF the reader can read: failed to fill whole buffer
+gcore/data/gtiff/non_square_pixels.tif	refused	the file: strips is not supported
+gcore/data/gtiff/ossfuzz_470691578.tif	refused	the file: a header of more than 1048576 values, or one that is cut off exceeds a limit
+gcore/data/gtiff/projected_GTCitationGeoKey_with_underscore_and_GeogTOWGS84GeoKey.tif	refused	the file: strips is not supported
+gcore/data/gtiff/projection_from_esri_xml.tif	same	
+gcore/data/gtiff/rgbsmall_DEFLATE.tif	refused	the file: strips is not supported
+gcore/data/gtiff/rgbsmall_DEFLATE_separate.tif	refused	the file: strips is not supported
+gcore/data/gtiff/rgbsmall_DEFLATE_tiled.tif	same	
+gcore/data/gtiff/rgbsmall_DEFLATE_tiled_separate.tif	same	
+gcore/data/gtiff/rgbsmall_JPEG.tif	refused	the file: strips is not supported
+gcore/data/gtiff/rgbsmall_JPEG_separate.tif	refused	the file: strips is not supported
+gcore/data/gtiff/rgbsmall_JPEG_tiled.tif	refused	the file: ModernJPEG compression is not supported
+gcore/data/gtiff/rgbsmall_JPEG_tiled_separate.tif	refused	the file: ModernJPEG compression is not supported
+gcore/data/gtiff/rgbsmall_JPEG_ycbcr.tif	refused	the file: strips is not supported
+gcore/data/gtiff/rgbsmall_JXL.tif	no-gdal	
+gcore/data/gtiff/rgbsmall_JXL_separate.tif	no-gdal	
+gcore/data/gtiff/rgbsmall_JXL_tiled.tif	no-gdal	
+gcore/data/gtiff/rgbsmall_JXL_tiled_separate.tif	no-gdal	
+gcore/data/gtiff/rgbsmall_LERC.tif	refused	the file: strips is not supported
+gcore/data/gtiff/rgbsmall_LERC_DEFLATE.tif	refused	the file: strips is not supported
+gcore/data/gtiff/rgbsmall_LERC_DEFLATE_separate.tif	refused	the file: strips is not supported
+gcore/data/gtiff/rgbsmall_LERC_DEFLATE_tiled.tif	refused	the file: LERC compression is not supported
+gcore/data/gtiff/rgbsmall_LERC_DEFLATE_tiled_separate.tif	refused	the file: LERC compression is not supported
+gcore/data/gtiff/rgbsmall_LERC_ZSTD.tif	refused	the file: strips is not supported
+gcore/data/gtiff/rgbsmall_LERC_ZSTD_separate.tif	refused	the file: strips is not supported
+gcore/data/gtiff/rgbsmall_LERC_ZSTD_tiled.tif	refused	the file: LERC compression is not supported
+gcore/data/gtiff/rgbsmall_LERC_ZSTD_tiled_separate.tif	refused	the file: LERC compression is not supported
+gcore/data/gtiff/rgbsmall_LERC_separate.tif	refused	the file: strips is not supported
+gcore/data/gtiff/rgbsmall_LERC_tiled.tif	refused	the file: LERC compression is not supported
+gcore/data/gtiff/rgbsmall_LERC_tiled_separate.tif	refused	the file: LERC compression is not supported
+gcore/data/gtiff/rgbsmall_LZMA.tif	refused	the file: strips is not supported
+gcore/data/gtiff/rgbsmall_LZMA_separate.tif	refused	the file: strips is not supported
+gcore/data/gtiff/rgbsmall_LZMA_tiled.tif	same	
+gcore/data/gtiff/rgbsmall_LZMA_tiled_separate.tif	same	
+gcore/data/gtiff/rgbsmall_LZW.tif	refused	the file: strips is not supported
+gcore/data/gtiff/rgbsmall_LZW_separate.tif	refused	the file: strips is not supported
+gcore/data/gtiff/rgbsmall_LZW_tiled.tif	same	
+gcore/data/gtiff/rgbsmall_LZW_tiled_separate.tif	same	
+gcore/data/gtiff/rgbsmall_NONE.tif	refused	the file: strips is not supported
+gcore/data/gtiff/rgbsmall_NONE_separate.tif	refused	the file: strips is not supported
+gcore/data/gtiff/rgbsmall_NONE_tiled.tif	same	
+gcore/data/gtiff/rgbsmall_NONE_tiled_separate.tif	same	
+gcore/data/gtiff/rgbsmall_WEBP.tif	refused	the file: strips is not supported
+gcore/data/gtiff/rgbsmall_WEBP_RGBA_alpha_omitted.tif	refused	the file: strips is not supported
+gcore/data/gtiff/rgbsmall_WEBP_tiled.tif	refused	the file: WebP compression is not supported
+gcore/data/gtiff/rgbsmall_ZSTD.tif	refused	the file: strips is not supported
+gcore/data/gtiff/rgbsmall_ZSTD_separate.tif	refused	the file: strips is not supported
+gcore/data/gtiff/rgbsmall_ZSTD_tiled.tif	same	
+gcore/data/gtiff/rgbsmall_ZSTD_tiled_separate.tif	same	
+gcore/data/gtiff/rgbsmall_byte_LZW_predictor_2.tif	refused	the file: strips is not supported
+gcore/data/gtiff/rgbsmall_int16_bigendian_lzw_predictor_2.tif	refused	the file: strips is not supported
+gcore/data/gtiff/rgbsmall_uint16_LZW_predictor_2.tif	refused	the file: strips is not supported
+gcore/data/gtiff/rgbsmall_uint32_LZW_predictor_2.tif	refused	the file: strips is not supported
+gcore/data/gtiff/rgbsmall_uint64_LZW_predictor_2.tif	refused	the file: strips is not supported
+gcore/data/gtiff/sparse_nodata_one.tif	refused	the file: strips is not supported
+gcore/data/gtiff/sparse_tiled_contig.tif	same	
+gcore/data/gtiff/sparse_tiled_separate.tif	same	
+gcore/data/gtiff/stefan_full_greyalpha_byte_LZW_predictor_2.tif	refused	the file: strips is not supported
+gcore/data/gtiff/stefan_full_greyalpha_uint16_LZW_predictor_2.tif	refused	the file: strips is not supported
+gcore/data/gtiff/stefan_full_greyalpha_uint32_LZW_predictor_2.tif	refused	the file: strips is not supported
+gcore/data/gtiff/stefan_full_greyalpha_uint64_LZW_predictor_2.tif	refused	the file: strips is not supported
+gcore/data/gtiff/stefan_full_rgba_LZW_predictor_2.tif	refused	the file: strips is not supported
+gcore/data/gtiff/tiff_srs_iau_2015_30110.tif	refused	the file: strips is not supported
+gcore/data/gtiff/uint16_LZW_predictor_2.tif	refused	the file: strips is not supported
+gcore/data/gtiff/uint16_little_endian_golden.tif	refused	the file: strips is not supported
+gcore/data/gtiff/uint32_LZW_predictor_2.tif	refused	the file: strips is not supported
+gcore/data/gtiff/uint64_LZW_predictor_2.tif	refused	the file: strips is not supported
+gcore/data/gtiff/uint64_full_range.tif	refused	the file: strips is not supported
+gcore/data/gtiff/unknown_colorinterp.tif	refused	the file: strips is not supported
+gcore/data/gtiff/unsupported_codec_jp2000.tif	no-gdal	
+gcore/data/gtiff/unsupported_codec_unknown.tif	no-gdal	
+gcore/data/gtiff/webp_lossless_rgba_alpha_fully_opaque.tif	refused	the file: strips is not supported
+gcore/data/gtiff_towgs84_override.tif	refused	the file: strips is not supported
+gcore/data/huge-implied-number-strips.tif	refused	the file is invalid: a header the TIFF parser panicked on
+gcore/data/huge-number-strips.tif	no-gdal	
+gcore/data/huge4GB.tif	refused	the file: strips is not supported
+gcore/data/hugeblocksize.tif	no-gdal	
+gcore/data/image_width_above_32bit.tif	no-gdal	
+gcore/data/imagine_localcs_citation.tif	refused	the file: strips is not supported
+gcore/data/int10.tif	refused	the file: its sample type is not supported
+gcore/data/int12.tif	refused	the file: its sample type is not supported
+gcore/data/int12_ycbcr_contig.tif	no-gdal	
+gcore/data/int16.tif	refused	the file: strips is not supported
+gcore/data/int24.tif	refused	the file: its sample type is not supported
+gcore/data/int32.tif	refused	the file: strips is not supported
+gcore/data/int64.tif	refused	the file: strips is not supported
+gcore/data/irregular_tile_size_jpeg_in_tiff.tif	refused	the file: ModernJPEG compression is not supported
+gcore/data/leak-ZIPSetupDecode.tif	refused	the file: strips is not supported
+gcore/data/left_vrt_subpixel_offset.tif	refused	the file: strips is not supported
+gcore/data/mandrilmini_12bitjpeg.tif	refused	the file: its sample type is not supported
+gcore/data/many_blocks_truncated.tif	refused	the file: a header of more than 1048576 values, or one that is cut off exceeds a limit
+gcore/data/minfloat.tif	refused	the file: strips is not supported
+gcore/data/minimum_tiff_tags_no_warning.tif	refused	the file is invalid: a header the TIFF parser panicked on
+gcore/data/minimum_tiff_tags_with_warning.tif	refused	the file is invalid: a header the TIFF parser panicked on
+gcore/data/nan32.tif	refused	the file: strips is not supported
+gcore/data/nan32_nodata.tif	refused	the file: strips is not supported
+gcore/data/nan64.tif	refused	the file: strips is not supported
+gcore/data/negative_scaley.tif	refused	the file: strips is not supported
+gcore/data/next_default_case.tif	refused	the file: its sample type is not supported
+gcore/data/next_literalrow.tif	refused	the file: its sample type is not supported
+gcore/data/next_literalspan.tif	refused	the file: its sample type is not supported
+gcore/data/nodata_byte.tif	refused	the file: strips is not supported
+gcore/data/oddsize1bit.tif	refused	the file: its sample type is not supported
+gcore/data/oddsize_1bit2b.tif	refused	the file: its sample type is not supported
+gcore/data/one_strip_nobytecount.tif	refused	the file: strips is not supported
+gcore/data/packbits-not-enough-data.tif	refused	the file is invalid: a header the TIFF parser panicked on
+gcore/data/pcscitation.tif	refused	the file: strips is not supported
+gcore/data/projection_3856.tif	refused	the file: strips is not supported
+gcore/data/quad-lzw-old-style.tif	refused	the file: strips is not supported
+gcore/data/rasterio_lanczos_nodata.tif	refused	the file: strips is not supported
+gcore/data/reproduce_average_issue.tif	refused	the file: strips is not supported
+gcore/data/rgba.tif	refused	the file: strips is not supported
+gcore/data/rgba_with_alpha_0_and_255.tif	refused	the file: strips is not supported
+gcore/data/rgbsmall_cmyk.tif	refused	the file: strips is not supported
+gcore/data/right_bottom_vrt_subpixel_offset.tif	refused	the file: strips is not supported
+gcore/data/right_top_vrt_subpixel_offset.tif	refused	the file: strips is not supported
+gcore/data/scanline_more_than_2GB.tif	refused	the file: strips is not supported
+gcore/data/second_image_width_above_32bit.tif	refused	the file: strips is not supported
+gcore/data/separate_tiled.tif	same	
+gcore/data/seperate_strip.tif	refused	the file: strips is not supported
+gcore/data/size_of_stripbytecount_at_1_and_lower_than_stripcount.tif	refused	the file: strips is not supported
+gcore/data/size_of_stripbytecount_lower_than_stripcount.tif	refused	the file: strips is not supported
+gcore/data/slim_g4.tif	refused	the file: its sample type is not supported
+gcore/data/spaf27_brokengdal.tif	refused	the file: strips is not supported
+gcore/data/spaf27_correct.tif	refused	the file: strips is not supported
+gcore/data/spaf27_epsg.tif	refused	the file: strips is not supported
+gcore/data/spaf27_markedcorrect.tif	refused	the file: strips is not supported
+gcore/data/sstgeo.tif	refused	the file: strips is not supported
+gcore/data/stats_nodata_neginf.tif	refused	the file: strips is not supported
+gcore/data/stats_nodata_neginf_msvc.tif	refused	the file: strips is not supported
+gcore/data/stats_nodata_posinf.tif	refused	the file: strips is not supported
+gcore/data/stats_nodata_posinf_msvc.tif	refused	the file: strips is not supported
+gcore/data/stefan_full_greyalpha.tif	refused	the file: strips is not supported
+gcore/data/stefan_full_rgba.tif	refused	the file: strips is not supported
+gcore/data/stefan_full_rgba_jpeg_contig.tif	refused	the file: strips is not supported
+gcore/data/stefan_full_rgba_jpeg_separate.tif	refused	the file: strips is not supported
+gcore/data/stefan_full_rgba_photometric_rgb.tif	refused	the file: strips is not supported
+gcore/data/strip_larger_than_2GB_header.tif	refused	the file: strips is not supported
+gcore/data/stripbytecounts_count_not_same_as_stripoffsets_count.tif	refused	the file: strips is not supported
+gcore/data/tag_without_null_byte.tif	refused	the file: strips is not supported
+gcore/data/test3_with_1mask_1bit.tif	refused	the file: strips is not supported
+gcore/data/test3_with_mask_1bit.tif	refused	the file: strips is not supported
+gcore/data/test3_with_mask_1bit_and_ovr.tif	refused	the file: strips is not supported
+gcore/data/test3_with_mask_8bit.tif	refused	the file: strips is not supported
+gcore/data/test_11555.tif	same	
+gcore/data/test_average_palette.tif	refused	the file: strips is not supported
+gcore/data/test_gf.tif	refused	the file: strips is not supported
+gcore/data/test_hgrid_with_subgrid.tif	refused	the file: strips is not supported
+gcore/data/test_nodatavalues.tif	refused	the file: strips is not supported
+gcore/data/test_with_mask_1bit.tif	refused	the file: strips is not supported
+gcore/data/test_with_mask_1bit_and_ovr.tif	refused	the file: strips is not supported
+gcore/data/test_with_mask_8bit.tif	refused	the file: strips is not supported
+gcore/data/thunder.tif	refused	the file: its sample type is not supported
+gcore/data/ticket3019.tif	refused	the file: strips is not supported
+gcore/data/tif_jpeg_too_big_last_stripe.tif	refused	the file: strips is not supported
+gcore/data/tif_jpeg_ycbcr_too_big_last_stripe.tif	refused	the file: strips is not supported
+gcore/data/tif_webp.tif	refused	the file: strips is not supported
+gcore/data/tif_webp_huge_single_strip.tif	refused	the file: strips is not supported
+gcore/data/tiff_dos_strip_chop.tif	refused	the file: strips is not supported
+gcore/data/tiff_single_band_with_whitepoint_primarychroma_tags.tif	refused	the file: strips is not supported
+gcore/data/tiff_vertcs_scale_offset.tif	refused	the file: strips is not supported
+gcore/data/tiff_with_subifds.tif	refused	the file: SubIFDs is not supported
+gcore/data/tiled_bad_offset.tif	refused	band 0 level 0: the file is not a TIFF the reader can read: General error: Internal error: incorrect shape or data length passed to Array::try_new. Got data length 0, expected 768
+gcore/data/toomanyblocks.tif	no-gdal	
+gcore/data/toomanyblocks_separate.tif	no-gdal	
+gcore/data/transformer_13_dem.tif	refused	the file: strips is not supported
+gcore/data/transformer_14_dem.tif	refused	the file: strips is not supported
+gcore/data/twoimages.tif	refused	the file: strips is not supported
+gcore/data/uint16.tif	refused	the file: strips is not supported
+gcore/data/uint16_sgilog.tif	refused	the file is invalid: a header the TIFF parser panicked on
+gcore/data/uint32.tif	refused	the file: strips is not supported
+gcore/data/uint33.tif	no-gdal	
+gcore/data/uint64.tif	refused	the file: strips is not supported
+gcore/data/unknown_compression.tif	no-gdal	
+gcore/data/utmsmall.tif	refused	the file: strips is not supported
+gcore/data/vertcs_user_defined.tif	refused	the file: strips is not supported
+gcore/data/vrt/bottom_strip.tif	refused	the file: strips is not supported
+gcore/data/vrt/top_strip.tif	refused	the file: strips is not supported
+gcore/data/vrtmisc16_tile1.tif	refused	the file: strips is not supported
+gcore/data/vrtmisc16_tile2.tif	refused	the file: strips is not supported
+gcore/data/weird_mercator_2sp.tif	refused	the file: strips is not supported
+gcore/data/ycbcr_11_lzw.tif	refused	the file: strips is not supported
+gcore/data/ycbcr_12_lzw.tif	refused	the file: strips is not supported
+gcore/data/ycbcr_14_lzw.tif	refused	the file: strips is not supported
+gcore/data/ycbcr_21_lzw.tif	refused	the file: strips is not supported
+gcore/data/ycbcr_22_lzw.tif	refused	the file: strips is not supported
+gcore/data/ycbcr_24_lzw.tif	refused	the file: strips is not supported
+gcore/data/ycbcr_41_lzw.tif	refused	the file: strips is not supported
+gcore/data/ycbcr_42_lzw.tif	refused	the file: strips is not supported
+gcore/data/ycbcr_42_lzw_optimized.tif	refused	the file: strips is not supported
+gcore/data/ycbcr_44_lzw.tif	refused	the file: strips is not supported
+gcore/data/ycbcr_44_lzw_optimized.tif	refused	the file: strips is not supported
+gcore/data/ycbcr_with_mask.tif	refused	the file: ModernJPEG compression is not supported
+gcore/data/zackthecat.tif	refused	the file: JPEG compression is not supported
+gcore/data/zackthecat_corrupted.tif	refused	the file: JPEG compression is not supported
+gdrivers/data/PRF/ph/ph_0_0.tif	same	
+gdrivers/data/PRF/ph/ph_0_1.tif	same	
+gdrivers/data/PRF/ph/ph_1_0.tif	same	
+gdrivers/data/PRF/ph/ph_1_1.tif	same	
+gdrivers/data/PRF/ph/ph_2_0.tif	same	
+gdrivers/data/PRF/ph/ph_2_1.tif	same	
+gdrivers/data/SAFE_FAKE/test.SAFE/measurement/s1a-iw-grd-vh-20150705t064241-20150705t064306-006672-008ea0-002.tiff	refused	the file: strips is not supported
+gdrivers/data/SAFE_FAKE/test.SAFE/measurement/s1a-iw-grd-vv-20150705t064241-20150705t064306-006672-008ea0-001.tiff	refused	the file: strips is not supported
+gdrivers/data/SAFE_FAKE_WV/measurement/s1a-wv1-slc-vv-20160510t101603-20160510t101606-011195-010ea1-001.tiff	refused	the file: strips is not supported
+gdrivers/data/byte_nodata_0.tif	refused	the file: strips is not supported
+gdrivers/data/f32nan_data.tif	refused	the file: strips is not supported
+gdrivers/data/fits/offscale_byte.tif	refused	the file: strips is not supported
+gdrivers/data/gpkg/huge_line.tif	refused	the file: strips is not supported
+gdrivers/data/gti/tile-001-000.tif	refused	the file: strips is not supported
+gdrivers/data/gti/tile-001-001.tif	refused	the file: strips is not supported
+gdrivers/data/gtiff/byte_with_xmp.tif	refused	the file: strips is not supported
+gdrivers/data/gtiff/int8.tif	refused	the file: strips is not supported
+gdrivers/data/isis3/isis3_geotiff.tif	refused	the file: strips is not supported
+gdrivers/data/jpeg2000/3_13bit_and_1bit.jp2	same	
+gdrivers/data/jpeg2000/513x513.jp2	same	
+gdrivers/data/jpeg2000/byte.jp2	same	
+gdrivers/data/jpeg2000/byte_2gcps.jp2	same	
+gdrivers/data/jpeg2000/byte_gmljp2_with_nul_car.jp2	same	
+gdrivers/data/jpeg2000/byte_image_origin_not_zero.jp2	refused	JPEG 2000 with an image or tile grid that does not start at 0 (the file) is not supported
+gdrivers/data/jpeg2000/byte_lossless_openjp2_golden.jp2	same	
+gdrivers/data/jpeg2000/byte_nogeoref.jp2	same	
+gdrivers/data/jpeg2000/byte_one_poc.j2k	same	
+gdrivers/data/jpeg2000/byte_point.jp2	same	
+gdrivers/data/jpeg2000/byte_tile_2048.jp2	same	
+gdrivers/data/jpeg2000/byte_tlm_plt.jp2	same	
+gdrivers/data/jpeg2000/byte_with_xmp.jp2	same	
+gdrivers/data/jpeg2000/byte_without_geotransform.jp2	same	
+gdrivers/data/jpeg2000/dimensions_above_31bit.jp2	no-gdal	
+gdrivers/data/jpeg2000/erdas_foo.jp2	same	
+gdrivers/data/jpeg2000/fake_sent2_preview.jp2	refused	JPEG 2000 with more than 256 tiles in one block (the file) is not supported
+gdrivers/data/jpeg2000/float32_ieee754_split_reversible.jp2	refused	JPEG 2000 with components of different precisions (the file) is not supported
+gdrivers/data/jpeg2000/gmljp2_dtedsm_epsg_4326_axes.jp2	same	
+gdrivers/data/jpeg2000/gmljp2_dtedsm_epsg_4326_axes_alt_offsetVector.jp2	same	
+gdrivers/data/jpeg2000/gmljp2_epsg3035_easting_northing.jp2	same	
+gdrivers/data/jpeg2000/gtsmall_10_uint16.jp2	same	
+gdrivers/data/jpeg2000/gtsmall_11_int16.jp2	same	
+gdrivers/data/jpeg2000/inconsitant_geojp2_gmljp2.jp2	same	
+gdrivers/data/jpeg2000/int16.jp2	same	
+gdrivers/data/jpeg2000/int16_lossless.jp2	same	
+gdrivers/data/jpeg2000/rgb16_ecwsdk.jp2	refused	band 0 level 0: JPEG 2000 with tile-parts that a search does not find, e.g. not in the order of their tiles (the file) is not supported
+gdrivers/data/jpeg2000/rgbwcmyk01_YeGeo_kakadu.jp2	same	
+gdrivers/data/jpeg2000/single_block_32769_16385.jp2	refused	JPEG 2000 tiles of 32769 by 16385 pixels (the file) exceeds a limit
+gdrivers/data/jpeg2000/small_200ppcm.jp2	same	
+gdrivers/data/jpeg2000/small_world_truncated.jp2	refused	band 0 level 0: JPEG 2000 with tile-parts that a search does not find, e.g. not in the order of their tiles (the file) is not supported
+gdrivers/data/jpeg2000/stefan_full_rgba.jp2	same	
+gdrivers/data/jpeg2000/stefan_full_rgba_alpha_1bit.jp2	same	
+gdrivers/data/jpeg2000/tile_size_16.jp2	same	
+gdrivers/data/jpeg2000/truncated.jp2	no-gdal	
+gdrivers/data/jpeg2000/uint32_2x2_lossless_nbits_20.j2k	same	
+gdrivers/data/mrf/tif/byte.ptf	same	
+gdrivers/data/n43.tif	refused	the file: strips is not supported
+gdrivers/data/netcdf/melb-small.tif	refused	the file: strips is not supported
+gdrivers/data/netcdf/trmm-wgs84.tif	refused	the file: strips is not supported
+gdrivers/data/netcdf/trmm.tif	refused	the file: strips is not supported
+gdrivers/data/ogcapi/expected_COVERAGE.tif	refused	the file: strips is not supported
+gdrivers/data/ogcapi/expected_MAP.tif	refused	the file: strips is not supported
+gdrivers/data/ogcapi/expected_TILES.tif	refused	the file: strips is not supported
+gdrivers/data/rcm/fake_VV_VH_GRD/imagery/VH.tif	refused	the file: strips is not supported
+gdrivers/data/rs2/byte_scanline.tif	refused	the file: strips is not supported
+gdrivers/data/sentinel2/fake_l1b/S2B_OPER_PRD_MSIL1B.SAFE/GRANULE/S2B_OPER_MSI_L1B_N01.03/IMG_DATA/S2B_OPER_MSI_L1B_B01.jp2	refused	the file: its sample type is not supported
+gdrivers/data/sentinel2/fake_l1b/S2B_OPER_PRD_MSIL1B.SAFE/GRANULE/S2B_OPER_MSI_L1B_N01.03/IMG_DATA/S2B_OPER_MSI_L1B_B02.jp2	refused	the file: its sample type is not supported
+gdrivers/data/sentinel2/fake_l1b/S2B_OPER_PRD_MSIL1B.SAFE/GRANULE/S2B_OPER_MSI_L1B_N01.03/IMG_DATA/S2B_OPER_MSI_L1B_B05.jp2	refused	the file: its sample type is not supported
+gdrivers/data/sentinel2/fake_l1b_geoloc/S2B_OPER_PRD_MSIL1B.SAFE/GRANULE/S2B_OPER_MSI_L1B_1_N01.03/IMG_DATA/S2B_OPER_MSI_L1B_1_B01.jp2	same	
+gdrivers/data/sentinel2/fake_l1b_geoloc/S2B_OPER_PRD_MSIL1B.SAFE/GRANULE/S2B_OPER_MSI_L1B_1_N01.03/IMG_DATA/S2B_OPER_MSI_L1B_1_B02.jp2	same	
+gdrivers/data/sentinel2/fake_l1b_geoloc/S2B_OPER_PRD_MSIL1B.SAFE/GRANULE/S2B_OPER_MSI_L1B_1_N01.03/IMG_DATA/S2B_OPER_MSI_L1B_1_B05.jp2	same	
+gdrivers/data/sentinel2/fake_l1c/S2A_OPER_PRD_MSIL1C.SAFE/GRANULE/S2A_OPER_MSI_L1C_T32TQR_N01.03/IMG_DATA/S2A_OPER_MSI_L1C_T32TQR_B01.jp2	refused	the file: its sample type is not supported
+gdrivers/data/sentinel2/fake_l1c/S2A_OPER_PRD_MSIL1C.SAFE/GRANULE/S2A_OPER_MSI_L1C_T32TQR_N01.03/QI_DATA/S2A_OPER_PVI_L1C_T32TQR.jp2	same	
+gdrivers/data/sentinel2/fake_l1c_processing_baseline_5_09/S2B_MSIL1C_20230823T095559_N0509_R122_T34UCF_20230823T120234.SAFE/GRANULE/L1C_T34UCF_A033753_20230823T095553/IMG_DATA/T34UCF_20230823T095559_B01.jp2	refused	the file: strips is not supported
+gdrivers/data/sentinel2/fake_l1c_processing_baseline_5_09/S2B_MSIL1C_20230823T095559_N0509_R122_T34UCF_20230823T120234.SAFE/GRANULE/L1C_T34UCF_A033753_20230823T095553/IMG_DATA/T34UCF_20230823T095559_B02.jp2	refused	the file: strips is not supported
+gdrivers/data/sentinel2/fake_l1c_processing_baseline_5_09/S2B_MSIL1C_20230823T095559_N0509_R122_T34UCF_20230823T120234.SAFE/GRANULE/L1C_T34UCF_A033753_20230823T095553/IMG_DATA/T34UCF_20230823T095559_B05.jp2	refused	the file: strips is not supported
+gdrivers/data/sentinel2/fake_l1c_processing_baseline_5_09/S2B_MSIL1C_20230823T095559_N0509_R122_T34UCF_20230823T120234.SAFE/GRANULE/L1C_T34UCF_A033753_20230823T095553/IMG_DATA/T34UCF_20230823T095559_TCI.jp2	refused	the file: strips is not supported
+gdrivers/data/sentinel2/fake_l1c_processing_baseline_5_09/S2B_MSIL1C_20230823T095559_N0509_R122_T34UCF_20230823T120234.SAFE/GRANULE/L1C_T34UCF_A033753_20230823T095553/QI_DATA/MSK_CLASSI_B00.jp2	refused	the file: strips is not supported
+gdrivers/data/sentinel2/fake_l1c_processing_baseline_5_09/S2B_MSIL1C_20230823T095559_N0509_R122_T34UCF_20230823T120234.SAFE/GRANULE/L1C_T34UCF_A033753_20230823T095553/QI_DATA/MSK_DETFOO_B01.jp2	refused	the file: strips is not supported
+gdrivers/data/sentinel2/fake_l1c_processing_baseline_5_09/S2B_MSIL1C_20230823T095559_N0509_R122_T34UCF_20230823T120234.SAFE/GRANULE/L1C_T34UCF_A033753_20230823T095553/QI_DATA/MSK_DETFOO_B02.jp2	refused	the file: strips is not supported
+gdrivers/data/sentinel2/fake_l1c_processing_baseline_5_09/S2B_MSIL1C_20230823T095559_N0509_R122_T34UCF_20230823T120234.SAFE/GRANULE/L1C_T34UCF_A033753_20230823T095553/QI_DATA/MSK_DETFOO_B05.jp2	refused	the file: strips is not supported
+gdrivers/data/sentinel2/fake_l1c_processing_baseline_5_09/S2B_MSIL1C_20230823T095559_N0509_R122_T34UCF_20230823T120234.SAFE/GRANULE/L1C_T34UCF_A033753_20230823T095553/QI_DATA/MSK_QUALIT_B01.jp2	refused	the file: strips is not supported
+gdrivers/data/sentinel2/fake_l1c_processing_baseline_5_09/S2B_MSIL1C_20230823T095559_N0509_R122_T34UCF_20230823T120234.SAFE/GRANULE/L1C_T34UCF_A033753_20230823T095553/QI_DATA/MSK_QUALIT_B02.jp2	refused	the file: strips is not supported
+gdrivers/data/sentinel2/fake_l1c_processing_baseline_5_09/S2B_MSIL1C_20230823T095559_N0509_R122_T34UCF_20230823T120234.SAFE/GRANULE/L1C_T34UCF_A033753_20230823T095553/QI_DATA/MSK_QUALIT_B05.jp2	refused	the file: strips is not supported
+gdrivers/data/sentinel2/fake_l1c_processing_baseline_5_09/S2B_MSIL1C_20230823T095559_N0509_R122_T34UCF_20230823T120234.SAFE/GRANULE/L1C_T34UCF_A033753_20230823T095553/QI_DATA/T34UCF_20230823T095559_PVI.jp2	refused	the file: strips is not supported
+gdrivers/data/sentinel2/fake_l1c_safecompact/S2A_MSIL1C_test.SAFE/GRANULE/FOO/IMG_DATA/BAR_TCI.jp2	same	
+gdrivers/data/sentinel2/fake_l2a/S2A_USER_PRD_MSIL2A.SAFE/GRANULE/S2A_USER_MSI_L2A_T32TQR_N01.03/QI_DATA/S2A_USER_PVI_L2A_T32TQR.jp2	same	
+gdrivers/data/sentinel2/fake_l2a_processing_baseline_5_09/S2B_MSIL2A_20230823T095559_N0509_R122_T34UCF_20230823T124759.SAFE/GRANULE/L2A_T34UCF_A033753_20230823T095553/IMG_DATA/R20m/T34UCF_20230823T095559_SCL_20m.jp2	refused	the file: strips is not supported
+gdrivers/data/sentinel2/fake_l2a_processing_baseline_5_09/S2B_MSIL2A_20230823T095559_N0509_R122_T34UCF_20230823T124759.SAFE/GRANULE/L2A_T34UCF_A033753_20230823T095553/IMG_DATA/R20m/T34UCF_20230823T095559_TCI_20m.jp2	refused	the file: strips is not supported
+gdrivers/data/sentinel2/fake_l2a_processing_baseline_5_09/S2B_MSIL2A_20230823T095559_N0509_R122_T34UCF_20230823T124759.SAFE/GRANULE/L2A_T34UCF_A033753_20230823T095553/QI_DATA/MSK_DETFOO_B02.jp2	refused	the file: strips is not supported
+gdrivers/data/sentinel2/fake_l2a_processing_baseline_5_09/S2B_MSIL2A_20230823T095559_N0509_R122_T34UCF_20230823T124759.SAFE/GRANULE/L2A_T34UCF_A033753_20230823T095553/QI_DATA/MSK_QUALIT_B02.jp2	refused	the file: strips is not supported
+gdrivers/data/sentinel2/fake_l2a_processing_baseline_5_09/S2B_MSIL2A_20230823T095559_N0509_R122_T34UCF_20230823T124759.SAFE/GRANULE/L2A_T34UCF_A033753_20230823T095553/QI_DATA/MSK_QUALIT_B05.jp2	refused	the file: strips is not supported
+gdrivers/data/small_world.tif	refused	the file: strips is not supported
+gdrivers/data/small_world_pct.tif	refused	the file: strips is not supported
+gdrivers/data/stacta/WorldCRS84Quad/0/0/0.tif	same	
+gdrivers/data/stacta/WorldCRS84Quad/1/0/0.tif	same	
+gdrivers/data/stacta/WorldCRS84Quad/2/0/0.tif	same	
+gdrivers/data/stacta/WorldCRS84Quad/2/0/1.tif	same	
+gdrivers/data/test_validate_jp2/byte.jp2	same	
+gdrivers/data/test_validate_jp2/stefan_full_rgba.jp2	same	
+gdrivers/data/test_validate_jp2/utmsmall_pct.jp2	same	
+gdrivers/data/utm.tif	refused	the file: strips is not supported
+gdrivers/data/vrt/geos_vrtwarp.tif	refused	the file: its sample type is not supported
+gdrivers/data/vrt/test_vrt_filter_nodata.tif	refused	the file: strips is not supported
+gdrivers/data/zarr/uint16_imagecodecs_tiff_too_many_bands.zarr/uint16_imagecodecs_tiff/0.0	refused	the file: strips is not supported

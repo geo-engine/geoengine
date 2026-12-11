@@ -840,6 +840,10 @@ where
         &self.gdal_process_pool
     }
 
+    fn raster_io(&self) -> &geoengine_operators::source::RasterIo {
+        &self.raster_io
+    }
+
     async fn add_layer_provider(
         &self,
         provider: TypedDataProviderDefinition,
@@ -967,6 +971,7 @@ where
                     provider_registry: self.provider_registry.clone(),
                     stac_request_registry: self.stac_request_registry.clone(),
                     gdal_process_pool: self.gdal_process_pool.clone(),
+                    raster_io: self.raster_io.clone(),
                 };
 
                 async move {

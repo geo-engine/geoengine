@@ -5,8 +5,9 @@
 //! all of it from the file. The provider and the discovery use this probe to complete such
 //! assets.
 //!
-//! The header is read by the `gdalsource-process` workers (`GdalRequest::Header`), like every
-//! other GDAL read, and kept in the pool's header cache.
+//! The header is read by the native reader if it reads the file, else by the `gdalsource-process`
+//! workers (`GdalRequest::Header`), like every other GDAL read, and kept in the pool's header
+//! cache.
 
 use std::num::NonZeroUsize;
 use std::path::PathBuf;
@@ -16,11 +17,12 @@ use geoengine_datatypes::primitives::{CacheHint, CacheTtlSeconds, Coordinate2D};
 use geoengine_datatypes::raster::{GeoTransform, RasterDataType};
 use geoengine_datatypes::spatial_reference::SpatialReference;
 use geoengine_datatypes::util::NonZeroFiniteF64;
-use geoengine_operators::source::gdal_read::file_id;
+use geoengine_operators::source::gdal_read::{LevelSources, file_id};
 use geoengine_operators::source::gdal_worker_process::{
-    GdalPoolDispatcher, GdalPoolReader, GdalProcessPool, GdalProcessPoolError, RasterInfo,
-    ReadStatusListener,
+    GdalPoolDispatcher, GdalPoolReader, GdalProcessPool, RasterInfo, ReadStatusListener,
 };
+use geoengine_operators::source::level_source::{HeaderCache, LevelReadError};
+use geoengine_operators::source::native_read::{NativeRasterReader, USE_TILE_AS_BLOCK};
 use geoengine_operators::source::{
     FileNotFoundHandling, GdalDatasetGeoTransform, GdalDatasetParameters,
 };
@@ -48,8 +50,10 @@ pub enum AssetProbeError {
     #[snafu(display("Could not read the header of {}: {source}", path.display()))]
     Read {
         path: PathBuf,
-        source: GdalProcessPoolError,
+        source: LevelReadError,
     },
+    #[snafu(display("{} does not exist", path.display()))]
+    Missing { path: PathBuf },
     #[snafu(display("{} has no geo transform", path.display()))]
     NoGeoTransform { path: PathBuf },
     #[snafu(display("{} has an invalid geo transform: {source}", path.display()))]
@@ -68,16 +72,19 @@ impl AssetProbeError {
     /// `userfaultfd` syscall, which the GDAL netCDF driver needs for remote files.
     #[cfg(test)]
     pub fn is_userfaultfd_unavailable(&self) -> bool {
+        use geoengine_operators::source::gdal_worker_process::GdalProcessPoolError;
         use geoengine_operators::source::gdal_worker_process::process_common::{
             IpcProcessError, IpcProcessGdalErrorKind,
         };
         matches!(
             self,
             Self::Read {
-                source: GdalProcessPoolError::IpcProcessError {
-                    source: IpcProcessError::GdalError {
-                        kind: IpcProcessGdalErrorKind::UserfaultfdUnavailable,
-                        ..
+                source: LevelReadError::Workers {
+                    source: GdalProcessPoolError::IpcProcessError {
+                        source: IpcProcessError::GdalError {
+                            kind: IpcProcessGdalErrorKind::UserfaultfdUnavailable,
+                            ..
+                        }
                     }
                 },
                 ..
@@ -86,15 +93,38 @@ impl AssetProbeError {
     }
 }
 
-/// Reads asset headers through the GDAL worker pool.
+/// Reads asset headers with the native reader where it can, else through the GDAL worker pool.
 #[derive(Debug, Clone)]
 pub struct AssetProber {
     pool: Arc<GdalProcessPool>,
+    native: Option<Arc<NativeRasterReader>>,
+    /// probed headers, shared with the tiles of the server's queries if it is the server's cache
+    headers: Arc<HeaderCache>,
 }
 
 impl AssetProber {
     pub fn new(pool: Arc<GdalProcessPool>) -> Self {
-        Self { pool }
+        Self {
+            pool,
+            native: None,
+            headers: Arc::default(),
+        }
+    }
+
+    /// Reads the headers the native reader of `raster_io` reads with it, and only the others
+    /// with the GDAL workers, and caches probed headers in its header cache. Without it the
+    /// prober has a cache of its own and no native reader.
+    #[must_use]
+    pub fn with_raster_io(mut self, raster_io: &geoengine_operators::source::RasterIo) -> Self {
+        self.native.clone_from(&raster_io.native);
+        self.headers = raster_io.headers.clone();
+        self
+    }
+
+    /// The cache of the probed headers.
+    #[cfg(test)]
+    pub(super) fn headers(&self) -> &HeaderCache {
+        &self.headers
     }
 
     /// Reads the header of the asset at `file_path` (`http(s)://`, `s3://` or a local path) with
@@ -116,21 +146,37 @@ impl AssetProber {
     ) -> Result<AssetProbe, AssetProbeError> {
         let params = header_params(file_path.clone(), s3_config);
         let reader = GdalPoolReader::from(
-            GdalPoolDispatcher::new(self.pool.clone()).with_read_status_listener(listener),
+            GdalPoolDispatcher::new(self.pool.clone()).with_read_status_listener(listener.clone()),
         );
         // the placeholder grid is the same for every probe of the file, so the parameters
         // identify the file and its options
         let cache_key = file_id(&params);
 
-        let info = match reader.cached_header(&cache_key) {
+        // a header without a geo transform is not enough with the native reader: it caches such
+        // headers for JPEG 2000 files whose georeference it does not read (e.g. in a GeoJP2 box)
+        let cached = self
+            .headers
+            .get(&cache_key)
+            .filter(|info| info.geo_transform.is_some() || self.native.is_none());
+        let info = match cached {
             Some(info) => info,
             None => {
-                let info = reader
-                    .read_raster_info(params)
-                    .await
-                    .context(error::Read { path: &file_path })?;
+                let (native, headers) = (self.native.clone(), self.headers.clone());
+                let sources = LevelSources::new(reader.clone(), native, headers, listener);
+                let mut info = sources.raster_info(&params).await;
+                // the native reader does not read every georeference of JPEG 2000 files, e.g.
+                // none in a GeoJP2 box; the workers read the others
+                if self.native.is_some()
+                    && matches!(&info, Ok(Some(info)) if info.geo_transform.is_none())
+                {
+                    info = reader.raster_info(&params).await;
+                }
+                let info = info
+                    .context(error::Read { path: &file_path })?
+                    .context(error::Missing { path: &file_path })?;
                 if let Some(ttl) = cache_ttl {
-                    reader.cache_header(cache_key, info.clone(), CacheHint::seconds(ttl.seconds()));
+                    self.headers
+                        .put(cache_key, info.clone(), CacheHint::seconds(ttl.seconds()));
                 }
                 info
             }
@@ -161,18 +207,13 @@ impl AssetProber {
         {
             return;
         }
-        let reader = self.reader();
-        if let Some(info) = reader.cached_header(&file_id(&probe_params)) {
-            reader.cache_header(
+        if let Some(info) = self.headers.get(&file_id(&probe_params)) {
+            self.headers.put(
                 file_id(tile_params),
                 info,
                 CacheHint::seconds(ttl.seconds()),
             );
         }
-    }
-
-    fn reader(&self) -> GdalPoolReader {
-        GdalPoolReader::from(GdalPoolDispatcher::new(self.pool.clone()))
     }
 }
 
@@ -185,6 +226,11 @@ fn header_params(
     let unit = NonZeroFiniteF64::new_unchecked(1.);
     let gdal_config_options =
         common::gdal_config_options_for_file_path(&file_path, s3_config, None);
+    // as the provider opens JPEG 2000, so the native reader reads it and tiles share the header
+    let gdal_open_options = file_path
+        .extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("jp2"))
+        .then(|| vec![USE_TILE_AS_BLOCK.to_string()]);
     GdalDatasetParameters {
         file_path,
         rasterband_channel: 1,
@@ -198,7 +244,7 @@ fn header_params(
         file_not_found_handling: FileNotFoundHandling::Error,
         no_data_value: None,
         properties_mapping: None,
-        gdal_open_options: None,
+        gdal_open_options,
         gdal_config_options,
         allow_alphaband_as_mask: false,
         retry: None,
@@ -243,6 +289,93 @@ mod tests {
     use geoengine_operators::source::gdal_worker_process::process_common::{
         IpcProcessError, IpcProcessGdalErrorKind,
     };
+
+    /// A COG and JPEG 2000 files with a `GMLJP2` box are probed natively, without workers, as the
+    /// workers probe them, also in a reference system that lists northing first. A georeference
+    /// in a `GeoJP2` box is read by the workers.
+    #[tokio::test]
+    async fn it_probes_cogs_and_jpeg_2000_without_workers_where_it_reads_the_georeference() {
+        use crate::config::{GdalProcessPoolWorkerConfig, NativeRasterReader, get_config_element};
+        use crate::util::tests::gdal_process_pool_without_workers;
+        use geoengine_operators::source::native_read::NativeFormat;
+
+        let directory = tempfile::tempdir().unwrap();
+        let write_jp2 = |name: &str, epsg: u32, boxes: [&str; 2]| {
+            let jp2 = directory.path().join(name);
+            let mut dataset = gdal::DriverManager::get_driver_by_name("MEM")
+                .unwrap()
+                .create_with_band_type::<u16, _>("", 256, 256, 1)
+                .unwrap();
+            dataset
+                .set_geo_transform(&[399_960., 10., 0., 5_900_040., 0., -10.])
+                .unwrap();
+            dataset
+                .set_spatial_ref(&gdal::spatial_ref::SpatialRef::from_epsg(epsg).unwrap())
+                .unwrap();
+            let options = gdal::raster::RasterCreationOptions::from_iter([
+                boxes[0].to_string(),
+                boxes[1].to_string(),
+                "BLOCKXSIZE=128".to_string(),
+                "BLOCKYSIZE=128".to_string(),
+            ]);
+            let driver = gdal::DriverManager::get_driver_by_name("JP2OpenJPEG").unwrap();
+            dataset.create_copy(&driver, &jp2, &options).unwrap();
+            jp2
+        };
+        let mut settings = get_config_element::<NativeRasterReader>().unwrap();
+        settings.formats = vec![NativeFormat::Tif, NativeFormat::Jp2];
+        settings.local_files = true;
+        settings.jp2.trusted_hosts = vec!["local".to_string()];
+        let native = settings.reader(&GdalProcessPoolWorkerConfig::default());
+
+        let gml = ["GMLJP2=YES", "GeoJP2=NO"];
+        for (file_path, epsg, native_workers) in [
+            (
+                crate::test_data!("raster/cloud_optimized_geotiff_from_stream_compressed.tiff")
+                    .to_path_buf(),
+                4326,
+                0,
+            ),
+            (write_jp2("utm.jp2", 32632, gml), 32632, 0),
+            (write_jp2("laea.jp2", 3035, gml), 3035, 0),
+            (
+                write_jp2("geojp2.jp2", 3035, ["GMLJP2=NO", "GeoJP2=YES"]),
+                3035,
+                1,
+            ),
+        ] {
+            let probe = |prober: AssetProber| {
+                let file_path = file_path.clone();
+                async move {
+                    prober
+                        .probe(file_path, None, None, noop_read_status_listener())
+                        .await
+                        .unwrap()
+                }
+            };
+            let pool = match native_workers {
+                0 => gdal_process_pool_without_workers(),
+                workers => gdal_process_pool_with_workers(workers),
+            };
+            let natively = probe(AssetProber::new(pool).with_raster_io(
+                &geoengine_operators::source::RasterIo {
+                    native: native.clone(),
+                    ..Default::default()
+                },
+            ))
+            .await;
+            let with_gdal = probe(AssetProber::new(gdal_process_pool_with_workers(1))).await;
+
+            assert_eq!(natively, with_gdal, "{}", file_path.display());
+            assert_eq!(
+                natively.spatial_reference,
+                Some(SpatialReference::new(
+                    geoengine_datatypes::spatial_reference::SpatialReferenceAuthority::Epsg,
+                    epsg
+                ))
+            );
+        }
+    }
 
     #[tokio::test]
     async fn it_probes_a_netcdf_asset() {
@@ -345,9 +478,7 @@ mod tests {
 
     #[tokio::test]
     async fn it_reports_the_rate_limits_of_a_probe_to_the_listener() {
-        use geoengine_operators::source::gdal_worker_process::{
-            DEFAULT_HEADER_CACHE_ENTRIES, WorkerConfig,
-        };
+        use geoengine_operators::source::gdal_worker_process::WorkerConfig;
         use httptest::{Expectation, Server, cycle, matchers::request, responders::status_code};
 
         let directory = tempfile::tempdir().unwrap();
@@ -387,7 +518,6 @@ mod tests {
             1,
             1,
             1,
-            DEFAULT_HEADER_CACHE_ENTRIES,
             WorkerConfig {
                 gdal_config_options: Some(vec![
                     ("GDAL_HTTP_MAX_RETRY".into(), "3".into()),
@@ -418,12 +548,13 @@ mod tests {
     fn it_recognizes_a_missing_userfaultfd() {
         let error = AssetProbeError::Read {
             path: PathBuf::from("https://example.com/NDVI.nc"),
-            source: GdalProcessPoolError::IpcProcessError {
+            source: geoengine_operators::source::gdal_worker_process::GdalProcessPoolError::IpcProcessError {
                 source: IpcProcessError::GdalError {
                     kind: IpcProcessGdalErrorKind::UserfaultfdUnavailable,
                     details: "requires Linux userfaultfd".to_string(),
                 },
-            },
+            }
+            .into(),
         };
         assert!(error.is_userfaultfd_unavailable());
         assert!(format!("{error:?}").contains("seccomp"));

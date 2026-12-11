@@ -1,6 +1,5 @@
 mod db_types;
 mod gdal_dataset_params;
-mod grid_and_properties;
 pub mod process_common;
 pub mod process_impl;
 mod process_pool;
@@ -12,20 +11,20 @@ use geoengine_datatypes::raster::{GeoTransform, GridBoundingBox2D, SpatialGridDe
 use num::integer::div_floor;
 use std::num::NonZeroU32;
 
+pub use crate::source::grid_and_properties::GridAndProperties;
 pub use gdal_dataset_params::{
     FileNotFoundHandling, GdalDatasetGeoTransform, GdalDatasetParameters, GdalMetadataMapping,
     GdalRetryOptions, GdalSourceTimePlaceholder, RateLimitDomain, TimeReference,
 };
-pub use grid_and_properties::GridAndProperties;
 pub use process_common::{RasterInfo, RasterLevelLayout};
 pub use process_impl::{OpenTelemetryConfig, WorkerConfig, WorkerLoggingConfig, WorkerRetryConfig};
 pub use process_pool::{
-    DEFAULT_HEADER_CACHE_ENTRIES, GdalPoolDispatcher, GdalProcessPool, GdalProcessPoolError,
-    PoolRequestStats,
+    GdalPoolDispatcher, GdalProcessPool, GdalProcessPoolError, PoolRequestStats,
 };
 pub use reader::{GdalPoolReader, GdalProcessReadResult};
 pub use reader_mode::{GdalReaderMode, OverviewReaderState, ReaderState};
-pub use throttle::{
+// defined in `source::read_status`, whoever reads; under these names for their earlier callers
+pub use crate::source::read_status::{
     NoopReadStatusListener, ObservedThrottle, ReadId, ReadStatusListener, ReportedThrottles,
     ThrottleEvent, noop_read_status_listener,
 };
@@ -80,7 +79,7 @@ pub trait GdalProcessPoolAccess {
     /// Hears about the reads of this context that their data source rate limits, e.g. to tell
     /// the user of a query. Required, so that a new query context decides whether its users
     /// hear about rate limits; contexts without a user to tell return
-    /// [`throttle::noop_read_status_listener`].
+    /// [`noop_read_status_listener`].
     fn read_status_listener(&self) -> std::sync::Arc<dyn ReadStatusListener>;
 
     fn get_gdal_worker(&self) -> GdalPoolDispatcher {

@@ -156,6 +156,11 @@ test-operators filter="": common::_clear build-gdalsource-process
 test-services filter="" lib="--lib": common::_clear build-gdalsource-process
     cargo test --package geoengine-services {{ lib }} -- {{ filter }} --nocapture
 
+# Run the tests for the geoengine-raster-reader package. Optionally, a filter can be provided to run only a subset of the tests. Example: just test-raster-reader cog::tests
+[group("test")]
+test-raster-reader filter="": common::_clear
+    cargo test --package geoengine-raster-reader --lib -- {{ filter }} --nocapture
+
 # Run the tests for the geoengine-macros package. Optionally, a filter can be provided to run only a subset of the tests. Example: just test-macros workflows::workflow::tests
 [group("test")]
 test-macros filter="": common::_clear

@@ -1,19 +1,15 @@
 use crate::util::retry::RetryProgress;
-use crate::util::safe_lock_mutex;
 use dashmap::{DashMap, mapref::entry::Entry};
-use lru::LruCache;
 use snafu::Snafu;
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, VecDeque};
 use std::hash::{BuildHasherDefault, Hasher};
-use std::num::NonZeroUsize;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
 use std::time::Instant;
 use tokio::sync::{mpsc, oneshot};
 use tokio::time::Duration;
 
-use geoengine_datatypes::primitives::CacheHint;
 use geoengine_datatypes::raster::{GridBoundingBox2D, GridBounds, Pixel};
 use ipc_channel::ipc::{IpcReceiver, IpcSender};
 use rustc_hash::FxHasher;
@@ -25,7 +21,10 @@ use super::{
         IpcProcessError, IpcProcessRasterResult, RasterInfo, WorkerRequest, WorkerResponse,
     },
     process_impl::{ChildProcessGuard, WorkerConfig, spawn_ipc_server_process},
-    throttle::{ObservedThrottle, ReadId, ReadStatusListener, ReportedThrottles, ThrottleEvent},
+};
+use crate::source::read_status::{
+    ObservedThrottle, ReadId, ReadStatusListener, ReportedThrottles, ThrottleEvent,
+    noop_read_status_listener,
 };
 
 // --- Core Structural Parameters & Tuning Constants ---
@@ -96,6 +95,11 @@ pub enum GdalProcessPoolError {
 
     #[snafu(display("Timed out waiting for GDAL worker caches to be cleared"))]
     CacheClearTimeout,
+
+    #[snafu(display(
+        "There are no GDAL workers ([gdal_process_pool] number_of_processes = 0) to read this file"
+    ))]
+    NoWorkers,
 }
 
 impl From<IpcProcessError> for GdalProcessPoolError {
@@ -430,8 +434,9 @@ pub struct GdalProcessPool {
     /// operation touches one key, so reads of different tiles only share a shard lock. A shard
     /// lock is held only briefly and never across an `.await`.
     in_flight_tiles: DashMap<u64, InFlightRead, BuildHasherDefault<FxHasher>>,
-    header_cache: HeaderCache,
     counters: PoolCounters,
+    /// the number of worker processes; with none, every read fails at once
+    workers: usize,
 }
 
 /// Lets structs that hold the pool, such as `PostgresDb` and `StacDataProvider` in services,
@@ -443,46 +448,6 @@ impl std::fmt::Debug for GdalProcessPool {
         f.debug_struct("GdalProcessPool")
             .field("request_stats", &self.request_stats())
             .finish_non_exhaustive()
-    }
-}
-
-/// The default of `[gdal_process_pool] header_cache_entries`, for mock contexts and tests.
-pub const DEFAULT_HEADER_CACHE_ENTRIES: NonZeroUsize = NonZeroUsize::new(4096).expect("not zero");
-
-/// Recently read headers by file, so that a tile does not queue behind the workers that decode for
-/// one on every read.
-struct HeaderCache(Mutex<LruCache<Arc<str>, (CacheHint, RasterInfo)>>);
-
-impl Default for HeaderCache {
-    fn default() -> Self {
-        Self::new(DEFAULT_HEADER_CACHE_ENTRIES)
-    }
-}
-
-impl HeaderCache {
-    fn new(entries: NonZeroUsize) -> Self {
-        Self(Mutex::new(LruCache::new(entries)))
-    }
-
-    fn get(&self, file: &str) -> Option<RasterInfo> {
-        let mut infos = safe_lock_mutex(&self.0);
-        let (cache_hint, info) = infos.get(file)?;
-        cache_hint.may_cache().then(|| info.clone())
-    }
-
-    /// Returns whether no valid header of the file was cached before. Tiles that wait for the
-    /// same header all put it, this is true for the first one.
-    fn put(&self, file: Arc<str>, info: RasterInfo, cache_hint: CacheHint) -> bool {
-        let mut infos = safe_lock_mutex(&self.0);
-        let is_new = !infos
-            .peek(&*file)
-            .is_some_and(|(cache_hint, _)| cache_hint.may_cache());
-        infos.put(file, (cache_hint, info));
-        is_new
-    }
-
-    fn clear(&self) {
-        safe_lock_mutex(&self.0).clear();
     }
 }
 
@@ -535,7 +500,6 @@ impl GdalProcessPool {
     /// `CLEAR_CACHES_TIMEOUT` bounds the entire operation, including broker submission and response.
     /// Queued clears may still run after a timeout, and concurrent queries may refill caches.
     pub async fn clear_caches(&self) -> Result<(), GdalProcessPoolError> {
-        self.header_cache.clear();
         tokio::time::timeout(CLEAR_CACHES_TIMEOUT, async {
             let (tx, rx) = oneshot::channel();
             self.broker_tx
@@ -572,7 +536,6 @@ impl GdalProcessPool {
         number_of_processes: usize,
         max_active_processes: usize,
         max_dataset_processes: usize,
-        header_cache_entries: NonZeroUsize,
         worker_config: WorkerConfig,
     ) -> Arc<Self> {
         let (broker_tx, broker_rx) = mpsc::channel(BROKER_QUEUE_CAPACITY);
@@ -619,8 +582,8 @@ impl GdalProcessPool {
         Arc::new(Self {
             broker_tx,
             in_flight_tiles: DashMap::default(),
-            header_cache: HeaderCache::new(header_cache_entries),
             counters: PoolCounters::default(),
+            workers: number_of_processes,
         })
     }
 
@@ -634,7 +597,6 @@ impl GdalProcessPool {
     /// - `number_of_processes`: The total number of GDAL worker processes to spawn and maintain in the pool.
     /// - `max_active_processes`: The maximum number of active (in-flight) requests allowed across all datasets at any given time.
     /// - `max_dataset_processes`: The maximum number of active requests allowed concurrently for the same dataset, enforcing per-dataset concurrency limits.
-    /// - `header_cache_entries`: The number of file headers kept for reads through cached blocks.
     ///
     /// # Panics
     /// This function will panic if any of the worker processes fail to spawn successfully.
@@ -644,7 +606,6 @@ impl GdalProcessPool {
         number_of_processes: usize,
         max_active_processes: usize,
         max_dataset_processes: usize,
-        header_cache_entries: NonZeroUsize,
         worker_config: WorkerConfig,
     ) -> Arc<Self> {
         Self::new_with_tokio_handle(
@@ -652,7 +613,6 @@ impl GdalProcessPool {
             number_of_processes,
             max_active_processes,
             max_dataset_processes,
-            header_cache_entries,
             worker_config,
         )
     }
@@ -1849,7 +1809,7 @@ impl GdalPoolDispatcher {
     pub fn new(pool: Arc<GdalProcessPool>) -> Self {
         Self {
             pool,
-            read_status_listener: super::throttle::noop_read_status_listener(),
+            read_status_listener: noop_read_status_listener(),
         }
     }
 
@@ -1859,6 +1819,17 @@ impl GdalPoolDispatcher {
     pub fn with_read_status_listener(mut self, listener: Arc<dyn ReadStatusListener>) -> Self {
         self.read_status_listener = listener;
         self
+    }
+
+    /// Who hears of the rate limited reads of this dispatcher.
+    pub fn read_status_listener(&self) -> &Arc<dyn ReadStatusListener> {
+        &self.read_status_listener
+    }
+
+    /// Whether the pool has worker processes; without, every read fails with
+    /// [`GdalProcessPoolError::NoWorkers`].
+    pub fn has_workers(&self) -> bool {
+        self.pool.workers > 0
     }
 
     /// Read gdal tiles.
@@ -1904,17 +1875,6 @@ impl GdalPoolDispatcher {
         Ok(payload)
     }
 
-    /// The header of `file` if it was read recently, see [`HeaderCache`].
-    pub fn cached_header(&self, file: &str) -> Option<RasterInfo> {
-        self.pool.header_cache.get(file)
-    }
-
-    /// Caches the header of `file`. Returns whether no valid header of `file` was cached before,
-    /// see [`HeaderCache`].
-    pub fn cache_header(&self, file: Arc<str>, info: RasterInfo, cache_hint: CacheHint) -> bool {
-        self.pool.header_cache.put(file, info, cache_hint)
-    }
-
     /// Read a header (`GdalRequest::Header`) without pixel
     /// data. Uses the same leader/follower deduplication as [`Self::read_data`].
     ///
@@ -1947,6 +1907,9 @@ impl GdalPoolDispatcher {
         )>,
         GdalProcessPoolError,
     > {
+        if !self.has_workers() {
+            return Err(GdalProcessPoolError::NoWorkers);
+        }
         let mut s = rustc_hash::FxHasher::default();
         request.full_hash(&mut s);
         let tile_key = s.finish();
@@ -2080,7 +2043,7 @@ impl GdalProcessPoolAccess for Arc<GdalProcessPool> {
 
     /// The pool itself serves no query, so there is no user to tell.
     fn read_status_listener(&self) -> Arc<dyn ReadStatusListener> {
-        super::throttle::noop_read_status_listener()
+        noop_read_status_listener()
     }
 }
 
@@ -2092,30 +2055,11 @@ mod tests {
     use geoengine_datatypes::raster::{GridBoundingBox2D, GridIdx2D};
     use geoengine_datatypes::util::NonZeroFiniteF64;
     use std::path::PathBuf;
+    use std::sync::Mutex;
 
     /// Creates a window from min/max `[row, col]` indices.
     fn window(min: [isize; 2], max: [isize; 2]) -> GridBoundingBox2D {
         GridBoundingBox2D::new(GridIdx2D::new(min), GridIdx2D::new(max)).unwrap()
-    }
-
-    #[test]
-    fn it_reports_only_the_first_valid_header_of_a_file_as_new() {
-        let infos = HeaderCache::default();
-        let info = RasterInfo {
-            data_type: geoengine_datatypes::raster::RasterDataType::U8,
-            spatial_reference:
-                geoengine_datatypes::spatial_reference::SpatialReferenceOption::Unreferenced,
-            geo_transform: None,
-            no_data_value: None,
-            levels: vec![],
-        };
-
-        assert!(infos.put("a".into(), info.clone(), CacheHint::seconds(60)));
-        assert!(!infos.put("a".into(), info.clone(), CacheHint::seconds(60)));
-        assert!(infos.put("b".into(), info.clone(), CacheHint::seconds(60)));
-
-        assert!(infos.put("expired".into(), info.clone(), CacheHint::no_cache()));
-        assert!(infos.put("expired".into(), info, CacheHint::seconds(60)));
     }
 
     // --- calculate_grid_distance ---
@@ -2326,8 +2270,8 @@ mod tests {
             GdalProcessPool {
                 broker_tx,
                 in_flight_tiles: DashMap::default(),
-                header_cache: HeaderCache::default(),
                 counters: PoolCounters::default(),
+                workers: 1,
             },
             broker_rx,
         )
@@ -2553,13 +2497,7 @@ mod tests {
             dataset.flush_cache().unwrap();
         };
         write(&path, 1.0);
-        let pool = GdalProcessPool::new(
-            1,
-            1,
-            1,
-            DEFAULT_HEADER_CACHE_ENTRIES,
-            WorkerConfig::default(),
-        );
+        let pool = GdalProcessPool::new(1, 1, 1, WorkerConfig::default());
         let (mut request, _) = make_request(0, 1, window([0, 0], [255, 255]));
         request.request.0.dataset_params.file_path = path.clone();
         for (iteration, expected) in [1, 1, 2, 2].into_iter().enumerate() {
@@ -2786,13 +2724,7 @@ mod tests {
                 .times(2)
                 .respond_with(status_code(200).body(bytes)),
         );
-        let pool = GdalProcessPool::new(
-            1,
-            1,
-            1,
-            DEFAULT_HEADER_CACHE_ENTRIES,
-            WorkerConfig::default(),
-        );
+        let pool = GdalProcessPool::new(1, 1, 1, WorkerConfig::default());
         for iteration in 0..3 {
             if iteration == 2 {
                 pool.clear_caches().await.unwrap();
@@ -2864,13 +2796,7 @@ mod tests {
                 .times(1..)
                 .respond_with(status_code(200).body(bytes.clone())),
         );
-        let pool = GdalProcessPool::new(
-            1,
-            1,
-            1,
-            DEFAULT_HEADER_CACHE_ENTRIES,
-            WorkerConfig::default(),
-        );
+        let pool = GdalProcessPool::new(1, 1, 1, WorkerConfig::default());
         let listener = Arc::new(RecordingListener::default());
         let dispatcher = GdalPoolDispatcher::new(pool).with_read_status_listener(listener.clone());
 
@@ -2961,7 +2887,6 @@ mod tests {
             1,
             1,
             1,
-            DEFAULT_HEADER_CACHE_ENTRIES,
             WorkerConfig {
                 retry: WorkerRetryConfig {
                     rate_limit_wait_in_worker: Duration::ZERO,
@@ -3147,7 +3072,6 @@ mod tests {
             1,
             1,
             1,
-            DEFAULT_HEADER_CACHE_ENTRIES,
             WorkerConfig {
                 retry: WorkerRetryConfig {
                     rate_limit_wait_in_worker: Duration::ZERO,
@@ -3314,7 +3238,7 @@ mod tests {
             HandedBackRead {
                 event: throttle.event,
                 progress: RetryProgress {
-                    next_attempt: NonZeroUsize::new(2).unwrap(),
+                    next_attempt: std::num::NonZeroUsize::new(2).unwrap(),
                     counted_failures: 0,
                     elapsed: Duration::from_secs(1),
                 },
@@ -4042,8 +3966,8 @@ mod tests {
         let pool = Arc::new(GdalProcessPool {
             broker_tx,
             in_flight_tiles: DashMap::default(),
-            header_cache: HeaderCache::default(),
             counters: PoolCounters::default(),
+            workers: 1,
         });
         (pool, held_rx)
     }
@@ -4316,8 +4240,8 @@ mod tests {
         let pool = Arc::new(GdalProcessPool {
             broker_tx,
             in_flight_tiles: DashMap::default(),
-            header_cache: HeaderCache::default(),
             counters: PoolCounters::default(),
+            workers: 1,
         });
 
         // Mock broker: respond to every Read with a fixed success result.
@@ -4369,8 +4293,8 @@ mod tests {
         let pool = Arc::new(GdalProcessPool {
             broker_tx,
             in_flight_tiles: DashMap::default(),
-            header_cache: HeaderCache::default(),
             counters: PoolCounters::default(),
+            workers: 1,
         });
 
         // Mock broker: respond with a FileNotFound error.
