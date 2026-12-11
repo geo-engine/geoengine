@@ -1,5 +1,4 @@
 use crate::adapters::SimpleRasterStackerError;
-use crate::engine::SpatialGridDescriptor;
 use crate::optimization::OptimizationError;
 use crate::processing::BandNeighborhoodAggregateError;
 use crate::util::statistics::StatisticsError;
@@ -320,6 +319,11 @@ pub enum Error {
         limit: usize,
     },
 
+    #[snafu(display("The query exceeds the limit of {limit} pixels"))]
+    PixelLimitExceeded {
+        limit: usize,
+    },
+
     FeatureDataNotAggregatable,
 
     FeatureDataLengthMismatch,
@@ -471,14 +475,8 @@ pub enum Error {
         source: crate::cache::error::CacheError,
     },
 
-    #[snafu(display("RasterResults are incompatible error: {a:?} vs {b:?}"))]
-    CantMergeSpatialGridDescriptor {
-        a: SpatialGridDescriptor,
-        b: SpatialGridDescriptor,
-    },
-
     #[snafu(display(
-        "The stacker requires all raster inputs to have the same pixel size and be aligned to the output grid (origin: {origin:?}). Input at index {index} is not pixel-aligned. Apply a ReTile or resampling operator before stacking."
+        "The stacker requires all raster inputs to have the same pixel size and be aligned to the output grid (origin: {origin:?}). Input at index {index} is not pixel-aligned. Resample it with a Warp before stacking."
     ))]
     RasterInputsNotReTileCompatible {
         origin: Coordinate2D,

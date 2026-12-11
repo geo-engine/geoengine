@@ -760,7 +760,10 @@ impl TryFrom<ReTile> for OperatorsReTile {
 /// The output raster has as many bands as the sum of all input bands.
 /// Tiles are automatically temporally aligned.
 ///
-/// All inputs must have the same data type and spatial reference.
+/// All inputs must have the same data type and spatial reference, and the same resolution and pixel
+/// grid: resample an input with a `Warp` otherwise.
+/// The output has the largest tile size of the inputs (by area, the first of equal areas); the tiles
+/// of the other inputs are re-tiled to it.
 ///
 #[api_operator(
     title = "Raster Stacker",

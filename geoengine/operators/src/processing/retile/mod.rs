@@ -6,7 +6,7 @@ use crate::engine::{
     CanonicOperatorName, ExecutionContext, Footprint, FootprintDetail, InitializedRasterOperator,
     InitializedSources, Operator, OperatorName, ProcessingGraphOperatorPath, QueryContext,
     QueryProcessor, RasterOperator, RasterQueryProcessor, RasterResultDescriptor,
-    SingleRasterSource, SpatialGridDescriptor, TypedRasterOperator, TypedRasterQueryProcessor,
+    SingleRasterSource, TypedRasterOperator, TypedRasterQueryProcessor,
 };
 use crate::optimization::OptimizationError;
 use crate::util::Result;
@@ -26,9 +26,7 @@ use serde::{Deserialize, Serialize};
 use std::marker::PhantomData;
 use std::sync::Arc;
 
-/// Re-tiles raster data from one grid layout to another.
-///
-/// Re-aligns raster tiles between pixel-aligned grids without resampling.
+/// Re-tiles raster data to another tile size, without resampling.
 ///
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -93,14 +91,12 @@ impl<O: InitializedRasterOperator> InitializedReTile<O> {
         context: &dyn ExecutionContext,
     ) -> Self {
         let in_descriptor = raster_source.result_descriptor();
-        let in_spatial_grid = in_descriptor.spatial_grid_descriptor().spatial_grid;
 
         let output_tile_size = params
             .tile_size
             .unwrap_or_else(|| context.tiling_specification().tile_size);
 
-        let output_spatial_grid =
-            SpatialGridDescriptor::new_source(in_spatial_grid, output_tile_size);
+        let output_spatial_grid = in_descriptor.spatial_grid.with_tile_size(output_tile_size);
 
         let output_result_descriptor = RasterResultDescriptor {
             spatial_reference: in_descriptor.spatial_reference,
@@ -705,6 +701,51 @@ mod tests {
             SpatialResolution::new_unchecked(0.4, 0.4)
         );
         assert_eq!(grid.tile_size, TileSize::new_unchecked(256, 256));
+    }
+
+    /// `ReTile` changes only the tile size of its input's grid, e.g. not whether it is a source.
+    #[tokio::test]
+    async fn it_keeps_the_grid_descriptor_of_its_input() {
+        let source = SpatialGridDescriptor::source_from_parts(
+            GeoTransform::test_default(),
+            GridBoundingBox2D::new([-2, 0], [-1, 3]).unwrap(),
+            TileSize::new_unchecked(2, 2),
+        )
+        .with_max_overview_level(std::num::NonZeroU32::new(4));
+        let exe_ctx = MockExecutionContext::test_default();
+        let tile_size = TileSize::new_unchecked(4, 4);
+
+        for in_grid in [source, source.as_derived()] {
+            let retiled = ReTile {
+                params: ReTileParams {
+                    tile_size: Some(tile_size),
+                },
+                sources: SingleRasterSource {
+                    raster: MockRasterSource {
+                        params: MockRasterSourceParams {
+                            data: Vec::<RasterTile2D<u8>>::new(),
+                            result_descriptor: RasterResultDescriptor {
+                                data_type: RasterDataType::U8,
+                                spatial_reference: SpatialReference::epsg_4326().into(),
+                                time: crate::engine::TimeDescriptor::new_irregular(None),
+                                spatial_grid: in_grid,
+                                bands: RasterBandDescriptors::new_single_band(),
+                            },
+                        },
+                    }
+                    .typed(),
+                },
+            }
+            .typed()
+            .initialize(ProcessingGraphOperatorPath::initialize_root(), &exe_ctx)
+            .await
+            .unwrap();
+
+            assert_eq!(
+                retiled.result_descriptor().spatial_grid,
+                in_grid.with_tile_size(tile_size)
+            );
+        }
     }
 
     #[tokio::test]

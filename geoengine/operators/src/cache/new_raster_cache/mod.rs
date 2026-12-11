@@ -581,6 +581,7 @@ mod eviction_strategy_tests {
             0u32,
             TimeInterval::default(),
             TileIndex::from([0, 0]),
+            [512, 512],
         ))
     }
 
@@ -809,9 +810,18 @@ pub enum CacheKey {
     Block(BlockKey),
 }
 
-type TileKey = (CanonicOperatorName, Band, TimeInterval, TileIndex);
+/// The tile size is part of the key, as the same operator can change its tile size, e.g. when its
+/// dataset is updated.
+type TileKey = (
+    CanonicOperatorName,
+    Band,
+    TimeInterval,
+    TileIndex,
+    TileShape,
+);
 type Band = u32;
 type TileIndex = GridIdx2D;
+type TileShape = [usize; 2];
 
 /// A block of one level of a file band, decoded as one data type.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -1257,6 +1267,7 @@ where
             job.band,
             time_interval,
             job.tile_info.global_upper_left_pixel_idx(),
+            job.tile_info.tile_size.into_inner(),
         ));
 
         let cache_store = ctx
@@ -1443,6 +1454,7 @@ mod tests {
                 TimeInstance::from_str("2014-01-02T00:00:00.000Z").unwrap(),
             ),
             GridIdx2D::new([idx, 0]),
+            [512, 512],
         ))
     }
 
@@ -1963,6 +1975,66 @@ mod tests {
         )
     }
 
+    /// After the tile size of the same operator changed, e.g. by an update of its dataset, the cache
+    /// serves no tiles of the old size.
+    #[tokio::test]
+    async fn it_keeps_tiles_of_another_size_apart() {
+        use crate::mock::MockRasterSourceProcessor;
+
+        let bounds = GridBoundingBox2D::new_min_max(0, 3, 0, 3).unwrap();
+        let name = CanonicOperatorName::new(&"same_operator").unwrap();
+        let cached = |tile_size: TileSize| {
+            let mut result_descriptor = RasterResultDescriptor::with_datatype_and_num_bands(
+                RasterDataType::U8,
+                1,
+                bounds,
+                GeoTransform::test_default(),
+                TimeDescriptor::new_irregular(Some(TimeInterval::default())),
+            );
+            result_descriptor.spatial_grid.tile_size = tile_size;
+            // a tile to cache; the empty tiles of the mock are not cached
+            let tile = RasterTile2D::new(
+                TimeInterval::default(),
+                [0, 0].into(),
+                0,
+                GeoTransform::test_default(),
+                geoengine_datatypes::raster::GridOrEmpty::new_empty_shape(tile_size.grid_shape()),
+                CacheHint::max_duration(),
+            );
+            RasterCacheQueryProcessor::boxed_new(
+                MockRasterSourceProcessor::<u8> {
+                    result_descriptor,
+                    data: vec![tile],
+                    tiling_specification: TilingSpecification::new(tile_size),
+                }
+                .boxed(),
+                name.clone(),
+            )
+        };
+        let exe_ctx = MockExecutionContext::test_default();
+        let query_ctx = exe_ctx.mock_query_context_test_default();
+
+        for tile_size in [TileSize::new_unchecked(2, 2), TileSize::new_unchecked(4, 4)] {
+            let tiles = cached(tile_size)
+                .query(
+                    RasterQueryRectangle::new(
+                        bounds,
+                        TimeInterval::default(),
+                        BandSelection::first(),
+                    ),
+                    &query_ctx,
+                )
+                .await
+                .unwrap()
+                .collect::<Vec<_>>()
+                .await;
+            assert!(!tiles.is_empty());
+            for tile in tiles {
+                assert_eq!(tile.unwrap().tile_information().tile_size, tile_size);
+            }
+        }
+    }
+
     #[tokio::test]
     async fn test_raster_cache_operator_populates_cache_with_correct_content_on_miss() {
         let (source, expected_tile, query_bounds, tiling_specification) =
@@ -1979,6 +2051,7 @@ mod tests {
             0u32,
             TimeInterval::default(),
             GridIdx2D::new([0, 0]),
+            [2, 2],
         ));
 
         let query_ctx = exe_ctx.mock_query_context_with_query_extensions(
@@ -2047,6 +2120,7 @@ mod tests {
             0u32,
             TimeInterval::default(),
             GridIdx2D::new([0, 0]),
+            [2, 2],
         ));
 
         let poisoned_tile = make_tile(99, CacheHint::max_duration());

@@ -20,8 +20,8 @@ use geoengine_datatypes::primitives::{
 use geoengine_datatypes::primitives::{CacheHint, CacheTtlSeconds};
 use geoengine_datatypes::raster::{
     ChangeGridBounds, GeoTransform, GridBlit, GridBoundingBox2D, GridBounds, GridIntersection,
-    GridOrEmpty, GridShapeAccess, GridSize, MapElements, MaskedGrid2D, NoDataValueGrid, Pixel,
-    RasterTile2D, TilingStrategy,
+    GridOrEmpty, GridSize, MapElements, MaskedGrid2D, NoDataValueGrid, Pixel, RasterTile2D,
+    TilingStrategy,
 };
 use geoengine_datatypes::spatial_reference::SpatialReference;
 use serde::{Deserialize, Serialize};
@@ -349,6 +349,7 @@ async fn consume_stream_into_vec<T, C: QueryContext + 'static>(
 where
     T: Pixel + GdalType,
 {
+    let query_bounds = query_rect.spatial_bounds();
     let mut tile_stream = processor
         .query_into_owned_boxed_stream(query_rect, Box::new(query_ctx))
         .await?;
@@ -356,11 +357,16 @@ where
     let mut pixels = 0;
     while let Some(tile) = tile_stream.next().await {
         let tile = tile?;
-        pixels += tile.grid_shape().number_of_elements();
+        // only the pixels inside the query count, so a small query on large tiles stays small
+        pixels += tile
+            .tile_information()
+            .global_pixel_bounds()
+            .intersection(&query_bounds)
+            .map_or(0, |bounds| bounds.number_of_elements());
         if let Some(limit) = pixel_limit
             && pixels > limit
         {
-            return Err(Error::TileLimitExceeded { limit });
+            return Err(Error::PixelLimitExceeded { limit });
         }
 
         tiles.push(tile);
@@ -1650,11 +1656,12 @@ mod tests {
         assert!(bytes.is_err());
     }
 
-    /// Consumes a stream of empty tiles of `tile_size` over `bounds` with a limit of four tiles of the
-    /// service tile size 2×2.
+    /// Consumes a stream of empty tiles of `tile_size` over `bounds`, queried at `query`, with a limit of four
+    /// tiles of the service tile size 2×2.
     async fn consume_with_a_limit_of_four_service_tiles(
         tile_size: TileSize,
         bounds: GridBoundingBox2D,
+        query: GridBoundingBox2D,
     ) -> Result<Vec<RasterTile2D<u8>>> {
         let service_tile_size = TileSize::new_unchecked(2, 2);
         let ecx =
@@ -1676,7 +1683,7 @@ mod tests {
 
         consume_stream_into_vec(
             processor,
-            RasterQueryRectangle::new(bounds, TimeInterval::default(), BandSelection::first()),
+            RasterQueryRectangle::new(query, TimeInterval::default(), BandSelection::first()),
             ecx.mock_query_context_test_default(),
             Some(4 * service_tile_size.grid_shape().number_of_elements()),
         )
@@ -1688,20 +1695,32 @@ mod tests {
         let large_tiles = consume_with_a_limit_of_four_service_tiles(
             TileSize::new_unchecked(4, 4),
             GridBoundingBox2D::new_min_max(0, 3, 0, 7).unwrap(),
+            GridBoundingBox2D::new_min_max(0, 3, 0, 7).unwrap(),
         )
         .await;
         assert!(
-            matches!(large_tiles, Err(Error::TileLimitExceeded { .. })),
+            matches!(large_tiles, Err(Error::PixelLimitExceeded { .. })),
             "two tiles of 4×4 pixels exceed four tiles of 2×2 pixels, was {large_tiles:?}"
         );
 
         let service_tiles = consume_with_a_limit_of_four_service_tiles(
             TileSize::new_unchecked(2, 2),
             GridBoundingBox2D::new_min_max(0, 3, 0, 3).unwrap(),
+            GridBoundingBox2D::new_min_max(0, 3, 0, 3).unwrap(),
         )
         .await
         .unwrap();
         assert_eq!(service_tiles.len(), 4);
+
+        // only the pixels inside the query count: 2×2 of one 8×8 tile
+        let small_query = consume_with_a_limit_of_four_service_tiles(
+            TileSize::new_unchecked(8, 8),
+            GridBoundingBox2D::new_min_max(0, 7, 0, 7).unwrap(),
+            GridBoundingBox2D::new_min_max(2, 3, 2, 3).unwrap(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(small_query.len(), 1);
     }
 
     #[tokio::test]

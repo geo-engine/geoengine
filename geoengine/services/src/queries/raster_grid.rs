@@ -55,9 +55,9 @@ pub enum RasterEncoding {
         height: u32,
         colorizer: RasterColorizer,
     },
-    /// The query's bands as `GeoTIFF`, at most `[wcs] tile_limit` tiles. Unlike a PNG it has no
-    /// requested size: its pixels are the query's grid, i.e. `bounds` at `resolution`. Resampled
-    /// with nearest neighbour, so that the values are values of the data.
+    /// The query's bands as `GeoTIFF`, at most the pixels of `[wcs] tile_limit` service tiles.
+    /// Unlike a PNG it has no requested size: its pixels are the query's grid, i.e. `bounds` at
+    /// `resolution`. Resampled with nearest neighbour, so that the values are values of the data.
     GeoTiff {
         no_data_value: Option<f64>,
         /// The order of the query's bands in the `GeoTIFF`; `None` keeps the ascending order of the stream
@@ -208,7 +208,7 @@ pub(crate) async fn encode<Q: QueryContext + 'static>(
 ) -> Result<(Vec<u8>, CacheHint)> {
     // cancellation is handled by the task that runs the query
     let not_canceled = Box::pin(futures::future::pending());
-    // read before `query_ctx` is moved: the tile limit counts tiles of the service tile size
+    // read before `query_ctx` is moved: the limit counts the pixels of tiles of the service tile size
     let service_tile_pixels = query_ctx
         .tiling_specification()
         .tile_size

@@ -42,7 +42,8 @@ See [Queries and Streams](/docs/the-geo-engine/queries-and-streams#raster-stream
 ### Resolution
 
 Operators that combine several rasters require compatible grids.
-[`RasterStacker`](/docs/operators/rasterstacker) moves inputs with the same resolution onto a common grid if their pixels are aligned.
+[`RasterStacker`](/docs/operators/rasterstacker) requires inputs with the same resolution and pixel grid.
+Its output has the largest tile size of its inputs, and the tiles of the other inputs are re-tiled to it.
 To change the resolution of a raster, use [`Downsampling`](/docs/operators/downsampling) for a coarser and [`Interpolation`](/docs/operators/interpolation) for a finer resolution.
 The OGC services resample the final result to the requested resolution automatically.
 

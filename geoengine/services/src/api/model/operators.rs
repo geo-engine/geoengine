@@ -1239,6 +1239,7 @@ pub struct GdalDatasetParameters {
     pub allow_alphaband_as_mask: bool,
     /// Optional tile size override. If absent, the configured default tile size is used.
     /// Tiles start at the pixel edge nearest to (0, 0), not at the file's corner, so a tile size equal to the file size does not give one tile per file.
+    /// Tiles added to a multi-band dataset (`POST /dataset/{dataset}/tiles`) reject it.
     #[serde(default)]
     pub tile_size: Option<crate::api::model::datatypes::TileSize>,
 }
