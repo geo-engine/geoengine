@@ -5,8 +5,8 @@ use crate::engine::{
 };
 use crate::error;
 use crate::processing::{
-    InitializedReTile, InitializedWarp, ReTile, ReTileParams, Warp, WarpDownsampling, WarpOrigin,
-    WarpParams, WarpUpsampling, source_at_overview_level, warped_spatial_grid,
+    InitializedWarp, Warp, WarpDownsampling, WarpOrigin, WarpParams, WarpUpsampling,
+    source_at_overview_level, warped_spatial_grid,
 };
 use crate::util::Result;
 use geoengine_datatypes::operations::image::{Colorizer, RasterColorizer};
@@ -136,7 +136,7 @@ impl AdaptToGrid {
                 .is_compatible_grid(&target_spatial_grid)
         {
             // TODO: resample if origin is not aligned to query?
-            return Ok(self.with_service_tile_size(exe_ctx));
+            return Ok(self);
         }
 
         tracing::debug!(
@@ -165,7 +165,7 @@ impl AdaptToGrid {
                         .spatial_grid_descriptor()
                         .is_compatible_grid(&target_spatial_grid)
                 {
-                    return Ok(optimized.with_service_tile_size(exe_ctx));
+                    return Ok(optimized);
                 }
                 optimized
             }
@@ -208,37 +208,6 @@ impl AdaptToGrid {
         Ok(Self::new(warp.typed(), initialized, result_descriptor))
     }
 
-    /// Re-tiles the output to the tile size of the services, if it differs
-    fn with_service_tile_size(self, exe_ctx: &dyn ExecutionContext) -> Self {
-        let tile_size = exe_ctx.tiling_specification().tile_size;
-        if self.result_descriptor.spatial_grid_descriptor().tile_size == tile_size {
-            return self;
-        }
-
-        // the source is initialized already, so the `ReTile` is built around it like the `Warp`
-        let retile = ReTile {
-            params: ReTileParams {
-                tile_size: Some(tile_size),
-                origin: None,
-            },
-            sources: self.operator.into(),
-        };
-        let span = retile.span();
-        let initialized = exe_ctx.wrap_initialized_raster_operator(
-            InitializedReTile::new(
-                CanonicOperatorName::from(&retile),
-                ProcessingGraphOperatorPath::initialize_root(),
-                retile.params.clone(),
-                self.initialized_operator,
-                exe_ctx,
-            )
-            .boxed(),
-            span,
-        );
-        let result_descriptor = initialized.result_descriptor().clone();
-        Self::new(retile.typed(), initialized, result_descriptor)
-    }
-
     /// The operator optimized to the overview level of `params`, initialized.
     /// `None` if there is no coarser overview level or the optimization fails: the unoptimized
     /// operator is valid and produces the same output grid, only at a higher cost.
@@ -277,6 +246,7 @@ mod tests {
     };
     use crate::mock::{MockRasterSource, MockRasterSourceParams};
     use crate::processing::{Expression, ExpressionParams};
+    use crate::processing::{ReTile, ReTileParams};
     use crate::source::{GdalSource, GdalSourceParameters};
     use crate::util::gdal::add_ndvi_dataset;
     use geoengine_datatypes::primitives::TimeInterval;
@@ -408,16 +378,6 @@ mod tests {
             panic!("the operator should be re-tiled, was {operator:?}");
         };
         &retile.sources.raster
-    }
-
-    #[tokio::test]
-    async fn it_retiles_large_tiles_to_the_service_tile_size_at_native_resolution() {
-        let wrapped = adapt_large_tiles(None).await;
-
-        assert!(matches!(
-            retiled(retiled(&wrapped.operator)),
-            TypedRasterOperator::MockRasterSourceu8(_)
-        ));
     }
 
     #[tokio::test]
