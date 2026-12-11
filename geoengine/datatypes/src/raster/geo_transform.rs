@@ -241,8 +241,17 @@ impl GeoTransform {
 
     /// compute the index of the upper left pixel that is contained in the `partition`
     pub fn upper_left_pixel_idx(&self, partition: &SpatialPartition2D) -> GridIdx2D {
-        let upper_left_coordinate = partition.upper_left();
-        self.coordinate_to_grid_idx_2d(upper_left_coordinate)
+        // as for the lower right, a coordinate an epsilon before the edge of the next pixel, e.g. by float noise,
+        // does not include the pixel before
+        let epsilon: Coordinate2D = (
+            self.x_pixel_size().get() * PIXEL_EDGE_TOLERANCE,
+            self.y_pixel_size().get() * PIXEL_EDGE_TOLERANCE,
+        )
+            .into();
+        let GridIdx([y, x]) = self.coordinate_to_grid_idx_2d(partition.upper_left() + epsilon);
+        // ensure we don't accidentally go beyond the lower right pixel, e.g. in partitions narrower than the epsilon
+        let GridIdx([lr_y, lr_x]) = self.lower_right_pixel_idx(partition);
+        [y.min(lr_y), x.min(lr_x)].into()
     }
 
     /// compute the index of the lower right pixel that is contained in the `partition`
@@ -290,7 +299,7 @@ impl GeoTransform {
         &self,
         spatial_partition: &SpatialPartition2D,
     ) -> GridBoundingBox2D {
-        let GridIdx([ul_y, ul_x]) = self.coordinate_to_grid_idx_2d(spatial_partition.upper_left());
+        let GridIdx([ul_y, ul_x]) = self.upper_left_pixel_idx(spatial_partition);
         let GridIdx([lr_y, lr_x]) = self.lower_right_pixel_idx(spatial_partition); // this is the pixel inside the spatial partition
 
         debug_assert!(ul_x <= lr_x);
