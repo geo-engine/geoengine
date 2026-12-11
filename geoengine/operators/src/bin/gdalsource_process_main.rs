@@ -530,7 +530,12 @@ fn send_outcome(
         // `GdalProcessPoolError`, whose `Display` is just the variant name, so the error that
         // reaches the client says nothing about *why* the read failed - and the caller's span
         // (`gdal_worker_read_tile`) carries the read id, dataset and band this happened on.
-        tracing::error!(error = ?err, "gdal worker read failed");
+        if err.is_file_not_found() {
+            // expected for time series with missing files, which the parent may read as no data
+            tracing::debug!(error = ?err, "gdal worker read failed");
+        } else {
+            tracing::error!(error = ?err, "gdal worker read failed");
+        }
     }
     sender.send(response)?;
 

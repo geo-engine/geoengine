@@ -22,6 +22,14 @@ pub enum MdGdalSourceError {
     ))]
     UnorderedTimeAxis,
 
+    #[snafu(display(
+        "MD time steps {first} and {second} overlap without being equal, e.g. as two bands have different steps, so the dataset has no common time axis"
+    ))]
+    OverlappingTimeSteps {
+        first: geoengine_datatypes::primitives::TimeInterval,
+        second: geoengine_datatypes::primitives::TimeInterval,
+    },
+
     #[snafu(display("MD dataset variable name `{name}` is used more than once"))]
     DuplicateVariableName { name: String },
 
