@@ -1,8 +1,8 @@
 use crate::{
     collections::FeatureCollectionError,
     primitives::{BoundingBox2D, Coordinate2D, PrimitivesError, TimeInstance, TimeInterval},
-    raster::{RasterDataType, TileOverlap},
-    spatial_reference::SpatialReference,
+    raster::RasterDataType,
+    spatial_reference::{self, SpatialReference},
 };
 use snafu::{AsErrorSource, ErrorCompat, IntoError, prelude::*};
 use std::{any::Any, convert::Infallible, path::PathBuf, sync::Arc};
@@ -394,17 +394,8 @@ pub enum Error {
         srs_out: SpatialReference,
         bounds: BoundingBox2D,
     },
-    #[snafu(display(
-        "Not enough tile overlap available: requested {}, but only {} is present",
-        requested,
-        available
-    ))]
-    NotEnoughTileOverlap {
-        requested: TileOverlap,
-        available: TileOverlap,
-    },
     GeodesyProjector {
-        source: crate::spatial_reference::GeodesyProjectorError,
+        source: spatial_reference::GeodesyProjectorError,
     },
 }
 

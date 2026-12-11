@@ -18,12 +18,12 @@ use crate::plot::{
     MeanRasterPixelValuesOverTime, PieChart, ScatterPlot, Statistics,
 };
 use crate::processing::{
-    AddTileOverlap, BandFilter, BandNeighborhoodAggregate, BandwiseExpression, ColumnRangeFilter,
-    Downsampling, Expression, Interpolation, LineSimplification, NeighborhoodAggregate,
-    PointInPolygonFilter, PolygonRasterization, Radiance, RasterScaling, RasterStacker,
-    RasterTypeConversion, RasterVectorJoin, Rasterization, ReTile, Reflectance, RemoveTileOverlap,
-    Reprojection, Temperature, TemporalRasterAggregation, TimeProjection, TimeShift,
-    VectorExpression, VectorJoin, VisualPointClustering, Warp,
+    BandFilter, BandNeighborhoodAggregate, BandwiseExpression, ColumnRangeFilter, Downsampling,
+    Expression, Interpolation, LineSimplification, NeighborhoodAggregate, PointInPolygonFilter,
+    PolygonRasterization, Radiance, RasterScaling, RasterStacker, RasterTypeConversion,
+    RasterVectorJoin, Rasterization, ReTile, Reflectance, Reprojection, Temperature,
+    TemporalRasterAggregation, TimeProjection, TimeShift, VectorExpression, VectorJoin,
+    VisualPointClustering, Warp,
 };
 use crate::source::{CsvSource, GdalSource, MultiBandGdalSource, OgrSource};
 use crate::util::Result;
@@ -100,7 +100,6 @@ macro_rules! typed_operator {
 typed_operator! {
     /// An operator that produces raster data
     TypedRasterOperator: RasterOperator => InitializedRasterOperator {
-        AddTileOverlap(AddTileOverlap),
         BandFilter(BandFilter),
         BandNeighborhoodAggregate(BandNeighborhoodAggregate),
         BandwiseExpression(BandwiseExpression),
@@ -116,7 +115,6 @@ typed_operator! {
         RasterScaling(RasterScaling),
         RasterStacker(RasterStacker),
         RasterTypeConversion(RasterTypeConversion),
-        RemoveTileOverlap(RemoveTileOverlap),
         ReTile(ReTile),
         Rasterization(Rasterization),
         Reflectance(Reflectance),

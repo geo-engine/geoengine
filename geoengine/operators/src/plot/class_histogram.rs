@@ -62,8 +62,6 @@ impl PlotOperator for ClassHistogram {
                     .await?;
 
                 let in_desc = raster_source.result_descriptor();
-                // histograms count pixels: halo pixels would count multiple times
-                in_desc.ensure_no_tile_overlap(ClassHistogram::TYPE_NAME)?;
 
                 let band_index = match &self.params.column_name {
                     None => 0,
@@ -474,7 +472,7 @@ mod tests {
     };
     use geoengine_datatypes::raster::{
         BoundedGrid, GeoTransform, Grid2D, GridShape2D, RasterDataType, RasterTile2D, TileIdx,
-        TileInformation, TileOverlap, TileSize, TilingSpecification,
+        TileInformation, TileSize, TilingSpecification,
     };
     use geoengine_datatypes::spatial_reference::SpatialReference;
     use geoengine_datatypes::util::Identifier;
@@ -555,7 +553,6 @@ mod tests {
                 RasterTile2D::new_with_tile_info(
                     TimeInterval::default(),
                     TileInformation {
-                        overlap: TileOverlap::zero(),
                         global_geo_transform: TestDefault::test_default(),
                         tile_position: [0, 0].into(),
                         tile_size: TileSize::new_unchecked(3, 2),
@@ -680,7 +677,6 @@ mod tests {
                 data: vec![RasterTile2D::new_with_tile_info(
                     TimeInterval::default(),
                     TileInformation {
-                        overlap: TileOverlap::zero(),
                         global_geo_transform: TestDefault::test_default(),
                         tile_position: TileIdx::new_y_x(0, 0),
                         tile_size: TileSize::new_unchecked(3, 2),
@@ -1169,7 +1165,6 @@ mod tests {
                     data: vec![RasterTile2D::new_with_tile_info(
                         TimeInterval::default(),
                         TileInformation {
-                            overlap: TileOverlap::zero(),
                             global_geo_transform: TestDefault::test_default(),
                             tile_position: TileIdx::new_y_x(0, 0),
                             tile_size: TileSize::new_unchecked(tile_size.y(), tile_size.x()),
@@ -1391,7 +1386,6 @@ mod tests {
                     data: vec![RasterTile2D::new_with_tile_info(
                         TimeInterval::default(),
                         TileInformation {
-                            overlap: TileOverlap::zero(),
                             global_geo_transform: TestDefault::test_default(),
                             tile_position: TileIdx::new_y_x(0, 0),
                             tile_size: TileSize::new_unchecked(tile_size.y(), tile_size.x()),

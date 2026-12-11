@@ -1,16 +1,15 @@
 use crate::api::model::processing_graphs::{
-    AddTileOverlap, AddTileOverlapParameters, BandFilter, BandFilterParameters,
-    BandNeighborhoodAggregate, BandNeighborhoodAggregateParameters, BandsByNameOrIndex,
-    BandwiseExpression, BandwiseExpressionParameters, Downsampling, DownsamplingMethod,
-    DownsamplingParameters, DownsamplingResolution, Expression, ExpressionParameters, GdalSource,
-    GdalSourceParameters, Interpolation, InterpolationMethod, InterpolationParameters,
-    InterpolationResolution, MultiBandGdalSource, NeighborhoodAggregate,
-    NeighborhoodAggregateParameters, NeighborhoodKernel, Onnx, OnnxParameters,
-    PolygonRasterization, PolygonRasterizationParameters, Radiance, RadianceParameters,
-    RasterOperator, RasterScaling, RasterScalingParameters, RasterStacker, RasterStackerParameters,
-    RasterTypeConversion, RasterTypeConversionParameters, Rasterization, RasterizationParameters,
-    ReTile, ReTileParameters, Reflectance, ReflectanceParameters, RemoveTileOverlap,
-    RemoveTileOverlapParameters, RenameBands, Temperature, TemperatureParameters,
+    BandFilter, BandFilterParameters, BandNeighborhoodAggregate,
+    BandNeighborhoodAggregateParameters, BandsByNameOrIndex, BandwiseExpression,
+    BandwiseExpressionParameters, Downsampling, DownsamplingMethod, DownsamplingParameters,
+    DownsamplingResolution, Expression, ExpressionParameters, GdalSource, GdalSourceParameters,
+    Interpolation, InterpolationMethod, InterpolationParameters, InterpolationResolution,
+    MultiBandGdalSource, NeighborhoodAggregate, NeighborhoodAggregateParameters,
+    NeighborhoodKernel, Onnx, OnnxParameters, PolygonRasterization, PolygonRasterizationParameters,
+    Radiance, RadianceParameters, RasterOperator, RasterScaling, RasterScalingParameters,
+    RasterStacker, RasterStackerParameters, RasterTypeConversion, RasterTypeConversionParameters,
+    Rasterization, RasterizationParameters, ReTile, ReTileParameters, Reflectance,
+    ReflectanceParameters, RenameBands, Temperature, TemperatureParameters,
     TemporalRasterAggregation, TemporalRasterAggregationParameters, TimeShift, TimeShiftParameters,
     Warp, WarpDownsamplingMethod, WarpParameters, WarpUpsamplingMethod,
     processing::{
@@ -32,8 +31,8 @@ use geoengine_operators::{
     engine::TypedRasterOperator as OperatorsTypedRasterOperator,
     machine_learning::onnx::Onnx as OperatorsOnnx,
     processing::{
-        AddTileOverlap as OperatorsAddTileOverlap, AggregateFunctionParams,
-        BandDistance as OperatorsBandDistance, BandFilter as OperatorsBandFilter,
+        AggregateFunctionParams, BandDistance as OperatorsBandDistance,
+        BandFilter as OperatorsBandFilter,
         BandNeighborhoodAggregate as OperatorsBandNeighborhoodAggregate,
         BandNeighborhoodAggregateMethod as OperatorsBandNeighborhoodAggregateMethod,
         BandwiseExpression as OperatorsBandwiseExpression, Downsampling as OperatorsDownsampling,
@@ -47,9 +46,8 @@ use geoengine_operators::{
         RasterScaling as OperatorsRasterScaling, RasterStacker as OperatorsRasterStacker,
         RasterTypeConversion as OperatorsRasterTypeConversion,
         Rasterization as OperatorsRasterization, ReTile as OperatorsReTile,
-        Reflectance as OperatorsReflectance, RemoveTileOverlap as OperatorsRemoveTileOverlap,
-        ScalingMode as OperatorsScalingMode, SlopeOffsetSelection as OperatorsSlopeOffsetSelection,
-        Temperature as OperatorsTemperature,
+        Reflectance as OperatorsReflectance, ScalingMode as OperatorsScalingMode,
+        SlopeOffsetSelection as OperatorsSlopeOffsetSelection, Temperature as OperatorsTemperature,
         TemporalRasterAggregation as OperatorsTemporalRasterAggregation,
         TimeShift as OperatorsTimeShift, TimeShiftParams as OperatorsTimeShiftParams,
         Warp as OperatorsWarp, WarpDownsampling as OperatorsWarpDownsampling,
@@ -646,41 +644,6 @@ impl TryFrom<&OperatorsReTile> for ReTile {
     }
 }
 
-impl TryFrom<&OperatorsAddTileOverlap> for AddTileOverlap {
-    type Error = anyhow::Error;
-
-    fn try_from(value: &OperatorsAddTileOverlap) -> Result<Self, Self::Error> {
-        let overlap = value.params.overlap;
-        Ok(Self {
-            r#type: Default::default(),
-            params: AddTileOverlapParameters {
-                overlap: [overlap.y, overlap.x],
-            },
-            sources: crate::api::model::processing_graphs::source_parameters::SingleRasterSource {
-                raster: raster_operator_from_runtime(&value.sources.raster)?,
-            }
-            .into(),
-        })
-    }
-}
-
-impl TryFrom<&OperatorsRemoveTileOverlap> for RemoveTileOverlap {
-    type Error = anyhow::Error;
-
-    fn try_from(value: &OperatorsRemoveTileOverlap) -> Result<Self, Self::Error> {
-        Ok(Self {
-            r#type: Default::default(),
-            params: RemoveTileOverlapParameters {
-                amount: value.params.amount.map(|amount| [amount.y, amount.x]),
-            },
-            sources: crate::api::model::processing_graphs::source_parameters::SingleRasterSource {
-                raster: raster_operator_from_runtime(&value.sources.raster)?,
-            }
-            .into(),
-        })
-    }
-}
-
 impl TryFrom<&OperatorsReflectance> for Reflectance {
     type Error = anyhow::Error;
 
@@ -765,7 +728,7 @@ mod tests {
         dataset::NamedData,
         machine_learning::MlModelName,
         primitives::{Coordinate2D, SpatialResolution, TimeGranularity, TimeStep},
-        raster::{RenameBands as RuntimeRenameBands, TileOverlap, TileSize},
+        raster::{RenameBands as RuntimeRenameBands, TileSize},
     };
     use geoengine_operators::{
         engine::{
@@ -774,8 +737,8 @@ mod tests {
         },
         machine_learning::onnx::OnnxParams as OperatorsOnnxParameters,
         processing::{
-            AddTileOverlapParams as OperatorsAddTileOverlapParams, AggregateFunctionParams,
-            BandFilter as OperatorsBandFilter, BandFilterParams as OperatorsBandFilterParams,
+            AggregateFunctionParams, BandFilter as OperatorsBandFilter,
+            BandFilterParams as OperatorsBandFilterParams,
             BandNeighborhoodAggregate as OperatorsBandNeighborhoodAggregate,
             BandNeighborhoodAggregateMethod as OperatorsBandNeighborhoodAggregateMethod,
             BandNeighborhoodAggregateParams as OperatorsBandNeighborhoodAggregateParameters,
@@ -807,9 +770,7 @@ mod tests {
             RasterizationParams as OperatorsRasterizationParams,
             RasterizationTime as OperatorsRasterizationTime, ReTile as OperatorsReTile,
             ReTileParams as OperatorsReTileParams, Reflectance as OperatorsReflectance,
-            ReflectanceParams as OperatorsReflectanceParams,
-            RemoveTileOverlapParams as OperatorsRemoveTileOverlapParams,
-            Reprojection as OperatorsReprojection,
+            ReflectanceParams as OperatorsReflectanceParams, Reprojection as OperatorsReprojection,
             ReprojectionParams as OperatorsReprojectionParams, ScalingMode as OperatorsScalingMode,
             SlopeOffsetSelection as OperatorsSlopeOffsetSelection,
             Temperature as OperatorsTemperature, TemperatureParams as OperatorsTemperatureParams,
@@ -1099,26 +1060,6 @@ mod tests {
                     },
                 }),
                 |graph| matches!(graph, RasterOperator::ReTile(_)),
-            ),
-            (
-                TypedRasterOperator::from(OperatorsAddTileOverlap {
-                    params: OperatorsAddTileOverlapParams {
-                        overlap: TileOverlap::new(2, 3),
-                    },
-                    sources: SingleRasterSource {
-                        raster: raster_source(),
-                    },
-                }),
-                |graph| matches!(graph, RasterOperator::AddTileOverlap(_)),
-            ),
-            (
-                TypedRasterOperator::from(OperatorsRemoveTileOverlap {
-                    params: OperatorsRemoveTileOverlapParams { amount: None },
-                    sources: SingleRasterSource {
-                        raster: raster_source(),
-                    },
-                }),
-                |graph| matches!(graph, RasterOperator::RemoveTileOverlap(_)),
             ),
             (
                 TypedRasterOperator::from(OperatorsReflectance {

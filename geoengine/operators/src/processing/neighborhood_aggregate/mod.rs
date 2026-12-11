@@ -154,10 +154,6 @@ impl RasterOperator for NeighborhoodAggregate {
             }
         );
 
-        // this operator manages its own neighborhood margins per tile
-        raster_source
-            .result_descriptor()
-            .ensure_no_tile_overlap(NeighborhoodAggregate::TYPE_NAME)?;
         let initialized_operator = InitializedNeighborhoodAggregate {
             name,
             path,
@@ -377,9 +373,7 @@ mod tests {
         primitives::{
             DateTime, RasterQueryRectangle, SpatialPartition2D, TimeInstance, TimeInterval,
         },
-        raster::{
-            Grid2D, GridBoundingBox2D, RasterTile2D, RenameBands, TileIdx, TileOverlap, TileSize,
-        },
+        raster::{Grid2D, GridBoundingBox2D, RasterTile2D, RenameBands, TileIdx, TileSize},
         test_data,
         util::{
             assert_image_equals,
@@ -921,7 +915,6 @@ mod tests {
             .map(|x| RasterTile2D::<u8> {
                 time,
                 tile_position: TileIdx::new_y_x(-1, x),
-                overlap: TileOverlap::zero(),
                 band: 0,
                 global_geo_transform: TestDefault::test_default(),
                 grid_array: if x == 0 {
