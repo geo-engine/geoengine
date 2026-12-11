@@ -29,7 +29,7 @@ class OnnxParameters(BaseModel):
     OnnxParameters
     """ # noqa: E501
     model: StrictStr
-    tile_size: Optional[List[Annotated[int, Field(strict=True, ge=0)]]] = Field(default=None, description="The size of the output tiles `[rows, columns]`: the central part of the model output that is kept. The whole model output if unset.", alias="tileSize")
+    tile_size: Optional[Annotated[List[Annotated[int, Field(le=4096, strict=True, ge=64)]], Field(min_length=2, max_length=2)]] = Field(default=None, description="The size of the output tiles `[rows, columns]`: the central part of the model output that is kept. The whole model output if unset.", alias="tileSize")
     __properties: ClassVar[List[str]] = ["model", "tileSize"]
 
     model_config = ConfigDict(

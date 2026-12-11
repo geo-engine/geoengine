@@ -37,7 +37,7 @@ class TestOnnxParameters(unittest.TestCase):
             return OnnxParameters(
                 model = '',
                 tile_size = [
-                    0
+                    64
                     ]
             )
         else:
