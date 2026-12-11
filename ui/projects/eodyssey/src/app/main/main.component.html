@@ -37,7 +37,7 @@
     </button>
 
     <mat-menu #userMenu="matMenu" class="user-menu">
-        <geoengine-oidc [loginOnly]="true" [directLogin]="true"></geoengine-oidc>
+        <geoengine-oidc [loginOnly]="true" [directLogin]="true" />
     </mat-menu>
 
     <!-- TODO: Give the user some settings, e.g., background layers -->
@@ -69,7 +69,7 @@
                     routerLinkActive="active"
                 >
                     <span matListItemTitle>
-                        <mat-icon svgIcon="cogs"></mat-icon>
+                        <mat-icon svgIcon="cogs" />
                     </span>
                     <span matListItemLine>Compute</span>
                 </mat-list-item>
@@ -95,7 +95,7 @@
             </mat-nav-list>
 
             <div class="drawer-main">
-                <router-outlet></router-outlet>
+                <router-outlet />
             </div>
         </div>
     </mat-drawer>
@@ -121,7 +121,7 @@
                         (loading)="onTileLoading($event)"
                         (zoomRequired)="zoomRequired.set($event)"
                         (tilesLoadable)="tilesLoadable.set($event)"
-                    ></geoengine-ol-ogc-api-map-tile-layer>
+                    />
                 }
             }
         </geoengine-map-container>
@@ -147,7 +147,7 @@
         }
 
         @if (isLoading()) {
-            <mat-progress-bar class="loading-indicator" mode="query"></mat-progress-bar>
+            <mat-progress-bar class="loading-indicator" mode="query" />
         }
 
         @if (tilesRateLimited()) {

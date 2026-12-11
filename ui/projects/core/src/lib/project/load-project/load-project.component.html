@@ -1,17 +1,17 @@
 <geoengine-panel-header>Load Project</geoengine-panel-header>
-<form [formGroup]="form" (ngSubmit)="$event.preventDefault(); load()" fxLayout="column">
-    @if ((loading$ | async) === false) {
-        <mat-radio-group formControlName="projectId" fxFlex>
-            @for (projectListing of projects$ | async; track projectListing) {
+<form [formRoot]="form" fxLayout="column">
+    @if (!projects.isLoading()) {
+        <mat-radio-group [formField]="form.projectId" fxFlex>
+            @for (projectListing of projects.value(); track projectListing.id) {
                 <mat-radio-button [value]="projectListing.id">
                     {{ projectListing.name }}
-                    {{ projectListing.id === currentProjectId ? ' (current)' : '' }}
+                    {{ projectListing.id === currentProjectId() ? ' (current)' : '' }}
                 </mat-radio-button>
             }
         </mat-radio-group>
     }
-    <button mat-flat-button type="submit" [disabled]="(form.statusChanges | async) !== 'VALID'">Load</button>
+    <button mat-flat-button type="submit" [disabled]="form().invalid() || form().submitting()">Load</button>
 </form>
-@if (loading$ | async) {
-    <mat-progress-spinner mode="indeterminate"></mat-progress-spinner>
+@if (projects.isLoading()) {
+    <mat-progress-spinner mode="indeterminate" />
 }

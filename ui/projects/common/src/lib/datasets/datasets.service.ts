@@ -1,5 +1,6 @@
 import {Injectable, inject} from '@angular/core';
 import {
+    AutoCreateDataset,
     DataPath,
     Dataset,
     DatasetDefinition,
@@ -110,6 +111,14 @@ export class DatasetsService {
                 },
             })
             .then((response) => response.datasetName);
+    }
+
+    /** Creates a dataset from an upload, detecting the format of the files, and returns the name of the dataset */
+    async autoCreateDataset(autoCreateDataset: AutoCreateDataset): Promise<string> {
+        const datasetApi = await this.sessionService.api(DatasetsApi);
+
+        const {datasetName} = await datasetApi.autoCreateDatasetHandler({autoCreateDataset});
+        return datasetName;
     }
 
     async getVolumes(): Promise<Volume[]> {

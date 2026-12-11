@@ -5,6 +5,7 @@
                 <div class="layer-list-box">
                     @if (addAFirstLayerPanelConfig(); as addAFirstLayerPanelConfig) {
                         <button
+                            type="button"
                             mat-button
                             class="no-layer"
                             (click)="layoutService.setPanel(addAFirstLayerPanelConfig)"
@@ -17,18 +18,18 @@
                         </button>
                     }
                     @if (addAFirstLayerPanelConfig() === undefined) {
-                        <mat-spinner class="add-first-layer-spinner" diameter="24"></mat-spinner>
+                        <mat-spinner class="add-first-layer-spinner" diameter="24" />
                     }
                 </div>
             }
-            @for (layer of layerList(); track layer) {
+            @for (layer of layerList(); track layer.id) {
                 <div class="layer-list-box" cdkDrag cdkDragLockAxis="y">
                     <div class="layer-list-element-custom-placeholder" *cdkDragPlaceholder></div>
-                    <geoengine-layer-list-element [layer]="layer"></geoengine-layer-list-element>
+                    <geoengine-layer-list-element [layer]="layer" />
                 </div>
             }
             <!-- below the layers and scrolling with them, but not draggable -->
-            <geoengine-basemap-list-element></geoengine-basemap-list-element>
+            <geoengine-basemap-list-element />
         </div>
     }
 </div>

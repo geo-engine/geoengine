@@ -27,10 +27,11 @@ import {
     RasterLayerMetadata,
     SpatialReference,
     UserService,
+    UUID,
     VegaChartData,
     VegaViewerComponent,
 } from '@geoengine/common';
-import {CoreModule, MapService, ProjectService, UUID} from '@geoengine/core';
+import {CoreModule, MapService, ProjectService} from '@geoengine/core';
 import {EOdysseyLayerService} from '../layers/layers.service';
 import {LayerIdPair} from '../main/main.component';
 import {PlotDialogComponent} from './plot-dialog.component';
@@ -60,18 +61,14 @@ import {PlotDialogComponent} from './plot-dialog.component';
             }
 
             @if (isLoading()) {
-                <mat-progress-spinner mode="indeterminate" [diameter]="spinnerWidthPx()"></mat-progress-spinner>
+                <mat-progress-spinner mode="indeterminate" [diameter]="spinnerWidthPx()" />
             }
 
             @if (plotData(); as plotData) {
                 @if (isEmptyHistogram(plotData)) {
                     <p class="hint">There are no valid pixels in the selected box.</p>
                 } @else {
-                    <geoengine-vega-viewer
-                        [chartData]="vegaPlotData(plotData)"
-                        [width]="plotWidthPx()"
-                        [height]="plotWidthPx()"
-                    ></geoengine-vega-viewer>
+                    <geoengine-vega-viewer [chartData]="vegaPlotData(plotData)" [width]="plotWidthPx()" [height]="plotWidthPx()" />
                     <div class="histogram-buttons">
                         <button
                             type="button"

@@ -20,9 +20,11 @@
                     @switch (formStatus()) {
                         @case (FormStatus.Oidc) {
                             <mat-card-actions class="login-buttons">
-                                <button mat-flat-button (click)="oidcLogin()">Sign in using OIDC</button>
+                                <button type="button" mat-flat-button (click)="oidcLogin()">Sign in using OIDC</button>
                                 @if (config.USER.LOCAL_LOGIN_AVAILABLE) {
-                                    <button mat-raised-button (click)="formStatus.set(FormStatus.LoggedOut)">Use local login</button>
+                                    <button type="button" mat-raised-button (click)="formStatus.set(FormStatus.LoggedOut)">
+                                        Use local login
+                                    </button>
                                 }
                             </mat-card-actions>
                         }
@@ -38,7 +40,7 @@
                             }
                         }
                         @case (FormStatus.Loading) {
-                            <mat-spinner></mat-spinner>
+                            <mat-spinner />
                         }
                         @case (FormStatus.LoggedIn) {
                             @if (user(); as user) {
@@ -73,8 +75,8 @@
                                 }
                             }
                             @case (FormStatus.LoggedIn) {
-                                <button mat-raised-button (click)="$event.preventDefault(); redirectToMainView()" fxFlex>To App</button>
-                                <button mat-flat-button (click)="$event.preventDefault(); logout()" fxFlex>Logout</button>
+                                <button type="button" mat-raised-button (click)="redirectToMainView()" fxFlex>To App</button>
+                                <button type="button" mat-flat-button (click)="logout()" fxFlex>Logout</button>
                             }
                         }
                     </mat-card-actions>

@@ -1,21 +1,9 @@
-import {AsyncPipe} from '@angular/common';
-import {
-    Component,
-    OnInit,
-    ChangeDetectionStrategy,
-    ChangeDetectorRef,
-    OnChanges,
-    OnDestroy,
-    SimpleChanges,
-    inject,
-    input,
-    output,
-} from '@angular/core';
-import {FormsModule, ReactiveFormsModule} from '@angular/forms';
+import {Component, ChangeDetectionStrategy, computed, effect, inject, input, output, signal, untracked} from '@angular/core';
+import {FormsModule} from '@angular/forms';
 import {MatOption} from '@angular/material/autocomplete';
 import {MatFormField, MatLabel} from '@angular/material/input';
 import {MatSelect} from '@angular/material/select';
-import {BehaviorSubject, Observable, Subject, map} from 'rxjs';
+import {MatSelectSearchComponent} from 'ngx-mat-select-search';
 import {
     LayerCollection as LayerCollectionDict,
     CollectionItem as LayerCollectionItemDict,
@@ -48,11 +36,10 @@ export enum PathChangeSource {
     templateUrl: './layer-collection-dropdown.component.html',
     styleUrls: ['./layer-collection-dropdown.component.scss'],
     changeDetection: ChangeDetectionStrategy.OnPush,
-    imports: [MatFormField, MatLabel, MatSelect, MatOption, AutocompleteSelectDirective, FormsModule, ReactiveFormsModule, AsyncPipe],
+    imports: [MatFormField, MatLabel, MatSelect, MatOption, MatSelectSearchComponent, AutocompleteSelectDirective, FormsModule],
 })
-export class LayerCollectionDropdownComponent implements OnInit, OnChanges, OnDestroy {
+export class LayerCollectionDropdownComponent {
     protected readonly layersService = inject(LayersService);
-    private readonly changeDetectorRef = inject(ChangeDetectorRef);
 
     readonly root = input<ProviderLayerCollectionIdDict>();
     readonly preselectedPath = input<Array<string | number>>([]); // preselect entries in hierarchy either by name or index
@@ -60,75 +47,48 @@ export class LayerCollectionDropdownComponent implements OnInit, OnChanges, OnDe
     readonly layerSelected = output<LayerCollectionLayerDict | undefined>();
     readonly pathChange = output<PathChange>();
 
-    preselecting$ = new BehaviorSubject<boolean>(false);
+    readonly isPreselecting = signal(false);
 
-    readonly collections = new BehaviorSubject<Array<LayerCollectionDict>>([]);
-    selections: Array<LayerCollectionItemDict> = [];
+    private readonly collections = signal<Array<LayerCollectionDict>>([]);
+    private readonly selections = signal<Array<LayerCollectionItemDict>>([]);
 
-    readonly collectionsAndSelected: Observable<Array<CollectionAndSelected>>;
+    readonly collectionsAndSelected = computed((): Array<CollectionAndSelected> => {
+        const selections = this.selections();
+        return this.collections().map((collection, i) => ({collection, selected: selections.at(i)}));
+    });
 
-    private onDestroy$ = new Subject<boolean>();
+    readonly layersAvailable = computed(() => (this.collections().at(0)?.items.length ?? 0) > 0);
 
     constructor() {
-        this.collectionsAndSelected = this.collections.pipe(
-            map((collections) => {
-                const result: Array<CollectionAndSelected> = [];
+        effect(() => {
+            const root = this.root();
+            untracked(() => void this.loadRoot(root));
+        });
 
-                for (let i = 0; i < collections.length; ++i) {
-                    const collection = collections[i];
-                    const selected = this.selections[i];
-
-                    result.push({collection, selected});
-                }
-
-                return result;
-            }),
-        );
-    }
-
-    // eslint-disable-next-line @typescript-eslint/no-misused-promises
-    async ngOnInit(): Promise<void> {
-        await this.setupRoot();
-        await this.preselect(this.preselectedPath());
-    }
-
-    // eslint-disable-next-line @typescript-eslint/no-misused-promises
-    async ngOnChanges(changes: SimpleChanges): Promise<void> {
-        if (changes.root && changes.root.currentValue !== changes.root.previousValue) {
-            await this.setupRoot();
-            await this.preselect(this.preselectedPath());
-        }
-
-        if (
-            changes.preselectedPath &&
-            this.collections.value.length // we need to wait for the root collection to be loaded
-        ) {
-            await this.preselect(this.preselectedPath());
-        }
-    }
-
-    ngOnDestroy(): void {
-        this.onDestroy$.next(true);
-        this.onDestroy$.complete();
-    }
-
-    get layersAvailable(): boolean {
-        return this.collections.value.length > 0 && this.collections.value[0].items.length > 0;
+        effect(() => {
+            const path = this.preselectedPath();
+            // the root collection loads the preselected path itself
+            if (untracked(this.collections).length) {
+                untracked(() => void this.preselect(path));
+            }
+        });
     }
 
     /** Select a path, starting from the root */
     async preselect(path: Array<string | number>): Promise<void> {
-        this.preselecting$.next(true);
-        const newCollections = [this.collections.value[0]]; // root collection
+        this.isPreselecting.set(true);
+        const collections = this.collections();
+        const selections = this.selections();
+        const newCollections = [collections[0]]; // root collection
         const newSelections = [];
         for (let i = 0; i < path.length; ++i) {
             const selection = path[i];
             const previousCollection = newCollections[i];
-            const currentCollection: LayerCollectionDict | undefined = this.collections.value[i + 1];
+            const currentCollection: LayerCollectionDict | undefined = collections[i + 1];
 
             if (typeof selection === 'string' && currentCollection?.name === selection) {
                 newCollections.push(currentCollection);
-                newSelections.push(this.selections[i]);
+                newSelections.push(selections[i]);
                 continue; // already selected
             }
 
@@ -162,14 +122,12 @@ export class LayerCollectionDropdownComponent implements OnInit, OnChanges, OnDe
             newCollections.push(collectionItems);
         }
 
-        this.selections = newSelections;
-        this.collections.next(newCollections);
+        this.selections.set(newSelections);
+        this.collections.set(newCollections);
 
         this.pathChange.emit({path: newCollections, source: PathChangeSource.Preselection});
 
-        this.preselecting$.next(false);
-
-        this.changeDetectorRef.markForCheck();
+        this.isPreselecting.set(false);
     }
 
     async selectItem(item: LayerCollectionItemDict, index: number): Promise<void> {
@@ -184,31 +142,27 @@ export class LayerCollectionDropdownComponent implements OnInit, OnChanges, OnDe
 
         const c = await this.layersService.getLayerCollectionItems(collection.id.providerId, collection.id.collectionId, 0, FETCH_SIZE);
 
-        const selections = this.selections;
-        selections.splice(index);
-        selections.push(item);
-        this.selections = selections;
-
-        const collections = this.collections.value;
-        collections.splice(index + 1);
-        collections.push(c);
-        this.collections.next(collections);
+        this.selections.update((selections) => [...selections.slice(0, index), item]);
+        const collections = [...this.collections().slice(0, index + 1), c];
+        this.collections.set(collections);
 
         this.pathChange.emit({path: collections, source: PathChangeSource.Manual});
-
-        this.changeDetectorRef.markForCheck();
     }
 
     searchPredicate(filter: string, element: LayerCollectionItemDict): boolean {
         return element.name.toLowerCase().includes(filter);
     }
 
-    protected async setupRoot(): Promise<void> {
-        const root = this.root();
+    private async loadRoot(root: ProviderLayerCollectionIdDict | undefined): Promise<void> {
+        await this.setupRoot(root);
+        await this.preselect(this.preselectedPath());
+    }
+
+    protected async setupRoot(root: ProviderLayerCollectionIdDict | undefined): Promise<void> {
         const collection = root
             ? await this.layersService.getLayerCollectionItems(root.providerId, root.collectionId, 0, FETCH_SIZE)
             : await this.layersService.getRootLayerCollectionItems(0, FETCH_SIZE);
 
-        this.collections.next([collection]);
+        this.collections.set([collection]);
     }
 }

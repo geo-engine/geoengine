@@ -19,7 +19,7 @@ import {
 } from '@angular/material/table';
 import {CollectionItem, LayerCollection} from '@geoengine/api-client';
 import {LayerCollectionItem, LayersService, NotificationService} from '@geoengine/common';
-import {LayerCollectionItemDict, LayerCollectionLayerDict, ProjectService, CoreModule} from '@geoengine/core';
+import {ProjectService, CoreModule} from '@geoengine/core';
 
 enum LayerStatus {
     Ok = 'ok',
@@ -132,14 +132,13 @@ export class GfBioCollectionDialogComponent {
         this.okLayersInCollection.set(this.getFilteredLayers().length > 0);
     }
 
-    layerIsUnit(item: LayerCollectionItemDict): boolean {
+    layerIsUnit(item: CollectionItem): boolean {
         if (item.type === 'layer') {
-            const layer = item as LayerCollectionLayerDict;
-            const abcdIdPos = layer.id.layerId.indexOf('urn:gfbio.org');
+            const abcdIdPos = item.id.layerId.indexOf('urn:gfbio.org');
 
             if (abcdIdPos >= 0) {
                 // detect units based on the number of components (seperated by ":") in the id
-                const abcdLayerId = layer.id.layerId.substring(abcdIdPos);
+                const abcdLayerId = item.id.layerId.substring(abcdIdPos);
                 const numberOfComponents = (abcdLayerId.match(/:/g) ?? []).length;
 
                 if (numberOfComponents > 3) {

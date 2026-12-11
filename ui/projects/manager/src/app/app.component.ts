@@ -15,8 +15,11 @@ export class AppComponent implements OnInit {
     private readonly router = inject(Router);
     private readonly userService = inject(UserService);
 
-    // eslint-disable-next-line @typescript-eslint/no-misused-promises
-    async ngOnInit(): Promise<void> {
+    ngOnInit(): void {
+        void this.initialNavigation();
+    }
+
+    private async initialNavigation(): Promise<void> {
         // wait for login to be completed before initializing the router
         await this.userService.waitForSessionCheck();
 

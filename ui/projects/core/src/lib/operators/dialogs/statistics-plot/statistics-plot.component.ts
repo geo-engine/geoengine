@@ -1,13 +1,10 @@
 import {Component, ChangeDetectionStrategy, inject, computed, effect, signal, untracked} from '@angular/core';
-import {rxResource} from '@angular/core/rxjs-interop';
 import {applyEach, form, FormField, FormRoot, minLength, required} from '@angular/forms/signals';
 import {MatOption} from '@angular/material/autocomplete';
 import {MatIconButton, MatButton} from '@angular/material/button';
 import {MatIcon} from '@angular/material/icon';
 import {MatFormField, MatHint} from '@angular/material/input';
 import {MatSelect} from '@angular/material/select';
-import {Observable, of} from 'rxjs';
-import {map} from 'rxjs/operators';
 import {AttributeSelection, Statistics, StatisticsParameters} from '@geoengine/api-client';
 import {
     geoengineValidators,
@@ -16,16 +13,15 @@ import {
     Plot,
     ResultTypes,
     VectorColumnDataTypes,
-    VectorLayer,
-    VectorLayerMetadata,
     FxLayoutDirective,
     FxFlexDirective,
     FxLayoutAlignDirective,
+    GeoEngineError,
 } from '@geoengine/common';
 import {DialogSectionHeadingComponent} from '../../../dialogs/dialog-section-heading/dialog-section-heading.component';
 import {PanelHeaderComponent} from '../../../panel/panel-header/panel-header.component';
 import {ProjectService} from '../../../project/project.service';
-import {emptyOnError} from '../../../util/observables';
+import {layerMetadataResource, vectorColumns} from '../helpers/layer-metadata';
 import {LayerSelectionComponent} from '../helpers/layer-selection/layer-selection.component';
 import {OperatorDialogContainerComponent} from '../helpers/operator-dialog-container/operator-dialog-container.component';
 import {OperatorOutputNameComponent} from '../helpers/operator-output-name/operator-output-name.component';
@@ -88,7 +84,7 @@ export class StatisticsPlotComponent {
         (schemaPath) => {
             required(schemaPath.layer);
             required(schemaPath.name);
-            geoengineValidators.notOnlyWhitespace2(schemaPath.name);
+            geoengineValidators.notOnlyWhitespace(schemaPath.name);
             minLength(schemaPath.columnNames, 1, {when: (ctx) => isVectorLayer(ctx.valueOf(schemaPath.layer))});
             applyEach(schemaPath.columnNames, (column) => required(column));
         },
@@ -108,23 +104,10 @@ export class StatisticsPlotComponent {
     readonly isFormInvalid = computed(() => this.form().invalid());
     readonly hasInvalidName = computed(() => this.form.name().invalid());
 
-    readonly attributes = rxResource({
-        defaultValue: [] as Array<string>,
-        params: () => ({layer: this.layer()}),
-        stream: ({params}): Observable<Array<string>> => {
-            if (!(params.layer instanceof VectorLayer)) {
-                return of([]);
-            }
-            return emptyOnError(this.projectService.layerMetadata(params.layer)).pipe(
-                map((metadata: VectorLayerMetadata) =>
-                    metadata.dataTypes
-                        .filter((columnType) => columnType === VectorColumnDataTypes.Float || columnType === VectorColumnDataTypes.Int)
-                        .keySeq()
-                        .toArray(),
-                ),
-            );
-        },
-    });
+    private readonly layerMetadata = layerMetadataResource(this.projectService, this.layer);
+    readonly attributes = computed(() =>
+        vectorColumns(this.layerMetadata.value(), [VectorColumnDataTypes.Float, VectorColumnDataTypes.Int]),
+    );
 
     constructor() {
         // reset the column selection whenever the layer changes
@@ -177,7 +160,7 @@ export class StatisticsPlotComponent {
 
             await this.projectService.addPlot(new Plot({workflowId, name}));
         } catch (error) {
-            this.notificationService.error(error instanceof Error ? error.message : String(error));
+            this.notificationService.error(await GeoEngineError.toText(error, 'Could not add the plot'));
         }
     }
 }

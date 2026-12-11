@@ -1,33 +1,11 @@
-import {AsyncPipe} from '@angular/common';
-import {ChangeDetectionStrategy, Component, inject, viewChild} from '@angular/core';
-import {
-    FormControl,
-    FormGroup,
-    Validators,
-    AbstractControl,
-    ValidatorFn,
-    ValidationErrors,
-    FormsModule,
-    ReactiveFormsModule,
-} from '@angular/forms';
+import {ChangeDetectionStrategy, Component, inject, signal, viewChild} from '@angular/core';
+import {form, FormField, FormRoot, hidden, min, required, validate} from '@angular/forms/signals';
 import {MatIconButton, MatButton} from '@angular/material/button';
 import {MatButtonToggleGroup, MatButtonToggle} from '@angular/material/button-toggle';
 import {MatIcon} from '@angular/material/icon';
 import {MatFormField, MatLabel, MatInput, MatError, MatHint} from '@angular/material/input';
-import {BehaviorSubject, Observable, combineLatest, from, of} from 'rxjs';
-import {mergeMap} from 'rxjs/operators';
-import {BandNeighborhoodAggregateMethod, ProcessingGraph, TypedRasterOperator} from '@geoengine/api-client';
-import {
-    RasterDataTypes,
-    RasterLayer,
-    ResultTypes,
-    geoengineValidators,
-    UUID,
-    RasterSymbology,
-    SingleBandRasterColorizer,
-    GeoEngineError,
-    errorMessage,
-} from '@geoengine/common';
+import {BandNeighborhoodAggregateMethod} from '@geoengine/api-client';
+import {GeoEngineError, geoengineValidators, RasterLayer, RasterSymbology, ResultTypes, SingleBandRasterColorizer} from '@geoengine/common';
 import {SymbologyCreatorComponent} from '../../../layers/symbology/symbology-creator/symbology-creator.component';
 import {PanelHeaderComponent} from '../../../panel/panel-header/panel-header.component';
 import {ProjectService} from '../../../project/project.service';
@@ -35,17 +13,17 @@ import {LayerSelectionComponent} from '../helpers/layer-selection/layer-selectio
 import {OperatorDialogContainerComponent} from '../helpers/operator-dialog-container/operator-dialog-container.component';
 import {OperatorOutputNameComponent} from '../helpers/operator-output-name/operator-output-name.component';
 
-interface BandNeighborhoodForm {
-    rasterLayer: FormControl<RasterLayer | undefined>;
-    name: FormControl<string>;
-    neighborhoodAggregate: FormControl<NeighborhoodAggregate>;
-    windowSize: FormControl<number>;
-    bandDistance: FormControl<number>;
-}
+type NeighborhoodAggregate = BandNeighborhoodAggregateMethod['type'];
 
-enum NeighborhoodAggregate {
-    Average,
-    FirstDerivative,
+interface BandNeighborhoodAggregateModel {
+    // TODO: check that the input has at least 2 bands
+    rasterLayer: RasterLayer | null;
+    neighborhoodAggregate: NeighborhoodAggregate;
+    /** for `average` */
+    windowSize: number | null;
+    /** for `firstDerivative` */
+    bandDistance: number | null;
+    name: string;
 }
 
 @Component({
@@ -55,8 +33,8 @@ enum NeighborhoodAggregate {
     changeDetection: ChangeDetectionStrategy.OnPush,
     imports: [
         PanelHeaderComponent,
-        FormsModule,
-        ReactiveFormsModule,
+        FormRoot,
+        FormField,
         OperatorDialogContainerComponent,
         MatIconButton,
         MatIcon,
@@ -71,169 +49,94 @@ enum NeighborhoodAggregate {
         MatHint,
         SymbologyCreatorComponent,
         MatButton,
-        AsyncPipe,
     ],
 })
 export class BandNeighborhoodAggregateComponent {
     private readonly projectService = inject(ProjectService);
 
     readonly RASTER_TYPE = [ResultTypes.RASTER];
-    readonly rasterDataTypes = RasterDataTypes.ALL_DATATYPES;
 
-    readonly NeighborhoodAggregate = NeighborhoodAggregate;
+    readonly lastError = signal<string | undefined>(undefined);
 
-    readonly lastError$ = new BehaviorSubject<string | undefined>(undefined);
-    readonly loading$ = new BehaviorSubject<boolean>(false);
+    readonly model = signal<BandNeighborhoodAggregateModel>({
+        rasterLayer: null,
+        neighborhoodAggregate: 'average',
+        windowSize: 3,
+        bandDistance: 1,
+        name: 'Neighborhood Aggregate',
+    });
+    readonly form = form(
+        this.model,
+        (path) => {
+            required(path.rasterLayer);
+            required(path.neighborhoodAggregate);
 
-    readonly form: FormGroup<BandNeighborhoodForm>;
+            hidden(path.windowSize, (ctx) => ctx.valueOf(path.neighborhoodAggregate) !== 'average');
+            required(path.windowSize, {message: 'The window size is required.'});
+            min(path.windowSize, 3, {message: 'Window size must be at least 3.'});
+            validate(path.windowSize, ({value}) => {
+                const windowSize = value();
+                return windowSize === null || windowSize % 2 !== 0 ? null : {kind: 'notOdd', message: 'Window size must be odd.'};
+            });
+
+            hidden(path.bandDistance, (ctx) => ctx.valueOf(path.neighborhoodAggregate) !== 'firstDerivative');
+            required(path.bandDistance);
+            geoengineValidators.largerThan(path.bandDistance, 0);
+
+            required(path.name);
+            geoengineValidators.notOnlyWhitespace(path.name);
+        },
+        {submission: {action: async (): Promise<void> => this.add()}},
+    );
 
     readonly symbologyCreator = viewChild.required(SymbologyCreatorComponent);
 
-    constructor() {
-        this.form = new FormGroup<BandNeighborhoodForm>({
-            rasterLayer: new FormControl<RasterLayer | undefined>(undefined, {
-                nonNullable: true,
-                validators: [Validators.required], // TODO: check that the input has at least 2 bands
-            }),
-            name: new FormControl('Neighborhood Aggregate', {
-                nonNullable: true,
-                validators: [Validators.required, geoengineValidators.notOnlyWhitespace],
-            }),
-            neighborhoodAggregate: new FormControl(NeighborhoodAggregate.Average, {
-                nonNullable: true,
-                validators: [Validators.required],
-            }),
-            windowSize: new FormControl(3, {
-                nonNullable: true,
-                validators: [Validators.required, geoengineValidators.largerThan(2.0), oddNumberValidator()],
-            }),
-            bandDistance: new FormControl(1, {
-                nonNullable: true,
-                validators: [],
-            }),
-        });
-    }
-
-    updateNeighborhoodAggregate(): void {
-        switch (this.form.controls.neighborhoodAggregate.value) {
-            case NeighborhoodAggregate.Average:
-                this.form.controls.windowSize.setValidators([
-                    Validators.required,
-                    geoengineValidators.largerThan(2.0),
-                    oddNumberValidator(),
-                ]);
-                this.form.controls.windowSize.updateValueAndValidity();
-                this.form.controls.bandDistance.clearValidators();
-                this.form.controls.bandDistance.updateValueAndValidity();
-                break;
-            case NeighborhoodAggregate.FirstDerivative:
-                this.form.controls.windowSize.clearValidators();
-                this.form.controls.windowSize.updateValueAndValidity();
-                this.form.controls.bandDistance.setValidators([Validators.required, geoengineValidators.largerThan(0.0)]);
-                this.form.controls.bandDistance.updateValueAndValidity();
-                break;
-        }
-    }
-
-    add(): void {
-        if (this.loading$.value) {
-            return; // don't add while loading
-        }
-
-        const name: string = this.form.controls['name'].value;
-        const rasterLayer: RasterLayer | undefined = this.form.controls['rasterLayer'].value;
-
-        if (!rasterLayer) {
+    async add(): Promise<void> {
+        const {rasterLayer, name} = this.model();
+        const aggregate = this.aggregate();
+        if (!rasterLayer || !aggregate) {
             return; // checked by form validator
         }
 
-        const aggregate = this.getAggregate();
+        try {
+            const inputWorkflow = await this.projectService.getProcessingGraph(rasterLayer.workflowId);
+            if (inputWorkflow.type !== 'Raster') {
+                throw new Error('Expected a raster processing graph for band neighborhood aggregate.');
+            }
 
-        from(this.projectService.getProcessingGraph(rasterLayer.workflowId))
-            .pipe(
-                mergeMap((inputWorkflow: ProcessingGraph) => {
-                    if (inputWorkflow.type !== 'Raster') {
-                        throw new Error('Expected a raster processing graph for band neighborhood aggregate.');
-                    }
-
-                    const workflow: TypedRasterOperator = {
-                        type: 'Raster',
-                        operator: {
-                            type: 'BandNeighborhoodAggregate',
-                            params: {
-                                aggregate,
-                            },
-                            sources: {
-                                raster: inputWorkflow.operator,
-                            },
-                        },
-                    };
-
-                    return this.projectService.registerProcessingGraph(workflow);
-                }),
-                mergeMap((workflowId: UUID) => {
-                    const symbology$: Observable<RasterSymbology> = this.symbologyCreator().symbologyForRasterLayer(
-                        workflowId,
-                        rasterLayer,
-                    );
-                    return combineLatest([of(workflowId), symbology$]);
-                }),
-                mergeMap(([workflowId, symbology]: [UUID, RasterSymbology]) => {
-                    if (symbology.rasterColorizer instanceof SingleBandRasterColorizer) {
-                        const outSymbology = new RasterSymbology(symbology.opacity, symbology.rasterColorizer.replaceBand(0));
-                        return this.projectService.addLayer(
-                            new RasterLayer({
-                                processingGraphId: workflowId,
-                                name,
-                                symbology: outSymbology,
-                                isLegendVisible: false,
-                                isVisible: true,
-                            }),
-                        );
-                    } else {
-                        throw new GeoEngineError('SymbologyError', 'The input Symbology must be a single band colorizer.');
-                    }
-                }),
-            )
-            .subscribe({
-                next: () => {
-                    // everything worked well
-                    this.lastError$.next(undefined);
-                    this.loading$.next(false);
-                },
-                error: (error) => {
-                    const errorMsg = errorMessage(error);
-                    this.lastError$.next(errorMsg);
-                    this.loading$.next(false);
+            const workflowId = await this.projectService.registerProcessingGraph({
+                type: 'Raster',
+                operator: {
+                    type: 'BandNeighborhoodAggregate',
+                    params: {aggregate},
+                    sources: {raster: inputWorkflow.operator},
                 },
             });
+
+            const symbology = await this.symbologyCreator().symbologyForRasterLayer(workflowId, rasterLayer);
+            if (!(symbology.rasterColorizer instanceof SingleBandRasterColorizer)) {
+                throw new GeoEngineError('SymbologyError', 'The input Symbology must be a single band colorizer.');
+            }
+            const outSymbology = new RasterSymbology(symbology.opacity, symbology.rasterColorizer.replaceBand(0));
+
+            await this.projectService.addLayer(
+                new RasterLayer({processingGraphId: workflowId, name, symbology: outSymbology, isLegendVisible: false, isVisible: true}),
+            );
+            this.lastError.set(undefined);
+        } catch (error) {
+            this.lastError.set(await GeoEngineError.toText(error, 'Could not add the layer'));
+        }
     }
 
-    private getAggregate(): BandNeighborhoodAggregateMethod {
-        switch (this.form.controls.neighborhoodAggregate.value) {
-            case NeighborhoodAggregate.Average:
-                return {
-                    type: 'average',
-                    windowSize: this.form.controls.windowSize.value,
-                };
-            case NeighborhoodAggregate.FirstDerivative:
-                return {
-                    type: 'firstDerivative',
-                    bandDistance: {
-                        type: 'equallySpaced',
-                        distance: this.form.controls.bandDistance.value,
-                    },
-                };
+    private aggregate(): BandNeighborhoodAggregateMethod | undefined {
+        const {neighborhoodAggregate, windowSize, bandDistance} = this.model();
+        switch (neighborhoodAggregate) {
+            case 'average':
+                return windowSize === null ? undefined : {type: 'average', windowSize};
+            case 'firstDerivative':
+                return bandDistance === null
+                    ? undefined
+                    : {type: 'firstDerivative', bandDistance: {type: 'equallySpaced', distance: bandDistance}};
         }
     }
 }
-
-const oddNumberValidator =
-    (): ValidatorFn =>
-    (control: AbstractControl): ValidationErrors | null => {
-        if (control.value === null || control.value === '') {
-            return null; // don't validate empty values to allow optional controls
-        }
-        const isOdd = control.value % 2 !== 0;
-        return isOdd ? null : {notOdd: true};
-    };

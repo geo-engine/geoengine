@@ -33,8 +33,8 @@ import {
     errorMessage,
     extentToBboxDict,
     unixTimestampToIsoString,
+    UUID,
 } from '@geoengine/common';
-import {UUID} from '../backend/backend.model';
 import type {ViewportSize} from '../map/map.service';
 import {abortableDelay} from '../util/abortable-delay';
 import {

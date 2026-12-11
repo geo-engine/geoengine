@@ -1,6 +1,5 @@
 import {DataSource} from '@angular/cdk/collections';
-import {AsyncPipe} from '@angular/common';
-import {AfterViewInit, Component, OnChanges, SimpleChanges, inject, input, viewChild, ChangeDetectionStrategy} from '@angular/core';
+import {afterNextRender, Component, effect, inject, input, signal, untracked, viewChild, ChangeDetectionStrategy} from '@angular/core';
 import {FormControl, FormGroup, Validators, FormsModule, ReactiveFormsModule} from '@angular/forms';
 import {MatOption} from '@angular/material/autocomplete';
 import {MatIconButton, MatButton} from '@angular/material/button';
@@ -22,9 +21,9 @@ import {
     MatRowDef,
     MatRow,
 } from '@angular/material/table';
-import {BehaviorSubject, Observable, Subject, tap} from 'rxjs';
+import {Observable, Subject, tap} from 'rxjs';
 import {Permission, PermissionListing} from '@geoengine/api-client';
-import {ConfirmationService, PermissionsService, ResourceType, UserService, errorToText} from '@geoengine/common';
+import {ConfirmationService, PermissionsService, ResourceType, UserService, GeoEngineError} from '@geoengine/common';
 import {AppConfig} from '../app-config.service';
 
 export interface PermissionForm {
@@ -60,10 +59,9 @@ export interface PermissionForm {
         MatOption,
         MatButton,
         MatProgressSpinner,
-        AsyncPipe,
     ],
 })
-export class PermissionsComponent implements AfterViewInit, OnChanges {
+export class PermissionsComponent {
     private readonly permissionsService = inject(PermissionsService);
     private readonly userService = inject(UserService);
     private readonly snackBar = inject(MatSnackBar);
@@ -83,19 +81,26 @@ export class PermissionsComponent implements AfterViewInit, OnChanges {
 
     source!: PermissionDataSource;
 
-    displayedColumns: string[] = ['roleName', 'roleId', 'permission', 'remove'];
+    constructor() {
+        // the permissions of another resource
+        effect(() => {
+            this.resourceType();
+            this.resourceId();
+            untracked(() => this.setUpSource());
+        });
 
-    ngAfterViewInit(): void {
-        this.paginator()
-            .page.pipe(tap(() => this.loadPermissionsPage()))
-            .subscribe();
-        this.setUpSource();
+        // the paginator exists after the first render
+        afterNextRender(() => {
+            this.paginator()
+                .page.pipe(tap(() => this.loadPermissionsPage()))
+                .subscribe();
+            this.setUpSource();
+        });
     }
 
-    ngOnChanges(changes: SimpleChanges): void {
-        if (changes.resourceId || changes.resourceType) {
-            this.setUpSource();
-        }
+    /** Only an owner can remove permissions */
+    get displayedColumns(): Array<string> {
+        return this.source?.isOwner() ? OWNER_COLUMNS : READER_COLUMNS;
     }
 
     async removePermission(permission: PermissionListing): Promise<void> {
@@ -115,7 +120,7 @@ export class PermissionsComponent implements AfterViewInit, OnChanges {
             this.snackBar.open('Permission successfully deleted', 'Close', {duration: this.config.DEFAULTS.SNACKBAR_DURATION});
             this.source.refresh();
         } catch (error) {
-            const errorMessage = await errorToText(error, 'Deleting permission failed.');
+            const errorMessage = await GeoEngineError.toText(error, 'Deleting permission failed.');
             this.snackBar.open(errorMessage, 'Close', {panelClass: ['error-snackbar']});
         }
     }
@@ -128,7 +133,7 @@ export class PermissionsComponent implements AfterViewInit, OnChanges {
         try {
             roleId = await this.userService.getRoleByName(roleName);
         } catch (error) {
-            const errorMessage = await errorToText(error, 'Getting role by name failed.');
+            const errorMessage = await GeoEngineError.toText(error, 'Getting role by name failed.');
             this.snackBar.open(errorMessage, 'Close', {panelClass: ['error-snackbar']});
             return;
         }
@@ -138,7 +143,7 @@ export class PermissionsComponent implements AfterViewInit, OnChanges {
             this.snackBar.open('Permission successfully added', 'Close', {duration: this.config.DEFAULTS.SNACKBAR_DURATION});
             this.source.refresh();
         } catch (error) {
-            const errorMessage = await errorToText(error, 'Adding permission failed.');
+            const errorMessage = await GeoEngineError.toText(error, 'Adding permission failed.');
             this.snackBar.open(errorMessage, 'Close', {panelClass: ['error-snackbar']});
         }
     }
@@ -149,13 +154,6 @@ export class PermissionsComponent implements AfterViewInit, OnChanges {
 
     protected setUpSource(): void {
         this.source = new PermissionDataSource(this.permissionsService, this.paginator(), this.resourceType(), this.resourceId());
-        this.source.isOwner$.subscribe((isOwner) => {
-            if (isOwner) {
-                this.displayedColumns = ['roleName', 'roleId', 'permission', 'remove'];
-            } else {
-                this.displayedColumns = ['roleName', 'roleId', 'permission'];
-            }
-        });
         this.source.loadPermissions(0, 5);
     }
 
@@ -173,15 +171,18 @@ export class PermissionsComponent implements AfterViewInit, OnChanges {
     }
 }
 
+const OWNER_COLUMNS = ['roleName', 'roleId', 'permission', 'remove'];
+const READER_COLUMNS = ['roleName', 'roleId', 'permission'];
+
 /**
  * A custom data source that allows fetching datasets for a virtual scroll source.
  */
 class PermissionDataSource extends DataSource<PermissionListing> {
-    readonly loading$ = new BehaviorSubject(false);
+    readonly isLoading = signal(false);
 
     protected permissions$ = new Subject<Array<PermissionListing>>();
 
-    readonly isOwner$ = new BehaviorSubject(false);
+    readonly isOwner = signal(false);
 
     constructor(
         private permissionsService: PermissionsService,
@@ -208,21 +209,20 @@ class PermissionDataSource extends DataSource<PermissionListing> {
     }
 
     loadPermissions(pageIndex: number, pageSize: number): void {
-        this.loading$.next(false);
+        this.isLoading.set(true);
 
         void this.permissionsService
             .getPermissions(this.resourceType, this.resourceId, pageIndex * pageSize, pageSize)
             .then((permissions) => {
                 if (pageIndex * pageSize === 0) {
-                    this.isOwner$.next(permissions.length > 0 && permissions[0].permission === Permission.Owner);
+                    this.isOwner.set(permissions.length > 0 && permissions[0].permission === Permission.Owner);
                 }
-                this.loading$.next(false);
-                if (this.paginator && permissions.length === pageSize) {
-                    // we do not know the number of items in total, so instead for each full page set the length to show the "next" button
-                    this.paginator.length = (pageIndex + 1) * pageSize + 1;
-                }
+                // we do not know the number of items in total, so instead for each full page set the length to show the "next" button
+                const isFullPage = permissions.length === pageSize;
+                this.paginator.length = pageIndex * pageSize + permissions.length + (isFullPage ? 1 : 0);
 
                 this.permissions$.next(permissions);
-            });
+            })
+            .finally(() => this.isLoading.set(false));
     }
 }

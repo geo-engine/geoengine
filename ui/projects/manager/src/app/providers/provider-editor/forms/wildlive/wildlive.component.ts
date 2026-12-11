@@ -21,7 +21,7 @@ import {
     instanceOfWildliveDataConnectorDefinition,
     WildliveDataConnectorDefinitionTypeEnum,
 } from '@geoengine/api-client';
-import {isValidUuid, UUID, CommonModule} from '@geoengine/common';
+import {isValidUuid, UUID, CommonModule, GeoEngineError, NotificationService} from '@geoengine/common';
 import {OidcPopupMessage} from '../../../../oidc-popup/oidc-popup.component';
 import {oidcRedirectPath} from '../../../../util/location';
 import {IdInputComponent} from '../util/id-input/id-input.component';
@@ -69,6 +69,7 @@ type WildLiveFormRaw = ReturnType<WildLiveComponent['form']['getRawValue']>;
 })
 export class WildLiveComponent implements ControlValueAccessor {
     protected readonly formBuilder = inject(FormBuilder).nonNullable;
+    private readonly notificationService = inject(NotificationService);
     readonly isNew = input<boolean>(false);
 
     readonly form: FormGroup<WildLiveForm>;
@@ -202,7 +203,7 @@ export class WildLiveComponent implements ControlValueAccessor {
         try {
             redirectUri = this.getWildliveOidcRedirectUri();
         } catch (error) {
-            console.error('Could not determine the WildLIVE OIDC redirect URI.', error);
+            this.notificationService.error(await GeoEngineError.toText(error, 'Could not determine the WildLIVE OIDC redirect URI'));
             return;
         }
 

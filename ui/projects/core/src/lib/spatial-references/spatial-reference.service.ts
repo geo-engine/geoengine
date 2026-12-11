@@ -6,8 +6,7 @@ import {register as olProj4Register} from 'ol/proj/proj4';
 import OlProjection from 'ol/proj/Projection';
 import {Units} from 'ol/proj/Units';
 import proj4 from 'proj4';
-import {defer, merge, Observable, of} from 'rxjs';
-import {map, mergeMap} from 'rxjs/operators';
+import {BoundingBox2D as BBoxDict, SpatialReferencesApi} from '@geoengine/api-client';
 import {
     bboxDictToExtent,
     extentToBboxDict,
@@ -15,9 +14,8 @@ import {
     SpatialReference,
     SpatialReferenceSpecification,
     UserService,
+    SrsString,
 } from '@geoengine/common';
-import {BBoxDict, SpatialReferenceSpecificationDict, SrsString, UUID} from '../backend/backend.model';
-import {BackendService} from '../backend/backend.service';
 import {CoreConfig} from '../config.service';
 
 export const WEB_MERCATOR = new NamedSpatialReference('WGS 84 / Pseudomercator', 'EPSG:3857');
@@ -30,11 +28,12 @@ export const WGS_84 = new NamedSpatialReference('WGS 84', 'EPSG:4326');
     providedIn: 'root',
 })
 export class SpatialReferenceService {
-    protected backend = inject(BackendService);
     protected userService = inject(UserService);
     protected readonly config = inject(CoreConfig);
 
     private specs = new Map<string, SpatialReferenceSpecification>();
+    /** Requests that are running, so that a spec is requested only once. */
+    private pendingSpecs = new Map<string, Promise<SpatialReferenceSpecification>>();
 
     constructor() {
         this.registerDefaults();
@@ -57,14 +56,19 @@ export class SpatialReferenceService {
     /**
      * lookup specification by srs string authority:code
      */
-    getSpatialReferenceSpecification(srsString: SrsString): Observable<SpatialReferenceSpecification> {
-        const spec = this.specs.get(srsString.toUpperCase());
-
+    async getSpatialReferenceSpecification(srsString: SrsString): Promise<SpatialReferenceSpecification> {
+        const key = srsString.toUpperCase();
+        const spec = this.specs.get(key);
         if (spec) {
-            return of(spec);
+            return spec;
         }
 
-        return this.getAndRegisterSpec(srsString);
+        let pending = this.pendingSpecs.get(key);
+        if (!pending) {
+            pending = this.getAndRegisterSpec(srsString).finally(() => this.pendingSpecs.delete(key));
+            this.pendingSpecs.set(key, pending);
+        }
+        return pending;
     }
 
     getOlProjection(spatialReference: SpatialReference): OlProjection {
@@ -142,38 +146,33 @@ export class SpatialReferenceService {
             }),
         );
 
-        merge(
-            this.config.SPATIAL_REFERENCES.filter((sref) => !this.specs.has(sref.SRS_STRING)).map((sref) =>
-                this.getAndRegisterSpec(sref.SRS_STRING),
-            ),
-        ).subscribe((specs) => {
-            void specs.forEach((spec) => {
-                this.specs.set(spec.spatialReference.srsString, spec);
-            });
-        });
+        for (const sref of this.config.SPATIAL_REFERENCES) {
+            if (this.specs.has(sref.SRS_STRING)) continue;
+            this.getSpatialReferenceSpecification(sref.SRS_STRING).catch((error: unknown) =>
+                console.error(`Could not load the spatial reference ${sref.SRS_STRING}`, error),
+            );
+        }
     }
 
-    private getAndRegisterSpec(srsString: SrsString): Observable<SpatialReferenceSpecification> {
-        return defer(() => this.userService.getSessionToken()).pipe(
-            mergeMap((token: UUID) => this.backend.getSpatialReferenceSpecification(token, srsString)),
-            map((dict: SpatialReferenceSpecificationDict) => {
-                const spec = SpatialReferenceSpecification.fromDict(dict);
+    private async getAndRegisterSpec(srsString: SrsString): Promise<SpatialReferenceSpecification> {
+        const api = await this.userService.api(SpatialReferencesApi);
+        const dict = await api.getSpatialReferenceSpecificationHandler({srsString});
+        const spec = SpatialReferenceSpecification.fromDict(dict);
 
-                proj4.defs(spec.spatialReference.srsString, spec.projString);
-                const def = proj4.defs(spec.spatialReference.srsString);
+        proj4.defs(spec.spatialReference.srsString, spec.projString);
+        const def = proj4.defs(spec.spatialReference.srsString);
 
-                olProj4Register(proj4);
+        olProj4Register(proj4);
 
-                olAddProjection(
-                    new OlProjection({
-                        code: spec.spatialReference.srsString,
-                        extent: spec.extent,
-                        units: def?.units as Units,
-                    }),
-                );
-
-                return spec;
+        olAddProjection(
+            new OlProjection({
+                code: spec.spatialReference.srsString,
+                extent: spec.extent,
+                units: def?.units as Units,
             }),
         );
+
+        this.specs.set(spec.spatialReference.srsString, spec);
+        return spec;
     }
 }

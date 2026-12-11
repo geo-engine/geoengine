@@ -1,6 +1,6 @@
 <geoengine-panel-header>Download {{ layer().layerType === 'raster' ? 'Raster' : 'Vector' }} Layer</geoengine-panel-header>
 
-<form [formGroup]="form" fxLayout="column" id="container">
+<form fxLayout="column" id="container">
     <div class="specification" fxFlex>
         <mat-card>
             <mat-card-header>
@@ -13,28 +13,28 @@
                     <div fxLayout="row wrap" fxLayoutGap="1rem">
                         <mat-form-field appearance="fill">
                             <mat-label>min X</mat-label>
-                            <input matInput type="number" formControlName="bboxMinX" (input)="setEditedExtent()" />
+                            <input matInput type="number" [formField]="form.bboxMinX" (input)="setEditedExtent()" />
                         </mat-form-field>
 
                         <mat-form-field appearance="fill">
                             <mat-label>max X</mat-label>
-                            <input matInput type="number" formControlName="bboxMaxX" (input)="setEditedExtent()" />
+                            <input matInput type="number" [formField]="form.bboxMaxX" (input)="setEditedExtent()" />
                         </mat-form-field>
                     </div>
                     <div fxLayout="row wrap" fxLayoutGap="1rem">
                         <mat-form-field appearance="fill">
                             <mat-label>min Y</mat-label>
-                            <input matInput type="number" formControlName="bboxMinY" (input)="setEditedExtent()" />
+                            <input matInput type="number" [formField]="form.bboxMinY" (input)="setEditedExtent()" />
                         </mat-form-field>
 
                         <mat-form-field appearance="fill">
                             <mat-label>max Y</mat-label>
-                            <input matInput type="number" formControlName="bboxMaxY" (input)="setEditedExtent()" />
+                            <input matInput type="number" [formField]="form.bboxMaxY" (input)="setEditedExtent()" />
                         </mat-form-field>
                     </div>
                 </div>
 
-                <button class="geoengine-tertiary" mat-flat-button (click)="selectBox()" [disabled]="isSelectingBox">
+                <button type="button" class="geoengine-tertiary" mat-flat-button (click)="selectBox()" [disabled]="isSelectingBox">
                     Select region on the map
                 </button>
             </mat-card-content>
@@ -49,9 +49,9 @@
             <mat-card-content>
                 <geoengine-time-interval-input
                     [allowRanges]="config.TIME.ALLOW_RANGES"
-                    formControlName="timeInterval"
+                    [formField]="form.timeInterval"
                     (input)="setEditedTime()"
-                ></geoengine-time-interval-input>
+                />
             </mat-card-content>
         </mat-card>
 
@@ -65,22 +65,20 @@
                 @if (layer().layerType === 'raster') {
                     <mat-form-field appearance="fill">
                         <mat-label>Input resolution</mat-label>
-                        <mat-select formControlName="inputResolution">
+                        <mat-select [formField]="form.inputResolution">
                             <mat-option value="source"> Source resolution </mat-option>
                             <mat-option value="value"> Value </mat-option>
                         </mat-select>
                     </mat-form-field>
                 }
 
-                @if (form.get('inputResolution')?.value === 'value') {
+                @if (model().inputResolution === 'value') {
                     <div fxLayout="row">
                         @if (layer().layerType === 'vector') {
                             <mat-form-field appearance="fill">
                                 <mat-label>Input resolution</mat-label>
-                                <input matInput type="number" formControlName="inputResolutionX" (input)="setEditedResolution()" />
-                                @if (
-                                    form.controls.inputResolutionX.errors?.required || form.controls.inputResolutionX.errors?.valueNotLarger
-                                ) {
+                                <input matInput type="number" [formField]="form.inputResolutionX" (input)="setEditedResolution()" />
+                                @if (form.inputResolutionX().invalid()) {
                                     <mat-hint class="error"> The resolution must be a positive number. </mat-hint>
                                 }
                             </mat-form-field>
@@ -89,21 +87,15 @@
                             <div>
                                 <mat-form-field appearance="fill">
                                     <mat-label>Input resolution (x)</mat-label>
-                                    <input matInput type="number" formControlName="inputResolutionX" (input)="setEditedResolution()" />
-                                    @if (
-                                        form.controls.inputResolutionX.errors?.required ||
-                                        form.controls.inputResolutionX.errors?.valueNotLarger
-                                    ) {
+                                    <input matInput type="number" [formField]="form.inputResolutionX" (input)="setEditedResolution()" />
+                                    @if (form.inputResolutionX().invalid()) {
                                         <mat-hint class="error"> The x resolution must be a positive number. </mat-hint>
                                     }
                                 </mat-form-field>
                                 <mat-form-field appearance="fill">
                                     <mat-label>Input resolution (y)</mat-label>
-                                    <input matInput type="number" formControlName="inputResolutionY" (input)="setEditedResolution()" />
-                                    @if (
-                                        form.controls.inputResolutionY.errors?.required ||
-                                        form.controls.inputResolutionY.errors?.valueNotLarger
-                                    ) {
+                                    <input matInput type="number" [formField]="form.inputResolutionY" (input)="setEditedResolution()" />
+                                    @if (form.inputResolutionY().invalid()) {
                                         <mat-hint class="error"> The y resolution must be a positive number. </mat-hint>
                                     }
                                 </mat-form-field>
@@ -115,6 +107,6 @@
         </mat-card>
     </div>
     <div class="actions">
-        <button type="submit" mat-flat-button [disabled]="form.invalid" (click)="download()">Download</button>
+        <button type="submit" mat-flat-button [disabled]="form().invalid() || isDownloading()" (click)="download()">Download</button>
     </div>
 </form>

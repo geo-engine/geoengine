@@ -2,6 +2,7 @@
     <div class="container">
         @if (showSteps()) {
             <button
+                type="button"
                 mat-icon-button
                 (click)="timeBackwards()"
                 [attr.aria-label]="'Backwards ' + timeStepLabel()"
@@ -11,6 +12,7 @@
             </button>
         }
         <button
+            type="button"
             class="time-button"
             mat-button
             [class.active]="isTimeConfigOpen()"
@@ -24,6 +26,7 @@
         </button>
         @if (showSteps()) {
             <button
+                type="button"
                 mat-icon-button
                 (click)="timeForward()"
                 [attr.aria-label]="'Forward ' + timeStepLabel()"

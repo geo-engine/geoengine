@@ -2,7 +2,7 @@ import {DataSource} from '@angular/cdk/collections';
 import {
     Component,
     ChangeDetectionStrategy,
-    AfterViewInit,
+    afterNextRender,
     ElementRef,
     ChangeDetectorRef,
     inject,
@@ -87,7 +87,7 @@ import {FullDisplayComponent} from './full-display/full-display.component';
         MatPaginator,
     ],
 })
-export class DataTableComponent implements AfterViewInit {
+export class DataTableComponent {
     protected readonly dialog = inject(MatDialog);
     protected readonly projectService = inject(ProjectService);
     protected readonly hostElement = inject<ElementRef<HTMLElement>>(ElementRef);
@@ -131,10 +131,8 @@ export class DataTableComponent implements AfterViewInit {
                 this.navigatePage(selection);
             });
         });
-    }
 
-    ngAfterViewInit(): void {
-        this.dataSource.paginator = this.paginator();
+        afterNextRender(() => (this.dataSource.paginator = this.paginator()));
     }
 
     processVectorLayer(_layer: VectorLayer, metadata: VectorLayerMetadata, data?: VectorData): void {

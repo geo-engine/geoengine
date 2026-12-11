@@ -1,48 +1,39 @@
-import {AsyncPipe} from '@angular/common';
-import {AfterViewInit, ChangeDetectionStrategy, Component, computed, inject, input, viewChild} from '@angular/core';
-import {AbstractControl, FormControl, FormGroup, ValidationErrors, Validators, FormsModule, ReactiveFormsModule} from '@angular/forms';
+import {ChangeDetectionStrategy, Component, computed, effect, inject, input, signal, untracked, viewChild} from '@angular/core';
+import {form, FormField, FormRoot, required} from '@angular/forms/signals';
 import {MatOption} from '@angular/material/autocomplete';
 import {MatIconButton, MatButton} from '@angular/material/button';
 import {MatCheckbox} from '@angular/material/checkbox';
 import {MatIcon} from '@angular/material/icon';
 import {MatFormField, MatLabel, MatError} from '@angular/material/input';
 import {MatSelect} from '@angular/material/select';
-import {BehaviorSubject, combineLatest, from, Observable, of} from 'rxjs';
-import {map, mergeMap} from 'rxjs/operators';
-import {ProcessingGraph, RasterDataType as ApiRasterDataType} from '@geoengine/api-client';
+import {RasterDataType as ApiRasterDataType} from '@geoengine/api-client';
 import {
+    CodeEditorComponent,
     GeoEngineError,
-    MeasurementComponent,
     RasterDataType,
-    RasterDataTypes,
     RasterLayer,
     RasterLayerMetadata,
     RasterSymbology,
     ResultTypes,
     SingleBandRasterColorizer,
     geoengineValidators,
-    CommonModule,
-    AsyncValueDefault,
-    errorToText,
-    errorMessage,
 } from '@geoengine/common';
-import {UUID} from '../../../backend/backend.model';
-import {SymbologyCreationType, SymbologyCreatorComponent} from '../../../layers/symbology/symbology-creator/symbology-creator.component';
+import {SymbologyCreatorComponent} from '../../../layers/symbology/symbology-creator/symbology-creator.component';
 import {LayoutService, PanelConfig} from '../../../layout.service';
 import {PanelHeaderComponent} from '../../../panel/panel-header/panel-header.component';
 import {ProjectService} from '../../../project/project.service';
-import {emptyOnError} from '../../../util/observables';
+import {layerMetadataResource} from '../helpers/layer-metadata';
 import {LayerSelectionComponent} from '../helpers/layer-selection/layer-selection.component';
 import {OperatorDialogContainerComponent} from '../helpers/operator-dialog-container/operator-dialog-container.component';
 import {OperatorOutputNameComponent} from '../helpers/operator-output-name/operator-output-name.component';
+import {outputDataTypeOptions} from '../helpers/output-data-types';
 
-interface ExpressionForm {
-    rasterLayer: FormControl<RasterLayer | undefined>;
-    expression: FormControl<string>;
-    dataType: FormControl<RasterDataType | undefined>;
-    name: FormControl<string>;
-    mapNoData: FormControl<boolean>;
-    symbologyCreation: FormControl<SymbologyCreationType>;
+interface BandwiseExpressionModel {
+    rasterLayer: RasterLayer | null;
+    expression: string;
+    dataType: RasterDataType | null;
+    mapNoData: boolean;
+    name: string;
 }
 
 /**
@@ -55,13 +46,13 @@ interface ExpressionForm {
     changeDetection: ChangeDetectionStrategy.OnPush,
     imports: [
         PanelHeaderComponent,
-        FormsModule,
-        ReactiveFormsModule,
+        FormRoot,
+        FormField,
         OperatorDialogContainerComponent,
         MatIconButton,
         MatIcon,
         LayerSelectionComponent,
-        CommonModule,
+        CodeEditorComponent,
         MatCheckbox,
         MatFormField,
         MatLabel,
@@ -71,11 +62,9 @@ interface ExpressionForm {
         MatError,
         SymbologyCreatorComponent,
         MatButton,
-        AsyncPipe,
-        AsyncValueDefault,
     ],
 })
-export class BandwiseExpressionOperatorComponent implements AfterViewInit {
+export class BandwiseExpressionOperatorComponent {
     protected readonly projectService = inject(ProjectService);
     protected readonly layoutService = inject(LayoutService);
 
@@ -84,188 +73,87 @@ export class BandwiseExpressionOperatorComponent implements AfterViewInit {
      */
     readonly dataListConfig = input<PanelConfig>();
 
-    readonly measurementComponent = viewChild(MeasurementComponent);
-
     readonly RASTER_TYPE = [ResultTypes.RASTER];
-    readonly form: FormGroup<ExpressionForm>;
+    readonly model = signal<BandwiseExpressionModel>({
+        rasterLayer: null,
+        expression: '1 * x',
+        dataType: null,
+        mapNoData: false,
+        name: 'Expression',
+    });
+    readonly form = form(
+        this.model,
+        (path) => {
+            required(path.rasterLayer);
+            required(path.expression);
+            required(path.dataType);
+            required(path.name);
+            geoengineValidators.notOnlyWhitespace(path.name);
+        },
+        {submission: {action: async (): Promise<void> => this.add()}},
+    );
 
-    readonly outputDataTypes$: Observable<Array<[RasterDataType, string]>>;
-
-    readonly lastError$ = new BehaviorSubject<string | undefined>(undefined);
+    readonly lastError = signal<string | undefined>(undefined);
     readonly projectHasRasterLayers = computed(() => this.projectService.layers().some((layer) => layer.layerType === 'raster'));
-
-    readonly loading$ = new BehaviorSubject<boolean>(false);
 
     readonly symbologyCreator = viewChild.required(SymbologyCreatorComponent);
 
-    /**
-     * DI of services and setup of observables for the template
-     */
+    private readonly rasterLayerMetadata = layerMetadataResource(this.projectService, () => this.model().rasterLayer);
+    private readonly inputDataType = computed(() => {
+        const metadata = this.rasterLayerMetadata.value();
+        return metadata instanceof RasterLayerMetadata ? metadata.dataType : undefined;
+    });
+
+    readonly outputDataTypes = computed(() => outputDataTypeOptions(this.inputDataType()));
+
     constructor() {
-        this.form = new FormGroup<ExpressionForm>({
-            rasterLayer: new FormControl<RasterLayer | undefined>(undefined, {
-                nonNullable: true,
-                validators: [Validators.required],
-            }),
-            expression: new FormControl<string>('1 * x', {
-                nonNullable: true,
-                validators: [Validators.required],
-            }),
-            dataType: new FormControl(undefined, {
-                nonNullable: true,
-                validators: [Validators.required],
-            }),
-            mapNoData: new FormControl(false, {
-                nonNullable: true,
-                validators: [Validators.required],
-            }),
-            name: new FormControl('Expression', {
-                nonNullable: true,
-                validators: [Validators.required, geoengineValidators.notOnlyWhitespace],
-            }),
-            symbologyCreation: new FormControl(SymbologyCreationType.AS_INPUT, {
-                nonNullable: true,
-                validators: [Validators.required],
-            }),
-            // TODO: add unit related inputs
+        // use the data type of the input as the default output data type
+        effect(() => {
+            const inputDataType = this.inputDataType();
+            if (inputDataType) {
+                untracked(() => this.form.dataType().value.set(inputDataType));
+            }
         });
-
-        // TODO on selected raster update the data type (like input)
-        this.outputDataTypes$ = this.form.controls.rasterLayer.valueChanges.pipe(
-            mergeMap((rasterLayer: RasterLayer | undefined) => {
-                if (!rasterLayer) {
-                    return of(undefined);
-                }
-
-                return emptyOnError(this.projectService.layerMetadata(rasterLayer));
-            }),
-            map((rasterLayer: RasterLayerMetadata | undefined) => {
-                const outputDataTypes: Array<[RasterDataType, string]> = RasterDataTypes.ALL_DATATYPES.map((dataType: RasterDataType) => [
-                    dataType,
-                    '',
-                ]);
-
-                if (!rasterLayer) {
-                    return outputDataTypes;
-                }
-
-                for (const output of outputDataTypes) {
-                    const outputDataType = output[0];
-
-                    if (outputDataType === rasterLayer?.dataType) {
-                        output[1] = '(like input)';
-
-                        const dataTypeControl = this.form.controls.dataType;
-                        setTimeout(() => {
-                            dataTypeControl.setValue(outputDataType);
-                        });
-                    }
-                }
-
-                return outputDataTypes;
-            }),
-        );
-    }
-
-    ngAfterViewInit(): void {
-        setTimeout(() =>
-            this.form.controls['rasterLayer'].updateValueAndValidity({
-                onlySelf: false,
-                emitEvent: true,
-            }),
-        );
-    }
-
-    validateNoData(control: AbstractControl): ValidationErrors | null {
-        const value = control.value as string;
-        if (!isNaN(parseFloat(value)) || value.toLowerCase() === 'nan') {
-            return null;
-        } else {
-            return {
-                error: true,
-            };
-        }
     }
 
     /**
      * Uses the user input and creates a new expression operator.
      * The resulting layer is added to the map.
      */
-    add(): void {
-        if (this.loading$.value) {
-            return; // don't add while loading
-        }
-        const name: string = this.form.controls['name'].value;
-        const dataType: RasterDataType | undefined = this.form.controls['dataType'].value;
-        const expression: string = this.form.controls['expression'].value;
-        const rasterLayer: RasterLayer | undefined = this.form.controls['rasterLayer'].value;
-        const mapNoData: boolean = this.form.controls['mapNoData'].value;
-
+    async add(): Promise<void> {
+        const {name, dataType, expression, rasterLayer, mapNoData} = this.model();
         if (!dataType || !rasterLayer) {
             return; // checked by form validator
         }
 
-        from(this.projectService.getProcessingGraph(rasterLayer.workflowId))
-            .pipe(
-                mergeMap((inputWorkflow: ProcessingGraph) => {
-                    if (inputWorkflow.type !== 'Raster') {
-                        throw new Error('Expected a raster processing graph for bandwise expression operator.');
-                    }
+        try {
+            const inputWorkflow = await this.projectService.getProcessingGraph(rasterLayer.workflowId);
+            if (inputWorkflow.type !== 'Raster') {
+                throw new Error('Expected a raster processing graph for bandwise expression operator.');
+            }
 
-                    const workflow: ProcessingGraph = {
-                        type: 'Raster',
-                        operator: {
-                            type: 'BandwiseExpression',
-                            params: {
-                                expression,
-                                outputType: dataType.getCode() as unknown as ApiRasterDataType,
-                                mapNoData,
-                            },
-                            sources: {
-                                raster: inputWorkflow.operator,
-                            },
-                        },
-                    };
-
-                    return this.projectService.registerProcessingGraph(workflow);
-                }),
-                mergeMap((workflowId: UUID) => {
-                    const symbology$: Observable<RasterSymbology> = this.symbologyCreator().symbologyForRasterLayer(
-                        workflowId,
-                        rasterLayer,
-                    );
-                    return combineLatest([of(workflowId), symbology$]);
-                }),
-                mergeMap(([workflowId, symbology]: [UUID, RasterSymbology]) => {
-                    if (symbology.rasterColorizer instanceof SingleBandRasterColorizer) {
-                        const outSymbology = new RasterSymbology(symbology.opacity, symbology.rasterColorizer.replaceBand(0));
-                        return this.projectService.addLayer(
-                            new RasterLayer({
-                                processingGraphId: workflowId,
-                                name,
-                                symbology: outSymbology,
-                                isLegendVisible: false,
-                                isVisible: true,
-                            }),
-                        );
-                    } else {
-                        throw new GeoEngineError('SymbologyError', 'The input Symbology must be a single band colorizer.');
-                    }
-                }),
-            )
-            .subscribe({
-                next: () => {
-                    // everything worked well
-                    this.lastError$.next(undefined);
-                    this.loading$.next(false);
-                },
-                error: (error) => {
-                    void errorToText(error, errorMessage(error)).then((errorMsg) => {
-                        this.lastError$.next(errorMsg);
-                        this.loading$.next(false);
-                    });
+            const workflowId = await this.projectService.registerProcessingGraph({
+                type: 'Raster',
+                operator: {
+                    type: 'BandwiseExpression',
+                    params: {expression, outputType: dataType.getCode() as ApiRasterDataType, mapNoData},
+                    sources: {raster: inputWorkflow.operator},
                 },
             });
+
+            const symbology = await this.symbologyCreator().symbologyForRasterLayer(workflowId, rasterLayer);
+            if (!(symbology.rasterColorizer instanceof SingleBandRasterColorizer)) {
+                throw new GeoEngineError('SymbologyError', 'The input Symbology must be a single band colorizer.');
+            }
+            const outSymbology = new RasterSymbology(symbology.opacity, symbology.rasterColorizer.replaceBand(0));
+
+            await this.projectService.addLayer(
+                new RasterLayer({processingGraphId: workflowId, name, symbology: outSymbology, isLegendVisible: false, isVisible: true}),
+            );
+            this.lastError.set(undefined);
+        } catch (error) {
+            this.lastError.set(await GeoEngineError.toText(error, 'Could not add the layer'));
+        }
     }
 
     goToAddDataTab(): void {

@@ -1,5 +1,5 @@
 import {Injector, ResourceRef, Signal, computed, linkedSignal, resource, untracked} from '@angular/core';
-import {ResponseError, WrappedPlotOutput} from '@geoengine/api-client';
+import {WrappedPlotOutput} from '@geoengine/api-client';
 import {
     GeoEngineError,
     NotificationService,
@@ -84,7 +84,7 @@ export class ProjectPlotState implements PlotState {
                     if (abortSignal.aborted) {
                         throw error;
                     }
-                    const plotError = await plotErrorFromResponse(error);
+                    const plotError = await GeoEngineError.from(error);
                     context.notificationService.error(`${plot.name}: ${plotError.name} ${plotError.message}`);
                     throw plotError;
                 }
@@ -111,32 +111,4 @@ export class ProjectPlotState implements PlotState {
     destroy(): void {
         this.dataResource.destroy();
     }
-}
-
-/**
- * Extracts the backend error of a failed plot request.
- */
-export async function plotErrorFromResponse(error: unknown): Promise<GeoEngineError> {
-    if (error instanceof GeoEngineError) {
-        return error;
-    }
-
-    if (!(error instanceof ResponseError)) {
-        return new GeoEngineError('Error', error instanceof Error ? error.message : String(error));
-    }
-
-    const errorDict: unknown = await error.response.json().catch(() => undefined);
-
-    if (
-        typeof errorDict === 'object' &&
-        errorDict !== null &&
-        'error' in errorDict &&
-        'message' in errorDict &&
-        typeof errorDict.error === 'string' &&
-        typeof errorDict.message === 'string'
-    ) {
-        return GeoEngineError.fromDict({error: errorDict.error, message: errorDict.message});
-    }
-
-    return new GeoEngineError(`${error.response.status}`, error.response.statusText);
 }

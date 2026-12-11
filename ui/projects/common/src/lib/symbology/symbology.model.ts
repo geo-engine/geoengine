@@ -17,6 +17,7 @@ import {
     RasterSymbology as RasterSymbologyDict,
     RasterColorizer as RasterColorizerDict,
     MultiBandRasterColorizer as MultiBandRasterColorizerDict,
+    BoundingBox2D as BoundingBox2DDict,
 } from '@geoengine/api-client';
 import {Color, RgbaTuple, WHITE, BLACK, rgbaColorFromDict, colorToDict, TRANSPARENT} from '../colors/color';
 import {ColorBreakpoint} from '../colors/color-breakpoint.model';
@@ -24,7 +25,6 @@ import {Colorizer, LinearGradient, LogarithmicGradient, PaletteColorizer} from '
 import {LineIconStyle} from '../layer-icons/line-icon/line-icon.component';
 import {PointIconStyle} from '../layer-icons/point-icon/point-icon.component';
 import {PolygonIconStyle} from '../layer-icons/polygon-icon/polygon-icon.component';
-import {BoundingBox2D} from '../spatial-bounds/bounding-box';
 import {SpatialReference} from '../spatial-references/spatial-reference.model';
 import {Time} from '../time/time.model';
 
@@ -1233,7 +1233,7 @@ function textSymbologyEquality(a?: TextSymbology, b?: TextSymbology): boolean {
 
 export interface SymbologyQueryParams {
     time: Time;
-    bbox: BoundingBox2D;
+    bbox: BoundingBox2DDict;
     resolution: {x: number; y: number};
     spatialReference: SpatialReference;
 }

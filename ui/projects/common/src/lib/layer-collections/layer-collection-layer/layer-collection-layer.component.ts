@@ -1,4 +1,4 @@
-import {ChangeDetectionStrategy, ChangeDetectorRef, Component, input, OnChanges, SimpleChanges, inject, output} from '@angular/core';
+import {ChangeDetectionStrategy, ChangeDetectorRef, Component, input, inject, output} from '@angular/core';
 import {MatIconButton} from '@angular/material/button';
 import {MatIcon} from '@angular/material/icon';
 import {MatProgressBar} from '@angular/material/progress-bar';
@@ -15,7 +15,7 @@ import {LayersService} from '../layers.service';
     changeDetection: ChangeDetectionStrategy.OnPush,
     imports: [MatIcon, MatIconButton, MatProgressBar, LayerCollectionLayerDetailsComponent],
 })
-export class LayerCollectionLayerComponent implements OnChanges {
+export class LayerCollectionLayerComponent {
     private layerService = inject(LayersService);
     private changeDetectorRef = inject(ChangeDetectorRef);
 
@@ -36,12 +36,6 @@ export class LayerCollectionLayerComponent implements OnChanges {
     protected description: string = '';
 
     protected loading = false;
-
-    ngOnChanges(changes: SimpleChanges): void {
-        if (changes.layer) {
-            this.changeDetectorRef.markForCheck();
-        }
-    }
 
     async toggleExpand(): Promise<void> {
         const layer = this.layer();

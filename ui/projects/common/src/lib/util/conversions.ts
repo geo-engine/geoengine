@@ -3,7 +3,7 @@ import {Feature as OlFeature} from 'ol';
 import {Extent as OlExtent} from 'ol/extent';
 import OlFormatGeoJson from 'ol/format/GeoJSON';
 import OlGeometry from 'ol/geom/Geometry';
-import {BoundingBox2D as BBoxDict, ResponseError} from '@geoengine/api-client';
+import {BoundingBox2D as BBoxDict} from '@geoengine/api-client';
 import {Time} from '../time/time.model';
 
 /**
@@ -59,17 +59,6 @@ export function featureToHash(feature: OlFeature<OlGeometry>): number {
     const json = JSON.stringify(properties ? jsonObjWithoutProperties : jsonObj);
 
     return hashCode(json);
-}
-
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-export async function errorToText(error: any, defaultMessage: string): Promise<string> {
-    if (!(error instanceof ResponseError)) {
-        return defaultMessage;
-    }
-    const e = error;
-    const errorJson = (await e.response.json().catch(() => ({}))) as {message?: string};
-
-    return errorJson.message ?? defaultMessage;
 }
 
 /**

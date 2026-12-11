@@ -1,42 +1,30 @@
-import {AsyncPipe} from '@angular/common';
-import {AfterViewInit, ChangeDetectionStrategy, Component, OnDestroy, inject} from '@angular/core';
-import {FormControl, FormGroup, Validators, FormsModule, ReactiveFormsModule} from '@angular/forms';
+import {ChangeDetectionStrategy, Component, computed, effect, inject, signal, untracked} from '@angular/core';
+import {disabled, form, FormField, FormRoot, required} from '@angular/forms/signals';
 import {MatOption} from '@angular/material/autocomplete';
 import {MatIconButton, MatButton} from '@angular/material/button';
 import {MatCheckbox} from '@angular/material/checkbox';
 import {MatIcon} from '@angular/material/icon';
 import {MatFormField, MatLabel, MatHint} from '@angular/material/input';
 import {MatSelect} from '@angular/material/select';
-import {from, of, ReplaySubject, Subscription} from 'rxjs';
-import {map, mergeMap, tap} from 'rxjs/operators';
-import {ProcessingGraph, VectorOperator} from '@geoengine/api-client';
-import {
-    NotificationService,
-    Plot,
-    ResultTypes,
-    VectorLayer,
-    VectorLayerMetadata,
-    geoengineValidators,
-    FxLayoutDirective,
-    errorMessage,
-} from '@geoengine/common';
+import {PieChartParametersTypeEnum, VectorOperator} from '@geoengine/api-client';
+import {geoengineValidators, Layer, NotificationService, Plot, ResultTypes, VectorLayer, GeoEngineError} from '@geoengine/common';
 import {PanelHeaderComponent} from '../../../panel/panel-header/panel-header.component';
 import {ProjectService} from '../../../project/project.service';
-import {emptyOnError} from '../../../util/observables';
+import {layerMetadataResource, vectorColumns} from '../helpers/layer-metadata';
 import {LayerSelectionComponent} from '../helpers/layer-selection/layer-selection.component';
 import {OperatorDialogContainerComponent} from '../helpers/operator-dialog-container/operator-dialog-container.component';
 import {OperatorOutputNameComponent} from '../helpers/operator-output-name/operator-output-name.component';
 
-interface PieChartForm {
-    name: FormControl<string>;
-    type: FormControl<'count'>;
-    layer: FormControl<VectorLayer | undefined>;
-    attribute: FormControl<string | undefined>;
-    donut: FormControl<boolean>;
+interface PieChartModel {
+    layer: Layer | null;
+    type: PieChartParametersTypeEnum;
+    attribute: string | null;
+    donut: boolean;
+    name: string;
 }
 
 /**
- * This dialog allows creating a histogram plot of a layer's values.
+ * This dialog allows creating a pie chart of a layer's values.
  */
 @Component({
     selector: 'geoengine-pie-chart',
@@ -45,9 +33,8 @@ interface PieChartForm {
     changeDetection: ChangeDetectionStrategy.OnPush,
     imports: [
         PanelHeaderComponent,
-        FormsModule,
-        FxLayoutDirective,
-        ReactiveFormsModule,
+        FormRoot,
+        FormField,
         OperatorDialogContainerComponent,
         MatIconButton,
         MatIcon,
@@ -60,134 +47,68 @@ interface PieChartForm {
         OperatorOutputNameComponent,
         MatHint,
         MatButton,
-        AsyncPipe,
     ],
 })
-export class PieChartComponent implements AfterViewInit, OnDestroy {
+export class PieChartComponent {
     private readonly projectService = inject(ProjectService);
     private readonly notificationService = inject(NotificationService);
 
-    minNumberOfBuckets = 1;
-    maxNumberOfBuckets = 100;
+    readonly inputTypes = ResultTypes.INPUT_TYPES;
 
-    inputTypes = ResultTypes.INPUT_TYPES;
+    readonly model = signal<PieChartModel>({layer: null, type: 'count', attribute: null, donut: false, name: 'Filtered Values'});
+    readonly form = form(
+        this.model,
+        (path) => {
+            required(path.layer);
+            // TODO: enable when other types are available
+            disabled(path.type);
+            required(path.attribute);
+            required(path.name);
+            geoengineValidators.notOnlyWhitespace(path.name);
+        },
+        {submission: {action: async (): Promise<void> => this.add()}},
+    );
 
-    form: FormGroup<PieChartForm>;
+    private readonly layer = computed(() => this.model().layer);
+    private readonly layerMetadata = layerMetadataResource(this.projectService, this.layer);
+    readonly attributes = computed(() => vectorColumns(this.layerMetadata.value()));
 
-    attributes$ = new ReplaySubject<Array<string>>(1);
+    readonly nameSuggestion = computed(() => {
+        const layer = this.layer();
+        return layer ? `Pie Chart of ${layer.name}` : '';
+    });
 
-    private subscriptions: Array<Subscription> = [];
-
-    /**
-     * DI for services
-     */
     constructor() {
-        this.form = new FormGroup({
-            name: new FormControl('Filtered Values', {
-                validators: [Validators.required, geoengineValidators.notOnlyWhitespace],
-                nonNullable: true,
-            }),
-            layer: new FormControl<VectorLayer | undefined>(undefined, {
-                validators: [Validators.required],
-                nonNullable: true,
-            }),
-            type: new FormControl('count', {
-                validators: [Validators.required, geoengineValidators.notOnlyWhitespace],
-                nonNullable: true,
-            }),
-            attribute: new FormControl<string | undefined>(undefined, {
-                validators: [Validators.required, geoengineValidators.notOnlyWhitespace],
-                nonNullable: true,
-            }),
-            donut: new FormControl(false, {
-                validators: Validators.required,
-                nonNullable: true,
-            }),
+        // the attributes belong to the layer
+        effect(() => {
+            this.layer();
+            untracked(() => this.form.attribute().value.set(null));
         });
-
-        this.form.controls['type'].disable(); // TODO: remove when other options are available
-
-        this.subscriptions.push(
-            this.form.controls.layer.valueChanges
-                .pipe(
-                    tap({
-                        next: () => this.form.controls.attribute.setValue(undefined),
-                    }),
-                    mergeMap((layer: VectorLayer | undefined) => {
-                        if (!layer || !(layer instanceof VectorLayer)) {
-                            return of([]);
-                        }
-
-                        return emptyOnError(this.projectService.layerMetadata(layer)).pipe(
-                            map((metadata: VectorLayerMetadata) => metadata.dataTypes.keySeq().toArray()),
-                        );
-                    }),
-                )
-                .subscribe((attributes) => this.attributes$.next(attributes)),
-        );
-    }
-
-    ngAfterViewInit(): void {
-        setTimeout(() => {
-            this.form.updateValueAndValidity();
-            this.form.controls['layer'].updateValueAndValidity();
-        });
-    }
-
-    ngOnDestroy(): void {
-        this.subscriptions.forEach((subscription) => subscription.unsubscribe());
     }
 
     /**
-     * Uses the user input to create a histogram plot.
+     * Uses the user input to create a pie chart.
      * The plot is added to the plot view.
      */
-    add(): void {
-        const inputLayer = this.form.controls['layer'].value;
-        const columnName = this.form.controls['attribute'].value;
+    async add(): Promise<void> {
+        const {layer, type, attribute: columnName, donut, name} = this.model();
+        if (!(layer instanceof VectorLayer) || !columnName) return;
 
-        if (!inputLayer || !columnName) {
-            return;
-        }
-
-        const pieChartType = this.form.controls['type'].value;
-        const donut = this.form.controls['donut'].value;
-        const outputName: string = this.form.controls['name'].value;
-
-        from(this.projectService.getProcessingGraph(inputLayer.workflowId))
-            .pipe(
-                mergeMap((inputWorkflow: ProcessingGraph) =>
-                    from(
-                        this.projectService.registerProcessingGraph({
-                            type: 'Plot',
-                            operator: {
-                                type: 'PieChart',
-                                params: {
-                                    type: pieChartType,
-                                    columnName,
-                                    donut,
-                                },
-                                sources: {
-                                    vector: inputWorkflow.operator as VectorOperator,
-                                },
-                            },
-                        }),
-                    ),
-                ),
-                mergeMap((workflowId) =>
-                    this.projectService.addPlot(
-                        new Plot({
-                            workflowId,
-                            name: outputName,
-                        }),
-                    ),
-                ),
-            )
-            .subscribe(
-                () => {
-                    // success
+        try {
+            const inputWorkflow = await this.projectService.getProcessingGraph(layer.workflowId);
+            const workflowId = await this.projectService.registerProcessingGraph({
+                type: 'Plot',
+                operator: {
+                    type: 'PieChart',
+                    params: {type, columnName, donut},
+                    sources: {
+                        vector: inputWorkflow.operator as VectorOperator,
+                    },
                 },
-                (error) => this.notificationService.error(errorMessage(error)),
-            );
+            });
+            await this.projectService.addPlot(new Plot({workflowId, name}));
+        } catch (error) {
+            this.notificationService.error(await GeoEngineError.toText(error, 'Could not add the plot'));
+        }
     }
 }

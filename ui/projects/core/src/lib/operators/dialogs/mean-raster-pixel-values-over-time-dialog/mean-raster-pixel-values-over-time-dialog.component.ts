@@ -1,31 +1,35 @@
-import {AsyncPipe} from '@angular/common';
-import {AfterViewInit, ChangeDetectionStrategy, Component, inject} from '@angular/core';
-import {UntypedFormBuilder, UntypedFormGroup, Validators, FormsModule, ReactiveFormsModule} from '@angular/forms';
+import {ChangeDetectionStrategy, Component, computed, inject, signal} from '@angular/core';
+import {form, FormField, FormRoot, required} from '@angular/forms/signals';
 import {MatOption} from '@angular/material/autocomplete';
 import {MatIconButton, MatButton} from '@angular/material/button';
 import {MatCheckbox} from '@angular/material/checkbox';
 import {MatIcon} from '@angular/material/icon';
 import {MatFormField, MatHint} from '@angular/material/input';
 import {MatSelect} from '@angular/material/select';
-import {from, Observable} from 'rxjs';
-import {map, mergeMap} from 'rxjs/operators';
-import {ProcessingGraph, MeanRasterPixelValuesOverTimeParameters} from '@geoengine/api-client';
-import {NotificationService, Plot, RasterLayer, ResultTypes, geoengineValidators, errorMessage} from '@geoengine/common';
+import {MeanRasterPixelValuesOverTimeParameters} from '@geoengine/api-client';
+import {NotificationService, Plot, RasterLayer, ResultTypes, geoengineValidators, GeoEngineError} from '@geoengine/common';
 import {PanelHeaderComponent} from '../../../panel/panel-header/panel-header.component';
 import {ProjectService} from '../../../project/project.service';
 import {LayerSelectionComponent} from '../helpers/layer-selection/layer-selection.component';
 import {OperatorDialogContainerComponent} from '../helpers/operator-dialog-container/operator-dialog-container.component';
 import {OperatorOutputNameComponent} from '../helpers/operator-output-name/operator-output-name.component';
 
-type TimePosition = 'start' | 'center' | 'end';
+type TimePosition = MeanRasterPixelValuesOverTimeParameters['timePosition'];
 
 interface TimePositionOption {
     value: TimePosition;
     label: string;
 }
 
+interface MeanRasterPixelValuesOverTimeModel {
+    layer: RasterLayer | null;
+    timePosition: TimePosition;
+    area: boolean;
+    name: string;
+}
+
 /**
- * This dialog allows creating a histogram plot of a layer's values.
+ * This dialog allows creating a plot of the mean pixel values of a raster over time.
  */
 @Component({
     selector: 'geoengine-mean-raster-pixel-values-over-time-dialog',
@@ -34,8 +38,8 @@ interface TimePositionOption {
     changeDetection: ChangeDetectionStrategy.OnPush,
     imports: [
         PanelHeaderComponent,
-        FormsModule,
-        ReactiveFormsModule,
+        FormRoot,
+        FormField,
         OperatorDialogContainerComponent,
         MatIconButton,
         MatIcon,
@@ -47,102 +51,66 @@ interface TimePositionOption {
         OperatorOutputNameComponent,
         MatHint,
         MatButton,
-        AsyncPipe,
     ],
 })
-export class MeanRasterPixelValuesOverTimeDialogComponent implements AfterViewInit {
+export class MeanRasterPixelValuesOverTimeDialogComponent {
     private readonly projectService = inject(ProjectService);
     private readonly notificationService = inject(NotificationService);
-    private readonly formBuilder = inject(UntypedFormBuilder);
 
     readonly inputTypes = [ResultTypes.RASTER];
 
     readonly timePositionOptions: Array<TimePositionOption> = [
-        {
-            value: 'start',
-            label: 'Time start',
-        },
-        {
-            value: 'center',
-            label: 'In the center between start and end',
-        },
-        {
-            value: 'end',
-            label: 'Time end',
-        },
+        {value: 'start', label: 'Time start'},
+        {value: 'center', label: 'In the center between start and end'},
+        {value: 'end', label: 'Time end'},
     ];
 
-    form: UntypedFormGroup;
-    disallowSubmit: Observable<boolean>;
+    readonly model = signal<MeanRasterPixelValuesOverTimeModel>({
+        layer: null,
+        timePosition: this.timePositionOptions[0].value,
+        area: true,
+        name: '',
+    });
+    readonly form = form(
+        this.model,
+        (path) => {
+            required(path.layer);
+            required(path.name);
+            geoengineValidators.notOnlyWhitespace(path.name);
+        },
+        {submission: {action: async (): Promise<void> => this.add()}},
+    );
 
-    /**
-     * DI for services
-     */
-    constructor() {
-        this.form = this.formBuilder.group({
-            name: ['', [Validators.required, geoengineValidators.notOnlyWhitespace]],
-            layer: [undefined, Validators.required],
-            timePosition: [this.timePositionOptions[0].value, Validators.required],
-            area: [true, Validators.required],
-        });
-        this.disallowSubmit = this.form.statusChanges.pipe(map((status) => status !== 'VALID'));
-    }
-
-    ngAfterViewInit(): void {
-        setTimeout(() => {
-            this.form.updateValueAndValidity();
-            this.form.controls['layer'].updateValueAndValidity();
-        });
-    }
+    readonly nameSuggestion = computed(() => {
+        const layer = this.model().layer;
+        return layer ? `Temporal Raster Mean Plot of ${layer.name}` : '';
+    });
 
     /**
      * Uses the user input to create the plot.
      * The plot is added to the plot view.
      */
-    add(): void {
-        const inputLayer = this.form.controls['layer'].value as RasterLayer;
-        const outputName = this.form.controls['name'].value as string;
+    async add(): Promise<void> {
+        const {layer, timePosition, area, name} = this.model();
+        if (!layer) return;
 
-        const timePosition = this.form.controls['timePosition'].value as TimePosition;
-        const area = this.form.controls['area'].value as boolean;
+        try {
+            const inputWorkflow = await this.projectService.getProcessingGraph(layer.workflowId);
+            if (inputWorkflow.type !== 'Raster') {
+                throw new Error('Expected a raster processing graph for mean raster pixel values over time.');
+            }
 
-        const params: MeanRasterPixelValuesOverTimeParameters = {
-            timePosition,
-            area,
-        };
-
-        from(this.projectService.getProcessingGraph(inputLayer.workflowId))
-            .pipe(
-                mergeMap((inputWorkflow: ProcessingGraph) => {
-                    if (inputWorkflow.type !== 'Raster') {
-                        throw new Error('Expected a raster processing graph for mean raster pixel values over time.');
-                    }
-
-                    return this.projectService.registerProcessingGraph({
-                        type: 'Plot',
-                        operator: {
-                            type: 'MeanRasterPixelValuesOverTime',
-                            params,
-                            sources: {
-                                raster: inputWorkflow.operator,
-                            },
-                        },
-                    });
-                }),
-                mergeMap((workflowId) =>
-                    this.projectService.addPlot(
-                        new Plot({
-                            workflowId,
-                            name: outputName,
-                        }),
-                    ),
-                ),
-            )
-            .subscribe(
-                () => {
-                    // success
+            const workflowId = await this.projectService.registerProcessingGraph({
+                type: 'Plot',
+                operator: {
+                    type: 'MeanRasterPixelValuesOverTime',
+                    params: {timePosition, area},
+                    sources: {raster: inputWorkflow.operator},
                 },
-                (error) => this.notificationService.error(errorMessage(error)),
-            );
+            });
+            await this.projectService.addPlot(new Plot({workflowId, name}));
+        } catch (error) {
+            this.notificationService.error(await GeoEngineError.toText(error, 'Could not add the plot'));
+        }
     }
 }

@@ -1,5 +1,4 @@
 import {Location} from '@angular/common';
-import {HttpErrorResponse} from '@angular/common/http';
 import {Injectable, Signal, computed, inject, resource, signal} from '@angular/core';
 import {ActivatedRoute, Router} from '@angular/router';
 import {utc} from 'moment';
@@ -16,26 +15,16 @@ import {
     UserApi,
     UserSession,
     ProcessingGraphsApi,
+    FetchAPI,
 } from '@geoengine/api-client';
 import {CommonConfig} from '../config.service';
 import {UUID} from '../datasets/dataset.model';
 import {NotificationService} from '../notification.service';
 import {errorMessage} from '../util/conversions';
+import {GeoEngineError} from '../util/errors';
+import {Waiters} from '../util/waiters';
 import {Session} from './session.model';
 import {BackendStatus, Quota, User} from './user.model';
-
-/** Promises that wait for a value, e.g., for the first session, until it is there */
-class Waiters<T> {
-    private resolvers: Array<(value: T) => void> = [];
-
-    wait(): Promise<T> {
-        return new Promise((resolve) => this.resolvers.push(resolve));
-    }
-
-    resolve(value: T): void {
-        for (const resolve of this.resolvers.splice(0)) resolve(value);
-    }
-}
 
 /**
  * A service that is responsible for retrieving user information and modifying the current user.
@@ -192,17 +181,11 @@ export class UserService {
                 // restore old session if possible
                 const session = await this.sessionFromBrowser(this.config.USER.AUTO_GUEST_LOGIN);
                 this.setSession(session);
-                // eslint-disable-next-line @typescript-eslint/no-explicit-any
-            } catch (error: any) {
+            } catch (error) {
                 // only show error if we did not expect it
-                if (
-                    error instanceof HttpErrorResponse &&
-                    error.error &&
-                    typeof error.error === 'object' &&
-                    'error' in error.error &&
-                    (error.error as {error?: string}).error !== 'Unauthorized'
-                ) {
-                    this.notificationService.error(error.message);
+                const geoEngineError = await GeoEngineError.from(error);
+                if (geoEngineError.response && geoEngineError.code !== 'Unauthorized') {
+                    this.notificationService.error(geoEngineError.message);
                 }
                 this.setSession(undefined);
             }
@@ -216,7 +199,7 @@ export class UserService {
             await this.backendApi().availableHandler();
             status = {available: true};
         } catch (error) {
-            status = {available: false, httpError: error as HttpErrorResponse};
+            status = {available: false, error: await GeoEngineError.from(error)};
         }
 
         this._backendStatus.set(status);
@@ -543,10 +526,18 @@ export class UserService {
     }
 }
 
-export const apiConfigurationWithAccessKey = (accessToken: string): Configuration =>
+/**
+ * The configuration of the API client for a session.
+ *
+ * `fetchApi` replaces the `fetch` of the client, e.g., by `xhrFetch` for the progress of an upload.
+ */
+export const apiConfigurationWithAccessKey = (
+    accessToken: string,
+    fetchApi: FetchAPI | undefined = DefaultConfig.fetchApi,
+): Configuration =>
     new Configuration({
         basePath: DefaultConfig.basePath,
-        fetchApi: DefaultConfig.fetchApi,
+        fetchApi,
         middleware: DefaultConfig.middleware,
         queryParamsStringify: DefaultConfig.queryParamsStringify,
         username: DefaultConfig.username,

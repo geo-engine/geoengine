@@ -42,20 +42,26 @@
     </div>
     <div class="acleft">
         @if (mediaURLs.length > 1) {
-            <button class="geoengine-primary" mat-mini-fab matTooltip="Previous" (click)="previousMedia()" [title]="'previous'">
+            <button
+                type="button"
+                class="geoengine-primary"
+                mat-mini-fab
+                matTooltip="Previous"
+                (click)="previousMedia()"
+                [title]="'previous'"
+            >
                 <mat-icon>chevron_left</mat-icon>
             </button>
         }
     </div>
     <div class="acright">
         @if (mediaURLs.length > 1) {
-            <button class="geoengine-primary" mat-mini-fab matTooltip="Next" (click)="nextMedia()" [title]="'next'">
+            <button type="button" class="geoengine-primary" mat-mini-fab matTooltip="Next" (click)="nextMedia()" [title]="'next'">
                 <mat-icon>chevron_right</mat-icon>
             </button>
         }
     </div>
     <div class="playlist">
-        <geoengine-mediaview-playlist [tracks]="mediaNames" [currentTrack]="currentMedia" (gotoMediaP)="goToMedia($event)">
-        </geoengine-mediaview-playlist>
+        <geoengine-mediaview-playlist [tracks]="mediaNames" [currentTrack]="currentMedia" (gotoMediaP)="goToMedia($event)" />
     </div>
 </mat-dialog-content>

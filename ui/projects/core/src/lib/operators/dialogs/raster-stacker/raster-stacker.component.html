@@ -1,18 +1,13 @@
 <geoengine-panel-header>Raster Stacker</geoengine-panel-header>
 
-<form [formGroup]="form" (ngSubmit)="add()">
-    <geoengine-operator-dialog-container>
+<form [formRoot]="form">
+    <geoengine-operator-dialog-container [loading]="form().submitting() || isLoadingMetadata()">
         <a mat-icon-button operatorInputIcon href="https://docs.geoengine.io/operators/rasterstacker.html" target="_blank">
             <mat-icon>help_center</mat-icon>
         </a>
 
         <ng-container operatorInput>
-            <geoengine-multi-layer-selection
-                [types]="inputTypes"
-                formControlName="rasterLayers"
-                [minLength]="2"
-                [maxLength]="8"
-            ></geoengine-multi-layer-selection>
+            <geoengine-multi-layer-selection [types]="inputTypes" [formField]="form.rasterLayers" />
         </ng-container>
 
         <a mat-icon-button operatorParametersIcon href="https://docs.geoengine.io/operators/rasterstacker.html" target="_blank">
@@ -21,22 +16,22 @@
 
         <ng-container operatorParameters>
             <p>Specify handling of band name collisions:</p>
-            <mat-button-toggle-group id="rename-type" [multiple]="false" formControlName="renameBands" (ngModelChange)="updateRenameType()">
-                <mat-button-toggle [value]="RenameBands.Default">Default</mat-button-toggle>
-                <mat-button-toggle [value]="RenameBands.Suffix">Suffix</mat-button-toggle>
-                <mat-button-toggle [value]="RenameBands.Rename">Rename</mat-button-toggle>
+            <mat-button-toggle-group id="rename-type" [multiple]="false" [formField]="form.renameBands">
+                <mat-button-toggle value="default">Default</mat-button-toggle>
+                <mat-button-toggle value="suffix">Suffix</mat-button-toggle>
+                <mat-button-toggle value="rename">Rename</mat-button-toggle>
             </mat-button-toggle-group>
 
-            @if (form.controls.renameBands.value !== RenameBands.Default) {
-                <div formArrayName="renameValues">
-                    @for (control of renameValues.controls; track $index; let i = $index) {
+            @if (model().renameBands !== 'default') {
+                <div>
+                    @for (renameValue of form.renameValues; track $index) {
                         <mat-form-field>
-                            <mat-label>{{ renameHint(i) }} </mat-label>
-                            <input matInput type="text" [formControlName]="i" />
+                            <mat-label>{{ renameHint($index) }} </mat-label>
+                            <input matInput type="text" [formField]="renameValue" />
                         </mat-form-field>
                     }
-                    @if (renameValues.hasError('duplicate')) {
-                        <mat-error>Duplicate Name</mat-error>
+                    @for (error of form.renameValues().errors(); track error.kind) {
+                        <mat-error>{{ error.message }}</mat-error>
                     }
                 </div>
             }
@@ -47,9 +42,9 @@
             </p>
             <mat-form-field>
                 <mat-label>Data Type</mat-label>
-                <mat-select formControlName="dataType">
+                <mat-select [formField]="form.dataType">
                     @for (dataType of outputDataTypes(); track $index) {
-                        <mat-option [value]="dataType[0]"> {{ dataType[0] }} {{ dataType[1] }} </mat-option>
+                        <mat-option [value]="dataType.value"> {{ dataType.value }} {{ dataType.likeLayers }} </mat-option>
                     }
                 </mat-select>
             </mat-form-field>
@@ -61,9 +56,11 @@
                 </p>
                 <mat-form-field>
                     <mat-label>Spatial Reference</mat-label>
-                    <mat-select formControlName="spatialReference">
+                    <mat-select [formField]="form.spatialReference">
                         @for (spatialReference of outputSpatialReferences(); track $index) {
-                            <mat-option [value]="spatialReference[0]"> {{ spatialReference[0] }} {{ spatialReference[1] }} </mat-option>
+                            <mat-option [value]="spatialReference.value">
+                                {{ spatialReference.value }} {{ spatialReference.likeLayers }}
+                            </mat-option>
                         }
                     </mat-select>
                 </mat-form-field>
@@ -76,9 +73,9 @@
                 </p>
                 <mat-form-field>
                     <mat-label>Spatial Grid</mat-label>
-                    <mat-select formControlName="regrid">
+                    <mat-select [formField]="form.regrid">
                         @for (regrid of outputRegrids(); track $index) {
-                            <mat-option [value]="regrid[0]"> {{ regridToString(regrid[0]) }} {{ regrid[1] }} </mat-option>
+                            <mat-option [value]="regrid.value"> {{ regridToString(regrid.value) }} {{ regrid.likeLayers }} </mat-option>
                         }
                     </mat-select>
                 </mat-form-field>
@@ -86,15 +83,17 @@
         </ng-container>
 
         <ng-container layerSpecification>
-            <geoengine-operator-output-name formControlName="name">
-                @if (form.controls.name.errors?.required || form.controls.name.errors?.onlyWhitespace) {
+            <geoengine-operator-output-name [formField]="form.name">
+                @if (form.name().invalid()) {
                     <mat-hint align="end" class="error"> The name must be non-empty. </mat-hint>
                 }
             </geoengine-operator-output-name>
         </ng-container>
 
         <ng-container actions>
-            <button type="submit" mat-flat-button [disabled]="form.invalid || (loading$ | async)">Create</button>
+            <button type="submit" mat-flat-button [disabled]="form().invalid() || form().submitting() || isLoadingMetadata()">
+                Create
+            </button>
         </ng-container>
     </geoengine-operator-dialog-container>
 </form>

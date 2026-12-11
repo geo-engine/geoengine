@@ -4,13 +4,13 @@
             <mat-icon>
                 @switch (layer().symbology.symbologyType) {
                     @case (ST.POINT) {
-                        <geoengine-point-icon [iconStyle]="$any(layer().symbology.iconStyle)"></geoengine-point-icon>
+                        <geoengine-point-icon [iconStyle]="$any(layer().symbology.iconStyle)" />
                     }
                     @case (ST.LINE) {
-                        <geoengine-line-icon [iconStyle]="$any(layer().symbology.iconStyle)"></geoengine-line-icon>
+                        <geoengine-line-icon [iconStyle]="$any(layer().symbology.iconStyle)" />
                     }
                     @case (ST.POLYGON) {
-                        <geoengine-polygon-icon [iconStyle]="$any(layer().symbology.iconStyle)"></geoengine-polygon-icon>
+                        <geoengine-polygon-icon [iconStyle]="$any(layer().symbology.iconStyle)" />
                     }
                 }
             </mat-icon>
@@ -22,7 +22,7 @@
     <!-- Fill Color Legend   -->
     @if (colorBreakPoints) {
         <div>
-            <mat-divider></mat-divider>
+            <mat-divider />
             <div fxLayout="row" fxLayoutAlign="start center" class="heading">
                 <span fxFlex
                     >Fill Colors derived by
@@ -31,17 +31,15 @@
                     </b>
                 </span>
             </div>
-            @for (breakpoint of colorBreakPoints; track breakpoint) {
+            @for (breakpoint of colorBreakPoints; track $index) {
                 <div fxLayout="row" fxLayoutAlign="start center" class="segment">
                     <mat-icon>
                         @switch (layer().symbology.symbologyType) {
                             @case (ST.POINT) {
-                                <geoengine-point-icon [iconStyle]="getPointIconStyle({fillColor: breakpoint.color})"></geoengine-point-icon>
+                                <geoengine-point-icon [iconStyle]="getPointIconStyle({fillColor: breakpoint.color})" />
                             }
                             @case (ST.POLYGON) {
-                                <geoengine-polygon-icon
-                                    [iconStyle]="getPolygonIconStyle({fillColor: breakpoint.color})"
-                                ></geoengine-polygon-icon>
+                                <geoengine-polygon-icon [iconStyle]="getPolygonIconStyle({fillColor: breakpoint.color})" />
                             }
                         }
                     </mat-icon>
@@ -54,7 +52,7 @@
     <!-- Stroke Color Legend   -->
     @if (strokeColorBreakpoints) {
         <div>
-            <mat-divider></mat-divider>
+            <mat-divider />
             <div fxLayout="row" fxLayoutAlign="start center" class="heading">
                 <span fxFlex
                     >Stroke Colors derived by
@@ -63,24 +61,20 @@
                     </b>
                 </span>
             </div>
-            @for (breakpoint of strokeColorBreakpoints; track breakpoint) {
+            @for (breakpoint of strokeColorBreakpoints; track $index) {
                 <div fxLayout="row" fxLayoutAlign="start center" class="segment">
                     <mat-icon>
                         @switch (layer().symbology.symbologyType) {
                             @case (ST.POINT) {
-                                <geoengine-point-icon
-                                    [iconStyle]="getPointIconStyle({strokeWidth: 1, strokeColor: breakpoint.color})"
-                                ></geoengine-point-icon>
+                                <geoengine-point-icon [iconStyle]="getPointIconStyle({strokeWidth: 1, strokeColor: breakpoint.color})" />
                             }
                             @case (ST.POLYGON) {
                                 <geoengine-polygon-icon
                                     [iconStyle]="getPolygonIconStyle({strokeWidth: 1, strokeColor: breakpoint.color})"
-                                ></geoengine-polygon-icon>
+                                />
                             }
                             @case (ST.LINE) {
-                                <geoengine-line-icon
-                                    [iconStyle]="getLineIconStyle({strokeWidth: 1, strokeColor: breakpoint.color})"
-                                ></geoengine-line-icon>
+                                <geoengine-line-icon [iconStyle]="getLineIconStyle({strokeWidth: 1, strokeColor: breakpoint.color})" />
                             }
                         }
                     </mat-icon>
@@ -93,7 +87,7 @@
     <!-- Stroke Width Legend   -->
     @if (strokeWidthAttributeName) {
         <div>
-            <mat-divider></mat-divider>
+            <mat-divider />
             <div fxLayout="row" fxLayoutAlign="start center" class="heading">
                 <span fxFlex>
                     Stroke Width derived by
@@ -111,7 +105,7 @@
     <!-- Radius Legend for ClusteredPointSymbology  -->
     @if (radiusAttributeName === '___radius') {
         <div>
-            <mat-divider></mat-divider>
+            <mat-divider />
             <div fxLayout="row" fxLayoutAlign="start center" class="single-line">
                 @if (radiusAttributeName === '___radius') {
                     <span fxFlex
@@ -125,7 +119,7 @@
     <!-- Radius Legend for PointSymbology -->
     @if (radiusAttributeName && radiusAttributeName !== '___radius') {
         <div>
-            <mat-divider></mat-divider>
+            <mat-divider />
             <div fxLayout="row" fxLayoutAlign="start center" class="heading">
                 <span fxFlex
                     >Radius derived by

@@ -1,21 +1,15 @@
-@if (rasterSymbologyWorkflow) {
-    <geoengine-raster-symbology-editor
-        [symbologyWorkflow]="rasterSymbologyWorkflow"
-        (changedSymbology)="changeRasterSymbology($event)"
-    ></geoengine-raster-symbology-editor>
+@if (rasterSymbologyWorkflow(); as rasterSymbologyWorkflow) {
+    <geoengine-raster-symbology-editor [symbologyWorkflow]="rasterSymbologyWorkflow" (changedSymbology)="changeRasterSymbology($event)" />
 }
 
-@if (vectorSymbologyWorkflow) {
-    <geoengine-vector-symbology-editor
-        [symbologyWorkflow]="vectorSymbologyWorkflow"
-        (changedSymbology)="changeVectorSymbology($event)"
-    ></geoengine-vector-symbology-editor>
+@if (vectorSymbologyWorkflow(); as vectorSymbologyWorkflow) {
+    <geoengine-vector-symbology-editor [symbologyWorkflow]="vectorSymbologyWorkflow" (changedSymbology)="changeVectorSymbology($event)" />
 }
 
 <div class="actions">
-    @if (rasterSymbologyWorkflow) {
-        <button mat-raised-button (click)="resetChanges()" [disabled]="!unappliedChanges">Reset</button>
+    @if (rasterSymbologyWorkflow()) {
+        <button type="button" mat-raised-button (click)="resetChanges()" [disabled]="!unappliedChanges()">Reset</button>
     }
 
-    <button mat-flat-button (click)="applyChanges()" [disabled]="!unappliedChanges">Apply</button>
+    <button type="button" mat-flat-button (click)="applyChanges()" [disabled]="!unappliedChanges()">Apply</button>
 </div>

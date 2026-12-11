@@ -1,8 +1,6 @@
 import {Injectable, Injector, OnDestroy, Signal, computed, effect, inject, signal, untracked} from '@angular/core';
 import OlFeature from 'ol/Feature';
 import OlGeometry from 'ol/geom/Geometry';
-import {combineLatest, firstValueFrom, from, Observable, ReplaySubject} from 'rxjs';
-import {filter, map, mergeMap} from 'rxjs/operators';
 import {
     CollectionItem,
     OGCWFSApi,
@@ -13,17 +11,16 @@ import {
     ProviderLayerId,
     ProcessingGraph,
     ProvenanceEntry,
-    RasterOperator,
     TypedResultDescriptor,
-    VectorOperator,
     ProcessingGraphsApi,
     TypedOperator,
 } from '@geoengine/api-client';
+import {BoundingBox2D as BBoxDict} from '@geoengine/api-client';
 import {
     apiConfigurationWithAccessKey,
     extentToBboxDict,
     HasPlotId,
-    isDefined,
+    Waiters,
     Layer,
     LayerMetadata,
     LayersService,
@@ -45,9 +42,9 @@ import {
     PROJECTS_PROVIDER_ID,
     Session,
     errorMessage,
+    ToDict,
+    UUID,
 } from '@geoengine/common';
-import {BBoxDict, ToDict, UUID} from '../backend/backend.model';
-import {BackendService} from '../backend/backend.service';
 import {CoreConfig} from '../config.service';
 import {MapService} from '../map/map.service';
 import type {TileLoadState} from '../map/tile-loader';
@@ -128,7 +125,6 @@ export class ProjectService implements OnDestroy {
     protected config = inject(CoreConfig);
     protected notificationService = inject(NotificationService);
     protected mapService = inject(MapService);
-    protected backend = inject(BackendService);
     protected userService = inject(UserService);
     protected spatialReferenceService = inject(SpatialReferenceService);
     protected layersService = inject(LayersService);
@@ -138,7 +134,7 @@ export class ProjectService implements OnDestroy {
     private readonly injector = inject(Injector);
 
     /** The current project for the requests that wait until it is loaded */
-    private project$ = new ReplaySubject<Project | undefined>(1);
+    private readonly projectWaiters = new Waiters<Project>();
     private readonly _project = signal<Project | undefined>(undefined);
 
     /** The current project, `undefined` while it loads, e.g., after a login */
@@ -205,7 +201,7 @@ export class ProjectService implements OnDestroy {
         spatialReference: this.spatialReference,
         viewport: this.mapService.viewportSize,
         debounceMs: this.config.DELAYS.DEBOUNCE,
-        wmsBaseUrl: this.backend.wmsBaseUrl,
+        wmsBaseUrl: this.config.wmsBaseUrl,
         wfsApi: computed(() => {
             const sessionToken = this.sessionToken();
             return sessionToken ? new OGCWFSApi(apiConfigurationWithAccessKey(sessionToken)) : new OGCWFSApi();
@@ -257,12 +253,12 @@ export class ProjectService implements OnDestroy {
         });
     }
 
-    // eslint-disable-next-line @typescript-eslint/no-misused-promises
-    async ngOnDestroy(): Promise<void> {
+    ngOnDestroy(): void {
         const temporaryProject = this.temporaryProject;
         this.temporaryProject = undefined;
         if (temporaryProject) {
-            await this.deleteTemporaryProject(temporaryProject);
+            // reports no errors, since the project is only temporary
+            void this.deleteTemporaryProject(temporaryProject);
         }
     }
 
@@ -299,8 +295,8 @@ export class ProjectService implements OnDestroy {
 
         // TODO: solidify default project creation
 
-        const spec: SpatialReferenceSpecification = await firstValueFrom(
-            this.spatialReferenceService.getSpatialReferenceSpecification(this.config.DEFAULTS.PROJECT.PROJECTION),
+        const spec: SpatialReferenceSpecification = await this.spatialReferenceService.getSpatialReferenceSpecification(
+            this.config.DEFAULTS.PROJECT.PROJECTION,
         );
 
         return await this.createProject({
@@ -442,59 +438,47 @@ export class ProjectService implements OnDestroy {
         return await this.processingGraphAPI().loadProcessingGraphHandler({id: processingGraphId});
     }
 
-    getProcessingGraphMetaData(processingGraphId: UUID): Observable<TypedResultDescriptor> {
-        return from(this.processingGraphsService.getMetadata(processingGraphId));
+    async getProcessingGraphMetaData(processingGraphId: UUID): Promise<TypedResultDescriptor> {
+        return await this.processingGraphsService.getMetadata(processingGraphId);
     }
 
-    getProcessingGraphProvenance(processingGraphId: UUID): Observable<Array<ProvenanceEntry>> {
-        return from(this.processingGraphsService.getProvenance(processingGraphId));
+    async getProcessingGraphProvenance(processingGraphId: UUID): Promise<Array<ProvenanceEntry>> {
+        return await this.processingGraphsService.getProvenance(processingGraphId);
     }
 
     /**
      * Determines a common projection for all layers and return their operator with an added a projection if necessary
      */
-    getAutomaticallyProjectedOperatorsFromLayers(layers: Array<Layer>): Observable<Array<TypedOperator>> {
-        const meta: Array<Observable<TypedResultDescriptor>> = layers.map((l) => this.getProcessingGraphMetaData(l.workflowId));
+    async getAutomaticallyProjectedOperatorsFromLayers(layers: Array<Layer>): Promise<Array<TypedOperator>> {
+        const [descriptors, processingGraphs] = await Promise.all([
+            Promise.all(layers.map((l) => this.getProcessingGraphMetaData(l.workflowId))),
+            Promise.all(layers.map((l) => this.getProcessingGraph(l.workflowId))),
+        ]);
+        const srefs = descriptors.map((l) => SpatialReference.fromSrsString(l.spatialReference));
+        const targetSref = getProjectionTarget(srefs);
 
-        return combineLatest(meta).pipe(
-            mergeMap((descriptors: Array<TypedResultDescriptor>) => {
-                const srefs = descriptors.map((l) => SpatialReference.fromSrsString(l.spatialReference));
-                const targetSref = getProjectionTarget(srefs);
+        const projectedOperators: Array<TypedOperator> = [];
+        for (const [i, processingGraph] of processingGraphs.entries()) {
+            if (processingGraph.type === 'Plot') continue;
+            if (srefs[i].srsString === targetSref.srsString) {
+                projectedOperators.push(processingGraph);
+            } else {
+                projectedOperators.push({
+                    type: processingGraph.type,
+                    operator: {
+                        type: 'Reprojection',
+                        params: {
+                            targetSpatialReference: targetSref.srsString,
+                        },
+                        sources: {
+                            source: processingGraph.operator,
+                        },
+                    },
+                });
+            }
+        }
 
-                const workflowsObservable = layers.map((l) => from(this.getProcessingGraph(l.workflowId)));
-
-                return combineLatest(workflowsObservable).pipe(
-                    map((workflows: Array<ProcessingGraph>) => {
-                        const projectedOperators: Array<TypedOperator> = [];
-
-                        for (let i = 0; i < workflows.length; i++) {
-                            const sref: SpatialReference = srefs[i];
-                            const workflow = workflows[i];
-                            if (workflow.type === 'Plot') continue;
-                            const operator: RasterOperator | VectorOperator = workflow.operator;
-                            if (sref.srsString === targetSref.srsString) {
-                                projectedOperators.push(workflow);
-                            } else {
-                                projectedOperators.push({
-                                    type: workflow.type,
-                                    operator: {
-                                        type: 'Reprojection',
-                                        params: {
-                                            targetSpatialReference: targetSref.srsString,
-                                        },
-                                        sources: {
-                                            source: operator,
-                                        },
-                                    },
-                                });
-                            }
-                        }
-
-                        return projectedOperators;
-                    }),
-                );
-            }),
-        );
+        return projectedOperators;
     }
 
     /**
@@ -841,12 +825,14 @@ export class ProjectService implements OnDestroy {
         }
 
         this._project.set(project);
-        this.project$.next(project);
+        if (project) {
+            this.projectWaiters.resolve(project);
+        }
     }
 
     /** The current project once it is loaded, for the requests that change it */
     private async loadedProject(): Promise<Project> {
-        return await firstValueFrom(this.project$.pipe(filter(isDefined)));
+        return untracked(this._project) ?? (await this.projectWaiters.wait());
     }
 
     private addLayerStates(layers: Array<Layer>): void {

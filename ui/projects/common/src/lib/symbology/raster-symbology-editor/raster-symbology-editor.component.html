@@ -1,5 +1,8 @@
-<div class="outer" fxLayout="column">
-    <div fxFlex class="container">
+@if (isLoading()) {
+    <mat-progress-bar mode="indeterminate" />
+}
+@if (isSetUp()) {
+    <div class="container">
         <mat-card>
             <mat-card-header>
                 <mat-card-title-group>
@@ -31,7 +34,7 @@
                     <mat-button-toggle [value]="multiBandType">Multi Band RGB</mat-button-toggle>
                 </mat-button-toggle-group>
 
-                <mat-divider></mat-divider>
+                <mat-divider />
 
                 @if (rasterSymbologyType() === 'singleBand') {
                     <p>Raster band:</p>
@@ -39,7 +42,7 @@
                     <mat-form-field class="band">
                         <mat-label>Band</mat-label>
                         <mat-select [ngModel]="selectedBand()" (ngModelChange)="setSelectedBand($event)">
-                            @for (band of bands(); track band) {
+                            @for (band of bands(); track band.name) {
                                 <mat-option [value]="band">{{ band.name }}</mat-option>
                             }
                         </mat-select>
@@ -55,7 +58,7 @@
                                 (ngModelChange)="setSelectedBand($event, i)"
                                 placeholder="{{ band }} Band"
                             >
-                                @for (band of bands(); track band) {
+                                @for (band of bands(); track band.name) {
                                     <mat-option [value]="band">{{ band.name }}</mat-option>
                                 }
                             </mat-select>
@@ -70,14 +73,13 @@
                 [colorizer]="gradientColorizer"
                 [queryParams]="queryParams()"
                 [workflowId]="symbologyWorkflow().workflowId"
-                [band]="selectedBand()?.name | valueDefault: 'band'"
+                [band]="selectedBand()?.name ?? 'band'"
                 (colorizerChange)="updateColorizer($event)"
-            ></geoengine-raster-gradient-symbology-editor>
+            />
         }
 
         @if (paletteColorizer) {
-            <geoengine-raster-palette-symbology-editor [colorizer]="paletteColorizer" (colorizerChange)="updateColorizer($event)">
-            </geoengine-raster-palette-symbology-editor>
+            <geoengine-raster-palette-symbology-editor [colorizer]="paletteColorizer" (colorizerChange)="updateColorizer($event)" />
         }
 
         @if (multibandColorizer) {
@@ -87,18 +89,18 @@
                 [queryParams]="queryParams()"
                 [workflowId]="symbologyWorkflow().workflowId"
                 [band1]="{
-                    name: getSelectedBand(0)()?.name | valueDefault: '',
+                    name: getSelectedBand(0)()?.name ?? '',
                     index: getSelectedBandIndex(0),
                 }"
                 [band2]="{
-                    name: getSelectedBand(1)()?.name | valueDefault: '',
+                    name: getSelectedBand(1)()?.name ?? '',
                     index: getSelectedBandIndex(1),
                 }"
                 [band3]="{
-                    name: getSelectedBand(2)()?.name | valueDefault: '',
+                    name: getSelectedBand(2)()?.name ?? '',
                     index: getSelectedBandIndex(2),
                 }"
-            ></geoengine-raster-multiband-symbology-editor>
+            />
         }
     </div>
-</div>
+}

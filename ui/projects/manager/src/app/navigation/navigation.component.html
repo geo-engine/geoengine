@@ -3,9 +3,9 @@
         #drawer
         class="sidenav"
         fixedInViewport
-        [attr.role]="(isHandset$ | async) ? 'dialog' : 'navigation'"
-        [mode]="(isHandset$ | async) ? 'over' : 'side'"
-        [opened]="(isHandset$ | async) === false"
+        [attr.role]="isHandset() ? 'dialog' : 'navigation'"
+        [mode]="isHandset() ? 'over' : 'side'"
+        [opened]="!isHandset()"
     >
         <mat-toolbar><img [src]="config.BRANDING.LOGO_URL" class="logo" /></mat-toolbar>
         <mat-nav-list>
@@ -24,13 +24,13 @@
     <mat-sidenav-content>
         @switch (selectedType) {
             @case (NavigationType.Datasets) {
-                <geoengine-manager-datasets></geoengine-manager-datasets>
+                <geoengine-manager-datasets />
             }
             @case (NavigationType.Layers) {
-                <geoengine-manager-layers></geoengine-manager-layers>
+                <geoengine-manager-layers />
             }
             @case (NavigationType.Providers) {
-                <geoengine-manager-providers></geoengine-manager-providers>
+                <geoengine-manager-providers />
             }
         }
     </mat-sidenav-content>

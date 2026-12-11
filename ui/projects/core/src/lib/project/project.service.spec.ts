@@ -1,7 +1,6 @@
 import {Injector, WritableSignal, signal} from '@angular/core';
 import {TestBed} from '@angular/core/testing';
 import moment from 'moment';
-import {NEVER, of} from 'rxjs';
 import {afterEach, beforeEach, describe, expect, it, vi, type Mock} from 'vitest';
 import {Configuration, DefaultConfig, Project as ProjectDict, ProjectsApi, SessionApi} from '@geoengine/api-client';
 import {
@@ -14,13 +13,12 @@ import {
     Time,
     UserService,
     Session,
+    UUID,
 } from '@geoengine/common';
-import {UUID} from '../backend/backend.model';
-import {BackendService} from '../backend/backend.service';
+import {User} from '@geoengine/common';
 import {CoreConfig, DEFAULT_CORE_CONFIG} from '../config.service';
 import {MapService, ViewportSize} from '../map/map.service';
 import {SpatialReferenceService, WGS_84} from '../spatial-references/spatial-reference.service';
-import {User} from '../users/user.model';
 import {Project} from './project.model';
 import {ProjectService} from './project.service';
 
@@ -33,9 +31,6 @@ describe('test project methods in projectService', () => {
     };
     let mapServiceSpy: {
         viewportSize: WritableSignal<ViewportSize>;
-    };
-    let backendSpy: {
-        getWorkflowMetadata: Mock;
     };
     let userServiceSpy: {
         /** stays `undefined`, so that the service loads no starting project, which would replace the project of a test */
@@ -66,9 +61,6 @@ describe('test project methods in projectService', () => {
         };
         mapServiceSpy = {
             viewportSize: signal<ViewportSize>({extent: [0, 0, 100, 100], resolution: 10}),
-        };
-        backendSpy = {
-            getWorkflowMetadata: vi.fn().mockName('BackendService.getWorkflowMetadata'),
         };
         userServiceSpy = {
             session: signal<Session | undefined>(undefined),
@@ -118,25 +110,23 @@ describe('test project methods in projectService', () => {
             Promise.resolve(new api(session.apiConfiguration)),
         );
 
-        spatialReferenceSpy.getSpatialReferenceSpecification.mockReturnValue(
-            of<SpatialReferenceSpecification>(
-                new SpatialReferenceSpecification({
-                    name: 'WGS84',
-                    spatialReference: 'EPSG:4326',
-                    projString: '+proj=longlat +datum=WGS84 +no_defs +type=crs',
-                    extent: {
-                        lowerLeftCoordinate: {
-                            x: -180,
-                            y: -90,
-                        },
-                        upperRightCoordinate: {
-                            x: 180,
-                            y: 90,
-                        },
+        spatialReferenceSpy.getSpatialReferenceSpecification.mockResolvedValue(
+            new SpatialReferenceSpecification({
+                name: 'WGS84',
+                spatialReference: 'EPSG:4326',
+                projString: '+proj=longlat +datum=WGS84 +no_defs +type=crs',
+                extent: {
+                    lowerLeftCoordinate: {
+                        x: -180,
+                        y: -90,
                     },
-                    axisLabels: ['longitude', 'latitude'],
-                }),
-            ),
+                    upperRightCoordinate: {
+                        x: 180,
+                        y: 90,
+                    },
+                },
+                axisLabels: ['longitude', 'latitude'],
+            }),
         );
 
         // for constructor
@@ -144,15 +134,12 @@ describe('test project methods in projectService', () => {
 
         vi.spyOn(SessionApi.prototype, 'sessionProjectHandler').mockResolvedValue(undefined);
 
-        backendSpy.getWorkflowMetadata.mockReturnValue(NEVER); // layer metadata is not of interest here
-
         TestBed.configureTestingModule({
             providers: [
                 ProjectService,
                 {provide: CoreConfig, useValue: DEFAULT_CORE_CONFIG},
                 {provide: NotificationService, useValue: notificationServiceSpy},
                 {provide: MapService, useValue: mapServiceSpy},
-                {provide: BackendService, useValue: backendSpy},
                 {provide: UserService, useValue: userServiceSpy},
                 {provide: SpatialReferenceService, useValue: spatialReferenceSpy},
                 {provide: LayersService, useValue: layersServiceSpy},

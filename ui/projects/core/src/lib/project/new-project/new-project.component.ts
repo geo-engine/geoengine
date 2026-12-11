@@ -1,24 +1,26 @@
-import {AsyncPipe} from '@angular/common';
-import {Component, ChangeDetectionStrategy, AfterViewInit, inject} from '@angular/core';
-import {FormControl, FormGroup, NonNullableFormBuilder, Validators, FormsModule, ReactiveFormsModule} from '@angular/forms';
+import {Component, ChangeDetectionStrategy, inject, signal} from '@angular/core';
+import {form, FormField, FormRoot, required} from '@angular/forms/signals';
 import {MatOption} from '@angular/material/autocomplete';
 import {MatButton} from '@angular/material/button';
-import {MatFormField, MatInput, MatHint} from '@angular/material/input';
+import {MatFormField, MatInput} from '@angular/material/input';
 import {MatSelect} from '@angular/material/select';
-import {BehaviorSubject} from 'rxjs';
-import {first, mergeMap} from 'rxjs/operators';
 import {
     NamedSpatialReference,
     NotificationService,
     SpatialReference,
-    SpatialReferenceSpecification,
     extentToBboxDict,
     FxLayoutDirective,
     FxFlexDirective,
+    GeoEngineError,
 } from '@geoengine/common';
 import {PanelHeaderComponent} from '../../panel/panel-header/panel-header.component';
 import {SpatialReferenceService, WEB_MERCATOR} from '../../spatial-references/spatial-reference.service';
 import {ProjectService} from '../project.service';
+
+interface NewProject {
+    name: string;
+    spatialReference: SpatialReference;
+}
 
 @Component({
     selector: 'geoengine-new-project',
@@ -27,82 +29,72 @@ import {ProjectService} from '../project.service';
     changeDetection: ChangeDetectionStrategy.OnPush,
     imports: [
         PanelHeaderComponent,
-        FormsModule,
-        ReactiveFormsModule,
+        FormField,
+        FormRoot,
         FxLayoutDirective,
         MatFormField,
         FxFlexDirective,
         MatInput,
-        MatHint,
         MatSelect,
         MatOption,
         MatButton,
-        AsyncPipe,
     ],
 })
-export class NewProjectComponent implements AfterViewInit {
-    protected formBuilder = inject(NonNullableFormBuilder);
-    protected projectService = inject(ProjectService);
-    protected notificationService = inject(NotificationService);
-    protected spatialReferenceService = inject(SpatialReferenceService);
+export class NewProjectComponent {
+    protected readonly projectService = inject(ProjectService);
+    protected readonly notificationService = inject(NotificationService);
+    protected readonly spatialReferenceService = inject(SpatialReferenceService);
 
-    spatialReferenceOptions: Array<NamedSpatialReference>;
+    readonly spatialReferenceOptions: Array<NamedSpatialReference> = this.spatialReferenceService.getSpatialReferences();
 
-    form: FormGroup<{name: FormControl<string>; spatialReference: FormControl<SpatialReference>}>;
+    readonly model = signal<NewProject>({
+        name: '',
+        spatialReference: this.projectService.spatialReference() ?? WEB_MERCATOR.spatialReference,
+    });
+    readonly form = form(
+        this.model,
+        (path) => {
+            required(path.name);
+            required(path.spatialReference);
+        },
+        {
+            submission: {
+                action: async (): Promise<undefined> => {
+                    await this.create();
+                    return undefined;
+                },
+            },
+        },
+    );
 
-    created$ = new BehaviorSubject(false);
-
-    constructor() {
-        this.spatialReferenceOptions = this.spatialReferenceService.getSpatialReferences();
-        this.form = this.formBuilder.group({
-            name: this.formBuilder.control(
-                '',
-                Validators.required,
-                // TODO: check for uniqueness
-                // geoengineValidators.uniqueProjectName(this.storageService),
-            ),
-            spatialReference: this.formBuilder.control(
-                this.projectService.spatialReference() ?? WEB_MERCATOR.spatialReference,
-                Validators.required,
-            ),
-        });
-    }
-
-    ngAfterViewInit(): void {
-        setTimeout(() => this.form.updateValueAndValidity());
-    }
+    /** Whether the project was created, which replaces the form with a confirmation. */
+    readonly isCreated = signal(false);
 
     /**
      * Create a new project and switch to it.
      */
-    create(): void {
-        const spatialReference = this.form.controls.spatialReference.value;
+    private async create(): Promise<void> {
+        const {name, spatialReference} = this.model();
         const time = this.projectService.time();
         if (!time) {
             return;
         }
 
-        this.spatialReferenceService
-            .getSpatialReferenceSpecification(spatialReference.srsString)
-            .pipe(
-                first(),
-                mergeMap((spec: SpatialReferenceSpecification) => {
-                    const projectName = this.form.controls.name.value;
-
-                    return this.projectService.createProject({
-                        name: projectName,
-                        description: projectName, // TODO: add description
-                        spatialReference: spec.spatialReference,
-                        bounds: extentToBboxDict(spec.extent),
-                        time,
-                        timeStepDuration: {durationAmount: 1, durationUnit: 'months'},
-                    });
-                }),
-            )
-            .subscribe((project) => {
-                this.projectService.setProject(project);
-                this.created$.next(true);
-                this.notificationService.info(`Created and switched to new project »${project.name}«`);
+        try {
+            const spec = await this.spatialReferenceService.getSpatialReferenceSpecification(spatialReference.srsString);
+            const project = await this.projectService.createProject({
+                name,
+                description: name, // TODO: add description
+                spatialReference: spec.spatialReference,
+                bounds: extentToBboxDict(spec.extent),
+                time,
+                timeStepDuration: {durationAmount: 1, durationUnit: 'months'},
             });
+            this.projectService.setProject(project);
+            this.isCreated.set(true);
+            this.notificationService.info(`Created and switched to new project »${project.name}«`);
+        } catch (error) {
+            this.notificationService.error(await GeoEngineError.toText(error, 'Could not create the project'));
+        }
     }
 }

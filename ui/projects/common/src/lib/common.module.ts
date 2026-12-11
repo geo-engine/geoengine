@@ -65,7 +65,6 @@ import {TimeIntervalInputComponent} from './time/time-interval-input/time-interv
 import {CodeEditorComponent} from './util/components/code-editor.component';
 import {AutocompleteSelectDirective} from './util/directives/autocomplete-select.directive';
 import {FxFlexDirective, FxLayoutAlignDirective, FxLayoutDirective, FxLayoutGapDirective} from './util/directives/flexbox-legacy.directive';
-import {AsyncNumberSanitizer, AsyncStringSanitizer, AsyncValueDefault} from './util/pipes/async-converters.pipe';
 import {BreakpointToCssStringPipe} from './util/pipes/breakpoint-to-css-string.pipe';
 import {
     ColorBreakpointsCssGradientPipe,
@@ -136,9 +135,6 @@ const COMMON_COMPONENTS = [
 ];
 
 const COMMON_PIPES = [
-    AsyncNumberSanitizer,
-    AsyncStringSanitizer,
-    AsyncValueDefault,
     BreakpointToCssStringPipe,
     ColorBreakpointsCssGradientPipe,
     ColorizerCssGradientPipe,

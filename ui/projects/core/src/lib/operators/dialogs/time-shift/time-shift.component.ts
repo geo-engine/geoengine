@@ -1,49 +1,43 @@
-import {AsyncPipe} from '@angular/common';
-import {AfterViewInit, ChangeDetectionStrategy, Component, inject} from '@angular/core';
-import {FormControl, FormGroup, Validators, FormsModule, ReactiveFormsModule} from '@angular/forms';
+import {ChangeDetectionStrategy, Component, computed, inject, signal} from '@angular/core';
+import {form, FormField, FormRoot, hidden, required, validate} from '@angular/forms/signals';
 import {MatOption} from '@angular/material/autocomplete';
 import {MatIconButton, MatButton} from '@angular/material/button';
 import {MatIcon} from '@angular/material/icon';
 import {MatFormField, MatLabel, MatInput, MatHint} from '@angular/material/input';
 import {MatSelect} from '@angular/material/select';
 import {MatSlideToggle} from '@angular/material/slide-toggle';
-import moment from 'moment';
-import {BehaviorSubject, Observable, from} from 'rxjs';
-import {map, mergeMap} from 'rxjs/operators';
-import {ProcessingGraph, RasterOperator, VectorOperator, TimeShiftParameters} from '@geoengine/api-client';
+import moment, {Moment} from 'moment';
+import {TimeGranularity, TimeShiftParameters} from '@geoengine/api-client';
 import {
+    geoengineValidators,
     Layer,
     NotificationService,
     RasterLayer,
-    RasterSymbology,
     ResultTypes,
     Time,
-    VectorLayer,
-    VectorSymbology,
-    geoengineValidators,
+    TimeInputComponent,
     timeStepGranularityOptions,
-    CommonModule,
-    AsyncValueDefault,
-    errorMessage,
+    VectorLayer,
+    GeoEngineError,
 } from '@geoengine/common';
-import {TimeStepGranularityDict} from '../../../backend/backend.model';
 import {PanelHeaderComponent} from '../../../panel/panel-header/panel-header.component';
 import {ProjectService} from '../../../project/project.service';
 import {LayerSelectionComponent} from '../helpers/layer-selection/layer-selection.component';
 import {OperatorDialogContainerComponent} from '../helpers/operator-dialog-container/operator-dialog-container.component';
 import {OperatorOutputNameComponent} from '../helpers/operator-output-name/operator-output-name.component';
 
-type TimeShiftFormType = 'relative' | 'absolute';
+type TimeShiftType = TimeShiftParameters['type'];
 
-interface TimeShiftForm {
-    name: FormControl<string>;
-    source: FormControl<Layer | undefined>;
-    type: FormControl<TimeShiftFormType>;
-    // for absolute
-    timeInterval: FormGroup<{start: FormControl<moment.Moment>; end: FormControl<moment.Moment>; timeAsPoint: FormControl<boolean>}>;
-    // for relative
-    granularity: FormControl<TimeStepGranularityDict>;
-    value: FormControl<number>;
+interface TimeShiftModel {
+    source: Layer | null;
+    type: TimeShiftType;
+    /** for `absolute` */
+    timeInterval: {start: Moment; end: Moment; timeAsPoint: boolean};
+    /** for `relative` */
+    granularity: TimeGranularity;
+    /** for `relative` */
+    value: number | null;
+    name: string;
 }
 
 @Component({
@@ -53,8 +47,8 @@ interface TimeShiftForm {
     changeDetection: ChangeDetectionStrategy.OnPush,
     imports: [
         PanelHeaderComponent,
-        FormsModule,
-        ReactiveFormsModule,
+        FormRoot,
+        FormField,
         OperatorDialogContainerComponent,
         MatIconButton,
         MatIcon,
@@ -65,217 +59,115 @@ interface TimeShiftForm {
         MatOption,
         MatInput,
         MatHint,
-        CommonModule,
+        TimeInputComponent,
         MatSlideToggle,
         OperatorOutputNameComponent,
         MatButton,
-        AsyncPipe,
-        AsyncValueDefault,
     ],
 })
-export class TimeShiftComponent implements AfterViewInit {
+export class TimeShiftComponent {
     private readonly projectService = inject(ProjectService);
     private readonly notificationService = inject(NotificationService);
 
     readonly inputTypes = [ResultTypes.RASTER, ...ResultTypes.VECTOR_TYPES];
 
-    readonly timeGranularityOptions: Array<TimeStepGranularityDict> = timeStepGranularityOptions;
-    readonly defaultTimeGranularity: TimeStepGranularityDict = 'months';
+    readonly timeGranularityOptions: Array<TimeGranularity> = timeStepGranularityOptions;
 
-    readonly defaultTimeShiftType: TimeShiftFormType = 'relative';
+    readonly model = signal<TimeShiftModel>({
+        source: null,
+        type: 'relative',
+        timeInterval: {start: moment.utc('2014-01-01'), end: moment.utc('2014-01-01'), timeAsPoint: true},
+        granularity: 'months',
+        value: -1,
+        name: 'Time Shift',
+    });
+    readonly form = form(
+        this.model,
+        (path) => {
+            required(path.source);
+            required(path.type);
 
-    readonly loading$ = new BehaviorSubject<boolean>(false);
-
-    form: FormGroup<TimeShiftForm>;
-    disallowSubmit: Observable<boolean>;
-
-    constructor() {
-        const form = new FormGroup<TimeShiftForm>({
-            name: new FormControl('Time Shift', {
-                validators: [Validators.required, geoengineValidators.notOnlyWhitespace],
-                nonNullable: true,
-            }),
-            source: new FormControl<Layer | undefined>(undefined, {validators: Validators.required, nonNullable: true}),
-            type: new FormControl<TimeShiftFormType>('relative', {validators: Validators.required, nonNullable: true}),
-            granularity: new FormControl(this.defaultTimeGranularity, {validators: Validators.required, nonNullable: true}),
-            value: new FormControl(-1, {
-                validators: [Validators.required, geoengineValidators.notZero, Validators.pattern(/^-?\d+$/)],
-                nonNullable: true,
-            }),
-            timeInterval: new FormGroup(
-                {
-                    start: new FormControl(moment.utc('2014-01-01'), {validators: Validators.required, nonNullable: true}),
-                    end: new FormControl(moment.utc('2014-01-01'), {validators: Validators.required, nonNullable: true}),
-                    timeAsPoint: new FormControl(true, {validators: Validators.required, nonNullable: true}),
-                },
-                {validators: geoengineValidators.startBeforeEndValidator},
-            ),
-        });
-        this.form = form;
-        this.disallowSubmit = this.form.statusChanges.pipe(map((status) => status !== 'VALID'));
-    }
-
-    ngAfterViewInit(): void {
-        setTimeout(() => {
-            this.form.updateValueAndValidity();
-            this.form.controls['source'].updateValueAndValidity();
-        });
-    }
-
-    changeShiftType(type: TimeShiftFormType): void {
-        if (type === 'relative') {
-            this.changeToRelative();
-        } else if (type === 'absolute') {
-            this.changeToAbsolute();
-        }
-    }
-
-    changeToRelative(): void {
-        this.form.controls['type'].setValue('relative');
-
-        this.form.controls['granularity'].enable();
-        this.form.controls['value'].enable();
-
-        this.form.controls['timeInterval'].disable();
-    }
-
-    changeToAbsolute(): void {
-        this.form.controls['type'].setValue('absolute');
-
-        this.form.controls['granularity'].disable();
-        this.form.controls['value'].disable();
-
-        this.form.controls['timeInterval'].enable();
-    }
-
-    add(): void {
-        if (this.loading$.value) {
-            return; // don't add while loading
-        }
-
-        const sourceLayer: Layer | undefined = this.form.controls['source'].value;
-
-        if (!sourceLayer) {
-            return; // should be captured by form validation
-        }
-
-        const outputName: string = this.form.controls['name'].value;
-        const type: TimeShiftFormType = this.form.controls['type'].value;
-
-        let params: TimeShiftParameters;
-
-        if (type === 'absolute') {
-            const timeInput = this.form.controls['timeInterval'].value;
-
-            let time: Time;
-            if (timeInput.timeAsPoint) {
-                time = new Time(timeInput.start);
-            } else {
-                time = new Time(timeInput.start, timeInput.end);
-            }
-
-            params = {
-                type,
-                timeInterval: time.toDict(),
-            };
-        } else if (type === 'relative') {
-            params = {
-                type,
-                granularity: this.form.controls['granularity'].value,
-                value: this.form.controls['value'].value,
-            };
-        } else {
-            // eslint-disable-next-line @typescript-eslint/restrict-template-expressions
-            throw Error(`Invalid time shift type ${type}`);
-        }
-
-        let layerType: 'Vector' | 'Raster';
-        if (sourceLayer.layerType === 'raster') {
-            layerType = 'Raster';
-        } else if (sourceLayer.layerType === 'vector') {
-            layerType = 'Vector';
-        } else {
-            // eslint-disable-next-line @typescript-eslint/restrict-template-expressions
-            throw Error(`Invalid layer type ${sourceLayer.layerType}`);
-        }
-
-        this.loading$.next(true);
-
-        from(this.projectService.getProcessingGraph(sourceLayer.workflowId))
-            .pipe(
-                mergeMap((inputWorkflow: ProcessingGraph) => {
-                    if (inputWorkflow.type === 'Raster') {
-                        const sourceOperator: RasterOperator = inputWorkflow.operator;
-
-                        return from(
-                            this.projectService.registerProcessingGraph({
-                                type: 'Raster',
-                                operator: {
-                                    type: 'TimeShift',
-                                    params,
-                                    sources: {
-                                        source: sourceOperator,
-                                    },
-                                },
-                            }),
-                        );
-                    }
-
-                    if (inputWorkflow.type === 'Vector') {
-                        const sourceOperator: VectorOperator = inputWorkflow.operator;
-
-                        return from(
-                            this.projectService.registerProcessingGraph({
-                                type: 'Vector',
-                                operator: {
-                                    type: 'TimeShift',
-                                    params,
-                                    sources: {
-                                        source: sourceOperator,
-                                    },
-                                },
-                            }),
-                        );
-                    }
-
-                    throw new Error(`Invalid processing graph type ${inputWorkflow.type}.`);
-                }),
-                mergeMap((workflowId: string) => {
-                    if (layerType === 'Vector') {
-                        return this.projectService.addLayer(
-                            new VectorLayer({
-                                processingGraphId: workflowId,
-                                name: outputName,
-                                symbology: sourceLayer.symbology as VectorSymbology,
-                                isLegendVisible: false,
-                                isVisible: true,
-                            }),
-                        );
-                    } else if (layerType === 'Raster') {
-                        return this.projectService.addLayer(
-                            new RasterLayer({
-                                processingGraphId: workflowId,
-                                name: outputName,
-                                symbology: sourceLayer.symbology as RasterSymbology,
-                                isLegendVisible: false,
-                                isVisible: true,
-                            }),
-                        );
-                    } else {
-                        // eslint-disable-next-line @typescript-eslint/restrict-template-expressions
-                        throw Error(`Invalid layer type ${layerType}`);
-                    }
-                }),
-            )
-            .subscribe({
-                next: () => {
-                    // success
-                    this.loading$.next(false);
-                },
-                error: (error) => {
-                    this.notificationService.error(errorMessage(error));
-                    this.loading$.next(false);
-                },
+            hidden(path.granularity, (ctx) => ctx.valueOf(path.type) !== 'relative');
+            required(path.granularity);
+            hidden(path.value, (ctx) => ctx.valueOf(path.type) !== 'relative');
+            required(path.value);
+            validate(path.value, ({value}) => {
+                const step = value();
+                if (step === null) return null;
+                if (step === 0) return {kind: 'valueIsZero', message: 'The step size must not be zero.'};
+                return Number.isInteger(step) ? null : {kind: 'notAnInteger', message: 'The step size must be an integer.'};
             });
+
+            hidden(path.timeInterval, (ctx) => ctx.valueOf(path.type) !== 'absolute');
+            validate(path.timeInterval, ({value}) => {
+                const {start, end, timeAsPoint} = value();
+                return timeAsPoint || start.isBefore(end) ? null : {kind: 'startNotBeforeEnd'};
+            });
+
+            required(path.name);
+            geoengineValidators.notOnlyWhitespace(path.name);
+        },
+        {submission: {action: async (): Promise<void> => this.add()}},
+    );
+
+    readonly nameSuggestion = computed(() => {
+        const source = this.model().source;
+        return source ? `Time Shift of ${source.name}` : '';
+    });
+
+    async add(): Promise<void> {
+        const {source, name} = this.model();
+        const params = this.timeShiftParams();
+        if (!source || !params) return;
+
+        try {
+            const inputWorkflow = await this.projectService.getProcessingGraph(source.workflowId);
+
+            if (inputWorkflow.type === 'Raster' && source instanceof RasterLayer) {
+                const workflowId = await this.projectService.registerProcessingGraph({
+                    type: 'Raster',
+                    operator: {type: 'TimeShift', params, sources: {source: inputWorkflow.operator}},
+                });
+                await this.projectService.addLayer(
+                    new RasterLayer({
+                        processingGraphId: workflowId,
+                        name,
+                        symbology: source.symbology,
+                        isLegendVisible: false,
+                        isVisible: true,
+                    }),
+                );
+            } else if (inputWorkflow.type === 'Vector' && source instanceof VectorLayer) {
+                const workflowId = await this.projectService.registerProcessingGraph({
+                    type: 'Vector',
+                    operator: {type: 'TimeShift', params, sources: {source: inputWorkflow.operator}},
+                });
+                await this.projectService.addLayer(
+                    new VectorLayer({
+                        processingGraphId: workflowId,
+                        name,
+                        symbology: source.symbology,
+                        isLegendVisible: false,
+                        isVisible: true,
+                    }),
+                );
+            } else {
+                throw new Error(`Invalid processing graph type ${inputWorkflow.type}.`);
+            }
+        } catch (error) {
+            this.notificationService.error(await GeoEngineError.toText(error, 'Could not add the layer'));
+        }
+    }
+
+    private timeShiftParams(): TimeShiftParameters | undefined {
+        const {type, timeInterval, granularity, value} = this.model();
+        switch (type) {
+            case 'absolute': {
+                const time = timeInterval.timeAsPoint ? new Time(timeInterval.start) : new Time(timeInterval.start, timeInterval.end);
+                return {type, timeInterval: time.toDict()};
+            }
+            case 'relative':
+                return value === null ? undefined : {type, granularity, value};
+        }
     }
 }

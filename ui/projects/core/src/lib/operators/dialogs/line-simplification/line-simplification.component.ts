@@ -1,35 +1,23 @@
-import {AsyncPipe} from '@angular/common';
-import {ChangeDetectionStrategy, Component, OnInit, inject} from '@angular/core';
-import {FormBuilder, FormControl, FormGroup, Validators, FormsModule, ReactiveFormsModule} from '@angular/forms';
+import {ChangeDetectionStrategy, Component, computed, inject, signal} from '@angular/core';
+import {form, FormField, FormRoot, required} from '@angular/forms/signals';
 import {MatOption} from '@angular/material/autocomplete';
 import {MatIconButton, MatButton} from '@angular/material/button';
-import {MatCheckbox} from '@angular/material/checkbox';
 import {MatIcon} from '@angular/material/icon';
 import {MatFormField, MatLabel, MatInput, MatHint} from '@angular/material/input';
 import {MatSelect} from '@angular/material/select';
-import {BehaviorSubject, from} from 'rxjs';
-import {mergeMap} from 'rxjs/operators';
-import {ProcessingGraph, VectorOperator} from '@geoengine/api-client';
-import {
-    Layer,
-    NotificationService,
-    ResultTypes,
-    VectorLayer,
-    geoengineValidators,
-    AsyncValueDefault,
-    errorMessage,
-} from '@geoengine/common';
+import {LineSimplificationAlgorithm, VectorOperator} from '@geoengine/api-client';
+import {geoengineValidators, Layer, NotificationService, ResultTypes, VectorLayer, GeoEngineError} from '@geoengine/common';
 import {PanelHeaderComponent} from '../../../panel/panel-header/panel-header.component';
 import {ProjectService} from '../../../project/project.service';
 import {LayerSelectionComponent} from '../helpers/layer-selection/layer-selection.component';
 import {OperatorDialogContainerComponent} from '../helpers/operator-dialog-container/operator-dialog-container.component';
 import {OperatorOutputNameComponent} from '../helpers/operator-output-name/operator-output-name.component';
 
-interface LineSimplificationForm {
-    name: FormControl<string>;
-    layer: FormControl<Layer | undefined>;
-    algorithm: FormControl<'douglasPeucker' | 'visvalingam'>;
-    epsilon: FormControl<number | undefined>;
+interface LineSimplificationModel {
+    layer: Layer | null;
+    algorithm: LineSimplificationAlgorithm;
+    epsilon: number | null;
+    name: string;
 }
 
 /**
@@ -42,8 +30,8 @@ interface LineSimplificationForm {
     changeDetection: ChangeDetectionStrategy.OnPush,
     imports: [
         PanelHeaderComponent,
-        FormsModule,
-        ReactiveFormsModule,
+        FormRoot,
+        FormField,
         OperatorDialogContainerComponent,
         MatIconButton,
         MatIcon,
@@ -52,103 +40,64 @@ interface LineSimplificationForm {
         MatLabel,
         MatSelect,
         MatOption,
-        MatCheckbox,
         MatInput,
         MatHint,
         OperatorOutputNameComponent,
         MatButton,
-        AsyncPipe,
-        AsyncValueDefault,
     ],
 })
-export class LineSimplificationComponent implements OnInit {
+export class LineSimplificationComponent {
     private readonly projectService = inject(ProjectService);
     private readonly notificationService = inject(NotificationService);
-    private readonly formBuilder = inject(FormBuilder);
-
-    selected = new FormControl(0, {validators: [Validators.required], nonNullable: true});
 
     readonly inputTypes = [ResultTypes.LINES, ResultTypes.POLYGONS];
 
-    readonly form: FormGroup<LineSimplificationForm>;
+    readonly model = signal<LineSimplificationModel>({layer: null, algorithm: 'douglasPeucker', epsilon: 1.0, name: ''});
+    readonly form = form(
+        this.model,
+        (path) => {
+            required(path.layer);
+            required(path.algorithm);
+            required(path.epsilon);
+            geoengineValidators.largerThan(path.epsilon, 0);
+            required(path.name);
+            geoengineValidators.notOnlyWhitespace(path.name);
+        },
+        {submission: {action: async (): Promise<void> => this.add()}},
+    );
 
-    readonly loading$ = new BehaviorSubject<boolean>(false);
+    readonly nameSuggestion = computed(() => {
+        const layer = this.model().layer;
+        return layer ? `Simplified ${layer.name}` : '';
+    });
 
-    constructor() {
-        this.form = new FormGroup<LineSimplificationForm>({
-            name: this.formBuilder.nonNullable.control<string>('', [Validators.required, geoengineValidators.notOnlyWhitespace]),
-            layer: this.formBuilder.nonNullable.control<Layer | undefined>(undefined, [Validators.required]),
-            algorithm: this.formBuilder.nonNullable.control<'douglasPeucker' | 'visvalingam'>('douglasPeucker', [Validators.required]),
-            epsilon: this.formBuilder.nonNullable.control<number | undefined>(1.0, [geoengineValidators.largerThan(0)]),
-        });
-    }
+    async add(): Promise<void> {
+        const {layer, algorithm, epsilon, name} = this.model();
+        if (!(layer instanceof VectorLayer) || epsilon === null) return;
 
-    ngOnInit(): void {
-        // Necessary for having an emitted value for the layer, which is used for the name suggestion in the template
-        setTimeout(() => {
-            this.form.controls.layer.updateValueAndValidity();
-        });
-    }
-
-    epsilonChecked(autoEpsilon: boolean): void {
-        if (autoEpsilon) {
-            this.form.controls.epsilon.setValue(undefined);
-        } else {
-            this.form.controls.epsilon.setValue(1.0);
-        }
-    }
-
-    add(): void {
-        if (this.loading$.value) {
-            return; // don't add while loading
-        }
-
-        const vectorLayer = this.form.controls.layer.value as VectorLayer;
-        const layerName: string = this.form.controls.name.value;
-        const algorithm: 'douglasPeucker' | 'visvalingam' = this.form.controls.algorithm.value;
-        const epsilon: number | undefined = this.form.controls.epsilon.value;
-
-        this.loading$.next(true);
-
-        from(this.projectService.getProcessingGraph(vectorLayer.workflowId))
-            .pipe(
-                mergeMap((sourceWorkflow: ProcessingGraph) => {
-                    const workflow: ProcessingGraph = {
-                        type: 'Vector',
-                        operator: {
-                            type: 'LineSimplification',
-                            params: {
-                                algorithm,
-                                epsilon: epsilon ?? 1.0,
-                            },
-                            sources: {
-                                vector: sourceWorkflow.operator as VectorOperator,
-                            },
-                        },
-                    };
-                    return from(this.projectService.registerProcessingGraph(workflow));
-                }),
-                mergeMap((workflowId) =>
-                    this.projectService.addLayer(
-                        new VectorLayer({
-                            processingGraphId: workflowId,
-                            name: layerName,
-                            symbology: vectorLayer.symbology,
-                            isLegendVisible: false,
-                            isVisible: true,
-                        }),
-                    ),
-                ),
-            )
-            .subscribe({
-                next: () => {
-                    // success
-                    this.loading$.next(false);
-                },
-                error: (error) => {
-                    this.notificationService.error(errorMessage(error));
-                    this.loading$.next(false);
+        try {
+            const sourceWorkflow = await this.projectService.getProcessingGraph(layer.workflowId);
+            const workflowId = await this.projectService.registerProcessingGraph({
+                type: 'Vector',
+                operator: {
+                    type: 'LineSimplification',
+                    params: {algorithm, epsilon},
+                    sources: {
+                        vector: sourceWorkflow.operator as VectorOperator,
+                    },
                 },
             });
+            await this.projectService.addLayer(
+                new VectorLayer({
+                    processingGraphId: workflowId,
+                    name,
+                    symbology: layer.symbology,
+                    isLegendVisible: false,
+                    isVisible: true,
+                }),
+            );
+        } catch (error) {
+            this.notificationService.error(await GeoEngineError.toText(error, 'Could not add the layer'));
+        }
     }
 }

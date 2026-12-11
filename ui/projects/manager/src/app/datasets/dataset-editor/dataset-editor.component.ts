@@ -1,5 +1,15 @@
-import {AsyncPipe} from '@angular/common';
-import {ChangeDetectorRef, Component, effect, inject, input, linkedSignal, output, viewChild, ChangeDetectionStrategy} from '@angular/core';
+import {
+    ChangeDetectorRef,
+    Component,
+    effect,
+    inject,
+    input,
+    linkedSignal,
+    output,
+    signal,
+    viewChild,
+    ChangeDetectionStrategy,
+} from '@angular/core';
 import {
     AbstractControl,
     FormControl,
@@ -16,7 +26,6 @@ import {MatChipInput, MatChipGrid, MatChipRow, MatChipRemove} from '@angular/mat
 import {MatIcon} from '@angular/material/icon';
 import {MatFormField, MatLabel, MatInput, MatError} from '@angular/material/input';
 import {MatSnackBar} from '@angular/material/snack-bar';
-import {BehaviorSubject} from 'rxjs';
 import {Dataset, DatasetListing, GdalMetaDataList, MetaDataDefinition, OgrMetaData, TypedResultDescriptor} from '@geoengine/api-client';
 import {
     ConfirmationService,
@@ -29,10 +38,9 @@ import {
     WHITE,
     ProcessingGraphsService,
     createVectorSymbology as createDefaultVectorSymbology,
-    errorToText,
     geoengineValidators,
-    AsyncValueDefault,
     CodeEditorComponent,
+    GeoEngineError,
 } from '@geoengine/common';
 import {AppConfig} from '../../app-config.service';
 import {PermissionsComponent} from '../../permissions/permissions.component';
@@ -81,8 +89,6 @@ export interface DatasetForm {
         RasterResultDescriptorComponent,
         VectorResultDescriptorComponent,
         PermissionsComponent,
-        AsyncPipe,
-        AsyncValueDefault,
         CodeEditorComponent,
     ],
 })
@@ -111,7 +117,7 @@ export class DatasetEditorComponent {
     dataset?: Dataset;
     form: FormGroup<DatasetForm> = this.placeholderForm();
 
-    datasetWorkflowId$ = new BehaviorSubject<UUID | undefined>(undefined);
+    readonly datasetWorkflowId = signal<UUID | undefined>(undefined);
 
     rasterSymbology?: RasterSymbology = undefined;
     vectorSymbology?: VectorSymbology = undefined;
@@ -131,7 +137,7 @@ export class DatasetEditorComponent {
         this.dataset = await this.datasetsService.getDataset(datasetListing.name);
         this.setUpForm(this.dataset);
         const workflowId = await this.getWorkflowId(this.dataset);
-        this.datasetWorkflowId$.next(workflowId);
+        this.datasetWorkflowId.set(workflowId);
         this.setUpColorizer(this.dataset);
 
         const loadingInfo = await this.datasetsService.getLoadingInfo(this.dataset.name);
@@ -172,7 +178,7 @@ export class DatasetEditorComponent {
             this.snackBar.open('Dataset successfully updated.', 'Close', {duration: this.config.DEFAULTS.SNACKBAR_DURATION});
             this.form.markAsPristine();
         } catch (error) {
-            const errorMessage = await errorToText(error, 'Updating dataset failed.');
+            const errorMessage = await GeoEngineError.toText(error, 'Updating dataset failed.');
             this.snackBar.open(errorMessage, 'Close', {panelClass: ['error-snackbar']});
         }
     }
@@ -206,18 +212,16 @@ export class DatasetEditorComponent {
 
     async saveProvenance(): Promise<void> {
         const provenanceComponent = this.provenanceComponent();
-        if (!provenanceComponent.form.valid) {
-            return;
-        }
+        if (!provenanceComponent.form().valid()) return;
 
         const provenance = provenanceComponent.getProvenance();
 
         try {
             await this.datasetsService.updateProvenance(this.datasetListing().name, provenance);
             this.snackBar.open('Dataset provenance successfully updated.', 'Close', {duration: this.config.DEFAULTS.SNACKBAR_DURATION});
-            provenanceComponent.form.markAsPristine();
+            provenanceComponent.form().reset();
         } catch (error) {
-            const errorMessage = await errorToText(error, 'Updating dataset provenance failed.');
+            const errorMessage = await GeoEngineError.toText(error, 'Updating dataset provenance failed.');
             this.snackBar.open(errorMessage, 'Close', {panelClass: ['error-snackbar']});
         }
     }
@@ -251,7 +255,7 @@ export class DatasetEditorComponent {
             this.snackBar.open('Dataset successfully deleted.', 'Close', {duration: this.config.DEFAULTS.SNACKBAR_DURATION});
             this.datasetDeleted.emit(undefined);
         } catch (error) {
-            const errorMessage = await errorToText(error, 'Deleting dataset failed.');
+            const errorMessage = await GeoEngineError.toText(error, 'Deleting dataset failed.');
             this.snackBar.open(errorMessage, 'Close', {panelClass: ['error-snackbar']});
         }
     }
@@ -304,7 +308,7 @@ export class DatasetEditorComponent {
                 gdalMetadataListComponent.form.markAsPristine();
             }
         } catch (error) {
-            const errorMessage = await errorToText(error, 'Updating dataset loading information failed.');
+            const errorMessage = await GeoEngineError.toText(error, 'Updating dataset loading information failed.');
             this.snackBar.open(errorMessage, 'Close', {panelClass: ['error-snackbar']});
         }
     }

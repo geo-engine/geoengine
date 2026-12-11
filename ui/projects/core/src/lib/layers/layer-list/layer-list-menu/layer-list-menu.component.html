@@ -1,4 +1,5 @@
 <button
+    type="button"
     class="menu-btn"
     mat-icon-button
     [matMenuTriggerFor]="layerListMenu"
@@ -13,20 +14,20 @@
 <!-- TODO: use default font size for layer menu -->
 <mat-menu #layerListMenu="matMenu">
     @if (mapIsGrid()) {
-        <button mat-menu-item (click)="mapService.setGrid(false)">
+        <button type="button" mat-menu-item (click)="mapService.setGrid(false)">
             <mat-icon>aspect_ratio</mat-icon>
             <span class="mat-body-medium">Switch to Mono Map View</span>
         </button>
     } @else {
-        <button mat-menu-item (click)="mapService.setGrid(true)">
+        <button type="button" mat-menu-item (click)="mapService.setGrid(true)">
             <mat-icon>view_module</mat-icon>
             <span class="mat-body-medium">Switch to Grid View</span>
         </button>
     }
 
-    <button mat-menu-item (click)="projectService.clearLayers()">
+    <button type="button" mat-menu-item (click)="projectService.clearLayers()">
         <mat-icon>delete_sweep</mat-icon>
         <span class="mat-body-medium">Remove All Layers</span>
     </button>
-    <ng-content select=".menu-buttons"></ng-content>
+    <ng-content select=".menu-buttons" />
 </mat-menu>

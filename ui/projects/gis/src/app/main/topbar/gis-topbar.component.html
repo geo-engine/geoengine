@@ -5,25 +5,21 @@
         <div class="divider"></div>
     }
 
-    <geoengine-small-time-interaction [showSteps]="!isMinimal()"></geoengine-small-time-interaction>
+    <geoengine-small-time-interaction [showSteps]="!isMinimal()" />
 
-    <geoengine-topbar-search
-        class="search"
-        [operators]="navigation().operators"
-        [isInputVisible]="isSearchInputVisible()"
-    ></geoengine-topbar-search>
+    <geoengine-topbar-search class="search" [operators]="navigation().operators" [isInputVisible]="isSearchInputVisible()" />
 
     @if (areToolsCollapsed()) {
-        <geoengine-navigation class="tools" [buttons]="navigation().menuButtons()" [collapsed]="true"></geoengine-navigation>
+        <geoengine-navigation class="tools" [buttons]="navigation().menuButtons()" [collapsed]="true" />
     } @else {
-        <geoengine-navigation class="tools" [buttons]="navigation().toolButtons()" [labelled]="areToolsLabelled()"></geoengine-navigation>
+        <geoengine-navigation class="tools" [buttons]="navigation().toolButtons()" [labelled]="areToolsLabelled()" />
 
-        <geoengine-navigation class="utilities" [buttons]="navigation().utilityButtons"></geoengine-navigation>
+        <geoengine-navigation class="utilities" [buttons]="navigation().utilityButtons" />
     }
 
     <!-- the workspace and the account belong together -->
     <div class="workspace-pill">
-        <geoengine-navigation class="account" [buttons]="navigation().accountButtons"></geoengine-navigation>
+        <geoengine-navigation class="account" [buttons]="navigation().accountButtons" />
     </div>
 
     @if (config.BRANDING.HOMEPAGE; as homepage) {

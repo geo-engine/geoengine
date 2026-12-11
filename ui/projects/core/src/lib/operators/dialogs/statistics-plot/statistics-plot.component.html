@@ -7,7 +7,7 @@
         </a>
 
         <ng-container operatorInput>
-            <geoengine-layer-selection [types]="allowedLayerTypes" [formField]="form.layer"></geoengine-layer-selection>
+            <geoengine-layer-selection [types]="allowedLayerTypes" [formField]="form.layer" />
         </ng-container>
 
         <a mat-icon-button operatorParametersIcon href="https://docs.geoengine.io/plots/statistics.html" target="_blank">
@@ -18,10 +18,7 @@
             @if (isVectorLayer()) {
                 <div>
                     <div fxLayout="row">
-                        <geoengine-dialog-section-heading
-                            title="Attribute Selection"
-                            subtitle="Please select the attributes."
-                        ></geoengine-dialog-section-heading>
+                        <geoengine-dialog-section-heading title="Attribute Selection" subtitle="Please select the attributes." />
                         <div fxFlex fxLayout="row" fxLayoutAlign="end">
                             <button type="button" (click)="addColumn()" mat-button>
                                 <mat-icon>add_circle_outline</mat-icon>
@@ -33,12 +30,12 @@
                             <div class="attributeRow" fxLayout="row" fxFlex>
                                 <mat-form-field>
                                     <mat-select placeholder="Attribute" [formField]="column">
-                                        @for (attribute of attributes.value(); track attribute) {
+                                        @for (attribute of attributes(); track attribute) {
                                             <mat-option [value]="attribute">{{ attribute }}</mat-option>
                                         }
                                     </mat-select>
                                 </mat-form-field>
-                                @if (form.columnNames.length > 1) {
+                                @if ($count > 1) {
                                     <button type="button" (click)="removeColumn(i)" mat-button>
                                         <mat-icon>remove_circle_outline</mat-icon>
                                     </button>

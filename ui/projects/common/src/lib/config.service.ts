@@ -85,6 +85,16 @@ export class CommonConfig {
         return this.config.API_URL;
     }
 
+    /** The base URL of the WMS of the backend, without the processing graph id. */
+    get wmsBaseUrl(): string {
+        return `${this.API_URL}/wms`;
+    }
+
+    /** The base URL of the OGC API of the backend, without the data connector id. */
+    get ogcApiBaseUrl(): string {
+        return `${this.API_URL}/ogc`;
+    }
+
     get BRANDING(): Branding {
         return this.config.BRANDING;
     }

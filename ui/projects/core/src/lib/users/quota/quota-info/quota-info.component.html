@@ -8,7 +8,7 @@
         <span class="value">{{ sessionQuota.used }}</span>
     </span>
     <span class="sync">
-        <button mat-icon-button (click)="refreshQuota()"><mat-icon>sync</mat-icon></button>
+        <button type="button" mat-icon-button (click)="refreshQuota()"><mat-icon>sync</mat-icon></button>
     </span>
 } @else {
     <p>No quota information available.</p>

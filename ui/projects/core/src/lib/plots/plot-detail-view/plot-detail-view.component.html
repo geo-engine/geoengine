@@ -7,7 +7,7 @@
             <em>{{ error.message }}</em>
         </p>
     } @else if (!data) {
-        <mat-progress-bar mode="indeterminate"></mat-progress-bar>
+        <mat-progress-bar mode="indeterminate" />
     } @else {
         @switch (data.outputFormat) {
             @case ('ImagePng') {
@@ -17,7 +17,7 @@
                 <pre>{{ data.data | json }}</pre>
             }
             @case ('JsonVega') {
-                <geoengine-vega-viewer [chartData]="data.data" [width]="maxWidth()" [height]="maxHeight()"></geoengine-vega-viewer>
+                <geoengine-vega-viewer [chartData]="vegaChartData()" [width]="maxWidth()" [height]="maxHeight()" />
             }
             @default {
                 <pre>{{ data.data }}</pre>

@@ -1,5 +1,5 @@
-import {HttpErrorResponse} from '@angular/common/http';
 import {Quota as QuotaDict} from '@geoengine/api-client';
+import {GeoEngineError} from '../util/errors';
 
 /**
  * This class represents a geo engine user.
@@ -26,7 +26,8 @@ export class User {
  */
 export interface BackendStatus {
     available: boolean;
-    httpError?: HttpErrorResponse;
+    /** Why the backend is not available, for the user to see */
+    error?: GeoEngineError;
     initial?: boolean;
 }
 

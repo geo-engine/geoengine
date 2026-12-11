@@ -1,26 +1,14 @@
-import {ChangeDetectionStrategy, Component, OnDestroy, inject} from '@angular/core';
-import {
-    AbstractControl,
-    FormArray,
-    FormBuilder,
-    FormControl,
-    FormGroup,
-    ValidationErrors,
-    ValidatorFn,
-    Validators,
-    FormsModule,
-    ReactiveFormsModule,
-} from '@angular/forms';
+import {ChangeDetectionStrategy, Component, computed, effect, inject, resource, signal, untracked} from '@angular/core';
+import {form, FormField, FormRoot, maxLength, minLength, required, validate} from '@angular/forms/signals';
 import {MatIconButton, MatButton} from '@angular/material/button';
 import {MatButtonToggleGroup, MatButtonToggle} from '@angular/material/button-toggle';
 import {MatCheckbox} from '@angular/material/checkbox';
 import {MatIcon} from '@angular/material/icon';
-import {MatFormField, MatLabel, MatInput, MatError, MatHint} from '@angular/material/input';
+import {MatFormField, MatLabel, MatInput, MatHint} from '@angular/material/input';
 import {MatRadioGroup, MatRadioButton} from '@angular/material/radio';
-import {EMPTY, Subscription, combineLatest, from} from 'rxjs';
-import {filter, map, mergeMap} from 'rxjs/operators';
-import {ColumnNames as ApiColumnNames, RasterVectorJoinParameters} from '@geoengine/api-client';
+import {ColumnNames, RasterVectorJoinParameters} from '@geoengine/api-client';
 import {
+    geoengineValidators,
     NotificationService,
     PointSymbology,
     RandomColorService,
@@ -29,38 +17,30 @@ import {
     ResultTypes,
     StaticColor,
     VectorLayer,
-    VectorLayerMetadata,
-    geoengineValidators,
     FxLayoutDirective,
-    errorMessage,
+    GeoEngineError,
 } from '@geoengine/common';
 import {PanelHeaderComponent} from '../../../panel/panel-header/panel-header.component';
 import {ProjectService} from '../../../project/project.service';
-import {emptyOnError} from '../../../util/observables';
+import {layerMetadataResource, vectorColumns} from '../helpers/layer-metadata';
 import {LayerSelectionComponent} from '../helpers/layer-selection/layer-selection.component';
 import {LetterNumberConverter, MultiLayerSelectionComponent} from '../helpers/multi-layer-selection/multi-layer-selection.component';
 import {OperatorDialogContainerComponent} from '../helpers/operator-dialog-container/operator-dialog-container.component';
 import {OperatorOutputNameComponent} from '../helpers/operator-output-name/operator-output-name.component';
 
-type TemporalAggregation = 'none' | 'first' | 'mean';
-type FeatureAggregation = 'first' | 'mean';
+type ColumnNamesType = ColumnNames['type'];
 
-interface RasterVectorJoinForm {
-    vectorLayer: FormControl<VectorLayer | undefined>;
-    rasterLayers: FormControl<Array<RasterLayer>>;
-    columnNamesType: FormControl<ColumnNames>;
-    columnNamesValues: FormArray<FormControl<string>>;
-    temporalAggregation: FormControl<TemporalAggregation>;
-    temporalAggregationIgnoreNodata: FormControl<boolean>;
-    featureAggregation: FormControl<FeatureAggregation>;
-    featureAggregationIgnoreNodata: FormControl<boolean>;
-    name: FormControl<string>;
-}
-
-enum ColumnNames {
-    Default,
-    Suffix,
-    Names,
+interface RasterVectorJoinModel {
+    vectorLayer: VectorLayer | null;
+    rasterLayers: Array<RasterLayer>;
+    columnNamesType: ColumnNamesType;
+    /** a suffix per raster for `suffix`, a name per band for `names` */
+    columnNamesValues: Array<string>;
+    temporalAggregation: RasterVectorJoinParameters['temporalAggregation'];
+    temporalAggregationIgnoreNodata: boolean;
+    featureAggregation: RasterVectorJoinParameters['featureAggregation'];
+    featureAggregationIgnoreNodata: boolean;
+    name: string;
 }
 
 @Component({
@@ -70,8 +50,8 @@ enum ColumnNames {
     changeDetection: ChangeDetectionStrategy.OnPush,
     imports: [
         PanelHeaderComponent,
-        FormsModule,
-        ReactiveFormsModule,
+        FormRoot,
+        FormField,
         OperatorDialogContainerComponent,
         MatIconButton,
         MatIcon,
@@ -82,7 +62,6 @@ enum ColumnNames {
         MatFormField,
         MatLabel,
         MatInput,
-        MatError,
         MatRadioGroup,
         FxLayoutDirective,
         MatRadioButton,
@@ -92,242 +71,143 @@ enum ColumnNames {
         MatButton,
     ],
 })
-export class RasterVectorJoinComponent implements OnDestroy {
+export class RasterVectorJoinComponent {
     private readonly projectService = inject(ProjectService);
     private readonly randomColorService = inject(RandomColorService);
     private readonly notificationService = inject(NotificationService);
-    private readonly formBuilder = inject(FormBuilder);
 
-    minNumberOfRasterInputs = 1;
-    maxNumberOfRasterInputs = 8;
-    allowedVectorTypes = [ResultTypes.POINTS, ResultTypes.POLYGONS];
-    allowedRasterTypes = [ResultTypes.RASTER];
+    readonly minNumberOfRasterInputs = 1;
+    readonly maxNumberOfRasterInputs = 8;
+    readonly allowedVectorTypes = [ResultTypes.POINTS, ResultTypes.POLYGONS];
+    readonly allowedRasterTypes = [ResultTypes.RASTER];
 
-    ColumnNames = ColumnNames;
+    readonly model = signal<RasterVectorJoinModel>({
+        vectorLayer: null,
+        rasterLayers: [],
+        columnNamesType: 'default',
+        columnNamesValues: [],
+        temporalAggregation: 'none',
+        temporalAggregationIgnoreNodata: false,
+        featureAggregation: 'first',
+        featureAggregationIgnoreNodata: false,
+        name: 'Vectors With Raster Values',
+    });
 
-    form: FormGroup<RasterVectorJoinForm>;
+    private readonly vectorLayerMetadata = layerMetadataResource(this.projectService, () => this.model().vectorLayer);
+    private readonly vectorColumns = computed(() => vectorColumns(this.vectorLayerMetadata.value()));
 
-    private rasterLayerMetadata: Array<RasterLayerMetadata> = [];
-    private vectorColumns: string[] = [];
+    private readonly rasterLayers = computed(() => this.model().rasterLayers);
+    private readonly columnNamesType = computed(() => this.model().columnNamesType);
+    private readonly rasterLayerMetadata = resource({
+        defaultValue: [] as Array<RasterLayerMetadata>,
+        params: () => this.rasterLayers(),
+        loader: async ({params}): Promise<Array<RasterLayerMetadata>> =>
+            // the layers report the errors of their metadata already
+            await Promise.all(params.map((layer) => this.projectService.layerMetadata(layer))).catch(() => []),
+    });
 
-    private subscriptions: Array<Subscription> = [];
+    /** The error of each column name, if any */
+    readonly columnNameErrors = computed(() =>
+        columnNameErrors(
+            this.model().columnNamesType,
+            this.model().columnNamesValues,
+            this.rasterLayerMetadata.value(),
+            this.vectorColumns(),
+        ),
+    );
+
+    readonly form = form(
+        this.model,
+        (path) => {
+            required(path.vectorLayer);
+            minLength(path.rasterLayers, this.minNumberOfRasterInputs);
+            maxLength(path.rasterLayers, this.maxNumberOfRasterInputs);
+            required(path.columnNamesType);
+            validate(path.columnNamesValues, () => (this.columnNameErrors().some((error) => error) ? {kind: 'invalidColumnNames'} : null));
+            required(path.name);
+            geoengineValidators.notOnlyWhitespace(path.name);
+        },
+        {submission: {action: async (): Promise<void> => this.add()}},
+    );
 
     constructor() {
-        this.form = this.formBuilder.nonNullable.group({
-            vectorLayer: new FormControl<VectorLayer | undefined>(undefined, {
-                nonNullable: true,
-                validators: [Validators.required],
-            }),
-            rasterLayers: new FormControl<Array<RasterLayer>>([], {
-                nonNullable: true,
-                validators: [Validators.required],
-            }),
-            columnNamesType: new FormControl(ColumnNames.Default, {
-                nonNullable: true,
-                validators: [Validators.required],
-            }),
-            columnNamesValues: new FormArray<FormControl<string>>([], {validators: geoengineValidators.duplicateInFormArrayValidator()}),
-            temporalAggregation: ['none' as TemporalAggregation, Validators.required],
-            temporalAggregationIgnoreNodata: [false, Validators.required],
-            featureAggregation: ['first' as FeatureAggregation, Validators.required],
-            featureAggregationIgnoreNodata: [false, Validators.required],
-            name: ['Vectors With Raster Values', [Validators.required, geoengineValidators.notOnlyWhitespace]],
+        // propose the column names of the inputs
+        effect(() => {
+            const columnNamesType = this.columnNamesType();
+            const metadata = this.rasterLayerMetadata.value();
+            untracked(() => this.form.columnNamesValues().value.set(defaultColumnNames(columnNamesType, metadata)));
         });
-
-        const rasterLayerSub = this.form.controls.rasterLayers.valueChanges
-            .pipe(
-                mergeMap((rasterLayers: Array<RasterLayer>) => {
-                    if (!rasterLayers) {
-                        return EMPTY;
-                    }
-
-                    const metaData = rasterLayers.map((l) => emptyOnError(this.projectService.layerMetadata(l)));
-                    return combineLatest(metaData);
-                }),
-            )
-            .subscribe((rasterLayers: Array<RasterLayerMetadata>) => {
-                this.rasterLayerMetadata = rasterLayers;
-                this.updateColumnNamesType();
-            });
-
-        this.subscriptions.push(rasterLayerSub);
-
-        const vectorLayerSubscription = this.form.controls['vectorLayer'].valueChanges
-            .pipe(
-                filter((vectorLayer): vectorLayer is VectorLayer => !!vectorLayer),
-                mergeMap((vectorLayer: VectorLayer) => emptyOnError(this.projectService.layerMetadata(vectorLayer))),
-                map((metadata) => {
-                    if (!(metadata instanceof VectorLayerMetadata)) {
-                        throw Error('expected to get vector metadata');
-                    }
-
-                    return metadata.dataTypes.keySeq().toArray();
-                }),
-            )
-            .subscribe((columns) => {
-                this.vectorColumns = columns;
-                this.updateColumnNamesType();
-            });
-        this.subscriptions.push(vectorLayerSubscription);
-    }
-
-    ngOnDestroy(): void {
-        this.subscriptions.forEach((subscription) => subscription.unsubscribe());
-    }
-
-    get columnNameValues(): FormArray {
-        return this.form.get('columnNamesValues') as FormArray;
     }
 
     columnNameHint(i: number): string {
-        switch (this.form.controls.columnNamesType.value) {
-            case ColumnNames.Default:
+        switch (this.model().columnNamesType) {
+            case 'default':
                 return '';
-            case ColumnNames.Suffix:
+            case 'suffix':
                 return `Suffix for input ${i}`;
-            case ColumnNames.Names:
+            case 'names':
                 return `New name for column ${i}`;
         }
     }
 
-    updateColumnNamesType(): void {
-        if (!this.form.controls.rasterLayers.value) {
-            return;
-        }
+    async add(): Promise<void> {
+        const {vectorLayer, rasterLayers, name, ...model} = this.model();
+        if (!vectorLayer || rasterLayers.length === 0) return;
 
-        const columnNamesValuesControl = this.form.controls.columnNamesValues;
-        columnNamesValuesControl.clear();
-
-        const columnNamesType = this.form.controls.columnNamesType.value;
-
-        this.rasterLayerMetadata.forEach((layer, layerIndex) => {
-            if (columnNamesType === ColumnNames.Suffix) {
-                columnNamesValuesControl.push(
-                    new FormControl(`_${layerIndex}`, {
-                        nonNullable: true,
-                        validators: [
-                            forbiddenValueValidator(
-                                this.vectorColumns,
-                                layer.bands.map((b) => b.name),
-                            ),
-                        ],
-                    }),
-                );
-            } else if (columnNamesType === ColumnNames.Names) {
-                layer.bands.forEach((band) => {
-                    columnNamesValuesControl.push(
-                        new FormControl(band.name, {
-                            nonNullable: true,
-                            validators: [
-                                Validators.required,
-                                geoengineValidators.notOnlyWhitespace,
-                                forbiddenValueValidator(this.vectorColumns),
-                            ],
-                        }),
-                    );
-                });
-            }
-        });
-    }
-
-    getValueNameControls(): Array<FormControl> {
-        const valueNames = this.form.get('valueNames');
-
-        if (!valueNames || !(valueNames instanceof FormArray)) {
-            return [];
-        }
-
-        return valueNames.controls as Array<FormControl>;
-    }
-
-    add(): void {
-        const vectorLayer: VectorLayer | undefined = this.form.controls.vectorLayer.value;
-        const rasterLayers: Array<RasterLayer> = this.form.controls.rasterLayers.value;
-        if (!vectorLayer || !rasterLayers) {
-            return;
-        }
-        const names = this.getColumnNames();
-        const temporalAggregation: TemporalAggregation = this.form.controls.temporalAggregation.value;
-        const temporalAggregationIgnoreNoData = this.form.controls.temporalAggregationIgnoreNodata.value;
-        const featureAggregation: FeatureAggregation = this.form.controls.featureAggregation.value;
-        const featureAggregationIgnoreNoData = this.form.controls.featureAggregationIgnoreNodata.value;
-        const outputLayerName: string = this.form.controls['name'].value;
         const params: RasterVectorJoinParameters = {
-            names,
-            temporalAggregation,
-            temporalAggregationIgnoreNoData,
-            featureAggregation,
-            featureAggregationIgnoreNoData,
+            names: this.columnNames(),
+            temporalAggregation: model.temporalAggregation,
+            temporalAggregationIgnoreNoData: model.temporalAggregationIgnoreNodata,
+            featureAggregation: model.featureAggregation,
+            featureAggregationIgnoreNoData: model.featureAggregationIgnoreNodata,
         };
-        const sourceOperators = this.projectService.getAutomaticallyProjectedOperatorsFromLayers([vectorLayer, ...rasterLayers]);
-        sourceOperators
-            .pipe(
-                mergeMap((projectedOperators) => {
-                    const vectorWorkflow = projectedOperators[0];
-                    if (vectorWorkflow.type !== 'Vector') {
-                        throw new Error('Expected a vector processing graph for raster-vector join.');
-                    }
 
-                    const validRasterOperators = projectedOperators
-                        .slice(1)
-                        .filter((rasterWorkflow) => rasterWorkflow.type === 'Raster')
-                        .map((rasterWorkflow) => rasterWorkflow.operator);
-
-                    return from(
-                        this.projectService.registerProcessingGraph({
-                            type: 'Vector',
-                            operator: {
-                                type: 'RasterVectorJoin',
-                                params,
-                                sources: {
-                                    vector: vectorWorkflow.operator,
-                                    rasters: validRasterOperators,
-                                },
-                            },
-                        }),
-                    ).pipe(
-                        mergeMap((workflowId) =>
-                            this.projectService.addLayer(
-                                new VectorLayer({
-                                    processingGraphId: workflowId,
-                                    name: outputLayerName,
-                                    symbology: this.symbologyWithNewColor(vectorLayer.symbology as PointSymbology),
-                                    isLegendVisible: false,
-                                    isVisible: true,
-                                }),
-                            ),
-                        ),
-                    );
-                }),
-            )
-            .subscribe(
-                () => {
-                    // success
-                },
-                (error) => this.notificationService.error(errorMessage(error)),
+        try {
+            const [vectorWorkflow, ...rasterWorkflows] = await this.projectService.getAutomaticallyProjectedOperatorsFromLayers([
+                vectorLayer,
+                ...rasterLayers,
+            ]);
+            if (vectorWorkflow.type !== 'Vector') {
+                throw new Error('Expected a vector processing graph for raster-vector join.');
+            }
+            const rasterOperators = rasterWorkflows.flatMap((rasterWorkflow) =>
+                rasterWorkflow.type === 'Raster' ? [rasterWorkflow.operator] : [],
             );
+
+            const workflowId = await this.projectService.registerProcessingGraph({
+                type: 'Vector',
+                operator: {
+                    type: 'RasterVectorJoin',
+                    params,
+                    sources: {vector: vectorWorkflow.operator, rasters: rasterOperators},
+                },
+            });
+            await this.projectService.addLayer(
+                new VectorLayer({
+                    processingGraphId: workflowId,
+                    name,
+                    symbology: this.symbologyWithNewColor(vectorLayer.symbology as PointSymbology),
+                    isLegendVisible: false,
+                    isVisible: true,
+                }),
+            );
+        } catch (error) {
+            this.notificationService.error(await GeoEngineError.toText(error, 'Could not add the layer'));
+        }
     }
 
     toLetters(number: number): string {
         return LetterNumberConverter.toLetters(number);
     }
 
-    private getColumnNames(): ApiColumnNames {
-        switch (this.form.controls.columnNamesType.value) {
-            case ColumnNames.Default:
-                return {
-                    type: 'default',
-                };
-            case ColumnNames.Suffix:
-                return {
-                    type: 'suffix',
-                    values: this.form.controls.columnNamesValues.value,
-                };
-            case ColumnNames.Names:
-                return {
-                    type: 'names',
-                    values: this.form.controls.columnNamesValues.value,
-                };
+    private columnNames(): ColumnNames {
+        const {columnNamesType, columnNamesValues} = this.model();
+        switch (columnNamesType) {
+            case 'default':
+                return {type: 'default'};
+            case 'suffix':
+            case 'names':
+                return {type: columnNamesType, values: columnNamesValues};
         }
     }
 
@@ -342,20 +222,38 @@ export class RasterVectorJoinComponent implements OnDestroy {
 }
 
 /**
- * check if the current value is contained in the list of forbidden values.
- * you can additionaly give a list of prefixes that will be prepended to the value before checking.
+ * The column names to start with: a suffix per raster or the names of their bands.
  */
-export const forbiddenValueValidator =
-    (forbiddenValues: string[], prefixes: string[] = ['']): ValidatorFn =>
-    (control: AbstractControl): ValidationErrors | null => {
-        const text = control.value as string;
+export function defaultColumnNames(columnNamesType: ColumnNamesType, rasters: Array<RasterLayerMetadata>): Array<string> {
+    switch (columnNamesType) {
+        case 'default':
+            return [];
+        case 'suffix':
+            return rasters.map((_raster, i) => `_${i}`);
+        case 'names':
+            return rasters.flatMap((raster) => raster.bands.map((band) => band.name));
+    }
+}
 
-        for (const prefix of prefixes) {
-            const value = `${prefix}${text}`;
-            if (forbiddenValues.includes(value)) {
-                return forbiddenValues.includes(text) ? {forbiddenValue: {value}} : null;
-            }
-        }
+/**
+ * The error of each column name, if it is empty, duplicates another one or conflicts with a column of the vector layer.
+ */
+export function columnNameErrors(
+    columnNamesType: ColumnNamesType,
+    values: Array<string>,
+    rasters: Array<RasterLayerMetadata>,
+    existingColumns: Array<string>,
+): Array<string | undefined> {
+    // the new columns of each value: the bands of a raster with its suffix, or the name itself
+    const newColumns: Array<Array<string>> =
+        columnNamesType === 'suffix'
+            ? values.map((suffix, i) => (rasters[i]?.bands ?? []).map((band) => `${band.name}${suffix}`))
+            : values.map((value) => [value]);
 
-        return null;
-    };
+    return values.map((value, i) => {
+        if (columnNamesType === 'names' && value.trim().length === 0) return 'The name must be non-empty';
+        if (newColumns[i].some((column) => existingColumns.includes(column))) return 'Conflict with existing column names';
+        if (newColumns.some((columns, j) => j !== i && columns.some((column) => newColumns[i].includes(column)))) return 'Duplicate Name';
+        return undefined;
+    });
+}

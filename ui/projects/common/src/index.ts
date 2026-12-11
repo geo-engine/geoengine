@@ -11,6 +11,7 @@ export * from './lib/datasets/datasets.service';
 export * from './lib/layer-collections/layers.service';
 export * from './lib/notification.service';
 export * from './lib/uploads/uploads.service';
+export * from './lib/uploads/xhr-fetch';
 export * from './lib/permissions/permissions.service';
 export * from './lib/plots/plots.service';
 export * from './lib/util/services/random-color.service';
@@ -82,7 +83,6 @@ export * from './lib/spatial-bounds/bounding-box';
 export * from './lib/spatial-features/coordinate.model';
 
 // Pipes
-export * from './lib/util/pipes/async-converters.pipe';
 export * from './lib/util/pipes/breakpoint-to-css-string.pipe';
 export * from './lib/util/pipes/color-gradients.pipe';
 
@@ -97,6 +97,8 @@ export * from './lib/colors/colormaps/mpl-colormaps';
 export * from './lib/util/assertions';
 export * from './lib/util/constants';
 export * from './lib/util/conversions';
+export * from './lib/util/paged-items';
+export * from './lib/util/waiters';
 export * from './lib/util/directives/autocomplete-select.directive';
 export * from './lib/util/directives/flexbox-legacy.directive';
 export * from './lib/util/errors';

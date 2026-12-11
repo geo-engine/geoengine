@@ -44,13 +44,13 @@ const STRIP_DATES = 15;
             <h2 id="data-source-heading">Data Source</h2>
             @if (eodysseyLayerService.catalogueLoading()) {
                 <div class="catalogue-loading" role="status">
-                    <mat-spinner diameter="24" aria-label="Loading data sources"></mat-spinner>
+                    <mat-spinner diameter="24" aria-label="Loading data sources" />
                     <span>Loading data sources…</span>
                 </div>
             }
-            <geoengine-data-source-navigation></geoengine-data-source-navigation>
+            <geoengine-data-source-navigation />
         </section>
-        <mat-divider></mat-divider>
+        <mat-divider />
 
         @if (eodysseyLayerService.currentVariants().length > 1) {
             <section class="panel-section" aria-labelledby="region-heading">
@@ -92,7 +92,7 @@ const STRIP_DATES = 15;
                     <p class="catalogue-message" role="status">Map-center selection is unavailable for this source.</p>
                 }
             </section>
-            <mat-divider></mat-divider>
+            <mat-divider />
         }
 
         <section class="panel-section time-selection" aria-labelledby="time-heading">
@@ -118,7 +118,7 @@ const STRIP_DATES = 15;
                     (yearSelected)="selectCoarseUnit($event, 'multi-year', picker)"
                     [dateClass]="footprintsService.dateClass"
                     [calendarHeaderComponent]="footprintCalendarHeader"
-                ></mat-datepicker>
+                />
             </div>
             @if (strip(); as ticks) {
                 <!-- the strip keeps its place while dates load, so the panel below it does not move -->
@@ -130,11 +130,11 @@ const STRIP_DATES = 15;
                         aria-label="Dates around the selected date"
                         [attr.aria-busy]="footprintsService.isLoading()"
                     >
-                        @for (tick of ticks; track tick.start; let index = $index) {
+                        @for (tick of ticks; track tick.start) {
                             <!-- one bar is in the tab order, the arrow keys go to the others -->
                             <button
                                 type="button"
-                                [attr.tabindex]="index === stripTabIndex() ? 0 : -1"
+                                [attr.tabindex]="$index === stripTabIndex() ? 0 : -1"
                                 (keydown.arrowleft)="focusTick($event, -1)"
                                 (keydown.arrowright)="focusTick($event, 1)"
                                 class="tick"
@@ -148,7 +148,7 @@ const STRIP_DATES = 15;
                             ></button>
                         }
                         @if (footprintsService.isLoading()) {
-                            <mat-progress-bar class="strip-loading" mode="query" aria-label="Loading the dates"></mat-progress-bar>
+                            <mat-progress-bar class="strip-loading" mode="query" aria-label="Loading the dates" />
                         }
                     </div>
                     <!-- why the map shows nothing, and the way out, is told on the map, see MainComponent.mapNotice -->
@@ -177,7 +177,7 @@ const STRIP_DATES = 15;
                 </div>
             }
         </section>
-        <mat-divider></mat-divider>
+        <mat-divider />
         <section class="panel-section" aria-labelledby="availability-heading">
             <div class="availability-heading">
                 <h2 id="availability-heading">Data availability</h2>
@@ -205,13 +205,13 @@ const STRIP_DATES = 15;
                 }
             }
         </section>
-        <mat-divider></mat-divider>
+        <mat-divider />
 
         <section class="panel-section" aria-labelledby="presets-heading">
             <h2 id="presets-heading">Visualization</h2>
             @if (eodysseyLayerService.catalogueLoading() || eodysseyLayerService.variantLoading()) {
                 <div class="catalogue-loading" role="status">
-                    <mat-spinner diameter="24" aria-label="Loading visualization presets"></mat-spinner>
+                    <mat-spinner diameter="24" aria-label="Loading visualization presets" />
                     <span>Loading visualization presets…</span>
                 </div>
             }
@@ -264,16 +264,16 @@ const STRIP_DATES = 15;
 
         <!-- last, because a legend can be long -->
         @if (isLegendVisible()) {
-            <mat-divider></mat-divider>
+            <mat-divider />
             <section class="panel-section legend" aria-labelledby="legend-heading">
                 <h2 id="legend-heading">Legend</h2>
                 @if (legendLayer.isLoading()) {
-                    <mat-progress-spinner mode="indeterminate" diameter="32"></mat-progress-spinner>
+                    <mat-progress-spinner mode="indeterminate" diameter="32" />
                 } @else if (legendLayer.status() === 'error') {
                     <span class="legend-error">Failed to load legend</span>
                 } @else if (legend(); as legend) {
                     <span class="legend-layer-name" [matTooltip]="legend.layer.name">{{ legend.layer.name }}</span>
-                    <geoengine-raster-legend-view [layer]="legend.layer" [metadata]="legend.metadata"></geoengine-raster-legend-view>
+                    <geoengine-raster-legend-view [layer]="legend.layer" [metadata]="legend.metadata" />
                 }
             </section>
         }

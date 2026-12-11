@@ -1,12 +1,11 @@
-import {AsyncPipe, KeyValuePipe} from '@angular/common';
-import {ChangeDetectionStrategy, ChangeDetectorRef, Component, inject, input, output} from '@angular/core';
+import {KeyValuePipe} from '@angular/common';
+import {ChangeDetectionStrategy, ChangeDetectorRef, Component, inject, input, output, signal} from '@angular/core';
 import {FormArray, FormControl, FormGroup, NonNullableFormBuilder, Validators, FormsModule, ReactiveFormsModule} from '@angular/forms';
 import {MatOption} from '@angular/material/autocomplete';
 import {MatCheckbox} from '@angular/material/checkbox';
 import {MatFormField, MatLabel, MatInput} from '@angular/material/input';
 import {MatProgressBar} from '@angular/material/progress-bar';
 import {MatSelect} from '@angular/material/select';
-import {BehaviorSubject} from 'rxjs';
 import {RasterOperator, Statistics} from '@geoengine/api-client';
 import {UUID} from '../../datasets/dataset.model';
 import {VegaChartData} from '../../plots/plot.model';
@@ -14,7 +13,6 @@ import {PlotsService} from '../../plots/plots.service';
 import {StatisticsRow, statisticsFromPlotData} from '../../plots/statistics';
 import {ProcessingGraphsService} from '../../processing-graphs/processing-graphs.service';
 import {SymbologyQueryParams} from '../../symbology/symbology.model';
-import {geoengineValidators} from '../../util/form.validators';
 import {RgbaArrayCssGradientPipe} from '../../util/pipes/color-gradients.pipe';
 import {Color, RgbaTuple} from '../color';
 import {ColorBreakpoint} from '../color-breakpoint.model';
@@ -45,7 +43,6 @@ interface PercentileBreakpointSelectorForm {
         MatOption,
         MatCheckbox,
         MatProgressBar,
-        AsyncPipe,
         KeyValuePipe,
         RgbaArrayCssGradientPipe,
     ],
@@ -86,9 +83,7 @@ export class PercentileBreakpointSelectorComponent {
      */
     breakpoints?: Array<ColorBreakpoint>;
 
-    statisticsLoading$ = new BehaviorSubject(false);
-
-    protected readonly largerThanZeroValidator = geoengineValidators.largerThan(0);
+    readonly isLoadingStatistics = signal(false);
 
     constructor() {
         const formBuilder = this.formBuilder;
@@ -226,20 +221,24 @@ export class PercentileBreakpointSelectorComponent {
         return PercentileBreakpointSelectorComponent.createBreakpoints(colorMap, colorMapReverseColors, percentileValues);
     }
 
-    private createStatistics(histogramWorkflowId: UUID, queryParams: SymbologyQueryParams): Promise<StatisticsRow> {
-        this.statisticsLoading$.next(true);
-        return this.plotsService
-            .getPlot(histogramWorkflowId, queryParams.bbox, queryParams.time, queryParams.resolution, queryParams.spatialReference)
-            .then((plotData) => {
-                this.statisticsLoading$.next(false);
-
-                const statistics = statisticsFromPlotData(plotData.data as VegaChartData).get(this.band());
-                if (!statistics) {
-                    throw new Error('Band not found in statistics');
-                }
-
-                return statistics;
-            });
+    private async createStatistics(histogramWorkflowId: UUID, queryParams: SymbologyQueryParams): Promise<StatisticsRow> {
+        this.isLoadingStatistics.set(true);
+        try {
+            const plotData = await this.plotsService.getPlot(
+                histogramWorkflowId,
+                queryParams.bbox,
+                queryParams.time,
+                queryParams.resolution,
+                queryParams.spatialReference,
+            );
+            const statistics = statisticsFromPlotData(plotData.data as VegaChartData).get(this.band());
+            if (!statistics) {
+                throw new Error('Band not found in statistics');
+            }
+            return statistics;
+        } finally {
+            this.isLoadingStatistics.set(false);
+        }
     }
 
     protected createStatisticsWorkflow(percentiles: number[]): Promise<UUID> {

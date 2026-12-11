@@ -7,6 +7,7 @@ import {MatDialog} from '@angular/material/dialog';
 import {MatIcon} from '@angular/material/icon';
 import {MatMenu, MatMenuItem, MatMenuTrigger} from '@angular/material/menu';
 import {MatProgressSpinner} from '@angular/material/progress-spinner';
+import {WrappedPlotOutput} from '@geoengine/api-client';
 import {
     createIconDataUrl,
     GeoEngineError,
@@ -23,7 +24,6 @@ import {
     vegaDataValues,
     VegaChartData,
 } from '@geoengine/common';
-import {PlotDataDict} from '../../backend/backend.model';
 import {LoadingState} from '../../project/loading-state.model';
 import {ProjectService} from '../../project/project.service';
 import {PlotDetailViewComponent} from '../plot-detail-view/plot-detail-view.component';
@@ -63,7 +63,13 @@ export class PlotListEntryComponent {
 
     readonly plotStatus = input<LoadingState>();
 
-    readonly plotData = input<PlotDataDict>();
+    readonly plotData = input<WrappedPlotOutput>();
+
+    /** The chart of a Vega plot */
+    readonly vegaChartData = computed(() => {
+        const plotData = this.plotData();
+        return plotData?.outputFormat === 'JsonVega' ? (plotData.data as VegaChartData) : undefined;
+    });
 
     readonly plotError = input<GeoEngineError>();
 

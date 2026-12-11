@@ -1,7 +1,5 @@
-import {AsyncPipe} from '@angular/common';
-import {HttpEventType, HttpResponse} from '@angular/common/http';
-import {ChangeDetectionStrategy, Component, OnDestroy, OnInit, inject} from '@angular/core';
-import {FormsModule} from '@angular/forms';
+import {ChangeDetectionStrategy, Component, OnDestroy, afterNextRender, inject, signal} from '@angular/core';
+import {disabled, form, FormField, FormRoot, required} from '@angular/forms/signals';
 import {MatOption} from '@angular/material/autocomplete';
 import {MatButton} from '@angular/material/button';
 import {MatCard, MatCardHeader, MatCardTitle, MatCardContent} from '@angular/material/card';
@@ -10,10 +8,7 @@ import {MatProgressSpinner} from '@angular/material/progress-spinner';
 import {MatSelect} from '@angular/material/select';
 import OlFormatGeoJson from 'ol/format/GeoJSON';
 import {Type as OlGeometryType} from 'ol/geom/Geometry';
-import {BehaviorSubject, of, Subject} from 'rxjs';
-import {mergeMap} from 'rxjs/operators';
-import {NotificationService, ResultType, ResultTypes, errorMessage} from '@geoengine/common';
-import {AutoCreateDatasetDict, UploadResponseDict, UUID} from '../../backend/backend.model';
+import {DatasetsService, NotificationService, ResultType, ResultTypes, UploadsService, GeoEngineError} from '@geoengine/common';
 import {DialogHelpComponent} from '../../dialogs/dialog-help/dialog-help.component';
 import {MapService} from '../../map/map.service';
 import {PanelHeaderComponent} from '../../panel/panel-header/panel-header.component';
@@ -21,10 +16,8 @@ import {ProjectService} from '../../project/project.service';
 import {WGS_84} from '../../spatial-references/spatial-reference.service';
 import {DatasetService} from '../dataset.service';
 
-enum State {
-    Start = 1,
-    Finished = 2,
-}
+/** The file name of the drawn features in the upload */
+const DRAWN_FEATURES_FILE = 'draw.json';
 
 /**
  * The feature draw component. Together with the MapService it allows to add new features by drawing them on the map.
@@ -45,24 +38,22 @@ enum State {
         MatSelect,
         MatOption,
         MatButton,
-        FormsModule,
+        FormField,
+        FormRoot,
         MatInput,
         MatProgressSpinner,
-        AsyncPipe,
     ],
 })
-export class DrawFeaturesComponent implements OnDestroy, OnInit {
+export class DrawFeaturesComponent implements OnDestroy {
     private projectService = inject(ProjectService);
     private mapService = inject(MapService);
     private datasetService = inject(DatasetService);
+    private datasetsService = inject(DatasetsService);
+    private uploadsService = inject(UploadsService);
     private notificationService = inject(NotificationService);
 
-    readonly State = State;
-
-    indicateLoading$ = new Subject<boolean>();
-    uploadId$ = new Subject<UUID>();
-
-    state$ = new BehaviorSubject(State.Start);
+    /** Whether the dataset is created, which ends the drawing */
+    readonly isFinished = signal(false);
 
     // the list of supported feature types
     featureTypes = [ResultTypes.POINTS, ResultTypes.POLYGONS];
@@ -74,14 +65,30 @@ export class DrawFeaturesComponent implements OnDestroy, OnInit {
     // the open layers feature writer - we use GeoJson
     olFeatureWriter = new OlFormatGeoJson();
 
-    datasetName = 'Drawn Features';
-    datasetDescription = '';
-    ngOnInit(): void {
-        this.startDrawing();
+    readonly dataset = signal({name: 'Drawn Features', description: ''});
+    readonly datasetForm = form(
+        this.dataset,
+        (path) => {
+            required(path.name);
+            disabled(path, () => this.isFinished());
+        },
+        {
+            submission: {
+                action: async (): Promise<undefined> => {
+                    await this.submitCreate();
+                    return undefined;
+                },
+            },
+        },
+    );
+
+    constructor() {
+        // not during change detection: opening the snackbar would change the one that is still shown
+        afterNextRender(() => this.startDrawing());
     }
 
     ngOnDestroy(): void {
-        if (this.state$.value !== State.Finished) {
+        if (!this.isFinished()) {
             this.mapService.endDrawInteraction();
         }
     }
@@ -121,7 +128,7 @@ export class DrawFeaturesComponent implements OnDestroy, OnInit {
         this.notificationService.info('Start Box drawing…');
     }
 
-    submitCreate(): void {
+    private async submitCreate(): Promise<void> {
         const olSource = this.mapService.endDrawInteraction();
 
         if (!olSource) {
@@ -139,56 +146,27 @@ export class DrawFeaturesComponent implements OnDestroy, OnInit {
             return;
         }
 
-        this.indicateLoading$.next(true);
-
         // add `id` attribute to each feature
         for (let i = 0; i < geoJson.features.length; ++i) {
             geoJson.features[i].properties = {id: i + 1};
         }
 
-        const blob = new Blob([JSON.stringify(geoJson)], {type: 'application/json'});
+        const file = new File([JSON.stringify(geoJson)], DRAWN_FEATURES_FILE, {type: 'application/json'});
+        const {name, description} = this.dataset();
 
-        const form = new FormData();
-        form.append('file', blob, 'draw.json');
-
-        this.datasetService
-            .upload(form)
-            .pipe(
-                mergeMap((event) => {
-                    if (event.type !== HttpEventType.Response) {
-                        return of<UploadResponseDict>(); // filter out
-                    }
-
-                    const httpResponse: HttpResponse<UploadResponseDict> = event;
-
-                    if (!httpResponse.body) {
-                        return of<UploadResponseDict>(); // filter out
-                    }
-
-                    return of(httpResponse.body);
-                }),
-                mergeMap((response: UploadResponseDict) => {
-                    const uploadId = response.id;
-                    const create: AutoCreateDatasetDict = {
-                        upload: uploadId,
-                        datasetName: this.datasetName,
-                        datasetDescription: this.datasetDescription,
-                        mainFile: 'draw.json',
-                    };
-                    return this.datasetService.autoCreateDataset(create);
-                }),
-                mergeMap((res) => this.datasetService.getDataset(res.datasetName)),
-                mergeMap((dataset) => this.datasetService.addDatasetToMap(dataset)),
-            )
-            .subscribe({
-                next: (_) => {
-                    this.indicateLoading$.next(false);
-                    this.state$.next(State.Finished);
-                },
-                error: (err) => {
-                    this.notificationService.error('Create dataset failed: ' + errorMessage(err));
-                    this.indicateLoading$.next(false);
-                },
+        try {
+            const {id: upload} = await this.uploadsService.upload([file]);
+            const datasetName = await this.datasetsService.autoCreateDataset({
+                upload,
+                datasetName: name,
+                datasetDescription: description,
+                mainFile: DRAWN_FEATURES_FILE,
             });
+            const dataset = await this.datasetService.getDataset(datasetName);
+            await this.datasetService.addDatasetToMap(dataset);
+            this.isFinished.set(true);
+        } catch (error) {
+            this.notificationService.error('Create dataset failed: ' + (await GeoEngineError.toText(error, 'Unknown error')));
+        }
     }
 }

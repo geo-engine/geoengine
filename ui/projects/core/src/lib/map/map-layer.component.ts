@@ -4,11 +4,8 @@ import {
     computed,
     Directive,
     DestroyRef,
-    OnChanges,
     OnDestroy,
-    SimpleChange,
     Signal,
-    SimpleChanges,
     effect,
     inject,
     input,
@@ -16,7 +13,6 @@ import {
     resource,
     untracked,
 } from '@angular/core';
-import {takeUntilDestroyed} from '@angular/core/rxjs-interop';
 import type {EventsKey} from 'ol/events';
 import OlFeature from 'ol/Feature';
 import OlImageTile from 'ol/ImageTile';
@@ -25,8 +21,7 @@ import {unByKey} from 'ol/Observable';
 import {get as olGetProj} from 'ol/proj';
 import {Source as OlSource, TileWMS as OlTileWmsSource, Vector as OlVectorSource, OGCMapTile, TileDebug, ImageTile} from 'ol/source';
 import TileGrid from 'ol/tilegrid/TileGrid';
-import {Observable, Subject, firstValueFrom} from 'rxjs';
-import {NotificationService} from '@geoengine/common';
+import {NotificationService, UUID} from '@geoengine/common';
 import {
     RasterColorizer,
     RasterData,
@@ -38,8 +33,6 @@ import {
     VectorSymbology,
     olExtentToTuple,
 } from '@geoengine/common';
-import {UUID} from '../backend/backend.model';
-import {BackendService} from '../backend/backend.service';
 import {CoreConfig} from '../config.service';
 import {ProjectService} from '../project/project.service';
 import {SpatialReferenceService} from '../spatial-references/spatial-reference.service';
@@ -79,7 +72,8 @@ export abstract class MapLayerComponent<OL extends OlLayer<OS, any>, OS extends 
      */
     readonly mapRedraw = output();
 
-    loadedData$ = new Subject<void>();
+    /** Emits when the layer has new data, e.g., the features of a vector layer */
+    readonly dataLoaded = output<void>();
 
     protected config = inject(CoreConfig);
 
@@ -175,33 +169,9 @@ export abstract class MapLayerComponent<OL extends OlLayer<OS, any>, OS extends 
      */
     abstract getExtent(): [number, number, number, number];
 
-    /** Emits, with the reason, when the queries of this layer are obsolete, see {@link ProjectService.createQueryAbortSignal} */
-    protected queryAbortion(): Observable<string> {
-        return new Observable<string>((subscriber) => {
-            const signal = this.projectService.createQueryAbortSignal(this.layerId());
-            const onAbort = (): void => {
-                subscriber.next(String(signal.reason));
-                subscriber.complete();
-            };
-            if (signal.aborted) {
-                onAbort();
-                return undefined;
-            }
-            signal.addEventListener('abort', onAbort, {once: true});
-            return (): void => signal.removeEventListener('abort', onAbort);
-        });
-    }
-
-    protected extractChange<T>(change: SimpleChange): T | undefined {
-        if (!change) {
-            return undefined;
-        }
-
-        if (!change.isFirstChange() && change.currentValue === change.previousValue) {
-            return undefined;
-        }
-
-        return change.currentValue as T;
+    /** Aborts, with the reason, when the queries of this layer are obsolete, see {@link ProjectService.createQueryAbortSignal} */
+    protected queryAbortion(): AbortSignal {
+        return this.projectService.createQueryAbortSignal(this.layerId());
     }
 }
 
@@ -214,10 +184,11 @@ export abstract class MapLayerComponent<OL extends OlLayer<OS, any>, OS extends 
     providers: [{provide: MapLayerComponent, useExisting: OlVectorLayerComponent}],
     changeDetection: ChangeDetectionStrategy.OnPush,
 })
-export class OlVectorLayerComponent
-    extends MapLayerComponent<OlLayerVector<OlVectorSource<OlFeature>>, OlVectorSource<OlFeature>, VectorSymbology>
-    implements OnChanges
-{
+export class OlVectorLayerComponent extends MapLayerComponent<
+    OlLayerVector<OlVectorSource<OlFeature>>,
+    OlVectorSource<OlFeature>,
+    VectorSymbology
+> {
     override readonly symbology = input<VectorSymbology>();
 
     constructor() {
@@ -241,8 +212,18 @@ export class OlVectorLayerComponent
                     this.source.addFeatures(data.data);
                 }
                 this.updateOlLayer({symbology: this.symbology()}); // FIXME: HACK until data is a part of a layer
-                this.loadedData$.next();
+                this.dataLoaded.emit();
             });
+        });
+
+        effect(() => {
+            const isVisible = this.isVisible();
+            untracked(() => this.updateOlLayer({isVisible}));
+        });
+
+        effect(() => {
+            const symbology = this.symbology();
+            untracked(() => this.updateOlLayer({symbology}));
         });
     }
 
@@ -254,17 +235,7 @@ export class OlVectorLayerComponent
         return olExtentToTuple(extent);
     }
 
-    ngOnChanges(changes: SimpleChanges): void {
-        if (Object.keys(changes).length > 0) {
-            this.updateOlLayer({
-                isVisible: this.extractChange<boolean>(changes.isVisible),
-                symbology: this.extractChange<VectorSymbology>(changes.symbology),
-                processingGraph: this.extractChange<UUID>(changes.processingGraph),
-            });
-        }
-    }
-
-    private updateOlLayer(changes: {isVisible?: boolean; symbology?: VectorSymbology; processingGraph?: UUID}): void {
+    private updateOlLayer(changes: {isVisible?: boolean; symbology?: VectorSymbology}): void {
         if (changes.isVisible !== undefined) {
             this.mapLayer.setVisible(this.isVisible());
             this.mapRedraw.emit();
@@ -291,9 +262,8 @@ export class OlVectorLayerComponent
 })
 export class OlWmsLayerComponent
     extends MapLayerComponent<OlLayerTile<OlTileWmsSource>, OlTileWmsSource, RasterSymbology>
-    implements OnDestroy, OnChanges
+    implements OnDestroy
 {
-    protected backend = inject(BackendService);
     protected notificationService = inject(NotificationService);
 
     override readonly symbology = input<RasterSymbology>();
@@ -337,16 +307,22 @@ export class OlWmsLayerComponent
                 }
             });
         });
-    }
 
-    ngOnChanges(changes: SimpleChanges): void {
-        if (Object.keys(changes).length > 0) {
-            this.updateOlLayer({
-                isVisible: this.extractChange<boolean>(changes.isVisible),
-                symbology: this.extractChange<RasterSymbology>(changes.symbology),
-                processingGraph: this.extractChange<UUID>(changes.processingGraph),
-            });
-        }
+        effect(() => {
+            const isVisible = this.isVisible();
+            untracked(() => this.updateOlLayer({isVisible}));
+        });
+
+        effect(() => {
+            const symbology = this.symbology();
+            untracked(() => this.updateOlLayer({symbology}));
+        });
+
+        effect(() => {
+            const processingGraph = this.processingGraph();
+            const sessionToken = this.sessionToken();
+            untracked(() => this.updateOlLayer({processingGraph, sessionToken}));
+        });
     }
 
     ngOnDestroy(): void {
@@ -426,7 +402,7 @@ export class OlWmsLayerComponent
         this.loader?.abortAll();
 
         const source = new OlTileWmsSource({
-            url: `${this.backend.wmsBaseUrl}/${this.processingGraph()}`,
+            url: `${this.config.wmsBaseUrl}/${this.processingGraph()}`,
             params: {
                 layers: this.processingGraph(),
                 time: this.time.asRequestString(),
@@ -444,7 +420,7 @@ export class OlWmsLayerComponent
 
         const loader: TileLoader = new TileLoader({
             authHeaders: (): Record<string, string> => ({Authorization: `Bearer ${this.sessionToken()}`}),
-            abortWhen: (): Observable<string> => this.queryAbortion(),
+            abortWhen: (): AbortSignal => this.queryAbortion(),
             onTileError: (tile): void => this.invalidateTileReprojection(tile),
             onStateChange: (state): void => {
                 if (state === 'loading') {
@@ -530,7 +506,6 @@ export class OlOgcApiMapTileLayerComponent
     extends MapLayerComponent<AbortableTileLayer<OGCMapTile | TileDebug>, OGCMapTile | TileDebug | ImageTile, RasterSymbology>
     implements OnDestroy
 {
-    protected readonly backend = inject(BackendService);
     protected readonly notificationService = inject(NotificationService);
     protected readonly spatialReferenceService = inject(SpatialReferenceService);
 
@@ -621,7 +596,7 @@ export class OlOgcApiMapTileLayerComponent
                     return !this._mapLayer.paused && view.isDef() && this._mapLayer.isVisible(view);
                 },
                 authHeaders: (): Record<string, string> => ({Authorization: `Bearer ${this.sessionToken()}`}),
-                abortWhen: (): Observable<string> => this.queryAbortion(),
+                abortWhen: (): AbortSignal => this.queryAbortion(),
                 onTileError: (tile): void => this.invalidateTileReprojection(tile),
                 onStateChange: (state): void => {
                     if (this.destroyRef.destroyed) return;
@@ -675,17 +650,15 @@ export class OlOgcApiMapTileLayerComponent
 
         // Panning and zooming hold new requests until the view rests, see `MapService.requestDebounceMs`; cached
         // imagery stays drawable. A zoom also cancels running requests, whose tiles are of the wrong resolution.
-        this.mapService
-            .getViewPauseStream()
-            .pipe(takeUntilDestroyed())
-            .subscribe((paused) => {
-                this._mapLayer.requestsPaused = paused;
+        const destroyRef = inject(DestroyRef);
+        this._mapLayer.requestsPaused = this.mapService.isViewPaused();
+        destroyRef.onDestroy(
+            this.mapService.onViewPauseChange((isPaused) => {
+                this._mapLayer.requestsPaused = isPaused;
                 this._mapLayer.changed();
-            });
-        this.mapService
-            .getZoomStream()
-            .pipe(takeUntilDestroyed())
-            .subscribe(() => this.loader?.cancelPending('zoom resolution changed'));
+            }),
+        );
+        destroyRef.onDestroy(this.mapService.onZoom(() => this.loader?.cancelPending('zoom resolution changed')));
         this._mapLayer.holdRequests = (): boolean => this.holdRequests()?.() ?? false;
         effect(() => {
             // held tiles are asked for again by the next frame once the hold ends
@@ -733,7 +706,7 @@ export class OlOgcApiMapTileLayerComponent
         const layerId = this.layerId();
         const version = this.layerVersion();
 
-        const tmsUrl = `${this.backend.ogcApiBaseUrl}/${dataConnectorId}/${layerId}/collections/${layerId}/map/tiles/${tms}`;
+        const tmsUrl = `${this.config.ogcApiBaseUrl}/${dataConnectorId}/${layerId}/collections/${layerId}/map/tiles/${tms}`;
 
         return loader.jsonUrl(tmsUrl, abortSignal, async (metadata) => {
             const links = (metadata as {links?: Array<{rel: string; href: string}>}).links ?? [];
@@ -760,7 +733,7 @@ export class OlOgcApiMapTileLayerComponent
         }
 
         const srsString = `EPSG:${code}`;
-        await firstValueFrom(this.spatialReferenceService.getSpatialReferenceSpecification(srsString));
+        await this.spatialReferenceService.getSpatialReferenceSpecification(srsString);
         tileMatrixSet.crs = srsString;
     }
 

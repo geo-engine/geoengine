@@ -1,8 +1,8 @@
-import {AsyncPipe} from '@angular/common';
-import {Component, ChangeDetectionStrategy, inject} from '@angular/core';
-import {FormControl, FormGroup, Validators, FormsModule, ReactiveFormsModule} from '@angular/forms';
+import {Component, ChangeDetectionStrategy, inject, signal} from '@angular/core';
+import {form, FormField, FormRoot, pattern, required} from '@angular/forms/signals';
 import {MatButton} from '@angular/material/button';
 import {MatFormField, MatLabel, MatInput, MatHint} from '@angular/material/input';
+import {VectorResultDescriptor} from '@geoengine/api-client';
 import {
     NotificationService,
     RandomColorService,
@@ -10,9 +10,10 @@ import {
     RasterSymbology,
     VectorLayer,
     createVectorSymbology,
-    isValidUuid,
+    UUID,
+    UUID_PATTERN,
+    GeoEngineError,
 } from '@geoengine/common';
-import {GeoEngineErrorDict, RasterResultDescriptorDict, UUID, VectorResultDescriptorDict} from '../../backend/backend.model';
 import {DialogHelpComponent} from '../../dialogs/dialog-help/dialog-help.component';
 import {PanelHeaderComponent} from '../../panel/panel-header/panel-header.component';
 import {ProjectService} from '../../project/project.service';
@@ -22,55 +23,51 @@ import {ProjectService} from '../../project/project.service';
     templateUrl: './add-processing-graph.component.html',
     styleUrls: ['./add-processing-graph.component.scss'],
     changeDetection: ChangeDetectionStrategy.OnPush,
-    imports: [
-        PanelHeaderComponent,
-        DialogHelpComponent,
-        FormsModule,
-        ReactiveFormsModule,
-        MatFormField,
-        MatLabel,
-        MatInput,
-        MatHint,
-        MatButton,
-        AsyncPipe,
-    ],
+    imports: [PanelHeaderComponent, DialogHelpComponent, FormField, FormRoot, MatFormField, MatLabel, MatInput, MatHint, MatButton],
 })
 export class AddProcessingGraphComponent {
     protected readonly projectService = inject(ProjectService);
     protected readonly notificationService = inject(NotificationService);
     protected readonly randomColorService = inject(RandomColorService);
 
-    readonly form: FormGroup<{layerName: FormControl<string>; processingGraphId: FormControl<UUID>}>;
-
-    constructor() {
-        this.form = new FormGroup({
-            layerName: new FormControl('New Layer', {nonNullable: true, validators: Validators.required}),
-            processingGraphId: new FormControl('', {nonNullable: true, validators: [Validators.required, isValidUuid]}),
-        });
-    }
-
-    add(): void {
-        const layerName = this.form.controls.layerName.value;
-        const processingGraphId = this.form.controls.processingGraphId.value;
-
-        this.projectService.getProcessingGraphMetaData(processingGraphId).subscribe(
-            (resultDescriptorDict) => {
-                const keys = Object.keys(resultDescriptorDict);
-
-                if (keys.includes('columns')) {
-                    this.addVectorLayer(layerName, processingGraphId, resultDescriptorDict as VectorResultDescriptorDict);
-                } else if (keys.includes('bands')) {
-                    this.addRasterLayer(layerName, processingGraphId, resultDescriptorDict as RasterResultDescriptorDict);
-                } else {
-                    // TODO: implement plots, etc.
-                    this.notificationService.error('Adding this processing graph type is unimplemented, yet');
-                }
+    readonly model = signal({layerName: 'New Layer', processingGraphId: ''});
+    readonly form = form(
+        this.model,
+        (path) => {
+            required(path.layerName);
+            required(path.processingGraphId);
+            pattern(path.processingGraphId, UUID_PATTERN);
+        },
+        {
+            submission: {
+                action: async (): Promise<undefined> => {
+                    await this.add();
+                    return undefined;
+                },
             },
-            (requestError: {error: GeoEngineErrorDict}) => this.handleError(requestError.error, processingGraphId),
-        );
+        },
+    );
+
+    private async add(): Promise<void> {
+        const {layerName, processingGraphId} = this.model();
+
+        try {
+            const resultDescriptor = await this.projectService.getProcessingGraphMetaData(processingGraphId);
+
+            if (resultDescriptor.type === 'vector') {
+                await this.addVectorLayer(layerName, processingGraphId, resultDescriptor);
+            } else if (resultDescriptor.type === 'raster') {
+                await this.addRasterLayer(layerName, processingGraphId);
+            } else {
+                // TODO: implement plots, etc.
+                this.notificationService.error('Adding this processing graph type is unimplemented, yet');
+            }
+        } catch (error) {
+            this.notificationService.error(await this.errorText(error, processingGraphId));
+        }
     }
 
-    private addVectorLayer(layerName: string, processingGraphId: UUID, resultDescriptor: VectorResultDescriptorDict): void {
+    private async addVectorLayer(layerName: string, processingGraphId: UUID, resultDescriptor: VectorResultDescriptor): Promise<void> {
         const layer = new VectorLayer({
             name: layerName,
             processingGraphId,
@@ -79,10 +76,10 @@ export class AddProcessingGraphComponent {
             symbology: createVectorSymbology(resultDescriptor.dataType, this.randomColorService.getRandomColorRgba()),
         });
 
-        void this.projectService.addLayer(layer);
+        await this.projectService.addLayer(layer);
     }
 
-    private addRasterLayer(layerName: string, processingGraphId: UUID, _resultDescriptor: RasterResultDescriptorDict): void {
+    private async addRasterLayer(layerName: string, processingGraphId: UUID): Promise<void> {
         const layer = new RasterLayer({
             name: layerName,
             processingGraphId,
@@ -108,16 +105,13 @@ export class AddProcessingGraphComponent {
             }),
         });
 
-        void this.projectService.addLayer(layer);
+        await this.projectService.addLayer(layer);
     }
 
-    private handleError(error: GeoEngineErrorDict, processingGraphId: UUID): void {
-        let errorMessage = `No processing graph found for id: ${processingGraphId}`;
-
-        if (error.error !== 'NoProcessingGraphForGivenId') {
-            errorMessage = `Unknown error -> ${error.error}: ${error.message}`;
+    private async errorText(error: unknown, processingGraphId: UUID): Promise<string> {
+        if ((await GeoEngineError.from(error)).code === 'NoProcessingGraphForGivenId') {
+            return `No processing graph found for id: ${processingGraphId}`;
         }
-
-        this.notificationService.error(errorMessage);
+        return `Unknown error -> ${await GeoEngineError.toText(error, 'Unknown error')}`;
     }
 }

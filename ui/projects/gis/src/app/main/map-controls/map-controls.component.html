@@ -1,6 +1,7 @@
 <geoengine-zoom-handles class="map-controls" orientation="vertical" (zoomIn)="map().zoomIn()" (zoomOut)="map().zoomOut()">
     @let mapMode = layoutService.mapMode();
     <button
+        type="button"
         mat-icon-button
         [attr.aria-label]="mapMode ? 'Exit map mode' : 'Map mode'"
         [attr.aria-pressed]="mapMode"
@@ -11,6 +12,7 @@
         <mat-icon>{{ mapMode ? 'fullscreen_exit' : 'fullscreen' }}</mat-icon>
     </button>
     <button
+        type="button"
         mat-icon-button
         aria-label="Download the map as an image"
         matTooltip="Download the map as an image"
@@ -19,7 +21,7 @@
         (click)="downloadMapImage()"
     >
         @if (mapImage.loading()) {
-            <mat-spinner diameter="20"></mat-spinner>
+            <mat-spinner diameter="20" />
         } @else {
             <mat-icon>download</mat-icon>
         }

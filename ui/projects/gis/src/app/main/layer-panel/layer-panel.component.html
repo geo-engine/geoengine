@@ -3,12 +3,19 @@
         <header class="header">
             <h2 id="layer-panel-title">Layers</h2>
             @if (addDataConfig(); as addDataConfig) {
-                <button mat-icon-button aria-label="Add data" matTooltip="Add data" (click)="layoutService.setPanel(addDataConfig)">
+                <button
+                    type="button"
+                    mat-icon-button
+                    aria-label="Add data"
+                    matTooltip="Add data"
+                    (click)="layoutService.setPanel(addDataConfig)"
+                >
                     <mat-icon>add</mat-icon>
                 </button>
             }
-            <geoengine-layer-list-menu></geoengine-layer-list-menu>
+            <geoengine-layer-list-menu />
             <button
+                type="button"
                 mat-icon-button
                 aria-label="Collapse the layer list"
                 matTooltip="Collapse"
@@ -17,11 +24,11 @@
                 <mat-icon>chevron_left</mat-icon>
             </button>
         </header>
-        <geoengine-layer-list [addAFirstLayerPanelConfig]="addDataConfig()"></geoengine-layer-list>
+        <geoengine-layer-list [addAFirstLayerPanelConfig]="addDataConfig()" />
     </section>
 } @else if (!layoutService.mapMode()) {
     <!-- a chip on a button, so that it is focusable and opens the panel with the keyboard -->
-    <button mat-chip class="layer-chip" animate.enter="grow-in" (click)="layoutService.setLayerListVisibility(true)">
+    <button type="button" mat-chip class="layer-chip" animate.enter="grow-in" (click)="layoutService.setLayerListVisibility(true)">
         <mat-icon matChipLeadingIcon>layers</mat-icon>
         Layers · {{ layerCount() }}
     </button>

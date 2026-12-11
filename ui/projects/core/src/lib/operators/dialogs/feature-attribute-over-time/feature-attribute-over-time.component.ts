@@ -1,35 +1,31 @@
-import {AsyncPipe} from '@angular/common';
-import {Component, ChangeDetectionStrategy, AfterViewInit, OnDestroy, inject} from '@angular/core';
-import {UntypedFormGroup, UntypedFormBuilder, Validators, FormsModule, ReactiveFormsModule} from '@angular/forms';
-import {MatOption} from '@angular/material/autocomplete';
+import {Component, ChangeDetectionStrategy, computed, effect, inject, signal, untracked} from '@angular/core';
+import {form, FormField, FormRoot, required} from '@angular/forms/signals';
 import {MatIconButton, MatButton} from '@angular/material/button';
+import {MatOption} from '@angular/material/core';
+import {MatFormField, MatHint} from '@angular/material/form-field';
 import {MatIcon} from '@angular/material/icon';
-import {MatFormField, MatHint} from '@angular/material/input';
 import {MatSelect} from '@angular/material/select';
-import {from, of, ReplaySubject, Subscription} from 'rxjs';
-import {map, mergeMap, tap} from 'rxjs/operators';
-import {ProcessingGraph} from '@geoengine/api-client';
 import {
     geoengineValidators,
-    Layer,
     NotificationService,
     Plot,
     ResultTypes,
     VectorColumnDataTypes,
     VectorLayer,
-    VectorLayerMetadata,
-    errorMessage,
+    GeoEngineError,
 } from '@geoengine/common';
 import {PanelHeaderComponent} from '../../../panel/panel-header/panel-header.component';
 import {ProjectService} from '../../../project/project.service';
-import {emptyOnError} from '../../../util/observables';
+import {layerMetadataResource, vectorColumns} from '../helpers/layer-metadata';
 import {LayerSelectionComponent} from '../helpers/layer-selection/layer-selection.component';
 import {OperatorDialogContainerComponent} from '../helpers/operator-dialog-container/operator-dialog-container.component';
 import {OperatorOutputNameComponent} from '../helpers/operator-output-name/operator-output-name.component';
 
-interface AttributeCandidates {
-    id: Array<string>;
-    value: Array<string>;
+interface FeatureAttributeOverTimeModel {
+    layer: VectorLayer | null;
+    idAttribute: string | null;
+    valueAttribute: string | null;
+    name: string;
 }
 
 @Component({
@@ -39,8 +35,8 @@ interface AttributeCandidates {
     changeDetection: ChangeDetectionStrategy.OnPush,
     imports: [
         PanelHeaderComponent,
-        FormsModule,
-        ReactiveFormsModule,
+        FormRoot,
+        FormField,
         OperatorDialogContainerComponent,
         MatIconButton,
         MatIcon,
@@ -51,126 +47,73 @@ interface AttributeCandidates {
         OperatorOutputNameComponent,
         MatHint,
         MatButton,
-        AsyncPipe,
     ],
 })
-export class FeatureAttributeOvertimeComponent implements AfterViewInit, OnDestroy {
-    private formBuilder = inject(UntypedFormBuilder);
-    private projectService = inject(ProjectService);
-    private notificationService = inject(NotificationService);
+export class FeatureAttributeOvertimeComponent {
+    private readonly projectService = inject(ProjectService);
+    private readonly notificationService = inject(NotificationService);
 
-    inputTypes = ResultTypes.VECTOR_TYPES;
+    readonly inputTypes = ResultTypes.VECTOR_TYPES;
 
-    attributes$ = new ReplaySubject<AttributeCandidates>(1);
+    readonly model = signal<FeatureAttributeOverTimeModel>({layer: null, idAttribute: null, valueAttribute: null, name: ''});
+    readonly form = form(
+        this.model,
+        (path) => {
+            required(path.layer);
+            required(path.idAttribute);
+            required(path.valueAttribute);
+            required(path.name);
+            geoengineValidators.notOnlyWhitespace(path.name);
+        },
+        {submission: {action: async (): Promise<void> => this.add()}},
+    );
 
-    readonly subscriptions: Array<Subscription> = [];
+    private readonly layer = computed(() => this.model().layer);
+    private readonly layerMetadata = layerMetadataResource(this.projectService, this.layer);
+    readonly idAttributes = computed(() =>
+        vectorColumns(this.layerMetadata.value(), [VectorColumnDataTypes.Int, VectorColumnDataTypes.Text]),
+    );
+    readonly valueAttributes = computed(() =>
+        vectorColumns(this.layerMetadata.value(), [VectorColumnDataTypes.Int, VectorColumnDataTypes.Float]),
+    );
 
-    form: UntypedFormGroup;
+    readonly nameSuggestion = computed(() => {
+        const layer = this.layer();
+        return layer ? `Feature Attribute Plot of ${layer.name}` : '';
+    });
 
     constructor() {
-        this.form = this.formBuilder.group({
-            name: ['', [Validators.required, geoengineValidators.notOnlyWhitespace]],
-            layer: [undefined, Validators.required],
-            idAttribute: [undefined, Validators.required],
-            valueAttribute: [undefined, Validators.required],
+        // the attributes belong to the layer
+        effect(() => {
+            this.layer();
+            untracked(() => {
+                this.form.idAttribute().value.set(null);
+                this.form.valueAttribute().value.set(null);
+            });
         });
-
-        this.subscriptions.push(
-            this.form.controls['layer'].valueChanges
-                .pipe(
-                    tap(() => {
-                        this.form.controls['idAttribute'].setValue(undefined);
-                        this.form.controls['valueAttribute'].setValue(undefined);
-                    }),
-                    mergeMap((layer: Layer) => {
-                        if (layer instanceof VectorLayer) {
-                            return emptyOnError(this.projectService.layerMetadata(layer)).pipe(
-                                map((metadata: VectorLayerMetadata) => {
-                                    const candidates: AttributeCandidates = {
-                                        id: [],
-                                        value: [],
-                                    };
-                                    for (const [candidate, columnType] of metadata.dataTypes) {
-                                        if (columnType === VectorColumnDataTypes.Int) {
-                                            candidates.id.push(candidate);
-                                            candidates.value.push(candidate);
-                                        } else if (columnType === VectorColumnDataTypes.Float) {
-                                            candidates.value.push(candidate);
-                                        } else if (columnType === VectorColumnDataTypes.Text) {
-                                            candidates.id.push(candidate);
-                                        }
-                                    }
-                                    return candidates;
-                                }),
-                            );
-                        } else {
-                            return of({
-                                id: [],
-                                value: [],
-                            });
-                        }
-                    }),
-                )
-                .subscribe((candidates: AttributeCandidates) => {
-                    this.attributes$.next(candidates);
-                }),
-        );
     }
 
-    add(): void {
-        const inputLayer = this.form.controls['layer'].value as Layer;
+    async add(): Promise<void> {
+        const {layer, idAttribute, valueAttribute, name} = this.model();
+        if (!layer || !idAttribute || !valueAttribute) return;
 
-        const idAttribute = this.form.controls['idAttribute'].value as string;
-        const valueAttribute = this.form.controls['valueAttribute'].value as string;
+        try {
+            const inputWorkflow = await this.projectService.getProcessingGraph(layer.workflowId);
+            if (inputWorkflow.type !== 'Vector') {
+                throw new Error('Expected a vector processing graph for feature attribute over time.');
+            }
 
-        const outputName = this.form.controls['name'].value as string;
-
-        from(this.projectService.getProcessingGraph(inputLayer.workflowId))
-            .pipe(
-                mergeMap((inputWorkflow: ProcessingGraph) => {
-                    if (inputWorkflow.type !== 'Vector') {
-                        throw new Error('Expected a vector processing graph for feature attribute over time.');
-                    }
-
-                    return this.projectService.registerProcessingGraph({
-                        type: 'Plot',
-                        operator: {
-                            type: 'FeatureAttributeValuesOverTime',
-                            params: {
-                                idColumn: idAttribute,
-                                valueColumn: valueAttribute,
-                            },
-                            sources: {
-                                vector: inputWorkflow.operator,
-                            },
-                        },
-                    });
-                }),
-                mergeMap((workflowId) =>
-                    this.projectService.addPlot(
-                        new Plot({
-                            workflowId,
-                            name: outputName,
-                        }),
-                    ),
-                ),
-            )
-            .subscribe(
-                () => {
-                    // success
+            const workflowId = await this.projectService.registerProcessingGraph({
+                type: 'Plot',
+                operator: {
+                    type: 'FeatureAttributeValuesOverTime',
+                    params: {idColumn: idAttribute, valueColumn: valueAttribute},
+                    sources: {vector: inputWorkflow.operator},
                 },
-                (error) => this.notificationService.error(errorMessage(error)),
-            );
-    }
-
-    ngOnDestroy(): void {
-        this.subscriptions.forEach((subscription) => subscription.unsubscribe());
-    }
-
-    ngAfterViewInit(): void {
-        setTimeout(() => {
-            this.form.updateValueAndValidity();
-            this.form.controls['layer'].updateValueAndValidity();
-        });
+            });
+            await this.projectService.addPlot(new Plot({workflowId, name}));
+        } catch (error) {
+            this.notificationService.error(await GeoEngineError.toText(error, 'Could not add the plot'));
+        }
     }
 }

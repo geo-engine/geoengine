@@ -10,7 +10,7 @@ const rasterLayer = {name: 'raster layer'} as Layer;
 
 @Component({
     selector: 'geoengine-test-host',
-    template: `<geoengine-layer-selection [types]="types" [formField]="layerForm.layer"></geoengine-layer-selection>`,
+    template: `<geoengine-layer-selection [types]="types" [formField]="layerForm.layer" />`,
     changeDetection: ChangeDetectionStrategy.OnPush,
     imports: [LayerSelectionComponent, FormField],
 })

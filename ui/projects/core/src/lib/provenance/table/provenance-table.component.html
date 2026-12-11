@@ -1,9 +1,8 @@
 <div id="table-container">
-    @if (loading) {
-        <mat-spinner [diameter]="loadingSpinnerDiameterPx"></mat-spinner>
-    }
-    @if (!loading) {
-        <table mat-table [dataSource]="dataSource">
+    @if (isLoading()) {
+        <mat-spinner [diameter]="loadingSpinnerDiameterPx" />
+    } @else {
+        <table mat-table [dataSource]="dataSource() ?? []">
             <ng-container matColumnDef="citation">
                 <th mat-header-cell *matHeaderCellDef>Citation</th>
                 <td mat-cell *matCellDef="let element">{{ element.citation }}</td>

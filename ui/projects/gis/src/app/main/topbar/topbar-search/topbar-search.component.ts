@@ -150,6 +150,18 @@ export class TopbarSearchComponent {
 
     readonly displayNothing = (): string => '';
 
+    /** Identifies a result across queries, since each query builds new result objects */
+    readonly resultKey = (result: SearchResult): string => {
+        switch (result.kind) {
+            case 'operator':
+                return `operator:${result.group}:${result.operator.type.NAME}`;
+            case 'layer':
+                return `layer:${result.id.providerId}:${result.id.layerId}`;
+            case 'place':
+                return `place:${result.label}:${result.lon}:${result.lat}`;
+        }
+    };
+
     /** Types the context of the option template */
     readonly asResult = (option: unknown): SearchResult => option as SearchResult;
 

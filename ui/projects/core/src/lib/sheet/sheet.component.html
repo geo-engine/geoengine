@@ -26,14 +26,14 @@
         </button>
         <geoengine-sheet-title [content]="content()" />
         <span class="spacer"></span>
-        <button mat-icon-button aria-label="Collapse" matTooltip="Collapse" (click)="collapse()">
+        <button type="button" mat-icon-button aria-label="Collapse" matTooltip="Collapse" (click)="collapse()">
             <mat-icon>expand_more</mat-icon>
         </button>
-        <button mat-icon-button aria-label="Close" matTooltip="Close" (click)="close()">
+        <button type="button" mat-icon-button aria-label="Close" matTooltip="Close" (click)="close()">
             <mat-icon>close</mat-icon>
         </button>
     </header>
     <div class="content">
-        <ng-template cdkPortalOutlet></ng-template>
+        <ng-template cdkPortalOutlet />
     </div>
 </section>

@@ -1,46 +1,42 @@
-import {AsyncPipe} from '@angular/common';
-import {AfterViewInit, ChangeDetectionStrategy, Component, OnDestroy, inject} from '@angular/core';
-import {UntypedFormBuilder, UntypedFormGroup, Validators, FormsModule, ReactiveFormsModule} from '@angular/forms';
+import {ChangeDetectionStrategy, Component, computed, effect, inject, signal, untracked} from '@angular/core';
+import {form, FormField, FormRoot, hidden, max, min, required, validate} from '@angular/forms/signals';
 import {MatOption} from '@angular/material/autocomplete';
 import {MatIconButton, MatButton} from '@angular/material/button';
 import {MatCheckbox} from '@angular/material/checkbox';
 import {MatIcon} from '@angular/material/icon';
 import {MatFormField, MatInput, MatHint} from '@angular/material/input';
 import {MatSelect} from '@angular/material/select';
-import {from, Observable, of, ReplaySubject, Subscription} from 'rxjs';
-import {map, mergeMap, tap} from 'rxjs/operators';
-import {Histogram, HistogramParameters, ProcessingGraph, RasterOperator, VectorOperator} from '@geoengine/api-client';
+import {Histogram, HistogramBounds, HistogramBuckets} from '@geoengine/api-client';
 import {
+    geoengineValidators,
     Layer,
     NotificationService,
     Plot,
-    RasterLayer,
     RasterLayerMetadata,
     ResultTypes,
     VectorColumnDataTypes,
-    VectorLayer,
-    VectorLayerMetadata,
-    geoengineValidators,
     FxLayoutDirective,
     FxFlexDirective,
-    errorMessage,
+    GeoEngineError,
 } from '@geoengine/common';
 import {PanelHeaderComponent} from '../../../panel/panel-header/panel-header.component';
 import {ProjectService} from '../../../project/project.service';
-import {emptyOnError} from '../../../util/observables';
+import {layerMetadataResource, vectorColumns} from '../helpers/layer-metadata';
 import {LayerSelectionComponent} from '../helpers/layer-selection/layer-selection.component';
 import {OperatorDialogContainerComponent} from '../helpers/operator-dialog-container/operator-dialog-container.component';
 import {OperatorOutputNameComponent} from '../helpers/operator-output-name/operator-output-name.component';
 
-/**
- * Checks whether the layer is a vector layer (points, lines, polygons).
- */
-const isVectorLayer = (layer: Layer): boolean => {
-    if (!layer) {
-        return false;
-    }
-    return layer.layerType === 'vector';
-};
+type RangeType = 'data' | 'custom';
+
+interface HistogramModel {
+    layer: Layer | null;
+    attribute: string | null;
+    rangeType: RangeType;
+    range: {min: number | null; max: number | null};
+    autoBuckets: boolean;
+    numberOfBuckets: number | null;
+    name: string;
+}
 
 /**
  * This dialog allows creating a histogram plot of a layer's values.
@@ -52,9 +48,9 @@ const isVectorLayer = (layer: Layer): boolean => {
     changeDetection: ChangeDetectionStrategy.OnPush,
     imports: [
         PanelHeaderComponent,
-        FormsModule,
+        FormRoot,
+        FormField,
         FxLayoutDirective,
-        ReactiveFormsModule,
         OperatorDialogContainerComponent,
         MatIconButton,
         MatIcon,
@@ -68,179 +64,109 @@ const isVectorLayer = (layer: Layer): boolean => {
         MatCheckbox,
         OperatorOutputNameComponent,
         MatButton,
-        AsyncPipe,
     ],
 })
-export class HistogramOperatorComponent implements AfterViewInit, OnDestroy {
+export class HistogramOperatorComponent {
     private readonly projectService = inject(ProjectService);
     private readonly notificationService = inject(NotificationService);
-    private readonly formBuilder = inject(UntypedFormBuilder);
 
-    minNumberOfBuckets = 1;
-    maxNumberOfBuckets = 100;
+    readonly minNumberOfBuckets = 1;
+    readonly maxNumberOfBuckets = 100;
 
-    inputTypes = ResultTypes.INPUT_TYPES;
+    readonly inputTypes = ResultTypes.INPUT_TYPES;
 
-    form: UntypedFormGroup;
+    readonly model = signal<HistogramModel>({
+        layer: null,
+        attribute: null,
+        rangeType: 'data',
+        range: {min: null, max: null},
+        autoBuckets: true,
+        numberOfBuckets: 20,
+        name: 'Filtered Values',
+    });
+    readonly form = form(
+        this.model,
+        (path) => {
+            required(path.layer);
+            required(path.attribute);
 
-    attributes$ = new ReplaySubject<Array<string>>(1);
+            hidden(path.range, (ctx) => ctx.valueOf(path.rangeType) !== 'custom');
+            required(path.range.min, {message: 'Please specify the value.'});
+            required(path.range.max, {message: 'Please specify the value.'});
+            validate(path.range.max, (ctx) => {
+                const minimum = ctx.valueOf(path.range.min);
+                const maximum = ctx.value();
+                if (minimum !== null && maximum !== null && minimum > maximum) {
+                    return {kind: 'minOverMax', message: 'The maximum must be greater or equal to the minimum.'};
+                }
+                return null;
+            });
 
-    isVectorLayer$: Observable<boolean>;
+            hidden(path.numberOfBuckets, (ctx) => ctx.valueOf(path.autoBuckets));
+            required(path.numberOfBuckets, {message: 'The number of buckets is required.'});
+            const bucketsMessage = `The number of buckets must be between ${this.minNumberOfBuckets} and ${this.maxNumberOfBuckets}.`;
+            min(path.numberOfBuckets, this.minNumberOfBuckets, {message: bucketsMessage});
+            max(path.numberOfBuckets, this.maxNumberOfBuckets, {message: bucketsMessage});
 
-    private subscriptions: Array<Subscription> = [];
+            required(path.name);
+            geoengineValidators.notOnlyWhitespace(path.name);
+        },
+        {submission: {action: async (): Promise<void> => this.add()}},
+    );
 
-    /**
-     * DI for services
-     */
+    private readonly layer = computed(() => this.model().layer);
+    private readonly layerMetadata = layerMetadataResource(this.projectService, this.layer);
+    readonly attributes = computed(() => {
+        const metadata = this.layerMetadata.value();
+        if (metadata instanceof RasterLayerMetadata) return metadata.bands.map((band) => band.name);
+        return vectorColumns(metadata, [VectorColumnDataTypes.Float, VectorColumnDataTypes.Int]);
+    });
+
+    readonly nameSuggestion = computed(() => {
+        const layer = this.layer();
+        return layer ? `Histogram of ${layer.name}` : '';
+    });
+
     constructor() {
-        const layerControl = this.formBuilder.control(undefined, Validators.required);
-        const rangeTypeControl = this.formBuilder.control('data', Validators.required);
-        this.form = this.formBuilder.group({
-            name: ['Filtered Values', [Validators.required, geoengineValidators.notOnlyWhitespace]],
-            layer: layerControl,
-            attribute: [undefined, Validators.required],
-            rangeType: rangeTypeControl,
-            range: this.formBuilder.group(
-                {
-                    min: [undefined],
-                    max: [undefined],
-                },
-                {
-                    validator: geoengineValidators.conditionalValidator(
-                        geoengineValidators.minAndMax('min', 'max', {checkBothExist: true}),
-                        () => rangeTypeControl.value === 'custom',
-                    ),
-                },
-            ),
-            autoBuckets: [true, Validators.required],
-            numberOfBuckets: [20, [Validators.required, Validators.min(this.minNumberOfBuckets), Validators.max(this.maxNumberOfBuckets)]],
+        // the attribute belongs to the layer
+        effect(() => {
+            this.layer();
+            untracked(() => this.form.attribute().value.set(null));
         });
-
-        this.subscriptions.push(
-            this.form.controls['layer'].valueChanges
-                .pipe(
-                    tap(() => this.form.controls['attribute'].setValue(undefined)),
-                    mergeMap((layer: Layer) => {
-                        if (layer instanceof VectorLayer) {
-                            return emptyOnError(this.projectService.layerMetadata(layer)).pipe(
-                                map((metadata: VectorLayerMetadata) =>
-                                    metadata.dataTypes
-                                        .filter(
-                                            (columnType) =>
-                                                columnType === VectorColumnDataTypes.Float || columnType === VectorColumnDataTypes.Int,
-                                        )
-                                        .keySeq()
-                                        .toArray(),
-                                ),
-                            );
-                        } else if (layer instanceof RasterLayer) {
-                            return emptyOnError(this.projectService.layerMetadata(layer)).pipe(
-                                map((metadata: RasterLayerMetadata) => metadata.bands.map((band) => band.name)),
-                            );
-                        } else {
-                            return of([]);
-                        }
-                    }),
-                )
-                .subscribe((attributes) => this.attributes$.next(attributes)),
-        );
-
-        this.subscriptions.push(
-            this.form.controls['rangeType'].valueChanges.subscribe(() => this.form.controls['range'].updateValueAndValidity()),
-        );
-
-        this.isVectorLayer$ = this.form.controls['layer'].valueChanges.pipe(map((layer) => isVectorLayer(layer as Layer)));
-    }
-
-    ngAfterViewInit(): void {
-        setTimeout(() => {
-            this.form.updateValueAndValidity();
-            this.form.controls['layer'].updateValueAndValidity();
-        });
-    }
-
-    ngOnDestroy(): void {
-        this.subscriptions.forEach((subscription) => subscription.unsubscribe());
     }
 
     /**
      * Uses the user input to create a histogram plot.
      * The plot is added to the plot view.
      */
-    add(): void {
-        const inputLayer = this.form.controls['layer'].value as Layer;
+    async add(): Promise<void> {
+        const {layer, attribute, rangeType, range, autoBuckets, numberOfBuckets, name} = this.model();
+        if (!layer || attribute === null) return;
 
-        const attributeName = this.form.controls['attribute'].value as string;
+        const bounds: HistogramBounds = rangeType === 'custom' ? {min: range.min ?? 0, max: range.max ?? 0} : 'data';
 
-        const rangeType: 'data' | 'custom' = this.form.controls['rangeType'].value as 'data' | 'custom';
+        const MAX_NUMBER_OF_AUTO_BUCKETS = 100;
+        const buckets: HistogramBuckets = autoBuckets
+            ? {type: 'squareRootChoiceRule', maxNumberOfBuckets: MAX_NUMBER_OF_AUTO_BUCKETS}
+            : {type: 'number', value: numberOfBuckets ?? this.minNumberOfBuckets};
 
-        let range: 'data' | {min: number; max: number} = rangeType === 'custom' ? {min: 0, max: 0} : 'data';
-        if (rangeType === 'custom') {
-            range = this.form.controls['range'].value as {min: number; max: number};
+        try {
+            const inputWorkflow = await this.projectService.getProcessingGraph(layer.workflowId);
+            if (inputWorkflow.type !== 'Raster' && inputWorkflow.type !== 'Vector') {
+                throw new Error(`Invalid processing graph type ${inputWorkflow.type}.`);
+            }
+
+            const workflowId = await this.projectService.registerProcessingGraph({
+                type: 'Plot',
+                operator: {
+                    type: 'Histogram',
+                    params: {columnName: attribute, buckets, bounds},
+                    sources: {source: inputWorkflow.operator},
+                } as Histogram,
+            });
+            await this.projectService.addPlot(new Plot({workflowId, name}));
+        } catch (error) {
+            this.notificationService.error(await GeoEngineError.toText(error, 'Could not add the plot'));
         }
-
-        let buckets:
-            | {
-                  type: 'number';
-                  value: number;
-              }
-            | {
-                  type: 'squareRootChoiceRule';
-                  maxNumberOfBuckets: number;
-              };
-        if (!this.form.controls['autoBuckets'].value) {
-            buckets = {
-                type: 'number',
-                value: this.form.controls['numberOfBuckets'].value as number,
-            };
-        } else {
-            const MAX_NUMBER_OF_AUTO_BUCKETS = 100;
-            buckets = {
-                type: 'squareRootChoiceRule',
-                maxNumberOfBuckets: MAX_NUMBER_OF_AUTO_BUCKETS,
-            };
-        }
-
-        const outputName = this.form.controls['name'].value as string;
-
-        from(this.projectService.getProcessingGraph(inputLayer.workflowId))
-            .pipe(
-                mergeMap((inputWorkflow: ProcessingGraph) => {
-                    if (inputWorkflow.type !== 'Raster' && inputWorkflow.type !== 'Vector') {
-                        throw new Error(`Invalid processing graph type ${inputWorkflow.type}.`);
-                    }
-
-                    const sourceOperator: RasterOperator | VectorOperator = inputWorkflow.operator;
-
-                    return this.projectService.registerProcessingGraph({
-                        type: 'Plot',
-                        operator: {
-                            type: 'Histogram',
-                            params: {
-                                columnName: attributeName,
-                                buckets,
-                                bounds: range,
-                            } satisfies HistogramParameters,
-                            sources: {
-                                source: sourceOperator,
-                            },
-                        } as Histogram,
-                    });
-                }),
-                mergeMap((workflowId) =>
-                    this.projectService.addPlot(
-                        new Plot({
-                            workflowId,
-                            name: outputName,
-                        }),
-                    ),
-                ),
-            )
-            .subscribe(
-                () => {
-                    // success
-                },
-                (error) => this.notificationService.error(errorMessage(error)),
-            );
     }
 }
