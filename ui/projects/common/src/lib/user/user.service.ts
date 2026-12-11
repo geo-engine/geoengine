@@ -466,19 +466,26 @@ export class UserService {
     protected setSession(session: Session | undefined): void {
         this._session.set(session);
         this._isSessionChecked.set(true);
-        this.saveSessionInBrowser(session);
 
         this.sessionCheckWaiters.resolve(session);
         if (session) {
             this.sessionWaiters.resolve(session);
         }
+
+        this.saveSessionInBrowser(session);
     }
 
+    /** Keeps the session for the next visit; if that fails, the session still works, it is only not restored */
     protected saveSessionInBrowser(session: Session | undefined): void {
-        if (session) {
-            localStorage.setItem(this.getBaseHrefBasedKey() + UserService.SESSION_KEY_SUFFIX, session.sessionToken);
-        } else {
-            localStorage.removeItem(this.getBaseHrefBasedKey() + UserService.SESSION_KEY_SUFFIX);
+        try {
+            const key = this.getBaseHrefBasedKey() + UserService.SESSION_KEY_SUFFIX;
+            if (session) {
+                localStorage.setItem(key, session.sessionToken);
+            } else {
+                localStorage.removeItem(key);
+            }
+        } catch (error) {
+            console.error('Could not save the session in the browser', error);
         }
     }
 
