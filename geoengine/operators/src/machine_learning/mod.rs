@@ -91,13 +91,6 @@ pub enum MachineLearningError {
         source_type: RasterDataType,
     },
     #[snafu(display(
-        "Model input and output shapes must match. Found in: {in_shape:?} and out: {out_shape:?}."
-    ))]
-    UnsupportedInOutMapping {
-        in_shape: MlTensorShape3D,
-        out_shape: MlTensorShape3D,
-    },
-    #[snafu(display(
         "Onnx model input {in_shape:?}, output {out_shape:?} and tile size {tile_size:?} are not supported: the model would change the resolution or needs an asymmetric halo. The input and the output must each be larger than the tile by an even number of pixels per axis, and a model with a single output pixel must have a single input pixel."
     ))]
     UnsupportedModelTiling {

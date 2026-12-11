@@ -33,16 +33,6 @@ def model_dim_to_tensorshape(model_dims)
 
 Transform an ONNX dimension into a MlTensorShape3D
 
-#### check\_backend\_constraints
-
-```python
-def check_backend_constraints(input_shape: MlTensorShape3D,
-                              output_shape: MlTensorShape3D,
-                              ge_tile_size=(512, 512))
-```
-
-Checks that the shapes match the constraintsof the backend
-
 #### validate\_model\_config
 
 ```python

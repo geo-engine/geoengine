@@ -3,7 +3,7 @@ use crate::machine_learning::{
     MachineLearningError, MlModelLoadingInfo, MlModelMetadata,
     error::{
         InvalidOutputType, MetadataModelInputShapeMismatch, MetadataModelInputTypeMismatch,
-        MetadataModelOutputShapeMismatch, MultipleInputsNotSupported, Ort, UnsupportedInOutMapping,
+        MetadataModelOutputShapeMismatch, MultipleInputsNotSupported, Ort,
     },
 };
 use futures::StreamExt;
@@ -62,22 +62,6 @@ pub fn load_onnx_model_from_loading_info(
                 e
             );
         })
-}
-
-pub fn check_input_output_mapping_supported(
-    model_metadata: &MlModelMetadata,
-) -> Result<(), MachineLearningError> {
-    ensure!(
-        model_metadata.input_shape.axis_size_x() == model_metadata.output_shape.axis_size_x()
-            && model_metadata.input_shape.axis_size_y()
-                == model_metadata.output_shape.axis_size_y(),
-        UnsupportedInOutMapping {
-            in_shape: model_metadata.input_shape,
-            out_shape: model_metadata.output_shape
-        }
-    );
-
-    Ok(())
 }
 
 pub fn try_onnx_tensor_to_ml_tensorshape_3d(
