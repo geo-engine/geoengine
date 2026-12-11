@@ -241,6 +241,8 @@ impl GeoTransform {
 
     /// compute the index of the upper left pixel that is contained in the `partition`
     pub fn upper_left_pixel_idx(&self, partition: &SpatialPartition2D) -> GridIdx2D {
+        // the clamp below would hide the swapped rows of a positive y pixel size
+        debug_assert!(self.y_axis_is_neg());
         // as for the lower right, a coordinate an epsilon before the edge of the next pixel, e.g. by float noise,
         // does not include the pixel before
         let epsilon: Coordinate2D = (
@@ -783,5 +785,14 @@ mod tests {
             SpatialPartition2D::new_unchecked((1. - 1e-8, 0.).into(), (1. - 0.5e-8, -1.).into());
         let bounds = geo_transform.spatial_to_grid_bounds(&partition);
         assert_eq!((bounds.x_min(), bounds.x_max()), (0, 0));
+    }
+
+    #[test]
+    #[cfg(debug_assertions)]
+    #[should_panic(expected = "y_axis_is_neg")]
+    fn it_requires_a_negative_y_pixel_size_for_the_upper_left_pixel() {
+        let geo_transform = GeoTransform::new_unchecked((0., 0.).into(), 1., 1.);
+        let partition = SpatialPartition2D::new_unchecked((0., 10.).into(), (10., 0.).into());
+        geo_transform.upper_left_pixel_idx(&partition);
     }
 }
