@@ -320,6 +320,11 @@ pub enum Error {
         limit: usize,
     },
 
+    #[snafu(display("The query exceeds the limit of {limit} pixels"))]
+    PixelLimitExceeded {
+        limit: usize,
+    },
+
     FeatureDataNotAggregatable,
 
     FeatureDataLengthMismatch,
