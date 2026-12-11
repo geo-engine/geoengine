@@ -1485,18 +1485,27 @@ class Onnx(RasterOperator):
 
     source: RasterOperator
     model: str
+    tile_size: tuple[int, int] | None
 
     # pylint: disable=too-many-arguments
-    def __init__(self, source: RasterOperator, model: str):
-        """Creates a new Onnx operator."""
+    def __init__(self, source: RasterOperator, model: str, tile_size: tuple[int, int] | None = None):
+        """Creates a new Onnx operator.
+
+        `tile_size` `(rows, columns)` is the central part of the model output that is kept,
+        the whole model output if `None`.
+        """
         self.source = source
         self.model = model
+        self.tile_size = tile_size
 
     def name(self) -> str:
         return "Onnx"
 
     def to_dict(self) -> dict[str, Any]:
-        return {"type": self.name(), "params": {"model": self.model}, "sources": {"raster": self.source.to_dict()}}
+        params: dict[str, Any] = {"model": self.model}
+        if self.tile_size is not None:
+            params["tileSize"] = list(self.tile_size)
+        return {"type": self.name(), "params": params, "sources": {"raster": self.source.to_dict()}}
 
     @classmethod
     def from_operator_dict(cls, operator_dict: dict[str, Any]) -> Onnx:
@@ -1505,8 +1514,9 @@ class Onnx(RasterOperator):
 
         source = RasterOperator.from_operator_dict(operator_dict["sources"]["raster"])
         model = operator_dict["params"]["model"]
+        tile_size = operator_dict["params"].get("tileSize")
 
-        return Onnx(source=source, model=model)
+        return Onnx(source=source, model=model, tile_size=tuple(tile_size) if tile_size is not None else None)
 
 
 PolygonRasterizationAggregation = Literal["first", "last", "min", "max", "sum", "mean", "medianEstimate"]
