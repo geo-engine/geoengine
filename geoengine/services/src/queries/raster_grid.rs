@@ -13,7 +13,7 @@ use geoengine_datatypes::{
         BandSelection, CacheHint, Coordinate2D, RasterQueryRectangle, SpatialPartition2D,
         SpatialResolution, TimeInterval,
     },
-    raster::{GridBoundingBox2D, GridIntersection},
+    raster::{GridBoundingBox2D, GridIntersection, GridSize},
     spatial_reference::SpatialReference,
     util::Identifier,
 };
@@ -208,6 +208,12 @@ pub(crate) async fn encode<Q: QueryContext + 'static>(
 ) -> Result<(Vec<u8>, CacheHint)> {
     // cancellation is handled by the task that runs the query
     let not_canceled = Box::pin(futures::future::pending());
+    // read before `query_ctx` is moved: the tile limit counts tiles of the service tile size
+    let service_tile_pixels = query_ctx
+        .tiling_specification()
+        .tile_size
+        .grid_shape()
+        .number_of_elements();
 
     let time = query_rect.time_interval();
 
@@ -241,7 +247,7 @@ pub(crate) async fn encode<Q: QueryContext + 'static>(
                         as_cog: false,
                         force_big_tiff: false,
                     },
-                    Some(get_config_element::<config::Wcs>()?.tile_limit),
+                    Some(get_config_element::<config::Wcs>()?.tile_limit * service_tile_pixels),
                     not_canceled,
                 )
                 .await)??,
