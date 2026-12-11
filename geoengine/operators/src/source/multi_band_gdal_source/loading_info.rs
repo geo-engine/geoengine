@@ -40,6 +40,8 @@ pub struct MultiBandGdalLoadingInfoPart {
     time_steps: Vec<TimeInterval>,
     /// Fallback TTL used when a tile does not provide its own TTL.
     cache_ttl: Option<CacheTtlSeconds>,
+    /// How long the files do not change under their path, see [`TilePlan::file_cache_ttl`].
+    file_cache_ttl: Option<CacheTtlSeconds>,
 }
 
 /// Static metadata answers with its one part, e.g. in tests and benches.
@@ -148,6 +150,17 @@ impl MultiBandGdalLoadingInfoPart {
             files,
             time_steps,
             cache_ttl,
+            file_cache_ttl: None,
+        }
+    }
+
+    /// The files do not change under their path for `file_cache_ttl`, so their blocks and
+    /// headers may live that long, longer than the tiles computed from them.
+    #[must_use]
+    pub fn with_file_cache_ttl(self, file_cache_ttl: Option<CacheTtlSeconds>) -> Self {
+        Self {
+            file_cache_ttl,
+            ..self
         }
     }
 
@@ -223,6 +236,7 @@ impl MultiBandGdalLoadingInfoPart {
             band,
             files,
             cache_hint: self.cache_hint(default_ttl),
+            file_cache_ttl: self.file_cache_ttl,
         }
     }
 }
