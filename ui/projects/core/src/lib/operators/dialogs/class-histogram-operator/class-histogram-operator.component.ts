@@ -19,12 +19,9 @@ import {
     FxLayoutDirective,
     GeoEngineError,
 } from '@geoengine/common';
-import {PanelHeaderComponent} from '../../../panel/panel-header/panel-header.component';
 import {ProjectService} from '../../../project/project.service';
 import {layerMetadataResource, vectorColumns} from '../helpers/layer-metadata';
-import {LayerSelectionComponent} from '../helpers/layer-selection/layer-selection.component';
-import {OperatorDialogContainerComponent} from '../helpers/operator-dialog-container/operator-dialog-container.component';
-import {OperatorOutputNameComponent} from '../helpers/operator-output-name/operator-output-name.component';
+import {OPERATOR_DIALOG_IMPORTS} from '../helpers/operator-dialog-imports';
 
 interface ClassHistogramModel {
     layer: Layer | null;
@@ -45,18 +42,15 @@ const NON_CATEGORICAL = 'nonCategorical';
     styleUrls: ['./class-histogram-operator.component.scss'],
     changeDetection: ChangeDetectionStrategy.OnPush,
     imports: [
+        ...OPERATOR_DIALOG_IMPORTS,
         FormRoot,
         FormField,
         FxLayoutDirective,
-        LayerSelectionComponent,
         MatButtonModule,
         MatFormFieldModule,
         MatIconModule,
         MatInputModule,
         MatSelectModule,
-        OperatorDialogContainerComponent,
-        OperatorOutputNameComponent,
-        PanelHeaderComponent,
     ],
 })
 export class ClassHistogramOperatorComponent {

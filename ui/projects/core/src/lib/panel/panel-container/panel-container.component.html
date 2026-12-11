@@ -18,6 +18,9 @@
         </mat-form-field>
     </mat-toolbar>
 }
+@if (portal.isLoading()) {
+    <mat-progress-bar mode="indeterminate" />
+}
 <div class="content">
-    <ng-template [cdkPortalOutlet]="portal()" />
+    <ng-template [cdkPortalOutlet]="portal.value() ?? null" />
 </div>

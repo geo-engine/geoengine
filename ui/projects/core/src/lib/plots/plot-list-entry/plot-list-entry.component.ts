@@ -12,7 +12,6 @@ import {
     createIconDataUrl,
     GeoEngineError,
     Plot,
-    CommonModule,
     FxLayoutDirective,
     FxFlexDirective,
     NotificationService,
@@ -23,6 +22,7 @@ import {
     vegaDataTable,
     vegaDataValues,
     VegaChartData,
+    VegaViewerComponent,
 } from '@geoengine/common';
 import {LoadingState} from '../../project/loading-state.model';
 import {ProjectService} from '../../project/project.service';
@@ -41,7 +41,6 @@ import {PlotDetailViewComponent} from '../plot-detail-view/plot-detail-view.comp
         MatCardSubtitle,
         MatCardContent,
         MatProgressSpinner,
-        CommonModule,
         MatCardActions,
         FxLayoutDirective,
         MatIconButton,
@@ -51,6 +50,7 @@ import {PlotDetailViewComponent} from '../plot-detail-view/plot-detail-view.comp
         MatMenuTrigger,
         FxFlexDirective,
         JsonPipe,
+        VegaViewerComponent,
     ],
 })
 export class PlotListEntryComponent {

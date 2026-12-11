@@ -6,7 +6,7 @@ import {MatCard, MatCardHeader, MatCardTitle, MatCardSubtitle, MatCardContent, M
 import {MatFormField} from '@angular/material/input';
 import {MatSelect} from '@angular/material/select';
 import moment from 'moment';
-import {Time, TimeInterval, TimeStepDuration, CommonModule} from '@geoengine/common';
+import {Time, TimeInterval, TimeStepDuration, TimeIntervalInputComponent} from '@geoengine/common';
 import {CoreConfig} from '../../config.service';
 import {PanelHeaderComponent} from '../../panel/panel-header/panel-header.component';
 import {ProjectService} from '../../project/project.service';
@@ -29,12 +29,12 @@ export interface TimeConfigForm {
         MatCardContent,
         FormsModule,
         ReactiveFormsModule,
-        CommonModule,
         MatCardActions,
         MatButton,
         MatFormField,
         MatSelect,
         MatOption,
+        TimeIntervalInputComponent,
     ],
 })
 export class TimeConfigComponent {

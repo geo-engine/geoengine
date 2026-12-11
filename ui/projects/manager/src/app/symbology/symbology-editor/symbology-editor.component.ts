@@ -9,7 +9,6 @@ import {
     UUID,
     VectorSymbology,
     VectorSymbologyEditorComponent,
-    CommonModule,
     GeoEngineError,
 } from '@geoengine/common';
 import {AppConfig} from '../../app-config.service';
@@ -19,7 +18,7 @@ import {AppConfig} from '../../app-config.service';
     templateUrl: './symbology-editor.component.html',
     styleUrl: './symbology-editor.component.scss',
     changeDetection: ChangeDetectionStrategy.OnPush,
-    imports: [CommonModule, MatButton],
+    imports: [MatButton, RasterSymbologyEditorComponent, VectorSymbologyEditorComponent],
 })
 export class SymbologyEditorComponent {
     private readonly datasetsService = inject(DatasetsService);

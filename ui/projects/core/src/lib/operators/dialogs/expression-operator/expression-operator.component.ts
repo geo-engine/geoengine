@@ -25,12 +25,9 @@ import {
 } from '@geoengine/common';
 import {SymbologyCreatorComponent} from '../../../layers/symbology/symbology-creator/symbology-creator.component';
 import {LayoutService, PanelConfig} from '../../../layout.service';
-import {PanelHeaderComponent} from '../../../panel/panel-header/panel-header.component';
 import {ProjectService} from '../../../project/project.service';
 import {layerMetadataResource} from '../helpers/layer-metadata';
-import {LayerSelectionComponent} from '../helpers/layer-selection/layer-selection.component';
-import {OperatorDialogContainerComponent} from '../helpers/operator-dialog-container/operator-dialog-container.component';
-import {OperatorOutputNameComponent} from '../helpers/operator-output-name/operator-output-name.component';
+import {OPERATOR_DIALOG_IMPORTS} from '../helpers/operator-dialog-imports';
 import {outputDataTypeOptions} from '../helpers/output-data-types';
 
 /**
@@ -60,13 +57,11 @@ interface ExpressionModel {
     styleUrls: ['./expression-operator.component.scss'],
     changeDetection: ChangeDetectionStrategy.OnPush,
     imports: [
-        PanelHeaderComponent,
+        ...OPERATOR_DIALOG_IMPORTS,
         FormRoot,
         FormField,
-        OperatorDialogContainerComponent,
         MatIconButton,
         MatIcon,
-        LayerSelectionComponent,
         CodeEditorComponent,
         MeasurementComponent,
         MatCheckbox,
@@ -75,9 +70,7 @@ interface ExpressionModel {
         MatSelect,
         MatOption,
         MatInput,
-        OperatorOutputNameComponent,
         MatError,
-        SymbologyCreatorComponent,
         MatButton,
     ],
 })

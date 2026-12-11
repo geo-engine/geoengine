@@ -1,6 +1,6 @@
 import {Component, ChangeDetectionStrategy, inject, input} from '@angular/core';
 import {LayerListing, ProviderLayerCollectionId} from '@geoengine/api-client';
-import {CommonModule} from '@geoengine/common';
+import {LayerCollectionNavigationComponent} from '@geoengine/common';
 import {PanelHeaderComponent} from '../panel/panel-header/panel-header.component';
 import {ProjectService} from '../project/project.service';
 
@@ -9,7 +9,7 @@ import {ProjectService} from '../project/project.service';
     templateUrl: './layer-collection-selection.component.html',
     styleUrls: ['./layer-collection-selection.component.scss'],
     changeDetection: ChangeDetectionStrategy.OnPush,
-    imports: [PanelHeaderComponent, CommonModule],
+    imports: [PanelHeaderComponent, LayerCollectionNavigationComponent],
 })
 export class LayerCollectionSelectionComponent {
     private readonly projectService = inject(ProjectService);

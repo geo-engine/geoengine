@@ -7,9 +7,8 @@ import {MatIcon} from '@angular/material/icon';
 import {MatFormField, MatLabel, MatInput} from '@angular/material/input';
 import {MatNavList, MatListItem, MatListItemTitle, MatListItemLine} from '@angular/material/list';
 import {MatProgressSpinner} from '@angular/material/progress-spinner';
-import {firstValueFrom} from 'rxjs';
 import {DatasetListing} from '@geoengine/api-client';
-import {CommonConfig, DatasetsService, NotificationService, PagedItems, GeoEngineError} from '@geoengine/common';
+import {CommonConfig, DatasetsService, NotificationService, PagedItems, GeoEngineError, dialogClosed} from '@geoengine/common';
 import {AddDatasetComponent} from '../add-dataset/add-dataset.component';
 
 @Component({
@@ -117,7 +116,7 @@ export class DatasetListComponent {
             disableClose: true,
         });
 
-        const datasetName = await firstValueFrom(dialogRef.afterClosed());
+        const datasetName = await dialogClosed(dialogRef);
 
         if (!datasetName) {
             return;

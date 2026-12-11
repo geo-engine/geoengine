@@ -7,7 +7,6 @@ import {MAT_DIALOG_DATA, MatDialogRef, MatDialogTitle} from '@angular/material/d
 import {MatIcon} from '@angular/material/icon';
 import {MatFormField, MatLabel, MatInput, MatError} from '@angular/material/input';
 import {MatSnackBar} from '@angular/material/snack-bar';
-import {filter, merge} from 'rxjs';
 import {LayerCollectionListing, LayerListing, ProcessingGraph, ProviderLayerCollectionId} from '@geoengine/api-client';
 import {
     CollectionNavigation,
@@ -16,10 +15,12 @@ import {
     LAYER_DB_PROVIDER_ID,
     LAYER_DB_ROOT_COLLECTION_ID,
     LayersService,
-    CommonModule,
     FxLayoutDirective,
     FxFlexDirective,
     GeoEngineError,
+    CodeEditorComponent,
+    LayerCollectionNavigationComponent,
+    onDialogDismiss,
 } from '@geoengine/common';
 import {ItemId, ItemType} from '../layers.component';
 
@@ -45,7 +46,6 @@ enum ChildType {
         MatDialogTitle,
         MatButton,
         MatIcon,
-        CommonModule,
         FormsModule,
         ReactiveFormsModule,
         FxLayoutDirective,
@@ -60,6 +60,8 @@ enum ChildType {
         MatLabel,
         MatInput,
         MatError,
+        CodeEditorComponent,
+        LayerCollectionNavigationComponent,
     ],
 })
 export class AddLayerItemComponent {
@@ -102,7 +104,8 @@ export class AddLayerItemComponent {
         }>(MAT_DIALOG_DATA);
 
         this.parentCollectionId = config.parent;
-        merge(this.dialogRef.backdropClick(), this.dialogRef.keydownEvents().pipe(filter((event) => event.key === 'Escape'))).subscribe(
+        onDialogDismiss(
+            this.dialogRef,
             // eslint-disable-next-line @typescript-eslint/no-misused-promises
             async (event) => {
                 event.stopPropagation();

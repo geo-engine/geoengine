@@ -1,5 +1,5 @@
 <div id="table-container">
-    <table mat-table [dataSource]="dataSource">
+    <table mat-table [dataSource]="dataSource.rows()">
         <!-- Checkbox Column -->
         <ng-container matColumnDef="_____select">
             <th mat-header-cell class="selectColumn" *matHeaderCellDef></th>
@@ -82,4 +82,4 @@
         }
     </mat-select>
 </mat-form-field>
-<mat-paginator [pageSizeOptions]="[5, 10, 20]" showFirstLastButtons />
+<mat-paginator [pageSizeOptions]="[5, 10, 20]" showFirstLastButtons (page)="dataSource.showPage()" />

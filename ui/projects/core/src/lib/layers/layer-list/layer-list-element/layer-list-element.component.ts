@@ -28,26 +28,24 @@ import {
     PolygonIconComponent,
     RasterIconComponent,
     FxFlexDirective,
+    GeoEngineError,
     RasterLayer,
     RasterLayerMetadata,
     VectorLayer,
 } from '@geoengine/common';
 import {CoreConfig} from '../../../config.service';
 import {openLayerDatatable} from '../../../datatable/layer-datatable';
-import {DownloadLayerComponent} from '../../../download-layer/download-layer.component';
 import {LayoutService} from '../../../layout.service';
 import {MapService} from '../../../map/map.service';
 import {ReadStatusService} from '../../../map/read-status.service';
+import {PANELS} from '../../../panel/panels';
 import {LoadingState} from '../../../project/loading-state.model';
 import {ProjectService} from '../../../project/project.service';
-import {LineageGraphComponent} from '../../../provenance/lineage-graph/lineage-graph.component';
-import {ProvenanceTableComponent} from '../../../provenance/table/provenance-table.component';
 import {SheetService} from '../../../sheet/sheet.service';
 import {filenameFromHttpHeaders} from '../../../util/http';
 import {RasterLegendComponent} from '../../legend/legend-raster/raster-legend.component';
 import {VectorLegendComponent} from '../../legend/legend-vector/vector-legend.component';
 import {RenameLayerComponent} from '../../rename-layer/rename-layer.component';
-import {SymbologyEditorComponent} from '../../symbology/symbology-editor/symbology-editor.component';
 /**
  * The layer list component displays active layers, legends and other controlls.
  */
@@ -133,7 +131,18 @@ export class LayerListElementComponent {
     readonly ST = SymbologyType;
     readonly LoadingState = LoadingState;
     readonly RenameLayerComponent = RenameLayerComponent;
-    readonly LineageGraphComponent = LineageGraphComponent;
+
+    /** Opens the lineage graph of the layer in a dialog, after loading it with its graph library */
+    async openLineageGraph(): Promise<void> {
+        let lineageGraph;
+        try {
+            lineageGraph = await import('../../../provenance/lineage-graph/lineage-graph.component');
+        } catch (error) {
+            this.notificationService.error(await GeoEngineError.toText(error, 'The lineage graph could not be loaded.'));
+            return;
+        }
+        this.dialog.open(lineageGraph.LineageGraphComponent, {data: {layer: this.layer()}, maxWidth: '80vw'});
+    }
 
     /**
      * select a layer
@@ -161,7 +170,7 @@ export class LayerListElementComponent {
     showProvenance(layer: Layer): void {
         this.sheetService.show({
             name: computed(() => 'Provenance of ' + (this.projectService.layerState(layer.id)?.layer().name ?? layer.name)),
-            component: ProvenanceTableComponent,
+            component: PANELS.provenanceTable,
             bindings: [inputBinding('layer', () => layer)],
             id: layer.id,
             isRemoved: computed(() => this.projectService.layerState(layer.id) === undefined),
@@ -175,7 +184,7 @@ export class LayerListElementComponent {
     }
 
     showSymbologyEditor(layer: Layer): void {
-        this.layoutService.setPanel({component: SymbologyEditorComponent, bindings: [inputBinding('layer', () => layer)]});
+        this.layoutService.setPanel({component: PANELS.symbologyEditor, bindings: [inputBinding('layer', () => layer)]});
     }
 
     copyWorkflowIdToClipboard(layer: Layer): void {
@@ -203,7 +212,7 @@ export class LayerListElementComponent {
     }
 
     showDownload(layer: Layer): void {
-        this.layoutService.setPanel({component: DownloadLayerComponent, bindings: [inputBinding('layer', () => layer)]});
+        this.layoutService.setPanel({component: PANELS.downloadLayer, bindings: [inputBinding('layer', () => layer)]});
     }
 }
 

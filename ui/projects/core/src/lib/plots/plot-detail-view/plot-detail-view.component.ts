@@ -4,7 +4,7 @@ import {ChangeDetectionStrategy, Component, ElementRef, afterNextRender, compute
 import {MAT_DIALOG_DATA, MatDialogContent} from '@angular/material/dialog';
 import {MatProgressBar} from '@angular/material/progress-bar';
 import {WrappedPlotOutput} from '@geoengine/api-client';
-import {Plot, CommonModule, VegaChartData} from '@geoengine/common';
+import {Plot, VegaChartData, VegaViewerComponent} from '@geoengine/common';
 import {DialogHeaderComponent} from '../../dialogs/dialog-header/dialog-header.component';
 import {LayoutService} from '../../layout.service';
 import {ProjectService} from '../../project/project.service';
@@ -14,7 +14,7 @@ import {ProjectService} from '../../project/project.service';
     templateUrl: './plot-detail-view.component.html',
     styleUrls: ['./plot-detail-view.component.scss'],
     changeDetection: ChangeDetectionStrategy.OnPush,
-    imports: [DialogHeaderComponent, CdkScrollable, MatDialogContent, MatProgressBar, CommonModule, JsonPipe],
+    imports: [DialogHeaderComponent, CdkScrollable, MatDialogContent, MatProgressBar, JsonPipe, VegaViewerComponent],
 })
 export class PlotDetailViewComponent {
     projectService = inject(ProjectService);

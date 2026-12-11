@@ -3,7 +3,7 @@ import {MatIconButton} from '@angular/material/button';
 import {MatChip, MatChipLeadingIcon} from '@angular/material/chips';
 import {MatIcon} from '@angular/material/icon';
 import {MatTooltip} from '@angular/material/tooltip';
-import {CoreModule, LayoutService, PanelConfig, ProjectService} from '@geoengine/core';
+import {LayoutService, PanelConfig, ProjectService, LayerListComponent, LayerListMenuComponent} from '@geoengine/core';
 
 /**
  * The layer list in a panel over the map, or a chip with the number of layers while it is collapsed.
@@ -14,7 +14,7 @@ import {CoreModule, LayoutService, PanelConfig, ProjectService} from '@geoengine
     templateUrl: './layer-panel.component.html',
     styleUrls: ['./layer-panel.component.scss'],
     changeDetection: ChangeDetectionStrategy.OnPush,
-    imports: [CoreModule, MatIconButton, MatChip, MatChipLeadingIcon, MatIcon, MatTooltip],
+    imports: [MatIconButton, MatChip, MatChipLeadingIcon, MatIcon, MatTooltip, LayerListComponent, LayerListMenuComponent],
 })
 export class LayerPanelComponent {
     /** The panel to add data, once it is loaded */

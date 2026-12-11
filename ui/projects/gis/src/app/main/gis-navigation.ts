@@ -6,11 +6,9 @@ import {
     NavigationComponent,
     OperatorListButtonGroups,
     OperatorListComponent,
+    PANELS,
     PanelConfig,
-    PlotListComponent,
     ProjectService,
-    TaskListComponent,
-    WorkspaceSettingsComponent,
 } from '@geoengine/core';
 import {AppConfig} from '../app-config.service';
 import {APP_FLAVOR} from '../flavor';
@@ -49,7 +47,7 @@ export function gisNavigation(): GisNavigation {
                 tooltip: 'Operators',
             },
             {
-                panelConfig: {component: PlotListComponent},
+                panelConfig: {component: PANELS.plotList},
                 icon: {type: 'icon', name: 'equalizer'},
                 tooltip: 'Plots',
             },
@@ -60,7 +58,7 @@ export function gisNavigation(): GisNavigation {
         ...(config.COMPONENTS.TASKS.AVAILABLE
             ? [
                   {
-                      panelConfig: {component: TaskListComponent},
+                      panelConfig: {component: PANELS.taskList},
                       icon: {type: 'icon', name: 'assignment'},
                       tooltip: 'Tasks',
                   } satisfies NavigationButton,
@@ -71,7 +69,7 @@ export function gisNavigation(): GisNavigation {
 
     const accountButtons: Array<NavigationButton> = [
         {
-            panelConfig: {component: WorkspaceSettingsComponent},
+            panelConfig: {component: PANELS.workspaceSettings},
             icon: {type: 'icon', name: 'settings'},
             tooltip: computed(() => {
                 const projectName = projectService.name();

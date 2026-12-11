@@ -8,11 +8,8 @@ import {MatTabGroup, MatTab} from '@angular/material/tabs';
 import {RasterizationParameters} from '@geoengine/api-client';
 import {geoengineValidators, NotificationService, RasterLayer, ResultTypes, VectorLayer, GeoEngineError} from '@geoengine/common';
 import {SymbologyCreatorComponent} from '../../../layers/symbology/symbology-creator/symbology-creator.component';
-import {PanelHeaderComponent} from '../../../panel/panel-header/panel-header.component';
 import {ProjectService} from '../../../project/project.service';
-import {LayerSelectionComponent} from '../helpers/layer-selection/layer-selection.component';
-import {OperatorDialogContainerComponent} from '../helpers/operator-dialog-container/operator-dialog-container.component';
-import {OperatorOutputNameComponent} from '../helpers/operator-output-name/operator-output-name.component';
+import {OPERATOR_DIALOG_IMPORTS} from '../helpers/operator-dialog-imports';
 
 /** The rasterizations, in the order of their tabs */
 const RASTERIZATIONS = ['grid', 'density'] as const;
@@ -44,13 +41,11 @@ interface RasterizationModel {
     styleUrls: ['./rasterization.component.scss'],
     changeDetection: ChangeDetectionStrategy.OnPush,
     imports: [
-        PanelHeaderComponent,
+        ...OPERATOR_DIALOG_IMPORTS,
         FormRoot,
         FormField,
-        OperatorDialogContainerComponent,
         MatIconButton,
         MatIcon,
-        LayerSelectionComponent,
         MatTabGroup,
         MatTab,
         MatRadioGroup,
@@ -59,8 +54,6 @@ interface RasterizationModel {
         MatLabel,
         MatInput,
         MatHint,
-        OperatorOutputNameComponent,
-        SymbologyCreatorComponent,
         MatButton,
     ],
 })

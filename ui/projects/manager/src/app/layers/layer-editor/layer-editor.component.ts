@@ -24,8 +24,10 @@ import {
     createVectorSymbology as createDefaultVectorSymbology,
     WHITE,
     UUID,
-    CommonModule,
     GeoEngineError,
+    CodeEditorComponent,
+    RasterSymbologyEditorComponent,
+    VectorSymbologyEditorComponent,
 } from '@geoengine/common';
 import {AppConfig} from '../../app-config.service';
 import {PermissionsComponent} from '../../permissions/permissions.component';
@@ -56,13 +58,15 @@ export interface LayerForm {
         MatFormField,
         MatLabel,
         MatInput,
-        CommonModule,
         MatIconButton,
         MatIcon,
         MatButton,
         RasterResultDescriptorComponent,
         VectorResultDescriptorComponent,
         PermissionsComponent,
+        CodeEditorComponent,
+        RasterSymbologyEditorComponent,
+        VectorSymbologyEditorComponent,
     ],
 })
 export class LayerEditorComponent {

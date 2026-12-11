@@ -2,12 +2,9 @@ import {Component, ChangeDetectionStrategy, inject, input, inputBinding} from '@
 import {MatIcon} from '@angular/material/icon';
 import {MatNavList, MatListItem, MatListItemIcon, MatListItemTitle, MatListItemLine} from '@angular/material/list';
 import {LayersService} from '@geoengine/common';
-import {LayerCollectionSelectionComponent} from '../../layer-collections/layer-collection-selection.component';
 import {LayoutService, PanelConfig} from '../../layout.service';
 import {PanelHeaderComponent} from '../../panel/panel-header/panel-header.component';
-import {AddProcessingGraphComponent} from '../add-processing-graph/add-processing-graph.component';
-import {DrawFeaturesComponent} from '../draw-features/draw-features.component';
-import {UploadComponent} from '../upload/upload.component';
+import {PANELS} from '../../panel/panels';
 
 export interface AddDataButton {
     name: string;
@@ -60,7 +57,7 @@ export class AddDataComponent {
                     description: item.description,
                     icon: 'layers',
                     panelConfig: {
-                        component: LayerCollectionSelectionComponent,
+                        component: PANELS.layerCollectionSelection,
                         keepParent: true,
                         bindings: [inputBinding('collectionId', () => item.id), inputBinding('collectionName', () => item.name)],
                     },
@@ -75,7 +72,7 @@ export class AddDataComponent {
             name: 'Upload',
             description: 'Upload data from your local computer',
             icon: 'publish',
-            panelConfig: {component: UploadComponent, keepParent: true},
+            panelConfig: {component: PANELS.upload, keepParent: true},
         };
     }
 
@@ -87,7 +84,7 @@ export class AddDataComponent {
             name: 'Draw Features',
             description: 'Draw features on the map',
             icon: 'create',
-            panelConfig: {component: DrawFeaturesComponent, keepParent: true},
+            panelConfig: {component: PANELS.drawFeatures, keepParent: true},
         };
     }
 
@@ -99,7 +96,7 @@ export class AddDataComponent {
             name: 'Add Processing Graph by Id',
             description: 'Add a processing graph by its id',
             icon: 'build',
-            panelConfig: {component: AddProcessingGraphComponent, keepParent: true},
+            panelConfig: {component: PANELS.addProcessingGraph, keepParent: true},
         };
     }
 }

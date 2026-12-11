@@ -27,12 +27,9 @@ import {
 } from '@geoengine/common';
 import {DialogSectionHeadingComponent} from '../../../dialogs/dialog-section-heading/dialog-section-heading.component';
 import {MapService} from '../../../map/map.service';
-import {PanelHeaderComponent} from '../../../panel/panel-header/panel-header.component';
 import {ProjectService} from '../../../project/project.service';
 import {layerMetadataResource} from '../helpers/layer-metadata';
-import {LayerSelectionComponent} from '../helpers/layer-selection/layer-selection.component';
-import {OperatorDialogContainerComponent} from '../helpers/operator-dialog-container/operator-dialog-container.component';
-import {OperatorOutputNameComponent} from '../helpers/operator-output-name/operator-output-name.component';
+import {OPERATOR_DIALOG_IMPORTS} from '../helpers/operator-dialog-imports';
 
 interface RangeModel {
     min: string;
@@ -48,11 +45,6 @@ interface ColumnRangeFilterModel {
     layer: Layer | null;
     filters: Array<FilterModel>;
     name: string;
-}
-
-/** The selection of a range in an interactive histogram */
-interface HistogramSelection {
-    binStart?: [number, number];
 }
 
 const FILTERABLE_COLUMN_TYPES = [VectorColumnDataTypes.Float, VectorColumnDataTypes.Int, VectorColumnDataTypes.Text];
@@ -88,13 +80,11 @@ export function fulfilledByKey<K, V>(keys: ReadonlyArray<K>, results: ReadonlyAr
     styleUrls: ['./column-range-filter.component.scss'],
     changeDetection: ChangeDetectionStrategy.OnPush,
     imports: [
-        PanelHeaderComponent,
+        ...OPERATOR_DIALOG_IMPORTS,
         FormRoot,
         FormField,
-        OperatorDialogContainerComponent,
         MatIconButton,
         MatIcon,
-        LayerSelectionComponent,
         FxLayoutDirective,
         DialogSectionHeadingComponent,
         FxFlexDirective,
@@ -110,7 +100,6 @@ export function fulfilledByKey<K, V>(keys: ReadonlyArray<K>, results: ReadonlyAr
         MatInput,
         MatHint,
         VegaViewerComponent,
-        OperatorOutputNameComponent,
     ],
 })
 export class ColumnRangeFilterComponent {
@@ -259,10 +248,13 @@ export class ColumnRangeFilterComponent {
         this.form.filters[filterIndex].ranges().value.set([emptyRange()]);
     }
 
-    updateBounds(selection: HistogramSelection | null, filterIndex: number, rangeIndex: number): void {
-        if (selection?.binStart?.length !== 2) return;
+    /** Takes the bounds of the bins that the user selected in the histogram, a Vega selection like `{binStart: [0, 10]}` */
+    updateBounds(selection: Record<string, unknown> | null, filterIndex: number, rangeIndex: number): void {
+        const binStart = selection?.['binStart']; // `null` once the user clears the selection
+        if (!Array.isArray(binStart) || binStart.length !== 2) return;
 
-        const [min, max] = selection.binStart;
+        const [min, max] = binStart as [unknown, unknown];
+        if (typeof min !== 'number' || typeof max !== 'number') return;
         this.form.filters[filterIndex].ranges[rangeIndex]().value.set({min: min.toString(), max: max.toString()});
     }
 

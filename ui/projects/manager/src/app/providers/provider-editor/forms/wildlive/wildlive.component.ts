@@ -1,6 +1,6 @@
 import {CdkTextareaAutosize} from '@angular/cdk/text-field';
-import {Component, inject, input, effect, forwardRef, ChangeDetectionStrategy} from '@angular/core';
-import {toSignal} from '@angular/core/rxjs-interop';
+import {Component, inject, input, forwardRef, ChangeDetectionStrategy} from '@angular/core';
+import {takeUntilDestroyed} from '@angular/core/rxjs-interop';
 import {
     ControlValueAccessor,
     FormBuilder,
@@ -15,13 +15,12 @@ import {MatCard, MatCardContent} from '@angular/material/card';
 import {ErrorStateMatcher} from '@angular/material/core';
 import {MatError, MatFormField} from '@angular/material/form-field';
 import {MatInput, MatLabel} from '@angular/material/input';
-import {map, pairwise, startWith} from 'rxjs';
 import {
     TypedDataProviderDefinition,
     instanceOfWildliveDataConnectorDefinition,
     WildliveDataConnectorDefinitionTypeEnum,
 } from '@geoengine/api-client';
-import {isValidUuid, UUID, CommonModule, GeoEngineError, NotificationService} from '@geoengine/common';
+import {isValidUuid, UUID, GeoEngineError, NotificationService} from '@geoengine/common';
 import {OidcPopupMessage} from '../../../../oidc-popup/oidc-popup.component';
 import {oidcRedirectPath} from '../../../../util/location';
 import {IdInputComponent} from '../util/id-input/id-input.component';
@@ -56,7 +55,6 @@ type WildLiveFormRaw = ReturnType<WildLiveComponent['form']['getRawValue']>;
         MatInput,
         MatLabel,
         ReactiveFormsModule,
-        CommonModule,
     ],
     changeDetection: ChangeDetectionStrategy.OnPush,
     providers: [
@@ -97,29 +95,15 @@ export class WildLiveComponent implements ControlValueAccessor {
             ]),
         });
 
-        const formChanged = toSignal<WildLiveFormRaw | undefined>(
-            this.form.valueChanges.pipe(
-                map(() => this.form.getRawValue()),
-                startWith(this.form.getRawValue()),
-                pairwise(),
-                map(([oldValue, newValue]) => {
-                    if (JSON.stringify(oldValue) === JSON.stringify(newValue)) {
-                        return undefined;
-                    }
+        // reports a change of the form only if its value differs, since setting the same value emits again
+        let lastValue = JSON.stringify(this.form.getRawValue());
+        this.form.valueChanges.pipe(takeUntilDestroyed()).subscribe(() => {
+            const value = this.form.getRawValue();
+            const json = JSON.stringify(value);
+            if (json === lastValue) return;
+            lastValue = json;
 
-                    return newValue;
-                }),
-            ),
-        );
-
-        effect(() => {
-            const value = formChanged();
-            if (!value) return;
-
-            const definition = definitionFromForm(value);
-
-            // console.log('WildLIVE! form changed', definition);
-            this.onChange(definition);
+            this.onChange(definitionFromForm(value));
         });
     }
 

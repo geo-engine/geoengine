@@ -1,4 +1,3 @@
-import {DataSource} from '@angular/cdk/collections';
 import {
     Component,
     ChangeDetectionStrategy,
@@ -9,6 +8,7 @@ import {
     input,
     viewChild,
     effect,
+    signal,
     untracked,
 } from '@angular/core';
 import {FormsModule} from '@angular/forms';
@@ -39,7 +39,6 @@ import {MomentInput} from 'moment';
 import {Feature as OlFeature} from 'ol';
 import OlGeometry from 'ol/geom/Geometry';
 import OlPolygon from 'ol/geom/Polygon';
-import {Observable, Subject, Subscription} from 'rxjs';
 import {
     Layer,
     RasterLayer,
@@ -100,7 +99,7 @@ export class DataTableComponent {
     readonly layerTypes = ResultTypes.VECTOR_TYPES;
     readonly columnDataTypes = VectorColumnDataTypes;
 
-    dataSource = new FeatureDataSource();
+    dataSource = new FeaturePages();
     displayedColumns: Array<string> = [];
     featureColumns: Array<string> = [];
     featureColumnDataTypes: Array<VectorColumnDataType> = [];
@@ -355,27 +354,25 @@ export class DataTableComponent {
 }
 
 /**
- * A custom data source that reacts on pagination and input data changes.
+ * The features of the table and the rows of the page that its paginator shows.
  *
- * It was necessary to implement it because it seems to be much faster than `MatTableDataSource`.
+ * It is faster than a `MatTableDataSource`, because the table only gets the rows of the current page.
  */
-class FeatureDataSource extends DataSource<OlFeature<OlGeometry>> {
+class FeaturePages {
     protected _data: Array<OlFeature<OlGeometry>> = [];
-    protected data$ = new Subject<Array<OlFeature<OlGeometry>>>();
+    private readonly _rows = signal<Array<OlFeature<OlGeometry>>>([]);
 
     protected _paginator?: MatPaginator;
-    protected paginatorSubscription?: Subscription;
 
-    constructor() {
-        super();
-    }
+    /** The rows of the current page, for the `dataSource` of the table */
+    readonly rows = this._rows.asReadonly();
 
     set data(data: Array<OlFeature<OlGeometry>>) {
         this._data = data;
 
         if (this.paginator) {
             this.paginator.length = data.length;
-            this.processPage();
+            this.showPage();
         }
     }
 
@@ -383,48 +380,26 @@ class FeatureDataSource extends DataSource<OlFeature<OlGeometry>> {
         return this._data;
     }
 
+    /** The paginator, whose page the table shows. Call `showPage` on its page events. */
     set paginator(paginator: MatPaginator | undefined) {
-        if (this.paginatorSubscription) {
-            this.paginatorSubscription.unsubscribe();
-        }
-
         this._paginator = paginator;
 
         if (!this.paginator) {
             return;
         }
 
-        // update length wrt. data
         this.paginator.length = this.data.length;
-
-        // subscribe to page events…
-        this.paginatorSubscription = this.paginator.page.subscribe(() => this.processPage());
-
-        // …but fire initial event
-        this.processPage();
+        this.showPage();
     }
 
     get paginator(): MatPaginator | undefined {
         return this._paginator;
     }
 
-    connect(): Observable<Array<OlFeature<OlGeometry>>> {
-        return this.data$;
-    }
-
-    /**
-     * Clean up resources
-     */
-    disconnect(): void {
-        if (this.paginatorSubscription) {
-            this.paginatorSubscription.unsubscribe();
-        }
-    }
-
     /**
      * display a portion of the data
      */
-    protected processPage(): void {
+    showPage(): void {
         if (!this.paginator) {
             return;
         }
@@ -436,10 +411,10 @@ class FeatureDataSource extends DataSource<OlFeature<OlGeometry>> {
             // reset paginator
             this.paginator.pageIndex = 0;
 
-            this.processPage();
+            this.showPage();
             return;
         }
 
-        this.data$.next(this.data.slice(start, end));
+        this._rows.set(this.data.slice(start, end));
     }
 }

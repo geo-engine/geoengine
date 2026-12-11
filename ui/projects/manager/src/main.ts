@@ -30,7 +30,7 @@ import {MatTabsModule} from '@angular/material/tabs';
 import {MatToolbarModule} from '@angular/material/toolbar';
 import {MatTooltipModule} from '@angular/material/tooltip';
 import {BrowserModule, bootstrapApplication} from '@angular/platform-browser';
-import {CommonConfig, RandomColorService, NotificationService, CommonModule} from '@geoengine/common';
+import {CommonConfig, RandomColorService, NotificationService} from '@geoengine/common';
 import {AppConfig} from './app/app-config.service';
 import {AppRoutingModule} from './app/app-routing.module';
 import {AppComponent} from './app/app.component';
@@ -82,7 +82,6 @@ bootstrapApplication(AppComponent, {
             MatIconModule,
             MatListModule,
             ScrollingModule,
-            CommonModule,
         ),
         {provide: AppConfig, useClass: AppConfig},
         {provide: CommonConfig, useExisting: AppConfig},

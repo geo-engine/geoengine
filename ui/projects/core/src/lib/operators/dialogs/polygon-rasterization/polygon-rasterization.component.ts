@@ -34,12 +34,9 @@ import {
     GeoEngineError,
 } from '@geoengine/common';
 import {SymbologyCreatorComponent} from '../../../layers/symbology/symbology-creator/symbology-creator.component';
-import {PanelHeaderComponent} from '../../../panel/panel-header/panel-header.component';
 import {ProjectService} from '../../../project/project.service';
 import {layerMetadataResource} from '../helpers/layer-metadata';
-import {LayerSelectionComponent} from '../helpers/layer-selection/layer-selection.component';
-import {OperatorDialogContainerComponent} from '../helpers/operator-dialog-container/operator-dialog-container.component';
-import {OperatorOutputNameComponent} from '../helpers/operator-output-name/operator-output-name.component';
+import {OPERATOR_DIALOG_IMPORTS} from '../helpers/operator-dialog-imports';
 
 export type ValueMode = PolygonRasterizationValue['type'];
 export type TimeMode = PolygonRasterizationTime['type'];
@@ -192,13 +189,11 @@ export function reprojectedVectorOperator(
     styleUrls: ['./polygon-rasterization.component.scss'],
     changeDetection: ChangeDetectionStrategy.OnPush,
     imports: [
-        PanelHeaderComponent,
+        ...OPERATOR_DIALOG_IMPORTS,
         FormRoot,
         FormField,
-        OperatorDialogContainerComponent,
         MatIconButton,
         MatIcon,
-        LayerSelectionComponent,
         MatFormField,
         MatLabel,
         MatSelect,
@@ -207,8 +202,6 @@ export function reprojectedVectorOperator(
         MatHint,
         MatCheckbox,
         TimeInputComponent,
-        OperatorOutputNameComponent,
-        SymbologyCreatorComponent,
         MatButton,
         KeyValuePipe,
     ],

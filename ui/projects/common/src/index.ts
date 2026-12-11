@@ -2,8 +2,6 @@
  * Public API Surface of common
  */
 
-export * from './lib/common.module';
-
 // Services
 export * from './lib/config.service';
 export * from './lib/layout.service';
@@ -27,6 +25,7 @@ export * from './lib/colors/percentile-breakpoint-selector/percentile-breakpoint
 export * from './lib/datasets/ogr-dataset/ogr-dataset.component';
 export * from './lib/dialogs/confirmation/confirmation.component';
 export * from './lib/dialogs/confirmation/confirmation.service';
+export * from './lib/dialogs/dialog-ref';
 export * from './lib/layer-collections/layer-collection-dropdown/layer-collection-dropdown.component';
 export * from './lib/layer-collections/layer-collection-layer-details/layer-collection-layer-details.component';
 export * from './lib/layer-collections/layer-collection-layer/layer-collection-layer.component';

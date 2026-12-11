@@ -1,5 +1,6 @@
 import {Injectable, inject} from '@angular/core';
 import {MatDialog} from '@angular/material/dialog';
+import {dialogClosed} from '../dialog-ref';
 import {ConfirmationComponent, ConfirmationData} from './confirmation.component';
 
 /** An action that needs a confirmation. `subject` names what it applies to, e.g. `dataset`, without an article. */
@@ -45,8 +46,6 @@ export class ConfirmationService {
         const dialogRef = this.dialog.open<ConfirmationComponent, ConfirmationData, boolean>(ConfirmationComponent, {
             data: confirmationData(confirmation),
         });
-        return new Promise((resolve) => {
-            dialogRef.afterClosed().subscribe((confirmed) => resolve(confirmed === true));
-        });
+        return dialogClosed(dialogRef).then((confirmed) => confirmed === true);
     }
 }
