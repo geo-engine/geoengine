@@ -15334,6 +15334,17 @@
               }
             ]
           },
+          "fileCacheTtlSecs": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CacheTtlSeconds",
+                "description": "How long the files of this provider stay unchanged under their path, in seconds. Block\nreads keep the decoded blocks and headers of the files at least that long, also if\n`cacheTtlSecs` is shorter, e.g. for an archive whose files never change. The tiles keep\n`cacheTtlSecs`. Omitted values keep the blocks as long as the tiles."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "stacGrid": {
             "oneOf": [
               {

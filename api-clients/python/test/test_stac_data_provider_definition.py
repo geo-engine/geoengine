@@ -92,6 +92,7 @@ class TestStacDataProviderDefinition(unittest.TestCase):
                 query_timeout_secs = 56,
                 page_limit = 56,
                 cache_ttl_secs = 0,
+                file_cache_ttl_secs = 0,
                 stac_grid = geoengine_api_client.models.stac_grid.StacGrid(
                     target_number_of_cells = 1, ),
                 max_concurrent_cell_searches = 56,

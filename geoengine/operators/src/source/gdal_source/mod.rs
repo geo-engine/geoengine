@@ -385,6 +385,7 @@ where
                         // a time slice without a file yields empty tiles
                         files: info.params.clone().into_iter().collect(),
                         cache_hint,
+                        file_cache_ttl: None,
                     })
                 })
         })
@@ -1121,6 +1122,7 @@ mod tests {
                 band: 0,
                 files: vec![],
                 cache_hint: CacheHint::no_cache(),
+                file_cache_ttl: None,
             },
             reader_mode,
             &gw,
@@ -1317,6 +1319,7 @@ mod tests {
                 band: 0,
                 files: vec![],
                 cache_hint: CacheHint::seconds(1234),
+                file_cache_ttl: None,
             },
             GdalReaderMode::OriginalResolution(ReaderState {
                 dataset_spatial_grid: SpatialGridDefinition::new(

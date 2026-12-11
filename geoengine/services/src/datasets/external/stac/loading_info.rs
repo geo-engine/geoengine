@@ -61,6 +61,8 @@ pub struct StacMultiBandMetaData {
     page_limit: i64,
     client: StacClient,
     cache_ttl_secs: Option<CacheTtlSeconds>,
+    /// How long the files do not change under their path.
+    file_cache_ttl_secs: Option<CacheTtlSeconds>,
     /// Shared query-result cache from the provider.
     query_cache: Arc<StacQueryCache>,
     /// Upper bound of STAC cell searches one loading info request runs in parallel.
@@ -538,11 +540,10 @@ impl StacMultiBandMetaData {
         });
         let tile_files = self.select_files(tile_files, resolution);
 
-        Ok(MultiBandGdalLoadingInfoPart::new(
-            cells.time_steps,
-            tile_files,
-            self.cache_ttl_secs,
-        ))
+        Ok(
+            MultiBandGdalLoadingInfoPart::new(cells.time_steps, tile_files, self.cache_ttl_secs)
+                .with_file_cache_ttl(self.file_cache_ttl_secs),
+        )
     }
 
     fn items_url(&self) -> geoengine_operators::util::Result<Url> {
@@ -603,6 +604,7 @@ impl StacMultiBandMetaData {
             page_limit: provider.page_limit,
             client: provider.client.clone(),
             cache_ttl_secs: provider.cache_ttl_secs,
+            file_cache_ttl_secs: provider.file_cache_ttl_secs,
             query_cache: provider.query_cache.clone(),
             max_concurrent_cell_searches: provider.max_concurrent_cell_searches,
             datetime_frequency_aggregation: provider.datetime_frequency_aggregation,
@@ -2106,6 +2108,7 @@ mod tests {
             page_limit: 100,
             query_timeout_secs: 60,
             cache_ttl_secs: None,
+            file_cache_ttl_secs: None,
             stac_grid: None,
             max_concurrent_cell_searches: None,
             datetime_frequency_aggregation: None,
@@ -2491,6 +2494,7 @@ mod tests {
                 datetime_frequency_aggregation: false,
                 time_bounds: None,
                 cache_ttl_secs: None,
+                file_cache_ttl_secs: None,
                 grid: StacGrid::default(),
                 asset_prober: asset_probe::AssetProber::new(
                     crate::util::tests::gdal_process_pool_without_workers(),
@@ -2612,6 +2616,7 @@ mod tests {
             datetime_frequency_aggregation: false,
             time_bounds: None,
             cache_ttl_secs: None,
+            file_cache_ttl_secs: None,
             grid: StacGrid::default(),
             asset_prober: asset_probe::AssetProber::new(
                 crate::util::tests::gdal_process_pool_without_workers(),
@@ -2690,6 +2695,7 @@ mod tests {
                 crate::util::tests::gdal_process_pool_without_workers(),
             ),
             cache_ttl_secs: definition.cache_ttl_secs,
+            file_cache_ttl_secs: definition.file_cache_ttl_secs,
         };
         let bounds = SpatialPartition2D::new(
             (-500_000., 5_800_000.).into(),
@@ -2784,6 +2790,7 @@ mod tests {
                 crate::util::tests::gdal_process_pool_without_workers(),
             ),
             cache_ttl_secs: definition.cache_ttl_secs,
+            file_cache_ttl_secs: definition.file_cache_ttl_secs,
         };
 
         let item: Item = serde_json::from_value(serde_json::json!({
@@ -2896,6 +2903,7 @@ mod tests {
                 crate::util::tests::gdal_process_pool_without_workers(),
             ),
             cache_ttl_secs: definition.cache_ttl_secs,
+            file_cache_ttl_secs: definition.file_cache_ttl_secs,
         };
         let asset = |href: &str, title: &str, pixel_size: Option<f64>| {
             let mut asset = serde_json::json!({
@@ -3013,6 +3021,7 @@ mod tests {
             time_bounds: None,
             grid: StacGrid::default(),
             cache_ttl_secs: definition.cache_ttl_secs,
+            file_cache_ttl_secs: definition.file_cache_ttl_secs,
             asset_prober: asset_probe::AssetProber::new(gdal_process_pool),
         }
     }
@@ -3663,6 +3672,7 @@ mod tests {
             page_limit: 100,
             query_timeout_secs: 60,
             cache_ttl_secs: None,
+            file_cache_ttl_secs: None,
             stac_grid: None,
             max_concurrent_cell_searches: None,
             datetime_frequency_aggregation: None,
@@ -3954,6 +3964,7 @@ mod grid_request_tests {
             page_limit: 100,
             query_timeout_secs: 5,
             cache_ttl_secs: None,
+            file_cache_ttl_secs: None,
             stac_grid: Some(grid),
             max_concurrent_cell_searches: None,
             item_time: None,
@@ -4080,6 +4091,62 @@ mod grid_request_tests {
                 TimeInterval::new(march, april).unwrap(),
             ]
         );
+    }
+
+    /// The file lifetime of the definition reaches the plans of the tiles of its files; without
+    /// it, the plans have none, as before.
+    #[tokio::test]
+    async fn it_hands_the_file_cache_ttl_of_the_definition_to_the_tiles() {
+        let grid = StacGrid {
+            target_number_of_cells: 64_800,
+        };
+        let area = SpatialPartition2D::new((0.25, 0.75).into(), (0.75, 0.25).into()).unwrap();
+        let tile = TileInformation::new(
+            GridIdx2D::new([0, 0]),
+            GridShape::new([10, 10]),
+            GeoTransform::new_unchecked((0.25, 0.75).into(), 0.05, -0.05),
+        );
+        for file_cache_ttl_secs in [
+            Some(geoengine_datatypes::primitives::CacheTtlSeconds::new(
+                86_400,
+            )),
+            None,
+        ] {
+            let server = Server::run();
+            expect_search(
+                &server,
+                "0.00000,0.00000,1.00000,1.00000",
+                vec![item_at("item", 0., 0.)],
+                Duration::ZERO,
+                SearchStarts::default(),
+            );
+            let mut definition = provider_definition(&server, grid);
+            definition.file_cache_ttl_secs = file_cache_ttl_secs;
+            let provider = StacDataProvider::from_definition(
+                definition,
+                crate::util::tests::gdal_process_pool_without_workers(),
+            )
+            .unwrap();
+
+            let part = metadata(&provider, 0)
+                .await
+                .first_part(query(area, interval(3)))
+                .await
+                .unwrap();
+            let plan = part.tile_plan(
+                interval(3),
+                tile,
+                0,
+                geoengine_datatypes::primitives::CacheTtlSeconds::new(0),
+            );
+
+            assert_eq!(plan.files.len(), 1);
+            assert_eq!(plan.file_cache_ttl, file_cache_ttl_secs);
+            assert!(
+                !plan.cache_hint.may_cache(),
+                "the tiles keep the data's TTL"
+            );
+        }
     }
 
     #[tokio::test]

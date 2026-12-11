@@ -445,6 +445,7 @@ pub(super) fn provider(
         page_limit: PAGE_SIZE as i64,
         query_timeout_secs: 60,
         cache_ttl_secs: None,
+        file_cache_ttl_secs: None,
         stac_grid: Some(grid),
         max_concurrent_cell_searches: None,
         datetime_frequency_aggregation: None,

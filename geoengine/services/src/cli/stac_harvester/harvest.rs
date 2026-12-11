@@ -1758,6 +1758,7 @@ mod tests {
             query_timeout_secs: 60,
             page_limit: 10,
             cache_ttl_secs: None,
+            file_cache_ttl_secs: None,
             stac_grid: None,
             max_concurrent_cell_searches: None,
             datetime_frequency_aggregation: None,

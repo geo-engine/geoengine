@@ -19,8 +19,8 @@
 //! reuses them.
 //!
 //! Blocks and headers live as long as the dataset's cache hint says, and at least for the cache's
-//! minimum block TTL. A dataset with a TTL of 0 still has its tiles computed anew, but they share
-//! the blocks and headers of its files.
+//! minimum block TTL and the file's cache lifetime, if its provider states one. A dataset with a
+//! TTL of 0 still has its tiles computed anew, but they share the blocks and headers of its files.
 
 use super::level_read_advise;
 use crate::cache::new_raster_cache::{
@@ -144,10 +144,11 @@ impl BlockIo {
         !self.remote_only || params.is_remote()
     }
 
-    /// Whether blocks read for `cache_hint` stay in the cache. If they do not, each tile reads
-    /// the header and its whole unit again, which costs more than reading its window.
-    pub fn caches(&self, cache_hint: CacheHint) -> bool {
-        block_cache_hint(cache_hint, self.min_ttl).may_cache()
+    /// Whether blocks read for `cache_hint` and `file_ttl` stay in the cache. If they do not,
+    /// each tile reads the header and its whole unit again, which costs more than reading its
+    /// window.
+    pub fn caches(&self, cache_hint: CacheHint, file_ttl: Option<CacheTtlSeconds>) -> bool {
+        block_cache_hint(cache_hint, min_block_ttl(self.min_ttl, file_ttl)).may_cache()
     }
 
     /// The file's header: its levels with their sizes and block sizes, which a block read needs
@@ -209,6 +210,9 @@ impl BlockIo {
     /// at `file_factor`: the same rule picks among these, at least its full resolution.
     /// `read_advise` is then in the file's pixels refined to the dataset's resolution.
     ///
+    /// The blocks and the header live as long as `cache_hint`, but at least for the minimum
+    /// block TTL and `file_ttl`, the time the file does not change under its path.
+    ///
     /// # Errors
     /// Returns an error if a header or block read fails, or if the read is not inside the file.
     ///
@@ -221,12 +225,17 @@ impl BlockIo {
         factor: NonZeroUsize,
         file_factor: NonZeroUsize,
         cache_hint: CacheHint,
+        file_ttl: Option<CacheTtlSeconds>,
     ) -> Result<GdalProcessReadResult<T>, GdalProcessPoolError>
     where
         T: Pixel + GdalType + FromPrimitive + SupportedRasterDataType,
     {
+        let this = Self {
+            min_ttl: min_block_ttl(self.min_ttl, file_ttl),
+            ..self.clone()
+        };
         let file = file_id(params);
-        let Some(Header { info, newly_cached }) = self.header(params, &file, cache_hint).await?
+        let Some(Header { info, newly_cached }) = this.header(params, &file, cache_hint).await?
         else {
             return Ok(GdalProcessReadResult::FileNotFoundAsNoData);
         };
@@ -276,7 +285,7 @@ impl BlockIo {
         };
 
         if let Some(picked) = picked {
-            return self
+            return this
                 .read_picked::<T>(
                     params,
                     &file,
@@ -291,7 +300,7 @@ impl BlockIo {
         let blocks = try_join_all(
             level_window
                 .pieces_in(level_window.window)
-                .map(|piece| self.piece::<T>(params, &file, &level_window, piece, cache_hint)),
+                .map(|piece| this.piece::<T>(params, &file, &level_window, piece, cache_hint)),
         )
         .await?;
         let Some(pieces) = blocks.into_iter().collect::<Option<Vec<_>>>() else {
@@ -788,6 +797,15 @@ fn block_key<T: Pixel>(file: &Arc<str>, level_window: &LevelWindow, block: [usiz
     }
 }
 
+/// The least time blocks and headers of a file live: the cache's minimum, or the time the file
+/// does not change if that is longer.
+fn min_block_ttl(min_ttl: CacheTtlSeconds, file_ttl: Option<CacheTtlSeconds>) -> CacheTtlSeconds {
+    match file_ttl {
+        Some(file_ttl) if file_ttl > min_ttl => file_ttl,
+        _ => min_ttl,
+    }
+}
+
 fn block_cache_hint(cache_hint: CacheHint, min_ttl: CacheTtlSeconds) -> CacheHint {
     if cache_hint.expires().seconds_to_expiration() < min_ttl.seconds() {
         CacheHint::seconds(min_ttl.seconds())
@@ -1131,6 +1149,33 @@ mod tests {
         assert!(seconds(block_cache_hint(CacheHint::no_cache(), min_ttl)) >= 59);
         assert!(seconds(block_cache_hint(CacheHint::seconds(10), min_ttl)) >= 59);
         assert!(seconds(block_cache_hint(CacheHint::seconds(1000), min_ttl)) >= 999);
+    }
+
+    #[test]
+    fn it_keeps_blocks_of_a_file_as_long_as_the_file_does_not_change() {
+        let min_ttl = CacheTtlSeconds::new(60);
+        let seconds = |hint: CacheHint| hint.expires().seconds_to_expiration();
+        let file_ttl = Some(CacheTtlSeconds::new(3600));
+
+        assert_eq!(min_block_ttl(min_ttl, None), min_ttl);
+        assert_eq!(min_block_ttl(min_ttl, file_ttl), CacheTtlSeconds::new(3600));
+        assert_eq!(
+            min_block_ttl(min_ttl, Some(CacheTtlSeconds::new(10))),
+            min_ttl,
+            "a shorter file lifetime does not shorten the minimum"
+        );
+        assert!(
+            seconds(block_cache_hint(
+                CacheHint::no_cache(),
+                min_block_ttl(CacheTtlSeconds::new(0), file_ttl)
+            )) >= 3599
+        );
+        assert!(
+            seconds(block_cache_hint(
+                CacheHint::seconds(10),
+                min_block_ttl(min_ttl, file_ttl)
+            )) >= 3599
+        );
     }
 
     #[test]

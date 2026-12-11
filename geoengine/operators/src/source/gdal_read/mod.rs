@@ -28,7 +28,7 @@ use futures::{Stream, StreamExt};
 use gdal::raster::GdalType;
 use geoengine_datatypes::dataset::NamedData;
 use geoengine_datatypes::primitives::{
-    CacheHint, SpatialResolution, TimeInterval, find_next_best_overview_level,
+    CacheHint, CacheTtlSeconds, SpatialResolution, TimeInterval, find_next_best_overview_level,
 };
 use geoengine_datatypes::raster::{
     BoundedGrid, ChangeGridBounds, EmptyGrid, GridBlit, GridBoundingBox2D, GridIdx2D,
@@ -48,6 +48,9 @@ pub struct TilePlan {
     /// the files covering the tile, highest z-index first
     pub files: Vec<GdalDatasetParameters>,
     pub cache_hint: CacheHint,
+    /// How long the files do not change under their path, if their provider says so: their
+    /// blocks and headers live at least that long, see [`BlockIo::read`].
+    pub file_cache_ttl: Option<CacheTtlSeconds>,
 }
 
 /// How the files of a tile are read. The path is chosen once per tile and holds for all its
@@ -74,7 +77,7 @@ impl<'a> ReadPath<'a> {
     fn of(blocks: Option<&'a BlockIo>, plan: &TilePlan) -> Self {
         match blocks {
             Some(blocks)
-                if blocks.caches(plan.cache_hint)
+                if blocks.caches(plan.cache_hint, plan.file_cache_ttl)
                     && plan.files.iter().all(|file| blocks.reads(file)) =>
             {
                 ReadPath::Blocks(blocks)
@@ -162,7 +165,14 @@ pub async fn assemble_tile<T: Pixel + GdalType + FromPrimitive + SupportedRaster
                 continue;
             }
         }
-        reads.push_back(read_file::<T>(file, path, &reader, factor, plan.cache_hint));
+        reads.push_back(read_file::<T>(
+            file,
+            path,
+            &reader,
+            factor,
+            plan.cache_hint,
+            plan.file_cache_ttl,
+        ));
     }
     while let Some(read) = reads.next().await {
         merge(
@@ -309,6 +319,7 @@ async fn read_file<T: Pixel + GdalType + FromPrimitive + SupportedRasterDataType
     reader: &GdalPoolReader,
     factor: NonZeroUsize,
     cache_hint: CacheHint,
+    file_cache_ttl: Option<CacheTtlSeconds>,
 ) -> Result<FileData<T>, GdalProcessPoolError> {
     let FileRead {
         params,
@@ -320,7 +331,14 @@ async fn read_file<T: Pixel + GdalType + FromPrimitive + SupportedRasterDataType
     let read = match path {
         ReadPath::Blocks(blocks) => {
             blocks
-                .read::<T>(&params, read_advise, factor, file_factor, cache_hint)
+                .read::<T>(
+                    &params,
+                    read_advise,
+                    factor,
+                    file_factor,
+                    cache_hint,
+                    file_cache_ttl,
+                )
                 .await?
         }
         ReadPath::Gdal => reader.read_tile_data::<T>(params, read_advise).await?,
@@ -606,7 +624,6 @@ mod tests {
         GdalMetadataMapping, GdalProcessPool, GdalProcessPoolAccess, OverviewReaderState,
         ReaderState, WorkerConfig,
     };
-    use geoengine_datatypes::primitives::CacheTtlSeconds;
     use geoengine_datatypes::raster::{
         GeoTransform, Grid, GridShape2D, MaskedGrid, RasterPropertiesEntry,
         RasterPropertiesEntryType, RasterPropertiesKey,
@@ -876,6 +893,7 @@ mod tests {
                             band: 0,
                             files: vec![above.clone(), below.clone()],
                             cache_hint: CacheHint::max_duration(),
+                            file_cache_ttl: None,
                         };
                         let tile = assemble_tile::<u16>(plan, reader_mode, &gdal_worker, blocks)
                             .await
@@ -1010,6 +1028,7 @@ mod tests {
                         band: 0,
                         files: vec![file.clone()],
                         cache_hint: CacheHint::max_duration(),
+                        file_cache_ttl: None,
                     };
                     let with_rule =
                         assemble_tile::<u16>(plan(&jp2), reader_mode, &gdal_worker, None)
@@ -1071,6 +1090,7 @@ mod tests {
             band: 0,
             files: vec![a.clone(), b, a],
             cache_hint: CacheHint::max_duration(),
+            file_cache_ttl: None,
         };
 
         let tile = assemble_tile::<u16>(plan, reader_mode, &gdal_worker, None)
@@ -1142,6 +1162,7 @@ mod tests {
             band: 0,
             files,
             cache_hint: CacheHint::max_duration(),
+            file_cache_ttl: None,
         };
         let all_remote = plan(vec![remote(remote_paths[0]), remote(remote_paths[1])]);
         let mixed = plan(vec![remote(remote_paths[0]), local.clone()]);
@@ -1248,6 +1269,7 @@ mod tests {
                 band: 0,
                 files: vec![params],
                 cache_hint: CacheHint::no_cache(),
+                file_cache_ttl: None,
             },
             reader_mode,
             &gpp.get_gdal_worker(),
@@ -1411,6 +1433,7 @@ mod tests {
                     band: 0,
                     files: vec![params.clone()],
                     cache_hint: CacheHint::max_duration(),
+                    file_cache_ttl: None,
                 };
                 let reader_mode = GdalReaderMode::OriginalResolution(ReaderState {
                     dataset_spatial_grid: file_grid,
@@ -1460,6 +1483,7 @@ mod tests {
             band: 0,
             files: vec![params.clone()],
             cache_hint: CacheHint::no_cache(),
+            file_cache_ttl: None,
         };
         let reader_mode = GdalReaderMode::OriginalResolution(ReaderState {
             dataset_spatial_grid: file_grid,
@@ -1475,6 +1499,110 @@ mod tests {
         assert_eq!(from_blocks.grid_array, from_window.grid_array);
         assert_eq!(cache.stats().stored, 0, "no block is stored");
         assert_eq!(gpp.request_stats().headers, 0, "no header is read");
+        assert_eq!(from_blocks.cache_hint, from_window.cache_hint);
+    }
+
+    /// A file that does not change for an hour keeps its blocks and header that long, although
+    /// its tiles must not be cached. The tiles keep the hint of the data.
+    #[tokio::test]
+    async fn it_keeps_blocks_and_header_of_a_file_for_its_lifetime() {
+        let dir = tempfile::tempdir().unwrap();
+        let params = tiled_tiff_with_overviews(dir.path());
+        let file_grid = params.spatial_grid_definition();
+        let gpp = GdalProcessPool::new(
+            2,
+            2,
+            2,
+            DEFAULT_HEADER_CACHE_ENTRIES,
+            WorkerConfig::default(),
+        );
+        let gdal_worker = gpp.get_gdal_worker();
+        let cache = Arc::new(NewRasterCacheEnum::new_lru(100_000_000));
+        let blocks = BlockIo::new(cache.clone(), gdal_worker.clone(), CacheTtlSeconds::new(0));
+
+        let plan = TilePlan {
+            tile: TileInformation::new(
+                [0, 0].into(),
+                GridShape2D::new([32, 32]),
+                GeoTransform::new_unchecked((0., 64.).into(), 1., -1.),
+            ),
+            time: TimeInterval::default(),
+            band: 0,
+            files: vec![params.clone()],
+            cache_hint: CacheHint::no_cache(),
+            file_cache_ttl: Some(CacheTtlSeconds::new(3600)),
+        };
+        let reader_mode = GdalReaderMode::OriginalResolution(ReaderState {
+            dataset_spatial_grid: file_grid,
+        });
+        let first = assemble_tile::<u16>(plan.clone(), reader_mode, &gdal_worker, Some(&blocks))
+            .await
+            .unwrap();
+        let reads = gpp.request_stats().reads;
+        let second = assemble_tile::<u16>(plan.clone(), reader_mode, &gdal_worker, Some(&blocks))
+            .await
+            .unwrap();
+        let from_window = assemble_tile::<u16>(plan.clone(), reader_mode, &gdal_worker, None)
+            .await
+            .unwrap();
+
+        assert_eq!(cache.stats().stored, 1, "the block is stored");
+        assert_eq!(gpp.request_stats().headers, 1, "the header is read once");
+        assert_eq!(
+            gpp.request_stats().reads,
+            reads + 1,
+            "the second tile reads no block, only the window read reads"
+        );
+        assert_eq!(first.grid_array, from_window.grid_array);
+        assert_eq!(second.grid_array, from_window.grid_array);
+        assert_eq!(first.cache_hint, plan.cache_hint);
+        assert_eq!(second.cache_hint, plan.cache_hint);
+    }
+
+    /// The lifetime of a file is not part of the key of its blocks: a block cached without it is
+    /// found with it, and the other way round.
+    #[tokio::test]
+    async fn it_finds_blocks_cached_without_the_file_lifetime() {
+        let dir = tempfile::tempdir().unwrap();
+        let params = tiled_tiff_with_overviews(dir.path());
+        let file_grid = params.spatial_grid_definition();
+        let gpp = GdalProcessPool::new(
+            2,
+            2,
+            2,
+            DEFAULT_HEADER_CACHE_ENTRIES,
+            WorkerConfig::default(),
+        );
+        let gdal_worker = gpp.get_gdal_worker();
+        let cache = Arc::new(NewRasterCacheEnum::new_lru(100_000_000));
+        let blocks = BlockIo::new(cache.clone(), gdal_worker.clone(), CacheTtlSeconds::new(60));
+
+        let read = |file_cache_ttl| {
+            let plan = TilePlan {
+                tile: TileInformation::new(
+                    [0, 0].into(),
+                    GridShape2D::new([32, 32]),
+                    GeoTransform::new_unchecked((0., 64.).into(), 1., -1.),
+                ),
+                time: TimeInterval::default(),
+                band: 0,
+                files: vec![params.clone()],
+                cache_hint: CacheHint::max_duration(),
+                file_cache_ttl,
+            };
+            let reader_mode = GdalReaderMode::OriginalResolution(ReaderState {
+                dataset_spatial_grid: file_grid,
+            });
+            assemble_tile::<u16>(plan, reader_mode, &gdal_worker, Some(&blocks))
+        };
+
+        read(None).await.unwrap();
+        read(Some(CacheTtlSeconds::new(3600))).await.unwrap();
+        read(None).await.unwrap();
+
+        assert_eq!(gpp.request_stats().reads, 1, "the block is read once");
+        assert_eq!(gpp.request_stats().headers, 1, "the header is read once");
+        assert_eq!(cache.stats().stored, 1);
     }
 
     #[tokio::test]
@@ -1504,6 +1632,7 @@ mod tests {
                 band: 0,
                 files: vec![params.clone()],
                 cache_hint: CacheHint::max_duration(),
+                file_cache_ttl: None,
             };
             let reader_mode = GdalReaderMode::OriginalResolution(ReaderState {
                 dataset_spatial_grid: file_grid,
@@ -1550,6 +1679,7 @@ mod tests {
                 band: 0,
                 files: vec![params.clone()],
                 cache_hint: CacheHint::max_duration(),
+                file_cache_ttl: None,
             };
             for repeated in [false, true] {
                 let reader_mode = GdalReaderMode::OverviewLevel(OverviewReaderState {
@@ -1606,6 +1736,7 @@ mod tests {
             band: 0,
             files: vec![params.clone()],
             cache_hint: CacheHint::max_duration(),
+            file_cache_ttl: None,
         };
         let reader_mode = GdalReaderMode::OverviewLevel(OverviewReaderState {
             original_dataset_grid: file_grid,
@@ -1646,6 +1777,7 @@ mod tests {
             band: 0,
             files: vec![params.clone()],
             cache_hint: CacheHint::max_duration(),
+            file_cache_ttl: None,
         };
         // the file has the overviews 2 and 4
         let reader_mode = GdalReaderMode::OverviewLevel(OverviewReaderState {
@@ -1697,6 +1829,7 @@ mod tests {
             band: 0,
             files: vec![params.clone()],
             cache_hint: CacheHint::max_duration(),
+            file_cache_ttl: None,
         };
 
         // the level as it is in the file
@@ -1787,6 +1920,7 @@ mod tests {
             band: 0,
             files: vec![params.clone()],
             cache_hint: CacheHint::max_duration(),
+            file_cache_ttl: None,
         };
 
         for level in [4_u32, 8] {
@@ -1906,6 +2040,7 @@ mod tests {
                             band: 0,
                             files: vec![params.clone()],
                             cache_hint: CacheHint::max_duration(),
+                            file_cache_ttl: None,
                         };
                         let from_gdal =
                             assemble_tile::<u16>(plan.clone(), reader_mode, &gdal_worker, None)
@@ -2043,6 +2178,7 @@ mod tests {
                         band: 0,
                         files: vec![coarser.clone(), below.clone()],
                         cache_hint: CacheHint::max_duration(),
+                        file_cache_ttl: None,
                     };
                     let tile =
                         assemble_tile::<u16>(plan, reader_mode, &block_worker, Some(&blocks))
@@ -2120,6 +2256,7 @@ mod tests {
                     band: 0,
                     files: vec![params.clone()],
                     cache_hint: CacheHint::max_duration(),
+                    file_cache_ttl: None,
                 };
                 if let Some(read_advise) = reader_mode
                     .tiling_to_dataset_read_advise(&file_grid, &plan.tile.spatial_grid_definition())
@@ -2194,6 +2331,7 @@ mod tests {
                         band: 0,
                         files: vec![params.clone()],
                         cache_hint: CacheHint::max_duration(),
+                        file_cache_ttl: None,
                     };
 
                     // GDAL picks the overview itself; the sizes divide, so it reads the same pixels

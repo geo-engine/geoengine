@@ -964,7 +964,8 @@ CREATE TYPE "StacDataProviderDefinition" AS (
     item_time "StacItemTime",
     max_concurrent_asset_probes int,
     datetime_frequency_aggregation boolean,
-    time_bounds "TimeInterval"
+    time_bounds "TimeInterval",
+    file_cache_ttl_secs int
 );
 
 CREATE TYPE "DataProviderDefinition" AS (
