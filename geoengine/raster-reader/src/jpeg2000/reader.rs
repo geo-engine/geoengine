@@ -350,13 +350,20 @@ impl RasterFile for Jp2 {
             })
             .collect();
 
-        let mut positions = Vec::with_capacity(blocks.len());
-        for &(bx, by) in &blocks {
+        // Without a tile index each tile is searched for. The searches run together: one after
+        // the other, a read of a whole level waited for a window per tile row. Their windows lie
+        // all over the file, and what one finds, the others take from `parts`.
+        let location_ref = &location;
+        let searches = blocks.iter().map(|&(bx, by)| async move {
             let tile = usize::try_from(by * columns + bx).unwrap_or(usize::MAX);
-            positions.push((
-                tile,
-                self.locate(source, &location, tile, &mut stats).await?,
-            ));
+            let mut stats = ReadStats::default();
+            let at = self.locate(source, location_ref, tile, &mut stats).await?;
+            Ok::<_, Error>((tile, at, stats))
+        });
+        let mut positions = Vec::with_capacity(blocks.len());
+        for (tile, at, searched) in futures::future::try_join_all(searches).await? {
+            stats += searched;
+            positions.push((tile, at));
         }
 
         let reduce = u8::try_from(level).unwrap_or(u8::MAX);

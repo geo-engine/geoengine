@@ -106,7 +106,9 @@ headers_in_mb = 64
 [raster.native_reader.requests]
 # requests to one host at the same time, e.g. a provider's connection limit
 connections_per_host = 8
-# missing ranges closer than this are fetched with one request
+# missing ranges of one read closer than this are fetched with one request. It joins only within a
+# read: what shares bytes across the many small reads of a map view is the read-ahead of a format
+# (`fetch_kb`), and requests that wait for a connection take touching ones along
 merge_gap_kb = 1024
 # the most one request asks for; longer runs of bytes are split and fetched in parallel
 max_size_in_mb = 16
