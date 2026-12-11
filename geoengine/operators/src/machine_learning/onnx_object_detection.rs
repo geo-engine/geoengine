@@ -352,8 +352,8 @@ impl OnnxObjectDetectionProcessor {
         let geo_transform = self
             .source
             .raster_result_descriptor()
-            .spatial_grid
-            .geo_transform();
+            .tiling_grid_definition()
+            .tiling_geo_transform();
         let origin = geo_transform.grid_idx_to_pixel_upper_left_coordinate_2d(window.min_index());
         let world = |x: f32, y: f32| {
             Coordinate2D::new(
@@ -482,7 +482,8 @@ impl QueryProcessor for OnnxObjectDetectionProcessor {
         ctx: &'a dyn QueryContext,
     ) -> Result<BoxStream<'a, Result<MultiPolygonCollection>>> {
         let source_descriptor = self.source.raster_result_descriptor();
-        let geo_transform = source_descriptor.spatial_grid.geo_transform();
+        let tiling_grid = source_descriptor.tiling_grid_definition();
+        let geo_transform = tiling_grid.tiling_geo_transform();
         let input_shape = self.model_loading_info.metadata.input_shape;
 
         // a clipped box that intersects the query has its centre at most half a window away
@@ -494,7 +495,7 @@ impl QueryProcessor for OnnxObjectDetectionProcessor {
             [query_pixels.y_max() + half_y, query_pixels.x_max() + half_x],
         );
         // a window reads data if its core is at most the overlap away from it
-        let data_pixels = self.window(source_descriptor.tiling_grid_definition().pixel_bounds);
+        let data_pixels = self.window(tiling_grid.tiling_grid_bounds());
         let Some(visited) = query_pixels.intersection(&data_pixels) else {
             return Ok(stream::empty().boxed());
         };
@@ -815,7 +816,7 @@ mod window_tests {
         MockExecutionContext, ProcessingGraphOperatorPath, RasterQueryProcessor,
         SingleRasterSource, TypedRasterOperator, VectorOperator, VectorQueryProcessor,
     };
-    use crate::machine_learning::onnx::window_tests::{RecordingProcessor, source};
+    use crate::machine_learning::onnx::window_tests::{RecordingProcessor, source, source_at};
     use crate::machine_learning::{
         MlModelInputNoDataHandling, MlModelLoadingInfo, MlModelMetadata,
         MlModelOutputNoDataHandling,
@@ -975,6 +976,46 @@ mod window_tests {
         // is reported once, but its box is cut at the window
         let found = detect(objects(&[t0()], &[(t0(), 3, 8)]), 0, everything(), t0()).await;
         assert_eq!(boxes(&found), vec![([2., 5., 8., 10.], t0())]);
+    }
+
+    #[tokio::test]
+    async fn it_detects_an_object_at_its_place_in_a_grid_whose_origin_is_far_from_zero() {
+        // like NDVI: the data starts at (-180, 90), its pixel (0, 0) is pixel (-90, -180) of the
+        // tiling grid, and its source tiles of 4 do not start at the data
+        let source = source_at(
+            Coordinate2D::new(-180., 90.),
+            [16, 16],
+            4,
+            &[t0()],
+            1,
+            |_, _, y, x| Some(if (y, x) == (3, 4) { 1. } else { 0. }),
+            |_| CacheHint::no_cache(),
+        );
+        let query =
+            BoundingBox2D::new(Coordinate2D::new(-180., 74.), Coordinate2D::new(-164., 90.))
+                .unwrap();
+        let found = detect(source, 2, query, t0()).await;
+
+        // the 3×3 box around the pixel (3, 4) of the data
+        let rings = found
+            .iter()
+            .flat_map(|collection| {
+                collection
+                    .geometries()
+                    .map(|geometry| geometry.polygons()[0][0].to_vec())
+                    .collect::<Vec<_>>()
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            rings,
+            vec![vec![
+                Coordinate2D::new(-177., 88.),
+                Coordinate2D::new(-174., 88.),
+                Coordinate2D::new(-174., 85.),
+                Coordinate2D::new(-177., 85.),
+                Coordinate2D::new(-177., 88.),
+            ]]
+        );
     }
 
     #[tokio::test]
