@@ -445,7 +445,6 @@ mod tests {
 
         let stacker = RasterStacker {
             params: RasterStackerParams {
-                output_origin: None,
                 rename_bands: RenameBands::Default,
             },
             sources: MultipleRasterSources {

@@ -288,7 +288,6 @@ pub(crate) fn stack(rasters: Vec<TypedRasterOperator>) -> TypedRasterOperator {
     RasterStacker {
         params: RasterStackerParams {
             rename_bands: RenameBands::Default,
-            output_origin: None,
         },
         sources: MultipleRasterSources { rasters },
     }

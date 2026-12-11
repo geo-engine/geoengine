@@ -32,10 +32,7 @@ class LayerTests(unittest.TestCase):
             properties=[],
             processing_graph={
                 "operator": {
-                    "params": {
-                        "renameBands": {"type": "rename", "values": ["blue", "green", "red"]},
-                        "outputOrigin": None,
-                    },
+                    "params": {"renameBands": {"type": "rename", "values": ["blue", "green", "red"]}},
                     "sources": {
                         "rasters": [
                             {"type": "GdalSource", "params": {"data": "ne2_raster_blue"}},

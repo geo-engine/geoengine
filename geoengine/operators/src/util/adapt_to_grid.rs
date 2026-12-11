@@ -607,7 +607,6 @@ mod tests {
         let stacker = RasterStacker {
             params: RasterStackerParams {
                 rename_bands: RenameBands::Default,
-                output_origin: None,
             },
             sources: MultipleRasterSources { rasters: sources },
         }
@@ -634,7 +633,6 @@ mod tests {
         let graph = RasterStacker {
             params: RasterStackerParams {
                 rename_bands: RenameBands::Default,
-                output_origin: None,
             },
             sources: MultipleRasterSources {
                 rasters: vec![ndvi(&mut exe_ctx), ndvi_west(&mut exe_ctx, 1)],
@@ -683,7 +681,6 @@ mod tests {
         let graph = RasterStacker {
             params: RasterStackerParams {
                 rename_bands: RenameBands::Default,
-                output_origin: None,
             },
             sources: MultipleRasterSources {
                 rasters: vec![ndvi(&mut exe_ctx), ndvi_west(&mut exe_ctx, 2)],
