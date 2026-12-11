@@ -1,10 +1,7 @@
 use actix_web::{FromRequest, HttpResponse, ResponseError, web};
 use geoengine_datatypes::machine_learning::MlModelName;
 use geoengine_operators::{
-    engine::ExecutionContext,
-    machine_learning::onnx_util::{
-        check_model_shape, check_onnx_model_matches_metadata, load_onnx_model_from_loading_info,
-    },
+    engine::ExecutionContext, machine_learning::model_checks::check_model_shape,
 };
 
 use crate::{
@@ -41,12 +38,39 @@ impl ResponseError for MachineLearningError {
             MachineLearningError::Postgres { .. } | MachineLearningError::Bb8 { .. } => {
                 actix_http::StatusCode::INTERNAL_SERVER_ERROR
             }
+            MachineLearningError::MachineLearning { source } => operator_error_status(source),
             _ => actix_http::StatusCode::BAD_REQUEST,
         }
     }
 
     fn error_response(&self) -> HttpResponse<actix_http::body::BoxBody> {
         HttpResponse::build(self.status_code()).json(ErrorResponse::from(self))
+    }
+}
+
+/// Faults of the inference worker or of its connection are the server's, not the request's.
+fn operator_error_status(
+    error: &geoengine_operators::machine_learning::MachineLearningError,
+) -> actix_http::StatusCode {
+    use actix_http::StatusCode;
+    use geoengine_operators::machine_learning::MachineLearningError as Error;
+
+    match error {
+        Error::ModelLoading { source } => operator_error_status(source),
+        Error::WorkerAnswer { status, .. } if status.as_u16() == 503 => {
+            StatusCode::SERVICE_UNAVAILABLE
+        }
+        // a wrong key is the server's settings; other answers in 4xx reject the model
+        Error::WorkerAnswer { status, .. }
+            if status.is_server_error() || matches!(status.as_u16(), 401 | 403) =>
+        {
+            StatusCode::BAD_GATEWAY
+        }
+        Error::WorkerRequest { .. } | Error::InvalidWorkerAnswer { .. } => StatusCode::BAD_GATEWAY,
+        Error::InvalidWorkerSettings { .. } | Error::ModelFile { .. } => {
+            StatusCode::INTERNAL_SERVER_ERROR
+        }
+        _ => StatusCode::BAD_REQUEST,
     }
 }
 
@@ -84,13 +108,12 @@ pub(crate) async fn add_ml_model<C: ApplicationContext>(
         &ml_model_metadata.metadata,
         exe_context.tiling_specification().tile_size_in_pixels,
     )?;
-    // initialize model
-    let session = load_onnx_model_from_loading_info(
-        exe_context.ort_environment().get().await?,
-        &ml_model_metadata,
-    )?;
-    // Check that the model is initializable and that the types are vaild
-    check_onnx_model_matches_metadata(&session, &ml_model_metadata.metadata)?;
+    // pushes the model to the inference worker, which checks that it can run it,
+    // and checks the model's inputs and outputs against the metadata
+    exe_context
+        .inference_environment()
+        .model(&ml_model_metadata)
+        .await?;
 
     let id_and_name = session_context.db().add_model(model).await?;
     let api_name: crate::api::model::datatypes::MlModelName = id_and_name.name.into();
@@ -178,8 +201,49 @@ mod tests {
     };
     use tokio_postgres::NoTls;
 
+    #[tokio::test]
+    async fn it_answers_worker_faults_as_server_errors() {
+        use geoengine_operators::machine_learning::MachineLearningError as Error;
+
+        let status = |error: Error| MachineLearningError::from(error).status_code();
+        let answer = |code: u16| Error::WorkerAnswer {
+            status: reqwest::StatusCode::from_u16(code).unwrap(),
+            message: String::new(),
+        };
+
+        assert_eq!(
+            status(answer(503)),
+            actix_http::StatusCode::SERVICE_UNAVAILABLE
+        );
+        assert_eq!(status(answer(500)), actix_http::StatusCode::BAD_GATEWAY);
+        assert_eq!(status(answer(401)), actix_http::StatusCode::BAD_GATEWAY);
+        assert_eq!(status(answer(400)), actix_http::StatusCode::BAD_REQUEST);
+        assert_eq!(
+            status(Error::ModelLoading {
+                source: std::sync::Arc::new(Error::InvalidWorkerAnswer {
+                    reason: String::new()
+                }),
+            }),
+            actix_http::StatusCode::BAD_GATEWAY
+        );
+        assert_eq!(
+            status(Error::MissingTensorOutput),
+            actix_http::StatusCode::BAD_REQUEST
+        );
+    }
+
     #[ge_context::test]
     async fn it_stores_ml_models_for_application(app_ctx: PostgresContext<NoTls>) {
+        let app_ctx = app_ctx.with_inference_environment(
+            geoengine_operators::machine_learning::inference::InferenceEnvironment::new(
+                geoengine_operators::util::test::test_inference_config(
+                    &format!("http://{}", geoengine_inference_worker::test_worker()),
+                    Some(geoengine_inference_worker::TEST_API_KEY),
+                ),
+            )
+            .unwrap(),
+        );
+
         let mut test_data = TestDataUploads::default(); // remember created folder and remove them on drop
 
         let session = app_ctx.create_anonymous_session().await.unwrap();

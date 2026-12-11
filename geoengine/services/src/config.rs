@@ -9,6 +9,7 @@ use geoengine_expression::ExpressionDependencies;
 use geoengine_operators::cache::new_raster_cache::{
     BlockReadMode, DEFAULT_MIN_BLOCK_TTL_SECONDS, NewRasterCacheEnum,
 };
+use geoengine_operators::machine_learning::inference::InferenceConfig;
 use geoengine_operators::processing::ExpressionCacheConfig;
 use geoengine_operators::util::WarpMethods;
 use geoengine_operators::util::raster_stream_to_geotiff::GdalCompressionNumThreads;
@@ -804,6 +805,46 @@ pub struct MachineLearning {
 
 impl ConfigElement for MachineLearning {
     const KEY: &'static str = "machine_learning";
+}
+
+/// The inference worker that runs and checks all ONNX models.
+/// No `Debug`, so that the key is never logged.
+#[derive(Deserialize)]
+pub struct InferenceWorker {
+    pub endpoint: String,
+    /// The header that carries the API key
+    pub auth_header: String,
+    /// The value of `auth_header`, e.g. `Bearer <key>`; empty sends no header
+    pub auth_value: String,
+    /// Tiles of one query at the worker at the same time
+    pub requests_per_query: NonZeroUsize,
+    /// Timeout of one request in seconds, and how long a busy worker is asked again
+    pub request_timeout_seconds: u64,
+    /// Timeout of pushing a model to the worker in seconds
+    pub load_timeout_seconds: u64,
+    /// Milliseconds before a busy worker is asked again
+    pub busy_retry_delay_ms: u64,
+    /// Models the server remembers as pushed to the worker
+    pub max_known_models: u64,
+}
+
+impl From<InferenceWorker> for InferenceConfig {
+    fn from(config: InferenceWorker) -> Self {
+        Self {
+            endpoint: config.endpoint,
+            authorization: (!config.auth_value.is_empty())
+                .then_some((config.auth_header, config.auth_value)),
+            requests_per_query: config.requests_per_query,
+            request_timeout: Duration::from_secs(config.request_timeout_seconds),
+            load_timeout: Duration::from_secs(config.load_timeout_seconds),
+            busy_retry_delay: Duration::from_millis(config.busy_retry_delay_ms),
+            max_known_models: config.max_known_models,
+        }
+    }
+}
+
+impl ConfigElement for InferenceWorker {
+    const KEY: &'static str = "inference_worker";
 }
 
 #[derive(Debug, Deserialize)]

@@ -1,0 +1,6 @@
+# only what the Cargo workspace needs to build the worker
+*
+!geoengine
+!api-clients/rust
+**/target
+geoengine/test_data

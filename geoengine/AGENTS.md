@@ -67,7 +67,8 @@ Supporting crates: `expression` (used by `operators` and `services`), `macros` (
   A new operator needs a variant there; `.typed()` converts an operator into its enum.
   Variant names are the serialized `type` tags, which are persisted and hashed into processing graph ids, so never rename them.
   Implementations live in `source/` (GDAL, OGR, CSV), `processing/`, `plot/` and `adapters/` (stream combinators).
-  There is also `cache/` and `machine_learning/` (ONNX via `ort`).
+  There is also `cache/` and `machine_learning/` (the `Onnx` operator, which sends its tiles to the inference worker).
+  The server does not link ONNX Runtime.
   GDAL reads must run out-of-process through the `gdalsource-process` binary (`src/bin/`), managed by a process pool (`[gdal_process_pool]` settings).
 - **`expression`**: user expressions are compiled to Rust **at runtime** and dynamically linked.
   `expression/deps-workspace` pins the dependencies for that compilation and must stay in sync with the workspace (`geo`, `geo-types`, …).
@@ -87,6 +88,9 @@ Supporting crates: `expression` (used by `operators` and `services`), `macros` (
   - `datasets/` (internal datasets, uploads, `external/` data providers), `layers/` (layer collections, provider registry), `processing_graphs/`, `projects/`, `permissions/`, `users/` (incl. OIDC), `quota/`, `tasks/`, `machine_learning/`.
 - **`macros`** (`geoengine-macros`): `#[ge_context::test]` spins up a DB-backed app/context for service tests, with options like `user = "admin"`, `test_execution = "serial"`, `tiling_spec = …`.
   Also `#[api_operator]` and `#[type_tag]` for OpenAPI-friendly tagged types.
+- **`inference-worker`** (`geoengine-inference-worker`): a separate binary that loads and runs the ONNX models with `ort`.
+  The server pushes models to it and sends tiles over a subset of the KServe v2 REST protocol (`[inference_worker]` settings).
+  It depends on no other Geo Engine crate; `operators` and `services` use it only in tests (`test_worker`, feature `test-util`).
 - **`crs-constants`**: zero-dependency static CRS metadata (EPSG bounds), generated from PROJ's EPSG database.
 
 ## Processing internals

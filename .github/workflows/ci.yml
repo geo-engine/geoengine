@@ -217,7 +217,7 @@ jobs:
         # strip the debug info to keep the artifact small, and tar it, since artifacts lose the executable bit
         run: |
           mkdir -p "$RUNNER_TEMP/geoengine-binaries"
-          for bin in geoengine-server geoengine-cli gdalsource-process; do
+          for bin in geoengine-server geoengine-cli gdalsource-process geoengine-inference-worker; do
             strip --strip-debug -o "$RUNNER_TEMP/geoengine-binaries/$bin" "geoengine/target/debug/$bin"
           done
           tar -cf "$RUNNER_TEMP/geoengine-binaries.tar" -C "$RUNNER_TEMP/geoengine-binaries" .

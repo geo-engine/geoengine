@@ -3,6 +3,7 @@ members = [
     "crs-constants",
     "datatypes",
     "expression",
+    "inference-worker",
     "macros",
     "operators",
     "server",
@@ -119,6 +120,7 @@ clap = { version = "4.6", features = ["derive"] }
 config = "0.15"
 convert_case = "0.12"
 criterion = { package = "codspeed-criterion-compat", version = "6.1", features = ["async_tokio"], default-features = false }
+crossbeam-queue = "0.3"
 crs-definitions = { version = "0.6.0", features = ["proj4"] }
 csv = "1.4"
 dashmap = "6.2"
@@ -143,7 +145,6 @@ lru = "0.19"
 lz4_flex = "0.14"
 mime = "0.3"
 moka = { version = "0.12.16", features = ["future"] }
-ndarray = { version = "0.17", features = ["approx"] } # has to match with `ort`
 num = "0.4"
 num-traits = "0.2"
 oauth2 = "5.0"
@@ -152,7 +153,7 @@ openidconnect = "4.1"
 opentelemetry = { version = "0.33", default-features = false, features = ["trace"] } # version has to be compatible with `tracing-opentelemetry` & `opentelemetry-*`
 opentelemetry-otlp = { version = "0.33", default-features = false, features = ["grpc-tonic", "internal-logs", "trace"] } # internal-logs: export errors reach the log
 opentelemetry_sdk = { version = "0.33", default-features = false, features = ["rt-tokio", "trace"] }
-ort = { version = "2.0.0-rc.15", default-features = false, features = ["std", "ndarray", "tracing", "download-binaries", "tls-native", "copy-dylibs", "api-21"] } # allow default features again wrt. <https://github.com/pykeio/ort/issues/553>
+ort = { version = "2.0.0-rc.15", default-features = false, features = ["std", "tracing", "download-binaries", "tls-native", "copy-dylibs", "api-21"] } # allow default features again wrt. <https://github.com/pykeio/ort/issues/553>
 ouroboros = "0.18"
 paste = "1.0"
 pbkdf2 = "0.13.0"
@@ -185,6 +186,7 @@ stac = "0.17"
 stac-extensions = "0.1.17"
 strum = { version = "0.28", features = ["derive"] }
 strum_macros = "0.28"
+subtle = "2.6"
 syn = { version = "3.0", features = ["full", "extra-traits"] }
 tempfile = "3.27"
 tokio = { version = "1.54", features = ["fs", "io-std", "macros", "signal", "sync", "rt-multi-thread", "time"] }

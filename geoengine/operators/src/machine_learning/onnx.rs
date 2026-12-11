@@ -7,12 +7,10 @@ use crate::{
     },
     error,
     machine_learning::{
-        MachineLearningError, MlModelInputNoDataHandling, MlModelLoadingInfo,
-        error::{InputTypeMismatch, Ort},
-        onnx_util::{
-            OrtEnvironment, check_model_input_features, check_model_shape,
-            load_onnx_model_from_loading_info,
-        },
+        MachineLearningError, MlModelInputNoDataHandling, MlModelLoadingInfo, MlModelMetadata,
+        error::InputTypeMismatch,
+        inference::InferenceEnvironment,
+        model_checks::{check_model_input_features, check_model_shape},
     },
     optimization::OptimizationError,
     util::Result,
@@ -25,14 +23,13 @@ use geoengine_datatypes::primitives::{
     BandSelection, Measurement, RasterQueryRectangle, SpatialResolution, TimeInterval,
 };
 use geoengine_datatypes::raster::{
-    EmptyGrid2D, Grid2D, GridIdx2D, GridIndexAccess, GridShape2D, GridShapeAccess, GridSize,
-    MaskedGrid, Pixel, RasterTile2D, UpdateIndexedElements,
+    EmptyGrid2D, Grid2D, GridIdx2D, GridIndexAccess, GridOrEmpty2D, GridShape2D, GridShapeAccess,
+    GridSize, MaskedGrid, Pixel, RasterTile2D, UpdateIndexedElements,
 };
 use geoengine_datatypes::{machine_learning::MlModelName, raster::GridBoundingBox2D};
-use ndarray::{Array2, Array4};
-use ort::value::{IntoTensorElementType, PrimitiveTensorElementType, TensorRef};
 use serde::{Deserialize, Serialize};
-use snafu::{ResultExt, ensure};
+use snafu::ensure;
+use std::sync::Arc;
 
 /// The Onnx operator applies an onnx model to a stack of raster bands and produces a single output tile from each stack.
 /// *Each of the bands might be empty.*
@@ -115,7 +112,7 @@ impl RasterOperator for Onnx {
             source,
             model_loading_info,
             tile_shape: context.tiling_specification().grid_shape(),
-            ort_environment: context.ort_environment().clone(),
+            inference_environment: context.inference_environment().clone(),
         }))
     }
 
@@ -130,7 +127,7 @@ pub struct InitializedOnnx {
     source: Box<dyn InitializedRasterOperator>,
     model_loading_info: MlModelLoadingInfo,
     tile_shape: GridShape2D,
-    ort_environment: OrtEnvironment,
+    inference_environment: InferenceEnvironment,
 }
 
 impl InitializedRasterOperator for InitializedOnnx {
@@ -150,7 +147,7 @@ impl InitializedRasterOperator for InitializedOnnx {
                         self.result_descriptor.clone(),
                         self.model_loading_info.clone(),
                         self.tile_shape,
-                        self.ort_environment.clone(),
+                        self.inference_environment.clone(),
                     )
                     .boxed()
                 )
@@ -192,7 +189,7 @@ pub(crate) struct OnnxProcessor<TIn, TOut> {
     model_loading_info: MlModelLoadingInfo,
     phantom: std::marker::PhantomData<TOut>,
     tile_shape: GridShape2D,
-    ort_environment: OrtEnvironment,
+    inference_environment: InferenceEnvironment,
 }
 
 impl<TIn, TOut> OnnxProcessor<TIn, TOut> {
@@ -201,7 +198,7 @@ impl<TIn, TOut> OnnxProcessor<TIn, TOut> {
         result_descriptor: RasterResultDescriptor,
         model_loading_info: MlModelLoadingInfo,
         tile_shape: GridShape2D,
-        ort_environment: OrtEnvironment,
+        inference_environment: InferenceEnvironment,
     ) -> Self {
         Self {
             source,
@@ -209,7 +206,7 @@ impl<TIn, TOut> OnnxProcessor<TIn, TOut> {
             model_loading_info,
             phantom: Default::default(),
             tile_shape,
-            ort_environment,
+            inference_environment,
         }
     }
 }
@@ -217,8 +214,8 @@ impl<TIn, TOut> OnnxProcessor<TIn, TOut> {
 #[async_trait]
 impl<TIn, TOut> QueryProcessor for OnnxProcessor<TIn, TOut>
 where
-    TIn: Pixel + NoDataValueIn + IntoTensorElementType + PrimitiveTensorElementType,
-    TOut: Pixel + NoDataValueOut + IntoTensorElementType + PrimitiveTensorElementType,
+    TIn: Pixel + NoDataValueIn,
+    TOut: Pixel + NoDataValueOut,
 {
     type Output = RasterTile2D<TOut>;
     type SpatialBounds = GridBoundingBox2D;
@@ -248,16 +245,16 @@ where
             .map(|v| TOut::from_(v))
             .or(TOut::NO_DATA_OUT_FALLBACK); // Int types return Some or None while float types fallback to Some(NaN)
 
+        // pushes the model to the worker, if it does not have it yet; not at initialization, so that a graph's
+        // metadata is available while the worker is down
+        let remote_model = Arc::new(
+            self.inference_environment
+                .model(&self.model_loading_info)
+                .await?,
+        );
+
         let source_query =
             query.select_attributes((0..num_bands as u32).collect::<Vec<u32>>().try_into()?);
-
-        // TODO: re-use session accross queries?
-        // TODO: use another method: https://github.com/pykeio/ort/issues/402#issuecomment-2949993914
-        let mut session = load_onnx_model_from_loading_info(
-            self.ort_environment.get().await?,
-            &self.model_loading_info,
-        )?;
-        let input_name = session.inputs()[0].name().to_string(); // clone input name to avoid mutability problems
 
         let stream = self
             .source
@@ -268,159 +265,77 @@ where
             //       In that case we would need to collect only a fixed number of pixel from each each,
             //       and repeat the process until the whole tile is finished
             .map(move |chunk| {
-                // TODO: spawn task and await
-
-                if chunk.len() != num_bands {
-                    // if there are not exactly N tiles, it should mean the last tile was an error and the chunker ended prematurely
-                    if let Some(Err(e)) = chunk.into_iter().next_back() {
-                        return Err(e);
-                    }
-                    // if there is no error, the source did not produce all bands, which likely means a bug in an operator
-                    return Err(error::Error::MustNotHappen {
-                        message: "source did not produce all bands".to_string(),
-                    });
-                }
-
-                // TODO: collect into a ndarray directly
-                let tiles = chunk.into_iter().collect::<Result<Vec<_>>>()?;
-
-                let first_tile = &tiles[0];
-                let time = first_tile.time;
-                let tile_position = first_tile.tile_position;
-                let global_geo_transform = first_tile.global_geo_transform;
-                let cache_hint = first_tile.cache_hint;
-
-                let tile_shape = self.tile_shape;
-                let width = tile_shape.axis_size_x();
-                let height = tile_shape.axis_size_y();
-
-                // This determines if the tile the operator currently processes can be skipped entirely.
-                // The Operator uses a "stack" of bands where each band is represented by a raster tile.
-                // Each of the bands might be an empty tile. To determine if the processing should be skipped (onnx model is not called and output is an empty tile) we use the following match block:
-                let skip_tile = match self.model_loading_info.metadata.input_no_data_handling {
-                    // The production of the output tile is never skipped --> the onnx model is called even if all inputs are empty.
-                    // The onnx model is not called if all inputs are empty. This is usefull if the onnx model can handle missing data.
-                    MlModelInputNoDataHandling::EncodedNoData { no_data_value: _} => tiles.iter().all(geoengine_datatypes::raster::BaseTile::is_empty),
-                    // The onnx model is not called if any band is empty. This is usefull if the onnx model can't handle missing data.
-                    MlModelInputNoDataHandling::SkipIfNoData => tiles.iter().any(geoengine_datatypes::raster::BaseTile::is_empty),
-                };
-                tracing::debug!("skip_tile is set to {skip_tile} after evaluating input empty tiles.");
-
-                // If the model was applied, we need to handle single pixels based on the input pixel validity (mask).
-                // The validity mask is a positive mask (0 == no-data, 1 == valid data).
-                // To generate the output mask, we fold over the input masks starting with an appropriate accu value which is genernated as follows:
-                let output_mask_fill_value = match self.model_loading_info.metadata.input_no_data_handling {
-                    MlModelInputNoDataHandling::EncodedNoData{no_data_value: _} => false,
-                    MlModelInputNoDataHandling::SkipIfNoData => true
-                };
-
-                let mut output_mask = Grid2D::new_filled(self.tile_shape, output_mask_fill_value);
-                if !(skip_tile) {
-                    for c in &tiles {
-                        if let Some(mg) = c.grid_array.as_masked_grid() {
-                            output_mask.update_indexed_elements(|idx: GridIdx2D, value| {
-                                let mask_value = mg.mask_ref().get_at_grid_index_unchecked(idx);
-                                match self.model_loading_info.metadata.input_no_data_handling {
-                                    MlModelInputNoDataHandling::EncodedNoData { no_data_value: _} => mask_value || value, // if any pixel is valid this sticks to true
-                                    MlModelInputNoDataHandling::SkipIfNoData  => mask_value && value, // if any pixel is invalid, this sticks to false
-                                }
-                            });
+                let remote_model = remote_model.clone();
+                async move {
+                    if chunk.len() != num_bands {
+                        // if there are not exactly N tiles, it should mean the last tile was an error and the chunker ended prematurely
+                        if let Some(Err(e)) = chunk.into_iter().next_back() {
+                            return Err(e);
                         }
+                        // if there is no error, the source did not produce all bands, which likely means a bug in an operator
+                        return Err(error::Error::MustNotHappen {
+                            message: "source did not produce all bands".to_string(),
+                        });
                     }
-                }
 
-                let skip_tile = skip_tile || output_mask.data.iter().all(|&v| !v);
-                tracing::debug!("skip_tile is set to {skip_tile} after merging all input masks.");
+                    // TODO: collect into a ndarray directly
+                    let tiles = chunk.into_iter().collect::<Result<Vec<_>>>()?;
 
-                // if the tile is skipable or the output mask has no valid pixels:
-                if skip_tile {
-                    tracing::trace!("Skipping Tile {tile_position:?}");
-                    return Ok(RasterTile2D::new(
+                    let first_tile = &tiles[0];
+                    let time = first_tile.time;
+                    let tile_position = first_tile.tile_position;
+                    let global_geo_transform = first_tile.global_geo_transform;
+                    let cache_hint = first_tile.cache_hint;
+                    let tile_shape = self.tile_shape;
+
+                    // the pixel loops take tens of milliseconds per tile; outside the query's task,
+                    // the tiles that `buffered` keeps in flight are prepared at the same time
+                    let metadata = self.model_loading_info.metadata.clone();
+                    let input = crate::util::spawn_blocking(move || {
+                        model_input(&tiles, &metadata, tile_shape, in_no_data_value)
+                    })
+                    .await??;
+                    let Some(ModelInput {
+                        shape,
+                        pixels,
+                        output_mask,
+                    }) = input
+                    else {
+                        tracing::trace!("Skipping Tile {tile_position:?}");
+                        return Ok(RasterTile2D::new(
+                            time,
+                            tile_position,
+                            0,
+                            global_geo_transform,
+                            EmptyGrid2D::new(tile_shape).into(),
+                            cache_hint,
+                        ));
+                    };
+
+                    // the worker returns the first output, which is the prediction (e.g. not the probabilities of a classification)
+                    let out_tensor_data: Vec<TOut> = self
+                        .inference_environment
+                        .infer(&remote_model, &self.model_loading_info, &shape, pixels)
+                        .await?;
+
+                    let final_grid = crate::util::spawn_blocking(move || {
+                        output_grid(out_tensor_data, output_mask, out_no_data_value, tile_shape)
+                    })
+                    .await??;
+
+                    Ok(RasterTile2D::new(
                         time,
                         tile_position,
                         0,
                         global_geo_transform,
-                        EmptyGrid2D::new(tile_shape).into(),
+                        final_grid,
                         cache_hint,
                     ))
                 }
-
-                // TODO: use flat array instead of nested Vecs
-                let mut move_axis_pixels: Vec<Vec<TIn>> = vec![vec![TIn::zero(); num_bands]; width * height];
-
-                for (tile_index, tile) in tiles.into_iter().enumerate() {
-                    // TODO: use map_elements or map_elements_parallel to avoid the double loop
-                    for y in 0..height {
-                        for x in 0..width {
-                            let pixel_index = y * width + x;
-                            let pixel_value = tile
-                                .get_at_grid_index(GridIdx2D::from([y as isize, x as isize]))?
-                                .unwrap_or(in_no_data_value); // TODO: properly handle missing values or skip the pixel entirely instead
-                            move_axis_pixels[pixel_index][tile_index] = pixel_value;
-                        }
-                    }
-                }
-
-                let pixels = move_axis_pixels.into_iter().flatten().collect::<Vec<TIn>>();
-                let outputs = if self.model_loading_info.metadata.input_is_single_pixel() {
-                    let samples = Array2::from_shape_vec((width*height, num_bands), pixels).expect(
-                        "Array2 should be valid because it is created from a Vec with the correct size",
-                    );
-                    session
-                        .run(ort::inputs![&input_name => TensorRef::from_array_view(&samples).context(Ort)?])
-                        .context(Ort)
-                } else if self.model_loading_info.metadata.input_shape.yx_matches_tile_shape(&tile_shape){
-                    let samples = Array4::from_shape_vec((1, height, width, num_bands), pixels).expect( // y,x, attributes
-                        "Array4 should be valid because it is created from a Vec with the correct size",
-                    );
-                    session
-                        .run(ort::inputs![&input_name => TensorRef::from_array_view(&samples).context(Ort)?])
-                        .context(Ort)
-                } else {
-                    Err(
-                        MachineLearningError::InvalidInputPixelShape {
-                            tensor_shape: self.model_loading_info.metadata.input_shape,
-                            tiling_shape: tile_shape
-                        }
-                    )
-                }.map_err(error::Error::from)?;
-
-                // assume the first output is the prediction and ignore the other outputs (e.g. probabilities for classification)
-                // we don't access the output by name because it can vary, e.g. "output_label" vs "variable"
-                let predictions = outputs[0].try_extract_tensor::<TOut>().context(Ort)?;
-
-                // extract the values as a raw vector because we expect one prediction per pixel.
-                // this works for 1d tensors as well as 2d tensors with a single column
-                let (shape, out_tensor_data) = predictions.to_owned();
-                debug_assert_eq!(shape.num_elements(), width * height); // TODO: use shape directly to check
-
-                // transform the output intp a grid
-                let out_grid = Grid2D::new([width, height].into(), Vec::from(out_tensor_data))?;
-
-                // update the mask based on out no data value
-                if let Some(out_no_data) = out_no_data_value { // For float types this will always be Some(NaN) while int might be None!
-                    output_mask.update_indexed_elements(|idx: GridIdx2D, validity_mask| {
-                        let out_value = out_grid.get_at_grid_index_unchecked(idx);
-                        validity_mask && !out_no_data.is_no_data(out_value) // Impl for f32 and f64 will always set NaN as invalid
-                    });
-                }
-
-                // if the validity mask has valid pixels --> return the model output + mask. Otherwise return empty tile.
-                let final_grid = if output_mask.data.iter().any(|&v| v) {
-                    MaskedGrid::new(out_grid, output_mask)?.into()
-                } else {
-                    EmptyGrid2D::new(out_grid.shape).into()
-                };
-
-                Ok(RasterTile2D::new(
-                    time,
-                    tile_position,
-                    0,
-                    global_geo_transform,
-                    final_grid,
-                    cache_hint,
-                ))
-            });
+            })
+            // works on several tiles at once, so that their preparation and their round trips to the worker overlap;
+            // `buffered` keeps the order of the tiles
+            .buffered(self.inference_environment.requests_per_query());
 
         Ok(stream.boxed())
     }
@@ -433,8 +348,8 @@ where
 #[async_trait]
 impl<TIn, TOut> RasterQueryProcessor for OnnxProcessor<TIn, TOut>
 where
-    TIn: Pixel + NoDataValueIn + IntoTensorElementType + PrimitiveTensorElementType,
-    TOut: Pixel + NoDataValueOut + IntoTensorElementType + PrimitiveTensorElementType,
+    TIn: Pixel + NoDataValueIn,
+    TOut: Pixel + NoDataValueOut,
 {
     type RasterType = TOut;
 
@@ -529,6 +444,149 @@ macro_rules! impl_no_data_value_none {
 // Use the macro to implement NoDataValue for i8, u8, i16, u16, etc.
 impl_no_data_value_none!(i8, u8, i16, u16, i32, u32, i64, u64);
 
+/// The model input of one tile: the bands of each pixel side by side, and which output pixels are valid.
+struct ModelInput<TIn> {
+    shape: Vec<i64>,
+    pixels: Vec<TIn>,
+    output_mask: Grid2D<bool>,
+}
+
+/// Builds the model input from the bands of one tile, or `None` if the tile is skipped.
+fn model_input<TIn: Pixel>(
+    tiles: &[RasterTile2D<TIn>],
+    metadata: &MlModelMetadata,
+    tile_shape: GridShape2D,
+    in_no_data_value: TIn,
+) -> Result<Option<ModelInput<TIn>>> {
+    let num_bands = tiles.len();
+    let width = tile_shape.axis_size_x();
+    let height = tile_shape.axis_size_y();
+
+    // This determines if the tile the operator currently processes can be skipped entirely.
+    // The Operator uses a "stack" of bands where each band is represented by a raster tile.
+    // Each of the bands might be an empty tile. To determine if the processing should be skipped (onnx model is not called and output is an empty tile) we use the following match block:
+    let skip_tile = match metadata.input_no_data_handling {
+        // The production of the output tile is never skipped --> the onnx model is called even if all inputs are empty.
+        // The onnx model is not called if all inputs are empty. This is usefull if the onnx model can handle missing data.
+        MlModelInputNoDataHandling::EncodedNoData { no_data_value: _ } => tiles
+            .iter()
+            .all(geoengine_datatypes::raster::BaseTile::is_empty),
+        // The onnx model is not called if any band is empty. This is usefull if the onnx model can't handle missing data.
+        MlModelInputNoDataHandling::SkipIfNoData => tiles
+            .iter()
+            .any(geoengine_datatypes::raster::BaseTile::is_empty),
+    };
+    tracing::debug!("skip_tile is set to {skip_tile} after evaluating input empty tiles.");
+
+    // If the model was applied, we need to handle single pixels based on the input pixel validity (mask).
+    // The validity mask is a positive mask (0 == no-data, 1 == valid data).
+    // To generate the output mask, we fold over the input masks starting with an appropriate accu value which is genernated as follows:
+    let output_mask_fill_value = match metadata.input_no_data_handling {
+        MlModelInputNoDataHandling::EncodedNoData { no_data_value: _ } => false,
+        MlModelInputNoDataHandling::SkipIfNoData => true,
+    };
+
+    let mut output_mask = Grid2D::new_filled(tile_shape, output_mask_fill_value);
+    if !(skip_tile) {
+        for c in tiles {
+            if let Some(mg) = c.grid_array.as_masked_grid() {
+                output_mask.update_indexed_elements(|idx: GridIdx2D, value| {
+                    let mask_value = mg.mask_ref().get_at_grid_index_unchecked(idx);
+                    match metadata.input_no_data_handling {
+                        MlModelInputNoDataHandling::EncodedNoData { no_data_value: _ } => {
+                            mask_value || value
+                        } // if any pixel is valid this sticks to true
+                        MlModelInputNoDataHandling::SkipIfNoData => mask_value && value, // if any pixel is invalid, this sticks to false
+                    }
+                });
+            }
+        }
+    }
+
+    let skip_tile = skip_tile || output_mask.data.iter().all(|&v| !v);
+    tracing::debug!("skip_tile is set to {skip_tile} after merging all input masks.");
+
+    // if the tile is skipable or the output mask has no valid pixels:
+    if skip_tile {
+        return Ok(None);
+    }
+
+    // the model expects the bands of a pixel next to each other; missing values get the no data value
+    // TODO: properly handle missing values or skip the pixel entirely instead
+    let mut pixels = vec![in_no_data_value; width * height * num_bands];
+    for (band, tile) in tiles.iter().enumerate() {
+        if let Some(grid) = tile.grid_array.as_masked_grid() {
+            for (pixel, value) in pixels
+                .chunks_exact_mut(num_bands)
+                .zip(grid.masked_element_deref_iterator())
+            {
+                pixel[band] = value.unwrap_or(in_no_data_value);
+            }
+        }
+    }
+
+    let shape = if metadata.input_is_single_pixel() {
+        vec![(width * height) as i64, num_bands as i64]
+    } else if metadata.input_shape.yx_matches_tile_shape(&tile_shape) {
+        vec![1, height as i64, width as i64, num_bands as i64] // y,x, attributes
+    } else {
+        return Err(MachineLearningError::InvalidInputPixelShape {
+            tensor_shape: metadata.input_shape,
+            tiling_shape: tile_shape,
+        }
+        .into());
+    };
+
+    Ok(Some(ModelInput {
+        shape,
+        pixels,
+        output_mask,
+    }))
+}
+
+/// Turns the model output of one tile into its grid, masked by `output_mask` and the no-data value of the output.
+fn output_grid<TOut: Pixel + NoDataValueOut>(
+    out_tensor_data: Vec<TOut>,
+    mut output_mask: Grid2D<bool>,
+    out_no_data_value: Option<TOut>,
+    tile_shape: GridShape2D,
+) -> Result<GridOrEmpty2D<TOut>> {
+    let width = tile_shape.axis_size_x();
+    let height = tile_shape.axis_size_y();
+
+    // one prediction per pixel; this works for 1d tensors as well as 2d tensors with a single column
+    if out_tensor_data.len() != width * height {
+        return Err(error::Error::MustNotHappen {
+            message: format!(
+                "the model returned {} values for {} pixels",
+                out_tensor_data.len(),
+                width * height
+            ),
+        });
+    }
+
+    // transform the output intp a grid
+    let out_grid = Grid2D::new(tile_shape, out_tensor_data)?;
+
+    // update the mask based on out no data value
+    if let Some(out_no_data) = out_no_data_value {
+        // For float types this will always be Some(NaN) while int might be None!
+        output_mask.update_indexed_elements(|idx: GridIdx2D, validity_mask| {
+            let out_value = out_grid.get_at_grid_index_unchecked(idx);
+            validity_mask && !out_no_data.is_no_data(out_value) // Impl for f32 and f64 will always set NaN as invalid
+        });
+    }
+
+    // if the validity mask has valid pixels --> return the model output + mask. Otherwise return empty tile.
+    let final_grid: GridOrEmpty2D<TOut> = if output_mask.data.iter().any(|&v| v) {
+        MaskedGrid::new(out_grid, output_mask)?.into()
+    } else {
+        EmptyGrid2D::new(out_grid.shape).into()
+    };
+
+    Ok(final_grid)
+}
+
 #[cfg(test)]
 mod tests {
     use crate::engine::TimeDescriptor;
@@ -536,9 +594,9 @@ mod tests {
     use crate::machine_learning::MlModelLoadingInfo;
     use crate::machine_learning::MlModelMetadata;
     use crate::machine_learning::MlModelOutputNoDataHandling;
+    use crate::machine_learning::inference::test_worker_environment;
     use crate::machine_learning::onnx::Onnx;
     use crate::machine_learning::onnx::OnnxParams;
-    use crate::util::test::test_ort_environment;
     use crate::{
         engine::{
             MockExecutionContext, MultipleRasterSources, ProcessingGraphOperatorPath,
@@ -564,111 +622,6 @@ mod tests {
         test_data,
         util::test::TestDefault,
     };
-    use ndarray::{Array1, Array2, arr2, array};
-    use ort::value::TensorRef;
-
-    #[tokio::test]
-    async fn ort() {
-        let ort_environment = test_ort_environment();
-        let mut session = ort::session::Session::builder(ort_environment.get().await.unwrap())
-            .unwrap()
-            .commit_from_file(test_data!("ml/onnx/test_classification.onnx"))
-            .unwrap();
-
-        let input_name = &session.inputs()[0].name().to_string();
-
-        let new_samples = arr2(&[[0.1f32, 0.2], [0.2, 0.3], [0.2, 0.2], [0.3, 0.1]]);
-
-        let outputs = session
-            .run(ort::inputs![input_name => TensorRef::from_array_view(&new_samples).unwrap()])
-            .unwrap();
-
-        let (_shape, data) = outputs["output_label"]
-            .try_extract_tensor::<i64>()
-            .unwrap()
-            .to_owned();
-
-        assert_eq!(data, &[33i64, 33, 42, 42]);
-    }
-
-    #[tokio::test]
-    async fn ort_dynamic() {
-        let ort_environment = test_ort_environment();
-        let mut session = ort::session::Session::builder(ort_environment.get().await.unwrap())
-            .unwrap()
-            .commit_from_file(test_data!("ml/onnx/test_classification.onnx"))
-            .unwrap();
-
-        let input_name = &session.inputs()[0].name().to_string();
-
-        let pixels = vec![
-            vec![0.1f32, 0.2],
-            vec![0.2, 0.3],
-            vec![0.2, 0.2],
-            vec![0.3, 0.1],
-        ]
-        .into_iter()
-        .flatten()
-        .collect::<Vec<f32>>();
-
-        let rows = 4;
-        let cols = 2;
-
-        let new_samples = Array2::from_shape_vec((rows, cols), pixels).unwrap();
-
-        let outputs = session
-            .run(ort::inputs![input_name =>  TensorRef::from_array_view(&new_samples).unwrap()])
-            .unwrap();
-
-        let (_shape, data) = outputs["output_label"]
-            .try_extract_tensor::<i64>()
-            .unwrap()
-            .to_owned();
-
-        assert_eq!(data, &[33i64, 33, 42, 42]);
-    }
-
-    #[tokio::test]
-    async fn regression() {
-        let ort_environment = test_ort_environment();
-        let mut session = ort::session::Session::builder(ort_environment.get().await.unwrap())
-            .unwrap()
-            .commit_from_file(test_data!("ml/onnx/test_regression.onnx"))
-            .unwrap();
-
-        let input_name = &session.inputs()[0].name().to_string();
-
-        let pixels = vec![
-            vec![0.1f32, 0.1, 0.2],
-            vec![0.1, 0.2, 0.2],
-            vec![0.2, 0.2, 0.2],
-            vec![0.2, 0.2, 0.1],
-        ]
-        .into_iter()
-        .flatten()
-        .collect::<Vec<f32>>();
-
-        let rows = 4;
-        let cols = 3;
-
-        let new_samples = Array2::from_shape_vec((rows, cols), pixels).unwrap();
-
-        let outputs = session
-            .run(ort::inputs![input_name =>  TensorRef::from_array_view(&new_samples).unwrap()])
-            .unwrap();
-
-        let predictions: Array1<f32> = outputs["variable"]
-            .try_extract_array::<f32>()
-            .unwrap()
-            .to_owned()
-            .to_shape((4,))
-            .unwrap()
-            .to_owned();
-
-        assert!(predictions.abs_diff_eq(&array![0.4f32, 0.5, 0.6, 0.5], 1e-6));
-    }
-
-    // TOODO: add test using neural network model
 
     #[tokio::test]
     #[allow(clippy::too_many_lines)]
@@ -802,6 +755,7 @@ mod tests {
             shape_array: [2, 2],
         };
         exe_ctx.ml_models.insert(model_name, ml_model_loading_info);
+        exe_ctx.inference_environment = test_worker_environment();
 
         let query_rect = RasterQueryRectangle::new(
             GridBoundingBox2D::new_min_max(-2, -1, 0, 3).unwrap(),
@@ -1031,6 +985,7 @@ mod tests {
             shape_array: [2, 2],
         };
         exe_ctx.ml_models.insert(model_name, ml_model_loading_info);
+        exe_ctx.inference_environment = test_worker_environment();
 
         let query_rect = RasterQueryRectangle::new(
             GridBoundingBox2D::new_min_max(-2, -1, 0, 3).unwrap(),
@@ -1191,6 +1146,7 @@ mod tests {
             shape_array: [512, 512],
         };
         exe_ctx.ml_models.insert(model_name, ml_model_loading_info);
+        exe_ctx.inference_environment = test_worker_environment();
 
         let query_rect = RasterQueryRectangle::new(
             GridBoundingBox2D::new_min_max(-512, -1, 0, 1023).unwrap(),
@@ -1241,5 +1197,20 @@ mod tests {
         ];
 
         assert!(expected.tiles_equal_ignoring_cache_hint(&result));
+    }
+
+    #[test]
+    fn it_builds_the_output_grid_of_a_non_square_tile() {
+        // 2 rows, 3 columns
+        let tile_shape = GridShape::new([2, 3]);
+        let mask = Grid::new_filled(tile_shape, true);
+
+        let grid = super::output_grid(vec![1i64, 2, 3, 4, 5, 6], mask, None, tile_shape).unwrap();
+
+        let GridOrEmpty::Grid(grid) = grid else {
+            panic!("the grid should not be empty");
+        };
+        assert_eq!(grid.inner_grid.shape, tile_shape);
+        assert_eq!(grid.inner_grid.data, vec![1, 2, 3, 4, 5, 6]);
     }
 }

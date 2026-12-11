@@ -8,8 +8,8 @@ from onnx.checker import check_model
 # Inputs, 'X' is the name, TensorProto.FLOAT the type, [None, 512, 512, 2] the shape
 X = make_tensor_value_info('X', TensorProto.FLOAT, [None, 512, 512, 2])
 
-# outputs, the shape is [None, 512, 512] which shuld be the same as [None, 512, 512, 1]
-Y = make_tensor_value_info('Y', TensorProto.FLOAT, [None, 512, 512])
+# outputs, the shape is [None, 512, 512, 1]: the sum keeps the band axis of the split inputs
+Y = make_tensor_value_info('Y', TensorProto.FLOAT, [None, 512, 512, 1])
 
 # operators
 
@@ -30,10 +30,11 @@ add = make_node('Add', ['A_1', 'A_2'], ['Y'])
 graph = make_graph([split, add], 'a_plus_b', [X], [Y])
 # generate the model from the graph for a specific opset
 opset = OperatorSetIdProto(version=21)
-model = make_model(graph, opset_imports=[opset])
+# opset 21 needs IR version 10; newer `onnx` packages write versions that ONNX Runtime may not load yet
+model = make_model(graph, opset_imports=[opset], ir_version=10)
 
-# check the model
-check_model(model)
+# check the model, including that the declared shapes match the inferred ones
+check_model(model, full_check=True)
 
-with open("a_plus_b.onnx", "wb") as text_file:
+with open("test_a_plus_b.onnx", "wb") as text_file:
     text_file.write(model.SerializeToString())
