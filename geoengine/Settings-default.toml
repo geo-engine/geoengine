@@ -54,6 +54,9 @@ rayon_threads = 0
 gdal_source_read_ahead = 8
 # GDAL tile reads a MultiBandGdalSource query keeps in flight
 multi_band_gdal_source_read_ahead = 16
+# Sub-queries of one query that may run at once. 1 = sequential (default); e.g. 4 runs the
+# sub-queries of reprojection, downsampling etc. in parallel. A query always gets at least one.
+available_parallelism_per_query = 1
 # A footprint tells for one time step of a raster (one interval of its time dimension) where it may
 # have data, as rectangles ("boxes") in its pixel space; outside of them there is none. The term is
 # the one of remote sensing for the outline of a scene. See `/processingGraphs/{id}/footprints`.

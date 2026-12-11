@@ -276,6 +276,8 @@ pub struct QueryContext {
     pub gdal_source_read_ahead: NonZeroUsize,
     /// GDAL tile reads a `MultiBandGdalSource` query keeps in flight
     pub multi_band_gdal_source_read_ahead: NonZeroUsize,
+    /// Sub-queries of one query that may run at once, see `QueryParallelism`
+    pub available_parallelism_per_query: usize,
     /// The most boxes a footprint keeps for one time step. Footprints with more boxes are merged.
     pub footprint_boxes_per_step_limit: usize,
     /// The most output tiles whose source an operator visits for a footprint query, see `Settings-default.toml`.
