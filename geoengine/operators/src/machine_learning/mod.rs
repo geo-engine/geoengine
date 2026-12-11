@@ -20,6 +20,12 @@ pub mod onnx_util;
 pub enum MachineLearningError {
     #[snafu(display("Error in Onnx model: {}", source))]
     Ort { source: ort::Error },
+    #[snafu(display("Loading or running the Onnx model failed: {}", source))]
+    BlockingTask { source: tokio::task::JoinError },
+    #[snafu(display("{}", source))]
+    ModelLoading {
+        source: std::sync::Arc<MachineLearningError>,
+    },
     #[snafu(display("Onnx model may only have one input. Found {}.", num_inputs))]
     MultipleInputsNotSupported { num_inputs: usize },
     #[snafu(display("Onnx model must have Tensor input. Found {:?}.", input_type))]

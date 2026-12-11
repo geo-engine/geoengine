@@ -1,7 +1,7 @@
 use super::Result;
 use crate::{
     engine::{ExecutionContext, ProcessingGraphOperatorPath, QueryContext, TypedRasterOperator},
-    machine_learning::onnx_util::{OrtEnvironment, create_ort_environment},
+    machine_learning::onnx_util::{OrtConfig, OrtEnvironment},
     processing::{ExpressionCacheConfig, ExpressionEnvironment},
     util::gdal::gdal_open_dataset,
 };
@@ -27,11 +27,19 @@ pub use ascii_raster::AsciiRasterTilesExt;
 
 /// ONNX Runtime allows only one environment per process, but tests create many contexts.
 /// Only for tests: the server creates one [`OrtEnvironment`] per application and passes it on.
-static TEST_ORT_ENVIRONMENT: LazyLock<OrtEnvironment> = LazyLock::new(|| {
-    create_ort_environment()
-        .expect("ONNX Runtime environment should be creatable in tests")
-        .into()
-});
+static TEST_ORT_ENVIRONMENT: LazyLock<OrtEnvironment> =
+    LazyLock::new(|| OrtEnvironment::new(test_ort_config()));
+
+pub fn test_ort_config() -> OrtConfig {
+    OrtConfig {
+        intra_threads: 2,
+        sessions_per_model: const { NonZeroUsize::new(2).expect("2 is not zero") },
+        tiles_per_query: const { NonZeroUsize::new(2).expect("2 is not zero") },
+        max_cached_models: 16,
+        idle_ttl: Duration::from_mins(15),
+        sweep_interval: Duration::from_secs(30),
+    }
+}
 
 /// Returns the ONNX Runtime environment shared by all tests of this process.
 pub fn test_ort_environment() -> OrtEnvironment {

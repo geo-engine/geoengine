@@ -88,6 +88,7 @@ pub(crate) async fn add_ml_model<C: ApplicationContext>(
     let session = load_onnx_model_from_loading_info(
         exe_context.ort_environment().get().await?,
         &ml_model_metadata,
+        None,
     )?;
     // Check that the model is initializable and that the types are vaild
     check_onnx_model_matches_metadata(&session, &ml_model_metadata.metadata)?;
