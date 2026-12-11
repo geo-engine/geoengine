@@ -599,7 +599,7 @@ mod tests {
     use geoengine_datatypes::primitives::{Coordinate2D, TimeStep};
     use geoengine_datatypes::raster::TilingSpecification;
     use geoengine_datatypes::raster::{
-        GeoTransform, GridBoundingBox2D, GridShape2D, GridSize, SpatialGridDefinition,
+        GeoTransform, GridBoundingBox2D, GridSize, SpatialGridDefinition, TileIdx, TileSize,
         TilesEqualIgnoringCacheHint,
     };
     use geoengine_datatypes::util::NonZeroFiniteF64;
@@ -865,7 +865,7 @@ mod tests {
         let data = vec![
             RasterTile2D {
                 time: TimeInterval::new_unchecked(0, 5),
-                tile_position: [-1, 0].into(),
+                tile_position: TileIdx::new_y_x(-1, 0),
                 band: 0,
                 global_geo_transform: TestDefault::test_default(),
                 grid_array: Grid::new([2, 2].into(), vec![1_u8, 2, 3, 4])
@@ -876,7 +876,7 @@ mod tests {
             },
             RasterTile2D {
                 time: TimeInterval::new_unchecked(0, 5),
-                tile_position: [-1, 1].into(),
+                tile_position: TileIdx::new_y_x(-1, 1),
                 band: 0,
                 global_geo_transform: TestDefault::test_default(),
                 grid_array: Grid::new([2, 2].into(), vec![7, 8, 9, 10]).unwrap().into(),
@@ -885,7 +885,7 @@ mod tests {
             },
             RasterTile2D {
                 time: TimeInterval::new_unchecked(0, 5),
-                tile_position: [0, 0].into(),
+                tile_position: TileIdx::new_y_x(0, 0),
                 band: 0,
                 global_geo_transform: TestDefault::test_default(),
                 grid_array: Grid::new([2, 2].into(), vec![1_u8, 2, 3, 4])
@@ -896,7 +896,7 @@ mod tests {
             },
             RasterTile2D {
                 time: TimeInterval::new_unchecked(0, 5),
-                tile_position: [0, 1].into(),
+                tile_position: TileIdx::new_y_x(0, 1),
                 band: 0,
                 global_geo_transform: TestDefault::test_default(),
                 grid_array: Grid::new([2, 2].into(), vec![7, 8, 9, 10]).unwrap().into(),
@@ -905,7 +905,7 @@ mod tests {
             },
             RasterTile2D {
                 time: TimeInterval::new_unchecked(5, 10),
-                tile_position: [-1, 0].into(),
+                tile_position: TileIdx::new_y_x(-1, 0),
                 band: 0,
                 global_geo_transform: TestDefault::test_default(),
                 grid_array: Grid::new([2, 2].into(), vec![13, 14, 15, 16])
@@ -916,7 +916,7 @@ mod tests {
             },
             RasterTile2D {
                 time: TimeInterval::new_unchecked(5, 10),
-                tile_position: [-1, 1].into(),
+                tile_position: TileIdx::new_y_x(-1, 1),
                 band: 0,
                 global_geo_transform: TestDefault::test_default(),
                 grid_array: Grid::new([2, 2].into(), vec![19, 20, 21, 22])
@@ -927,7 +927,7 @@ mod tests {
             },
             RasterTile2D {
                 time: TimeInterval::new_unchecked(5, 10),
-                tile_position: [0, 0].into(),
+                tile_position: TileIdx::new_y_x(0, 0),
                 band: 0,
                 global_geo_transform: TestDefault::test_default(),
                 grid_array: Grid::new([2, 2].into(), vec![13, 14, 15, 16])
@@ -938,7 +938,7 @@ mod tests {
             },
             RasterTile2D {
                 time: TimeInterval::new_unchecked(5, 10),
-                tile_position: [0, 1].into(),
+                tile_position: TileIdx::new_y_x(0, 1),
                 band: 0,
                 global_geo_transform: TestDefault::test_default(),
                 grid_array: Grid::new([2, 2].into(), vec![19, 20, 21, 22])
@@ -965,8 +965,9 @@ mod tests {
             bands: RasterBandDescriptors::new_single_band(),
         };
 
-        let exe_ctx =
-            MockExecutionContext::new_with_tiling_spec(TilingSpecification::new([2, 2].into()));
+        let exe_ctx = MockExecutionContext::new_with_tiling_spec(TilingSpecification::new(
+            TileSize::new_unchecked(2, 2),
+        ));
 
         let query_ctx = exe_ctx.mock_query_context(TestDefault::test_default());
 
@@ -1018,8 +1019,7 @@ mod tests {
         let mut exe_ctx = MockExecutionContext::test_default();
         let id = add_ndvi_dataset(&mut exe_ctx);
 
-        let tile_size = GridShape2D::new_2d(512, 512);
-        exe_ctx.tiling_specification = TilingSpecification::new(tile_size);
+        exe_ctx.tiling_specification = TilingSpecification::new(TileSize::default_512());
 
         let query_ctx = exe_ctx.mock_query_context(TestDefault::test_default());
 
@@ -1082,7 +1082,7 @@ mod tests {
             .spatial_grid_descriptor()
             .tiling_grid_definition(query_ctx.tiling_specification())
             .generate_data_tiling_strategy();
-        let query_tl_pixel = tlz.tile_idx_to_global_pixel_idx([-1, 0].into());
+        let query_tl_pixel = tlz.tile_idx_to_global_pixel_idx(TileIdx::new_y_x(-1, 0));
         let query_bounds =
             GridBoundingBox2D::new(query_tl_pixel, query_tl_pixel + [511, 511]).unwrap();
 
@@ -1169,7 +1169,7 @@ mod tests {
     #[allow(clippy::too_many_lines)]
     #[tokio::test]
     async fn raster_ndvi_3857_to_4326() -> Result<()> {
-        let tile_size_in_pixels = [200, 200].into();
+        let tile_size = TileSize::new_unchecked(200, 200);
         let data_geo_transform = GeoTransform::new_unchecked(
             Coordinate2D::new(-20_037_508.342_789_244, 19_971_868.880_408_562),
             14_052.950_258_048_738,
@@ -1234,9 +1234,8 @@ mod tests {
             cache_ttl: None,
         };
 
-        let mut exe_ctx = MockExecutionContext::new_with_tiling_spec(TilingSpecification::new(
-            tile_size_in_pixels,
-        ));
+        let mut exe_ctx =
+            MockExecutionContext::new_with_tiling_spec(TilingSpecification::new(tile_size));
 
         let id: DataId = DatasetId::new().into();
         let name = NamedData::with_system_name("ndvi");
@@ -1299,7 +1298,7 @@ mod tests {
 
     #[tokio::test]
     async fn query_outside_projection_area_of_use_produces_empty_tiles() {
-        let tile_size_in_pixels = [600, 600].into();
+        let tile_size = TileSize::new_unchecked(600, 600);
         let result_descriptor = RasterResultDescriptor {
             data_type: RasterDataType::U8,
             spatial_reference: SpatialReference::new(SpatialReferenceAuthority::Epsg, 32636).into(),
@@ -1341,9 +1340,8 @@ mod tests {
             cache_ttl: None,
         };
 
-        let mut exe_ctx = MockExecutionContext::new_with_tiling_spec(TilingSpecification::new(
-            tile_size_in_pixels,
-        ));
+        let mut exe_ctx =
+            MockExecutionContext::new_with_tiling_spec(TilingSpecification::new(tile_size));
         let query_ctx = exe_ctx.mock_query_context(TestDefault::test_default());
 
         let id: DataId = DatasetId::new().into();

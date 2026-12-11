@@ -930,7 +930,9 @@ mod tests {
             CacheHint, ContinuousMeasurement, DateTime, FeatureData, Measurement, MultiPoint,
             RasterQueryRectangle, TimeInterval,
         },
-        raster::{GeoTransform, GridBoundingBox2D, GridShape, RasterDataType, TilingSpecification},
+        raster::{
+            GeoTransform, GridBoundingBox2D, RasterDataType, TileIdx, TileSize, TilingSpecification,
+        },
         spatial_reference::SpatialReference,
         util::{arrow::arrow_ipc_file_to_record_batches, test::TestDefault},
     };
@@ -1346,7 +1348,7 @@ mod tests {
     ) -> ServicesProcessingGraphId {
         let tile = |start| geoengine_datatypes::raster::RasterTile2D::<u8> {
             time: TimeInterval::new_unchecked(start, start + 1000),
-            tile_position: [0, 0].into(),
+            tile_position: TileIdx::new_y_x(0, 0),
             band: 0,
             global_geo_transform: GeoTransform::test_default(),
             grid_array: geoengine_datatypes::raster::Grid::new([2, 2].into(), vec![1, 2, 3, 4])
@@ -1388,9 +1390,7 @@ mod tests {
 
     /// The mock tile of `register_footprints_test_graph` has 2 x 2 pixels.
     fn footprints_test_tiling_spec() -> TilingSpecification {
-        TilingSpecification {
-            tile_size_in_pixels: geoengine_datatypes::raster::GridShape2D::new([2, 2]),
-        }
+        TilingSpecification::new(TileSize::new_unchecked(2, 2))
     }
 
     const FOOTPRINTS_QUERY: &str =
@@ -1733,7 +1733,7 @@ mod tests {
 
     fn test_download_all_metadata_zip_tiling_spec() -> TilingSpecification {
         TilingSpecification {
-            tile_size_in_pixels: GridShape::new([600, 600]),
+            tile_size: TileSize::new_unchecked(600, 600),
         }
     }
 
@@ -1871,7 +1871,7 @@ mod tests {
     /// override the pixel size since this test was designed for 600 x 600 pixel tiles
     fn dataset_from_processing_graph_task_success_tiling_spec() -> TilingSpecification {
         TilingSpecification {
-            tile_size_in_pixels: GridShape::new([512, 512]),
+            tile_size: TileSize::new_unchecked(512, 512),
         }
     }
 

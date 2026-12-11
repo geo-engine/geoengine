@@ -4,6 +4,7 @@ use crate::util::parsing::{deserialize_api_prefix, deserialize_base_url_option};
 use config::{Config, ConfigError, Environment, File, Map, Source, Value, ValueKind};
 use geoengine_datatypes::operations::image::RasterColorizer;
 use geoengine_datatypes::primitives::{CacheTtlSeconds, MAX_CACHE_TTL_SECONDS, TimeInterval};
+use geoengine_datatypes::raster::TileSize;
 use geoengine_datatypes::util::test::TestDefault;
 use geoengine_expression::ExpressionDependencies;
 use geoengine_operators::cache::new_raster_cache::{
@@ -248,17 +249,14 @@ impl ConfigElement for ProjectService {
 
 #[derive(Debug, Deserialize)]
 pub struct TilingSpecification {
-    pub tile_shape_pixels_x: usize,
-    pub tile_shape_pixels_y: usize,
+    pub tile_shape_pixels_x: NonZeroUsize,
+    pub tile_shape_pixels_y: NonZeroUsize,
 }
 
 impl From<TilingSpecification> for geoengine_datatypes::raster::TilingSpecification {
     fn from(ts: TilingSpecification) -> geoengine_datatypes::raster::TilingSpecification {
         geoengine_datatypes::raster::TilingSpecification {
-            tile_size_in_pixels: geoengine_datatypes::raster::GridShape2D::from([
-                ts.tile_shape_pixels_y,
-                ts.tile_shape_pixels_x,
-            ]),
+            tile_size: TileSize::new_typed(ts.tile_shape_pixels_y, ts.tile_shape_pixels_x),
         }
     }
 }
