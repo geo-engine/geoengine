@@ -1372,10 +1372,9 @@ where
     <Tls as MakeTlsConnect<Socket>>::TlsConnect: Send,
     <<Tls as MakeTlsConnect<Socket>>::TlsConnect as TlsConnect<Socket>>::Future: Send,
 {
-    /// The dataset's time axis over `query`: the union of every file's slices across all
-    /// bands, gap-filled. Reads every row (only the two time columns), so the steps are the
-    /// same for every query; filtering rows by time would let a gap's step boundaries depend
-    /// on the query window.
+    /// The dataset's time axis over `query`: the union of the slices of the files that `query`
+    /// touches, across all bands, gap-filled. Only the two time columns are read. As the rows
+    /// are filtered by time, the boundaries of a gap step at the edge of `query` follow `query`.
     async fn dataset_time_axis(
         &self,
         query: TimeInterval,
@@ -1453,16 +1452,23 @@ where
         })?;
 
         // `dataset_md_tiles.bbox` is stored raw, while a `RasterQueryRectangle` carries grid
-        // coordinates of the presented grid. The query box goes through the presented transform,
-        // then is split into the raw windows that hold it (one, or two across the seam).
+        // coordinates of the presented grid. The query box goes through the transform of the
+        // presented dataset grid (a south-up grid flips around the dataset's rows, not the
+        // query's), then is split into the raw windows that hold it (one, or two across the seam).
         let presentation = MdPresentation::from_wrap(self.wrap);
+        let presented_geo_transform =
+            presented_raster_descriptor(self.result_descriptor.clone(), self.wrap)
+                .spatial_grid_descriptor()
+                .geo_transform();
+        let query_partition =
+            SpatialGridDefinition::new(presented_geo_transform, query.spatial_bounds())
+                .spatial_partition();
         let raw_grid = SpatialGridDefinition::new(
             self.result_descriptor
                 .spatial_grid_descriptor()
                 .geo_transform(),
             query.spatial_bounds(),
         );
-        let query_partition = presentation.presented_grid(&raw_grid).spatial_partition();
         let windows = presentation.raw_partitions(&raw_grid, query_partition);
         let first = windows.first().copied().unwrap_or(query_partition);
         let second = windows.last().copied().unwrap_or(query_partition);
@@ -1640,6 +1646,17 @@ fn md_time_axis(times: &[MdFileTimes], query_time: TimeInterval) -> Result<Vec<T
         .collect();
     intervals.sort_by_key(TimeInterval::start);
     intervals.dedup();
+    // steps that overlap without being equal (e.g. bands with different steps) have no z index
+    // on a shared axis; `md_files_from_rows` would place files onto the wrong steps
+    if let Some(steps) = intervals.windows(2).find(|w| w[1].start() < w[0].end()) {
+        return Err(geoengine_operators::error::Error::from(
+            geoengine_operators::source::MdGdalSourceError::OverlappingTimeSteps {
+                first: steps[0],
+                second: steps[1],
+            },
+        )
+        .into());
+    }
 
     intervals
         .into_iter()
@@ -1999,6 +2016,34 @@ async fn validate_md_tiles(
             array_name: tile.array_name.clone(),
         })
         .collect::<Vec<_>>();
+
+    // the tiles of the batch must not conflict with each other either, by the rule of the query
+    // below
+    let conflicts = |a: &MdTileKey, b: &MdTileKey| {
+        a.time == b.time
+            && geoengine_datatypes::primitives::SpatialPartition2D::from(a.bbox)
+                .intersects(&b.bbox.into())
+            && a.band == b.band
+            && a.z_index == b.z_index
+            && a.array_name == b.array_name
+    };
+    let conflicting_in_batch: Vec<String> = tile_keys
+        .iter()
+        .enumerate()
+        .flat_map(|(i, a)| {
+            tile_keys[i + 1..]
+                .iter()
+                .enumerate()
+                .filter(move |(_, b)| conflicts(a, b))
+                .flat_map(move |(j, _)| [i, i + 1 + j])
+        })
+        .map(|i| tiles[i].params.file_path.display().to_string())
+        .collect();
+    if !conflicting_in_batch.is_empty() {
+        return Err(Error::DatasetTileZIndexConflict {
+            files: conflicting_in_batch,
+        });
+    }
 
     let conflicting = tx
         .query(
@@ -2473,6 +2518,17 @@ mod tests {
             axis.iter().map(|iv| iv.start().inner()).collect::<Vec<_>>(),
             vec![0, 1, 2, 3]
         );
+    }
+
+    /// Steps that overlap without being equal, e.g. a band with two-day and one with daily steps,
+    /// have no shared axis to place their files on.
+    #[test]
+    fn it_rejects_overlapping_unequal_md_time_steps() {
+        let bands = vec![
+            MdFileTimes::from_intervals(vec![interval(0, 2), interval(2, 4)]),
+            MdFileTimes::from_intervals(vec![interval(0, 1), interval(1, 2), interval(2, 3)]),
+        ];
+        assert!(md_time_axis(&bands, interval(0, 4)).is_err());
     }
 
     #[test]

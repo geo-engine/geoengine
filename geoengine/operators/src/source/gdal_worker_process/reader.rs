@@ -398,8 +398,9 @@ impl GdalPoolReader {
 
         // extend the read_id with the MD-specific request parts
         let read_id = format!(
-            "{}-{array_name}-{z_index}",
+            "{}-{}-{array_name}-{z_index}",
             dataset_params.create_read_id(&read_advise),
+            group.unwrap_or_default(),
         );
 
         let span = tracing::info_span!(
