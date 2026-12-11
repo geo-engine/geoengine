@@ -209,29 +209,53 @@ impl AdaptToGrid {
     }
 
     /// The operator optimized to the overview level of `params`, initialized.
-    /// `None` if there is no coarser overview level or the optimization fails: the unoptimized
+    /// If it does not initialize, e.g. because its inputs are not pixel-aligned at that level,
+    /// the next finer level is tried.
+    /// `None` if there is no coarser overview level or none initializes: the unoptimized
     /// operator is valid and produces the same output grid, only at a higher cost.
     async fn initialized_at_overview_level(
         operator: &dyn InitializedRasterOperator,
         params: &WarpParams,
         exe_ctx: &dyn ExecutionContext,
     ) -> Option<(TypedRasterOperator, Box<dyn InitializedRasterOperator>)> {
-        let optimized = match source_at_overview_level(operator, params) {
-            Ok(optimized) => optimized?,
-            Err(error) => {
-                tracing::warn!(%error, "optimizing to an overview level failed, reading the full resolution");
+        let mut params = *params;
+        let mut failed = false;
+        loop {
+            let optimized = match source_at_overview_level(operator, &params) {
+                Ok(optimized) => optimized,
+                Err(error) => {
+                    tracing::warn!(%error, "optimizing to an overview level failed, reading the full resolution");
+                    return None;
+                }
+            };
+            let Some(optimized) = optimized else {
+                if failed {
+                    tracing::warn!("no overview level initialized, reading the full resolution");
+                }
                 return None;
-            }
-        };
-        match optimized
-            .clone()
-            .initialize(ProcessingGraphOperatorPath::initialize_root(), exe_ctx)
-            .await
-        {
-            Ok(initialized) => Some((optimized, initialized)),
-            Err(error) => {
-                tracing::warn!(%error, "initializing the operator on an overview level failed, reading the full resolution");
-                None
+            };
+            match optimized
+                .clone()
+                .initialize(ProcessingGraphOperatorPath::initialize_root(), exe_ctx)
+                .await
+            {
+                Ok(initialized) => {
+                    if failed {
+                        tracing::warn!(
+                            resolution = ?initialized.result_descriptor().spatial_grid.spatial_resolution(),
+                            "reading a finer overview level"
+                        );
+                    }
+                    return Some((optimized, initialized));
+                }
+                Err(error) => {
+                    tracing::warn!(%error, resolution = ?params.output_resolution, "initializing the operator on an overview level failed, trying the next finer level");
+                    failed = true;
+                    // half the level; at full resolution `source_at_overview_level` gives `None`
+                    params.output_resolution = params
+                        .output_resolution
+                        .and_then(|resolution| (resolution / 2.).ok());
+                }
             }
         }
     }
@@ -644,6 +668,55 @@ mod tests {
             assert!(
                 matches!(source, TypedRasterOperator::GdalSource(gdal) if gdal.params.overview_level.is_none()),
                 "the stacker should read the full resolution, was {source:?}"
+            );
+        }
+    }
+
+    /// At 4× the resolution, inputs shifted by two pixels are half a pixel apart, at 2× they are
+    /// one pixel apart: the optimized stacker reads the finer level instead of the full resolution.
+    #[tokio::test]
+    async fn it_reads_a_finer_overview_level_if_the_optimized_graph_fails() {
+        use crate::engine::MultipleRasterSources;
+        use crate::processing::{RasterStacker, RasterStackerParams};
+        use geoengine_datatypes::raster::RenameBands;
+
+        let mut exe_ctx = MockExecutionContext::test_default();
+        let graph = RasterStacker {
+            params: RasterStackerParams {
+                rename_bands: RenameBands::Default,
+                output_origin: None,
+            },
+            sources: MultipleRasterSources {
+                rasters: vec![ndvi(&mut exe_ctx), ndvi_west(&mut exe_ctx, 2)],
+            },
+        }
+        .typed();
+
+        let wrapped = adapt_graph(
+            graph,
+            SpatialResolution::new_unchecked(0.4, 0.4),
+            SpatialReference::epsg_4326(),
+            &exe_ctx,
+        )
+        .await;
+
+        assert_eq!(
+            wrapped.result_descriptor.spatial_grid.spatial_resolution(),
+            SpatialResolution::new_unchecked(0.4, 0.4)
+        );
+        let TypedRasterOperator::Warp(warp) = &wrapped.operator else {
+            panic!("the operator should be warped, was {:?}", wrapped.operator);
+        };
+        let TypedRasterOperator::RasterStacker(stacker) = &warp.sources.raster else {
+            panic!(
+                "the warp should read the stacker, was {:?}",
+                warp.sources.raster
+            );
+        };
+        for source in &stacker.sources.rasters {
+            assert!(
+                matches!(source, TypedRasterOperator::GdalSource(gdal) if gdal.params.overview_level.map(std::num::NonZeroU32::get) == Some(2)),
+                "the stacker should read overview level 2, was {source:?}"
             );
         }
     }
