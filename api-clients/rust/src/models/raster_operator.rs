@@ -20,6 +20,7 @@ pub enum RasterOperator {
     Expression(Box<models::Expression>),
     GdalSource(Box<models::GdalSource>),
     Interpolation(Box<models::Interpolation>),
+    MdGdalSource(Box<models::MdGdalSource>),
     MultiBandGdalSource(Box<models::MultiBandGdalSource>),
     NeighborhoodAggregate(Box<models::NeighborhoodAggregate>),
     Onnx(Box<models::Onnx>),
@@ -56,6 +57,7 @@ impl Serialize for RasterOperator {
             Self::Expression(x) => ("Expression", serde_json::to_value(x)),
             Self::GdalSource(x) => ("GdalSource", serde_json::to_value(x)),
             Self::Interpolation(x) => ("Interpolation", serde_json::to_value(x)),
+            Self::MdGdalSource(x) => ("MdGdalSource", serde_json::to_value(x)),
             Self::MultiBandGdalSource(x) => ("MultiBandGdalSource", serde_json::to_value(x)),
             Self::NeighborhoodAggregate(x) => ("NeighborhoodAggregate", serde_json::to_value(x)),
             Self::Onnx(x) => ("Onnx", serde_json::to_value(x)),
@@ -95,6 +97,7 @@ impl<'de> Deserialize<'de> for RasterOperator {
             Some("Expression") => serde_json::from_value(value).map(Self::Expression).map_err(serde::de::Error::custom),
             Some("GdalSource") => serde_json::from_value(value).map(Self::GdalSource).map_err(serde::de::Error::custom),
             Some("Interpolation") => serde_json::from_value(value).map(Self::Interpolation).map_err(serde::de::Error::custom),
+            Some("MdGdalSource") => serde_json::from_value(value).map(Self::MdGdalSource).map_err(serde::de::Error::custom),
             Some("MultiBandGdalSource") => serde_json::from_value(value).map(Self::MultiBandGdalSource).map_err(serde::de::Error::custom),
             Some("NeighborhoodAggregate") => serde_json::from_value(value).map(Self::NeighborhoodAggregate).map_err(serde::de::Error::custom),
             Some("Onnx") => serde_json::from_value(value).map(Self::Onnx).map_err(serde::de::Error::custom),
@@ -110,7 +113,7 @@ impl<'de> Deserialize<'de> for RasterOperator {
             Some("Temperature") => serde_json::from_value(value).map(Self::Temperature).map_err(serde::de::Error::custom),
             Some("TimeShift") => serde_json::from_value(value).map(Self::TimeShift).map_err(serde::de::Error::custom),
             Some("Warp") => serde_json::from_value(value).map(Self::Warp).map_err(serde::de::Error::custom),
-            Some(tag) => Err(serde::de::Error::unknown_variant(tag, &["BandFilter", "BandNeighborhoodAggregate", "BandwiseExpression", "Downsampling", "Expression", "GdalSource", "Interpolation", "MultiBandGdalSource", "NeighborhoodAggregate", "Onnx", "PolygonRasterization", "RasterScaling", "RasterStacker", "RasterTypeConversion", "Rasterization", "Reprojection", "Reflectance", "Radiance", "TemporalRasterAggregation", "Temperature", "TimeShift", "Warp"])),
+            Some(tag) => Err(serde::de::Error::unknown_variant(tag, &["BandFilter", "BandNeighborhoodAggregate", "BandwiseExpression", "Downsampling", "Expression", "GdalSource", "Interpolation", "MdGdalSource", "MultiBandGdalSource", "NeighborhoodAggregate", "Onnx", "PolygonRasterization", "RasterScaling", "RasterStacker", "RasterTypeConversion", "Rasterization", "Reprojection", "Reflectance", "Radiance", "TemporalRasterAggregation", "Temperature", "TimeShift", "Warp"])),
             None => Err(serde::de::Error::missing_field("type")),
         }
     }

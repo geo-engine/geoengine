@@ -46,7 +46,8 @@ use geoengine_operators::{
     mock::MockDatasetDataSourceLoadingInfo,
     processing::ExpressionEnvironment,
     source::{
-        GdalLoadingInfo, MultiBandGdalMetaData, MultiBandGdalMetaDataProvider, OgrSourceDataset,
+        GdalLoadingInfo, MdLoadingInfo, MdLoadingInfoQueryRectangle, MultiBandGdalMetaData,
+        MultiBandGdalMetaDataProvider, OgrSourceDataset,
         gdal_worker_process::{
             GdalProcessPool, GdalProcessPoolAccess, ReadStatusListener, noop_read_status_listener,
         },
@@ -401,6 +402,7 @@ where
         > + MetaDataProvider<OgrSourceDataset, VectorResultDescriptor, VectorQueryRectangle>
         + MetaDataProvider<GdalLoadingInfo, RasterResultDescriptor, RasterQueryRectangle>
         + MultiBandGdalMetaDataProvider
+        + MetaDataProvider<MdLoadingInfo, RasterResultDescriptor, MdLoadingInfoQueryRectangle>
         + LayerProviderDb
         + MlModelDb,
 {
@@ -716,6 +718,35 @@ where
                     .multi_band_gdal_meta_data(data_id)
                     .await
             }
+        }
+    }
+}
+
+#[async_trait]
+impl<D> MetaDataProvider<MdLoadingInfo, RasterResultDescriptor, MdLoadingInfoQueryRectangle>
+    for ExecutionContextImpl<D>
+where
+    D: DatasetDb
+        + LayerProviderDb
+        + MetaDataProvider<MdLoadingInfo, RasterResultDescriptor, MdLoadingInfoQueryRectangle>,
+{
+    async fn meta_data(
+        &self,
+        data_id: &DataId,
+    ) -> Result<
+        Box<dyn MetaData<MdLoadingInfo, RasterResultDescriptor, MdLoadingInfoQueryRectangle>>,
+        geoengine_operators::error::Error,
+    > {
+        match data_id {
+            DataId::Internal { dataset_id: _ } => {
+                self.db.meta_data(&data_id.clone()).await.map_err(|e| {
+                    geoengine_operators::error::Error::LoadingInfo {
+                        source: Box::new(e),
+                    }
+                })
+            }
+            // MD datasets are only supported as internal datasets for now
+            DataId::External(_) => Err(geoengine_operators::error::Error::DataIdTypeMissMatch),
         }
     }
 }

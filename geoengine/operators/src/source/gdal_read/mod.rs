@@ -4,8 +4,9 @@
 
 mod blocks;
 
-pub use blocks::BlockIo;
 pub use blocks::file_id;
+pub use blocks::{BlockIo, MdSlice};
+pub(crate) use blocks::{Picked, pick_from_window};
 pub use blocks::{UnitRead, UnitResult};
 
 use crate::cache::new_raster_cache::SupportedRasterDataType;
