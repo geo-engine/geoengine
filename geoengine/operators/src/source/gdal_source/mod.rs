@@ -152,6 +152,21 @@ where
     }
 }
 
+impl<T: Pixel> GdalSourceProcessor<T> {
+    /// `query` in the pixels of the meta data's own grid (its native origin, full resolution), for
+    /// `loading_info`: the pixels of the produced grid that `query` refers to have another origin
+    /// and, at an overview level, another size.
+    async fn meta_data_query(&self, query: &RasterQueryRectangle) -> Result<RasterQueryRectangle> {
+        let produced = self.produced_result_descriptor.spatial_grid.geo_transform();
+        let own = self.meta_data.result_descriptor().await?.spatial_grid.geo_transform();
+        Ok(RasterQueryRectangle::new(
+            own.spatial_to_grid_bounds(&produced.grid_to_spatial_bounds(&query.spatial_bounds())),
+            query.time_interval(),
+            query.attributes().clone(),
+        ))
+    }
+}
+
 #[async_trait]
 impl<P> QueryProcessor for GdalSourceProcessor<P>
 where
@@ -202,7 +217,10 @@ where
             }),
         };
 
-        let loading_info = self.meta_data.loading_info(query.clone()).await?;
+        let loading_info = self
+            .meta_data
+            .loading_info(self.meta_data_query(&query).await?)
+            .await?;
 
         tracing::trace!(
             "Reader mode: {:?}. Original grid: {:?} and target grid: {:?}. Loadinginfo  start_time_of_output_stream: {:?}, end_time_of_output_stream: {:?}",
@@ -291,7 +309,10 @@ where
             .tiling_grid_definition()
             .pixel_bounds;
         let q_rect = RasterQueryRectangle::new(q_bounds, query, BandSelection::first());
-        let ldif = self.meta_data.loading_info(q_rect).await?;
+        let ldif = self
+            .meta_data
+            .loading_info(self.meta_data_query(&q_rect).await?)
+            .await?;
         let unique_times = ldif.info.map(|s| s.map(|s| s.time));
 
         let res_stream = match rdt.dimension {
@@ -1576,6 +1597,87 @@ mod tests {
                     upper_left
                 );
             }
+        }
+    }
+
+    /// The NDVI's meta data, recording the queries of `loading_info`
+    #[derive(Debug, Clone)]
+    struct RecordingMetaData {
+        inner: GdalMetaDataRegular,
+        queries: std::sync::Arc<std::sync::Mutex<Vec<RasterQueryRectangle>>>,
+    }
+
+    #[async_trait]
+    impl MetaData<GdalLoadingInfo, RasterResultDescriptor, RasterQueryRectangle>
+        for RecordingMetaData
+    {
+        async fn loading_info(&self, query: RasterQueryRectangle) -> Result<GdalLoadingInfo> {
+            self.queries.lock().unwrap().push(query.clone());
+            self.inner.loading_info(query).await
+        }
+
+        async fn result_descriptor(&self) -> Result<RasterResultDescriptor> {
+            self.inner.result_descriptor().await
+        }
+
+        fn box_clone(
+            &self,
+        ) -> Box<dyn MetaData<GdalLoadingInfo, RasterResultDescriptor, RasterQueryRectangle>>
+        {
+            Box::new(self.clone())
+        }
+    }
+
+    #[tokio::test]
+    async fn it_queries_the_meta_data_in_the_pixels_of_its_own_grid() {
+        use geoengine_datatypes::dataset::{DataId, DatasetId};
+        use geoengine_datatypes::util::Identifier;
+
+        let mut exe_ctx = MockExecutionContext::test_default();
+        let query_ctx = exe_ctx.mock_query_context_test_default();
+        let meta_data = RecordingMetaData {
+            inner: crate::util::gdal::create_ndvi_meta_data(),
+            queries: Default::default(),
+        };
+        let native = meta_data.inner.result_descriptor.spatial_grid.spatial_grid;
+        let queries = meta_data.queries.clone();
+        let name = NamedData::with_system_name("recorded_ndvi");
+        exe_ctx.add_meta_data(
+            DataId::from(DatasetId::new()),
+            name.clone(),
+            Box::new(meta_data),
+        );
+
+        for overview_level in [None, Some(2)] {
+            let initialized = initialize_gdal_source(&exe_ctx, name.clone(), overview_level).await;
+            let produced = initialized.result_descriptor().spatial_grid.spatial_grid;
+            let query = GridBoundingBox2D::new([-10, 5], [9, 24]).unwrap();
+            initialized
+                .query_processor()
+                .unwrap()
+                .get_u8()
+                .unwrap()
+                .raster_query(
+                    RasterQueryRectangle::new(
+                        query,
+                        TimeInterval::new_unchecked(1_388_534_400_000, 1_388_534_400_001),
+                        BandSelection::first(),
+                    ),
+                    &query_ctx,
+                )
+                .await
+                .unwrap()
+                .collect::<Vec<_>>()
+                .await;
+
+            let recorded = queries.lock().unwrap().pop().unwrap();
+            assert_eq!(
+                native
+                    .geo_transform()
+                    .grid_to_spatial_bounds(&recorded.spatial_bounds()),
+                produced.geo_transform().grid_to_spatial_bounds(&query),
+                "overview level {overview_level:?}"
+            );
         }
     }
 
