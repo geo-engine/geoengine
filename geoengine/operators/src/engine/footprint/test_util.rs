@@ -119,6 +119,7 @@ fn source_of_tiles(
                 spatial_grid: SpatialGridDescriptor::source_from_parts(
                     GeoTransform::test_default(),
                     grid_box(-2, -1, 0, tiles_in_row * 2 - 1),
+                    TileSize::new_unchecked(2, 2),
                 ),
                 bands: RasterBandDescriptors::new(bands).unwrap(),
             },
@@ -200,8 +201,8 @@ async fn checked_footprints_and_bounds(
     let bounds = processor
         .result_descriptor()
         .spatial_grid_descriptor()
-        .tiling_grid_definition(exe_ctx.tiling_specification)
-        .tiling_grid_bounds();
+        .tiling_grid_definition()
+        .pixel_bounds;
     let query = RasterQueryRectangle::new(
         bounds,
         TimeInterval::new_unchecked(0, 10),
@@ -287,6 +288,7 @@ pub(crate) fn stack(rasters: Vec<TypedRasterOperator>) -> TypedRasterOperator {
     RasterStacker {
         params: RasterStackerParams {
             rename_bands: RenameBands::Default,
+            output_origin: None,
         },
         sources: MultipleRasterSources { rasters },
     }

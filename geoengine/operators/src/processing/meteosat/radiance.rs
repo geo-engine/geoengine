@@ -351,7 +351,7 @@ mod tests {
     #[tokio::test]
     async fn test_ok() {
         let tile_size = TileSize::new_unchecked(3, 2);
-        let tiling_specification = TilingSpecification { tile_size };
+        let tiling_specification = TilingSpecification::new(tile_size);
 
         let ctx = MockExecutionContext::new_with_tiling_spec(tiling_specification);
 
@@ -387,7 +387,7 @@ mod tests {
     #[tokio::test]
     async fn test_empty_raster() {
         let tile_size = TileSize::new_unchecked(3, 2);
-        let tiling_specification = TilingSpecification { tile_size };
+        let tiling_specification = TilingSpecification::new(tile_size);
 
         let ctx = MockExecutionContext::new_with_tiling_spec(tiling_specification);
 
@@ -420,7 +420,7 @@ mod tests {
     #[tokio::test]
     async fn test_missing_offset() {
         let tile_size = TileSize::new_unchecked(3, 2);
-        let tiling_specification = TilingSpecification { tile_size };
+        let tiling_specification = TilingSpecification::new(tile_size);
 
         let ctx = MockExecutionContext::new_with_tiling_spec(tiling_specification);
         let result = test_util::process(
@@ -445,7 +445,7 @@ mod tests {
     #[tokio::test]
     async fn test_missing_slope() {
         let tile_size = TileSize::new_unchecked(3, 2);
-        let tiling_specification = TilingSpecification { tile_size };
+        let tiling_specification = TilingSpecification::new(tile_size);
 
         let ctx = MockExecutionContext::new_with_tiling_spec(tiling_specification);
 
@@ -471,7 +471,7 @@ mod tests {
     #[tokio::test]
     async fn test_invalid_measurement_unitless() {
         let tile_size = TileSize::new_unchecked(3, 2);
-        let tiling_specification = TilingSpecification { tile_size };
+        let tiling_specification = TilingSpecification::new(tile_size);
 
         let ctx = MockExecutionContext::new_with_tiling_spec(tiling_specification);
 
@@ -498,7 +498,7 @@ mod tests {
     #[tokio::test]
     async fn test_invalid_measurement_continuous() {
         let tile_size = TileSize::new_unchecked(3, 2);
-        let tiling_specification = TilingSpecification { tile_size };
+        let tiling_specification = TilingSpecification::new(tile_size);
 
         let ctx = MockExecutionContext::new_with_tiling_spec(tiling_specification);
 
@@ -532,7 +532,7 @@ mod tests {
     #[tokio::test]
     async fn test_invalid_measurement_classification() {
         let tile_size = TileSize::new_unchecked(3, 2);
-        let tiling_specification = TilingSpecification { tile_size };
+        let tiling_specification = TilingSpecification::new(tile_size);
 
         let ctx = MockExecutionContext::new_with_tiling_spec(tiling_specification);
 

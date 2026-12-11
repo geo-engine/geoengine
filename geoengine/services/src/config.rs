@@ -255,9 +255,10 @@ pub struct TilingSpecification {
 
 impl From<TilingSpecification> for geoengine_datatypes::raster::TilingSpecification {
     fn from(ts: TilingSpecification) -> geoengine_datatypes::raster::TilingSpecification {
-        geoengine_datatypes::raster::TilingSpecification {
-            tile_size: TileSize::new_typed(ts.tile_shape_pixels_y, ts.tile_shape_pixels_x),
-        }
+        geoengine_datatypes::raster::TilingSpecification::new(TileSize::new_typed(
+            ts.tile_shape_pixels_y,
+            ts.tile_shape_pixels_x,
+        ))
     }
 }
 

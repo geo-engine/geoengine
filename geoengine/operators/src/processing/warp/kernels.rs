@@ -911,26 +911,24 @@ where
     P: Pixel,
 {
     /// The tiles of the output and how each of them is computed from the source.
-    fn sub_query(&self, ctx: &dyn QueryContext) -> (TilingStrategy, WarpKernelSubQuery<P>) {
+    fn sub_query(&self) -> (TilingStrategy, WarpKernelSubQuery<P>) {
         let in_spatial_grid = self.source.result_descriptor().spatial_grid_descriptor();
         let out_tiling_grid = self
             .out_result_descriptor
             .spatial_grid_descriptor()
-            .tiling_grid_definition(ctx.tiling_specification());
+            .tiling_grid_definition();
 
         let sub_query = WarpKernelSubQuery::<P> {
             kernel: self.kernel,
             projection: self.projection,
-            input_geo_transform: in_spatial_grid
-                .tiling_grid_definition(ctx.tiling_specification())
-                .tiling_geo_transform(),
-            output_geo_transform: out_tiling_grid.tiling_geo_transform(),
+            input_geo_transform: in_spatial_grid.tiling_grid_definition().geo_transform,
+            output_geo_transform: out_tiling_grid.geo_transform,
             mode_memory_budget: (self.kernel == WarpKernel::Mode && self.projection.is_some())
                 .then_some(self.mode_memory_budget),
-            tile_shape: ctx.tiling_specification().tile_size,
+            tile_shape: out_tiling_grid.tile_size,
             _phantom_pixel_type: PhantomData,
         };
-        (out_tiling_grid.generate_data_tiling_strategy(), sub_query)
+        (out_tiling_grid.tiling_strategy(), sub_query)
     }
 }
 
@@ -956,7 +954,7 @@ where
         detail: FootprintDetail,
         ctx: &'a dyn QueryContext,
     ) -> Result<BoxStream<'a, Result<Footprint>>> {
-        let (tiling_strategy, sub_query) = self.sub_query(ctx);
+        let (tiling_strategy, sub_query) = self.sub_query();
         // an output pixel reads the input pixels under it and, for `bilinear`, their neighbours
         let output_bounds = source_box_mapping(
             [1, 1],
@@ -1000,7 +998,7 @@ where
         query: RasterQueryRectangle,
         ctx: &'a dyn QueryContext,
     ) -> Result<BoxStream<'a, Result<Self::Output>>> {
-        let (tiling_strategy, sub_query) = self.sub_query(ctx);
+        let (tiling_strategy, sub_query) = self.sub_query();
 
         let time_stream = self.time_query(query.time_interval(), ctx).await?;
 

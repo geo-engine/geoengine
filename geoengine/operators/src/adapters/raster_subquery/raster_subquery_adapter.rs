@@ -21,7 +21,7 @@ use geoengine_datatypes::primitives::{
 use geoengine_datatypes::primitives::{BandSelectionIter, CacheHint};
 use geoengine_datatypes::raster::{
     GeoTransform, GridBoundingBox2D, GridIntersection, GridOrEmpty,
-    TileInformationBandCrossProductIter, TilingSpecification, TilingStrategy,
+    TileInformationBandCrossProductIter, TilingStrategy,
 };
 use geoengine_datatypes::raster::{Pixel, RasterTile2D, TileInformation};
 use geoengine_datatypes::spatial_reference::{
@@ -173,7 +173,7 @@ where
             .tile_information_iterator_from_pixel_bounds(query_rect_to_answer.spatial_bounds());
         let band_iter = BandSelectionIter::new(query_rect_to_answer.attributes().clone());
         let band_tile_iter = TileInformationBandCrossProductIter::new(tile_iter, band_iter);
-        let source_data_bounds = source_data_bounds(source_processor, tiling_strategy);
+        let source_data_bounds = source_data_bounds(source_processor);
 
         Self {
             current_time: TimeInterval::default(), // This is overwritten in the first poll_next call!
@@ -239,23 +239,16 @@ fn hull(boxes: impl IntoIterator<Item = GridBoundingBox2D>) -> Option<GridBoundi
 }
 
 /// The pixel bounds of the data of `source`, on its tiling grid.
-fn source_data_bounds<P: RasterQueryProcessor>(
-    source: &P,
-    tiling_strategy: TilingStrategy,
-) -> GridBoundingBox2D {
-    descriptor_data_bounds(source.raster_result_descriptor(), tiling_strategy)
+fn source_data_bounds<P: RasterQueryProcessor>(source: &P) -> GridBoundingBox2D {
+    descriptor_data_bounds(source.raster_result_descriptor())
 }
 
 /// The pixel bounds of the data a raster of `descriptor` describes, on its tiling grid.
-fn descriptor_data_bounds(
-    descriptor: &RasterResultDescriptor,
-    tiling_strategy: TilingStrategy,
-) -> GridBoundingBox2D {
+fn descriptor_data_bounds(descriptor: &RasterResultDescriptor) -> GridBoundingBox2D {
     descriptor
         .spatial_grid_descriptor()
-        .tiling_grid_definition(TilingSpecification::new(tiling_strategy.tile_size))
-        .tiling_spatial_grid_definition()
-        .grid_bounds()
+        .tiling_grid_definition()
+        .pixel_bounds
 }
 
 /// The footprints of a processor that builds its tiles with a [`RasterSubQueryAdapter`] over the
@@ -286,9 +279,9 @@ where
     SubQuery: SubQueryTileAggregator<'a, PixelType> + 'static,
 {
     let query_bounds = query.spatial_bounds();
-    let data_bounds = source_data_bounds(source, tiling_strategy);
+    let data_bounds = source_data_bounds(source);
     // a tile outside the data of the output reads nothing, so only those within are visited
-    let visited = query_bounds.intersection(&descriptor_data_bounds(output, tiling_strategy));
+    let visited = query_bounds.intersection(&descriptor_data_bounds(output));
     if visited.is_some_and(|visited| {
         tiling_strategy.num_tiles_intersecting_grid_bounds(visited)
             > query_ctx.footprint_tiles_limit()

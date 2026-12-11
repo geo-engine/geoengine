@@ -20,8 +20,8 @@ use geoengine_datatypes::{
 use geoengine_operators::{
     call_on_generic_raster_processor,
     engine::{
-        ExecutionContext, Footprint, FootprintBounds, FootprintDetail, ProcessingGraphOperatorPath,
-        QueryContext, TypedRasterQueryProcessor,
+        Footprint, FootprintBounds, FootprintDetail, ProcessingGraphOperatorPath, QueryContext,
+        TypedRasterQueryProcessor,
     },
 };
 
@@ -64,8 +64,8 @@ pub async fn raster_footprints<C: SessionContext>(
     let spatial_reference = initialized_operator.result_descriptor().spatial_reference;
     let geo_transform = initialized_operator
         .result_descriptor()
-        .tiling_grid_definition(execution_context.tiling_specification())
-        .tiling_geo_transform();
+        .tiling_grid_definition()
+        .geo_transform;
     let query_bounds = geo_transform.spatial_to_grid_bounds(&spatial_bounds);
 
     let query_ctx = ctx.query_context(processing_graph_id, ComputationId::new())?;

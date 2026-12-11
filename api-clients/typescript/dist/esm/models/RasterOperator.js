@@ -26,6 +26,7 @@ import { instanceOfRasterScaling, RasterScalingFromJSONTyped, RasterScalingToJSO
 import { instanceOfRasterStacker, RasterStackerFromJSONTyped, RasterStackerToJSON, } from './RasterStacker';
 import { instanceOfRasterTypeConversion, RasterTypeConversionFromJSONTyped, RasterTypeConversionToJSON, } from './RasterTypeConversion';
 import { instanceOfRasterization, RasterizationFromJSONTyped, RasterizationToJSON, } from './Rasterization';
+import { instanceOfReTile, ReTileFromJSONTyped, ReTileToJSON, } from './ReTile';
 import { instanceOfReflectance, ReflectanceFromJSONTyped, ReflectanceToJSON, } from './Reflectance';
 import { instanceOfReprojection, ReprojectionFromJSONTyped, ReprojectionToJSON, } from './Reprojection';
 import { instanceOfTemperature, TemperatureFromJSONTyped, TemperatureToJSON, } from './Temperature';
@@ -72,6 +73,8 @@ export function RasterOperatorFromJSONTyped(json, ignoreDiscriminator) {
             return Object.assign({}, RasterTypeConversionFromJSONTyped(json, true), { type: 'RasterTypeConversion' });
         case 'Rasterization':
             return Object.assign({}, RasterizationFromJSONTyped(json, true), { type: 'Rasterization' });
+        case 'ReTile':
+            return Object.assign({}, ReTileFromJSONTyped(json, true), { type: 'ReTile' });
         case 'Reflectance':
             return Object.assign({}, ReflectanceFromJSONTyped(json, true), { type: 'Reflectance' });
         case 'Reprojection':
@@ -128,6 +131,8 @@ export function RasterOperatorToJSONTyped(value, ignoreDiscriminator = false) {
             return Object.assign({}, RasterTypeConversionToJSON(value), { 'type': 'RasterTypeConversion' });
         case 'Rasterization':
             return Object.assign({}, RasterizationToJSON(value), { 'type': 'Rasterization' });
+        case 'ReTile':
+            return Object.assign({}, ReTileToJSON(value), { 'type': 'ReTile' });
         case 'Reflectance':
             return Object.assign({}, ReflectanceToJSON(value), { 'type': 'Reflectance' });
         case 'Reprojection':
@@ -164,6 +169,7 @@ export function instanceOfRasterOperator(value) {
         || instanceOfRasterStacker(value)
         || instanceOfRasterTypeConversion(value)
         || instanceOfRasterization(value)
+        || instanceOfReTile(value)
         || instanceOfReflectance(value)
         || instanceOfReprojection(value)
         || instanceOfTemperature(value)

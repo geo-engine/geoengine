@@ -26,7 +26,6 @@ use geoengine_datatypes::primitives::{RasterQueryRectangle, SpatialResolution, T
 use geoengine_datatypes::raster::{
     Bilinear, ChangeGridBounds, GeoTransform, GridBlit, GridBoundingBox2D, GridOrEmpty,
     InterpolationAlgorithm, NearestNeighbor, Pixel, RasterTile2D, TileInformation,
-    TilingSpecification,
 };
 use geoengine_datatypes::util::PositiveFiniteF64;
 use rayon::ThreadPool;
@@ -120,7 +119,6 @@ impl RasterOperator for Interpolation {
                 path,
                 raster_source,
                 &self.params,
-                context.tiling_specification(),
             )
             .map(InitializedRasterOperator::boxed),
         }
@@ -191,7 +189,6 @@ pub struct InitializedInterpolation<O: InitializedRasterOperator> {
     raster_source: O,
     path: ProcessingGraphOperatorPath,
     interpolation_method: InterpolationMethod,
-    tiling_specification: TilingSpecification,
 }
 
 impl<O: InitializedRasterOperator> InitializedInterpolation<O> {
@@ -200,7 +197,6 @@ impl<O: InitializedRasterOperator> InitializedInterpolation<O> {
         path: ProcessingGraphOperatorPath,
         raster_source: O,
         params: &InterpolationParams,
-        tiling_specification: TilingSpecification,
     ) -> Result<Self> {
         let in_descriptor = raster_source.result_descriptor();
         let out_spatial_grid =
@@ -220,7 +216,6 @@ impl<O: InitializedRasterOperator> InitializedInterpolation<O> {
             output_result_descriptor: out_descriptor,
             raster_source,
             interpolation_method: params.interpolation,
-            tiling_specification,
         };
 
         Ok(initialized_operator)
@@ -236,13 +231,11 @@ impl<O: InitializedRasterOperator> InitializedRasterOperator for InitializedInte
                 InterpolationMethod::NearestNeighbor => InterploationProcessor::<_,_, NearestNeighbor>::new(
                         p,
                         self.output_result_descriptor.clone(),
-                        self.tiling_specification,
                     ).boxed()
                     .into(),
                 InterpolationMethod::BiLinear =>InterploationProcessor::<_,_, Bilinear>::new(
                         p,
                         self.output_result_descriptor.clone(),
-                        self.tiling_specification,
                     ).boxed()
                     .into(),
             }
@@ -369,7 +362,6 @@ where
 {
     source: Q,
     out_result_descriptor: RasterResultDescriptor,
-    tiling_specification: TilingSpecification,
     interpolation: PhantomData<I>,
 }
 
@@ -379,15 +371,10 @@ where
     P: Pixel,
     I: InterpolationAlgorithm<GridBoundingBox2D, P>,
 {
-    pub fn new(
-        source: Q,
-        out_result_descriptor: RasterResultDescriptor,
-        tiling_specification: TilingSpecification,
-    ) -> Self {
+    pub fn new(source: Q, out_result_descriptor: RasterResultDescriptor) -> Self {
         Self {
             source,
             out_result_descriptor,
-            tiling_specification,
             interpolation: PhantomData,
         }
     }
@@ -420,14 +407,13 @@ where
             return self.source.query(query, ctx).await;
         }
 
-        let tiling_grid_definition =
-            out_spatial_grid.tiling_grid_definition(ctx.tiling_specification());
+        let tiling_grid_definition = out_spatial_grid.tiling_grid_definition();
 
         // This is the tiling strategy we want to fill
         let tiling_strategy: geoengine_datatypes::raster::TilingStrategy =
-            tiling_grid_definition.generate_data_tiling_strategy();
+            tiling_grid_definition.tiling_strategy();
 
-        let sub_query = self.sub_query(ctx);
+        let sub_query = self.sub_query();
 
         let time_stream = self.time_query(query.time_interval(), ctx).await?;
 
@@ -455,19 +441,13 @@ where
     /// How a tile of the output is computed from the source
     fn sub_query<'a>(
         &self,
-        ctx: &dyn crate::engine::QueryContext,
     ) -> impl crate::adapters::SubQueryTileAggregator<'a, P> + 'static + use<'a, Q, P, I> {
         let in_spatial_grid = self.source.result_descriptor().spatial_grid_descriptor();
         let out_spatial_grid = self.result_descriptor().spatial_grid_descriptor();
         InterpolationSubQuery::<_, P, I> {
-            input_geo_transform: in_spatial_grid
-                .tiling_grid_definition(ctx.tiling_specification())
-                .tiling_geo_transform(),
-            output_geo_transform: out_spatial_grid
-                .tiling_grid_definition(ctx.tiling_specification())
-                .tiling_geo_transform(),
+            input_geo_transform: in_spatial_grid.tiling_grid_definition().geo_transform,
+            output_geo_transform: out_spatial_grid.tiling_grid_definition().geo_transform,
             fold_fn: fold_future,
-            tiling_specification: self.tiling_specification,
             phantom: PhantomData,
             _phantom_pixel_type: PhantomData,
         }
@@ -504,22 +484,20 @@ where
         if in_spatial_grid == out_spatial_grid {
             return self.source.footprint_query(query, detail, ctx).await;
         }
-        let tiling_grid = out_spatial_grid.tiling_grid_definition(ctx.tiling_specification());
+        let tiling_grid = out_spatial_grid.tiling_grid_definition();
         // an output pixel reads the input pixel under it and at most its neighbours
         let output_bounds = crate::adapters::source_box_mapping(
             [1, 1],
-            in_spatial_grid
-                .tiling_grid_definition(ctx.tiling_specification())
-                .tiling_geo_transform(),
-            tiling_grid.tiling_geo_transform(),
+            in_spatial_grid.tiling_grid_definition().geo_transform,
+            tiling_grid.geo_transform,
             None,
         );
         crate::adapters::subquery_footprints(
             &self.source,
             self.result_descriptor(),
             query,
-            tiling_grid.generate_data_tiling_strategy(),
-            self.sub_query(ctx),
+            tiling_grid.tiling_strategy(),
+            self.sub_query(),
             detail,
             ctx,
             output_bounds,
@@ -533,7 +511,6 @@ pub struct InterpolationSubQuery<F, T, I> {
     input_geo_transform: GeoTransform,
     output_geo_transform: GeoTransform, // TODO remove because in adapter?
     fold_fn: F,
-    tiling_specification: TilingSpecification,
     phantom: PhantomData<I>,
     _phantom_pixel_type: PhantomData<T>,
 }
@@ -564,7 +541,6 @@ where
             tile_info,
             &query_rect,
             pool.clone(),
-            self.tiling_specification,
         )
         .boxed()
     }
@@ -695,7 +671,6 @@ pub fn create_accu<T: Pixel, I: InterpolationAlgorithm<GridBoundingBox2D, T>>(
     tile_info: TileInformation,
     query_rect: &RasterQueryRectangle,
     pool: Arc<ThreadPool>,
-    _tiling_specification: TilingSpecification,
 ) -> impl Future<Output = Result<InterpolationAccu<T, I>>> + use<T, I> {
     let query_rect = query_rect.clone();
 
@@ -777,7 +752,8 @@ where
 mod tests {
     use super::*;
     use futures::StreamExt;
-    use geoengine_datatypes::raster::{TileIdx, TileSize};
+    use geoengine_datatypes::raster::TileIdx;
+    use geoengine_datatypes::raster::TileSize;
     use geoengine_datatypes::{
         primitives::{
             Coordinate2D, RasterQueryRectangle, SpatialResolution, TimeInterval, TimeStep,
@@ -1196,6 +1172,7 @@ mod tests {
             spatial_grid: SpatialGridDescriptor::source_from_parts(
                 GeoTransform::new_unchecked(Coordinate2D::new(0., 0.), 1.0, -1.0),
                 GridBoundingBox2D::new_min_max(-2, -1, 0, 3).unwrap(),
+                TileSize::new_unchecked(256, 256),
             ),
             bands: RasterBandDescriptors::new_single_band(),
         };
@@ -1271,6 +1248,7 @@ mod tests {
             sources: SingleRasterSource {
                 raster: RasterStacker {
                     params: RasterStackerParams {
+                        output_origin: None,
                         rename_bands: RenameBands::Default,
                     },
                     sources: MultipleRasterSources {

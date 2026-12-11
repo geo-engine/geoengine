@@ -8,6 +8,7 @@ use geoengine_datatypes::dataset::DataId;
 use geoengine_datatypes::primitives::{
     BandSelection, QueryRectangle, SpatialPartition2D, TimeInterval,
 };
+use geoengine_datatypes::raster::TileSize;
 use std::fmt::Debug;
 
 /// The meta data of a multi band GDAL dataset. It answers the three questions of its source, each
@@ -39,6 +40,11 @@ pub trait MultiBandGdalMetaData: Debug + Send + Sync {
         query: QueryRectangle<SpatialPartition2D, BandSelection>,
         detail: FootprintDetail,
     ) -> Result<MultiBandGdalFootprints>;
+
+    /// The dataset's tile size override, `None` means the configured default tile size.
+    fn tile_size(&self) -> Result<Option<TileSize>> {
+        Ok(None)
+    }
 
     /// A boxed copy, for `Clone` of `Box<dyn MultiBandGdalMetaData>`.
     fn box_clone(&self) -> Box<dyn MultiBandGdalMetaData>;
