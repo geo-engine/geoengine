@@ -1,11 +1,12 @@
 use crate::engine::{
-    CanonicOperatorName, ExecutionContext, InitializedRasterOperator, ProcessingGraphOperatorPath,
-    RasterOperator, RasterResultDescriptor, ResultDescriptor, TypedRasterOperator,
+    CanonicOperatorName, ExecutionContext, InitializedRasterOperator, OperatorName as _,
+    ProcessingGraphOperatorPath, RasterOperator, RasterResultDescriptor, ResultDescriptor,
+    TypedRasterOperator,
 };
 use crate::error;
 use crate::processing::{
-    InitializedReTile, InitializedWarp, ReTile, ReTileParams, Warp, WarpDownsampling, WarpParams,
-    WarpUpsampling, source_at_overview_level, warped_spatial_grid,
+    InitializedReTile, InitializedWarp, ReTile, ReTileParams, Warp, WarpDownsampling, WarpOrigin,
+    WarpParams, WarpUpsampling, source_at_overview_level, warped_spatial_grid,
 };
 use crate::util::Result;
 use geoengine_datatypes::operations::image::{Colorizer, RasterColorizer};
@@ -172,27 +173,41 @@ impl AdaptToGrid {
         };
 
         // the source is initialized already, so the `Warp` is built around it instead of initializing the graph again
+        let out_grid =
+            warped_spatial_grid(source.initialized_operator.result_descriptor(), &params)?;
         let warp = Warp {
             params,
             sources: source.operator.into(),
         };
         let span = warp.span();
+        // the output has the tile size of the services, whatever the input's is
+        let tile_size = exe_ctx.tiling_specification().tile_size;
+        let name = if out_grid.tile_size == tile_size {
+            CanonicOperatorName::from(&warp)
+        } else {
+            // the cache must not mix these tiles with those of the same `Warp` in a graph
+            CanonicOperatorName::from(&(&warp, tile_size))
+        };
         let initialized = exe_ctx.wrap_initialized_raster_operator(
-            InitializedWarp::new(
-                CanonicOperatorName::from(&warp),
-                ProcessingGraphOperatorPath::initialize_root(),
+            InitializedWarp::with_output_grid(
+                WarpOrigin {
+                    name,
+                    path: ProcessingGraphOperatorPath::initialize_root(),
+                    operator_name: Warp::TYPE_NAME,
+                    always_reproject: false,
+                },
                 source.initialized_operator,
                 params,
+                out_grid.with_tile_size(tile_size),
                 exe_ctx,
             )?
             .boxed(),
             span,
         );
         let result_descriptor = initialized.result_descriptor().clone();
-        Ok(Self::new(warp.typed(), initialized, result_descriptor).with_service_tile_size(exe_ctx))
+        Ok(Self::new(warp.typed(), initialized, result_descriptor))
     }
 
-    // shortcut: an injected Warp still computes tiles of the input's size before they are re-tiled, which costs up to 64x per request for 4096² tiles without a cache hit; give Warp an output tile size if large-tile layers are served a lot
     /// Re-tiles the output to the tile size of the services, if it differs
     fn with_service_tile_size(self, exe_ctx: &dyn ExecutionContext) -> Self {
         let tile_size = exe_ctx.tiling_specification().tile_size;
@@ -406,12 +421,11 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn it_retiles_large_tiles_to_the_service_tile_size_after_a_warp() {
+    async fn it_warps_large_tiles_to_the_service_tile_size_without_a_retile() {
         let wrapped = adapt_large_tiles(Some(SpatialResolution::new_unchecked(0.5, 0.5))).await;
 
-        let operator = retiled(&wrapped.operator);
-        let TypedRasterOperator::Warp(warp) = operator else {
-            panic!("the re-tiled operator should be warped, was {operator:?}");
+        let TypedRasterOperator::Warp(warp) = &wrapped.operator else {
+            panic!("the operator should be warped, was {:?}", wrapped.operator);
         };
         assert!(matches!(
             retiled(&warp.sources.raster),
