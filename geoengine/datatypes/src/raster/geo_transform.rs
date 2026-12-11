@@ -775,4 +775,13 @@ mod tests {
         assert!(a.is_compatible_grid(b));
         assert!(b.is_compatible_grid(a));
     }
+
+    #[test]
+    fn it_clamps_the_upper_left_pixel_of_a_partition_narrower_than_the_tolerance() {
+        let geo_transform = GeoTransform::new_unchecked((0., 0.).into(), 1., -1.);
+        let partition =
+            SpatialPartition2D::new_unchecked((1. - 1e-8, 0.).into(), (1. - 0.5e-8, -1.).into());
+        let bounds = geo_transform.spatial_to_grid_bounds(&partition);
+        assert_eq!((bounds.x_min(), bounds.x_max()), (0, 0));
+    }
 }
