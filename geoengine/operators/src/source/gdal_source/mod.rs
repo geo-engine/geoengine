@@ -195,7 +195,7 @@ where
             P::TYPE,
             &query
         );
-        // this is the result descriptor of the operator. It already incorporates the overview level AND shifts the origin to the tiling origin
+        // this is the result descriptor of the operator. It already incorporates the overview level
         let result_descriptor = self.result_descriptor();
 
         let grid_produced_by_source = result_descriptor

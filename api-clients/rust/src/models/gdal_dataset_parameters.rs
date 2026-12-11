@@ -35,7 +35,7 @@ pub struct GdalDatasetParameters {
     pub gdal_config_options: Option<Option<Vec<Vec<String>>>>,
     #[serde(rename = "allowAlphabandAsMask", skip_serializing_if = "Option::is_none")]
     pub allow_alphaband_as_mask: Option<bool>,
-    /// Optional tile size override. If absent, the configured default tile size is used. Tiles start at the pixel edge nearest to (0, 0), not at the file's corner, so a tile size equal to the file size does not give one tile per file.
+    /// Optional tile size override. If absent, the configured default tile size is used. Tiles start at the pixel edge nearest to (0, 0), not at the file's corner, so a tile size equal to the file size does not give one tile per file. Tiles added to a multi-band dataset (`POST /dataset/{dataset}/tiles`) reject it.
     #[serde(rename = "tileSize", default, with = "::serde_with::rust::double_option", skip_serializing_if = "Option::is_none")]
     pub tile_size: Option<Option<Vec<i32>>>,
 }

@@ -9131,7 +9131,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/TileSize",
-                "description": "Optional tile size override. If absent, the configured default tile size is used.\nTiles start at the pixel edge nearest to (0, 0), not at the file's corner, so a tile size equal to the file size does not give one tile per file."
+                "description": "Optional tile size override. If absent, the configured default tile size is used.\nTiles start at the pixel edge nearest to (0, 0), not at the file's corner, so a tile size equal to the file size does not give one tile per file.\nTiles added to a multi-band dataset (`POST /dataset/{dataset}/tiles`) reject it."
               },
               {
                 "type": "null"

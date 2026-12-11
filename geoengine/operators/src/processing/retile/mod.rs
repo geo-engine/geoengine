@@ -26,9 +26,7 @@ use serde::{Deserialize, Serialize};
 use std::marker::PhantomData;
 use std::sync::Arc;
 
-/// Re-tiles raster data from one grid layout to another.
-///
-/// Re-aligns raster tiles between pixel-aligned grids without resampling.
+/// Re-tiles raster data to another tile size, without resampling.
 ///
 
 #[derive(Debug, Serialize, Deserialize, Clone)]

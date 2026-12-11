@@ -42,7 +42,7 @@ class GdalDatasetParameters(BaseModel):
     gdal_open_options: Optional[List[StrictStr]] = Field(default=None, alias="gdalOpenOptions")
     gdal_config_options: Optional[List[Annotated[List[StrictStr], Field(min_length=2, max_length=2)]]] = Field(default=None, alias="gdalConfigOptions")
     allow_alphaband_as_mask: Optional[StrictBool] = Field(default=None, alias="allowAlphabandAsMask")
-    tile_size: Optional[Annotated[List[Annotated[int, Field(le=4096, strict=True, ge=64)]], Field(min_length=2, max_length=2)]] = Field(default=None, description="Optional tile size override. If absent, the configured default tile size is used. Tiles start at the pixel edge nearest to (0, 0), not at the file's corner, so a tile size equal to the file size does not give one tile per file.", alias="tileSize")
+    tile_size: Optional[Annotated[List[Annotated[int, Field(le=4096, strict=True, ge=64)]], Field(min_length=2, max_length=2)]] = Field(default=None, description="Optional tile size override. If absent, the configured default tile size is used. Tiles start at the pixel edge nearest to (0, 0), not at the file's corner, so a tile size equal to the file size does not give one tile per file. Tiles added to a multi-band dataset (`POST /dataset/{dataset}/tiles`) reject it.", alias="tileSize")
     __properties: ClassVar[List[str]] = ["filePath", "rasterbandChannel", "geoTransform", "width", "height", "fileNotFoundHandling", "noDataValue", "propertiesMapping", "gdalOpenOptions", "gdalConfigOptions", "allowAlphabandAsMask", "tileSize"]
 
     model_config = ConfigDict(
