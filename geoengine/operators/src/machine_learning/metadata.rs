@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use geoengine_datatypes::{
     machine_learning::MlTensorShape3D,
-    raster::{GridShape2D, GridSize, RasterDataType, TileOverlap},
+    raster::{RasterDataType, TileSize},
 };
 use postgres_types::{FromSql, ToSql};
 
@@ -89,103 +89,123 @@ impl MlModelMetadata {
         self.num_output_bands() == 1
     }
 
-    /// Derive the input and output overlap (halo) the model needs relative to `core`.
+    /// The output tiles of the model and the pixels around them that it reads.
     ///
-    /// `halo_in = (input.yx - core) / 2` and `halo_out = (output.yx - core) / 2`.
-    /// Both must be even and non-negative per axis (symmetric halos only). The `core`
-    /// is the shared central region both the input and output grids are centered on
-    /// (typically the source core tile size).
-    pub fn input_output_overlap(
+    /// With `tile = tile_size.unwrap_or(output)`, the model reads `halo = (input - tile) / 2`
+    /// pixels around each output tile and `crop = (output - tile) / 2` pixels are cut off its
+    /// output, per axis. Both must be non-negative and even. A per-pixel model (1×1 in and out)
+    /// is applied to every pixel of a tile of `tile_size.unwrap_or(input_tile_size)`.
+    pub fn tiling(
         &self,
-        core: &GridShape2D,
-    ) -> Result<(TileOverlap, TileOverlap), MachineLearningError> {
-        // a per-pixel model (1x1 in and out) is applied to every pixel and never consumes a halo
+        tile_size: Option<TileSize>,
+        input_tile_size: TileSize,
+    ) -> Result<ModelTiling, MachineLearningError> {
         if self.input_is_single_pixel() && self.output_is_single_pixel() {
-            return Ok((TileOverlap::zero(), TileOverlap::zero()));
+            return Ok(ModelTiling {
+                tile: tile_size.unwrap_or(input_tile_size),
+                halo: [0, 0],
+                crop: [0, 0],
+            });
         }
 
-        let halo = |shape: &MlTensorShape3D| {
-            let dy = i64::from(shape.y) - i64::from(core.axis_size_y() as u32);
-            let dx = i64::from(shape.x) - i64::from(core.axis_size_x() as u32);
-            if dy < 0 || dx < 0 || dy % 2 != 0 || dx % 2 != 0 {
-                Err(MachineLearningError::AsymmetricModelOverlap {
-                    in_shape: self.input_shape,
-                    out_shape: self.output_shape,
-                    core: *core,
-                })
-            } else {
-                Ok(TileOverlap::new((dy / 2) as u32, (dx / 2) as u32))
-            }
+        let error = || MachineLearningError::UnsupportedModelTiling {
+            in_shape: self.input_shape,
+            out_shape: self.output_shape,
+            tile_size,
         };
-        let halo_in = halo(&self.input_shape)?;
-        let halo_out = halo(&self.output_shape)?;
-        Ok((halo_in, halo_out))
+
+        // a single output pixel for a larger input would mean one model run per pixel
+        if self.output_is_single_pixel() {
+            return Err(error());
+        }
+
+        let input = [self.input_shape.y as usize, self.input_shape.x as usize];
+        let output = [self.output_shape.y as usize, self.output_shape.x as usize];
+        let tile = match tile_size {
+            Some(tile_size) => tile_size,
+            None => TileSize::new(output[0], output[1]).map_err(|_| error())?,
+        };
+        let margin = |shape: [usize; 2]| {
+            let margin = |axis: usize| {
+                shape[axis]
+                    .checked_sub(tile.into_inner()[axis])
+                    .filter(|difference| difference % 2 == 0)
+                    .map(|difference| difference / 2)
+            };
+            Some([margin(0)?, margin(1)?])
+        };
+
+        match (margin(input), margin(output)) {
+            (Some(halo), Some(crop)) => Ok(ModelTiling { tile, halo, crop }),
+            _ => Err(error()),
+        }
     }
+}
+
+/// How a model is applied to a raster, see [`MlModelMetadata::tiling`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ModelTiling {
+    /// the size of the output tiles
+    pub tile: TileSize,
+    /// pixels `[y, x]` around an output tile that the model reads
+    pub halo: [usize; 2],
+    /// pixels `[y, x]` cut off each side of the model output
+    pub crop: [usize; 2],
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn metadata(in_yx: (u32, u32), out_yx: (u32, u32)) -> MlModelMetadata {
+    fn metadata(input: u32, output: u32) -> MlModelMetadata {
         MlModelMetadata {
             input_type: RasterDataType::F32,
             output_type: RasterDataType::F32,
-            input_shape: MlTensorShape3D::new_y_x_bands(in_yx.0, in_yx.1, 1),
-            output_shape: MlTensorShape3D::new_y_x_bands(out_yx.0, out_yx.1, 1),
+            input_shape: MlTensorShape3D::new_y_x_bands(input, input, 1),
+            output_shape: MlTensorShape3D::new_y_x_bands(output, output, 1),
             input_no_data_handling: MlModelInputNoDataHandling::SkipIfNoData,
             output_no_data_handling: MlModelOutputNoDataHandling::NanIsNoData,
         }
     }
 
-    #[test]
-    fn equal_shapes_no_overlap() {
-        let m = metadata((4, 4), (4, 4));
-        let (hi, ho) = m.input_output_overlap(&GridShape2D::new_2d(4, 4)).unwrap();
-        assert_eq!(hi, TileOverlap::zero());
-        assert_eq!(ho, TileOverlap::zero());
+    fn tiling(
+        input: u32,
+        output: u32,
+        tile_size: Option<usize>,
+    ) -> Result<(usize, usize, usize), MachineLearningError> {
+        let tiling = metadata(input, output).tiling(
+            tile_size.map(|size| TileSize::new_unchecked(size, size)),
+            TileSize::new_unchecked(7, 7),
+        )?;
+        assert_eq!(tiling.tile.axis_size_y(), tiling.tile.axis_size_x());
+        assert_eq!(tiling.halo[0], tiling.halo[1]);
+        assert_eq!(tiling.crop[0], tiling.crop[1]);
+        Ok((tiling.tile.axis_size_y(), tiling.halo[0], tiling.crop[0]))
     }
 
     #[test]
-    fn input_larger_than_core() {
-        let m = metadata((6, 6), (4, 4));
-        let (hi, ho) = m.input_output_overlap(&GridShape2D::new_2d(4, 4)).unwrap();
-        assert_eq!(hi, TileOverlap::new(1, 1));
-        assert_eq!(ho, TileOverlap::zero());
+    fn it_derives_tile_halo_and_crop() {
+        assert_eq!(tiling(512, 512, None).unwrap(), (512, 0, 0));
+        assert_eq!(tiling(572, 388, None).unwrap(), (388, 92, 0));
+        assert_eq!(tiling(640, 640, Some(512)).unwrap(), (512, 64, 64));
+        assert_eq!(tiling(6, 4, None).unwrap(), (4, 1, 0));
     }
 
     #[test]
-    fn both_input_and_output_halo() {
-        let m = metadata((6, 8), (4, 6));
-        let (hi, ho) = m.input_output_overlap(&GridShape2D::new_2d(4, 4)).unwrap();
-        assert_eq!(hi, TileOverlap::new(1, 2));
-        assert_eq!(ho, TileOverlap::new(0, 1));
+    fn it_applies_per_pixel_models_to_tiles() {
+        assert_eq!(tiling(1, 1, None).unwrap(), (7, 0, 0));
+        assert_eq!(tiling(1, 1, Some(4)).unwrap(), (4, 0, 0));
     }
 
     #[test]
-    fn asymmetric_odd_difference_errors() {
-        let m = metadata((5, 4), (4, 4));
-        assert!(matches!(
-            m.input_output_overlap(&GridShape2D::new_2d(4, 4)),
-            Err(MachineLearningError::AsymmetricModelOverlap { .. })
-        ));
-    }
-
-    #[test]
-    fn negative_difference_errors() {
-        let m = metadata((4, 4), (2, 4));
-        assert!(matches!(
-            m.input_output_overlap(&GridShape2D::new_2d(4, 4)),
-            Err(MachineLearningError::AsymmetricModelOverlap { .. })
-        ));
-    }
-
-    #[test]
-    fn single_pixel_model_ignores_core() {
-        // a 1x1 in / 1x1 out model is per-pixel: no halo regardless of the (arbitrary) core size
-        let m = metadata((1, 1), (1, 1));
-        let (hi, ho) = m.input_output_overlap(&GridShape2D::new_2d(2, 2)).unwrap();
-        assert_eq!(hi, TileOverlap::zero());
-        assert_eq!(ho, TileOverlap::zero());
+    fn it_rejects_unsupported_geometries() {
+        // a patch classifier would run once per pixel
+        assert!(tiling(5, 1, None).is_err());
+        // resolution change
+        assert!(tiling(256, 1024, None).is_err());
+        // odd difference
+        assert!(tiling(512, 512, Some(511)).is_err());
+        // output smaller than the tile
+        assert!(tiling(640, 256, Some(512)).is_err());
     }
 }

@@ -7,6 +7,7 @@
 Name | Type
 ------------ | -------------
 `model` | string
+`tileSize` | Array&lt;number&gt;
 
 ## Example
 
@@ -16,6 +17,7 @@ import type { OnnxParameters } from '@geoengine/api-client'
 // TODO: Update the object below with actual values
 const example = {
   "model": null,
+  "tileSize": null,
 } satisfies OnnxParameters
 
 console.log(example)

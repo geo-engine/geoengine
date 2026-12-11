@@ -27,6 +27,7 @@ export function OnnxParametersFromJSONTyped(json, ignoreDiscriminator) {
     }
     return {
         'model': json['model'],
+        'tileSize': json['tileSize'] === undefined ? undefined : json['tileSize'] === null ? null : json['tileSize'],
     };
 }
 export function OnnxParametersToJSON(json) {
@@ -38,5 +39,6 @@ export function OnnxParametersToJSONTyped(value, ignoreDiscriminator = false) {
     }
     return {
         'model': value['model'],
+        'tileSize': value['tileSize'],
     };
 }

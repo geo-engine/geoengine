@@ -1,17 +1,18 @@
+use crate::engine::{BoxRasterQueryProcessor, QueryContext};
 use crate::machine_learning::{
     MachineLearningError, MlModelLoadingInfo, MlModelMetadata,
     error::{
-        AsymmetricModelOverlap, InvalidInputPixelShape, InvalidInputTensorShape,
-        InvalidOutputPixelShape, InvalidOutputType, MetadataModelInputShapeMismatch,
-        MetadataModelInputTypeMismatch, MetadataModelOutputShapeMismatch,
-        MultipleInputsNotSupported, Ort, UnsupportedInOutMapping,
-        UnsupportedNumberOfOutputAttributes,
+        InvalidOutputType, MetadataModelInputShapeMismatch, MetadataModelInputTypeMismatch,
+        MetadataModelOutputShapeMismatch, MultipleInputsNotSupported, Ort, UnsupportedInOutMapping,
     },
 };
+use futures::StreamExt;
 use geoengine_datatypes::{
     machine_learning::MlTensorShape3D,
-    raster::{GridShape2D, GridSize, RasterDataType, TileOverlap},
+    primitives::{BandSelection, CacheHint, RasterQueryRectangle, TimeInterval},
+    raster::{GridBoundingBox2D, GridIntersection, GridOrEmpty, GridSize, Pixel, RasterDataType},
 };
+use ndarray::{Array3, Array4, ArrayView2, Zip, s};
 use ort::{environment::Environment, session::Session};
 use snafu::{ResultExt, ensure};
 use std::sync::Arc;
@@ -63,60 +64,6 @@ pub fn load_onnx_model_from_loading_info(
         })
 }
 
-pub fn check_model_shape(
-    model_metadata: &MlModelMetadata,
-    tiling_shape: GridShape2D,
-) -> Result<(), MachineLearningError> {
-    check_model_input_shape_supported(model_metadata, tiling_shape)?;
-    check_model_output_shape_supported(model_metadata, tiling_shape)?;
-    check_input_output_mapping_supported(model_metadata)
-}
-
-pub fn check_model_input_shape_supported(
-    model_metadata: &MlModelMetadata,
-    tiling_shape: GridShape2D,
-) -> Result<(), MachineLearningError> {
-    // check that we can use the model input shape with the operator
-    ensure!(
-        model_metadata.input_is_single_pixel()
-            || model_metadata
-                .input_shape
-                .yx_matches_tile_shape(&tiling_shape),
-        InvalidInputPixelShape {
-            tensor_shape: model_metadata.input_shape,
-            tiling_shape
-        }
-    );
-
-    Ok(())
-}
-
-pub fn check_model_output_shape_supported(
-    model_metadata: &MlModelMetadata,
-    tiling_shape: GridShape2D,
-) -> Result<(), MachineLearningError> {
-    // check that we can use the model output shape with the operator
-    ensure!(
-        model_metadata.output_is_single_pixel()
-            || model_metadata
-                .output_shape
-                .yx_matches_tile_shape(&tiling_shape),
-        InvalidOutputPixelShape {
-            tensor_shape: model_metadata.output_shape,
-            tiling_shape
-        }
-    );
-
-    ensure!(
-        model_metadata.output_is_single_attribute(),
-        UnsupportedNumberOfOutputAttributes {
-            output_attributes: model_metadata.num_output_bands()
-        }
-    );
-
-    Ok(())
-}
-
 pub fn check_input_output_mapping_supported(
     model_metadata: &MlModelMetadata,
 ) -> Result<(), MachineLearningError> {
@@ -131,51 +78,6 @@ pub fn check_input_output_mapping_supported(
     );
 
     Ok(())
-}
-
-/// The full data grid size for a `core` region padded by `halo` on every side.
-#[must_use]
-pub fn model_data_shape(core: &GridShape2D, halo: TileOverlap) -> GridShape2D {
-    GridShape2D::new_2d(
-        core.axis_size_y() + 2 * halo.axis_size_y(),
-        core.axis_size_x() + 2 * halo.axis_size_x(),
-    )
-}
-
-/// Like [`check_model_shape`], but for convolution models whose input and output
-/// pixel shapes are the `core` padded by a (possibly different) symmetric halo.
-///
-/// Unlike [`check_model_shape`] this does **not** require `input.yx == output.yx`;
-/// the two only need to share the same central `core`. The even/non-negative halo
-/// derivation itself is validated by [`MlModelMetadata::input_output_overlap`].
-pub fn check_model_shape_overlap(
-    model_metadata: &MlModelMetadata,
-    core: &GridShape2D,
-    halo_in: TileOverlap,
-    halo_out: TileOverlap,
-) -> Result<(), MachineLearningError> {
-    // A single-pixel model cannot carry a halo.
-    ensure!(
-        !model_metadata.input_is_single_pixel() || halo_in.is_zero(),
-        AsymmetricModelOverlap {
-            in_shape: model_metadata.input_shape,
-            out_shape: model_metadata.output_shape,
-            core: *core,
-        }
-    );
-    ensure!(
-        !model_metadata.output_is_single_pixel() || halo_out.is_zero(),
-        AsymmetricModelOverlap {
-            in_shape: model_metadata.input_shape,
-            out_shape: model_metadata.output_shape,
-            core: *core,
-        }
-    );
-
-    let in_data = model_data_shape(core, halo_in);
-    let out_data = model_data_shape(core, halo_out);
-    check_model_input_shape_supported(model_metadata, in_data)?;
-    check_model_output_shape_supported(model_metadata, out_data)
 }
 
 pub fn try_onnx_tensor_to_ml_tensorshape_3d(
@@ -341,33 +243,6 @@ pub fn check_onnx_model_matches_metadata(
     )
 }
 
-pub fn check_model_input_features(
-    model_metadata: &MlModelMetadata,
-    tiling_shape: GridShape2D,
-    num_bands: u32,
-) -> Result<(), MachineLearningError> {
-    let used_in_shape = if model_metadata.input_is_single_pixel() {
-        MlTensorShape3D::new_single_pixel_bands(num_bands)
-    } else {
-        MlTensorShape3D::new_y_x_bands(
-            tiling_shape.axis_size_y() as u32,
-            tiling_shape.axis_size_x() as u32,
-            num_bands,
-        )
-    };
-
-    // check that number of input bands fits number of model features
-    ensure!(
-        model_metadata.input_shape == used_in_shape,
-        InvalidInputTensorShape {
-            input_shape: used_in_shape,
-            model_shape: model_metadata.input_shape
-        }
-    );
-
-    Ok(())
-}
-
 // can't implement `TryFrom` here because `RasterDataType` is in operators crate
 pub(crate) fn try_raster_datatype_from_tensor_element_type(
     value: ort::value::TensorElementType,
@@ -391,68 +266,98 @@ pub(crate) fn try_raster_datatype_from_tensor_element_type(
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::machine_learning::{MlModelInputNoDataHandling, MlModelOutputNoDataHandling};
+/// A model input read from a raster, see [`read_model_input`].
+pub(crate) struct ModelInput<T> {
+    /// NHWC, batch 1: `[1, window height, window width, bands]`, `no_data` where the source has none
+    pub data: Array4<T>,
+    /// `[window height, window width, bands]`: whether the pixel has data
+    pub valid: Array3<bool>,
+    /// merged over all source tiles read
+    pub cache_hint: CacheHint,
+}
 
-    fn metadata(in_yx: (u32, u32), out_yx: (u32, u32)) -> MlModelMetadata {
-        MlModelMetadata {
-            input_type: RasterDataType::F32,
-            output_type: RasterDataType::F32,
-            input_shape: MlTensorShape3D::new_y_x_bands(in_yx.0, in_yx.1, 3),
-            output_shape: MlTensorShape3D::new_y_x_bands(out_yx.0, out_yx.1, 1),
-            input_no_data_handling: MlModelInputNoDataHandling::SkipIfNoData,
-            output_no_data_handling: MlModelOutputNoDataHandling::NanIsNoData,
+// shortcut: each source tile is read (from the cache) by every model window that touches it: up to 9 with a halo, and once per model tile under it if the source tiles are larger; keep the last decoded source tiles if that shows in benchmarks
+/// Reads `window` of all `bands` of `source` at `time` into one model input.
+///
+/// Each source tile under the window is queried as a whole, so that the query hits the raster
+/// caches. Pixels of the window outside the source's grid are `no_data` and invalid.
+pub(crate) async fn read_model_input<T: Pixel>(
+    source: &BoxRasterQueryProcessor<T>,
+    window: GridBoundingBox2D,
+    time: TimeInterval,
+    bands: u32,
+    no_data: T,
+    ctx: &dyn QueryContext,
+) -> crate::util::Result<ModelInput<T>> {
+    let [height, width] = window.axis_size();
+    let mut input = ModelInput {
+        data: Array4::from_elem((1, height, width, bands as usize), no_data),
+        valid: Array3::from_elem((height, width, bands as usize), false),
+        cache_hint: CacheHint::max_duration(),
+    };
+
+    let tiling_grid = source.raster_result_descriptor().tiling_grid_definition();
+    let Some(readable) = window.intersection(&tiling_grid.pixel_bounds) else {
+        return Ok(input);
+    };
+    let all_bands = BandSelection::new((0..bands).collect())?;
+
+    for tile_info in tiling_grid
+        .tiling_strategy()
+        .tile_information_iterator_from_pixel_bounds(readable)
+    {
+        let query =
+            RasterQueryRectangle::new(tile_info.global_pixel_bounds(), time, all_bands.clone());
+        let mut tiles = source.raster_query(query, ctx).await?;
+        while let Some(tile) = tiles.next().await {
+            let tile = tile?;
+            input.cache_hint.merge_with(&tile.cache_hint);
+
+            let GridOrEmpty::Grid(grid) = &tile.grid_array else {
+                continue;
+            };
+            let tile_bounds = tile.tile_information().global_pixel_bounds();
+            let Some(copied) = tile_bounds.intersection(&window) else {
+                continue;
+            };
+            let shape = (tile_bounds.axis_size_y(), tile_bounds.axis_size_x());
+            // the copied pixels, in the tile and in the window
+            let rows = |bounds: GridBoundingBox2D| {
+                (copied.y_min() - bounds.y_min()) as usize
+                    ..=(copied.y_max() - bounds.y_min()) as usize
+            };
+            let columns = |bounds: GridBoundingBox2D| {
+                (copied.x_min() - bounds.x_min()) as usize
+                    ..=(copied.x_max() - bounds.x_min()) as usize
+            };
+            let band = tile.band as usize;
+
+            let values = ArrayView2::from_shape(shape, &grid.inner_grid.data).map_err(|_| {
+                crate::error::Error::MustNotHappen {
+                    message: "a tile's data has the tile's shape".to_string(),
+                }
+            })?;
+            let validity =
+                ArrayView2::from_shape(shape, &grid.validity_mask.data).map_err(|_| {
+                    crate::error::Error::MustNotHappen {
+                        message: "a tile's mask has the tile's shape".to_string(),
+                    }
+                })?;
+            let validity = validity.slice(s![rows(tile_bounds), columns(tile_bounds)]);
+            Zip::from(
+                input
+                    .data
+                    .slice_mut(s![0, rows(window), columns(window), band]),
+            )
+            .and(values.slice(s![rows(tile_bounds), columns(tile_bounds)]))
+            .and(validity)
+            .for_each(|pixel, &value, &valid| *pixel = if valid { value } else { no_data });
+            input
+                .valid
+                .slice_mut(s![rows(window), columns(window), band])
+                .assign(&validity);
         }
     }
 
-    #[test]
-    fn data_shape_pads_core() {
-        let core = GridShape2D::new_2d(10, 10);
-        assert_eq!(
-            model_data_shape(&core, TileOverlap::new(1, 2)),
-            GridShape2D::new_2d(12, 14)
-        );
-        assert_eq!(model_data_shape(&core, TileOverlap::zero()), core);
-    }
-
-    #[test]
-    fn overlap_input_and_output_shapes_supported() {
-        // core (y=10,x=12); in (y=12,x=16) -> halo_in (1,2); out (y=10,x=14) -> halo_out (0,1)
-        let m = metadata((12, 16), (10, 14));
-        check_model_shape_overlap(
-            &m,
-            &GridShape2D::new_2d(10, 12),
-            TileOverlap::new(1, 2),
-            TileOverlap::new(0, 1),
-        )
-        .unwrap();
-    }
-
-    #[test]
-    fn equal_shapes_no_overlap_still_supported() {
-        let m = metadata((10, 10), (10, 10));
-        check_model_shape_overlap(
-            &m,
-            &GridShape2D::new_2d(10, 10),
-            TileOverlap::zero(),
-            TileOverlap::zero(),
-        )
-        .unwrap();
-    }
-
-    #[test]
-    fn single_pixel_input_with_halo_rejected() {
-        let m = metadata((1, 1), (1, 1));
-        assert!(matches!(
-            check_model_shape_overlap(
-                &m,
-                &GridShape2D::new_2d(1, 1),
-                TileOverlap::new(1, 0),
-                TileOverlap::zero(),
-            ),
-            Err(MachineLearningError::AsymmetricModelOverlap { .. })
-        ));
-    }
+    Ok(input)
 }

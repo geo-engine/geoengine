@@ -4,10 +4,11 @@
 use crate::machine_learning::onnx_object_detection::DetectionLayout;
 use geoengine_datatypes::{
     machine_learning::MlTensorShape3D,
-    raster::{GridShape2D, RasterDataType, TileOverlap},
+    raster::{RasterDataType, TileSize},
 };
 pub use metadata::{
     MlModelInputNoDataHandling, MlModelLoadingInfo, MlModelMetadata, MlModelOutputNoDataHandling,
+    ModelTiling,
 };
 use ort::value::TensorElementType;
 use snafu::Snafu;
@@ -33,15 +34,6 @@ pub enum MachineLearningError {
     ))]
     InvalidDimensions { dimensions: Vec<i64> },
     #[snafu(display(
-        "Onnx model must have one dimensional output or match the tiling tile size. Found {:?} and {:?}.",
-        tensor_shape,
-        tiling_shape
-    ))]
-    InvalidInputPixelShape {
-        tensor_shape: MlTensorShape3D,
-        tiling_shape: GridShape2D,
-    },
-    #[snafu(display(
         "Onnx model tensor shape must match the combination of raster y,x pixels * bands. Found {:?} and {:?}.",
         model_shape,
         input_shape
@@ -49,15 +41,6 @@ pub enum MachineLearningError {
     InvalidInputTensorShape {
         model_shape: MlTensorShape3D,
         input_shape: MlTensorShape3D,
-    },
-    #[snafu(display(
-        "Onnx model must have one dimensional output or match the tiling tile size. Found {:?} and {:?}.",
-        tensor_shape,
-        tiling_shape
-    ))]
-    InvalidOutputPixelShape {
-        tensor_shape: MlTensorShape3D,
-        tiling_shape: GridShape2D,
     },
     #[snafu(display(
         "Currently only a single (1) output feature (band) is supported. Found {output_attributes}"
@@ -116,19 +99,12 @@ pub enum MachineLearningError {
         out_shape: MlTensorShape3D,
     },
     #[snafu(display(
-        "Onnx model overlap is asymmetric: input {in_shape:?} and output {out_shape:?} must differ from the core {core:?} by an even number of pixels per axis. Only symmetric halos are supported."
+        "Onnx model input {in_shape:?}, output {out_shape:?} and tile size {tile_size:?} are not supported: the model would change the resolution or needs an asymmetric halo. The input and the output must each be larger than the tile by an even number of pixels per axis, and a model with a single output pixel must have a single input pixel."
     ))]
-    AsymmetricModelOverlap {
+    UnsupportedModelTiling {
         in_shape: MlTensorShape3D,
         out_shape: MlTensorShape3D,
-        core: GridShape2D,
-    },
-    #[snafu(display(
-        "Onnx model requires input tile overlap {required:?} but the source provides {available:?}. Add an `AddTileOverlap` operator with the required overlap upstream."
-    ))]
-    ModelOverlapRequired {
-        required: TileOverlap,
-        available: TileOverlap,
+        tile_size: Option<TileSize>,
     },
     #[snafu(display(
         "Input raster resolution ({actual}) does not match the model's expected resolution ({expected}) within tolerance ({epsilon}). Add a resampling operator (e.g. `Downsample` or `Reprojection`) upstream."

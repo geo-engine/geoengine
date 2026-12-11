@@ -485,6 +485,7 @@ impl TryFrom<&OperatorsOnnx> for Onnx {
             r#type: Default::default(),
             params: OnnxParameters {
                 model: value.params.model.clone().into(),
+                tile_size: value.params.tile_size.map(Into::into),
             },
             sources: crate::api::model::processing_graphs::source_parameters::SingleRasterSource {
                 raster: raster_operator_from_runtime(&value.sources.raster)?,
@@ -994,6 +995,7 @@ mod tests {
                 TypedRasterOperator::from(OperatorsOnnx {
                     params: OperatorsOnnxParameters {
                         model: MlModelName::try_new(None::<&str>, "test-model").unwrap(),
+                        tile_size: Some(TileSize::new_unchecked(256, 256)),
                     },
                     sources: SingleRasterSource {
                         raster: raster_source(),

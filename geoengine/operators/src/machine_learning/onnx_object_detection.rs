@@ -10,9 +10,7 @@ use geoengine_datatypes::primitives::{
     Measurement, MultiPolygon, MultiPolygonAccess, RasterQueryRectangle, SpatialResolution,
     TimeInterval, VectorQueryRectangle,
 };
-use geoengine_datatypes::raster::{
-    GridIdx2D, GridIndexAccess, GridSize, RasterDataType, TileOverlap,
-};
+use geoengine_datatypes::raster::{GridIdx2D, GridIndexAccess, GridSize, RasterDataType};
 use ndarray::Array4;
 use ort::value::TensorRef;
 use serde::{Deserialize, Serialize};
@@ -181,8 +179,6 @@ impl VectorOperator for OnnxObjectDetection {
             bbox: None,
         };
 
-        let source_overlap = in_descriptor.spatial_grid.tile_overlap();
-
         Ok(Box::new(InitializedOnnxObjectDetection {
             name,
             path,
@@ -190,7 +186,6 @@ impl VectorOperator for OnnxObjectDetection {
             result_descriptor,
             source,
             model_loading_info,
-            source_overlap,
             ort_environment: context.ort_environment().clone(),
         }))
     }
@@ -205,9 +200,6 @@ pub struct InitializedOnnxObjectDetection {
     result_descriptor: VectorResultDescriptor,
     source: Box<dyn InitializedRasterOperator>,
     model_loading_info: MlModelLoadingInfo,
-    /// Halo the source tiles carry. The model input is core-sized, so it has to
-    /// be read from the core region of each tile, not from its data corner.
-    source_overlap: TileOverlap,
     ort_environment: OrtEnvironment,
 }
 
@@ -228,7 +220,6 @@ impl InitializedVectorOperator for InitializedOnnxObjectDetection {
                 self.result_descriptor.clone(),
                 self.model_loading_info.clone(),
                 self.params.clone(),
-                self.source_overlap,
                 self.ort_environment.clone(),
             )
             .boxed(),
@@ -266,7 +257,6 @@ pub struct OnnxObjectDetectionProcessor {
     result_descriptor: VectorResultDescriptor,
     model_loading_info: MlModelLoadingInfo,
     params: OnnxObjectDetectionParams,
-    source_overlap: TileOverlap,
     ort_environment: OrtEnvironment,
 }
 
@@ -276,7 +266,6 @@ impl OnnxObjectDetectionProcessor {
         result_descriptor: VectorResultDescriptor,
         model_loading_info: MlModelLoadingInfo,
         params: OnnxObjectDetectionParams,
-        source_overlap: TileOverlap,
         ort_environment: OrtEnvironment,
     ) -> Self {
         Self {
@@ -284,7 +273,6 @@ impl OnnxObjectDetectionProcessor {
             result_descriptor,
             model_loading_info,
             params,
-            source_overlap,
             ort_environment,
         }
     }
@@ -345,11 +333,6 @@ impl QueryProcessor for OnnxObjectDetectionProcessor {
                 && tile.time == tile_time
                 && tile.band == i as u32));
             let mut packed: Vec<Vec<f32>> = vec![vec![0.0; num_bands]; in_width * in_height];
-            // The model input is core-sized. A tile that carries a halo stores
-            // `overlap + core + overlap` pixels with the data corner at [0,0],
-            // so the core window starts one halo in. Same offset as `onnx.rs`.
-            let src_off_y = self.source_overlap.axis_size_y() as isize;
-            let src_off_x = self.source_overlap.axis_size_x() as isize;
             for (band_idx, tile) in tiles.iter().enumerate() {
                 if tile.is_empty() {
                     continue;
@@ -357,10 +340,7 @@ impl QueryProcessor for OnnxObjectDetectionProcessor {
                 for y in 0..in_height {
                     for x in 0..in_width {
                         let pixel = tile
-                            .get_at_grid_index_unchecked(GridIdx2D::from([
-                                y as isize + src_off_y,
-                                x as isize + src_off_x,
-                            ]))
+                            .get_at_grid_index_unchecked(GridIdx2D::from([y as isize, x as isize]))
                             .unwrap_or(0.0);
                         packed[y * in_width + x][band_idx] = pixel;
                     }
@@ -411,11 +391,11 @@ impl QueryProcessor for OnnxObjectDetectionProcessor {
             // Tile-local transform: same pixel size, origin moved to the tile's
             // data upper-left corner. Detection coordinates are fractional pixels
             // relative to that corner, so they are scaled rather than indexed.
-            // The model input is read from the core window, so the boxes are
-            // anchored at the core's upper-left, not the tile's data corner.
-            let tile_gt = reference_tile
-                .global_geo_transform
-                .shift_by_pixel_offset(reference_tile.global_core_upper_left_pixel_idx());
+            let tile_gt = reference_tile.global_geo_transform.shift_by_pixel_offset(
+                reference_tile
+                    .tile_information()
+                    .global_upper_left_pixel_idx(),
+            );
             let origin = tile_gt.origin_coordinate();
             for &i in &kept {
                 let det = &filtered[i];
@@ -585,8 +565,7 @@ mod tests {
         MultiPolygonAccess, TimeStep, VectorQueryRectangle,
     };
     use geoengine_datatypes::raster::{
-        Grid, GridBoundingBox2D, GridIdx2D, RasterDataType, RasterTile2D, TileIdx, TileOverlap,
-        TileSize,
+        Grid, GridBoundingBox2D, RasterDataType, RasterTile2D, TileIdx, TileSize,
     };
     use geoengine_datatypes::spatial_reference::SpatialReference;
     use geoengine_datatypes::test_data;
@@ -659,64 +638,19 @@ mod tests {
     #[allow(clippy::too_many_lines)]
     #[tokio::test]
     async fn it_detects_objects() {
-        detect_objects(TileOverlap::zero()).await;
-    }
-
-    /// Boxes are anchored at the tile core, so a source halo must not move them.
-    ///
-    /// The test model emits constant output regardless of its input, so this pins
-    /// the georeference of the boxes, not which window of the tile was analysed.
-    /// The core-window read itself is asserted separately in `tile_read_window_is_the_core`.
-    #[allow(clippy::too_many_lines)]
-    #[tokio::test]
-    async fn it_detects_objects_with_a_source_halo_at_the_same_world_coords() {
-        detect_objects(TileOverlap::new(2, 2)).await;
-    }
-
-    #[test]
-    fn tile_read_window_is_the_core() {
-        // A halo-carrying tile stores `overlap + core + overlap` pixels with the
-        // data corner at [0,0]; the model input is core-sized and must therefore
-        // be read starting one halo in. This is the offset the query loop applies.
-        let core = TileSize::new_unchecked(4, 4);
-        let overlap = TileOverlap::new(2, 2);
-        let stored_y = core.axis_size_y() + 2 * overlap.axis_size_y();
-        let stored_x = core.axis_size_x() + 2 * overlap.axis_size_x();
-
-        let first_read = GridIdx2D::from([0isize, 0isize])
-            + GridIdx2D::from([
-                overlap.axis_size_y() as isize,
-                overlap.axis_size_x() as isize,
-            ]);
-        let last_read = GridIdx2D::from([
-            core.axis_size_y() as isize - 1,
-            core.axis_size_x() as isize - 1,
-        ]) + first_read;
-
-        assert_eq!(stored_y, 8);
-        assert_eq!(stored_x, 8);
-        // first read is inside the stored grid, last read is exactly its last pixel
-        assert!(
-            last_read.inner()[0] < stored_y as isize && last_read.inner()[1] < stored_x as isize
-        );
-        // core spans 4 pixels from offset 2, so it ends at index 5, leaving the
-        // trailing 2 halo rows of the 8x8 stored grid unread.
-        assert_eq!(last_read, GridIdx2D::from([5, 5]));
-        assert_eq!(first_read, GridIdx2D::from([2, 2]));
+        detect_objects().await;
     }
 
     #[allow(clippy::too_many_lines)]
-    async fn detect_objects(source_overlap: TileOverlap) {
-        detect_objects_with_classes(source_overlap, 2)
-            .await
-            .unwrap();
+    async fn detect_objects() {
+        detect_objects_with_classes(2).await.unwrap();
     }
 
     /// The test model emits 6 channels for 2 classes. Declaring a different
     /// class count must be rejected instead of silently decoding garbage.
     #[tokio::test]
     async fn it_rejects_a_num_classes_that_disagrees_with_the_model() {
-        let err = detect_objects_with_classes(TileOverlap::zero(), 5)
+        let err = detect_objects_with_classes(5)
             .await
             .expect_err("num_classes must match the model's channel count");
         assert!(
@@ -726,17 +660,11 @@ mod tests {
     }
 
     #[allow(clippy::too_many_lines)]
-    async fn detect_objects_with_classes(
-        source_overlap: TileOverlap,
-        num_classes: u32,
-    ) -> Result<usize> {
+    async fn detect_objects_with_classes(num_classes: u32) -> Result<usize> {
         // A single 4x4-core single-band f32 source tile at global position [0,0].
         // Pixel values are irrelevant: the test model emits a constant output,
         // so the assertions pin the *window* and its georeference, not the data.
-        // A tile carrying a halo stores overlap + core + overlap pixels.
-        let oy = source_overlap.axis_size_y();
-        let ox = source_overlap.axis_size_x();
-        let stored = 4 + 2 * oy.max(ox);
+        let stored = 4;
         let data: Vec<RasterTile2D<f32>> = vec![RasterTile2D {
             time: TimeInterval::new_unchecked(0, 5),
             tile_position: TileIdx::new_y_x(0, 0),
@@ -747,7 +675,6 @@ mod tests {
                 .into(),
             properties: Default::default(),
             cache_hint: CacheHint::no_cache(),
-            overlap: source_overlap,
         }];
 
         let source = MockRasterSource {
@@ -764,8 +691,7 @@ mod tests {
                         TestDefault::test_default(),
                         GridBoundingBox2D::new_min_max(0, 3, 0, 3).unwrap(),
                         TileSize::new_unchecked(4, 4),
-                    )
-                    .with_tile_overlap(source_overlap),
+                    ),
                     bands: RasterBandDescriptors::new_single_band(),
                 },
             },

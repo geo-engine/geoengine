@@ -37,7 +37,8 @@ class TestOnnx(unittest.TestCase):
             return Onnx(
                 type = 'Onnx',
                 params = geoengine_api_client.models.onnx_parameters.OnnxParameters(
-                    model = '', ),
+                    model = '', 
+                    tile_size = null, ),
                 sources = geoengine_api_client.models.single_raster_source.SingleRasterSource(
                     raster = null, )
             )
@@ -45,7 +46,8 @@ class TestOnnx(unittest.TestCase):
             return Onnx(
                 type = 'Onnx',
                 params = geoengine_api_client.models.onnx_parameters.OnnxParameters(
-                    model = '', ),
+                    model = '', 
+                    tile_size = null, ),
                 sources = geoengine_api_client.models.single_raster_source.SingleRasterSource(
                     raster = null, ),
         )

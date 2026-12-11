@@ -22,6 +22,11 @@ export interface OnnxParameters {
      * 
      */
     model: string;
+    /**
+     * The size of the output tiles `[rows, columns]`: the central part of the model output that
+     * is kept. The whole model output if unset.
+     */
+    tileSize?: Array<number> | null;
 }
 
 /**
@@ -43,6 +48,7 @@ export function OnnxParametersFromJSONTyped(json: any, ignoreDiscriminator: bool
     return {
         
         'model': json['model'],
+        'tileSize': json['tileSize'] === undefined ? undefined : json['tileSize'] === null ? null : json['tileSize'],
     };
 }
 
@@ -58,6 +64,7 @@ export function OnnxParametersToJSONTyped(value?: OnnxParameters | null, ignoreD
     return {
         
         'model': value['model'],
+        'tileSize': value['tileSize'],
     };
 }
 

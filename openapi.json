@@ -6488,73 +6488,6 @@
           }
         }
       },
-      "AddTileOverlap": {
-        "type": "object",
-        "title": "AddTileOverlap",
-        "description": "The `AddTileOverlap` operator equips every output tile with an overlap (halo) around its core region.\n\nFor each tile, neighboring data is fetched so that convolutions or other neighborhood\ncomputations have input beyond the tile boundary. Regions beyond the dataset extent are\nno-data. Coverage and queries remain defined by the tile cores.\n\n## Inputs\n\nThe `AddTileOverlap` operator expects exactly one _raster_ input without overlap.",
-        "required": [
-          "type",
-          "params",
-          "sources"
-        ],
-        "properties": {
-          "type": {
-            "type": "string",
-            "enum": [
-              "AddTileOverlap"
-            ]
-          },
-          "params": {
-            "$ref": "#/components/schemas/AddTileOverlapParameters"
-          },
-          "sources": {
-            "$ref": "#/components/schemas/SingleRasterSource"
-          }
-        },
-        "examples": [
-          {
-            "type": "AddTileOverlap",
-            "params": {
-              "overlap": [
-                16,
-                16
-              ]
-            },
-            "sources": {
-              "raster": {
-                "type": "GdalSource",
-                "params": {
-                  "data": "example"
-                }
-              }
-            }
-          }
-        ]
-      },
-      "AddTileOverlapParameters": {
-        "type": "object",
-        "description": "Parameters for the `AddTileOverlap` operator.",
-        "required": [
-          "overlap"
-        ],
-        "properties": {
-          "overlap": {
-            "type": "array",
-            "items": {
-              "type": "integer",
-              "format": "int32",
-              "examples": [
-                [
-                  16,
-                  16
-                ]
-              ],
-              "minimum": 0
-            },
-            "description": "Overlap halo in pixels `[rows, columns]` added on every side of each tile."
-          }
-        }
-      },
       "Aggregation": {
         "oneOf": [
           {
@@ -12111,7 +12044,7 @@
       "Onnx": {
         "type": "object",
         "title": "ONNX",
-        "description": "The `Onnx` operator applies a machine learning model to a raster stack.",
+        "description": "The `Onnx` operator applies a machine learning model to a raster stack.\n\nThe model gets all bands of its input. A model with a 1×1 input and output is applied to\nevery pixel. Any other model is applied to each output tile: it reads the tile's pixels and a\nhalo of neighbouring pixels around them, and the central part of its output becomes the tile.\n\n## Tile size and halo\n\nThe output tiles have the size of the model output, or `tileSize` if it is set.\nThe model reads `(input - tile) / 2` pixels around each tile and `(output - tile) / 2` pixels\nare cut off each side of its output, per axis.\nBoth differences must be non-negative and even, so the model keeps the resolution and its halo\nis symmetric. Pixels of the halo outside the input's data are no-data.\n\n| model input | model output | `tileSize` | tile | halo | cut off |\n|---|---|---|---|---|---|\n| 512 | 512 | – | 512 | 0 | 0 |\n| 572 | 388 | – | 388 | 92 | 0 |\n| 640 | 640 | 512 | 512 | 64 | 64 |\n| 1 | 1 | – | the input's tile size | 0 | 0 |\n\nA model with a single output pixel for a larger input is rejected, as it would run once per\npixel. The input may have any tile size; it is read tile by tile under each model window. A\nsource with much larger tiles than the model's should get a `ReTile` in front.",
         "required": [
           "type",
           "params",
@@ -12257,6 +12190,17 @@
         "properties": {
           "model": {
             "$ref": "#/components/schemas/MlModelName"
+          },
+          "tileSize": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TileSize",
+                "description": "The size of the output tiles `[rows, columns]`: the central part of the model output that\nis kept. The whole model output if unset."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -13888,12 +13832,6 @@
             "$ref": "#/components/schemas/RasterTypeConversion"
           },
           {
-            "$ref": "#/components/schemas/RemoveTileOverlap"
-          },
-          {
-            "$ref": "#/components/schemas/AddTileOverlap"
-          },
-          {
             "$ref": "#/components/schemas/ReTile"
           },
           {
@@ -13925,7 +13863,6 @@
         "discriminator": {
           "propertyName": "type",
           "mapping": {
-            "AddTileOverlap": "#/components/schemas/AddTileOverlap",
             "BandFilter": "#/components/schemas/BandFilter",
             "BandNeighborhoodAggregate": "#/components/schemas/BandNeighborhoodAggregate",
             "BandwiseExpression": "#/components/schemas/BandwiseExpression",
@@ -13944,7 +13881,6 @@
             "Rasterization": "#/components/schemas/Rasterization",
             "ReTile": "#/components/schemas/ReTile",
             "Reflectance": "#/components/schemas/Reflectance",
-            "RemoveTileOverlap": "#/components/schemas/RemoveTileOverlap",
             "Reprojection": "#/components/schemas/Reprojection",
             "Temperature": "#/components/schemas/Temperature",
             "TemporalRasterAggregation": "#/components/schemas/TemporalRasterAggregation",
@@ -14607,79 +14543,6 @@
           },
           "step": {
             "$ref": "#/components/schemas/TimeStep"
-          }
-        }
-      },
-      "RemoveTileOverlap": {
-        "type": "object",
-        "title": "RemoveTileOverlap",
-        "description": "The `RemoveTileOverlap` operator crops the overlap halo from all tiles of its input raster.\n\nIt is the inverse of `AddTileOverlap`: each tile shrinks symmetrically while its core region\nand georeference stay untouched. Removing all overlap restores plain tiles that every\noperator accepts. Use it after ML segmentation to crop model output back to cores.\n\n## Inputs\n\nThe `RemoveTileOverlap` operator expects exactly one _raster_ input.",
-        "required": [
-          "type",
-          "params",
-          "sources"
-        ],
-        "properties": {
-          "type": {
-            "type": "string",
-            "enum": [
-              "RemoveTileOverlap"
-            ]
-          },
-          "params": {
-            "$ref": "#/components/schemas/RemoveTileOverlapParameters"
-          },
-          "sources": {
-            "$ref": "#/components/schemas/SingleRasterSource"
-          }
-        },
-        "examples": [
-          {
-            "type": "RemoveTileOverlap",
-            "params": {},
-            "sources": {
-              "raster": {
-                "type": "AddTileOverlap",
-                "params": {
-                  "overlap": [
-                    16,
-                    16
-                  ]
-                },
-                "sources": {
-                  "raster": {
-                    "type": "GdalSource",
-                    "params": {
-                      "data": "example"
-                    }
-                  }
-                }
-              }
-            }
-          }
-        ]
-      },
-      "RemoveTileOverlapParameters": {
-        "type": "object",
-        "description": "Parameters for the `RemoveTileOverlap` operator.",
-        "properties": {
-          "amount": {
-            "type": [
-              "array",
-              "null"
-            ],
-            "items": {
-              "type": "integer",
-              "format": "int32",
-              "examples": [
-                [
-                  16,
-                  16
-                ]
-              ],
-              "minimum": 0
-            },
-            "description": "Halo cropped from every side in pixels `[rows, columns]`.\nIf `None`, all available overlap is removed."
           }
         }
       },
