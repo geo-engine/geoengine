@@ -14,7 +14,9 @@ use crate::source::gdal_worker_process::process_common::IpcProcessError;
 use crate::source::gdal_worker_process::process_impl::{
     WorkerConfig, sibling_binary_path, spawn_ipc_process,
 };
-use crate::util::raster_stream_to_geotiff::GdalCompressionNumThreads;
+use crate::util::raster_stream_to_geotiff::{
+    GdalCompressionNumThreads, ToGeoTiffProgress, ToGeoTiffProgressConsumer,
+};
 use crate::util::{Result, abortable_query_execution, spawn_blocking};
 use bytemuck::NoUninit;
 use futures::StreamExt;
@@ -178,14 +180,15 @@ fn tile_request<P: Pixel + NoUninit>(
 }
 
 /// Writes the raster stream of `query_rect` into one file per time step in `out_dir`,
-/// using a `gdalwriter-process` spawned with `worker_config`.
+/// using a `gdalwriter-process` spawned with `worker_config`. Reports each written tile to
+/// `progress_consumer`.
 ///
 /// The files cover the query bounds grown to whole tiles. Invalid pixels are masked, empty tiles are not written.
 ///
 /// # Errors
 /// Fails if the query, the IPC or the writer fails. Files of a failed write may remain in `out_dir`.
 #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
-pub async fn raster_stream_to_files<P, C>(
+pub async fn raster_stream_to_files<P, C, G>(
     out_dir: &Path,
     processor: BoxRasterQueryProcessor<P>,
     query_rect: RasterQueryRectangle,
@@ -194,19 +197,21 @@ pub async fn raster_stream_to_files<P, C>(
     options: GdalWriterOptions,
     worker_config: &WorkerConfig,
     conn_closed: BoxFuture<'_, ()>,
+    progress_consumer: G,
 ) -> Result<WrittenRaster>
 where
     P: Pixel + NoUninit,
     C: QueryContext + 'static,
+    G: ToGeoTiffProgressConsumer + Send,
 {
     let query_abort_trigger = query_ctx.abort_trigger()?;
 
     let result_descriptor = processor.raster_result_descriptor();
     let tile_size = query_ctx.tiling_specification().tile_size_in_pixels;
     let tile_size = [tile_size.axis_size_y(), tile_size.axis_size_x()];
-    let tiling_geo_transform = result_descriptor
-        .tiling_grid_definition(query_ctx.tiling_specification())
-        .tiling_geo_transform();
+    let tiling_grid_definition =
+        result_descriptor.tiling_grid_definition(query_ctx.tiling_specification());
+    let tiling_geo_transform = tiling_grid_definition.tiling_geo_transform();
 
     let file_bounds = snap_to_tiles(query_rect.spatial_bounds(), tile_size);
     let geo_transform = GdalDatasetGeoTransform {
@@ -238,7 +243,11 @@ where
         compression_num_threads: options.compression_num_threads,
     };
 
-    let worker_config = worker_config.clone();
+    let mut worker_config = worker_config.clone();
+    // the writer must not write into the log file of the source worker with the same id;
+    // shortcut: concurrent writers share one file, whose lines may then interleave
+    worker_config.logging.filename_prefix =
+        format!("{}-writer", worker_config.logging.filename_prefix);
     // the guard kills the writer when this future is dropped, which also ends the bridge thread
     let (_writer_guard, sender, receiver) = spawn_blocking(move || {
         spawn_ipc_process::<WriterRequest, WriterResponse>(gdalwriter_path(), &worker_config)
@@ -259,11 +268,18 @@ where
         receiver.recv()
     });
 
+    // per band, as `ToGeoTiffProgress` counts the tiles of the stream
+    let tiles_per_timestep = tiling_grid_definition
+        .generate_data_tiling_strategy()
+        .num_tiles_intersecting_grid_bounds(query_rect.spatial_bounds())
+        * bands.len();
+
     let out_dir = out_dir.to_owned();
     let files =
         abortable_query_execution(
             async move {
                 let mut files: Vec<(TimeInterval, Vec<PathBuf>)> = Vec::new();
+                let mut processed_tiles = 0;
                 let mut tile_stream = processor
                     .raster_query(query_rect.clone(), &query_ctx)
                     .await?;
@@ -273,6 +289,7 @@ where
 
                 while let Some(tile) = tile_stream.next().await {
                     let tile = tile?;
+                    let current_time_step = tile.time;
 
                     if files.last().is_none_or(|(time, _)| *time != tile.time) {
                         let paths = bands
@@ -302,6 +319,15 @@ where
                     {
                         break;
                     }
+
+                    processed_tiles += 1;
+                    progress_consumer
+                        .consume_progress(ToGeoTiffProgress::Processing {
+                            tiles_per_timestep,
+                            current_time_step,
+                            processed_tiles,
+                        })
+                        .await;
                 }
 
                 let _ = tx.send(WriterRequest::Finish).await;
@@ -312,6 +338,13 @@ where
                     .context(error::TokioJoin)?
                     .map_err(|e| Error::GdalWriterProcess { source: e.into() })?
                     .context(error::GdalWriterProcess)?;
+
+                progress_consumer
+                    .consume_progress(ToGeoTiffProgress::Done {
+                        tiles_per_timestep,
+                        processed_tiles,
+                    })
+                    .await;
 
                 Ok(files)
             },
@@ -434,6 +467,7 @@ mod tests {
             },
             &WorkerConfig::default(),
             Box::pin(futures::future::pending()),
+            (),
         )
         .await
         .unwrap()
