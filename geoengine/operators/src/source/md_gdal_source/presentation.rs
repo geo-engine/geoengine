@@ -1,6 +1,6 @@
 use geoengine_datatypes::{
     primitives::{AxisAlignedRectangle, SpatialPartition2D},
-    raster::{GeoTransform, GridBoundingBox2D, GridBounds, GridSize, SpatialGridDefinition},
+    raster::{GeoTransform, GridBoundingBox2D, GridBounds, SpatialGridDefinition},
     util::{NonZeroFiniteF64, PositiveFiniteF64},
 };
 
@@ -59,19 +59,31 @@ impl MdPresentation {
         Ok(())
     }
 
-    /// The transform the raw grid is presented as. The y axis is always north-up.
+    /// The transform the raw grid of `height` rows from row 0 is presented as. The y axis is
+    /// always north-up.
     #[must_use]
     pub fn presented_geo_transform(
         self,
         raw: GdalDatasetGeoTransform,
         height: usize,
     ) -> GeoTransform {
+        self.presented_geo_transform_of_rows(raw, height as f64)
+    }
+
+    /// The presented transform of a raw grid whose rows `y_min..=y_max` add up to
+    /// `y_min + y_max + 1` = `flipped_rows`: a south-up grid is flipped around its own rows, which
+    /// keep their indices.
+    fn presented_geo_transform_of_rows(
+        self,
+        raw: GdalDatasetGeoTransform,
+        flipped_rows: f64,
+    ) -> GeoTransform {
         let origin_x = match self {
             Self::Raw => raw.origin_coordinate.x,
             Self::Wrap180 => presented_west_edge(raw),
         };
         GeoTransform::new_typed(
-            (origin_x, north_edge(raw, height)).into(),
+            (origin_x, north_edge(raw, flipped_rows)).into(),
             raw.x_pixel_size,
             -NonZeroFiniteF64::from(PositiveFiniteF64::from(raw.y_pixel_size.abs())),
         )
@@ -86,10 +98,11 @@ impl MdPresentation {
             x_pixel_size: gt.x_pixel_size().into(),
             y_pixel_size: gt.y_pixel_size().into(),
         };
-        let height = raw.grid_bounds().axis_size_y();
+        let bounds = raw.grid_bounds();
+        let flipped_rows = (bounds.y_min() + bounds.y_max() + 1) as f64;
         SpatialGridDefinition::new(
-            self.presented_geo_transform(raw_gt, height),
-            raw.grid_bounds(),
+            self.presented_geo_transform_of_rows(raw_gt, flipped_rows),
+            bounds,
         )
     }
 
@@ -150,13 +163,15 @@ fn presented_west_edge(raw: GdalDatasetGeoTransform) -> f64 {
     raw.origin_coordinate.x + columns * px
 }
 
-/// The y coordinate of the north edge of the raw grid.
-fn north_edge(raw: GdalDatasetGeoTransform, height: usize) -> f64 {
+/// The y coordinate of the presented origin: the raw origin for a north-up grid, else the raw
+/// origin moved by `flipped_rows` (the rows from 0, see
+/// [`MdPresentation::presented_geo_transform_of_rows`]).
+fn north_edge(raw: GdalDatasetGeoTransform, flipped_rows: f64) -> f64 {
     let dy = f64::from(raw.y_pixel_size);
     if dy < 0.0 {
         raw.origin_coordinate.y
     } else {
-        raw.origin_coordinate.y + height as f64 * dy.abs()
+        raw.origin_coordinate.y + flipped_rows * dy
     }
 }
 
@@ -180,8 +195,8 @@ fn wrap_read_advises(
     let col0 = lattice_x(gt.origin_coordinate.x);
     let presented_start = lattice_x(presented_west_edge(gt));
     let ady = f64::from(gt.y_pixel_size).abs();
-    let row0 =
-        ((tile_origin.origin_coordinate.y - north_edge(gt, raw.height)) / ady).round() as isize;
+    let row0 = ((tile_origin.origin_coordinate.y - north_edge(gt, raw.height as f64)) / ady).round()
+        as isize;
 
     let t_min = tile_bounds.min_index();
     let t_max = tile_bounds.max_index();
@@ -380,6 +395,30 @@ mod tests {
         let presented = MdPresentation::Wrap180.presented_grid(&raw);
         assert!((presented.geo_transform().origin_coordinate().x + 180.).abs() < f64::EPSILON);
         assert_eq!(presented.grid_bounds(), raw.grid_bounds());
+    }
+
+    #[test]
+    fn it_presents_a_south_up_grid_with_its_own_north_edge() {
+        // raw rows -4..=3 span y -12..4 (dy = +2), so the north edge is 4
+        let raw = SpatialGridDefinition::new(
+            GeoTransform::new_unchecked((0., -4.).into(), 1., 2.),
+            GridBoundingBox2D::new_unchecked([-4, 0], [3, 9]),
+        );
+        let presented = MdPresentation::Raw.presented_grid(&raw);
+        assert_eq!(presented.grid_bounds(), raw.grid_bounds());
+        assert_eq!(presented.spatial_partition(), raw.spatial_partition());
+        assert!((presented.geo_transform().y_pixel_size().get() + 2.).abs() < f64::EPSILON);
+
+        // from row 0, the north edge is `height` rows from the origin, as for a single file
+        let raw = SpatialGridDefinition::new(
+            GeoTransform::new_unchecked((0., -8.).into(), 1., 1.),
+            GridBoundingBox2D::new_unchecked([0, 0], [7, 9]),
+        );
+        let presented = MdPresentation::Raw.presented_grid(&raw);
+        assert_eq!(
+            presented.geo_transform().origin_coordinate(),
+            (0., 0.).into()
+        );
     }
 
     #[test]
