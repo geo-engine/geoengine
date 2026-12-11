@@ -12,6 +12,7 @@
                         [processingGraph]="layer.workflowId"
                         [symbology]="$any(layer.symbology)"
                         [isVisible]="layer.isVisible"
+                        [data]="vectorData(layer.id)"
                         (mapRedraw)="map.layerForcesRedraw()"
                     />
                 }

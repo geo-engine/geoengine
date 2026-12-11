@@ -10,7 +10,7 @@ import {
     signal,
     viewChild,
 } from '@angular/core';
-import {UserService} from '@geoengine/common';
+import {UserService, VectorData} from '@geoengine/common';
 import {
     CoreModule,
     LayoutService,
@@ -96,6 +96,12 @@ export class MainComponent implements OnInit {
     /** The children over the map, e.g., the map info with its scale line, use the map already in their first change detection */
     ngOnInit(): void {
         this.mapService.registerMapComponent(this.mapComponent());
+    }
+
+    /** The features of a vector layer of the project, `undefined` while they load */
+    protected vectorData(layerId: string): VectorData | undefined {
+        const data = this.projectService.layerState(layerId)?.data();
+        return data instanceof VectorData ? data : undefined;
     }
 
     /** `Esc` ends the map mode, unless another element, e.g., a dialog, handled it */

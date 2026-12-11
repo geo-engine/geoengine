@@ -57,7 +57,6 @@ import {LayerCollectionSelectionComponent} from './layer-collections/layer-colle
 import {LayerListElementComponent} from './layers/layer-list/layer-list-element/layer-list-element.component';
 import {LayerListMenuComponent} from './layers/layer-list/layer-list-menu/layer-list-menu.component';
 import {LayerListComponent} from './layers/layer-list/layer-list.component';
-import {RasterLegendViewComponent} from './layers/legend/legend-raster/raster-legend-view.component';
 import {RasterLegendComponent} from './layers/legend/legend-raster/raster-legend.component';
 import {VectorLegendComponent} from './layers/legend/legend-vector/vector-legend.component';
 import {RenameLayerComponent} from './layers/rename-layer/rename-layer.component';
@@ -277,7 +276,6 @@ const CORE_COMPONENT_IMPORTS = [
     OperatorDialogContainerComponent,
     OperatorOutputNameComponent,
     RasterLegendComponent,
-    RasterLegendViewComponent,
     PanelHeaderComponent,
     WorkspaceSettingsComponent,
 ];

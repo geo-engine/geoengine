@@ -9,7 +9,7 @@ import {
     selectBands,
     selectRgbChannels,
     unifyDecimals,
-} from './raster-legend-view.component';
+} from './raster-legend.component';
 
 describe('RasterLegend', () => {
     it('calculateNumberPipeParameters', () => {

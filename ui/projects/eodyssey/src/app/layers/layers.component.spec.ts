@@ -6,8 +6,9 @@ import View from 'ol/View';
 import {beforeEach, describe, expect, it, type Mock, vi} from 'vitest';
 import type {CollectionItem} from '@geoengine/api-client';
 import {LAYER_DB_ROOT_COLLECTION_ID, LayersService, Time, TimeStepDuration} from '@geoengine/common';
-import {FootprintsService, MapService, ProjectService} from '@geoengine/core';
+import {FootprintsService, MapService, MapState} from '@geoengine/core';
 import {APP_CONFIG_DEFAULTS, AppConfig} from '../app-config.service';
+import {MapStateService} from '../map-state.service';
 import {formatDate} from './format-date';
 import {LayersComponent} from './layers.component';
 import {EOdysseyLayerService} from './layers.service';
@@ -198,8 +199,9 @@ describe('LayersComponent', () => {
                 },
                 EOdysseyLayerService,
                 MapService,
+                {provide: MapState, useExisting: MapStateService},
                 {
-                    provide: ProjectService,
+                    provide: MapStateService,
                     useValue: {
                         time: signal(new Time(new Date('2026-04-01T00:00:00Z'))),
                         timeStepDuration: signal<TimeStepDuration>({durationAmount: 1, durationUnit: 'month'}),
@@ -290,6 +292,67 @@ describe('LayersComponent', () => {
             Promise.resolve({items: (pages[key] ?? []).slice(offset, offset + limit)}),
         );
     }
+
+    describe('with a start selection, e.g. from the URL', () => {
+        it('selects its data source in its own category and shows its preset', async () => {
+            mockInitialSelectionCatalogue();
+            eodysseyLayerService.requestStartSelection({source: 'clmsFirst', preset: 'Alternate'});
+            fixture.detectChanges();
+            await fixture.whenStable();
+
+            expect(eodysseyLayerService.selectedCategory()?.key).toBe('land');
+            expect(eodysseyLayerService.selectedDataSource()?.key).toBe('clmsFirst');
+            await vi.waitFor(() => expect(eodysseyLayerService.appliedPresetKey()).toBe('Alternate'));
+            expect(eodysseyLayerService.appliedDataSource()?.key).toBe('clmsFirst');
+        });
+
+        it('falls back to the default selection for keys that are not in the catalogue', async () => {
+            mockInitialSelectionCatalogue();
+            eodysseyLayerService.requestStartSelection({source: 'gone', preset: 'gone'});
+            fixture.detectChanges();
+            await fixture.whenStable();
+
+            expect(eodysseyLayerService.selectedDataSource()?.key).toBe('dataset');
+            await vi.waitFor(() => expect(eodysseyLayerService.appliedPresetKey()).toBe('Default'));
+        });
+
+        it('gives way to what the user selects afterwards', async () => {
+            mockInitialSelectionCatalogue();
+            eodysseyLayerService.requestStartSelection({source: 'clmsFirst', preset: 'Alternate'});
+            fixture.detectChanges();
+            await fixture.whenStable();
+            await vi.waitFor(() => expect(eodysseyLayerService.appliedPresetKey()).toBe('Alternate'));
+
+            eodysseyLayerService.setSelectedDataSource('decoy');
+            fixture.detectChanges();
+            await fixture.whenStable();
+
+            expect(eodysseyLayerService.selectedDataSource()?.key).toBe('decoy');
+            await vi.waitFor(() => expect(eodysseyLayerService.appliedPresetKey()).toBe('Default'));
+        });
+
+        it('starts with the visualization hidden for a data source without a preset, as a hidden one is shared', async () => {
+            mockInitialSelectionCatalogue();
+            eodysseyLayerService.requestStartSelection({source: 'clmsFirst'});
+            fixture.detectChanges();
+            await fixture.whenStable();
+
+            expect(eodysseyLayerService.selectedDataSource()?.key).toBe('clmsFirst');
+            expect(eodysseyLayerService.shown()).toBe('none');
+            await vi.waitFor(() => expect(eodysseyLayerService.currentPresets().length).toBeGreaterThan(0));
+            expect(eodysseyLayerService.appliedPresetKey()).toBeUndefined();
+        });
+
+        it('takes the preset only for its own data source, not for the one that replaces an unknown data source', async () => {
+            mockInitialSelectionCatalogue();
+            eodysseyLayerService.requestStartSelection({source: 'gone', preset: 'Alternate'});
+            fixture.detectChanges();
+            await fixture.whenStable();
+
+            expect(eodysseyLayerService.selectedDataSource()?.key).toBe('dataset');
+            await vi.waitFor(() => expect(eodysseyLayerService.appliedPresetKey()).toBe('Default'));
+        });
+    });
 
     it('preselects the named category and source, then their first variant and preset, using server-provided ids', async () => {
         mockInitialSelectionCatalogue();
@@ -434,21 +497,21 @@ describe('LayersComponent', () => {
             footprints.calendarStartView.set(view);
         };
 
-        it('selects the month and closes the picker for a time step of months', async () => {
+        it('selects the month and closes the picker for a time step of months', () => {
             startView('year');
             picker.close.mockClear();
 
-            await fixture.componentInstance.selectCoarseUnit(new Date(2026, 2, 1), 'year', picker as unknown as MatDatepicker<Date>);
+            fixture.componentInstance.selectCoarseUnit(new Date(2026, 2, 1), 'year', picker as unknown as MatDatepicker<Date>);
 
             expect(picker.close).toHaveBeenCalledOnce();
             expect(setTime).toHaveBeenCalledWith(new Time(new Date(Date.UTC(2026, 2, 1))));
         });
 
-        it('leaves the picker open for a time step of days, so a day can still be picked', async () => {
+        it('leaves the picker open for a time step of days, so a day can still be picked', () => {
             startView('month');
             picker.close.mockClear();
 
-            await fixture.componentInstance.selectCoarseUnit(new Date(2026, 2, 1), 'year', picker as unknown as MatDatepicker<Date>);
+            fixture.componentInstance.selectCoarseUnit(new Date(2026, 2, 1), 'year', picker as unknown as MatDatepicker<Date>);
 
             expect(picker.close).not.toHaveBeenCalled();
             expect(setTime).not.toHaveBeenCalled();
@@ -726,7 +789,7 @@ describe('LayersComponent', () => {
             expect(label('backwards')).toBe('Earlier');
 
             setTime.mockClear();
-            await fixture.componentInstance.timeBackwards();
+            fixture.componentInstance.timeBackwards();
             expect(setTime).toHaveBeenCalledWith(new Time(Date.UTC(2026, 2, 31)));
         });
 
@@ -749,7 +812,7 @@ describe('LayersComponent', () => {
             expect(button('backwards').disabled).toBe(true);
             expect(button('forward').disabled).toBe(false);
             setTime.mockClear();
-            await fixture.componentInstance.timeBackwards();
+            fixture.componentInstance.timeBackwards();
             expect(setTime).not.toHaveBeenCalled();
         });
 
@@ -786,7 +849,7 @@ describe('LayersComponent', () => {
             expect(button('backwards').disabled).toBe(true);
             expect(button('forward').disabled).toBe(true);
             setTime.mockClear();
-            await fixture.componentInstance.timeBackwards();
+            fixture.componentInstance.timeBackwards();
             expect(setTime).not.toHaveBeenCalled();
 
             // the same until the metadata of the new layer tells the time of its data
@@ -802,24 +865,24 @@ describe('LayersComponent', () => {
             expect(button('forward').textContent).toContain('1 day on');
         });
 
-        it('goes to the next date with data', async () => {
+        it('goes to the next date with data', () => {
             footprints().time.set(new Time(Date.UTC(2026, 3, 1)));
             footprints().dateWithData.mockImplementation((direction: number) =>
                 direction === 1 ? new Time(Date.UTC(2026, 3, 17)) : undefined,
             );
             setTime.mockClear();
 
-            await fixture.componentInstance.timeForward();
+            fixture.componentInstance.timeForward();
 
             expect(setTime).toHaveBeenCalledWith(new Time(Date.UTC(2026, 3, 17)));
         });
 
-        it('steps by the time step when no date with data is known', async () => {
+        it('steps by the time step when no date with data is known', () => {
             footprints().time.set(new Time(Date.UTC(2026, 3, 1)));
             footprints().dateWithData.mockReturnValue(undefined);
             setTime.mockClear();
 
-            await fixture.componentInstance.timeBackwards();
+            fixture.componentInstance.timeBackwards();
 
             expect(setTime).toHaveBeenCalledOnce();
         });

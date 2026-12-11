@@ -25,9 +25,10 @@ import {
     SpatialReference,
     UserService,
 } from '@geoengine/common';
-import {CoreConfig, MapService, ProjectService} from '@geoengine/core';
+import {CoreConfig, MapService, MapState} from '@geoengine/core';
 import {DataSourceLayer} from '../layers/data-sources';
 import {EOdysseyLayerService} from '../layers/layers.service';
+import {MapStateService} from '../map-state.service';
 import {ComputeComponent} from './compute.component';
 
 describe('ComputeComponent', () => {
@@ -112,7 +113,8 @@ describe('ComputeComponent', () => {
                 },
                 {provide: NotificationService, useValue: {error: vi.fn()}},
                 {provide: PlotsService, useValue: {}},
-                {provide: ProjectService, useValue: {time: signal(undefined)}},
+                {provide: MapStateService, useValue: {time: signal(undefined)}},
+                {provide: MapState, useExisting: MapStateService},
                 {provide: CoreConfig, useValue: {PLOTS: {THEME: 'excel'}}},
                 {provide: CommonConfig, useExisting: CoreConfig},
                 {provide: UserService, useValue: {getSessionToken: vi.fn()}},

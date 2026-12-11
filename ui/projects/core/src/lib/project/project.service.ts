@@ -45,8 +45,10 @@ import {
     ToDict,
     UUID,
 } from '@geoengine/common';
-import {CoreConfig} from '../config.service';
+import {CoreConfig, CoreConfigStructure} from '../config.service';
+import {FeatureSelection, MapState} from '../map/map-state';
 import {MapService} from '../map/map.service';
+import {QueryAbortSignals, QueryConditions} from '../map/query-abort-signals';
 import type {TileLoadState} from '../map/tile-loader';
 import {SpatialReferenceService} from '../spatial-references/spatial-reference.service';
 import {optionalEquals} from '../util/equality';
@@ -57,13 +59,7 @@ import {LayerState, LayerStateContext, ProjectLayerState} from './project-layer-
 import {PlotState, PlotStateContext, ProjectPlotState} from './project-plot-state';
 import {Project} from './project.model';
 
-export type FeatureId = string | number;
-
-export interface FeatureSelection {
-    feature?: FeatureId;
-    /** The layer of the feature, if known */
-    layerId?: string;
-}
+export type {FeatureId, FeatureSelection} from '../map/map-state';
 
 /** The changes of a project that `changeProjectConfig` stores */
 interface ProjectChanges {
@@ -86,31 +82,46 @@ interface TemporaryProject {
     readonly sessionToken: UUID;
 }
 
-/** What the queries of the layers depend on: when one of them changes, the running queries are obsolete */
-interface QueryConditions {
-    readonly time?: Time;
-    readonly spatialReference?: SpatialReference;
-    readonly sessionToken?: string;
+/**
+ * The time of a configured default, see `DEFAULTS.PROJECT.TIME`: an instant, or a range if the config allows ranges.
+ * Throws for a time that is no valid one, since that is an error of the deployment.
+ */
+export function defaultTime(config: CoreConfigStructure): Time {
+    const timeConfig = config.DEFAULTS.PROJECT.TIME;
+    if (typeof timeConfig === 'string') {
+        const time = new Time(timeConfig);
+        if (!time.start.isValid()) {
+            throw new Error(`The configured default time is invalid: ${timeConfig}`);
+        }
+        return time;
+    }
+
+    const isRange = config.TIME.ALLOW_RANGES && timeConfig.end;
+    const time = isRange ? new Time(timeConfig.start, timeConfig.end) : new Time(timeConfig.start, timeConfig.start);
+    if (!time.start.isValid() || (isRange && (!time.end.isValid() || time.end.isBefore(time.start)))) {
+        throw new Error(`The configured default time range is invalid: ${timeConfig.start} – ${timeConfig.end ?? ''}`);
+    }
+    return time;
 }
 
-/** The queries of a layer under the same conditions, which `abortController` aborts together */
-interface LayerQueries {
-    readonly conditions: QueryConditions;
-    readonly abortController: AbortController;
-}
-
-/** Why the queries under `issued` are obsolete under `current`, or `undefined` if they are not */
-function obsoleteQueriesReason(issued: QueryConditions, current: QueryConditions): string | undefined {
-    if (!optionalEquals((a: Time, b: Time) => a.isSame(b))(issued.time, current.time)) {
-        return 'time changed';
+/** The time step of a configured default, see `DEFAULTS.PROJECT.TIMESTEP` */
+export function defaultTimeStepDuration(timeStep: CoreConfigStructure['DEFAULTS']['PROJECT']['TIMESTEP']): TimeStepDuration {
+    switch (timeStep) {
+        case '15 minutes':
+            return {durationAmount: 15, durationUnit: 'minutes'};
+        case '1 hour':
+            return {durationAmount: 1, durationUnit: 'hour'};
+        case '1 day':
+            return {durationAmount: 1, durationUnit: 'day'};
+        case '1 month':
+            return {durationAmount: 1, durationUnit: 'month'};
+        case '6 months':
+            return {durationAmount: 6, durationUnit: 'months'};
+        case '1 year':
+            return {durationAmount: 1, durationUnit: 'year'};
+        default:
+            return {durationAmount: 1, durationUnit: 'month'};
     }
-    if (issued.sessionToken !== current.sessionToken) {
-        return 'session changed';
-    }
-    if (!optionalEquals((a: SpatialReference, b: SpatialReference) => a.equals(b))(issued.spatialReference, current.spatialReference)) {
-        return 'spatial reference changed';
-    }
-    return undefined;
 }
 
 const NO_LAYERS: Array<Layer> = [];
@@ -121,7 +132,7 @@ const NO_PLOTS: Array<Plot> = [];
  * All layers, plots, and provenance are registered with the ProjectService.
  */
 @Injectable()
-export class ProjectService implements OnDestroy {
+export class ProjectService implements MapState, OnDestroy {
     protected config = inject(CoreConfig);
     protected notificationService = inject(NotificationService);
     protected mapService = inject(MapService);
@@ -189,7 +200,7 @@ export class ProjectService implements OnDestroy {
         sessionToken: this.sessionToken(),
     }));
     /** The running queries of each layer, see `createQueryAbortSignal` */
-    private readonly layerQueries = new Map<string, LayerQueries>();
+    private readonly queryAbortSignals = new QueryAbortSignals(this.queryConditions);
 
     /** The temporary project of the current session, see `CREATE_TEMPORARY_PROJECT_AT_STARTUP` */
     private temporaryProject?: TemporaryProject;
@@ -237,20 +248,6 @@ export class ProjectService implements OnDestroy {
 
             untracked(() => void this.startSession(session));
         });
-
-        // aborts the running queries as soon as their conditions change, and not only when the next query starts
-        effect(() => {
-            const conditions = this.queryConditions();
-            untracked(() => {
-                for (const [layerId, queries] of this.layerQueries) {
-                    const reason = obsoleteQueriesReason(queries.conditions, conditions);
-                    if (reason) {
-                        queries.abortController.abort(reason);
-                        this.layerQueries.delete(layerId);
-                    }
-                }
-            });
-        });
     }
 
     ngOnDestroy(): void {
@@ -267,29 +264,7 @@ export class ProjectService implements OnDestroy {
      */
     async createDefaultProject(projectName?: string): Promise<Project> {
         const name = projectName ?? this.config.DEFAULTS.PROJECT.NAME;
-        const timeConfig = this.config.DEFAULTS.PROJECT.TIME;
-        let time: Time;
-        if (typeof timeConfig === 'string') {
-            time = new Time(timeConfig);
-
-            if (!time.start.isValid()) {
-                throw new Error(
-                    // eslint-disable-next-line @typescript-eslint/restrict-plus-operands, @typescript-eslint/no-base-to-string
-                    "Couldn't create default project because the configured start time is invalid:" + this.config.DEFAULTS.PROJECT.TIME,
-                );
-            }
-        } else {
-            const timeConfigDict = timeConfig;
-            const isRange = this.config.TIME.ALLOW_RANGES && timeConfigDict.end;
-            time = isRange ? new Time(timeConfigDict.start, timeConfigDict.end) : new Time(timeConfigDict.start, timeConfigDict.start);
-
-            if (!time.start.isValid() || (isRange && (!time.end.isValid() || time.end.isBefore(time.start)))) {
-                throw new Error(
-                    // eslint-disable-next-line @typescript-eslint/restrict-plus-operands, @typescript-eslint/no-base-to-string
-                    "Couldn't create default project because the configured time range is invalid:" + this.config.DEFAULTS.PROJECT.TIME,
-                );
-            }
-        }
+        const time = defaultTime(this.config);
 
         const timeStepDuration = this.getDefaultTimeStep();
 
@@ -653,20 +628,7 @@ export class ProjectService implements OnDestroy {
      * Its reason is the condition that made the queries obsolete, e.g. `'time changed'`, for diagnostics.
      */
     createQueryAbortSignal(layerId: string): AbortSignal {
-        const conditions = untracked(this.queryConditions);
-        const queries = this.layerQueries.get(layerId);
-        if (queries) {
-            // the conditions may have changed before the effect that aborts the queries ran
-            const reason = obsoleteQueriesReason(queries.conditions, conditions);
-            if (!reason) {
-                return queries.abortController.signal;
-            }
-            queries.abortController.abort(reason);
-        }
-
-        const abortController = new AbortController();
-        this.layerQueries.set(layerId, {conditions, abortController});
-        return abortController.signal;
+        return this.queryAbortSignals.create(layerId);
     }
 
     /** Sets the starting project of a new session, unless a newer session started meanwhile */
@@ -848,8 +810,7 @@ export class ProjectService implements OnDestroy {
         for (const layerId of layerIds) {
             layerStates.get(layerId)?.destroy();
             layerStates.delete(layerId);
-            this.layerQueries.get(layerId)?.abortController.abort('layer removed');
-            this.layerQueries.delete(layerId);
+            this.queryAbortSignals.abortLayer(layerId, 'layer removed');
         }
         this.layerStates.set(layerStates);
     }
@@ -872,22 +833,7 @@ export class ProjectService implements OnDestroy {
     }
 
     private getDefaultTimeStep(): TimeStepDuration {
-        switch (this.config.DEFAULTS.PROJECT.TIMESTEP) {
-            case '15 minutes':
-                return {durationAmount: 15, durationUnit: 'minutes'};
-            case '1 hour':
-                return {durationAmount: 1, durationUnit: 'hour'};
-            case '1 day':
-                return {durationAmount: 1, durationUnit: 'day'};
-            case '1 month':
-                return {durationAmount: 1, durationUnit: 'month'};
-            case '6 months':
-                return {durationAmount: 6, durationUnit: 'months'};
-            case '1 year':
-                return {durationAmount: 1, durationUnit: 'year'};
-            default:
-                return {durationAmount: 1, durationUnit: 'month'};
-        }
+        return defaultTimeStepDuration(this.config.DEFAULTS.PROJECT.TIMESTEP);
     }
 
     /**

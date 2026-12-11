@@ -1,21 +1,36 @@
 import {signal, WritableSignal} from '@angular/core';
 import {ComponentFixture, TestBed} from '@angular/core/testing';
+import OlFeature from 'ol/Feature';
+import OlPoint from 'ol/geom/Point';
 import ImageTile from 'ol/ImageTile';
 import {FrameState} from 'ol/Map';
 import {fromLonLat, get as getProjection} from 'ol/proj';
 import ReprojTile from 'ol/reproj/Tile';
 import OGCMapTile from 'ol/source/OGCMapTile';
+import TileWMS from 'ol/source/TileWMS';
 import Tile from 'ol/Tile';
 import TileQueue, {getTilePriority} from 'ol/TileQueue';
 import TileState from 'ol/TileState';
 import View from 'ol/View';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
-import {NotificationService, SpatialReference, Time} from '@geoengine/common';
+import {
+    BLACK,
+    ColorBreakpoint,
+    LinearGradient,
+    NotificationService,
+    RasterSymbology,
+    SingleBandRasterColorizer,
+    SpatialReference,
+    Time,
+    VectorData,
+    WHITE,
+} from '@geoengine/common';
 import {CoreConfig, DEFAULT_CORE_CONFIG} from '../config.service';
-import {ProjectService} from '../project/project.service';
 import {SpatialReferenceService} from '../spatial-references/spatial-reference.service';
-import {OlOgcApiMapTileLayerComponent} from './map-layer.component';
+import {OlOgcApiMapTileLayerComponent, OlVectorLayerComponent, OlWmsLayerComponent} from './map-layer.component';
+import {MapState} from './map-state';
 import {MapService} from './map.service';
+import {TileLoadState} from './tile-loader';
 
 /** Exercise the native renderer's protected queue-building step without drawing a canvas. */
 interface TileEnqueuer {
@@ -46,7 +61,7 @@ describe('OGC map tile resolution cutoff', () => {
     let view: View;
     let source: OGCMapTile;
     let tileRequests: AbortSignal[];
-    /** The reasons that abort the signals of `ProjectService.createQueryAbortSignal`, e.g. `time changed` when a date is picked. */
+    /** The reasons that abort the signals of `MapState.createQueryAbortSignal`, e.g. `time changed` when a date is picked. */
     /** The query abort signals handed out since the last abort */
     let queryAborts: Array<AbortController>;
     /** What the app passes as `holdRequests`, e.g. while a picked date waits. */
@@ -143,7 +158,7 @@ describe('OGC map tile resolution cutoff', () => {
                 MapService,
                 {provide: CoreConfig, useValue: {...DEFAULT_CORE_CONFIG, ogcApiBaseUrl: 'https://tiles.test/ogc'}},
                 {
-                    provide: ProjectService,
+                    provide: MapState,
                     useValue: {
                         createQueryAbortSignal: (): AbortSignal => {
                             const controller = new AbortController();
@@ -655,7 +670,7 @@ describe('OGC map tile projection switching', () => {
             providers: [
                 MapService,
                 {provide: CoreConfig, useValue: {...DEFAULT_CORE_CONFIG, ogcApiBaseUrl: 'https://example.com/ogc'}},
-                {provide: ProjectService, useValue: {createQueryAbortSignal: vi.fn().mockReturnValue(new AbortController().signal)}},
+                {provide: MapState, useValue: {createQueryAbortSignal: vi.fn().mockReturnValue(new AbortController().signal)}},
                 {provide: NotificationService, useValue: {error: vi.fn()}},
                 {provide: SpatialReferenceService, useValue: {getSpatialReferenceSpecification: vi.fn().mockResolvedValue(undefined)}},
             ],
@@ -775,5 +790,161 @@ describe('OGC map tile projection switching', () => {
         const restoredSource = await readySource();
         expect(restoredSource).not.toBe(nativeSource);
         expect(restoredSource.getProjection()?.getCode()).toContain('3857');
+    });
+});
+
+describe('vector layer data', () => {
+    let fixture: ComponentFixture<OlVectorLayerComponent>;
+    const time = new Time(new Date('2026-04-01T00:00:00Z'));
+    const spatialReference = new SpatialReference('EPSG:3857');
+
+    function vectorData(...coordinates: Array<[number, number]>): VectorData {
+        return new VectorData(
+            time,
+            spatialReference,
+            coordinates.map((coordinate) => new OlFeature(new OlPoint(coordinate))),
+            [0, 0, 1, 1],
+        );
+    }
+
+    beforeEach(async () => {
+        await TestBed.configureTestingModule({
+            imports: [OlVectorLayerComponent],
+            providers: [
+                {provide: CoreConfig, useValue: DEFAULT_CORE_CONFIG},
+                {provide: MapState, useValue: {}},
+            ],
+        }).compileComponents();
+        fixture = TestBed.createComponent(OlVectorLayerComponent);
+        fixture.componentRef.setInput('layerId', 'layer');
+    });
+
+    afterEach(() => fixture.destroy());
+
+    function features(): number {
+        return fixture.componentInstance.mapLayer.getSource()!.getFeatures().length;
+    }
+
+    it('shows the features of its data input and keeps them while the next data loads', async () => {
+        const dataLoaded = vi.fn();
+        fixture.componentInstance.dataLoaded.subscribe(dataLoaded);
+
+        fixture.componentRef.setInput('data', vectorData([0, 0], [1, 1]));
+        await fixture.whenStable();
+        expect(features()).toBe(2);
+        expect(dataLoaded).toHaveBeenCalledTimes(1);
+
+        fixture.componentRef.setInput('data', undefined);
+        await fixture.whenStable();
+        expect(features()).toBe(2);
+
+        fixture.componentRef.setInput('data', vectorData([0, 0]));
+        await fixture.whenStable();
+        expect(features()).toBe(1);
+        expect(dataLoaded).toHaveBeenCalledTimes(2);
+    });
+});
+
+describe('WMS layer inputs', () => {
+    let fixture: ComponentFixture<OlWmsLayerComponent>;
+    let queryAborts: Array<AbortController>;
+    let tileRequests: Array<AbortSignal>;
+    const symbology = new RasterSymbology(
+        1,
+        new SingleBandRasterColorizer(
+            0,
+            new LinearGradient([new ColorBreakpoint(0, BLACK), new ColorBreakpoint(1, WHITE)], BLACK, BLACK, BLACK),
+        ),
+    );
+
+    function source(): TileWMS {
+        return fixture.componentInstance.mapLayer.getSource()!;
+    }
+
+    beforeEach(async () => {
+        queryAborts = [];
+        tileRequests = [];
+        vi.stubGlobal(
+            'fetch',
+            vi.fn((_url: string, init: RequestInit) => {
+                tileRequests.push(init.signal!);
+                return new Promise((_resolve, reject) => {
+                    init.signal!.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')));
+                });
+            }),
+        );
+        await TestBed.configureTestingModule({
+            imports: [OlWmsLayerComponent],
+            providers: [
+                {provide: CoreConfig, useValue: {...DEFAULT_CORE_CONFIG, wmsBaseUrl: 'https://wms.test'}},
+                {
+                    provide: MapState,
+                    useValue: {
+                        createQueryAbortSignal: (): AbortSignal => {
+                            const controller = new AbortController();
+                            queryAborts.push(controller);
+                            return controller.signal;
+                        },
+                    },
+                },
+                {provide: NotificationService, useValue: {error: (): void => undefined}},
+            ],
+        }).compileComponents();
+        fixture = TestBed.createComponent(OlWmsLayerComponent);
+        for (const [key, value] of Object.entries({
+            layerId: 'layer',
+            processingGraph: 'graph',
+            sessionToken: 'token',
+            symbology,
+            spatialReference: new SpatialReference('EPSG:3857'),
+            time: new Time(new Date('2026-04-01T00:00:00Z')),
+        })) {
+            fixture.componentRef.setInput(key, value);
+        }
+        await fixture.whenStable();
+    });
+
+    afterEach(() => {
+        fixture.destroy();
+        vi.restoreAllMocks();
+        vi.unstubAllGlobals();
+    });
+
+    it('requests the time of its input and keeps the source when only the time changes', async () => {
+        const initialSource = source();
+        expect((initialSource.getParams() as Record<string, unknown>)['time']).toBe('2026-04-01T00:00:00.000Z');
+
+        fixture.componentRef.setInput('time', new Time(new Date('2026-05-01T00:00:00Z')));
+        await fixture.whenStable();
+
+        expect(source()).toBe(initialSource);
+        expect((source().getParams() as Record<string, unknown>)['time']).toBe('2026-05-01T00:00:00.000Z');
+    });
+
+    it('replaces the source for a new projection, but not for the same projection again', async () => {
+        const initialSource = source();
+
+        fixture.componentRef.setInput('spatialReference', new SpatialReference('EPSG:3857'));
+        await fixture.whenStable();
+        expect(source()).toBe(initialSource);
+
+        fixture.componentRef.setInput('spatialReference', new SpatialReference('EPSG:4326'));
+        await fixture.whenStable();
+        expect(source()).not.toBe(initialSource);
+        expect(source().getProjection()?.getCode()).toBe('EPSG:4326');
+    });
+
+    it('reports its load state and stops loading once the queries of the layer are obsolete', async () => {
+        const loadStates: Array<TileLoadState> = [];
+        fixture.componentInstance.loadState.subscribe((state) => loadStates.push(state));
+
+        const tile = source().getTile(0, 0, 0, 1, getProjection('EPSG:3857')!) as ImageTile;
+        tile.load();
+        await vi.waitFor(() => expect(tileRequests).toHaveLength(1));
+        expect(loadStates).toContain('loading');
+
+        queryAborts.forEach((controller) => controller.abort('time changed'));
+        await vi.waitFor(() => expect(tileRequests[0].aborted).toBe(true));
+        await vi.waitFor(() => expect(loadStates.at(-1)).not.toBe('loading'));
     });
 });

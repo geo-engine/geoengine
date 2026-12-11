@@ -1,22 +1,20 @@
 import {A11yModule} from '@angular/cdk/a11y';
 import {ChangeDetectionStrategy, Component, DestroyRef, computed, effect, inject, linkedSignal, resource, untracked} from '@angular/core';
+import {MatButtonModule} from '@angular/material/button';
 import {MatCalendarView, MatDatepicker, MatDatepickerInputEvent, MatDatepickerModule} from '@angular/material/datepicker';
 import {MatFormFieldModule} from '@angular/material/form-field';
+import {MatIconModule} from '@angular/material/icon';
+import {MatInputModule} from '@angular/material/input';
 import {MatListModule} from '@angular/material/list';
 import {MatProgressBarModule} from '@angular/material/progress-bar';
 import {MatProgressSpinnerModule} from '@angular/material/progress-spinner';
 import {MatSelectModule} from '@angular/material/select';
 import {MatSlideToggleModule} from '@angular/material/slide-toggle';
+import {MatTooltipModule} from '@angular/material/tooltip';
 import {TimeStepFootprintStatus} from '@geoengine/api-client';
 import {LayersService, RasterColorizer, RasterLayer, RasterLayerMetadata, RasterSymbology, Time} from '@geoengine/common';
-import {
-    CoreModule,
-    FootprintCalendarHeaderComponent,
-    FootprintsService,
-    ProjectService,
-    RasterLegendViewComponent,
-    stepContains,
-} from '@geoengine/core';
+import {FootprintCalendarHeaderComponent, FootprintsService, RasterLegendComponent, stepContains} from '@geoengine/core';
+import {MapStateService} from '../map-state.service';
 import {DataSourceNavigationComponent} from './data-source-navigation.component';
 import {formatDate} from './format-date';
 import {EOdysseyLayerService} from './layers.service';
@@ -273,7 +271,7 @@ const STRIP_DATES = 15;
                     <span class="legend-error">Failed to load legend</span>
                 } @else if (legend(); as legend) {
                     <span class="legend-layer-name" [matTooltip]="legend.layer.name">{{ legend.layer.name }}</span>
-                    <geoengine-raster-legend-view [layer]="legend.layer" [metadata]="legend.metadata" />
+                    <geoengine-raster-legend [layer]="legend.layer" [metadata]="legend.metadata" />
                 }
             </section>
         }
@@ -687,20 +685,23 @@ const STRIP_DATES = 15;
     ],
     imports: [
         A11yModule,
-        CoreModule,
+        MatButtonModule,
         MatDatepickerModule,
         MatFormFieldModule,
+        MatIconModule,
+        MatInputModule,
         MatListModule,
         MatSelectModule,
         MatProgressBarModule,
         MatProgressSpinnerModule,
         MatSlideToggleModule,
-        RasterLegendViewComponent,
+        MatTooltipModule,
+        RasterLegendComponent,
         DataSourceNavigationComponent,
     ],
 })
 export class LayersComponent {
-    readonly projectService = inject(ProjectService);
+    readonly mapState = inject(MapStateService);
     readonly eodysseyLayerService = inject(EOdysseyLayerService);
     readonly footprintsService = inject(FootprintsService);
     readonly footprintCalendarHeader = FootprintCalendarHeaderComponent;
@@ -859,7 +860,7 @@ export class LayersComponent {
                 if (!pending.silently) {
                     this.eodysseyLayerService.dateMoved.set({from: time, to: outside.step.time.start, direction: outside.direction});
                 }
-                void this.projectService.setTime(new Time(outside.step.time.start));
+                this.mapState.setTime(new Time(outside.step.time.start));
             });
         });
     }
@@ -876,12 +877,12 @@ export class LayersComponent {
         this.shown.set(presetKey ? 'preset' : 'none');
     }
 
-    async timeForward(): Promise<void> {
-        await this.stepTime(1);
+    timeForward(): void {
+        this.stepTime(1);
     }
 
-    async timeBackwards(): Promise<void> {
-        await this.stepTime(-1);
+    timeBackwards(): void {
+        this.stepTime(-1);
     }
 
     /**
@@ -928,9 +929,9 @@ export class LayersComponent {
         return {time: stepped, label: direction === 1 ? `${amount} on` : `${amount} back`};
     }
 
-    private async stepTime(direction: 1 | -1): Promise<void> {
+    private stepTime(direction: 1 | -1): void {
         const jump = this.jump(direction);
-        if (jump?.time) await this.projectService.setTime(jump.time);
+        if (jump?.time) this.mapState.setTime(jump.time);
     }
 
     /** Moves the focus to the next bar of the strip in `direction`, as in a toolbar. */
@@ -943,24 +944,24 @@ export class LayersComponent {
         }
     }
 
-    async selectTime(start: number): Promise<void> {
-        await this.projectService.setTime(new Time(start));
+    selectTime(start: number): void {
+        this.mapState.setTime(new Time(start));
     }
 
-    async setDate(event: MatDatepickerInputEvent<Date>): Promise<void> {
+    setDate(event: MatDatepickerInputEvent<Date>): void {
         if (!event?.value) return;
-        await this.setCalendarDate(event.value);
+        this.setCalendarDate(event.value);
     }
 
     /** A month (or year) is the time step, so picking one selects it. Else the calendar goes on to the days. */
-    async selectCoarseUnit(date: Date, view: MatCalendarView, picker: MatDatepicker<Date>): Promise<void> {
+    selectCoarseUnit(date: Date, view: MatCalendarView, picker: MatDatepicker<Date>): void {
         if (this.footprintsService.calendarStartView() !== view) return;
         picker.close();
-        await this.setCalendarDate(date);
+        this.setCalendarDate(date);
     }
 
-    private async setCalendarDate(date: Date): Promise<void> {
+    private setCalendarDate(date: Date): void {
         const utcDate = new Date(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()));
-        await this.projectService.setTime(new Time(utcDate));
+        this.mapState.setTime(new Time(utcDate));
     }
 }

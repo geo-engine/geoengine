@@ -19,8 +19,8 @@ import OlScaleLine from 'ol/control/ScaleLine';
 import {Coordinate} from 'ol/coordinate';
 import {Extent} from 'ol/extent';
 import {NotificationService} from '@geoengine/common';
-import {ProjectService} from '../../project/project.service';
 import {SpatialReferenceService} from '../../spatial-references/spatial-reference.service';
+import {MapState} from '../map-state';
 import {MapService} from '../map.service';
 
 /** What the map info shows next to the coordinates of the pointer: the scale line or the resolution of a pixel together with the extent */
@@ -52,7 +52,7 @@ export interface FormattedExtent {
 })
 export class MapInfoComponent {
     private readonly mapService = inject(MapService);
-    private readonly projectService = inject(ProjectService);
+    private readonly mapState = inject(MapState);
     private readonly spatialReferenceService = inject(SpatialReferenceService);
     private readonly clipboard = inject(Clipboard);
     private readonly notificationService = inject(NotificationService);
@@ -63,7 +63,7 @@ export class MapInfoComponent {
 
     private readonly viewport = this.mapService.viewportSize;
     private readonly units = computed(() => {
-        const spatialReference = this.projectService.spatialReference();
+        const spatialReference = this.mapState.spatialReference();
         return spatialReference ? this.spatialReferenceService.getOlProjection(spatialReference).getUnits() : undefined;
     });
 

@@ -177,45 +177,26 @@
             </div>
 
             @if (layer().isLegendVisible) {
-                @switch (layer().symbology.getSymbologyType()) {
-                    @case (ST.POINT) {
-                        <div fxLayoutAlign="space-between stretch" fxLayout="row" class="legend no-drag">
-                            <geoengine-vector-legend fxFlex="grow" [layer]="$any(layer())" />
-                            <button type="button" mat-icon-button aria-label="Hide legend" (click)="toggleLegend(layer())">
-                                <mat-icon>expand_less</mat-icon>
-                            </button>
-                        </div>
-                    }
-                    @case (ST.LINE) {
-                        <div fxLayoutAlign="space-between stretch" fxLayout="row" class="legend no-drag">
-                            <geoengine-vector-legend fxFlex="grow" [layer]="$any(layer())" />
-                            <button type="button" mat-icon-button aria-label="Hide legend" (click)="toggleLegend(layer())">
-                                <mat-icon>expand_less</mat-icon>
-                            </button>
-                        </div>
-                    }
-                    @case (ST.POLYGON) {
-                        <div fxLayoutAlign="space-between stretch" fxLayout="row" class="legend no-drag">
-                            <geoengine-vector-legend fxFlex="grow" [layer]="$any(layer())" />
-                            <button type="button" mat-icon-button aria-label="Hide legend" (click)="toggleLegend(layer())">
-                                <mat-icon>expand_less</mat-icon>
-                            </button>
-                        </div>
-                    }
-                    @case (ST.RASTER) {
-                        <div class="legend raster-legend no-drag">
-                            <geoengine-raster-legend [layer]="$any(layer())" />
-                            <button
-                                type="button"
-                                mat-icon-button
-                                class="legend-toggle"
-                                aria-label="Hide legend"
-                                (click)="toggleLegend(layer())"
-                            >
-                                <mat-icon>expand_less</mat-icon>
-                            </button>
-                        </div>
-                    }
+                @if (vectorLayer(); as vectorLayer) {
+                    <div fxLayoutAlign="space-between stretch" fxLayout="row" class="legend no-drag">
+                        <geoengine-vector-legend fxFlex="grow" [layer]="vectorLayer" />
+                        <button type="button" mat-icon-button aria-label="Hide legend" (click)="toggleLegend(layer())">
+                            <mat-icon>expand_less</mat-icon>
+                        </button>
+                    </div>
+                } @else if (rasterLayer(); as rasterLayer) {
+                    <div class="legend raster-legend no-drag">
+                        <geoengine-raster-legend [layer]="rasterLayer" [metadata]="rasterMetadata()" />
+                        <button
+                            type="button"
+                            mat-icon-button
+                            class="legend-toggle"
+                            aria-label="Hide legend"
+                            (click)="toggleLegend(layer())"
+                        >
+                            <mat-icon>expand_less</mat-icon>
+                        </button>
+                    </div>
                 }
             }
 

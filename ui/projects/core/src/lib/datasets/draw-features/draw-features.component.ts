@@ -10,9 +10,9 @@ import OlFormatGeoJson from 'ol/format/GeoJSON';
 import {Type as OlGeometryType} from 'ol/geom/Geometry';
 import {DatasetsService, NotificationService, ResultType, ResultTypes, UploadsService, GeoEngineError} from '@geoengine/common';
 import {DialogHelpComponent} from '../../dialogs/dialog-help/dialog-help.component';
+import {MapState} from '../../map/map-state';
 import {MapService} from '../../map/map.service';
 import {PanelHeaderComponent} from '../../panel/panel-header/panel-header.component';
-import {ProjectService} from '../../project/project.service';
 import {WGS_84} from '../../spatial-references/spatial-reference.service';
 import {DatasetService} from '../dataset.service';
 
@@ -45,7 +45,7 @@ const DRAWN_FEATURES_FILE = 'draw.json';
     ],
 })
 export class DrawFeaturesComponent implements OnDestroy {
-    private projectService = inject(ProjectService);
+    private mapState = inject(MapState);
     private mapService = inject(MapService);
     private datasetService = inject(DatasetService);
     private datasetsService = inject(DatasetsService);
@@ -136,7 +136,7 @@ export class DrawFeaturesComponent implements OnDestroy {
         }
 
         const geoJson = this.olFeatureWriter.writeFeaturesObject(olSource.getFeatures(), {
-            featureProjection: this.projectService.spatialReference()?.srsString,
+            featureProjection: this.mapState.spatialReference()?.srsString,
             dataProjection: WGS_84.spatialReference.srsString,
         });
 

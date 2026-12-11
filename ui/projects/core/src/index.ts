@@ -12,6 +12,8 @@ export * from './lib/footprints/footprints.service';
 export {stepContains} from './lib/footprints/footprints';
 export * from './lib/layout.service';
 export * from './lib/map/map.service';
+export * from './lib/map/map-state';
+export * from './lib/map/query-abort-signals';
 export * from './lib/project/project.service';
 export * from './lib/panel/panel-ref.service';
 export * from './lib/spatial-references/spatial-reference.service';
@@ -41,7 +43,6 @@ export * from './lib/layers/layer-list/layer-list-element/layer-list-element.com
 export * from './lib/layers/layer-list/layer-list-menu/layer-list-menu.component';
 export * from './lib/layers/layer-list/layer-list.component';
 export * from './lib/layers/legend/legend-raster/raster-legend.component';
-export * from './lib/layers/legend/legend-raster/raster-legend-view.component';
 export * from './lib/layers/legend/legend-vector/vector-legend.component';
 export * from './lib/layers/rename-layer/rename-layer.component';
 export * from './lib/layers/symbology/symbology-creator/symbology-creator.component';

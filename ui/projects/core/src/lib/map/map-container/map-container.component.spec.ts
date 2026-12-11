@@ -8,9 +8,9 @@ import {describe, expect, it, beforeAll, vi} from 'vitest';
 import {SpatialReference} from '@geoengine/common';
 import {CoreConfig, DEFAULT_CORE_CONFIG} from '../../config.service';
 import {BasemapService} from '../../layers/basemap.service';
-import {ProjectService} from '../../project/project.service';
 import {SpatialReferenceService} from '../../spatial-references/spatial-reference.service';
 import {MapLayerComponent} from '../map-layer.component';
+import {MapState} from '../map-state';
 import {MapService} from '../map.service';
 import {MapContainerComponent} from './map-container.component';
 import {fullMapExtent, setMapDoubleClickZoom} from './map-utils';
@@ -83,7 +83,7 @@ describe('MapContainerComponent', () => {
                 {provide: CoreConfig, useValue: DEFAULT_CORE_CONFIG},
                 {provide: MapService, useValue: {}},
                 {
-                    provide: ProjectService,
+                    provide: MapState,
                     useValue: {spatialReference: signal(new SpatialReference('EPSG:3857')), selectedFeature: signal({feature: undefined})},
                 },
                 {provide: SpatialReferenceService, useValue: {}},
@@ -131,7 +131,7 @@ describe('MapContainerComponent', () => {
             providers: [
                 {provide: CoreConfig, useValue: DEFAULT_CORE_CONFIG},
                 {provide: MapService, useValue: {}},
-                {provide: ProjectService, useValue: {spatialReference, selectedFeature: signal({feature: undefined})}},
+                {provide: MapState, useValue: {spatialReference, selectedFeature: signal({feature: undefined})}},
                 {provide: SpatialReferenceService, useValue: {}},
                 {provide: BasemapService, useValue: {basemap: signal(undefined)}},
             ],

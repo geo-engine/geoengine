@@ -3,7 +3,8 @@ import {unByKey} from 'ol/Observable';
 import {toLonLat} from 'ol/proj';
 import {CollectionItem, TimeStepFromJSON} from '@geoengine/api-client';
 import {LAYER_DB_PROVIDER_ID, LAYER_DB_ROOT_COLLECTION_ID, LayersService, Time, timeStepDictTotimeStepDuration} from '@geoengine/common';
-import {MapService, ProjectService} from '@geoengine/core';
+import {MapService} from '@geoengine/core';
+import {MapStateService} from '../map-state.service';
 import {coverageContains, parseCoverage} from './coverage';
 import type {GeographicCenter} from './coverage';
 import {DataSourceCategory, DataSourceDefinition, DataSourceLayer, DataSourceVariant, MapExtent, VisualizationPreset} from './data-sources';
@@ -15,19 +16,33 @@ const INITIAL_DATA_SOURCE = {
 };
 
 /**
+ * The data source and preset to select at the start, e.g. from the URL; keys that are not in the catalogue are ignored.
+ * A data source without a preset starts with the visualization hidden.
+ */
+export interface StartSelection {
+    readonly source?: string;
+    readonly preset?: string;
+}
+
+/**
  * Service for managing layers in the EOdyssey.
  */
 @Service()
 export class EOdysseyLayerService {
     readonly layerService = inject(LayersService);
     private readonly mapService = inject(MapService);
-    private readonly projectService = inject(ProjectService);
+    private readonly mapState = inject(MapStateService);
+
+    /** The selection to start with, until it is shown or the user selects something else, see `requestStartSelection` */
+    private readonly startSelection = signal<StartSelection>({});
 
     readonly selectedCategory = linkedSignal<DataSourceCategory[] | undefined, DataSourceCategory | undefined>({
         source: () => (this.catalogueLoading() ? undefined : this.categories()),
         computation: (categories, previous) => {
             if (!categories) return previous?.value;
+            const startSource = this.startSelection().source;
             return (
+                categories.find((category) => category.sources.some((source) => source.key === startSource)) ??
                 categories.find((category) => category.key === previous?.value?.key) ??
                 categories.find((category) => category.name === INITIAL_DATA_SOURCE.category) ??
                 categories[0]
@@ -38,7 +53,9 @@ export class EOdysseyLayerService {
         source: () => (this.catalogueLoading() ? undefined : this.dataSources()),
         computation: (sources, previous) => {
             if (!sources) return previous?.value;
+            const startSource = this.startSelection().source;
             return (
+                sources.find((source) => source.key === startSource) ??
                 sources.find((source) => source.key === previous?.value?.key) ??
                 (this.selectedCategory()?.name === INITIAL_DATA_SOURCE.category
                     ? sources.find((source) => source.name === INITIAL_DATA_SOURCE.name)
@@ -66,6 +83,10 @@ export class EOdysseyLayerService {
             presets: this.currentPresets(),
         }),
         computation: (selection, previous) => {
+            const start = this.startSelection();
+            if (selection.sourceKey === start.source && selection.presets.some((preset) => preset.key === start.preset)) {
+                return start.preset;
+            }
             if (
                 selection.sourceKey === previous?.source.sourceKey &&
                 selection.variantKey === previous?.source.variantKey &&
@@ -93,7 +114,10 @@ export class EOdysseyLayerService {
      */
     readonly shown = linkedSignal<string | undefined, 'none' | 'preset'>({
         source: () => this.selectedDataSource()?.key,
-        computation: () => 'preset',
+        computation: (sourceKey) => {
+            const start = untracked(this.startSelection);
+            return sourceKey !== undefined && sourceKey === start.source && start.preset === undefined ? 'none' : 'preset';
+        },
     });
     /**
      * The date a newly selected data source moved, because the date before lay outside its data: from where, to which time
@@ -118,6 +142,7 @@ export class EOdysseyLayerService {
     private readonly timeSource = signal<DataSourceDefinition | undefined>(undefined);
     readonly dataSourceOfTime = this.timeSource.asReadonly();
     readonly appliedDataSource = computed(() => this.appliedVisualization()?.source);
+    readonly appliedPresetKey = computed(() => this.appliedVisualization()?.preset.key);
     readonly appliedVariant = computed(() => this.appliedVisualization()?.variant);
     readonly appliedMaxMapExtent = computed(() => this.appliedDataSource()?.maxMapExtent);
     /** The selected source's limit, including when imagery is hidden and only availability is shown. */
@@ -255,9 +280,22 @@ export class EOdysseyLayerService {
         untracked(() => void this.ensureVariantPresets(source, variant, true));
     }
 
+    /**
+     * Selects this data source and preset once the catalogue has them, instead of the default ones. It holds until the map
+     * shows a visualization or the user selects something else; unknown keys leave the default.
+     */
+    requestStartSelection(selection: StartSelection): void {
+        this.startSelection.set(selection);
+    }
+
+    /** Selects a category; opening the panel of the selected one, e.g. when it expands for a start selection, changes nothing */
     setSelectedCategory(key: string): void {
         const category = this.categories().find((candidate) => candidate.key === key);
-        if (category && category.key !== this.selectedCategory()?.key) this.selectedCategory.set(category);
+        if (!category || category.key === this.selectedCategory()?.key) {
+            return;
+        }
+        this.startSelection.set({});
+        this.selectedCategory.set(category);
     }
 
     setSelectedDataSource(key: string): void {
@@ -265,6 +303,7 @@ export class EOdysseyLayerService {
         if (!dataSource || this.selectedDataSource()?.key === dataSource.key) {
             return;
         }
+        this.startSelection.set({});
         this.selectedDataSource.set(dataSource);
     }
 
@@ -273,6 +312,7 @@ export class EOdysseyLayerService {
         if (!variant) {
             return;
         }
+        if (variant.key !== this.selectedVariantKey()) this.startSelection.set({});
         this.pendingCenterSelection.set(false);
         this.selectedVariantKey.set(variant.key);
     }
@@ -285,9 +325,10 @@ export class EOdysseyLayerService {
 
     setSelectedPreset(key: string): void {
         const index = this.currentPresets().findIndex((preset) => preset.key === key);
-        if (index < 0) {
+        if (index < 0 || key === this.selectedPresetKey()) {
             return;
         }
+        this.startSelection.set({});
         this.selectedPresetKey.set(key);
     }
 
@@ -298,8 +339,10 @@ export class EOdysseyLayerService {
         if (source && variant && preset && this.canApplyPreset()) {
             const sourceChanged = source !== this.timeSource();
             this.appliedVisualization.set({source, variant, preset});
+            // what the map shows now is the selection, e.g. a region of a later pan picks its own preset
+            this.startSelection.set({});
             this.timeSource.set(source);
-            if (sourceChanged && source.defaultTimeStep) void this.projectService.setTimeStepDuration(source.defaultTimeStep);
+            if (sourceChanged && source.defaultTimeStep) this.mapState.setTimeStepDuration(source.defaultTimeStep);
         }
     }
 

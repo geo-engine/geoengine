@@ -17,8 +17,8 @@ import {
     timeStepDurationToDurationInputArg2,
     UUID,
 } from '@geoengine/common';
+import {MapState} from '../map/map-state';
 import {MapService, ViewportSize} from '../map/map.service';
-import {ProjectService} from '../project/project.service';
 import {SpatialReferenceService} from '../spatial-references/spatial-reference.service';
 import {boxFeatures, overlayStyle, viewCoverage, ViewCoverage} from './footprint-overlay';
 import {
@@ -114,13 +114,13 @@ export interface FootprintLayer {
 export class FootprintsService {
     private readonly layerService = inject(LayersService);
     private readonly processingGraphsService = inject(ProcessingGraphsService);
-    private readonly projectService = inject(ProjectService);
+    private readonly mapState = inject(MapState);
     private readonly mapService = inject(MapService);
     private readonly spatialReferenceService = inject(SpatialReferenceService);
 
-    private readonly mapSpatialReference = this.projectService.spatialReference;
+    private readonly mapSpatialReference = this.mapState.spatialReference;
     /** The time the footprints are for. */
-    readonly time = this.projectService.time;
+    readonly time = this.mapState.time;
     /**
      * The selected time for the boxes of the overlay and the imagery of an app: a new date waits until the selection has
      * rested for `MapService.requestDebounceMs`, so stepping through dates does not load each of them. The first time is
@@ -134,7 +134,7 @@ export class FootprintsService {
         const requestTime = this.requestTime();
         return !!time && !(requestTime && time.isSame(requestTime));
     });
-    private readonly projectTimeStep = this.projectService.timeStepDuration;
+    private readonly projectTimeStep = this.mapState.timeStepDuration;
     /** The layer to show the footprints of. Set by the app. */
     readonly layer = signal<FootprintLayer | undefined>(undefined, {
         // an app sets a new object for the layer it has set already, which must not ask again
