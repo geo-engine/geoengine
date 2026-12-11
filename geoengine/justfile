@@ -62,12 +62,12 @@ lint-sql fix="false": common::_clear
 build mode="":
     cargo build --locked --workspace --bins {{ mode }} --verbose
 
-# Build gdalsource-process in dev or release mode.
+# Build the GDAL helper processes (gdalsource-process, gdalwriter-process) in dev or release mode.
 # `--workspace` unifies features as in `build`, so the operators crate is not compiled a second time.
 [arg('mode', pattern='|--release')]
 [group("build")]
 build-gdalsource-process mode="":
-    cargo build --workspace --bin gdalsource-process --locked {{ mode }} --verbose
+    cargo build --workspace --bin gdalsource-process --bin gdalwriter-process --locked {{ mode }} --verbose
 
 # Copy the dependencies of the expressions, which the build of the binaries produced, to a new directory, e.g. for a container image.
 # Point `[expression] dependencies_path` of these binaries to it. Use the same `mode` as for `build`.
@@ -126,7 +126,7 @@ test-coverage-services filter="": common::_clear
 [arg('mode', pattern='|--release')]
 [group("run")]
 run mode="": common::_clear
-    cargo build --bin geoengine-server --bin gdalsource-process {{ mode }}
+    cargo build --bin geoengine-server --bin gdalsource-process --bin gdalwriter-process {{ mode }}
     cargo run --bin geoengine-server {{ mode }}
 
 # Run the CLI
