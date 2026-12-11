@@ -10,7 +10,7 @@ use geoengine_datatypes::primitives::{
     TimeInterval, TimeStep,
 };
 use geoengine_datatypes::raster::{
-    GeoTransform, GeoTransformAccess, Grid, GridBoundingBox2D, GridShape2D, GridShapeAccess,
+    GeoTransform, GeoTransformAccess, Grid, GridBoundingBox2D, GridIdx2D, GridShape2D, GridShapeAccess,
     SpatialGridDefinition, TileSize, TilingGrid, TilingStrategy,
 };
 use geoengine_datatypes::spatial_reference::CoordinateProjection;
@@ -191,9 +191,13 @@ impl SpatialGridDescriptor {
     }
 
     /// Do both grids produce the same tiles (same origin, pixel size and tile size)?
-    /// Grid bounds may differ.
+    /// Grid bounds may differ, and the origins by float noise within the tolerance of
+    /// [`GeoTransform::is_valid_pixel_edge`].
     pub fn has_same_tiling(&self, other: &Self) -> bool {
-        self.geo_transform() == other.geo_transform() && self.tile_size == other.tile_size
+        let other_origin = other.geo_transform().origin_coordinate;
+        self.is_compatible_grid(other)
+            && self.geo_transform().nearest_pixel_edge(other_origin) == GridIdx2D::new_y_x(0, 0)
+            && self.tile_size == other.tile_size
     }
 
     /// Tiles are anchored at the grid's origin, so operations that move the origin
@@ -1185,6 +1189,25 @@ mod tests {
             9,
             TileSize::new_unchecked(2, 2)
         )));
+    }
+
+    #[test]
+    fn same_tiling_tolerates_float_noise_of_snapped_origins() {
+        let snapped = |origin_x: f64| {
+            SpatialGridDescriptor::source_from_parts(
+                GeoTransform::new_unchecked((origin_x, 90.).into(), 0.05, -0.05),
+                GridBoundingBox2D::new([0, 0], [9, 9]).unwrap(),
+                TileSize::new_unchecked(4, 4),
+            )
+            .with_moved_origin_to_nearest_grid_edge((0., 0.).into())
+        };
+        // the snapped origins differ in the last bits: 0.0 and 2.84e-14
+        assert_ne!(snapped(-180.).geo_transform(), snapped(-179.95).geo_transform());
+
+        assert!(snapped(-180.).has_same_tiling(&snapped(-179.95)));
+        assert!(
+            !snapped(-180.).has_same_tiling(&snapped(-180.).replace_origin((0.05, 0.).into()))
+        );
     }
 
     #[test]
