@@ -82,7 +82,7 @@ pub use reprojection::{
     DeriveOutRasterSpecsSource, InitializedVectorReprojection, Reprojection, ReprojectionParams,
     compute_output_spatial_grid,
 };
-pub use retile::{ReTile, ReTileParams, ReTileProcessor};
+pub use retile::{InitializedReTile, ReTile, ReTileParams, ReTileProcessor};
 pub use temporal_raster_aggregation::{
     Aggregation, TemporalRasterAggregation, TemporalRasterAggregationParameters,
 };

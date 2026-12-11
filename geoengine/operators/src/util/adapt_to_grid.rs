@@ -4,8 +4,8 @@ use crate::engine::{
 };
 use crate::error;
 use crate::processing::{
-    InitializedWarp, Warp, WarpDownsampling, WarpParams, WarpUpsampling, source_at_overview_level,
-    warped_spatial_grid,
+    InitializedReTile, InitializedWarp, ReTile, ReTileParams, Warp, WarpDownsampling, WarpParams,
+    WarpUpsampling, source_at_overview_level, warped_spatial_grid,
 };
 use crate::util::Result;
 use geoengine_datatypes::operations::image::{Colorizer, RasterColorizer};
@@ -135,7 +135,7 @@ impl AdaptToGrid {
                 .is_compatible_grid(&target_spatial_grid)
         {
             // TODO: resample if origin is not aligned to query?
-            return Ok(self);
+            return Ok(self.with_service_tile_size(exe_ctx));
         }
 
         tracing::debug!(
@@ -164,7 +164,7 @@ impl AdaptToGrid {
                         .spatial_grid_descriptor()
                         .is_compatible_grid(&target_spatial_grid)
                 {
-                    return Ok(optimized);
+                    return Ok(optimized.with_service_tile_size(exe_ctx));
                 }
                 optimized
             }
@@ -189,7 +189,39 @@ impl AdaptToGrid {
             span,
         );
         let result_descriptor = initialized.result_descriptor().clone();
-        Ok(Self::new(warp.typed(), initialized, result_descriptor))
+        Ok(Self::new(warp.typed(), initialized, result_descriptor).with_service_tile_size(exe_ctx))
+    }
+
+    // shortcut: an injected Warp still computes tiles of the input's size before they are re-tiled, which costs up to 64x per request for 4096² tiles without a cache hit; give Warp an output tile size if large-tile layers are served a lot
+    /// Re-tiles the output to the tile size of the services, if it differs
+    fn with_service_tile_size(self, exe_ctx: &dyn ExecutionContext) -> Self {
+        let tile_size = exe_ctx.tiling_specification().tile_size;
+        if self.result_descriptor.spatial_grid_descriptor().tile_size == tile_size {
+            return self;
+        }
+
+        // the source is initialized already, so the `ReTile` is built around it like the `Warp`
+        let retile = ReTile {
+            params: ReTileParams {
+                tile_size: Some(tile_size),
+                origin: None,
+            },
+            sources: self.operator.into(),
+        };
+        let span = retile.span();
+        let initialized = exe_ctx.wrap_initialized_raster_operator(
+            InitializedReTile::new(
+                CanonicOperatorName::from(&retile),
+                ProcessingGraphOperatorPath::initialize_root(),
+                retile.params.clone(),
+                self.initialized_operator,
+                exe_ctx,
+            )
+            .boxed(),
+            span,
+        );
+        let result_descriptor = initialized.result_descriptor().clone();
+        Self::new(retile.typed(), initialized, result_descriptor)
     }
 
     /// The operator optimized to the overview level of `params`, initialized.
@@ -283,6 +315,108 @@ mod tests {
         );
 
         wrapped.operator
+    }
+
+    /// Adapts a raster with tiles of twice the service tile size to `resolution`.
+    async fn adapt_large_tiles(resolution: Option<SpatialResolution>) -> AdaptToGrid {
+        let exe_ctx = MockExecutionContext::test_default();
+        let service_tile_size = exe_ctx.tiling_specification().tile_size;
+        let source = MockRasterSource::<u8> {
+            params: MockRasterSourceParams {
+                data: vec![],
+                result_descriptor: RasterResultDescriptor {
+                    data_type: RasterDataType::U8,
+                    spatial_reference: SpatialReference::epsg_4326().into(),
+                    time: TimeDescriptor::new_irregular(Some(TimeInterval::default())),
+                    spatial_grid: SpatialGridDescriptor::source_from_parts(
+                        GeoTransform::new(Coordinate2D::new(0., 0.), 1., -1.).unwrap(),
+                        GridBoundingBox2D::new_min_max(0, 7, 0, 7).unwrap(),
+                        service_tile_size,
+                    ),
+                    bands: RasterBandDescriptors::new_single_band(),
+                },
+            },
+        }
+        .typed();
+        // the mock source always has the service tile size
+        let source = ReTile {
+            params: ReTileParams {
+                tile_size: Some(TileSize::new_unchecked(
+                    2 * service_tile_size.axis_size_y(),
+                    2 * service_tile_size.axis_size_x(),
+                )),
+                origin: None,
+            },
+            sources: SingleRasterSource { raster: source },
+        }
+        .typed();
+        let initialized = source
+            .clone()
+            .initialize(ProcessingGraphOperatorPath::initialize_root(), &exe_ctx)
+            .await
+            .unwrap();
+
+        let wrapped = AdaptToGrid::new_create_result_descriptor(source, initialized)
+            .adapt_to_grid(
+                TargetGrid {
+                    spatial_reference: SpatialReference::epsg_4326(),
+                    resolution,
+                    origin: None,
+                },
+                WarpMethods::NEAREST,
+                &exe_ctx,
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(
+            wrapped
+                .result_descriptor
+                .spatial_grid_descriptor()
+                .tile_size,
+            service_tile_size
+        );
+        assert_eq!(
+            wrapped
+                .initialized_operator
+                .result_descriptor()
+                .spatial_grid_descriptor()
+                .tile_size,
+            service_tile_size
+        );
+        wrapped
+    }
+
+    /// The source of the `ReTile` that `operator` should be
+    fn retiled(operator: &TypedRasterOperator) -> &TypedRasterOperator {
+        let TypedRasterOperator::ReTile(retile) = operator else {
+            panic!("the operator should be re-tiled, was {operator:?}");
+        };
+        &retile.sources.raster
+    }
+
+    #[tokio::test]
+    async fn it_retiles_large_tiles_to_the_service_tile_size_at_native_resolution() {
+        let wrapped = adapt_large_tiles(None).await;
+
+        assert!(matches!(
+            retiled(retiled(&wrapped.operator)),
+            TypedRasterOperator::MockRasterSourceu8(_)
+        ));
+    }
+
+    #[tokio::test]
+    async fn it_retiles_large_tiles_to_the_service_tile_size_after_a_warp() {
+        let wrapped = adapt_large_tiles(Some(SpatialResolution::new_unchecked(0.5, 0.5))).await;
+
+        let operator = retiled(&wrapped.operator);
+        let TypedRasterOperator::Warp(warp) = operator else {
+            panic!("the re-tiled operator should be warped, was {operator:?}");
+        };
+        assert!(matches!(
+            retiled(&warp.sources.raster),
+            TypedRasterOperator::MockRasterSourceu8(_)
+        ));
     }
 
     /// one `Warp` directly on the source, without an overview level of the source

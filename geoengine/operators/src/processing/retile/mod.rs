@@ -3,10 +3,10 @@ use crate::adapters::{
     source_box_mapping, subquery_footprints,
 };
 use crate::engine::{
-    CanonicOperatorName, Footprint, FootprintDetail, InitializedRasterOperator, InitializedSources,
-    Operator, OperatorName, ProcessingGraphOperatorPath, QueryContext, QueryProcessor,
-    RasterOperator, RasterQueryProcessor, RasterResultDescriptor, SingleRasterSource,
-    SpatialGridDescriptor, TypedRasterOperator, TypedRasterQueryProcessor,
+    CanonicOperatorName, ExecutionContext, Footprint, FootprintDetail, InitializedRasterOperator,
+    InitializedSources, Operator, OperatorName, ProcessingGraphOperatorPath, QueryContext,
+    QueryProcessor, RasterOperator, RasterQueryProcessor, RasterResultDescriptor,
+    SingleRasterSource, SpatialGridDescriptor, TypedRasterOperator, TypedRasterQueryProcessor,
 };
 use crate::optimization::OptimizationError;
 use crate::util::Result;
@@ -19,7 +19,7 @@ use geoengine_datatypes::primitives::{
 };
 use geoengine_datatypes::raster::{
     BoundedGrid, ChangeGridBounds, GridBlit, GridBoundingBox2D, GridBounds, GridIdx2D, GridOrEmpty,
-    Pixel, RasterTile2D, SpatialGridDefinition, TileInformation, TileSize,
+    Pixel, RasterTile2D, TileInformation, TileSize,
 };
 use rayon::ThreadPool;
 use serde::{Deserialize, Serialize};
@@ -61,7 +61,7 @@ impl RasterOperator for ReTile {
     async fn _initialize(
         self: Box<Self>,
         path: ProcessingGraphOperatorPath,
-        context: &dyn crate::engine::ExecutionContext,
+        context: &dyn ExecutionContext,
     ) -> Result<Box<dyn InitializedRasterOperator>> {
         let name = CanonicOperatorName::from(&self);
         let initialized_source = self
@@ -69,48 +69,13 @@ impl RasterOperator for ReTile {
             .initialize_sources(path.clone(), context)
             .await?;
 
-        let in_descriptor = initialized_source.raster.result_descriptor();
-        let in_spatial_grid = in_descriptor.spatial_grid_descriptor();
-
-        let output_tile_size = self
-            .params
-            .tile_size
-            .unwrap_or_else(|| context.tiling_specification().tile_size);
-
-        let output_spatial_grid = SpatialGridDescriptor::new_source(
-            retiled_spatial_grid(in_spatial_grid.spatial_grid, self.params.origin),
-            output_tile_size,
-        );
-
-        let out_descriptor = RasterResultDescriptor {
-            spatial_reference: in_descriptor.spatial_reference,
-            data_type: in_descriptor.data_type,
-            time: in_descriptor.time,
-            spatial_grid: output_spatial_grid,
-            bands: in_descriptor.bands.clone(),
-        };
-
-        Ok(InitializedReTile {
-            name,
-            path,
-            params: self.params,
-            output_result_descriptor: out_descriptor,
-            raster_source: initialized_source.raster,
-        }
-        .boxed())
+        Ok(
+            InitializedReTile::new(name, path, self.params, initialized_source.raster, context)
+                .boxed(),
+        )
     }
 
     span_fn!(ReTile);
-}
-
-/// The input grid, moved to the pixel edge nearest to `origin`, or unchanged if `origin` is `None`.
-fn retiled_spatial_grid(
-    in_grid: SpatialGridDefinition,
-    origin: Option<Coordinate2D>,
-) -> SpatialGridDefinition {
-    origin.map_or(in_grid, |origin| {
-        in_grid.with_moved_origin_to_nearest_grid_edge(origin)
-    })
 }
 
 /// The initialized (ready-to-execute) form of the `ReTile` operator.
@@ -123,6 +88,47 @@ pub struct InitializedReTile<O: InitializedRasterOperator> {
     params: ReTileParams,
     output_result_descriptor: RasterResultDescriptor,
     raster_source: O,
+}
+
+impl<O: InitializedRasterOperator> InitializedReTile<O> {
+    /// Re-tiles the initialized `raster_source`, see [`ReTile::_initialize`].
+    pub fn new(
+        name: CanonicOperatorName,
+        path: ProcessingGraphOperatorPath,
+        params: ReTileParams,
+        raster_source: O,
+        context: &dyn ExecutionContext,
+    ) -> Self {
+        let in_descriptor = raster_source.result_descriptor();
+        let in_spatial_grid = in_descriptor.spatial_grid_descriptor().spatial_grid;
+
+        let output_tile_size = params
+            .tile_size
+            .unwrap_or_else(|| context.tiling_specification().tile_size);
+
+        let output_spatial_grid = SpatialGridDescriptor::new_source(
+            params.origin.map_or(in_spatial_grid, |origin| {
+                in_spatial_grid.with_moved_origin_to_nearest_grid_edge(origin)
+            }),
+            output_tile_size,
+        );
+
+        let output_result_descriptor = RasterResultDescriptor {
+            spatial_reference: in_descriptor.spatial_reference,
+            data_type: in_descriptor.data_type,
+            time: in_descriptor.time,
+            spatial_grid: output_spatial_grid,
+            bands: in_descriptor.bands.clone(),
+        };
+
+        Self {
+            name,
+            path,
+            params,
+            output_result_descriptor,
+            raster_source,
+        }
+    }
 }
 
 impl<O: InitializedRasterOperator> InitializedRasterOperator for InitializedReTile<O> {
@@ -471,7 +477,7 @@ mod tests {
     use futures::StreamExt;
     use geoengine_datatypes::raster::TilingSpecification;
     use geoengine_datatypes::raster::{
-        GeoTransform, Grid, GridShape2D, RasterDataType, TileIdx, TileSize,
+        GeoTransform, Grid, GridShape2D, RasterDataType, SpatialGridDefinition, TileIdx, TileSize,
     };
     use geoengine_datatypes::spatial_reference::SpatialReference;
     use geoengine_datatypes::util::test::TestDefault;
