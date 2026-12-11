@@ -607,6 +607,7 @@ mod tests {
         ));
         assert_eq!(coarse.grid_bounds.x_min(), -8186);
         assert_eq!(coarse.grid_bounds.x_max(), -8182);
+        assert_eq!(coarse.grid_bounds.y_min(), 0);
 
         // a grid that starts inside a coarse pixel still takes that pixel
         let grid = SpatialGridDefinition::new(
