@@ -964,19 +964,39 @@ where
                 let db = Self {
                     conn_pool: self.conn_pool.clone(),
                     session: self.session.clone(),
+                    stac_session_access: None,
                     provider_registry: self.provider_registry.clone(),
                     stac_request_registry: self.stac_request_registry.clone(),
                     gdal_process_pool: self.gdal_process_pool.clone(),
                 };
 
                 async move {
+                    // A concurrent edit must revoke the revision held by this load.
+                    let revision = db.stac_request_registry.provider_grant_revision(id);
                     let definition = db.get_layer_provider_definition(id).await?;
-
-                    Box::new(definition).initialize(db).await.map(Arc::from)
+                    let provider = match definition {
+                        TypedDataProviderDefinition::StacDataProviderDefinition(definition) => {
+                            definition
+                                .initialize_with_grant_revision(db, revision)
+                                .await?
+                        }
+                        definition => Box::new(definition).initialize(db).await?,
+                    };
+                    Ok(Arc::from(provider))
                 }
             })
             .await?;
 
+        if let Some(stac) = provider
+            .as_ref()
+            .as_any()
+            .downcast_ref::<crate::datasets::external::stac::StacDataProvider>()
+            && stac.uses_delegation()
+        {
+            return Ok(Box::new(
+                stac.bind_session(self.stac_session_access.clone()).await?,
+            ));
+        }
         Ok(Box::new(SharedDataConnector(provider)))
     }
 
@@ -1066,6 +1086,7 @@ where
 
         tx.commit().await?;
 
+        self.stac_request_registry.invalidate_provider_grants(id);
         self.provider_registry.invalidate_provider(id).await;
 
         Ok(())
@@ -1079,19 +1100,11 @@ where
             .await
             .boxed_context(crate::error::PermissionDb)?;
 
-        let stmt = tx
-            .prepare(
-                "
-              DELETE FROM layer_providers
-              WHERE id = $1
-              ",
-            )
+        tx.execute("DELETE FROM layer_providers WHERE id = $1", &[&id])
             .await?;
-
-        tx.execute(&stmt, &[&id]).await?;
-
         tx.commit().await?;
 
+        self.stac_request_registry.invalidate_provider_grants(id);
         self.provider_registry.invalidate_provider(id).await;
 
         Ok(())

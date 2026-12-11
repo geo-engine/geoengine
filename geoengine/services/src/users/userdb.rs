@@ -257,11 +257,5 @@ pub trait SessionTokenStore {
         tx: &Transaction<'_>,
     ) -> Result<StoredOidcTokens>;
 
-    async fn refresh_oidc_session_tokens(
-        &self,
-        session: SessionId,
-        tx: &Transaction<'_>,
-    ) -> Result<StoredOidcTokens>;
-
     async fn get_access_token(&self, session: SessionId) -> Result<AccessToken>;
 }

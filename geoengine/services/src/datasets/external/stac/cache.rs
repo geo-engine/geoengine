@@ -71,6 +71,7 @@ pub(crate) struct StacQueryCache {
     /// [`InFlightHandle`].
     in_flight: DashMap<Key, InFlightSearch>,
     datasets: Mutex<Vec<StacProviderDataset>>,
+    generation: std::sync::atomic::AtomicU64,
     max_bytes: usize,
     ttl: Duration,
     search_chunk_steps: std::num::NonZeroU32,
@@ -134,6 +135,7 @@ fn collection_time_cache(known: Duration, failed: Duration) -> Cache<(), Collect
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 struct AggregationKey {
     dataset_id: u64,
+    scope: Option<uuid::Uuid>,
     bbox: [u64; 4],
     time_start: i64,
     time_end: i64,
@@ -211,15 +213,25 @@ impl Drop for InFlightHandle {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 struct Key {
     dataset_id: u64,
+    generation: u64,
+    scope: Option<uuid::Uuid>,
     cell: GridIdx2D,
     time_start: i64,
     time_end: i64,
 }
 
 impl Key {
-    fn new(dataset_id: u64, cell: GridIdx2D, time: TimeInterval) -> Self {
+    fn new(
+        dataset_id: u64,
+        generation: u64,
+        scope: Option<uuid::Uuid>,
+        cell: GridIdx2D,
+        time: TimeInterval,
+    ) -> Self {
         Self {
             dataset_id,
+            generation,
+            scope,
             cell,
             time_start: time.start().inner(),
             time_end: time.end().inner(),
@@ -282,7 +294,13 @@ impl StacQueryCache {
         Self::from_config(&config)
     }
 
+    pub(super) fn generation(&self) -> u64 {
+        self.generation.load(std::sync::atomic::Ordering::Acquire)
+    }
+
     pub(crate) async fn clear(&self) {
+        self.generation
+            .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
         self.cache.invalidate_all();
         self.cache.run_pending_tasks().await;
         self.aggregations.invalidate_all();
@@ -353,6 +371,7 @@ impl StacQueryCache {
             cache,
             in_flight: DashMap::new(),
             datasets: Mutex::new(Vec::new()),
+            generation: std::sync::atomic::AtomicU64::default(),
             max_bytes,
             ttl,
             search_chunk_steps: std::num::NonZeroU32::new(30).expect("is not zero"),
@@ -369,6 +388,7 @@ impl StacQueryCache {
     pub(crate) async fn get_or_aggregate(
         self: &Arc<Self>,
         dataset_id: u64,
+        scope: Option<uuid::Uuid>,
         bbox: geoengine_datatypes::primitives::BoundingBox2D,
         range: TimeInterval,
         aggregate: impl Future<Output = Option<Vec<TimeInterval>>> + Send + 'static,
@@ -376,6 +396,7 @@ impl StacQueryCache {
         let (ll, ur) = (bbox.lower_left(), bbox.upper_right());
         let key = AggregationKey {
             dataset_id,
+            scope,
             bbox: [
                 ll.x.to_bits(),
                 ll.y.to_bits(),
@@ -413,8 +434,15 @@ impl StacQueryCache {
     }
 
     /// `true` if a completed search for this cell and time step is cached. Makes no request.
-    pub(crate) fn contains(&self, dataset_id: u64, cell: GridIdx2D, time: TimeInterval) -> bool {
-        self.cache.contains_key(&Key::new(dataset_id, cell, time))
+    pub(crate) fn contains(
+        &self,
+        dataset_id: u64,
+        scope: Option<uuid::Uuid>,
+        cell: GridIdx2D,
+        time: TimeInterval,
+    ) -> bool {
+        self.cache
+            .contains_key(&Key::new(dataset_id, self.generation(), scope, cell, time))
     }
 
     /// The files of a completed search for this cell and time step, if it is cached. Makes no
@@ -422,16 +450,25 @@ impl StacQueryCache {
     pub(crate) async fn get(
         &self,
         dataset_id: u64,
+        scope: Option<uuid::Uuid>,
         cell: GridIdx2D,
         time: TimeInterval,
     ) -> Option<Arc<Vec<StacTileFile>>> {
-        self.cache.get(&Key::new(dataset_id, cell, time)).await
+        self.cache
+            .get(&Key::new(dataset_id, self.generation(), scope, cell, time))
+            .await
     }
 
     /// Removes one entry, e.g. the marker of a finished window search.
-    pub(crate) async fn remove(&self, dataset_id: u64, cell: GridIdx2D, time: TimeInterval) {
+    pub(crate) async fn remove(
+        &self,
+        dataset_id: u64,
+        scope: Option<uuid::Uuid>,
+        cell: GridIdx2D,
+        time: TimeInterval,
+    ) {
         self.cache
-            .invalidate(&Key::new(dataset_id, cell, time))
+            .invalidate(&Key::new(dataset_id, self.generation(), scope, cell, time))
             .await;
     }
 
@@ -444,6 +481,7 @@ impl StacQueryCache {
     pub(crate) async fn insert(
         &self,
         dataset: StacProviderDataset,
+        scope: Option<uuid::Uuid>,
         cell: GridIdx2D,
         time: TimeInterval,
         files: Vec<StacTileFile>,
@@ -453,7 +491,13 @@ impl StacQueryCache {
             return;
         }
 
-        let key = Key::new(self.dataset_id(dataset), cell, time);
+        let key = Key::new(
+            self.dataset_id(dataset),
+            self.generation(),
+            scope,
+            cell,
+            time,
+        );
         self.cache.insert(key, Arc::new(files)).await;
     }
 
@@ -471,6 +515,7 @@ impl StacQueryCache {
         dataset: StacProviderDataset,
         cell: GridIdx2D,
         time: TimeInterval,
+        scope: Option<uuid::Uuid>,
         listener: Arc<dyn ReadStatusListener>,
         fetch: F,
     ) -> StacQueryCacheResult
@@ -478,7 +523,13 @@ impl StacQueryCache {
         F: FnOnce(Arc<dyn ReadStatusListener>) -> Fut + Send + 'static,
         Fut: Future<Output = Result<Vec<StacTileFile>, Error>> + Send + 'static,
     {
-        let key = Key::new(self.dataset_id(dataset), cell, time);
+        let key = Key::new(
+            self.dataset_id(dataset),
+            self.generation(),
+            scope,
+            cell,
+            time,
+        );
 
         // Keep warm hits off the task-spawn and try_get_with paths.
         if let Some(result) = self.cache.get(&key).await {
@@ -752,10 +803,58 @@ mod tests {
                 dataset,
                 GridIdx2D::new_y_x(0, x),
                 time,
+                None,
                 noop_read_status_listener(),
                 move |_listener| fetch(),
             )
             .await
+    }
+
+    #[tokio::test]
+    async fn completed_cells_are_isolated_by_credential_scope() {
+        let cache = Arc::new(StacQueryCache::new(4096, Duration::from_mins(1)));
+        let dataset = dataset("same request");
+        let cell = GridIdx2D::new_y_x(0, 0);
+        let time = TimeInterval::new_unchecked(0_i64, 10_i64);
+        let first = Some(uuid::Uuid::new_v4());
+        let second = Some(uuid::Uuid::new_v4());
+
+        let cached = cache
+            .get_or_fetch(
+                dataset.clone(),
+                cell,
+                time,
+                first,
+                noop_read_status_listener(),
+                |_| async { Ok(Vec::new()) },
+            )
+            .await
+            .unwrap();
+        let other = cache
+            .get_or_fetch(
+                dataset.clone(),
+                cell,
+                time,
+                second,
+                noop_read_status_listener(),
+                |_| async { Ok(Vec::new()) },
+            )
+            .await
+            .unwrap();
+        let repeated = cache
+            .get_or_fetch(
+                dataset,
+                cell,
+                time,
+                first,
+                noop_read_status_listener(),
+                |_| async { panic!("expected cache hit") },
+            )
+            .await
+            .unwrap();
+
+        assert!(!Arc::ptr_eq(&cached, &other));
+        assert!(Arc::ptr_eq(&cached, &repeated));
     }
 
     #[tokio::test]
@@ -994,6 +1093,7 @@ mod tests {
                         dataset("same"),
                         GridIdx2D::new_y_x(0, 0),
                         time,
+                        None,
                         listener,
                         move |search_listener| async move {
                             search_listener.read_throttled(
@@ -1028,6 +1128,7 @@ mod tests {
                         dataset("same"),
                         GridIdx2D::new_y_x(0, 0),
                         time,
+                        None,
                         listener,
                         |_listener| async { panic!("the search runs already") },
                     )
@@ -1055,6 +1156,8 @@ mod tests {
         let cache = Arc::new(StacQueryCache::new(0, Duration::from_mins(1)));
         let key = Key {
             dataset_id: cache.dataset_id(dataset("same")),
+            generation: 0,
+            scope: None,
             cell: GridIdx2D::new_y_x(0, 0),
             time_start: 0,
             time_end: 10,
@@ -1077,6 +1180,7 @@ mod tests {
                 dataset("same"),
                 key.cell,
                 time,
+                None,
                 noop_read_status_listener(),
                 move |search_listener| async move {
                     search_listener.read_throttled(
@@ -1103,6 +1207,8 @@ mod tests {
         let cache = Arc::new(StacQueryCache::new(0, Duration::from_mins(1)));
         let key = Key {
             dataset_id: 0,
+            generation: 0,
+            scope: None,
             cell: GridIdx2D::new_y_x(0, 0),
             time_start: 0,
             time_end: 10,

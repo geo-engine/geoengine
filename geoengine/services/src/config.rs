@@ -852,6 +852,77 @@ impl ConfigElement for Oidc {
     const KEY: &'static str = "oidc";
 }
 
+/// Access to external data with the credentials of the signed-in OIDC user.
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct DelegationSettings {
+    #[serde(default)]
+    pub(crate) stac: StacDelegationSettings,
+    #[serde(default)]
+    pub(crate) ted: TedSettings,
+}
+
+/// STAC providers whose catalog and S3 storage match a destination use the user's credentials.
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct StacDelegationSettings {
+    #[serde(default)]
+    pub(crate) destinations: Vec<DelegationDestination>,
+}
+
+/// The TED service of `CloudFerro`, which exchanges the user's access token for temporary S3 credentials.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct TedSettings {
+    pub(crate) credentials_url: Option<Url>,
+    /// Lifetime of a grant to request from TED. TED decides the actual expiration, which is used.
+    #[serde(default = "default_grant_duration_seconds")]
+    pub(crate) requested_grant_duration_seconds: u32,
+    /// Renew a grant once less than this remains before its expiration.
+    #[serde(default = "default_grant_renewal_margin_seconds")]
+    pub(crate) grant_renewal_margin_seconds: u32,
+    /// Optional roles that scope a grant.
+    #[serde(default)]
+    pub(crate) roles: Vec<String>,
+}
+
+impl Default for TedSettings {
+    fn default() -> Self {
+        Self {
+            credentials_url: None,
+            requested_grant_duration_seconds: default_grant_duration_seconds(),
+            grant_renewal_margin_seconds: default_grant_renewal_margin_seconds(),
+            roles: Vec::new(),
+        }
+    }
+}
+
+fn default_grant_duration_seconds() -> u32 {
+    3600
+}
+
+pub(crate) fn default_grant_renewal_margin_seconds() -> u32 {
+    300
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct DelegationDestination {
+    pub(crate) stac_origin: Url,
+    pub(crate) s3_endpoint: Url,
+    pub(crate) s3_buckets: Vec<String>,
+}
+
+impl ConfigElement for DelegationSettings {
+    const KEY: &'static str = "auth_delegation";
+}
+
+impl DelegationSettings {
+    pub(crate) fn enabled(&self) -> bool {
+        !self.stac.destinations.is_empty()
+    }
+}
+
 #[derive(Debug, Deserialize)]
 pub struct OpenTelemetry {
     pub enabled: bool,

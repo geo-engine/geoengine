@@ -163,6 +163,12 @@ pub trait GeoEngineDb:
 {
 }
 
+fn delegation_enabled() -> bool {
+    get_config_element::<crate::config::DelegationSettings>()
+        .expect("auth delegation settings must be valid")
+        .enabled()
+}
+
 pub struct QueryContextImpl {
     chunk_byte_size: ChunkByteSize,
     footprint_boxes_per_step_limit: usize,
@@ -351,6 +357,7 @@ where
     tiling_specification: TilingSpecification,
     gdal_process_pool: Arc<GdalProcessPool>,
     new_raster_cache: Option<Arc<NewRasterCacheEnum>>,
+    provider_cache_revision: u64,
     default_cache_ttl: CacheTtlSeconds,
     ort_environment: OrtEnvironment,
     expression_environment: ExpressionEnvironment,
@@ -369,6 +376,7 @@ where
         tiling_specification: TilingSpecification,
         gdal_process_pool: Arc<GdalProcessPool>,
         new_raster_cache: Option<Arc<NewRasterCacheEnum>>,
+        provider_cache_revision: u64,
         default_cache_ttl: CacheTtlSeconds,
         ort_environment: OrtEnvironment,
         expression_environment: ExpressionEnvironment,
@@ -381,6 +389,7 @@ where
             tiling_specification,
             gdal_process_pool,
             new_raster_cache,
+            provider_cache_revision,
             default_cache_ttl,
             ort_environment,
             expression_environment,
@@ -424,8 +433,10 @@ where
         let reads_cached_blocks = op.reads_cached_blocks();
         // `reads_cached_blocks` only says the operator can read blocks. Only with `On` do all its
         // files go through blocks; with `Auto`, local files read windows, so its tiles are cached
-        let wrapped = Box::new(InitializedOperatorWrapper::new(op, span))
-            as Box<dyn geoengine_operators::engine::InitializedRasterOperator>;
+        let wrapped = Box::new(
+            InitializedOperatorWrapper::new(op, span)
+                .with_cache_revision(delegation_enabled().then_some(self.provider_cache_revision)),
+        ) as Box<dyn geoengine_operators::engine::InitializedRasterOperator>;
 
         let cache_config = get_config_element::<Cache>().expect(
             "Cache config should be present because it is part of the Settings-default.toml",
@@ -455,8 +466,10 @@ where
         op: Box<dyn InitializedVectorOperator>,
         span: CreateSpan,
     ) -> Box<dyn InitializedVectorOperator> {
-        let wrapped = Box::new(InitializedOperatorWrapper::new(op, span))
-            as Box<dyn InitializedVectorOperator>;
+        let wrapped = Box::new(
+            InitializedOperatorWrapper::new(op, span)
+                .with_cache_revision(delegation_enabled().then_some(self.provider_cache_revision)),
+        ) as Box<dyn geoengine_operators::engine::InitializedVectorOperator>;
 
         if get_config_element::<Cache>()
             .expect(

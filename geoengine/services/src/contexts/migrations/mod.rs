@@ -30,6 +30,7 @@ pub use crate::contexts::migrations::{
     migration_0043_project_layer_ids::Migration0043ProjectLayerIds,
     migration_0044_stac_datetime_frequency_aggregation::Migration0044StacDatetimeFrequencyAggregation,
     migration_0045_stac_time_bounds::Migration0045StacTimeBounds,
+    migration_0046_stac_delegated_access::Migration0046StacDelegatedAccess,
 };
 pub use database_migration::{
     DatabaseVersion, Migration, MigrationResult, initialize_database, migrate_database,
@@ -67,6 +68,7 @@ mod migration_0042_stac_netcdf_assets;
 mod migration_0043_project_layer_ids;
 mod migration_0044_stac_datetime_frequency_aggregation;
 mod migration_0045_stac_time_bounds;
+mod migration_0046_stac_delegated_access;
 
 #[cfg(test)]
 mod schema_info;
@@ -118,6 +120,7 @@ pub fn all_migrations() -> Vec<Box<dyn Migration>> {
         Box::new(Migration0043ProjectLayerIds),
         Box::new(Migration0044StacDatetimeFrequencyAggregation),
         Box::new(Migration0045StacTimeBounds),
+        Box::new(Migration0046StacDelegatedAccess),
     ]
 }
 

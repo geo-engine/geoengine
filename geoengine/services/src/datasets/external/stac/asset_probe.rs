@@ -114,7 +114,31 @@ impl AssetProber {
         cache_ttl: Option<CacheTtlSeconds>,
         listener: Arc<dyn ReadStatusListener>,
     ) -> Result<AssetProbe, AssetProbeError> {
-        let params = header_params(file_path.clone(), s3_config);
+        self.probe_with_access(file_path, s3_config, cache_ttl, listener, None)
+            .await
+    }
+
+    /// Like [`Self::probe`], but reads with the delegated `access` of the caller, if any.
+    pub(super) async fn probe_with_access(
+        &self,
+        file_path: PathBuf,
+        s3_config: Option<&StacProviderS3Config>,
+        cache_ttl: Option<CacheTtlSeconds>,
+        listener: Arc<dyn ReadStatusListener>,
+        access: Option<Arc<super::delegation::FileAccess>>,
+    ) -> Result<AssetProbe, AssetProbeError> {
+        let mut params = header_params(file_path.clone(), s3_config);
+        if let Some(access) = &access {
+            access
+                .prepare_reads(std::iter::once(&mut params))
+                .await
+                .map_err(|_| GdalProcessPoolError::IpcProcessError {
+                    source: geoengine_operators::source::gdal_worker_process::process_common::IpcProcessError::IpcOther {
+                        msg: "STAC asset header read failed".to_owned(),
+                    },
+                })
+                .context(error::Read { path: &file_path })?;
+        }
         let reader = GdalPoolReader::from(
             GdalPoolDispatcher::new(self.pool.clone()).with_read_status_listener(listener),
         );

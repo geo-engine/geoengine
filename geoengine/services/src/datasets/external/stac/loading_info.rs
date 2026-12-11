@@ -75,6 +75,7 @@ pub struct StacMultiBandMetaData {
     time_bounds: Option<TimeInterval>,
     grid: StacGrid,
     asset_prober: asset_probe::AssetProber,
+    file_access: Option<Arc<super::delegation::FileAccess>>,
 }
 
 #[derive(Debug, Clone)]
@@ -96,79 +97,38 @@ async fn query_stac_item_collection(
     listener: &dyn ReadStatusListener,
 ) -> geoengine_operators::util::Result<(stac::ItemCollection, StacQueryState)> {
     let request_policy = RetryPolicy::new().stop_on_status(&[400, 404]);
-
-    match query_state {
+    let (page_url, request) = match query_state {
         StacQueryState::FirstPage {
             query_url,
             query_params,
-        } => {
-            debug!("STAC query first page with parameters: {:?}", query_params);
-
-            let request_started = std::time::Instant::now();
-
-            let request = client.get(query_url.clone()).query(query_params);
-            let item_collection: stac::ItemCollection = client
-                .execute_json(request, &request_policy, listener)
-                .await
-                .map_err(
-                    |e| geoengine_operators::error::Error::QueryingProcessorFailed {
-                        source: Box::new(e),
-                    },
-                )?;
-
-            debug!(
-                "STAC response received in {:?} s",
-                request_started.elapsed().as_secs_f64()
-            );
-
-            let next_state = item_collection
-                .links
-                .iter()
-                .find(|link| link.rel == "next")
-                .and_then(|link| Url::parse(&link.href).ok())
-                .map_or(StacQueryState::Finished, |next_url| {
-                    StacQueryState::NextPage { next_url }
-                });
-
-            Ok((item_collection, next_state))
-        }
-        StacQueryState::NextPage { next_url } => {
-            debug!("STAC query next page with url: {}", next_url);
-
-            let request_started = std::time::Instant::now();
-
-            let request = client.get(next_url.clone());
-            let item_collection: stac::ItemCollection = client
-                .execute_json(request, &request_policy, listener)
-                .await
-                .map_err(
-                    |e| geoengine_operators::error::Error::QueryingProcessorFailed {
-                        source: Box::new(e),
-                    },
-                )?;
-
-            debug!(
-                "STAC response received in {:?} s",
-                request_started.elapsed().as_secs_f64()
-            );
-
-            let next_state = item_collection
-                .links
-                .iter()
-                .find(|link| link.rel == "next")
-                .and_then(|link| Url::parse(&link.href).ok())
-                .map_or(StacQueryState::Finished, |next_url| {
-                    StacQueryState::NextPage { next_url }
-                });
-
-            Ok((item_collection, next_state))
-        }
+        } => (query_url, client.get(query_url.clone()).query(query_params)),
+        StacQueryState::NextPage { next_url } => (next_url, client.get(next_url.clone())),
         StacQueryState::Finished => {
-            Err(geoengine_operators::error::Error::QueryingProcessorFailed {
+            return Err(geoengine_operators::error::Error::QueryingProcessorFailed {
                 source: "no more STAC pages to query".into(),
-            })
+            });
         }
-    }
+    };
+    let item_collection: stac::ItemCollection = client
+        .execute_json(request, &request_policy, listener)
+        .await
+        .map_err(
+            |error| geoengine_operators::error::Error::QueryingProcessorFailed {
+                source: Box::new(error),
+            },
+        )?;
+    let next_state =
+        if let Some(link) = item_collection.links.iter().find(|link| link.rel == "next") {
+            let next_url = page_url.join(&link.href).map_err(|error| {
+                geoengine_operators::error::Error::QueryingProcessorFailed {
+                    source: Box::new(error),
+                }
+            })?;
+            StacQueryState::NextPage { next_url }
+        } else {
+            StacQueryState::Finished
+        };
+    Ok((item_collection, next_state))
 }
 
 #[async_trait]
@@ -512,6 +472,7 @@ impl StacMultiBandMetaData {
                             metadata.dataset.clone(),
                             cell,
                             step,
+                            metadata.cache_scope(),
                             listener,
                             move |listener| async move {
                                 metadata.search_bbox(url, bbox, step, &listener).await
@@ -536,13 +497,34 @@ impl StacMultiBandMetaData {
             cells.time.intersects(&file.file.time)
                 && file.file.spatial_partition.intersects(&spatial_bounds)
         });
-        let tile_files = self.select_files(tile_files, resolution);
+        let mut tile_files = self.select_files(tile_files, resolution);
 
+        if let Some(access) = &self.file_access {
+            access
+                .prepare_reads(tile_files.iter_mut().map(|tile| &mut tile.params))
+                .await
+                .map_err(|source| geoengine_operators::error::Error::LoadingInfo {
+                    source: Box::new(source),
+                })?;
+        }
+
+        let cache_ttl = (self.file_access.is_some() && tile_files.is_empty())
+            .then_some(CacheTtlSeconds::new(0))
+            .or(self.cache_ttl_secs);
         Ok(MultiBandGdalLoadingInfoPart::new(
             cells.time_steps,
             tile_files,
-            self.cache_ttl_secs,
+            cache_ttl,
         ))
+    }
+
+    /// The credential scope that cached searches of this caller are kept under, so callers
+    /// with different delegated access do not share them.
+    fn cache_scope(&self) -> Option<uuid::Uuid> {
+        self.client
+            .access
+            .as_ref()
+            .map(super::delegation::ProviderAccess::scope)
     }
 
     fn items_url(&self) -> geoengine_operators::util::Result<Url> {
@@ -597,7 +579,17 @@ impl StacMultiBandMetaData {
         Self {
             api_url: provider.api_url.clone(),
             collection_name: provider.collection_name.clone(),
-            s3_config: provider.s3_config.clone(),
+            s3_config: provider.s3_config.as_ref().map(|config| {
+                if provider.client.access.is_some() {
+                    StacProviderS3Config {
+                        endpoint: config.endpoint.clone(),
+                        access_key: None,
+                        secret_key: None,
+                    }
+                } else {
+                    config.clone()
+                }
+            }),
             time_dimension: provider.time_dimension,
             dataset,
             page_limit: provider.page_limit,
@@ -611,6 +603,7 @@ impl StacMultiBandMetaData {
             item_time: provider.item_time,
             grid: provider.grid,
             asset_prober: provider.asset_prober.clone(),
+            file_access: provider.file_access(),
         }
     }
 
@@ -707,7 +700,10 @@ impl StacMultiBandMetaData {
         for step in time_steps {
             let mut step_has_data = false;
             for (cell, _) in cell_bboxes {
-                let files = self.query_cache.get(dataset_id, *cell, *step).await?;
+                let files = self
+                    .query_cache
+                    .get(dataset_id, self.cache_scope(), *cell, *step)
+                    .await?;
                 // the files of this step, matched like in `files_per_step`
                 step_has_data |= files.iter().any(|file| {
                     file.file.time == *step
@@ -754,6 +750,7 @@ impl StacMultiBandMetaData {
             .query_cache
             .get_or_aggregate(
                 dataset_id,
+                self.cache_scope(),
                 view_bbox,
                 chunk,
                 self.intervals_with_items(items_url, regular.step, chunk, view_bbox),
@@ -821,9 +818,18 @@ impl StacMultiBandMetaData {
             .filter(|step| !step_has_items(**step, intervals_with_items))
         {
             for (cell, _) in cell_bboxes {
-                if !self.query_cache.contains(dataset_id, *cell, *step) {
+                if !self
+                    .query_cache
+                    .contains(dataset_id, self.cache_scope(), *cell, *step)
+                {
                     self.query_cache
-                        .insert(self.dataset.clone(), *cell, *step, Vec::new())
+                        .insert(
+                            self.dataset.clone(),
+                            self.cache_scope(),
+                            *cell,
+                            *step,
+                            Vec::new(),
+                        )
                         .await;
                 }
             }
@@ -881,7 +887,11 @@ impl StacMultiBandMetaData {
         let dataset_id = self.query_cache.dataset_id(self.dataset.clone());
         let mut known = KnownSteps::new();
         for (step, (cell, _)) in time_steps.iter().cartesian_product(cell_bboxes) {
-            if let Some(files) = self.query_cache.get(dataset_id, *cell, *step).await {
+            if let Some(files) = self
+                .query_cache
+                .get(dataset_id, self.cache_scope(), *cell, *step)
+                .await
+            {
                 known.insert((*cell, *step), files);
             }
         }
@@ -991,6 +1001,7 @@ impl StacMultiBandMetaData {
                 let metadata = self.clone();
                 let url = items_url.clone();
                 let cache = self.query_cache.clone();
+                let scope = self.cache_scope();
                 async move {
                     if single_step {
                         // The span is the step itself, so the normal step entry is the shared search.
@@ -1000,6 +1011,7 @@ impl StacMultiBandMetaData {
                                 metadata.dataset.clone(),
                                 cell,
                                 span,
+                                scope,
                                 noop_read_status_listener(),
                                 move |listener| async move {
                                     metadata.search_bbox(url, bbox, span, &listener).await
@@ -1016,6 +1028,7 @@ impl StacMultiBandMetaData {
                             metadata.dataset.clone(),
                             cell,
                             span,
+                            scope,
                             noop_read_status_listener(),
                             move |listener| async move {
                                 let files =
@@ -1025,7 +1038,13 @@ impl StacMultiBandMetaData {
                                 {
                                     metadata
                                         .query_cache
-                                        .insert(metadata.dataset.clone(), cell, step, step_files)
+                                        .insert(
+                                            metadata.dataset.clone(),
+                                            scope,
+                                            cell,
+                                            step,
+                                            step_files,
+                                        )
                                         .await;
                                 }
                                 Ok(files)
@@ -1033,7 +1052,7 @@ impl StacMultiBandMetaData {
                         )
                         .await;
                     // Only the step entries count: a stale marker must not hide evicted steps.
-                    cache.remove(dataset_id, cell, span).await;
+                    cache.remove(dataset_id, scope, cell, span).await;
                     let files = result?;
                     files_per_step(time_dimension, span, &files)
                         .map_err(Arc::new)
@@ -1179,6 +1198,14 @@ impl StacMultiBandMetaData {
         };
         let mut item_files = Vec::new();
         for asset in item.assets.values() {
+            if let Some(access) = &self.client.access {
+                if !self.is_dataset_asset(asset) {
+                    continue;
+                }
+                if !access.permits_asset(&asset.href) {
+                    return Err(crate::error::Error::StacDelegationUnavailable);
+                }
+            }
             self.process_stac_asset(&item_context, asset, &mut item_files, unprobed_assets)?;
         }
         files.extend(item_files.into_iter().map(|(factor, file)| StacTileFile {
@@ -1441,11 +1468,12 @@ impl StacMultiBandMetaData {
         let probes = futures::stream::iter(file_paths)
             .map(|file_path| async move {
                 self.asset_prober
-                    .probe(
+                    .probe_with_access(
                         file_path.clone(),
                         self.s3_config.as_ref(),
                         self.cache_ttl_secs,
                         read_status_listener.clone(),
+                        self.file_access.clone(),
                     )
                     .await
                     .map(|probe| (file_path, probe))
@@ -1497,12 +1525,14 @@ impl StacMultiBandMetaData {
             .map_err(|error| geoengine_operators::error::Error::LoadingInfo {
                 source: Box::new(error),
             })?;
-            for (_, file) in &asset_files {
-                self.asset_prober.cache_header_for_tile(
-                    &file.params,
-                    self.s3_config.as_ref(),
-                    self.cache_ttl_secs,
-                );
+            if self.file_access.is_none() {
+                for (_, file) in &asset_files {
+                    self.asset_prober.cache_header_for_tile(
+                        &file.params,
+                        self.s3_config.as_ref(),
+                        self.cache_ttl_secs,
+                    );
+                }
             }
             files.extend(asset_files.into_iter().map(|(factor, file)| StacTileFile {
                 item_id: unprobed.item_id.clone(),
@@ -1981,6 +2011,10 @@ impl StacDataProvider {
 impl StacDataProvider {
     /// The time of the datasets: from the provider definition, or else from the temporal extent of
     /// the collection, kept in the query cache.
+    ///
+    /// The query cache keeps one answer for every caller, so the provider's own account asks for
+    /// it, not the caller's delegated access: otherwise the first caller would decide the answer for
+    /// all, e.g. a local login, which cannot delegate, a failure.
     async fn time_bounds(&self) -> Option<TimeInterval> {
         if self.time_bounds.is_some() {
             return self.time_bounds;
@@ -1988,7 +2022,10 @@ impl StacDataProvider {
         let collection_url = Url::from_str(&self.api_url).ok().and_then(|base| {
             join_base_url_and_path(&base, &format!("collections/{}", self.collection_name)).ok()
         })?;
-        let client = self.client.clone();
+        let mut client = self.client.clone();
+        if let Some(access) = &mut client.access {
+            access.mode = super::delegation::AccessMode::Service;
+        }
         self.query_cache
             .get_or_fetch_collection_time(async move {
                 client.collection_time_bounds(collection_url).await.ok()
@@ -2472,6 +2509,7 @@ mod tests {
                 }))),
             );
             let meta = StacMultiBandMetaData {
+                file_access: None,
                 api_url: definition.api_url,
                 collection_name: collection.to_owned(),
                 s3_config: None,
@@ -2593,6 +2631,7 @@ mod tests {
             }))),
         );
         let meta = StacMultiBandMetaData {
+            file_access: None,
             api_url: definition.api_url,
             collection_name: definition.collection_name,
             s3_config: None,
@@ -2667,6 +2706,7 @@ mod tests {
         let server = Server::run();
         let definition = make_stac_provider_def(DataProviderId::new(), server.url_str("/"));
         let meta = StacMultiBandMetaData {
+            file_access: None,
             api_url: definition.api_url,
             collection_name: definition.collection_name,
             s3_config: None,
@@ -2761,6 +2801,7 @@ mod tests {
             coarser_assets: Vec::new(),
         }];
         let meta = StacMultiBandMetaData {
+            file_access: None,
             api_url: definition.api_url,
             collection_name: definition.collection_name,
             s3_config: None,
@@ -2873,6 +2914,7 @@ mod tests {
             }],
         }];
         let meta = StacMultiBandMetaData {
+            file_access: None,
             api_url: definition.api_url,
             collection_name: definition.collection_name,
             s3_config: None,
@@ -2993,6 +3035,7 @@ mod tests {
             coarser_assets: vec![],
         }];
         StacMultiBandMetaData {
+            file_access: None,
             api_url: definition.api_url,
             collection_name: definition.collection_name,
             s3_config: None,
@@ -3805,7 +3848,7 @@ mod grid_request_tests {
     };
     use httptest::{
         Expectation, Server, all_of,
-        matchers::{contains, request, url_decoded},
+        matchers::{contains, key, not, request, url_decoded},
         responders,
     };
     use serde_json::{Value, json};
@@ -5349,6 +5392,58 @@ mod grid_request_tests {
                 )
             );
         }
+    }
+
+    #[tokio::test]
+    async fn it_asks_for_the_time_of_the_collection_with_the_provider_account_under_delegation() {
+        let server = Server::run();
+        server.expect(
+            Expectation::matching(all_of![
+                request::method_path("GET", "/collections/test"),
+                // the caller's token must not ask for an answer that every caller gets
+                request::headers(not(contains(key("authorization")))),
+            ])
+            .times(1)
+            .respond_with(responders::json_encoded(json!({
+                "id": "test",
+                "extent": {
+                    "spatial": {"bbox": [[-180, -90, 180, 90]]},
+                    "temporal": {"interval": [["2015-06-27T00:00:00Z", null]]},
+                },
+            }))),
+        );
+        let mut provider = provider_asking_the_collection(&server);
+        let policy = serde_json::from_value(json!({
+            "issuer": "https://issuer.example/",
+            "stac_origin": server.url_str("/"),
+            "ted_credentials_url": "https://ted.example/api/v1/credentials",
+            "s3_endpoint": "https://storage.example/",
+            "s3_buckets": ["data"],
+            "duration_seconds": 3600,
+        }))
+        .unwrap();
+        // a local login, which cannot delegate
+        provider.client.access = Some(super::super::delegation::ProviderAccess {
+            policy: Arc::new(policy),
+            mode: super::super::delegation::AccessMode::Unavailable,
+        });
+
+        let descriptor = metadata(&provider, 0)
+            .await
+            .result_descriptor()
+            .await
+            .unwrap();
+
+        // 2015-06-27T00:00:00Z
+        let start =
+            geoengine_datatypes::primitives::TimeInstance::from_millis(1_435_363_200_000).unwrap();
+        assert_eq!(
+            descriptor.time.bounds,
+            Some(
+                TimeInterval::new(start, geoengine_datatypes::primitives::TimeInstance::MAX)
+                    .unwrap()
+            )
+        );
     }
 
     #[tokio::test]

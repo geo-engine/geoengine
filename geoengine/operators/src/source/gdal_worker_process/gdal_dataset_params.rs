@@ -14,6 +14,7 @@ use geoengine_datatypes::{
 use postgres_types::{FromSql, ToSql};
 use serde::{Deserialize, Serialize};
 use std::{
+    borrow::Cow,
     collections::HashMap,
     hash::{Hash, Hasher},
     path::PathBuf,
@@ -23,6 +24,9 @@ use std::{
 use rustc_hash::FxHasher;
 
 use super::process_common::GdalReadAdvise;
+
+// Read identity policy set by services after validating the S3 destination.
+const SHARE_S3_READS: &str = "GEOENGINE_SHARE_S3_READS";
 
 /// Parameters for loading data using Gdal
 #[derive(PartialEq, Serialize, Deserialize, Debug, Clone)]
@@ -162,12 +166,43 @@ impl GdalDatasetParameters {
     /// [`cpl_debug_with_http_keys`].
     pub fn gdal_config_options_for_request(&self) -> Option<Vec<(String, String)>> {
         let mut options = self.gdal_config_options.clone()?;
+        options.retain(|(key, _)| key != SHARE_S3_READS);
         for (key, value) in &mut options {
             if key == "CPL_DEBUG" {
                 *value = cpl_debug_with_http_keys(Some(value));
             }
         }
         Some(options)
+    }
+
+    /// Permit callers with different AWS credentials to reuse reads of this S3 object.
+    /// The original options still go to the worker for signing any upstream request.
+    pub fn share_s3_reads(&mut self, provider_revision: uuid::Uuid) {
+        let options = self.gdal_config_options.get_or_insert_with(Vec::new);
+        options.retain(|(key, _)| key != SHARE_S3_READS);
+        options.push((SHARE_S3_READS.to_owned(), provider_revision.to_string()));
+    }
+
+    pub(crate) fn read_identity(&self) -> Cow<'_, Self> {
+        if self.file_path.to_string_lossy().starts_with("s3://")
+            && self
+                .gdal_config_options
+                .as_ref()
+                .is_some_and(|options| options.iter().any(|(key, _)| key == SHARE_S3_READS))
+        {
+            let mut identity = self.clone();
+            if let Some(options) = &mut identity.gdal_config_options {
+                options.retain(|(key, _)| {
+                    !matches!(
+                        key.as_str(),
+                        "AWS_ACCESS_KEY_ID" | "AWS_SECRET_ACCESS_KEY" | "AWS_SESSION_TOKEN"
+                    )
+                });
+            }
+            Cow::Owned(identity)
+        } else {
+            Cow::Borrowed(self)
+        }
     }
 
     pub fn max_retries(&self) -> Option<usize> {
@@ -182,7 +217,7 @@ impl GdalDatasetParameters {
         self.gdal_open_options.hash(state);
 
         // 3. Hash gdal_config_options
-        self.gdal_config_options.hash(state);
+        self.read_identity().gdal_config_options.hash(state);
     }
 
     pub fn full_hash<H: Hasher>(&self, state: &mut H) {
