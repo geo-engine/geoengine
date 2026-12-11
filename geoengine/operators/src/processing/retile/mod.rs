@@ -189,7 +189,7 @@ where
     }
 
     /// How an output tile reads the source: output pixel `p` is input pixel `p`.
-    fn sub_query(&self) -> ReTileSubQuery<P> {
+    fn sub_query() -> ReTileSubQuery<P> {
         ReTileSubQuery {
             _phantom_pixel_type: PhantomData,
         }
@@ -239,7 +239,7 @@ where
             self.result_descriptor(),
             query,
             tiling_grid.generate_data_tiling_strategy(),
-            self.sub_query(),
+            Self::sub_query(),
             detail,
             ctx,
             output_bounds,
@@ -274,7 +274,7 @@ where
         let tiling_strategy = out_spatial_grid
             .tiling_grid_definition()
             .generate_data_tiling_strategy();
-        let sub_query = self.sub_query();
+        let sub_query = Self::sub_query();
 
         let time_stream = self.time_query(query.time_interval(), ctx).await?;
 
