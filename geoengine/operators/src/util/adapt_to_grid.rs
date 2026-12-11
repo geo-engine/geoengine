@@ -418,6 +418,11 @@ mod tests {
         let TypedRasterOperator::Warp(warp) = &wrapped.operator else {
             panic!("the operator should be warped, was {:?}", wrapped.operator);
         };
+        // the cache must not mix its tiles with those of the same `Warp` in a graph
+        assert_ne!(
+            wrapped.initialized_operator.canonic_name(),
+            CanonicOperatorName::from(warp.as_ref())
+        );
         assert!(matches!(
             retiled(&warp.sources.raster),
             TypedRasterOperator::MockRasterSourceu8(_)
