@@ -739,9 +739,9 @@ impl<D: GeoEngineDb> WildliveDataConnector<D> {
 
     /// Selects the rows cached today that requests with the given scope may see.
     fn cached_rows_filter(&self, scope: &WildliveAuthScope, project_id: Option<&str>) -> String {
-        let project_filter = project_id
-            .map(|project_id| format!(" AND project_id = {}", escape_literal(project_id)))
-            .unwrap_or_default();
+        let project_filter = project_id.map_or_default(|project_id| {
+            format!(" AND project_id = {}", escape_literal(project_id))
+        });
 
         format!(
             "cache_date = current_date AND provider_id = {}{project_filter} AND auth_scope = {}",
