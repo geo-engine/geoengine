@@ -13,7 +13,7 @@ Name | Type
 `numClasses` | number
 `confThreshold` | number
 `iouThreshold` | number
-`classNames` | Array&lt;string&gt;
+`overlap` | Array&lt;number&gt;
 
 ## Example
 
@@ -29,7 +29,7 @@ const example = {
   "numClasses": null,
   "confThreshold": null,
   "iouThreshold": null,
-  "classNames": null,
+  "overlap": null,
 } satisfies OnnxObjectDetectionParameters
 
 console.log(example)

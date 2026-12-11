@@ -129,8 +129,7 @@ __all__ = [
     "DerivedColor",
     "DerivedNumber",
     "DetectionLayout",
-    "DetectionLayoutOneOf",
-    "DetectionLayoutOneOfYoloBoxes",
+    "DetectionLayoutYoloBoxes",
     "Downsampling",
     "DownsamplingMethod",
     "DownsamplingParameters",
@@ -629,8 +628,7 @@ from geoengine_api_client.models.derive_out_raster_specs_source import DeriveOut
 from geoengine_api_client.models.derived_color import DerivedColor as DerivedColor
 from geoengine_api_client.models.derived_number import DerivedNumber as DerivedNumber
 from geoengine_api_client.models.detection_layout import DetectionLayout as DetectionLayout
-from geoengine_api_client.models.detection_layout_one_of import DetectionLayoutOneOf as DetectionLayoutOneOf
-from geoengine_api_client.models.detection_layout_one_of_yolo_boxes import DetectionLayoutOneOfYoloBoxes as DetectionLayoutOneOfYoloBoxes
+from geoengine_api_client.models.detection_layout_yolo_boxes import DetectionLayoutYoloBoxes as DetectionLayoutYoloBoxes
 from geoengine_api_client.models.downsampling import Downsampling as Downsampling
 from geoengine_api_client.models.downsampling_method import DownsamplingMethod as DownsamplingMethod
 from geoengine_api_client.models.downsampling_parameters import DownsamplingParameters as DownsamplingParameters

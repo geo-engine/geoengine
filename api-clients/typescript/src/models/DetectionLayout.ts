@@ -11,21 +11,36 @@
  * Do not edit the class manually.
  */
 
-import { parseDate, parseDateTime, serializeDate, serializeDateTime } from '../runtime';
-import type { DetectionLayoutOneOf } from './DetectionLayoutOneOf';
+import { mapValues } from '../runtime';
+import type { DetectionLayoutYoloBoxes } from './DetectionLayoutYoloBoxes';
 import {
-    instanceOfDetectionLayoutOneOf,
-    DetectionLayoutOneOfFromJSON,
-    DetectionLayoutOneOfFromJSONTyped,
-    DetectionLayoutOneOfToJSON,
-} from './DetectionLayoutOneOf';
+    DetectionLayoutYoloBoxesFromJSON,
+    DetectionLayoutYoloBoxesFromJSONTyped,
+    DetectionLayoutYoloBoxesToJSON,
+    DetectionLayoutYoloBoxesToJSONTyped,
+} from './DetectionLayoutYoloBoxes';
 
 /**
- * @type DetectionLayout
- * How to interpret the raw output tensor of a detection model.
+ * YOLO raw (pre-NMS) detect output, channel-major `[4(+1 obj), C, N]`.
+ * `objectness` selects YOLOv5/v6/v7 (`true`, objectness at channel 4)
+ * vs YOLOv8/v9/v10 (`false`, class scores start at channel 4).
  * @export
+ * @interface DetectionLayout
  */
-export type DetectionLayout = DetectionLayoutOneOf | string;
+export interface DetectionLayout {
+    /**
+     * 
+     */
+    yoloBoxes: DetectionLayoutYoloBoxes;
+}
+
+/**
+ * Check if a given object implements the DetectionLayout interface.
+ */
+export function instanceOfDetectionLayout(value: object): value is DetectionLayout {
+    if (!('yoloBoxes' in value) || value['yoloBoxes'] === undefined) return false;
+    return true;
+}
 
 export function DetectionLayoutFromJSON(json: any): DetectionLayout {
     return DetectionLayoutFromJSONTyped(json, false);
@@ -35,19 +50,13 @@ export function DetectionLayoutFromJSONTyped(json: any, ignoreDiscriminator: boo
     if (json == null) {
         return json;
     }
-    if (typeof json !== 'object') {
-        return json;
-    }
-    if (instanceOfDetectionLayoutOneOf(json)) {
-        return DetectionLayoutOneOfFromJSONTyped(json, true);
-    }
-    if (typeof json === 'string' && (json === 'preDecoded')) {
-        return json;
-    }
-    return {} as any;
+    return {
+        
+        'yoloBoxes': DetectionLayoutYoloBoxesFromJSON(json['yoloBoxes']),
+    };
 }
 
-export function DetectionLayoutToJSON(json: any): any {
+export function DetectionLayoutToJSON(json: any): DetectionLayout {
     return DetectionLayoutToJSONTyped(json, false);
 }
 
@@ -55,15 +64,10 @@ export function DetectionLayoutToJSONTyped(value?: DetectionLayout | null, ignor
     if (value == null) {
         return value;
     }
-    if (typeof value !== 'object') {
-        return value;
-    }
-    if (instanceOfDetectionLayoutOneOf(value)) {
-        return DetectionLayoutOneOfToJSON(value as DetectionLayoutOneOf);
-    }
-    if (typeof value === 'string' && (value === 'preDecoded')) {
-        return value;
-    }
-    return {};
+
+    return {
+        
+        'yoloBoxes': DetectionLayoutYoloBoxesToJSON(value['yoloBoxes']),
+    };
 }
 

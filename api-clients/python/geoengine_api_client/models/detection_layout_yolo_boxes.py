@@ -17,19 +17,18 @@ import pprint
 import re  # noqa: F401
 import json
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, StrictBool
 from typing import Any, ClassVar, Dict, List
-from geoengine_api_client.models.detection_layout_one_of_yolo_boxes import DetectionLayoutOneOfYoloBoxes
 from typing import Optional, Set
 from typing_extensions import Self
 from pydantic_core import to_jsonable_python
 
-class DetectionLayoutOneOf(BaseModel):
+class DetectionLayoutYoloBoxes(BaseModel):
     """
     YOLO raw (pre-NMS) detect output, channel-major `[4(+1 obj), C, N]`. `objectness` selects YOLOv5/v6/v7 (`true`, objectness at channel 4) vs YOLOv8/v9/v10 (`false`, class scores start at channel 4).
     """ # noqa: E501
-    yolo_boxes: DetectionLayoutOneOfYoloBoxes = Field(alias="yoloBoxes")
-    __properties: ClassVar[List[str]] = ["yoloBoxes"]
+    objectness: StrictBool
+    __properties: ClassVar[List[str]] = ["objectness"]
 
     model_config = ConfigDict(
         validate_by_name=True,
@@ -49,7 +48,7 @@ class DetectionLayoutOneOf(BaseModel):
 
     @classmethod
     def from_json(cls, json_str: str) -> Optional[Self]:
-        """Create an instance of DetectionLayoutOneOf from a JSON string"""
+        """Create an instance of DetectionLayoutYoloBoxes from a JSON string"""
         return cls.from_dict(json.loads(json_str))
 
     def to_dict(self) -> Dict[str, Any]:
@@ -70,14 +69,11 @@ class DetectionLayoutOneOf(BaseModel):
             exclude=excluded_fields,
             exclude_none=True,
         )
-        # override the default output from pydantic by calling `to_dict()` of yolo_boxes
-        if self.yolo_boxes:
-            _dict['yoloBoxes'] = self.yolo_boxes.to_dict()
         return _dict
 
     @classmethod
     def from_dict(cls, obj: Optional[Dict[str, Any]]) -> Optional[Self]:
-        """Create an instance of DetectionLayoutOneOf from a dict"""
+        """Create an instance of DetectionLayoutYoloBoxes from a dict"""
         if obj is None:
             return None
 
@@ -85,7 +81,7 @@ class DetectionLayoutOneOf(BaseModel):
             return cls.model_validate(obj)
 
         _obj = cls.model_validate({
-            "yoloBoxes": DetectionLayoutOneOfYoloBoxes.from_dict(obj["yoloBoxes"]) if obj.get("yoloBoxes") is not None else None
+            "objectness": obj.get("objectness")
         })
         return _obj
 

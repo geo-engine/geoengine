@@ -1,10 +1,10 @@
-# DetectionLayoutOneOf
+# DetectionLayoutYoloBoxes
 
 ## Properties
 
 Name | Type | Description | Notes
 ------------ | ------------- | ------------- | -------------
-**yolo_boxes** | [**models::DetectionLayoutOneOfYoloBoxes**](DetectionLayoutOneOfYoloBoxes.md) |  | 
+**objectness** | **bool** |  | 
 
 [[Back to Model list]](../README.md#documentation-for-models) [[Back to API list]](../README.md#documentation-for-api-endpoints) [[Back to README]](../README.md)
 

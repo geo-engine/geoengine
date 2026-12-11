@@ -35,12 +35,12 @@ class TestDetectionLayout(unittest.TestCase):
         model = DetectionLayout()
         if include_optional:
             return DetectionLayout(
-                yolo_boxes = geoengine_api_client.models.detection_layout_one_of_yolo_boxes.DetectionLayoutOneOfYoloBoxes(
+                yolo_boxes = geoengine_api_client.models.detection_layout_yolo_boxes.DetectionLayoutYoloBoxes(
                     objectness = True, )
             )
         else:
             return DetectionLayout(
-                yolo_boxes = geoengine_api_client.models.detection_layout_one_of_yolo_boxes.DetectionLayoutOneOfYoloBoxes(
+                yolo_boxes = geoengine_api_client.models.detection_layout_yolo_boxes.DetectionLayoutYoloBoxes(
                     objectness = True, ),
         )
         """

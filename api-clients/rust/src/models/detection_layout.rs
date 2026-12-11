@@ -10,19 +10,19 @@
 use crate::models;
 use serde::{Deserialize, Serialize};
 
-/// DetectionLayout : How to interpret the raw output tensor of a detection model.
-/// How to interpret the raw output tensor of a detection model.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(untagged)]
-pub enum DetectionLayout {
-    DetectionLayoutOneOf(Box<models::DetectionLayoutOneOf>),
-    /// Output already carries decoded boxes, scores and classes (e.g. the TensorFlow object-detection API).
-    String(String),
+/// DetectionLayout : YOLO raw (pre-NMS) detect output, channel-major `[4(+1 obj), C, N]`. `objectness` selects YOLOv5/v6/v7 (`true`, objectness at channel 4) vs YOLOv8/v9/v10 (`false`, class scores start at channel 4).
+#[derive(Clone, Default, Debug, PartialEq, Serialize, Deserialize)]
+pub struct DetectionLayout {
+    #[serde(rename = "yoloBoxes")]
+    pub yolo_boxes: Box<models::DetectionLayoutYoloBoxes>,
 }
 
-impl Default for DetectionLayout {
-    fn default() -> Self {
-        Self::DetectionLayoutOneOf(Default::default())
+impl DetectionLayout {
+    /// YOLO raw (pre-NMS) detect output, channel-major `[4(+1 obj), C, N]`. `objectness` selects YOLOv5/v6/v7 (`true`, objectness at channel 4) vs YOLOv8/v9/v10 (`false`, class scores start at channel 4).
+    pub fn new(yolo_boxes: models::DetectionLayoutYoloBoxes) -> DetectionLayout {
+        DetectionLayout {
+            yolo_boxes: Box::new(yolo_boxes),
+        }
     }
 }
 

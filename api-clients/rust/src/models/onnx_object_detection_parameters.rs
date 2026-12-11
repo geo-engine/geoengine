@@ -24,7 +24,7 @@ pub struct OnnxObjectDetectionParameters {
     /// How the model's raw output tensor is interpreted.
     #[serde(rename = "layout")]
     pub layout: Box<models::DetectionLayout>,
-    /// Number of object classes the model can predict.
+    /// Number of object classes the model can predict, at most 256.
     #[serde(rename = "numClasses")]
     pub num_classes: i32,
     /// Confidence threshold applied to decoded detections.
@@ -33,9 +33,9 @@ pub struct OnnxObjectDetectionParameters {
     /// `IoU` threshold for non-maximum suppression.
     #[serde(rename = "iouThreshold")]
     pub iou_threshold: f32,
-    /// Optional human-readable class labels, indexed by class id.
-    #[serde(rename = "classNames", skip_serializing_if = "Option::is_none")]
-    pub class_names: Option<Vec<String>>,
+    /// How far neighbouring model windows overlap on each side, in pixels `[rows, columns]`. Less than half the model input per axis.
+    #[serde(rename = "overlap", skip_serializing_if = "Option::is_none")]
+    pub overlap: Option<Vec<i32>>,
 }
 
 impl OnnxObjectDetectionParameters {
@@ -48,7 +48,7 @@ impl OnnxObjectDetectionParameters {
             num_classes,
             conf_threshold,
             iou_threshold,
-            class_names: None,
+            overlap: None,
         }
     }
 }

@@ -14,10 +14,10 @@
 
 import unittest
 
-from geoengine_api_client.models.detection_layout_one_of_yolo_boxes import DetectionLayoutOneOfYoloBoxes
+from geoengine_api_client.models.detection_layout_yolo_boxes import DetectionLayoutYoloBoxes
 
-class TestDetectionLayoutOneOfYoloBoxes(unittest.TestCase):
-    """DetectionLayoutOneOfYoloBoxes unit test stubs"""
+class TestDetectionLayoutYoloBoxes(unittest.TestCase):
+    """DetectionLayoutYoloBoxes unit test stubs"""
 
     def setUp(self):
         pass
@@ -25,26 +25,26 @@ class TestDetectionLayoutOneOfYoloBoxes(unittest.TestCase):
     def tearDown(self):
         pass
 
-    def make_instance(self, include_optional) -> DetectionLayoutOneOfYoloBoxes:
-        """Test DetectionLayoutOneOfYoloBoxes
+    def make_instance(self, include_optional) -> DetectionLayoutYoloBoxes:
+        """Test DetectionLayoutYoloBoxes
             include_optional is a boolean, when False only required
             params are included, when True both required and
             optional params are included """
-        # uncomment below to create an instance of `DetectionLayoutOneOfYoloBoxes`
+        # uncomment below to create an instance of `DetectionLayoutYoloBoxes`
         """
-        model = DetectionLayoutOneOfYoloBoxes()
+        model = DetectionLayoutYoloBoxes()
         if include_optional:
-            return DetectionLayoutOneOfYoloBoxes(
+            return DetectionLayoutYoloBoxes(
                 objectness = True
             )
         else:
-            return DetectionLayoutOneOfYoloBoxes(
+            return DetectionLayoutYoloBoxes(
                 objectness = True,
         )
         """
 
-    def testDetectionLayoutOneOfYoloBoxes(self):
-        """Test DetectionLayoutOneOfYoloBoxes"""
+    def testDetectionLayoutYoloBoxes(self):
+        """Test DetectionLayoutYoloBoxes"""
         # inst_req_only = self.make_instance(include_optional=False)
         # inst_req_and_optional = self.make_instance(include_optional=True)
 

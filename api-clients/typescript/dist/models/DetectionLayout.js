@@ -12,11 +12,20 @@
  * Do not edit the class manually.
  */
 Object.defineProperty(exports, "__esModule", { value: true });
+exports.instanceOfDetectionLayout = instanceOfDetectionLayout;
 exports.DetectionLayoutFromJSON = DetectionLayoutFromJSON;
 exports.DetectionLayoutFromJSONTyped = DetectionLayoutFromJSONTyped;
 exports.DetectionLayoutToJSON = DetectionLayoutToJSON;
 exports.DetectionLayoutToJSONTyped = DetectionLayoutToJSONTyped;
-const DetectionLayoutOneOf_1 = require("./DetectionLayoutOneOf");
+const DetectionLayoutYoloBoxes_1 = require("./DetectionLayoutYoloBoxes");
+/**
+ * Check if a given object implements the DetectionLayout interface.
+ */
+function instanceOfDetectionLayout(value) {
+    if (!('yoloBoxes' in value) || value['yoloBoxes'] === undefined)
+        return false;
+    return true;
+}
 function DetectionLayoutFromJSON(json) {
     return DetectionLayoutFromJSONTyped(json, false);
 }
@@ -24,16 +33,9 @@ function DetectionLayoutFromJSONTyped(json, ignoreDiscriminator) {
     if (json == null) {
         return json;
     }
-    if (typeof json !== 'object') {
-        return json;
-    }
-    if ((0, DetectionLayoutOneOf_1.instanceOfDetectionLayoutOneOf)(json)) {
-        return (0, DetectionLayoutOneOf_1.DetectionLayoutOneOfFromJSONTyped)(json, true);
-    }
-    if (typeof json === 'string' && (json === 'preDecoded')) {
-        return json;
-    }
-    return {};
+    return {
+        'yoloBoxes': (0, DetectionLayoutYoloBoxes_1.DetectionLayoutYoloBoxesFromJSON)(json['yoloBoxes']),
+    };
 }
 function DetectionLayoutToJSON(json) {
     return DetectionLayoutToJSONTyped(json, false);
@@ -42,14 +44,7 @@ function DetectionLayoutToJSONTyped(value, ignoreDiscriminator = false) {
     if (value == null) {
         return value;
     }
-    if (typeof value !== 'object') {
-        return value;
-    }
-    if ((0, DetectionLayoutOneOf_1.instanceOfDetectionLayoutOneOf)(value)) {
-        return (0, DetectionLayoutOneOf_1.DetectionLayoutOneOfToJSON)(value);
-    }
-    if (typeof value === 'string' && (value === 'preDecoded')) {
-        return value;
-    }
-    return {};
+    return {
+        'yoloBoxes': (0, DetectionLayoutYoloBoxes_1.DetectionLayoutYoloBoxesToJSON)(value['yoloBoxes']),
+    };
 }

@@ -44,7 +44,7 @@ export interface OnnxObjectDetectionParameters {
      */
     layout: DetectionLayout;
     /**
-     * Number of object classes the model can predict.
+     * Number of object classes the model can predict, at most 256.
      */
     numClasses: number;
     /**
@@ -56,9 +56,10 @@ export interface OnnxObjectDetectionParameters {
      */
     iouThreshold: number;
     /**
-     * Optional human-readable class labels, indexed by class id.
+     * How far neighbouring model windows overlap on each side, in pixels `[rows, columns]`.
+     * Less than half the model input per axis.
      */
-    classNames?: Array<string>;
+    overlap?: Array<number>;
 }
 
 /**
@@ -92,7 +93,7 @@ export function OnnxObjectDetectionParametersFromJSONTyped(json: any, ignoreDisc
         'numClasses': json['numClasses'],
         'confThreshold': json['confThreshold'],
         'iouThreshold': json['iouThreshold'],
-        'classNames': json['classNames'] == null ? undefined : json['classNames'],
+        'overlap': json['overlap'] == null ? undefined : json['overlap'],
     };
 }
 
@@ -114,7 +115,7 @@ export function OnnxObjectDetectionParametersToJSONTyped(value?: OnnxObjectDetec
         'numClasses': value['numClasses'],
         'confThreshold': value['confThreshold'],
         'iouThreshold': value['iouThreshold'],
-        'classNames': value['classNames'],
+        'overlap': value['overlap'],
     };
 }
 

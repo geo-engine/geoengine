@@ -53,7 +53,7 @@ function OnnxObjectDetectionParametersFromJSONTyped(json, ignoreDiscriminator) {
         'numClasses': json['numClasses'],
         'confThreshold': json['confThreshold'],
         'iouThreshold': json['iouThreshold'],
-        'classNames': json['classNames'] == null ? undefined : json['classNames'],
+        'overlap': json['overlap'] == null ? undefined : json['overlap'],
     };
 }
 function OnnxObjectDetectionParametersToJSON(json) {
@@ -71,6 +71,6 @@ function OnnxObjectDetectionParametersToJSONTyped(value, ignoreDiscriminator = f
         'numClasses': value['numClasses'],
         'confThreshold': value['confThreshold'],
         'iouThreshold': value['iouThreshold'],
-        'classNames': value['classNames'],
+        'overlap': value['overlap'],
     };
 }

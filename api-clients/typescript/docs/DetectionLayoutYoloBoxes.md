@@ -1,5 +1,5 @@
 
-# DetectionLayoutOneOfYoloBoxes
+# DetectionLayoutYoloBoxes
 
 YOLO raw (pre-NMS) detect output, channel-major `[4(+1 obj), C, N]`. `objectness` selects YOLOv5/v6/v7 (`true`, objectness at channel 4) vs YOLOv8/v9/v10 (`false`, class scores start at channel 4).
 
@@ -12,12 +12,12 @@ Name | Type
 ## Example
 
 ```typescript
-import type { DetectionLayoutOneOfYoloBoxes } from '@geoengine/api-client'
+import type { DetectionLayoutYoloBoxes } from '@geoengine/api-client'
 
 // TODO: Update the object below with actual values
 const example = {
   "objectness": null,
-} satisfies DetectionLayoutOneOfYoloBoxes
+} satisfies DetectionLayoutYoloBoxes
 
 console.log(example)
 
@@ -26,7 +26,7 @@ const exampleJSON: string = JSON.stringify(example)
 console.log(exampleJSON)
 
 // Parse the JSON string back to an object
-const exampleParsed = JSON.parse(exampleJSON) as DetectionLayoutOneOfYoloBoxes
+const exampleParsed = JSON.parse(exampleJSON) as DetectionLayoutYoloBoxes
 console.log(exampleParsed)
 ```
 

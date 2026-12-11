@@ -8,14 +8,25 @@
  * https://openapi-generator.tech
  * Do not edit the class manually.
  */
-import type { DetectionLayoutOneOf } from './DetectionLayoutOneOf';
+import type { DetectionLayoutYoloBoxes } from './DetectionLayoutYoloBoxes';
 /**
- * @type DetectionLayout
- * How to interpret the raw output tensor of a detection model.
+ * YOLO raw (pre-NMS) detect output, channel-major `[4(+1 obj), C, N]`.
+ * `objectness` selects YOLOv5/v6/v7 (`true`, objectness at channel 4)
+ * vs YOLOv8/v9/v10 (`false`, class scores start at channel 4).
  * @export
+ * @interface DetectionLayout
  */
-export type DetectionLayout = DetectionLayoutOneOf | string;
+export interface DetectionLayout {
+    /**
+     *
+     */
+    yoloBoxes: DetectionLayoutYoloBoxes;
+}
+/**
+ * Check if a given object implements the DetectionLayout interface.
+ */
+export declare function instanceOfDetectionLayout(value: object): value is DetectionLayout;
 export declare function DetectionLayoutFromJSON(json: any): DetectionLayout;
 export declare function DetectionLayoutFromJSONTyped(json: any, ignoreDiscriminator: boolean): DetectionLayout;
-export declare function DetectionLayoutToJSON(json: any): any;
+export declare function DetectionLayoutToJSON(json: any): DetectionLayout;
 export declare function DetectionLayoutToJSONTyped(value?: DetectionLayout | null, ignoreDiscriminator?: boolean): any;

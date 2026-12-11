@@ -1,13 +1,13 @@
 
 # DetectionLayout
 
-How to interpret the raw output tensor of a detection model.
+YOLO raw (pre-NMS) detect output, channel-major `[4(+1 obj), C, N]`. `objectness` selects YOLOv5/v6/v7 (`true`, objectness at channel 4) vs YOLOv8/v9/v10 (`false`, class scores start at channel 4).
 
 ## Properties
 
 Name | Type
 ------------ | -------------
-`yoloBoxes` | [DetectionLayoutOneOfYoloBoxes](DetectionLayoutOneOfYoloBoxes.md)
+`yoloBoxes` | [DetectionLayoutYoloBoxes](DetectionLayoutYoloBoxes.md)
 
 ## Example
 

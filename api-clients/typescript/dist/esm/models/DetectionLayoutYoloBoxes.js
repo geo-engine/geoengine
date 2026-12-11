@@ -11,17 +11,17 @@
  * Do not edit the class manually.
  */
 /**
- * Check if a given object implements the DetectionLayoutOneOfYoloBoxes interface.
+ * Check if a given object implements the DetectionLayoutYoloBoxes interface.
  */
-export function instanceOfDetectionLayoutOneOfYoloBoxes(value) {
+export function instanceOfDetectionLayoutYoloBoxes(value) {
     if (!('objectness' in value) || value['objectness'] === undefined)
         return false;
     return true;
 }
-export function DetectionLayoutOneOfYoloBoxesFromJSON(json) {
-    return DetectionLayoutOneOfYoloBoxesFromJSONTyped(json, false);
+export function DetectionLayoutYoloBoxesFromJSON(json) {
+    return DetectionLayoutYoloBoxesFromJSONTyped(json, false);
 }
-export function DetectionLayoutOneOfYoloBoxesFromJSONTyped(json, ignoreDiscriminator) {
+export function DetectionLayoutYoloBoxesFromJSONTyped(json, ignoreDiscriminator) {
     if (json == null) {
         return json;
     }
@@ -29,10 +29,10 @@ export function DetectionLayoutOneOfYoloBoxesFromJSONTyped(json, ignoreDiscrimin
         'objectness': json['objectness'],
     };
 }
-export function DetectionLayoutOneOfYoloBoxesToJSON(json) {
-    return DetectionLayoutOneOfYoloBoxesToJSONTyped(json, false);
+export function DetectionLayoutYoloBoxesToJSON(json) {
+    return DetectionLayoutYoloBoxesToJSONTyped(json, false);
 }
-export function DetectionLayoutOneOfYoloBoxesToJSONTyped(value, ignoreDiscriminator = false) {
+export function DetectionLayoutYoloBoxesToJSONTyped(value, ignoreDiscriminator = false) {
     if (value == null) {
         return value;
     }

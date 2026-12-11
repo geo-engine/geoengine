@@ -17,9 +17,9 @@ import { mapValues } from '../runtime';
  * `objectness` selects YOLOv5/v6/v7 (`true`, objectness at channel 4)
  * vs YOLOv8/v9/v10 (`false`, class scores start at channel 4).
  * @export
- * @interface DetectionLayoutOneOfYoloBoxes
+ * @interface DetectionLayoutYoloBoxes
  */
-export interface DetectionLayoutOneOfYoloBoxes {
+export interface DetectionLayoutYoloBoxes {
     /**
      * 
      */
@@ -27,18 +27,18 @@ export interface DetectionLayoutOneOfYoloBoxes {
 }
 
 /**
- * Check if a given object implements the DetectionLayoutOneOfYoloBoxes interface.
+ * Check if a given object implements the DetectionLayoutYoloBoxes interface.
  */
-export function instanceOfDetectionLayoutOneOfYoloBoxes(value: object): value is DetectionLayoutOneOfYoloBoxes {
+export function instanceOfDetectionLayoutYoloBoxes(value: object): value is DetectionLayoutYoloBoxes {
     if (!('objectness' in value) || value['objectness'] === undefined) return false;
     return true;
 }
 
-export function DetectionLayoutOneOfYoloBoxesFromJSON(json: any): DetectionLayoutOneOfYoloBoxes {
-    return DetectionLayoutOneOfYoloBoxesFromJSONTyped(json, false);
+export function DetectionLayoutYoloBoxesFromJSON(json: any): DetectionLayoutYoloBoxes {
+    return DetectionLayoutYoloBoxesFromJSONTyped(json, false);
 }
 
-export function DetectionLayoutOneOfYoloBoxesFromJSONTyped(json: any, ignoreDiscriminator: boolean): DetectionLayoutOneOfYoloBoxes {
+export function DetectionLayoutYoloBoxesFromJSONTyped(json: any, ignoreDiscriminator: boolean): DetectionLayoutYoloBoxes {
     if (json == null) {
         return json;
     }
@@ -48,11 +48,11 @@ export function DetectionLayoutOneOfYoloBoxesFromJSONTyped(json: any, ignoreDisc
     };
 }
 
-export function DetectionLayoutOneOfYoloBoxesToJSON(json: any): DetectionLayoutOneOfYoloBoxes {
-    return DetectionLayoutOneOfYoloBoxesToJSONTyped(json, false);
+export function DetectionLayoutYoloBoxesToJSON(json: any): DetectionLayoutYoloBoxes {
+    return DetectionLayoutYoloBoxesToJSONTyped(json, false);
 }
 
-export function DetectionLayoutOneOfYoloBoxesToJSONTyped(value?: DetectionLayoutOneOfYoloBoxes | null, ignoreDiscriminator: boolean = false): any {
+export function DetectionLayoutYoloBoxesToJSONTyped(value?: DetectionLayoutYoloBoxes | null, ignoreDiscriminator: boolean = false): any {
     if (value == null) {
         return value;
     }

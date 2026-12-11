@@ -33,11 +33,11 @@ class OnnxObjectDetectionParameters(BaseModel):
     expected_resolution: Union[StrictFloat, StrictInt] = Field(description="The spatial resolution (in linear units per pixel) the model was trained at.", alias="expectedResolution")
     resolution_epsilon: Union[StrictFloat, StrictInt] = Field(description="Relative tolerance for the resolution check. A source is accepted when `|actual - expected| / expected <= resolution_epsilon`.", alias="resolutionEpsilon")
     layout: DetectionLayout = Field(description="How the model's raw output tensor is interpreted.")
-    num_classes: Annotated[int, Field(strict=True, ge=0)] = Field(description="Number of object classes the model can predict.", alias="numClasses")
+    num_classes: Annotated[int, Field(strict=True, ge=0)] = Field(description="Number of object classes the model can predict, at most 256.", alias="numClasses")
     conf_threshold: Union[StrictFloat, StrictInt] = Field(description="Confidence threshold applied to decoded detections.", alias="confThreshold")
     iou_threshold: Union[StrictFloat, StrictInt] = Field(description="`IoU` threshold for non-maximum suppression.", alias="iouThreshold")
-    class_names: Optional[List[StrictStr]] = Field(default=None, description="Optional human-readable class labels, indexed by class id.", alias="classNames")
-    __properties: ClassVar[List[str]] = ["model", "expectedResolution", "resolutionEpsilon", "layout", "numClasses", "confThreshold", "iouThreshold", "classNames"]
+    overlap: Optional[List[Annotated[int, Field(strict=True, ge=0)]]] = Field(default=None, description="How far neighbouring model windows overlap on each side, in pixels `[rows, columns]`. Less than half the model input per axis.")
+    __properties: ClassVar[List[str]] = ["model", "expectedResolution", "resolutionEpsilon", "layout", "numClasses", "confThreshold", "iouThreshold", "overlap"]
 
     model_config = ConfigDict(
         validate_by_name=True,
@@ -100,7 +100,7 @@ class OnnxObjectDetectionParameters(BaseModel):
             "numClasses": obj.get("numClasses"),
             "confThreshold": obj.get("confThreshold"),
             "iouThreshold": obj.get("iouThreshold"),
-            "classNames": obj.get("classNames")
+            "overlap": obj.get("overlap")
         })
         return _obj
 

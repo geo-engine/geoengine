@@ -33,7 +33,7 @@ export interface OnnxObjectDetectionParameters {
      */
     layout: DetectionLayout;
     /**
-     * Number of object classes the model can predict.
+     * Number of object classes the model can predict, at most 256.
      */
     numClasses: number;
     /**
@@ -45,9 +45,10 @@ export interface OnnxObjectDetectionParameters {
      */
     iouThreshold: number;
     /**
-     * Optional human-readable class labels, indexed by class id.
+     * How far neighbouring model windows overlap on each side, in pixels `[rows, columns]`.
+     * Less than half the model input per axis.
      */
-    classNames?: Array<string>;
+    overlap?: Array<number>;
 }
 /**
  * Check if a given object implements the OnnxObjectDetectionParameters interface.

@@ -44,8 +44,8 @@ class TestOnnxObjectDetection(unittest.TestCase):
                     num_classes = 0, 
                     conf_threshold = 1.337, 
                     iou_threshold = 1.337, 
-                    class_names = [
-                        ''
+                    overlap = [
+                        0
                         ], ),
                 sources = geoengine_api_client.models.single_raster_source.SingleRasterSource(
                     raster = null, )
@@ -61,8 +61,8 @@ class TestOnnxObjectDetection(unittest.TestCase):
                     num_classes = 0, 
                     conf_threshold = 1.337, 
                     iou_threshold = 1.337, 
-                    class_names = [
-                        ''
+                    overlap = [
+                        0
                         ], ),
                 sources = geoengine_api_client.models.single_raster_source.SingleRasterSource(
                     raster = null, ),

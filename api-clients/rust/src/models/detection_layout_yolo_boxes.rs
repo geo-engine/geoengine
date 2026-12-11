@@ -10,17 +10,17 @@
 use crate::models;
 use serde::{Deserialize, Serialize};
 
-/// DetectionLayoutOneOfYoloBoxes : YOLO raw (pre-NMS) detect output, channel-major `[4(+1 obj), C, N]`. `objectness` selects YOLOv5/v6/v7 (`true`, objectness at channel 4) vs YOLOv8/v9/v10 (`false`, class scores start at channel 4).
+/// DetectionLayoutYoloBoxes : YOLO raw (pre-NMS) detect output, channel-major `[4(+1 obj), C, N]`. `objectness` selects YOLOv5/v6/v7 (`true`, objectness at channel 4) vs YOLOv8/v9/v10 (`false`, class scores start at channel 4).
 #[derive(Clone, Default, Debug, PartialEq, Serialize, Deserialize)]
-pub struct DetectionLayoutOneOfYoloBoxes {
+pub struct DetectionLayoutYoloBoxes {
     #[serde(rename = "objectness")]
     pub objectness: bool,
 }
 
-impl DetectionLayoutOneOfYoloBoxes {
+impl DetectionLayoutYoloBoxes {
     /// YOLO raw (pre-NMS) detect output, channel-major `[4(+1 obj), C, N]`. `objectness` selects YOLOv5/v6/v7 (`true`, objectness at channel 4) vs YOLOv8/v9/v10 (`false`, class scores start at channel 4).
-    pub fn new(objectness: bool) -> DetectionLayoutOneOfYoloBoxes {
-        DetectionLayoutOneOfYoloBoxes {
+    pub fn new(objectness: bool) -> DetectionLayoutYoloBoxes {
+        DetectionLayoutYoloBoxes {
             objectness,
         }
     }

@@ -1308,7 +1308,7 @@ mod tests {
 
 /// Tests of the model windows: halo, crop and tile sizes other than the input's.
 #[cfg(test)]
-mod window_tests {
+pub(crate) mod window_tests {
     use super::{Onnx, OnnxParams, OnnxProcessor};
     use crate::engine::{
         BoxRasterQueryProcessor, Footprint, FootprintDetail, MockExecutionContext,
@@ -1391,7 +1391,7 @@ mod window_tests {
     /// A source of `height`×`width` pixels from the origin in tiles of `tile_size`, with one
     /// tile per band and time step. `pixel` gives the value of (time, band, y, x), `None` is
     /// no-data.
-    fn source(
+    pub(crate) fn source(
         [height, width]: [usize; 2],
         tile_size: usize,
         times: &[TimeInterval],
@@ -1690,9 +1690,9 @@ mod window_tests {
     }
 
     /// Records the queries of its source.
-    struct RecordingProcessor {
-        source: BoxRasterQueryProcessor<f32>,
-        queries: Arc<Mutex<Vec<GridBoundingBox2D>>>,
+    pub(crate) struct RecordingProcessor {
+        pub(crate) source: BoxRasterQueryProcessor<f32>,
+        pub(crate) queries: Arc<Mutex<Vec<GridBoundingBox2D>>>,
     }
 
     #[async_trait]

@@ -10,7 +10,15 @@
  * https://openapi-generator.tech
  * Do not edit the class manually.
  */
-import { instanceOfDetectionLayoutOneOf, DetectionLayoutOneOfFromJSONTyped, DetectionLayoutOneOfToJSON, } from './DetectionLayoutOneOf';
+import { DetectionLayoutYoloBoxesFromJSON, DetectionLayoutYoloBoxesToJSON, } from './DetectionLayoutYoloBoxes';
+/**
+ * Check if a given object implements the DetectionLayout interface.
+ */
+export function instanceOfDetectionLayout(value) {
+    if (!('yoloBoxes' in value) || value['yoloBoxes'] === undefined)
+        return false;
+    return true;
+}
 export function DetectionLayoutFromJSON(json) {
     return DetectionLayoutFromJSONTyped(json, false);
 }
@@ -18,16 +26,9 @@ export function DetectionLayoutFromJSONTyped(json, ignoreDiscriminator) {
     if (json == null) {
         return json;
     }
-    if (typeof json !== 'object') {
-        return json;
-    }
-    if (instanceOfDetectionLayoutOneOf(json)) {
-        return DetectionLayoutOneOfFromJSONTyped(json, true);
-    }
-    if (typeof json === 'string' && (json === 'preDecoded')) {
-        return json;
-    }
-    return {};
+    return {
+        'yoloBoxes': DetectionLayoutYoloBoxesFromJSON(json['yoloBoxes']),
+    };
 }
 export function DetectionLayoutToJSON(json) {
     return DetectionLayoutToJSONTyped(json, false);
@@ -36,14 +37,7 @@ export function DetectionLayoutToJSONTyped(value, ignoreDiscriminator = false) {
     if (value == null) {
         return value;
     }
-    if (typeof value !== 'object') {
-        return value;
-    }
-    if (instanceOfDetectionLayoutOneOf(value)) {
-        return DetectionLayoutOneOfToJSON(value);
-    }
-    if (typeof value === 'string' && (value === 'preDecoded')) {
-        return value;
-    }
-    return {};
+    return {
+        'yoloBoxes': DetectionLayoutYoloBoxesToJSON(value['yoloBoxes']),
+    };
 }

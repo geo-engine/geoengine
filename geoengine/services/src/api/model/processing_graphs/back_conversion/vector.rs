@@ -73,12 +73,11 @@ impl TryFrom<&OperatorsOnnxObjectDetection> for OnnxObjectDetection {
                     OperatorsDetectionLayout::YoloBoxes { objectness } => {
                         DetectionLayout::YoloBoxes { objectness }
                     }
-                    OperatorsDetectionLayout::PreDecoded => DetectionLayout::PreDecoded,
                 },
                 num_classes: params.num_classes,
                 conf_threshold: params.conf_threshold,
                 iou_threshold: params.iou_threshold,
-                class_names: params.class_names.clone(),
+                overlap: params.overlap,
             },
             sources: crate::api::model::processing_graphs::source_parameters::SingleRasterSource {
                 raster: raster_operator_from_runtime(&value.sources.raster)?,
