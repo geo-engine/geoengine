@@ -292,7 +292,11 @@ where
             )
         };
 
-        if !window.intersects(&source_descriptor.tiling_grid_definition().pixel_bounds) {
+        if !window.intersects(
+            &source_descriptor
+                .tiling_grid_definition()
+                .tiling_grid_bounds(),
+        ) {
             return Ok((empty_tile(CacheHint::max_duration()), session));
         }
 
@@ -455,7 +459,8 @@ where
             times: self.source.time_query(query.time_interval(), ctx).await?,
             tiles: self
                 .result_descriptor
-                .tiling_strategy()
+                .tiling_grid_definition()
+                .generate_data_tiling_strategy()
                 .tile_information_iterator_from_pixel_bounds(query.spatial_bounds()),
             time: None,
         };
@@ -1337,11 +1342,11 @@ pub(crate) mod window_tests {
     use futures::stream::BoxStream;
     use geoengine_datatypes::machine_learning::{MlModelName, MlTensorShape3D};
     use geoengine_datatypes::primitives::{
-        BandSelection, CacheHint, RasterQueryRectangle, TimeInterval, TimeStep,
+        BandSelection, CacheHint, Coordinate2D, RasterQueryRectangle, TimeInterval, TimeStep,
     };
     use geoengine_datatypes::raster::{
-        Grid2D, GridBoundingBox2D, GridOrEmpty, MaskedGrid2D, RasterDataType, RasterTile2D,
-        TileIdx, TileSize, TilesEqualIgnoringCacheHint,
+        GeoTransform, Grid2D, GridBoundingBox2D, GridOrEmpty, MaskedGrid2D, RasterDataType,
+        RasterTile2D, TileIdx, TileSize, TilesEqualIgnoringCacheHint,
     };
     use geoengine_datatypes::spatial_reference::SpatialReference;
     use geoengine_datatypes::test_data;
@@ -1403,6 +1408,29 @@ pub(crate) mod window_tests {
     /// tile per band and time step. `pixel` gives the value of (time, band, y, x), `None` is
     /// no-data.
     pub(crate) fn source(
+        size: [usize; 2],
+        tile_size: usize,
+        times: &[TimeInterval],
+        bands: u32,
+        pixel: impl Fn(TimeInterval, u32, isize, isize) -> Option<f32>,
+        cache_hint: impl Fn(TileIdx) -> CacheHint,
+    ) -> TypedRasterOperator {
+        source_at(
+            Coordinate2D::new(0., 0.),
+            size,
+            tile_size,
+            times,
+            bands,
+            pixel,
+            cache_hint,
+        )
+    }
+
+    /// [`source`] with its upper left pixel corner at `origin` and pixels of 1×1. `pixel` gets
+    /// the pixel (y, x) from the upper left of the data; the tiles start at the pixel edge
+    /// nearest to (0, 0).
+    pub(crate) fn source_at(
+        origin: Coordinate2D,
         [height, width]: [usize; 2],
         tile_size: usize,
         times: &[TimeInterval],
@@ -1410,45 +1438,54 @@ pub(crate) mod window_tests {
         pixel: impl Fn(TimeInterval, u32, isize, isize) -> Option<f32>,
         cache_hint: impl Fn(TileIdx) -> CacheHint,
     ) -> TypedRasterOperator {
+        let spatial_grid = SpatialGridDescriptor::source_from_parts(
+            GeoTransform::new(origin, 1., -1.).unwrap(),
+            GridBoundingBox2D::new_min_max(0, height as isize - 1, 0, width as isize - 1).unwrap(),
+            TileSize::new_unchecked(tile_size, tile_size),
+        );
+        let tiling_grid = spatial_grid.tiling_grid_definition();
+        let tiling_bounds = tiling_grid.tiling_grid_bounds();
+        let (offset_y, offset_x) = (tiling_bounds.y_min(), tiling_bounds.x_min());
+
         let mut data = Vec::new();
         for &time in times {
-            for tile_y in 0..(height / tile_size) as isize {
-                for tile_x in 0..(width / tile_size) as isize {
-                    for band in 0..bands {
-                        let pixels = (0..tile_size as isize)
-                            .flat_map(|y| (0..tile_size as isize).map(move |x| (y, x)))
-                            .map(|(y, x)| {
-                                pixel(
-                                    time,
-                                    band,
-                                    tile_y * tile_size as isize + y,
-                                    tile_x * tile_size as isize + x,
-                                )
-                            })
-                            .collect::<Vec<_>>();
-                        let shape = [tile_size, tile_size].into();
-                        let grid = MaskedGrid2D::new(
-                            Grid2D::new(shape, pixels.iter().map(|p| p.unwrap_or(0.)).collect())
-                                .unwrap(),
-                            Grid2D::new(shape, pixels.iter().map(Option::is_some).collect())
-                                .unwrap(),
-                        )
-                        .unwrap();
-                        let tile_position = TileIdx::new_y_x(tile_y, tile_x);
-                        data.push(RasterTile2D {
-                            time,
-                            tile_position,
-                            band,
-                            global_geo_transform: TestDefault::test_default(),
-                            grid_array: if pixels.iter().any(Option::is_some) {
-                                GridOrEmpty::from(grid)
-                            } else {
-                                GridOrEmpty::new_empty_shape(shape)
-                            },
-                            properties: Default::default(),
-                            cache_hint: cache_hint(tile_position),
-                        });
-                    }
+            for tile in tiling_grid
+                .generate_data_tiling_strategy()
+                .tile_information_iterator_from_pixel_bounds(tiling_bounds)
+            {
+                let tile_bounds = tile.global_pixel_bounds();
+                for band in 0..bands {
+                    let pixels = (tile_bounds.y_min()..=tile_bounds.y_max())
+                        .flat_map(|y| {
+                            (tile_bounds.x_min()..=tile_bounds.x_max()).map(move |x| (y, x))
+                        })
+                        .map(|(y, x)| (y - offset_y, x - offset_x))
+                        .map(|(y, x)| {
+                            let inside = (0..height as isize).contains(&y)
+                                && (0..width as isize).contains(&x);
+                            inside.then(|| pixel(time, band, y, x)).flatten()
+                        })
+                        .collect::<Vec<_>>();
+                    let shape = [tile_size, tile_size].into();
+                    let grid = MaskedGrid2D::new(
+                        Grid2D::new(shape, pixels.iter().map(|p| p.unwrap_or(0.)).collect())
+                            .unwrap(),
+                        Grid2D::new(shape, pixels.iter().map(Option::is_some).collect()).unwrap(),
+                    )
+                    .unwrap();
+                    data.push(RasterTile2D {
+                        time,
+                        tile_position: tile.tile_position,
+                        band,
+                        global_geo_transform: tile.global_geo_transform,
+                        grid_array: if pixels.iter().any(Option::is_some) {
+                            GridOrEmpty::from(grid)
+                        } else {
+                            GridOrEmpty::new_empty_shape(shape)
+                        },
+                        properties: Default::default(),
+                        cache_hint: cache_hint(tile.tile_position),
+                    });
                 }
             }
         }
@@ -1463,17 +1500,7 @@ pub(crate) mod window_tests {
                         None,
                         TimeStep::millis(5).unwrap(),
                     ),
-                    spatial_grid: SpatialGridDescriptor::source_from_parts(
-                        TestDefault::test_default(),
-                        GridBoundingBox2D::new_min_max(
-                            0,
-                            height as isize - 1,
-                            0,
-                            width as isize - 1,
-                        )
-                        .unwrap(),
-                        TileSize::new_unchecked(tile_size, tile_size),
-                    ),
+                    spatial_grid,
                     bands: RasterBandDescriptors::new(
                         (0..bands)
                             .map(|band| RasterBandDescriptor::new_unitless(format!("band{band}")))
@@ -1630,6 +1657,45 @@ pub(crate) mod window_tests {
             assert!(
                 reference.tiles_equal_ignoring_cache_hint(&tiles),
                 "source tile size {source_tile_size}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn it_reads_a_grid_whose_origin_is_far_from_zero() {
+        // like NDVI: the data starts at (-180, 90), its pixel (0, 0) is pixel (-90, -180) of the
+        // tiling grid; the source tiles of 4 start at a pixel edge nearest to (0, 0), not at the
+        // data, and the output tiles of 2 differ from them
+        let source = source_at(
+            Coordinate2D::new(-180., 90.),
+            [6, 6],
+            4,
+            &[t0()],
+            1,
+            |_, _, y, x| Some(value(y, x)),
+            |_| CacheHint::no_cache(),
+        );
+        let tiles = query(
+            onnx(source, None),
+            &exe_ctx(4, conv_model(4, 2)),
+            [-90, -85, -180, -175],
+            t0(),
+        )
+        .await;
+
+        assert_eq!(tiles.len(), 9);
+        for tile in &tiles {
+            let [tile_y, tile_x] = *tile.tile_position.grid_idx().inner();
+            assert_eq!(tile.global_geo_transform, TestDefault::test_default());
+            assert_eq!(
+                data(tile),
+                Some(
+                    conv_output(tile_y + 45, tile_x + 90)
+                        .into_iter()
+                        .map(Some)
+                        .collect()
+                ),
+                "tile {tile_y}, {tile_x}"
             );
         }
     }

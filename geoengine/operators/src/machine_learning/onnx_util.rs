@@ -281,13 +281,13 @@ pub(crate) async fn read_model_input<T: Pixel>(
     };
 
     let tiling_grid = source.raster_result_descriptor().tiling_grid_definition();
-    let Some(readable) = window.intersection(&tiling_grid.pixel_bounds) else {
+    let Some(readable) = window.intersection(&tiling_grid.tiling_grid_bounds()) else {
         return Ok(input);
     };
     let all_bands = BandSelection::new((0..bands).collect())?;
 
     for tile_info in tiling_grid
-        .tiling_strategy()
+        .generate_data_tiling_strategy()
         .tile_information_iterator_from_pixel_bounds(readable)
     {
         let query =
