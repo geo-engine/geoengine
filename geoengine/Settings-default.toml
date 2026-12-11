@@ -440,6 +440,7 @@ block_reads = "auto"
 # Unless `block_reads` is "off", the least time in seconds that file blocks and headers stay cached,
 # also for data whose TTL is shorter or 0, so that the tiles of a view share them. The server warns
 # at startup if `default_ttl_seconds` is lower. With 0, data with a TTL of 0 is read in windows.
+# A STAC provider's `fileCacheTtlSecs` keeps the blocks and headers of its files longer.
 min_block_ttl_seconds = 60
 
 [stac_cache]
