@@ -113,10 +113,6 @@ impl TileIdx {
         Self(GridIdx2D::new_y_x(y, x))
     }
 
-    pub fn new(idx: GridIdx2D) -> Self {
-        Self(idx)
-    }
-
     /// The tile index as a grid index in tile space.
     pub fn grid_idx(&self) -> GridIdx2D {
         self.0
@@ -134,9 +130,6 @@ impl From<[isize; 2]> for TileIdx {
 pub struct TileBounds(GridBoundingBox2D);
 
 impl TileBounds {
-    pub fn new(bounds: GridBoundingBox2D) -> Self {
-        Self(bounds)
-    }
     /// The tile bounds as a grid bounding box in tile space.
     pub fn grid_bounds(&self) -> GridBoundingBox2D {
         self.0
