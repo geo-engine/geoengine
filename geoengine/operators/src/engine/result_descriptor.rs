@@ -10,8 +10,8 @@ use geoengine_datatypes::primitives::{
     TimeInterval, TimeStep,
 };
 use geoengine_datatypes::raster::{
-    GeoTransform, GeoTransformAccess, Grid, GridBoundingBox2D, GridIdx2D, GridShape2D, GridShapeAccess,
-    SpatialGridDefinition, TileSize, TilingGrid, TilingStrategy,
+    GeoTransform, GeoTransformAccess, Grid, GridBoundingBox2D, GridIdx2D, GridShape2D,
+    GridShapeAccess, SpatialGridDefinition, TileSize, TilingGrid, TilingStrategy,
 };
 use geoengine_datatypes::spatial_reference::CoordinateProjection;
 use geoengine_datatypes::util::ByteSize;
@@ -1202,12 +1202,13 @@ mod tests {
             .with_moved_origin_to_nearest_grid_edge((0., 0.).into())
         };
         // the snapped origins differ in the last bits: 0.0 and 2.84e-14
-        assert_ne!(snapped(-180.).geo_transform(), snapped(-179.95).geo_transform());
+        assert_ne!(
+            snapped(-180.).geo_transform(),
+            snapped(-179.95).geo_transform()
+        );
 
         assert!(snapped(-180.).has_same_tiling(&snapped(-179.95)));
-        assert!(
-            !snapped(-180.).has_same_tiling(&snapped(-180.).replace_origin((0.05, 0.).into()))
-        );
+        assert!(!snapped(-180.).has_same_tiling(&snapped(-180.).replace_origin((0.05, 0.).into())));
     }
 
     #[test]

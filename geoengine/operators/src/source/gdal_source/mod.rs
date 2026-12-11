@@ -158,7 +158,12 @@ impl<T: Pixel> GdalSourceProcessor<T> {
     /// and, at an overview level, another size.
     async fn meta_data_query(&self, query: &RasterQueryRectangle) -> Result<RasterQueryRectangle> {
         let produced = self.produced_result_descriptor.spatial_grid.geo_transform();
-        let own = self.meta_data.result_descriptor().await?.spatial_grid.geo_transform();
+        let own = self
+            .meta_data
+            .result_descriptor()
+            .await?
+            .spatial_grid
+            .geo_transform();
         Ok(RasterQueryRectangle::new(
             own.spatial_to_grid_bounds(&produced.grid_to_spatial_bounds(&query.spatial_bounds())),
             query.time_interval(),
@@ -1445,7 +1450,11 @@ mod tests {
         dataset
             .rasterband(1)
             .unwrap()
-            .write((0, 0), (64, 16), &mut gdal::raster::Buffer::new((64, 16), values))
+            .write(
+                (0, 0),
+                (64, 16),
+                &mut gdal::raster::Buffer::new((64, 16), values),
+            )
             .unwrap();
         dataset.close().unwrap();
 
@@ -1549,7 +1558,8 @@ mod tests {
                         let Some(value) = tile.get_at_grid_index_unchecked([y, x]) else {
                             continue;
                         };
-                        let centre = geo_transform.grid_idx_to_pixel_center_coordinate_2d([y, x].into());
+                        let centre =
+                            geo_transform.grid_idx_to_pixel_center_coordinate_2d([y, x].into());
                         let file_x = ((centre.x + 179.9) / 0.1).floor() as usize;
                         let file_y = ((90. - centre.y) / 0.1).floor() as usize;
                         assert_eq!(
@@ -1561,7 +1571,11 @@ mod tests {
                     }
                 }
             }
-            assert_eq!(compared, 64 * 16 / (level * level) as usize, "level {level}");
+            assert_eq!(
+                compared,
+                64 * 16 / (level * level) as usize,
+                "level {level}"
+            );
         }
     }
 
@@ -1587,9 +1601,7 @@ mod tests {
             for smaller in &tilings[..2] {
                 let upper_left = tile.global_upper_left_pixel_idx();
                 assert_eq!(
-                    smaller
-                        .pixel_idx_to_tile_idx(upper_left)
-                        .grid_idx()
+                    smaller.pixel_idx_to_tile_idx(upper_left).grid_idx()
                         * [
                             smaller.tile_size.axis_size_y() as isize,
                             smaller.tile_size.axis_size_x() as isize
@@ -1608,9 +1620,7 @@ mod tests {
     }
 
     #[async_trait]
-    impl MetaData<GdalLoadingInfo, RasterResultDescriptor, RasterQueryRectangle>
-        for RecordingMetaData
-    {
+    impl MetaData<GdalLoadingInfo, RasterResultDescriptor, RasterQueryRectangle> for RecordingMetaData {
         async fn loading_info(&self, query: RasterQueryRectangle) -> Result<GdalLoadingInfo> {
             self.queries.lock().unwrap().push(query.clone());
             self.inner.loading_info(query).await

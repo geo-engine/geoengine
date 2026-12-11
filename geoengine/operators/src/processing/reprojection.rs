@@ -25,8 +25,9 @@ use geoengine_datatypes::{
     collections::FeatureCollection,
     operations::reproject::{Reproject, ReprojectClipped, reproject_spatial_query},
     primitives::{
-        BandSelection, AxisAlignedRectangle, BoundingBox2D, ColumnSelection, Coordinate2D, Geometry, RasterQueryRectangle,
-        SpatialPartition2D, SpatialResolution, VectorQueryRectangle,
+        AxisAlignedRectangle, BandSelection, BoundingBox2D, ColumnSelection, Coordinate2D,
+        Geometry, RasterQueryRectangle, SpatialPartition2D, SpatialResolution,
+        VectorQueryRectangle,
     },
     raster::{GridBoundingBox2D, Pixel, RasterTile2D},
     spatial_reference::{CoordinateProjection, DefaultCoordinateProjector, SpatialReference},
@@ -140,7 +141,9 @@ pub fn compute_output_spatial_grid(
         DefaultCoordinateProjector::from_known_srs(in_srs, params.target_spatial_reference)?;
     // the output pixel grid derives from the upper left of the input, wherever the input's tiles are anchored
     let in_spatial_grid_descriptor = in_spatial_grid_descriptor
-        .with_moved_origin_to_nearest_grid_edge(in_spatial_grid_descriptor.spatial_partition().upper_left());
+        .with_moved_origin_to_nearest_grid_edge(
+            in_spatial_grid_descriptor.spatial_partition().upper_left(),
+        );
     let out_spatial_grid = match params.derive_out_spec {
         DeriveOutRasterSpecsSource::DataBounds => {
             in_spatial_grid_descriptor.reproject_clipped(&proj_from_to)?
@@ -1735,7 +1738,9 @@ mod tests {
             );
             assert_eq!(from_anchored, from_native, "{derive_out_spec:?}");
             assert_eq!(
-                from_anchored.geo_transform.nearest_pixel_edge(Coordinate2D::new(0., 0.)),
+                from_anchored
+                    .geo_transform
+                    .nearest_pixel_edge(Coordinate2D::new(0., 0.)),
                 [0, 0].into(),
                 "{derive_out_spec:?}: the tiles are anchored at the pixel edge nearest to (0, 0)"
             );

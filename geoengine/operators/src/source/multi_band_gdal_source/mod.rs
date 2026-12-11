@@ -8,10 +8,10 @@ use crate::optimization::{
     OptimizableOperator, OptimizationError, SourceOverviewLevelMustBePowerOfTwo,
 };
 use crate::source::GdalDatasetParameters;
-use crate::source::gdal_source::with_tiles_anchored_near_zero;
 use crate::source::gdal_read::{
     BlockIo, ensure_overview_level_exists, overview_source, tile_stream,
 };
+use crate::source::gdal_source::with_tiles_anchored_near_zero;
 use crate::source::gdal_worker_process::{
     GdalReaderMode, OverviewReaderState, ReadStatusListener, ReaderState, noop_read_status_listener,
 };

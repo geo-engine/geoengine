@@ -678,7 +678,11 @@ mod tests {
         )
         .unwrap();
         let bbox = crate::util::format_stac_wgs84_bbox(
-            bounds.as_bbox().reproject_clipped(&projector).unwrap().unwrap(),
+            bounds
+                .as_bbox()
+                .reproject_clipped(&projector)
+                .unwrap()
+                .unwrap(),
         );
         mock_server.expect(
             Expectation::matching(all_of![
