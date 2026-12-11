@@ -364,6 +364,7 @@ where
             .tiling_grid_definition()
             .tiling_geo_transform();
         let with_own_geo_transform = move |mut tile: RasterTile2D<T>| {
+            debug_assert!(tile.global_geo_transform.is_compatible_grid(geo_transform));
             tile.global_geo_transform = geo_transform;
             tile
         };
@@ -528,7 +529,10 @@ mod tests {
     use futures::{StreamExt, TryStreamExt};
     use geoengine_datatypes::{
         primitives::{CacheHint, Coordinate2D, TimeInstance, TimeInterval, TimeStep},
-        raster::{GeoTransform, Grid, GridBoundingBox2D, RasterDataType, TileSize},
+        raster::{
+            GeoTransform, Grid, GridBoundingBox2D, GridOrEmpty, RasterDataType, TileSize,
+            TilingSpecification,
+        },
         spatial_reference::SpatialReference,
         util::test::{AsciiRasterTiles, TestDefault, assert_raster_tiles_eq_ascii},
     };
@@ -754,6 +758,57 @@ mod tests {
                 "})
             .tile_origin([-1, 0]),
         );
+    }
+
+    /// The stacker gives its inputs' tiles its own tiling transform, which only hides float noise.
+    #[tokio::test]
+    #[cfg(debug_assertions)]
+    #[should_panic(expected = "is_compatible_grid")]
+    async fn it_asserts_that_input_tiles_are_on_its_grid() {
+        use crate::mock::MockRasterSourceProcessor;
+
+        let tile_size = TileSize::new_unchecked(2, 2);
+        let time = TimeInterval::new_unchecked(0, 10);
+        let mut result_descriptor = RasterResultDescriptor::with_datatype_and_num_bands(
+            RasterDataType::U8,
+            1,
+            GridBoundingBox2D::new([0, 0], [1, 1]).unwrap(),
+            GeoTransform::new_unchecked(Coordinate2D::new(0., 0.), 1., -1.),
+            TimeDescriptor::new_irregular(Some(time)),
+        );
+        result_descriptor.spatial_grid.tile_size = tile_size;
+        // half a pixel off the grid of the descriptor
+        let tile = RasterTile2D::<u8>::new(
+            time,
+            [0, 0].into(),
+            0,
+            GeoTransform::new_unchecked(Coordinate2D::new(0.5, 0.), 1., -1.),
+            GridOrEmpty::new_empty_shape(tile_size.grid_shape()),
+            CacheHint::no_cache(),
+        );
+        let source = MockRasterSourceProcessor {
+            result_descriptor: result_descriptor.clone(),
+            data: vec![tile],
+            tiling_specification: TilingSpecification::new(tile_size),
+        }
+        .boxed();
+        let stacker = RasterStackerProcessor::new(vec![source], result_descriptor, vec![1]);
+
+        let exe_ctx =
+            MockExecutionContext::new_with_tiling_spec(TilingSpecification::new(tile_size));
+        let _tiles = stacker
+            .raster_query(
+                RasterQueryRectangle::new(
+                    GridBoundingBox2D::new([0, 0], [1, 1]).unwrap(),
+                    time,
+                    BandSelection::first(),
+                ),
+                &exe_ctx.mock_query_context_test_default(),
+            )
+            .await
+            .unwrap()
+            .collect::<Vec<_>>()
+            .await;
     }
 
     /// Only a stack of sources on the same grid is a source, see [`SpatialGridDescriptor::is_source`].
