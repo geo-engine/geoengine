@@ -732,7 +732,7 @@ pub struct ReTileParameters {
     /// Override the output tile size.
     /// If `None`, the configured default tile size is used.
     pub tile_size: Option<crate::api::model::datatypes::TileSize>,
-    /// Override the output tiling origin.
+    /// Override the output tiling origin: the tiles are anchored at the pixel edge of the source nearest to `origin`.
     /// If `None`, the source's own geo-transform origin is used.
     #[schema(examples(json!({ "x": 2.0, "y": -2.0 })))]
     pub origin: Option<crate::api::model::datatypes::Coordinate2D>,

@@ -476,12 +476,8 @@ impl Iterator for TileInformationIter {
 /// `TilingGrid` stores the aligned geo-transform, pixel bounds, and tile size.
 /// It can convert between pixel coordinates and tile indices.
 ///
-/// Construct via `TilingGrid::from_spatial_grid(grid, tile_size)` or
-/// `TilingGrid::from_spatial_grid_with_origin(grid, origin, tile_size)`.
-///
-/// The grid's own origin is used by `from_spatial_grid`. The explicit-origin
-/// constructor keeps the same spatial extent and resolution while changing
-/// the pixel coordinate origin.
+/// Construct via `TilingGrid::from_spatial_grid(grid, tile_size)`, which anchors the
+/// tiles at the grid's own origin.
 ///
 /// Unlike [`SpatialGridDefinition`] (which represents raw pixels), a `TilingGrid`
 /// knows its tile size.
@@ -503,33 +499,6 @@ impl TilingGrid {
             pixel_bounds: grid.grid_bounds(),
             tile_size,
         }
-    }
-
-    /// Construct a tiling grid with an explicit pixel-aligned origin.
-    ///
-    /// The returned grid covers the same spatial extent and keeps the source
-    /// resolution. `None` means the origin is not aligned to the source grid.
-    pub fn from_spatial_grid_with_origin(
-        grid: SpatialGridDefinition,
-        origin: Coordinate2D,
-        tile_size: TileSize,
-    ) -> Option<Self> {
-        let source_geo_transform = grid.geo_transform();
-        let geo_transform = GeoTransform::new_typed(
-            origin,
-            source_geo_transform.x_pixel_size(),
-            source_geo_transform.y_pixel_size(),
-        );
-
-        if !source_geo_transform.is_compatible_grid(geo_transform) {
-            return None;
-        }
-
-        Some(Self {
-            pixel_bounds: geo_transform.spatial_to_grid_bounds(&grid.spatial_partition()),
-            geo_transform,
-            tile_size,
-        })
     }
 
     /// Create a [`TilingStrategy`] for tile index computation.
@@ -720,49 +689,5 @@ mod tests {
         // Tile (0,0) starts at global pixel (0,0)
         let tile_start = strat.tile_idx_to_global_pixel_idx(TileIdx::new_y_x(0, 0));
         assert_eq!(tile_start, GridIdx2D::new_y_x(0, 0));
-    }
-
-    #[test]
-    fn tiling_grid_with_explicit_origin_preserves_extent() {
-        let source = SpatialGridDefinition::new(
-            GeoTransform::new_unchecked((100., -200.).into(), 30., -30.),
-            GridBoundingBox2D::new_min_max(0, 9, 0, 9).unwrap(),
-        );
-        let tiling_grid = TilingGrid::from_spatial_grid_with_origin(
-            source,
-            (70., -170.).into(),
-            TileSize::new_unchecked(4, 4),
-        )
-        .unwrap();
-
-        assert_eq!(
-            tiling_grid.to_spatial_grid().spatial_partition(),
-            source.spatial_partition()
-        );
-        assert_eq!(
-            tiling_grid.geo_transform.origin_coordinate,
-            (70., -170.).into()
-        );
-        assert_eq!(
-            tiling_grid.pixel_bounds,
-            GridBoundingBox2D::new_min_max(1, 10, 1, 10).unwrap()
-        );
-    }
-
-    #[test]
-    fn tiling_grid_rejects_unaligned_origin() {
-        let source = SpatialGridDefinition::new(
-            GeoTransform::new_unchecked((100., -200.).into(), 30., -30.),
-            GridBoundingBox2D::new_min_max(0, 9, 0, 9).unwrap(),
-        );
-
-        assert!(
-            TilingGrid::from_spatial_grid_with_origin(
-                source,
-                (70.5, -170.).into(),
-                TileSize::new_unchecked(4, 4),
-            )
-            .is_none()
-        );
     }
 }
