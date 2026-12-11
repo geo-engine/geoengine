@@ -13,9 +13,9 @@ import type { ReTileParameters } from './ReTileParameters';
 /**
  * The `ReTile` operator re-tiles raster data onto a different tile grid without resampling.
  *
- * Each output pixel maps to exactly one input pixel (identity). The output origin and tile
- * size can be overridden via the parameters; by default the source's own geo-transform origin
- * and the tiling specification's tile size are used.
+ * Each output pixel is the input pixel at the same position (identity). The tile size can be
+ * overridden via the parameters; by default the tiling specification's tile size is used.
+ * The tiles start at the pixel edge nearest to (0, 0), as those of every raster.
  *
  * ## Inputs
  *

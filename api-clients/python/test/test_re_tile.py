@@ -37,8 +37,7 @@ class TestReTile(unittest.TestCase):
             return ReTile(
                 type = 'ReTile',
                 params = geoengine_api_client.models.re_tile_parameters.ReTileParameters(
-                    tile_size = null, 
-                    origin = null, ),
+                    tile_size = null, ),
                 sources = geoengine_api_client.models.single_raster_source.SingleRasterSource(
                     raster = null, )
             )
@@ -46,8 +45,7 @@ class TestReTile(unittest.TestCase):
             return ReTile(
                 type = 'ReTile',
                 params = geoengine_api_client.models.re_tile_parameters.ReTileParameters(
-                    tile_size = null, 
-                    origin = null, ),
+                    tile_size = null, ),
                 sources = geoengine_api_client.models.single_raster_source.SingleRasterSource(
                     raster = null, ),
         )

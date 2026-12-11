@@ -248,7 +248,7 @@ fn descriptor_data_bounds(descriptor: &RasterResultDescriptor) -> GridBoundingBo
     descriptor
         .spatial_grid_descriptor()
         .tiling_grid_definition()
-        .pixel_bounds
+        .tiling_grid_bounds()
 }
 
 /// The footprints of a processor that builds its tiles with a [`RasterSubQueryAdapter`] over the

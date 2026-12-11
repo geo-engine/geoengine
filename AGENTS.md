@@ -22,7 +22,7 @@ A server for processing and visualizing geospatial data, with native time-series
 - **Queries and streams**: a processing graph is evaluated lazily.
   Nothing is computed until a query arrives.
   Every operator, sources included, is queried with a query rectangle (spatial bounds, time interval, and the bands or columns to return) and answers with a stream: rasters as tiles, vectors as Arrow feature collections in chunks.
-  Raster tiles start at the origin of the raster's spatial grid.
+  Raster tiles start at the pixel edge of the raster's grid nearest to (0, 0).
   Their size comes from the dataset (`GdalDatasetParameters.tileSize`) or defaults to `[raster.tiling_specification]` (512×512 pixels), and `ReTile` changes it.
   The target chunk size (`[query_context] chunk_byte_size`) is fixed for the whole runtime of the server.
   A vector chunk can be smaller than the target, e.g. the last one of a stream.

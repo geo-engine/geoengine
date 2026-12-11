@@ -10,7 +10,6 @@
  * https://openapi-generator.tech
  * Do not edit the class manually.
  */
-import { Coordinate2DFromJSON, Coordinate2DToJSON, } from './Coordinate2D';
 /**
  * Check if a given object implements the ReTileParameters interface.
  */
@@ -26,7 +25,6 @@ export function ReTileParametersFromJSONTyped(json, ignoreDiscriminator) {
     }
     return {
         'tileSize': json['tileSize'] === undefined ? undefined : json['tileSize'] === null ? null : json['tileSize'],
-        'origin': json['origin'] === undefined ? undefined : json['origin'] === null ? null : Coordinate2DFromJSON(json['origin']),
     };
 }
 export function ReTileParametersToJSON(json) {
@@ -38,6 +36,5 @@ export function ReTileParametersToJSONTyped(value, ignoreDiscriminator = false) 
     }
     return {
         'tileSize': value['tileSize'],
-        'origin': Coordinate2DToJSON(value['origin']),
     };
 }

@@ -571,8 +571,8 @@ mod tests {
     use geoengine_datatypes::{
         primitives::{BandSelection, TimeStep},
         raster::{
-            GeoTransform, Grid, GridBoundingBox2D, RasterDataType, SpatialGridDefinition,
-            TilingSpecification, TilingStrategy,
+            BoundedGrid, GeoTransform, Grid, GridBoundingBox2D, GridShape, RasterDataType,
+            SpatialGridDefinition, TilingSpecification, TilingStrategy,
         },
         util::test::{TestDefault, assert_eq_two_list_of_tiles_u8},
     };
@@ -645,8 +645,8 @@ mod tests {
             time: TimeDescriptor::new_regular_with_epoch(None, TimeStep::millis(5).unwrap()),
             spatial_grid: SpatialGridDescriptor::new_source(
                 SpatialGridDefinition::new(
-                    GeoTransform::new_unchecked(Coordinate2D::new(0., 0.), 1., -1.),
-                    GridBoundingBox2D::new([-2, 0], [-1, 3]).unwrap(),
+                    GeoTransform::new_unchecked(Coordinate2D::new(0., 2.), 1., -1.),
+                    GridShape::new_2d(2, 4).bounding_box(),
                 ),
                 TileSize::new_unchecked(2, 2),
             ),
@@ -656,7 +656,7 @@ mod tests {
         let tiling_spec = TilingSpecification::new(TileSize::new_unchecked(2, 2));
 
         let tiling_grid = result_descriptor.tiling_grid_definition();
-        let tiling_strat = tiling_grid.tiling_strategy();
+        let tiling_strat = tiling_grid.generate_data_tiling_strategy();
 
         let exe_ctx = MockExecutionContext::new_with_tiling_spec(tiling_spec);
 
@@ -693,8 +693,8 @@ mod tests {
                 0.125,
             ),
             state: TileReprojectionSubqueryGridInfo {
-                in_spatial_grid: tiling_grid.to_spatial_grid(),
-                out_spatial_grid: tiling_grid.to_spatial_grid(),
+                in_spatial_grid: tiling_grid.tiling_spatial_grid_definition(),
+                out_spatial_grid: tiling_grid.tiling_spatial_grid_definition(),
                 poles: PoleBounds::none(),
             },
             _phantom_data: PhantomData,
@@ -743,11 +743,10 @@ mod tests {
             data_type: RasterDataType::U8,
             spatial_reference: SpatialReference::epsg_4326().into(),
             time: TimeDescriptor::new_regular_with_epoch(None, TimeStep::millis(5).unwrap()),
-            // the grid origin (0, 0) anchors the tiles, so the data lies in pixel rows -2..-1
             spatial_grid: SpatialGridDescriptor::new_source(
                 SpatialGridDefinition::new(
-                    GeoTransform::new_unchecked(Coordinate2D::new(0., 0.), 1., -1.),
-                    GridBoundingBox2D::new([-2, 0], [-1, 3]).unwrap(),
+                    GeoTransform::new_unchecked(Coordinate2D::new(0., 2.), 1., -1.),
+                    GridShape::new_2d(2, 4).bounding_box(),
                 ),
                 TileSize::new_unchecked(2, 2),
             ),
@@ -756,8 +755,8 @@ mod tests {
 
         let tiling_spec = TilingSpecification::new(TileSize::new_unchecked(2, 2));
         let tiling_grid = result_descriptor.tiling_grid_definition();
-        let tiling_strat = tiling_grid.tiling_strategy();
-        let in_spatial_grid = tiling_grid.to_spatial_grid();
+        let tiling_strat = tiling_grid.generate_data_tiling_strategy();
+        let in_spatial_grid = tiling_grid.tiling_spatial_grid_definition();
         // the output grid covers all three tiles, so only the adapter's source bounds check can skip the last one
         let out_spatial_grid = SpatialGridDefinition::new(
             in_spatial_grid.geo_transform(),
@@ -863,10 +862,9 @@ mod tests {
             spatial_reference: SpatialReference::epsg_4326().into(),
             time: TimeDescriptor::new_regular_with_epoch(None, TimeStep::millis(5).unwrap()),
             spatial_grid: SpatialGridDescriptor::new_source(
-                // the grid origin (0, 0) anchors the tiles, so the data lies in pixel rows -2..-1
                 SpatialGridDefinition::new(
-                    GeoTransform::new_unchecked(Coordinate2D::new(0., 0.), 1., -1.),
-                    GridBoundingBox2D::new([-2, 0], [-1, 3]).unwrap(),
+                    GeoTransform::new_unchecked(Coordinate2D::new(0., 2.), 1., -1.),
+                    GridShape::new_2d(2, 4).bounding_box(),
                 ),
                 TileSize::new_unchecked(2, 2),
             ),
@@ -879,7 +877,7 @@ mod tests {
 
         let tiling_spec = TilingSpecification::new(TileSize::new_unchecked(2, 2));
         let tiling_grid = result_descriptor.tiling_grid_definition();
-        let tiling_strat = tiling_grid.tiling_strategy();
+        let tiling_strat = tiling_grid.generate_data_tiling_strategy();
 
         let exe_ctx = MockExecutionContext::new_with_tiling_spec(tiling_spec);
         let query_ctx = exe_ctx.mock_query_context(TestDefault::test_default());
@@ -914,8 +912,8 @@ mod tests {
                 0.125,
             ),
             state: TileReprojectionSubqueryGridInfo {
-                in_spatial_grid: tiling_grid.to_spatial_grid(),
-                out_spatial_grid: tiling_grid.to_spatial_grid(),
+                in_spatial_grid: tiling_grid.tiling_spatial_grid_definition(),
+                out_spatial_grid: tiling_grid.tiling_spatial_grid_definition(),
                 poles: PoleBounds::none(),
             },
             _phantom_data: PhantomData,
@@ -980,10 +978,9 @@ mod tests {
             spatial_reference: SpatialReference::epsg_4326().into(),
             time: TimeDescriptor::new_regular_with_epoch(None, TimeStep::millis(5).unwrap()),
             spatial_grid: SpatialGridDescriptor::new_source(
-                // the grid origin (0, 0) anchors the tiles, so the data lies in pixel rows -2..-1
                 SpatialGridDefinition::new(
-                    GeoTransform::new_unchecked(Coordinate2D::new(0., 0.), 1., -1.),
-                    GridBoundingBox2D::new([-2, 0], [-1, 3]).unwrap(),
+                    GeoTransform::new_unchecked(Coordinate2D::new(0., 2.), 1., -1.),
+                    GridShape::new_2d(2, 4).bounding_box(),
                 ),
                 TileSize::new_unchecked(2, 2),
             ),
@@ -1035,7 +1032,7 @@ mod tests {
                 0.125,
             ),
             state: TileReprojectionSubqueryGridInfo {
-                in_spatial_grid: tiling_grid.to_spatial_grid(),
+                in_spatial_grid: tiling_grid.tiling_spatial_grid_definition(),
                 out_spatial_grid,
                 poles: PoleBounds::none(),
             },

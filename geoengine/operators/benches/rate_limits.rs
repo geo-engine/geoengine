@@ -152,7 +152,7 @@ async fn read_all(env: &Env, datasets: &[NamedData], start: Instant) -> Vec<Dura
         let scene = processor
             .result_descriptor()
             .tiling_grid_definition()
-            .pixel_bounds;
+            .tiling_grid_bounds();
         let TypedRasterQueryProcessor::U16(processor) = processor.query_processor().unwrap() else {
             panic!("the bench data is u16");
         };

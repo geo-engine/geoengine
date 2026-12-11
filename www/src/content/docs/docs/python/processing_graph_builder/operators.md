@@ -257,20 +257,18 @@ Returns an operator from a dictionary.
 class ReTile(RasterOperator)
 ```
 
-Moves raster tiles onto another tile size or origin without resampling.
+Moves raster tiles onto another tile size without resampling.
 
 #### \_\_init\_\_
 
 ```python
 def __init__(source_operator: RasterOperator,
-             tile_size: tuple[int, int] | None = None,
-             output_origin: tuple[float, float] | None = None)
+             tile_size: tuple[int, int] | None = None)
 ```
 
 Creates a new ReTile operator.
 
 `tile_size` is given as a `(rows, columns)` tuple.
-The tiles are anchored at the pixel edge of the source nearest to `output_origin`.
 
 #### from\_operator\_dict
 

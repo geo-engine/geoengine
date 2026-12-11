@@ -493,14 +493,13 @@ class OperatorsTests(unittest.TestCase):
         processing_graph = wb.operators.ReTile(
             source_operator=source_operator,
             tile_size=(640, 640),
-            output_origin=(100.0, -200.0),
         )
 
         self.assertEqual(
             processing_graph.to_dict(),
             {
                 "type": "ReTile",
-                "params": {"tileSize": [640, 640], "origin": {"x": 100.0, "y": -200.0}},
+                "params": {"tileSize": [640, 640]},
                 "sources": {"raster": {"type": "GdalSource", "params": {"data": "ndvi"}}},
             },
         )

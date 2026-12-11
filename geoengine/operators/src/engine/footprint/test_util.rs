@@ -202,7 +202,7 @@ async fn checked_footprints_and_bounds(
         .result_descriptor()
         .spatial_grid_descriptor()
         .tiling_grid_definition()
-        .pixel_bounds;
+        .tiling_grid_bounds();
     let query = RasterQueryRectangle::new(
         bounds,
         TimeInterval::new_unchecked(0, 10),
@@ -288,7 +288,6 @@ pub(crate) fn stack(rasters: Vec<TypedRasterOperator>) -> TypedRasterOperator {
     RasterStacker {
         params: RasterStackerParams {
             rename_bands: RenameBands::Default,
-            output_origin: None,
         },
         sources: MultipleRasterSources { rasters },
     }

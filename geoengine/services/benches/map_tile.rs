@@ -405,7 +405,7 @@ async fn render_tile(
         .result_descriptor
         .spatial_grid_descriptor()
         .tiling_grid_definition()
-        .to_spatial_grid()
+        .tiling_spatial_grid_definition()
         .spatial_bounds_to_compatible_spatial_grid(bounds)
         .grid_bounds();
     let time = TimeInterval::new_instant(DateTime::new_utc(2024, 6, 1, 0, 0, 0)).unwrap();

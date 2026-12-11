@@ -11,7 +11,7 @@ use geoengine_datatypes::primitives::{
 };
 use geoengine_datatypes::raster::{
     GeoTransform, GeoTransformAccess, Grid, GridBoundingBox2D, GridShape2D, GridShapeAccess,
-    SpatialGridDefinition, TileSize, TilingGrid, TilingStrategy,
+    SpatialGridDefinition, TileSize, TilingSpatialGridDefinition,
 };
 use geoengine_datatypes::spatial_reference::CoordinateProjection;
 use geoengine_datatypes::util::ByteSize;
@@ -190,20 +190,14 @@ impl SpatialGridDescriptor {
         self.is_compatible_grid_generic(&other.spatial_grid)
     }
 
-    /// Do both grids produce the same tiles (same origin, pixel size and tile size)?
-    /// Grid bounds may differ.
+    /// Do both grids produce the same tiles (same pixel grid and tile size)? Grid bounds may differ.
     pub fn has_same_tiling(&self, other: &Self) -> bool {
-        self.geo_transform() == other.geo_transform() && self.tile_size == other.tile_size
+        self.tiling_grid_definition()
+            .is_same_tiled_grid(&other.tiling_grid_definition())
     }
 
-    /// Tiles are anchored at the grid's origin, so operations that move the origin
-    /// (e.g. [`Self::replace_origin`]) move the tile anchor as well.
-    pub fn tiling_grid_definition(&self) -> TilingGrid {
-        TilingGrid::from_spatial_grid(self.spatial_grid, self.tile_size)
-    }
-
-    pub fn tiling_strategy(&self) -> TilingStrategy {
-        self.tiling_grid_definition().tiling_strategy()
+    pub fn tiling_grid_definition(&self) -> TilingSpatialGridDefinition {
+        TilingSpatialGridDefinition::new(self.spatial_grid, self.tile_size)
     }
 
     pub fn is_source(&self) -> bool {
@@ -286,8 +280,11 @@ impl SpatialGridDescriptor {
         self.map(|x| x.spatial_bounds_to_compatible_spatial_grid(spatial_partition))
     }
 
-    pub fn intersection_with_tiling_grid(&self, tiling_grid: &TilingGrid) -> Option<Self> {
-        let tiling_spatial_grid = tiling_grid.to_spatial_grid();
+    pub fn intersection_with_tiling_grid(
+        &self,
+        tiling_grid: &TilingSpatialGridDefinition,
+    ) -> Option<Self> {
+        let tiling_spatial_grid = tiling_grid.tiling_spatial_grid_definition();
         let intersection = self.spatial_grid.intersection(&tiling_spatial_grid)?;
 
         if self.spatial_grid.grid_bounds == intersection.grid_bounds {
@@ -499,12 +496,8 @@ impl RasterResultDescriptor {
     }
 
     /// Returns tiling grid definition of the data.
-    pub fn tiling_grid_definition(&self) -> TilingGrid {
+    pub fn tiling_grid_definition(&self) -> TilingSpatialGridDefinition {
         self.spatial_grid.tiling_grid_definition()
-    }
-
-    pub fn tiling_strategy(&self) -> TilingStrategy {
-        self.spatial_grid.tiling_strategy()
     }
 
     pub fn spatial_bounds(&self) -> SpatialPartition2D {
@@ -1151,37 +1144,54 @@ mod tests {
     }
 
     #[test]
-    fn moving_the_origin_moves_the_tile_anchor() {
+    fn tiles_start_at_the_pixel_edge_nearest_to_zero() {
         let descriptor = SpatialGridDescriptor::source_from_parts(
-            GeoTransform::new_unchecked((0., 0.).into(), 1., -1.),
+            GeoTransform::new_unchecked((-180.05, 90.05).into(), 0.1, -0.1),
             GridBoundingBox2D::new([0, 0], [9, 9]).unwrap(),
             TileSize::new_unchecked(4, 4),
         );
-        let moved = descriptor.replace_origin((2., -2.).into());
 
-        let tiling = moved.tiling_strategy();
-        assert_eq!(tiling.geo_transform.origin_coordinate, (2., -2.).into());
+        let tiling = descriptor
+            .tiling_grid_definition()
+            .generate_data_tiling_strategy();
+        let start = tiling.tile_idx_to_spatial(TileIdx::new_y_x(0, 0));
+        assert!(start.x.abs() < 0.06 && start.y.abs() < 0.06, "{start:?}");
+        // the descriptor keeps its native origin
         assert_eq!(
-            tiling.tile_idx_to_spatial(TileIdx::new_y_x(0, 0)),
-            (2., -2.).into()
+            descriptor.geo_transform().origin_coordinate,
+            (-180.05, 90.05).into()
         );
     }
 
     #[test]
-    fn same_tiling_ignores_grid_bounds() {
+    fn same_tiling_ignores_grid_bounds_and_origins_on_the_pixel_grid() {
         let grid = |origin: (f64, f64), max: isize, tile_size| {
             SpatialGridDescriptor::source_from_parts(
-                GeoTransform::new_unchecked(origin.into(), 1., -1.),
+                GeoTransform::new_unchecked(origin.into(), 0.05, -0.05),
                 GridBoundingBox2D::new([0, 0], [max, max]).unwrap(),
                 tile_size,
             )
         };
         let tile_size = TileSize::new_unchecked(4, 4);
 
-        assert!(grid((0., 0.), 9, tile_size).has_same_tiling(&grid((0., 0.), 3, tile_size)));
-        assert!(!grid((0., 0.), 9, tile_size).has_same_tiling(&grid((1., 0.), 9, tile_size)));
-        assert!(!grid((0., 0.), 9, tile_size).has_same_tiling(&grid(
-            (0., 0.),
+        assert!(grid((-180., 90.), 9, tile_size).has_same_tiling(&grid(
+            (-180., 90.),
+            3,
+            tile_size
+        )));
+        // one pixel apart, the tiling origins differ in the last bits: 0.0 and 2.84e-14
+        assert!(grid((-180., 90.), 9, tile_size).has_same_tiling(&grid(
+            (-179.95, 90.),
+            9,
+            tile_size
+        )));
+        assert!(!grid((-180., 90.), 9, tile_size).has_same_tiling(&grid(
+            (-179.975, 90.),
+            9,
+            tile_size
+        )));
+        assert!(!grid((-180., 90.), 9, tile_size).has_same_tiling(&grid(
+            (-180., 90.),
             9,
             TileSize::new_unchecked(2, 2)
         )));

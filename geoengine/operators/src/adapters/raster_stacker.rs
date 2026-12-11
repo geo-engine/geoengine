@@ -645,7 +645,9 @@ mod tests {
                 GridBoundingBox2D::new([-2, 0], [-1, 3]).unwrap(),
                 TimeInterval::new_unchecked(0, 10),
             ),
-            result_descriptor.tiling_grid_definition().tiling_strategy(),
+            result_descriptor
+                .tiling_grid_definition()
+                .generate_data_tiling_strategy(),
         );
 
         let result = stacker.collect::<Vec<_>>().await;
@@ -756,7 +758,9 @@ mod tests {
                 GridBoundingBox2D::new([-2, 0], [-1, 3]).unwrap(),
                 TimeInterval::new_unchecked(0, 10),
             ),
-            result_descriptor.tiling_grid_definition().tiling_strategy(),
+            result_descriptor
+                .tiling_grid_definition()
+                .generate_data_tiling_strategy(),
         );
 
         let result = stacker.collect::<Vec<_>>().await;
@@ -1036,7 +1040,7 @@ mod tests {
             ),
             result_descriptor_1
                 .tiling_grid_definition()
-                .tiling_strategy(),
+                .generate_data_tiling_strategy(),
         );
 
         let result = stacker.collect::<Vec<_>>().await;
@@ -1333,7 +1337,7 @@ mod tests {
             ),
             result_descriptor_1
                 .tiling_grid_definition()
-                .tiling_strategy(),
+                .generate_data_tiling_strategy(),
         );
 
         let result = stacker.collect::<Vec<_>>().await;
@@ -1997,7 +2001,7 @@ mod tests {
             ),
             result_descriptor_1
                 .tiling_grid_definition()
-                .tiling_strategy(),
+                .generate_data_tiling_strategy(),
         );
 
         let result = stacker.collect::<Vec<_>>().await;

@@ -147,7 +147,7 @@ where
         let tiling_strat = self
             .result_descriptor
             .tiling_grid_definition()
-            .tiling_strategy();
+            .generate_data_tiling_strategy();
 
         let tiling_bounds = tiling_strat
             .global_pixel_grid_bounds_to_tile_grid_bounds(query.spatial_bounds())

@@ -411,7 +411,7 @@ where
 
         // This is the tiling strategy we want to fill
         let tiling_strategy: geoengine_datatypes::raster::TilingStrategy =
-            tiling_grid_definition.tiling_strategy();
+            tiling_grid_definition.generate_data_tiling_strategy();
 
         let sub_query = self.sub_query();
 
@@ -445,8 +445,12 @@ where
         let in_spatial_grid = self.source.result_descriptor().spatial_grid_descriptor();
         let out_spatial_grid = self.result_descriptor().spatial_grid_descriptor();
         InterpolationSubQuery::<_, P, I> {
-            input_geo_transform: in_spatial_grid.tiling_grid_definition().geo_transform,
-            output_geo_transform: out_spatial_grid.tiling_grid_definition().geo_transform,
+            input_geo_transform: in_spatial_grid
+                .tiling_grid_definition()
+                .tiling_geo_transform(),
+            output_geo_transform: out_spatial_grid
+                .tiling_grid_definition()
+                .tiling_geo_transform(),
             fold_fn: fold_future,
             phantom: PhantomData,
             _phantom_pixel_type: PhantomData,
@@ -488,15 +492,17 @@ where
         // an output pixel reads the input pixel under it and at most its neighbours
         let output_bounds = crate::adapters::source_box_mapping(
             [1, 1],
-            in_spatial_grid.tiling_grid_definition().geo_transform,
-            tiling_grid.geo_transform,
+            in_spatial_grid
+                .tiling_grid_definition()
+                .tiling_geo_transform(),
+            tiling_grid.tiling_geo_transform(),
             None,
         );
         crate::adapters::subquery_footprints(
             &self.source,
             self.result_descriptor(),
             query,
-            tiling_grid.tiling_strategy(),
+            tiling_grid.generate_data_tiling_strategy(),
             self.sub_query(),
             detail,
             ctx,
@@ -1248,7 +1254,6 @@ mod tests {
             sources: SingleRasterSource {
                 raster: RasterStacker {
                     params: RasterStackerParams {
-                        output_origin: None,
                         rename_bands: RenameBands::Default,
                     },
                     sources: MultipleRasterSources {

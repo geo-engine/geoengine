@@ -20,7 +20,6 @@ import json
 from pydantic import BaseModel, ConfigDict, Field
 from typing import Any, ClassVar, Dict, List, Optional
 from typing_extensions import Annotated
-from geoengine_api_client.models.coordinate2_d import Coordinate2D
 from typing import Optional, Set
 from typing_extensions import Self
 from pydantic_core import to_jsonable_python
@@ -30,8 +29,7 @@ class ReTileParameters(BaseModel):
     Parameters for the `ReTile` operator.
     """ # noqa: E501
     tile_size: Optional[List[Annotated[int, Field(strict=True, ge=0)]]] = Field(default=None, description="Override the output tile size. If `None`, the configured default tile size is used.", alias="tileSize")
-    origin: Optional[Coordinate2D] = Field(default=None, description="Override the output tiling origin: the tiles are anchored at the pixel edge of the source nearest to `origin`. If `None`, the source's own geo-transform origin is used.")
-    __properties: ClassVar[List[str]] = ["tileSize", "origin"]
+    __properties: ClassVar[List[str]] = ["tileSize"]
 
     model_config = ConfigDict(
         validate_by_name=True,
@@ -72,18 +70,10 @@ class ReTileParameters(BaseModel):
             exclude=excluded_fields,
             exclude_none=True,
         )
-        # override the default output from pydantic by calling `to_dict()` of origin
-        if self.origin:
-            _dict['origin'] = self.origin.to_dict()
         # set to None if tile_size (nullable) is None
         # and model_fields_set contains the field
         if self.tile_size is None and "tile_size" in self.model_fields_set:
             _dict['tileSize'] = None
-
-        # set to None if origin (nullable) is None
-        # and model_fields_set contains the field
-        if self.origin is None and "origin" in self.model_fields_set:
-            _dict['origin'] = None
 
         return _dict
 
@@ -97,8 +87,7 @@ class ReTileParameters(BaseModel):
             return cls.model_validate(obj)
 
         _obj = cls.model_validate({
-            "tileSize": obj.get("tileSize"),
-            "origin": Coordinate2D.from_dict(obj["origin"]) if obj.get("origin") is not None else None
+            "tileSize": obj.get("tileSize")
         })
         return _obj
 

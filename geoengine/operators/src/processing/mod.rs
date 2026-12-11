@@ -80,7 +80,6 @@ pub use raster_vector_join::{
 pub use rasterization::{DensityParams, Rasterization, RasterizationParams};
 pub use reprojection::{
     DeriveOutRasterSpecsSource, InitializedVectorReprojection, Reprojection, ReprojectionParams,
-    compute_output_spatial_grid,
 };
 pub use retile::{InitializedReTile, ReTile, ReTileParams, ReTileProcessor};
 pub use temporal_raster_aggregation::{

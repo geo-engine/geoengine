@@ -294,7 +294,9 @@ where
         );
 
         let grid_desc = self.result_descriptor.spatial_grid_descriptor();
-        let tiling_strategy = grid_desc.tiling_grid_definition().tiling_strategy();
+        let tiling_strategy = grid_desc
+            .tiling_grid_definition()
+            .generate_data_tiling_strategy();
 
         let time_stream: std::pin::Pin<
             Box<
@@ -1786,7 +1788,6 @@ mod tests {
             sources: SingleRasterSource {
                 raster: RasterStacker {
                     params: RasterStackerParams {
-                        output_origin: None,
                         rename_bands: RenameBands::Default,
                     },
                     sources: MultipleRasterSources {

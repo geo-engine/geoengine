@@ -705,9 +705,9 @@ impl TryFrom<TemporalRasterAggregation> for OperatorsTemporalRasterAggregation {
 
 /// The `ReTile` operator re-tiles raster data onto a different tile grid without resampling.
 ///
-/// Each output pixel maps to exactly one input pixel (identity). The output origin and tile
-/// size can be overridden via the parameters; by default the source's own geo-transform origin
-/// and the tiling specification's tile size are used.
+/// Each output pixel is the input pixel at the same position (identity). The tile size can be
+/// overridden via the parameters; by default the tiling specification's tile size is used.
+/// The tiles start at the pixel edge nearest to (0, 0), as those of every raster.
 ///
 /// ## Inputs
 ///
@@ -717,8 +717,7 @@ impl TryFrom<TemporalRasterAggregation> for OperatorsTemporalRasterAggregation {
     examples(json!({
         "type": "ReTile",
         "params": {
-            "tileSize": [512, 512],
-            "origin": { "x": 2.0, "y": -2.0 }
+            "tileSize": [512, 512]
         },
         "sources": {
             "raster": {
@@ -740,10 +739,6 @@ pub struct ReTileParameters {
     /// Override the output tile size.
     /// If `None`, the configured default tile size is used.
     pub tile_size: Option<crate::api::model::datatypes::TileSize>,
-    /// Override the output tiling origin: the tiles are anchored at the pixel edge of the source nearest to `origin`.
-    /// If `None`, the source's own geo-transform origin is used.
-    #[schema(examples(json!({ "x": 2.0, "y": -2.0 })))]
-    pub origin: Option<crate::api::model::datatypes::Coordinate2D>,
 }
 
 impl TryFrom<ReTile> for OperatorsReTile {
@@ -753,7 +748,6 @@ impl TryFrom<ReTile> for OperatorsReTile {
         Ok(OperatorsReTile {
             params: OperatorsReTileParameters {
                 tile_size: value.params.tile_size.map(Into::into),
-                origin: value.params.origin.map(Into::into),
             },
             sources: (*value.sources).try_into()?,
         })
@@ -795,7 +789,7 @@ pub struct RasterStacker {
 }
 
 /// Parameters for the `RasterStacker` operator.
-#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, ToSchema)]
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct RasterStackerParameters {
     /// Strategy for deriving output band names.
@@ -805,11 +799,6 @@ pub struct RasterStackerParameters {
     /// - `rename`: explicitly provides names for all resulting bands.
     #[schema(examples(json!({ "type": "default" }), json!({ "type": "suffix", "values": ["_a", "_b"] })))]
     pub rename_bands: RenameBands,
-    /// Override the origin of the stacked output grid: it is anchored at the pixel edge of the first input nearest to `outputOrigin`.
-    /// If `None`, the first input's origin is used.
-    #[schema(examples(json!({ "x": 2.0, "y": -2.0 })))]
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub output_origin: Option<crate::api::model::datatypes::Coordinate2D>,
 }
 
 impl TryFrom<RasterStacker> for OperatorsRasterStacker {
@@ -819,7 +808,6 @@ impl TryFrom<RasterStacker> for OperatorsRasterStacker {
         Ok(OperatorsRasterStacker {
             params: OperatorsRasterStackerParameters {
                 rename_bands: value.params.rename_bands.into(),
-                output_origin: value.params.output_origin.map(Into::into),
             },
             sources: (*value.sources).try_into()?,
         })
@@ -3801,7 +3789,6 @@ mod tests {
             r#type: Default::default(),
             params: ReTileParameters {
                 tile_size: Some(TileSize::new_unchecked(4, 8).into()),
-                origin: Some(Coordinate2D { x: 2.0, y: -2.0 }),
             },
             sources: Box::new(SingleRasterSource {
                 raster: RasterOperator::GdalSource(GdalSource {
@@ -3819,17 +3806,6 @@ mod tests {
             operators.params.tile_size,
             Some(TileSize::new_unchecked(4, 8))
         );
-        assert_eq!(operators.params.origin, Some((2.0, -2.0).into()));
-    }
-
-    #[test]
-    fn raster_stacker_output_origin_defaults_when_absent() {
-        let params: RasterStackerParameters = serde_json::from_value(json!({
-            "renameBands": {"type": "default"}
-        }))
-        .expect("parameters should deserialize without outputOrigin");
-
-        assert!(params.output_origin.is_none());
     }
 
     #[test]
@@ -3994,7 +3970,6 @@ mod tests {
                     r#type: Default::default(),
                     values: vec!["_a".to_string(), "_b".to_string()],
                 }),
-                output_origin: None,
             },
             sources: Box::new(MultipleRasterSources {
                 rasters: vec![

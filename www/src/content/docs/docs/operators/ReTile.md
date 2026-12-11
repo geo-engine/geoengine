@@ -4,9 +4,9 @@ title: ReTile
 
 The `ReTile` operator re-tiles raster data onto a different tile grid without resampling.
 
-Each output pixel maps to exactly one input pixel (identity). The output origin and tile
-size can be overridden via the parameters; by default the source's own geo-transform origin
-and the tiling specification's tile size are used.
+Each output pixel is the input pixel at the same position (identity). The tile size can be
+overridden via the parameters; by default the tiling specification's tile size is used.
+The tiles start at the pixel edge nearest to (0, 0), as those of every raster.
 
 ## Inputs
 
@@ -14,10 +14,9 @@ The `ReTile` operator expects exactly one _raster_ input.
 
 ## Parameters
 
-| Name     | Type                 | Description                                                                                                                                                                 | Examples         |
-| -------- | -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------- |
-| tileSize | TileSize or null     | Override the output tile size.<br>If `None`, the configured default tile size is used.                                                                                      | `[512,512]`      |
-| origin   | Coordinate2D or null | Override the output tiling origin: the tiles are anchored at the pixel edge of the source nearest to `origin`.<br>If `None`, the source's own geo-transform origin is used. | `{"x":2,"y":-2}` |
+| Name     | Type             | Description                                                                            | Examples    |
+| -------- | ---------------- | -------------------------------------------------------------------------------------- | ----------- |
+| tileSize | TileSize or null | Override the output tile size.<br>If `None`, the configured default tile size is used. | `[512,512]` |
 
 ## Sources
 
@@ -31,11 +30,7 @@ The `ReTile` operator expects exactly one _raster_ input.
 {
     "type": "ReTile",
     "params": {
-        "tileSize": [512, 512],
-        "origin": {
-            "x": 2,
-            "y": -2
-        }
+        "tileSize": [512, 512]
     },
     "sources": {
         "raster": {

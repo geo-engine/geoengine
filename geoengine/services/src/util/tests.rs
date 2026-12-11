@@ -454,7 +454,6 @@ pub async fn register_ne2_multiband_processing_graph(
         operator: TypedOperator::Raster(
             RasterStacker {
                 params: RasterStackerParams {
-                    output_origin: None,
                     rename_bands: RenameBands::Rename(vec![
                         "blue".into(),
                         "green".into(),
