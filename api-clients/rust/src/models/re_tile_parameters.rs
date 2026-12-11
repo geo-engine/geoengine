@@ -16,7 +16,7 @@ pub struct ReTileParameters {
     /// Override the output tile size. If `None`, the configured default tile size is used.
     #[serde(rename = "tileSize", default, with = "::serde_with::rust::double_option", skip_serializing_if = "Option::is_none")]
     pub tile_size: Option<Option<Vec<i32>>>,
-    /// Override the output tiling origin: the tiles are anchored at the pixel edge of the source nearest to `origin`. If `None`, the source's own geo-transform origin is used.
+    /// Override the output tiling origin: the tiles are anchored at the pixel edge of the source nearest to `origin`. If `None`, the input's tile origin is used, which for a source is its pixel edge nearest to (0, 0).
     #[serde(rename = "origin", default, with = "::serde_with::rust::double_option", skip_serializing_if = "Option::is_none")]
     pub origin: Option<Option<Box<models::Coordinate2D>>>,
 }

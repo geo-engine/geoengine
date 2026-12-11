@@ -15,7 +15,7 @@ Name | Type | Description | Notes
 **gdal_open_options** | Option<**Vec<String>**> |  | [optional]
 **gdal_config_options** | Option<[**Vec<Vec<String>>**](Vec.md)> |  | [optional]
 **allow_alphaband_as_mask** | Option<**bool**> |  | [optional]
-**tile_size** | Option<**Vec<i32>**> | Optional tile size override. If absent, the configured default tile size is used. | [optional]
+**tile_size** | Option<**Vec<i32>**> | Optional tile size override. If absent, the configured default tile size is used. Tiles start at the pixel edge nearest to (0, 0), not at the file's corner, so a tile size equal to the file size does not give one tile per file. | [optional]
 
 [[Back to Model list]](../README.md#documentation-for-models) [[Back to API list]](../README.md#documentation-for-api-endpoints) [[Back to README]](../README.md)
 

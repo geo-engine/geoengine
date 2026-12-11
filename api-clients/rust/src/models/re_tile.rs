@@ -10,7 +10,7 @@
 use crate::models;
 use serde::{Deserialize, Serialize};
 
-/// ReTile : The `ReTile` operator re-tiles raster data onto a different tile grid without resampling.  Each output pixel maps to exactly one input pixel (identity). The output origin and tile size can be overridden via the parameters; by default the source's own geo-transform origin and the tiling specification's tile size are used.  ## Inputs  The `ReTile` operator expects exactly one _raster_ input.
+/// ReTile : The `ReTile` operator re-tiles raster data onto a different tile grid without resampling.  Each output pixel maps to exactly one input pixel (identity). The output origin and tile size can be overridden via the parameters; by default the input's tile origin (for a source, the pixel edge nearest to (0, 0)) and the tiling specification's tile size are used.  ## Inputs  The `ReTile` operator expects exactly one _raster_ input.
 #[derive(Clone, Default, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ReTile {
     #[serde(rename = "type")]
@@ -22,7 +22,7 @@ pub struct ReTile {
 }
 
 impl ReTile {
-    /// The `ReTile` operator re-tiles raster data onto a different tile grid without resampling.  Each output pixel maps to exactly one input pixel (identity). The output origin and tile size can be overridden via the parameters; by default the source's own geo-transform origin and the tiling specification's tile size are used.  ## Inputs  The `ReTile` operator expects exactly one _raster_ input.
+    /// The `ReTile` operator re-tiles raster data onto a different tile grid without resampling.  Each output pixel maps to exactly one input pixel (identity). The output origin and tile size can be overridden via the parameters; by default the input's tile origin (for a source, the pixel edge nearest to (0, 0)) and the tiling specification's tile size are used.  ## Inputs  The `ReTile` operator expects exactly one _raster_ input.
     pub fn new(r#type: Type, params: models::ReTileParameters, sources: models::SingleRasterSource) -> ReTile {
         ReTile {
             r#type,

@@ -698,8 +698,8 @@ impl TryFrom<TemporalRasterAggregation> for OperatorsTemporalRasterAggregation {
 /// The `ReTile` operator re-tiles raster data onto a different tile grid without resampling.
 ///
 /// Each output pixel maps to exactly one input pixel (identity). The output origin and tile
-/// size can be overridden via the parameters; by default the source's own geo-transform origin
-/// and the tiling specification's tile size are used.
+/// size can be overridden via the parameters; by default the input's tile origin (for a source,
+/// the pixel edge nearest to (0, 0)) and the tiling specification's tile size are used.
 ///
 /// ## Inputs
 ///
@@ -733,7 +733,7 @@ pub struct ReTileParameters {
     /// If `None`, the configured default tile size is used.
     pub tile_size: Option<crate::api::model::datatypes::TileSize>,
     /// Override the output tiling origin: the tiles are anchored at the pixel edge of the source nearest to `origin`.
-    /// If `None`, the source's own geo-transform origin is used.
+    /// If `None`, the input's tile origin is used, which for a source is its pixel edge nearest to (0, 0).
     #[schema(examples(json!({ "x": 2.0, "y": -2.0 })))]
     pub origin: Option<crate::api::model::datatypes::Coordinate2D>,
 }
@@ -798,7 +798,7 @@ pub struct RasterStackerParameters {
     #[schema(examples(json!({ "type": "default" }), json!({ "type": "suffix", "values": ["_a", "_b"] })))]
     pub rename_bands: RenameBands,
     /// Override the origin of the stacked output grid: it is anchored at the pixel edge of the first input nearest to `outputOrigin`.
-    /// If `None`, the first input's origin is used.
+    /// If `None`, the first input's tile origin is used, which for a source is its pixel edge nearest to (0, 0).
     #[schema(examples(json!({ "x": 2.0, "y": -2.0 })))]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub output_origin: Option<crate::api::model::datatypes::Coordinate2D>,

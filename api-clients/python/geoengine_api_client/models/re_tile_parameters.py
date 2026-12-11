@@ -30,7 +30,7 @@ class ReTileParameters(BaseModel):
     Parameters for the `ReTile` operator.
     """ # noqa: E501
     tile_size: Optional[List[Annotated[int, Field(strict=True, ge=0)]]] = Field(default=None, description="Override the output tile size. If `None`, the configured default tile size is used.", alias="tileSize")
-    origin: Optional[Coordinate2D] = Field(default=None, description="Override the output tiling origin: the tiles are anchored at the pixel edge of the source nearest to `origin`. If `None`, the source's own geo-transform origin is used.")
+    origin: Optional[Coordinate2D] = Field(default=None, description="Override the output tiling origin: the tiles are anchored at the pixel edge of the source nearest to `origin`. If `None`, the input's tile origin is used, which for a source is its pixel edge nearest to (0, 0).")
     __properties: ClassVar[List[str]] = ["tileSize", "origin"]
 
     model_config = ConfigDict(

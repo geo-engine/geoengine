@@ -37,8 +37,8 @@ pub struct ReTileParams {
     /// Override the output tile size. If `None`, the global tiling specification's tile size is used.
     pub tile_size: Option<TileSize>,
     /// Override the output tiling origin: the tiles are anchored at the pixel edge of the input
-    /// nearest to `origin`. If `None`, the dataset's own geo-transform origin is used
-    /// (i.e. tiles are aligned to the data's native grid).
+    /// nearest to `origin`. If `None`, the input's tile origin is used, which for a source is
+    /// its pixel edge nearest to (0, 0).
     pub origin: Option<Coordinate2D>,
 }
 
@@ -53,7 +53,7 @@ impl RasterOperator for ReTile {
     /// Initializes the `ReTile` operator.
     ///
     /// Derives the output tiling specification from the input dataset's spatial grid:
-    /// - **origin**: the input's pixel edge nearest to `ReTileParams::origin`, or the input dataset's geo-transform origin
+    /// - **origin**: the input's pixel edge nearest to `ReTileParams::origin`, or the input's tile origin
     /// - **tile size**: from `ReTileParams::tile_size`, or the configured default tile size
     ///
     /// Computes the output spatial grid (same spatial extent and resolution as input, but
