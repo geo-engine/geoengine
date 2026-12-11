@@ -125,6 +125,13 @@ export interface StacDataProviderDefinition {
      */
     cacheTtlSecs?: number | null;
     /**
+     * How long the files of this provider stay unchanged under their path, in seconds. Block
+     * reads keep the decoded blocks and headers of the files at least that long, also if
+     * `cacheTtlSecs` is shorter, e.g. for an archive whose files never change. The tiles keep
+     * `cacheTtlSecs`. Omitted values keep the blocks as long as the tiles.
+     */
+    fileCacheTtlSecs?: number | null;
+    /**
      * Target number of square search cells per dataset CRS projected area of use; omitted values use 512.
      */
     stacGrid?: StacGrid | null;
@@ -219,6 +226,7 @@ export function StacDataProviderDefinitionFromJSONTyped(json: any, ignoreDiscrim
         'queryTimeoutSecs': json['queryTimeoutSecs'] == null ? undefined : json['queryTimeoutSecs'],
         'pageLimit': json['pageLimit'] == null ? undefined : json['pageLimit'],
         'cacheTtlSecs': json['cacheTtlSecs'] === undefined ? undefined : json['cacheTtlSecs'] === null ? null : json['cacheTtlSecs'],
+        'fileCacheTtlSecs': json['fileCacheTtlSecs'] === undefined ? undefined : json['fileCacheTtlSecs'] === null ? null : json['fileCacheTtlSecs'],
         'stacGrid': json['stacGrid'] === undefined ? undefined : json['stacGrid'] === null ? null : StacGridFromJSON(json['stacGrid']),
         'maxConcurrentCellSearches': json['maxConcurrentCellSearches'] === undefined ? undefined : json['maxConcurrentCellSearches'] === null ? null : json['maxConcurrentCellSearches'],
         'datetimeFrequencyAggregation': json['datetimeFrequencyAggregation'] === undefined ? undefined : json['datetimeFrequencyAggregation'] === null ? null : json['datetimeFrequencyAggregation'],
@@ -253,6 +261,7 @@ export function StacDataProviderDefinitionToJSONTyped(value?: StacDataProviderDe
         'queryTimeoutSecs': value['queryTimeoutSecs'],
         'pageLimit': value['pageLimit'],
         'cacheTtlSecs': value['cacheTtlSecs'],
+        'fileCacheTtlSecs': value['fileCacheTtlSecs'],
         'stacGrid': StacGridToJSON(value['stacGrid']),
         'maxConcurrentCellSearches': value['maxConcurrentCellSearches'],
         'datetimeFrequencyAggregation': value['datetimeFrequencyAggregation'],

@@ -20,6 +20,7 @@ Name | Type
 `queryTimeoutSecs` | number
 `pageLimit` | number
 `cacheTtlSecs` | number
+`fileCacheTtlSecs` | number
 `stacGrid` | [StacGrid](StacGrid.md)
 `maxConcurrentCellSearches` | number
 `datetimeFrequencyAggregation` | boolean
@@ -48,6 +49,7 @@ const example = {
   "queryTimeoutSecs": null,
   "pageLimit": null,
   "cacheTtlSecs": null,
+  "fileCacheTtlSecs": null,
   "stacGrid": null,
   "maxConcurrentCellSearches": null,
   "datetimeFrequencyAggregation": null,

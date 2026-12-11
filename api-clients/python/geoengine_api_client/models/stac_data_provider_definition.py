@@ -50,13 +50,14 @@ class StacDataProviderDefinition(BaseModel):
     query_timeout_secs: Optional[StrictInt] = Field(default=None, description="Timeout in seconds for outgoing STAC API HTTP requests.", alias="queryTimeoutSecs")
     page_limit: Optional[StrictInt] = Field(default=None, alias="pageLimit")
     cache_ttl_secs: Optional[Annotated[int, Field(strict=True, ge=0)]] = Field(default=None, description="Optional output cache lifetime; omitted values use the global cache default.", alias="cacheTtlSecs")
+    file_cache_ttl_secs: Optional[Annotated[int, Field(strict=True, ge=0)]] = Field(default=None, description="How long the files of this provider stay unchanged under their path, in seconds. Block reads keep the decoded blocks and headers of the files at least that long, also if `cacheTtlSecs` is shorter, e.g. for an archive whose files never change. The tiles keep `cacheTtlSecs`. Omitted values keep the blocks as long as the tiles.", alias="fileCacheTtlSecs")
     stac_grid: Optional[StacGrid] = Field(default=None, description="Target number of square search cells per dataset CRS projected area of use; omitted values use 512.", alias="stacGrid")
     max_concurrent_cell_searches: Optional[StrictInt] = Field(default=None, description="STAC searches one loading info request runs in parallel; omitted values use 8.", alias="maxConcurrentCellSearches")
     datetime_frequency_aggregation: Optional[StrictBool] = Field(default=None, description="Whether the STAC server has the `datetime_frequency` aggregation and answers in the bucket size it is asked for with `datetime_frequency_interval` (e.g. CODE-DE; Earth Search and the Copernicus Data Space cannot).  If set, the availability of a calendar comes from one aggregation over the view per chunk of time steps, at any zoom, instead of one search per grid cell and page, which is much faster. Days without items are stored as empty for the grid cells inside the view, so their map tiles need no search. Map tiles and the boxes of a date on the map still search. Omitted values do not use it.  The aggregation counts an item only in the time step of its start. Do not set it for a source whose items are longer than a time step, like composites of ten days on daily steps: their later steps would read as empty, so such an item is answered with an error. A shorter item that crosses the border of a step, like an orbit pass over midnight, is not rejected: its part in the later step can read as empty.", alias="datetimeFrequencyAggregation")
     time_bounds: Optional[TimeInterval] = Field(default=None, description="The time of the datasets. Omitted values come from the temporal extent of the collection, so this is only needed where that is missing or wrong. Apps use it to ask no dates before the data starts.", alias="timeBounds")
     item_time: Optional[StacItemTime] = Field(default=None, description="Which item time decides the layer time steps an item belongs to; omitted values use `datetime`.", alias="itemTime")
     max_concurrent_asset_probes: Optional[Annotated[int, Field(le=65535, strict=True, ge=1)]] = Field(default=None, description="Asset file headers one STAC search reads in parallel to complete grid metadata the STAC items lack, as for `NetCDF` assets; omitted values use 8.", alias="maxConcurrentAssetProbes")
-    __properties: ClassVar[List[str]] = ["type", "name", "id", "description", "priority", "apiUrl", "collectionName", "s3Config", "authentication", "timeDimension", "datasets", "queryTimeoutSecs", "pageLimit", "cacheTtlSecs", "stacGrid", "maxConcurrentCellSearches", "datetimeFrequencyAggregation", "timeBounds", "itemTime", "maxConcurrentAssetProbes"]
+    __properties: ClassVar[List[str]] = ["type", "name", "id", "description", "priority", "apiUrl", "collectionName", "s3Config", "authentication", "timeDimension", "datasets", "queryTimeoutSecs", "pageLimit", "cacheTtlSecs", "fileCacheTtlSecs", "stacGrid", "maxConcurrentCellSearches", "datetimeFrequencyAggregation", "timeBounds", "itemTime", "maxConcurrentAssetProbes"]
 
     @field_validator('type')
     def type_validate_enum(cls, value):
@@ -145,6 +146,11 @@ class StacDataProviderDefinition(BaseModel):
         if self.cache_ttl_secs is None and "cache_ttl_secs" in self.model_fields_set:
             _dict['cacheTtlSecs'] = None
 
+        # set to None if file_cache_ttl_secs (nullable) is None
+        # and model_fields_set contains the field
+        if self.file_cache_ttl_secs is None and "file_cache_ttl_secs" in self.model_fields_set:
+            _dict['fileCacheTtlSecs'] = None
+
         # set to None if stac_grid (nullable) is None
         # and model_fields_set contains the field
         if self.stac_grid is None and "stac_grid" in self.model_fields_set:
@@ -201,6 +207,7 @@ class StacDataProviderDefinition(BaseModel):
             "queryTimeoutSecs": obj.get("queryTimeoutSecs"),
             "pageLimit": obj.get("pageLimit"),
             "cacheTtlSecs": obj.get("cacheTtlSecs"),
+            "fileCacheTtlSecs": obj.get("fileCacheTtlSecs"),
             "stacGrid": StacGrid.from_dict(obj["stacGrid"]) if obj.get("stacGrid") is not None else None,
             "maxConcurrentCellSearches": obj.get("maxConcurrentCellSearches"),
             "datetimeFrequencyAggregation": obj.get("datetimeFrequencyAggregation"),

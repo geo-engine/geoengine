@@ -78,6 +78,13 @@ export interface StacDataProviderDefinition {
      */
     cacheTtlSecs?: number | null;
     /**
+     * How long the files of this provider stay unchanged under their path, in seconds. Block
+     * reads keep the decoded blocks and headers of the files at least that long, also if
+     * `cacheTtlSecs` is shorter, e.g. for an archive whose files never change. The tiles keep
+     * `cacheTtlSecs`. Omitted values keep the blocks as long as the tiles.
+     */
+    fileCacheTtlSecs?: number | null;
+    /**
      * Target number of square search cells per dataset CRS projected area of use; omitted values use 512.
      */
     stacGrid?: StacGrid | null;
