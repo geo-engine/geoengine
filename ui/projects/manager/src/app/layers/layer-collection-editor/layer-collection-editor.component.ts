@@ -2,13 +2,11 @@ import {Component, OnChanges, signal, SimpleChanges, WritableSignal, inject, inp
 import {FormArray, FormControl, FormGroup, Validators, FormsModule, ReactiveFormsModule} from '@angular/forms';
 import {MatIconButton, MatButton} from '@angular/material/button';
 import {MatCard, MatCardHeader, MatCardTitle, MatCardContent} from '@angular/material/card';
-import {MatDialog} from '@angular/material/dialog';
 import {MatIcon} from '@angular/material/icon';
 import {MatFormField, MatLabel, MatInput} from '@angular/material/input';
 import {MatSnackBar} from '@angular/material/snack-bar';
-import {firstValueFrom} from 'rxjs';
 import {LayerCollection, LayerCollectionListing, LayerListing, ProviderLayerCollectionId} from '@geoengine/api-client';
-import {CollectionNavigation, ConfirmationComponent, errorToText, LayersService} from '@geoengine/common';
+import {CollectionNavigation, ConfirmationService, errorToText, LayersService} from '@geoengine/common';
 import {AppConfig} from '../../app-config.service';
 import {PermissionsComponent} from '../../permissions/permissions.component';
 import {LayerCollectionChildListComponent} from '../layer-collection-child-list/layer-collection-child-list.component';
@@ -43,7 +41,7 @@ export interface CollectionForm {
 })
 export class LayerCollectionEditorComponent implements OnChanges {
     private readonly layersService = inject(LayersService);
-    private readonly dialog = inject(MatDialog);
+    private readonly confirmationService = inject(ConfirmationService);
     private readonly snackBar = inject(MatSnackBar);
     private readonly config = inject(AppConfig);
 
@@ -169,11 +167,11 @@ export class LayerCollectionEditorComponent implements OnChanges {
     }
 
     async deleteCollection(): Promise<void> {
-        const dialogRef = this.dialog.open<ConfirmationComponent, {message: string}, boolean>(ConfirmationComponent, {
-            data: {message: 'Confirm the deletion of the collection. It will be removed from ALL collections. This cannot be undone.'},
+        const confirm = await this.confirmationService.confirm({
+            action: 'delete',
+            subject: 'collection',
+            note: 'It will be removed from ALL collections.',
         });
-
-        const confirm = await firstValueFrom(dialogRef.afterClosed());
 
         if (!confirm) {
             return;
@@ -190,11 +188,7 @@ export class LayerCollectionEditorComponent implements OnChanges {
     }
 
     async deleteCollectionFromParent(): Promise<void> {
-        const dialogRef = this.dialog.open<ConfirmationComponent, {message: string}, boolean>(ConfirmationComponent, {
-            data: {message: 'Confirm the removal of the collection from the parent collection.'},
-        });
-
-        const confirm = await firstValueFrom(dialogRef.afterClosed());
+        const confirm = await this.confirmationService.confirm({action: 'remove', subject: 'collection', from: 'parent collection'});
 
         if (!confirm) {
             return;

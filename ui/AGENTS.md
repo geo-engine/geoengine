@@ -17,7 +17,8 @@ Inside this directory, drop the module prefix from the `just` recipes below (`ju
   Building `core` or `common` writes to `dist/`; delete that output afterwards (see below).
 - Lint: `just ui lint [--project=gis] [--fix]` (prettier + eslint)
 - Test: `just ui test [--project=gis] [--include=<path>] [--ci] [filter]` (vitest). By default tests run in jsdom. `--ci` runs them in headless Chromium via Playwright, as CI does. Use it when a test passes locally but fails in CI.
-- Screenshots: `node scripts/screenshots.mjs --base <url> --out <dir> --prefix <name> scripts/screenshots-gis.json` clicks through the flows in the JSON file against a served app and saves one screenshot per flow, e.g. to compare a styling change with `main`.
+- Compare screenshots: `just ui compare-screenshots <app>... [--base=<ref>]` takes screenshots of the working tree and of a git ref (default `main`) side by side, e.g. for the description of a PR that changes the look (see `docs/screenshots.md`). Don't commit the images.
+  `node scripts/screenshots.mjs --base <url> --out <dir> --prefix <name> <flows.json>` takes screenshots of a single served app.
 - Docs screenshots: `docs/screenshots.md` shows images from `just ui test-screenshots [app]` (compares) and `just ui update-screenshots [app] [--force]` (rewrites only visibly changed images, all with `--force`).
   Both need the backend of `just ui screenshot-backend` (test data plus the EOdyssey catalogue in `e2e/backend`), and nothing else: the test aborts requests to external servers and uses the local basemap of `projects/common/assets/fallback-base-layer`. After a visible UI change, run `update-screenshots` and commit the changed images.
 
@@ -29,8 +30,8 @@ Inside this directory, drop the module prefix from the `just` recipes below (`ju
   All flavors share `projects/gis/src/index.html`; a flavor sets the logo and colors of its loading screen with the `loader` mixin (`projects/gis/src/loader.scss`) in its styles.
   Extend the GIS for VAT through the `AppFlavor` interface (`projects/gis/src/app/app-flavor.ts`) instead of copying GIS code.
 - `projects/attic` holds legacy dashboards. They are not built, linted or tested; don't change them (see its README).
-- `tsconfig.json` resolves the libraries from `./dist/<lib>` **before** `./projects/<lib>/src`. **Don't leave built `dist/common` or `dist/core` behind**: the apps would compile against stale builds instead of the sources. No recipe cleans them up, so delete them yourself. Don't build `common` into `dist/` to make another build pass.
-- Every app includes the global styles `projects/common/styles/fonts.css` (Poppins and Material Icons from npm) and, if it uses `core`, `projects/core/styles/core.css` (styles of OpenLayers and vis-timeline) in the `styles` of its build in `angular.json`.
+- `tsconfig.json` resolves the libraries from `./dist/<lib>` **before** `./projects/<lib>/src`. **Don't leave built `dist/common` or `dist/core` behind**: the apps would compile against stale builds instead of the sources. Only `just ui install` and `just ui run` remove them, so delete them yourself after building a library. Don't build `common` into `dist/` to make another build pass.
+- Every app includes the global styles `projects/common/styles/fonts.css` (Poppins, Noto Sans for the basemap labels and Material Icons from npm) and, if it uses `core`, `projects/core/styles/core.css` (styles of OpenLayers and vis-timeline) in the `styles` of its build in `angular.json`.
 - Before writing a new component, service or style, check whether `common` or `core` already provides it. Put code shared between apps there rather than in an app.
 
 ## Conventions

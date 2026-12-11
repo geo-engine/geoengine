@@ -53,6 +53,7 @@ test ci="false" project="" include="" filter="": common::_clear
 [group("screenshots")]
 screenshot-backend prebuilt="false": common::_clear
     cd ../geoengine && \
+        GEOENGINE_JUST_NO_CLEAR=true \
         GEOENGINE__POSTGRES__SCHEMA=screenshots \
         GEOENGINE__POSTGRES__CLEAR_DATABASE_ON_START=true \
         GEOENGINE__WEB__EXTERNAL_ADDRESS=http://localhost:3030/api \
@@ -90,6 +91,13 @@ update-screenshots force="false" app="": common::_clear
         echo "Screenshots failed for:$failed (reports in playwright-report/<app>)"
         exit 1
     fi
+
+# Compare screenshots of apps (default `gis`) between the working tree and a git ref side by side, e.g. for a PR description. Needs `just ui screenshot-backend`.
+[arg("base", long="base", help="The git ref to compare with, e.g. `main` or a commit.")]
+[arg("only", long="only", help="Whether to take only some screenshots, e.g. `--only=start,time`.")]
+[group("screenshots")]
+compare-screenshots base="main" only="" *apps: common::_clear
+    node scripts/compare-screenshots.mjs --base {{ base }} {{ if only == "" { "" } else { "--only " + only } }} {{ if apps == "" { "gis" } else { apps } }}
 
 [group("update")]
 update-step1-angular: common::_clear install && (lint "true" "--quiet" "gis")

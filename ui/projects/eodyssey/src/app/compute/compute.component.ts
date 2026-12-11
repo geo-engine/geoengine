@@ -31,9 +31,9 @@ import {
     VegaViewerComponent,
 } from '@geoengine/common';
 import {CoreModule, MapService, ProjectService, UUID} from '@geoengine/core';
-import {PlotDialogComponent} from './plot-dialog.component';
 import {EOdysseyLayerService} from '../layers/layers.service';
 import {LayerIdPair} from '../main/main.component';
+import {PlotDialogComponent} from './plot-dialog.component';
 
 @Component({
     selector: 'geoengine-compute',
@@ -50,7 +50,7 @@ import {LayerIdPair} from '../main/main.component';
                 </mat-select>
             </mat-form-field>
 
-            <button type="button" mat-raised-button color="primary" [disabled]="cannotComputeHistogram()" (click)="computeHistogram()">
+            <button type="button" mat-flat-button [disabled]="cannotComputeHistogram()" (click)="computeHistogram()">
                 Compute histogram
             </button>
 
@@ -103,7 +103,7 @@ import {LayerIdPair} from '../main/main.component';
 
             .hint {
                 margin: 0;
-                color: var(--geoengine-foreground-text-color, #444);
+                color: var(--mat-sys-on-surface, #444);
                 font-size: 0.85rem;
             }
 
@@ -112,7 +112,7 @@ import {LayerIdPair} from '../main/main.component';
             }
 
             .histogram-buttons {
-                background: var(--geoengine-background-color);
+                background: var(--mat-sys-surface);
                 display: flex;
                 justify-content: flex-end;
                 margin-top: -1rem;

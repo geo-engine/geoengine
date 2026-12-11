@@ -1,4 +1,6 @@
+import {signal, WritableSignal} from '@angular/core';
 import {ComponentFixture, TestBed} from '@angular/core/testing';
+import ImageTile from 'ol/ImageTile';
 import {FrameState} from 'ol/Map';
 import {fromLonLat, get as getProjection} from 'ol/proj';
 import ReprojTile from 'ol/reproj/Tile';
@@ -7,15 +9,15 @@ import Tile from 'ol/Tile';
 import TileQueue, {getTilePriority} from 'ol/TileQueue';
 import TileState from 'ol/TileState';
 import View from 'ol/View';
-import {NEVER, of} from 'rxjs';
+import {NEVER, of, Subject} from 'rxjs';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {NotificationService, SpatialReference, Time} from '@geoengine/common';
 import {BackendService} from '../backend/backend.service';
 import {CoreConfig, DEFAULT_CORE_CONFIG} from '../config.service';
-import {OlOgcApiMapTileLayerComponent} from './map-layer.component';
-import {MapService} from './map.service';
 import {ProjectService} from '../project/project.service';
 import {SpatialReferenceService} from '../spatial-references/spatial-reference.service';
+import {OlOgcApiMapTileLayerComponent} from './map-layer.component';
+import {MapService} from './map.service';
 
 /** Exercise the native renderer's protected queue-building step without drawing a canvas. */
 interface TileEnqueuer {
@@ -40,15 +42,18 @@ const tileset = {
     },
 };
 
-describe('OGC map tile minimum matrix index', () => {
+describe('OGC map tile resolution cutoff', () => {
     let fixture: ComponentFixture<OlOgcApiMapTileLayerComponent>;
     let mapService: MapService;
     let view: View;
     let source: OGCMapTile;
     let tileRequests: AbortSignal[];
-    let deferMetadata: boolean;
-    let pendingMetadata: Array<() => void>;
+    /** What `ProjectService.createQueryAbortStream` emits, e.g. `time changed` when a date is picked. */
+    let queryAborts: Subject<string>;
+    /** What the app passes as `holdRequests`, e.g. while a picked date waits. */
+    let hold: WritableSignal<boolean>;
     const zoomRequired = vi.fn();
+    const tilesLoadable = vi.fn();
 
     function publishViewport(currentView: View): void {
         mapService.setViewportSize({extent: [0, -512000, 512000, 0], resolution: currentView.getResolution() ?? Infinity});
@@ -72,15 +77,17 @@ describe('OGC map tile minimum matrix index', () => {
             spatialReference: new SpatialReference('EPSG:3857'),
             time: new Time(new Date('2026-04-01T00:00:00Z')),
             tmsId: 'CustomWebMercator',
-            minTileMatrixIndex: 4,
+            maxResolution: 1000,
+            holdRequests: hold,
         })) {
             fixture.componentRef.setInput(key, value);
         }
         fixture.componentInstance.zoomRequired.subscribe(zoomRequired);
+        fixture.componentInstance.tilesLoadable.subscribe(tilesLoadable);
         fixture.detectChanges();
     }
 
-    function enqueueTiles(matrixIndex: number, preload = 0): {queue: TileQueue; tilesByZ: Record<number, Set<Tile>>} {
+    function enqueueTiles(matrixIndex: number, preload = 0): {frame: FrameState; queue: TileQueue; tilesByZ: Record<number, Set<Tile>>} {
         const frame = {viewState: view.getState(), pixelRatio: 1, wantedTiles: {}} as FrameState;
         const queue = new TileQueue(
             (tile, sourceKey, center, resolution): number => getTilePriority(frame, tile, sourceKey, center, resolution),
@@ -92,14 +99,16 @@ describe('OGC map tile minimum matrix index', () => {
         const tilesByZ: Record<number, Set<Tile>> = {};
         const renderer = fixture.componentInstance.mapLayer.getRenderer() as unknown as TileEnqueuer;
         renderer.enqueueTiles(frame, [0, -512000, 512000, 0], matrixIndex, tilesByZ, preload);
-        return {queue, tilesByZ};
+        // Map.handlePostRender reprioritizes against the current frame before starting requests.
+        queue.reprioritize();
+        return {frame, queue, tilesByZ};
     }
 
     beforeEach(async () => {
         zoomRequired.mockReset();
         tileRequests = [];
-        deferMetadata = false;
-        pendingMetadata = [];
+        queryAborts = new Subject();
+        hold = signal(false);
         // OpenLayers reads the metadata object URL with XHR; retain its real grid parsing.
         vi.stubGlobal(
             'XMLHttpRequest',
@@ -113,11 +122,7 @@ describe('OGC map tile minimum matrix index', () => {
                     // Metadata is provided locally.
                 }
                 send(): void {
-                    const complete = (): void => {
-                        this.dispatchEvent(new Event('load'));
-                    };
-                    if (deferMetadata) pendingMetadata.push(complete);
-                    else queueMicrotask(complete);
+                    queueMicrotask(() => this.dispatchEvent(new Event('load')));
                 }
             },
         );
@@ -137,9 +142,9 @@ describe('OGC map tile minimum matrix index', () => {
             imports: [OlOgcApiMapTileLayerComponent],
             providers: [
                 MapService,
-                {provide: CoreConfig, useValue: {MAP: {DEBUG_TILES: false}}},
+                {provide: CoreConfig, useValue: DEFAULT_CORE_CONFIG},
                 {provide: BackendService, useValue: {ogcApiBaseUrl: 'https://tiles.test/ogc'}},
-                {provide: ProjectService, useValue: {createQueryAbortStream: (): typeof NEVER => NEVER}},
+                {provide: ProjectService, useValue: {createQueryAbortStream: (): Subject<string> => queryAborts}},
                 {provide: NotificationService, useValue: {error: (): void => undefined}},
                 {provide: SpatialReferenceService, useValue: {}},
             ],
@@ -156,70 +161,250 @@ describe('OGC map tile minimum matrix index', () => {
 
     afterEach(() => {
         fixture.destroy();
+        vi.useRealTimers();
         vi.restoreAllMocks();
         vi.unstubAllGlobals();
     });
 
-    it.each([
-        {resolution: 999, blocked: false},
-        {resolution: 2000, blocked: true},
-    ])('waits for metadata before deciding whether resolution $resolution requires zooming in', async ({resolution, blocked}) => {
-        fixture.destroy();
-        zoomRequired.mockReset();
-        await setResolution(resolution);
-        deferMetadata = true;
-        createLayer();
+    async function enableZoomDebounce(): Promise<void> {
+        await setResolution(999);
+        mapService.requestDebounceMs.set(400);
+        fixture.detectChanges();
         await fixture.whenStable();
         source = fixture.componentInstance.mapLayer.getSource() as OGCMapTile;
-        expect(source.getState()).toBe('loading');
-        expect(fixture.componentInstance.mapLayer.getMaxResolution()).toBe(0);
-        expect(zoomRequired).toHaveBeenLastCalledWith(false);
-        expect(zoomRequired).not.toHaveBeenCalledWith(true);
+        vi.useFakeTimers();
+    }
+
+    it('debounces imagery from the real OpenLayers queue until the final zoom settles', async () => {
+        await enableZoomDebounce();
+        const changed = vi.spyOn(fixture.componentInstance.mapLayer, 'changed');
+        view.setResolution(800);
+        const intermediate = enqueueTiles(4);
+        intermediate.queue.loadMoreTiles(16, 16);
+        await vi.advanceTimersByTimeAsync(300);
         expect(tileRequests).toHaveLength(0);
 
-        for (const complete of pendingMetadata) complete();
-        await vi.waitFor(() => expect(source.getState()).toBe('ready'));
-        expect(zoomRequired).toHaveBeenLastCalledWith(blocked);
-        expect(fixture.componentInstance.mapLayer.isVisible(view)).toBe(!blocked);
+        view.setResolution(500);
+        await vi.advanceTimersByTimeAsync(0);
+        for (const tile of intermediate.tilesByZ[4]) expect(tile.getState()).toBe(TileState.IDLE);
+        const final = enqueueTiles(5);
+        final.queue.loadMoreTiles(16, 16);
+        await vi.advanceTimersByTimeAsync(399);
         expect(tileRequests).toHaveLength(0);
-
-        await setResolution(blocked ? 999 : 2000);
-        expect(zoomRequired).toHaveBeenLastCalledWith(!blocked);
-        expect(fixture.componentInstance.mapLayer.isVisible(view)).toBe(blocked);
+        changed.mockClear();
+        await vi.advanceTimersByTimeAsync(1);
+        expect(changed).toHaveBeenCalledOnce();
+        // The requested render queues the settled viewport again; no tile owns a waiting promise.
+        enqueueTiles(5).queue.loadMoreTiles(16, 16);
+        expect(tileRequests.length).toBeGreaterThan(0);
+        const urls = vi
+            .mocked(fetch)
+            .mock.calls.map(([url]) => url)
+            .filter((url): url is string => typeof url === 'string' && url.endsWith('.png'));
+        expect(urls.every((url) => url.startsWith('https://tiles.test/5/'))).toBe(true);
     });
 
-    it('uses the actual source index and keeps metadata available without loading imagery below it', () => {
-        expect(view.getZoom()).toBeGreaterThan(4);
+    it('holds imagery while panning with the mouse held and loads it after release and the delay', async () => {
+        await enableZoomDebounce();
+        view.beginInteraction();
+        view.setCenter([2000, -2000]);
+        enqueueTiles(4).queue.loadMoreTiles(16, 16);
+        await vi.advanceTimersByTimeAsync(1000);
+        expect(tileRequests).toHaveLength(0);
+        view.endInteraction(0);
+        await vi.advanceTimersByTimeAsync(0);
+        enqueueTiles(4).queue.loadMoreTiles(16, 16);
+        expect(tileRequests).toHaveLength(1);
+    });
+
+    it('waits for the delay after the last step of a pan', async () => {
+        await enableZoomDebounce();
+        view.setCenter([2000, -2000]);
+        await vi.advanceTimersByTimeAsync(300);
+        view.setCenter([2100, -2100]);
+        await vi.advanceTimersByTimeAsync(399);
+        enqueueTiles(4).queue.loadMoreTiles(16, 16);
+        expect(tileRequests).toHaveLength(0);
+        await vi.advanceTimersByTimeAsync(1);
+        enqueueTiles(4).queue.loadMoreTiles(16, 16);
+        expect(tileRequests).toHaveLength(1);
+    });
+
+    it('does not request the tiles of the date before again while a picked date waits', async () => {
+        await enableZoomDebounce();
+        enqueueTiles(4).queue.loadMoreTiles(16, 16);
+        expect(tileRequests).toHaveLength(1);
+        // picking a date aborts the tiles of the date before at once, while the source of that date stays
+        hold.set(true);
+        queryAborts.next('time changed');
+        expect(tileRequests[0].aborted).toBe(true);
+        await vi.advanceTimersByTimeAsync(0);
+        enqueueTiles(4).queue.loadMoreTiles(16, 16);
+        expect(tileRequests).toHaveLength(1);
+
+        hold.set(false);
+        fixture.detectChanges();
+        await vi.advanceTimersByTimeAsync(0);
+        enqueueTiles(4).queue.loadMoreTiles(16, 16);
+        expect(tileRequests).toHaveLength(2);
+    });
+
+    it('keeps an in-flight request of a tile when panning starts', async () => {
+        await enableZoomDebounce();
+        enqueueTiles(4).queue.loadMoreTiles(16, 16);
+        expect(tileRequests).toHaveLength(1);
+        view.setCenter([2000, -2000]);
+        expect(tileRequests[0].aborted).toBe(false);
+    });
+
+    it('keeps holding imagery through a pan started during the delay after a discrete zoom', async () => {
+        await enableZoomDebounce();
+        view.setResolution(800);
+        await vi.advanceTimersByTimeAsync(200);
+        view.beginInteraction();
+        view.setCenter([2000, -2000]);
+        await vi.advanceTimersByTimeAsync(1000);
+        enqueueTiles(4).queue.loadMoreTiles(16, 16);
+        expect(tileRequests).toHaveLength(0);
+        view.endInteraction(0);
+        await vi.advanceTimersByTimeAsync(0);
+        enqueueTiles(4).queue.loadMoreTiles(16, 16);
+        expect(tileRequests).toHaveLength(1);
+    });
+
+    it('keeps the zoom gate through an imagery date change during a paused pinch', async () => {
+        await enableZoomDebounce();
+        view.beginInteraction();
+        view.setResolution(800);
+        fixture.componentRef.setInput('time', new Time(new Date('2026-04-02T00:00:00Z')));
+        fixture.detectChanges();
+        await vi.advanceTimersByTimeAsync(0);
+        await fixture.whenStable();
+        const previousSource = source;
+        source = fixture.componentInstance.mapLayer.getSource() as OGCMapTile;
+        expect(source).not.toBe(previousSource);
+        enqueueTiles(4).queue.loadMoreTiles(16, 16);
+        await vi.advanceTimersByTimeAsync(1000);
+        expect(tileRequests).toHaveLength(0);
+        view.endInteraction(0);
+        await vi.advanceTimersByTimeAsync(0);
+        enqueueTiles(4).queue.loadMoreTiles(16, 16);
+        expect(tileRequests).toHaveLength(1);
+    });
+
+    it('keeps shared loading slots available to another layer during a zoom pause', async () => {
+        await enableZoomDebounce();
+        view.setResolution(800);
+        const {frame, queue} = enqueueTiles(4);
+        queue.loadMoreTiles(16, 16);
+        expect(queue.getTilesLoading()).toBe(0);
+        const loadBasemap = vi.fn();
+        const basemap = new ImageTile([4, 0, 0], TileState.IDLE, 'https://base.test/4/0/0.png', {}, loadBasemap);
+        frame.wantedTiles['basemap'] = {[basemap.getKey()]: true};
+        queue.enqueue([basemap, 'basemap', [0, 0], 1000]);
+        queue.reprioritize();
+        queue.loadMoreTiles(1, 1);
+        expect(loadBasemap).toHaveBeenCalledOnce();
+        expect(tileRequests).toHaveLength(0);
+    });
+
+    it('rejects an earlier frame queue when zooming begins and reloads the tile after settling', async () => {
+        await enableZoomDebounce();
+        const {queue, tilesByZ} = enqueueTiles(4);
+        view.setResolution(800);
+        queue.loadMoreTiles(16, 16);
+        expect(tileRequests).toHaveLength(0);
+        expect(queue.getTilesLoading()).toBe(0);
+        for (const tile of tilesByZ[4]) expect(tile.getState()).toBe(TileState.IDLE);
+        await vi.advanceTimersByTimeAsync(400);
+        enqueueTiles(4).queue.loadMoreTiles(16, 16);
+        expect(tileRequests).toHaveLength(1);
+    });
+
+    it('keeps cached imagery drawable during a zoom pause', async () => {
+        await enableZoomDebounce();
+        const cached = [...enqueueTiles(4).tilesByZ[4]][0] as ImageTile;
+        cached.setImage(document.createElement('canvas'));
+        view.setResolution(800);
+        const {queue, tilesByZ} = enqueueTiles(4);
+        expect(tilesByZ[4].has(cached)).toBe(true);
+        expect(cached.getState()).toBe(TileState.LOADED);
+        expect(queue.getCount()).toBe(0);
+        expect(tileRequests).toHaveLength(0);
+    });
+
+    it('cancels an in-flight request on zoom and requests the tile again after settling', async () => {
+        await enableZoomDebounce();
+        const {queue} = enqueueTiles(4);
+        queue.loadMoreTiles(16, 16);
+        expect(tileRequests).toHaveLength(1);
+        view.setResolution(800);
+        expect(tileRequests[0].aborted).toBe(true);
+        await vi.advanceTimersByTimeAsync(400);
+        enqueueTiles(4).queue.loadMoreTiles(16, 16);
+        expect(tileRequests).toHaveLength(2);
+        expect(tileRequests[1].aborted).toBe(false);
+    });
+
+    it('disabling debounce during a zoom resumes without replacing the source', async () => {
+        await enableZoomDebounce();
+        view.setResolution(800);
+        mapService.requestDebounceMs.set(0);
+        TestBed.tick();
+        expect(fixture.componentInstance.mapLayer.getSource()).toBe(source);
+        enqueueTiles(4).queue.loadMoreTiles(16, 16);
+        expect(tileRequests).toHaveLength(1);
+    });
+
+    it('does not start queued imagery after the layer is destroyed during zoom debounce', async () => {
+        await enableZoomDebounce();
+        view.setResolution(800);
+        enqueueTiles(4).queue.loadMoreTiles(16, 16);
+        fixture.destroy();
+        await vi.advanceTimersByTimeAsync(1000);
+        expect(tileRequests).toHaveLength(0);
+    });
+
+    it('debounces a replacement view and removes the previous view listener', async () => {
+        await enableZoomDebounce();
+        vi.useRealTimers();
+        const previousView = view;
+        view = new View({center: [1000, -1000], resolution: 999});
+        mapService.setView(view);
+        publishViewport(view);
+        fixture.detectChanges();
+        await fixture.whenStable();
+        vi.useFakeTimers();
+
+        view.setResolution(800);
+        enqueueTiles(4).queue.loadMoreTiles(16, 16);
+        await vi.advanceTimersByTimeAsync(399);
+        expect(tileRequests).toHaveLength(0);
+        await vi.advanceTimersByTimeAsync(1);
+        enqueueTiles(4).queue.loadMoreTiles(16, 16);
+        expect(tileRequests).toHaveLength(1);
+        previousView.setResolution(500);
+        expect(tileRequests[0].aborted).toBe(false);
+    });
+
+    it('keeps the layer and its source but loads no imagery above the cutoff', () => {
         expect(fixture.componentInstance.mapLayer.getVisible()).toBe(true);
         expect(fixture.componentInstance.mapLayer.isVisible(view)).toBe(false);
         expect(zoomRequired).toHaveBeenLastCalledWith(true);
         expect(tileRequests).toHaveLength(0);
     });
 
-    it('uses the source matrix resolution as the exclusive cutoff and excludes coarser source tiles', async () => {
+    it('uses maxResolution as the exclusive cutoff', async () => {
         await setResolution(1000.01);
         expect(zoomRequired).toHaveBeenLastCalledWith(true);
         await setResolution(1000);
         expect(zoomRequired).toHaveBeenLastCalledWith(true);
+        expect(tilesLoadable).toHaveBeenLastCalledWith(false);
         expect(fixture.componentInstance.mapLayer.isVisible(view)).toBe(false);
         await setResolution(999.99);
         expect(zoomRequired).toHaveBeenLastCalledWith(false);
+        expect(tilesLoadable).toHaveBeenLastCalledWith(true);
         expect(fixture.componentInstance.mapLayer.isVisible(view)).toBe(true);
-        const tile = source.getTile(3, 0, 0, 1, getProjection('EPSG:3857')!);
-        tile.load();
-        expect(tile.getState()).toBe(TileState.EMPTY);
-        expect(tileRequests).toHaveLength(0);
-    });
-
-    it('keeps native preloading within the minimum matrix', async () => {
-        await setResolution(999.99);
-        const {queue, tilesByZ} = enqueueTiles(4, 1);
-        expect(fixture.componentInstance.mapLayer.isVisible(view)).toBe(true);
-        expect(tilesByZ[3]).toBeUndefined();
-
-        queue.loadMoreTiles(16, 16);
-
-        expect(tileRequests).toHaveLength(1);
     });
 
     it('blocks an earlier frame queue after the view crosses maxResolution', async () => {
@@ -298,16 +483,6 @@ describe('OGC map tile minimum matrix index', () => {
         expect(zoomRequired).toHaveBeenLastCalledWith(true);
     });
 
-    it('sets the resolution limit once for the grid rather than recalculating on view changes', async () => {
-        const getResolution = vi.spyOn(source.getTileGrid()!, 'getResolution');
-        expect(fixture.componentInstance.mapLayer.getMaxResolution()).toBe(resolutions[4]);
-        await setResolution(999);
-        view.setCenter([5000, -5000]);
-        await setResolution(2000);
-        expect(getResolution).not.toHaveBeenCalled();
-        expect(fixture.componentInstance.mapLayer.getMaxResolution()).toBe(resolutions[4]);
-    });
-
     it('waits for a defined view and removes zoom listeners on destruction', async () => {
         const replacement = new View();
         mapService.setView(replacement);
@@ -324,8 +499,50 @@ describe('OGC map tile minimum matrix index', () => {
         expect(zoomRequired).toHaveBeenCalledTimes(calls);
     });
 
+    it('recovers from a missing map size, showing the zoom prompt and then loading after zooming in', async () => {
+        fixture.componentRef.setInput('maxResolution', 0);
+        fixture.detectChanges();
+        await fixture.whenStable();
+        expect(fixture.componentInstance.mapLayer.isVisible(view)).toBe(false);
+        expect(zoomRequired).toHaveBeenLastCalledWith(false);
+
+        // The parent learns the real viewport size after asynchronous map initialization.
+        fixture.componentRef.setInput('maxResolution', 1500);
+        fixture.detectChanges();
+        await fixture.whenStable();
+        expect(zoomRequired).toHaveBeenLastCalledWith(true);
+        expect(fixture.componentInstance.mapLayer.getSource()).toBe(source);
+        source.getTile(4, 0, 0, 1, getProjection('EPSG:3857')!).load();
+        expect(tileRequests).toHaveLength(0);
+
+        await setResolution(999);
+        expect(zoomRequired).toHaveBeenLastCalledWith(false);
+        source.getTile(4, 0, 0, 1, getProjection('EPSG:3857')!).load();
+        expect(tileRequests).toHaveLength(1);
+    });
+
+    it('uses a map resolution cutoff independently of the imagery matrix index', async () => {
+        fixture.componentRef.setInput('maxResolution', 3000);
+        fixture.detectChanges();
+        await fixture.whenStable();
+        await setResolution(2999);
+        expect(fixture.componentInstance.mapLayer.getMaxResolution()).toBe(3000);
+        expect(zoomRequired).toHaveBeenLastCalledWith(false);
+        const tile = source.getTile(3, 0, 0, 1, getProjection('EPSG:3857')!);
+        tile.load();
+        expect(tileRequests).toHaveLength(1);
+        await setResolution(3000);
+        expect(zoomRequired).toHaveBeenLastCalledWith(true);
+        expect(tileRequests[0].aborted).toBe(true);
+        const excluded = source.getTile(4, 1, 0, 1, getProjection('EPSG:3857')!);
+        excluded.load();
+        expect(tileRequests).toHaveLength(1);
+        await setResolution(2999);
+        expect(zoomRequired).toHaveBeenLastCalledWith(false);
+    });
+
     it('leaves sources without a zoom limit unrestricted', async () => {
-        fixture.componentRef.setInput('minTileMatrixIndex', 0);
+        fixture.componentRef.setInput('maxResolution', undefined);
         fixture.detectChanges();
         await fixture.whenStable();
         expect(zoomRequired).toHaveBeenLastCalledWith(false);
@@ -334,64 +551,6 @@ describe('OGC map tile minimum matrix index', () => {
         source = fixture.componentInstance.mapLayer.getSource() as OGCMapTile;
         source.getTile(3, 0, 0, 1, getProjection('EPSG:3857')!).load();
         expect(tileRequests).toHaveLength(1);
-    });
-
-    it('warns and ignores both restrictions for mismatched projections, restoring them when the view matches again', async () => {
-        const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-        const replacement = new View({projection: 'EPSG:4326', center: [0, 0], resolution: 2});
-        mapService.setView(replacement);
-        publishViewport(replacement);
-        fixture.detectChanges();
-        await fixture.whenStable();
-        expect(warn).toHaveBeenCalledWith('Ignoring minTileMatrixIndex because the limit grid and view projections differ.');
-        expect(fixture.componentInstance.mapLayer.getMaxResolution()).toBe(Infinity);
-        expect(zoomRequired).toHaveBeenLastCalledWith(false);
-        const tile = source.getTile(3, 0, 0, 1, getProjection('EPSG:3857')!);
-        tile.load();
-        expect(tileRequests).toHaveLength(1);
-        await setResolution(4, replacement);
-        expect(warn).toHaveBeenCalledTimes(1);
-
-        mapService.setView(view);
-        publishViewport(view);
-        fixture.detectChanges();
-        await fixture.whenStable();
-        expect(fixture.componentInstance.mapLayer.getMaxResolution()).toBe(resolutions[4]);
-        expect(zoomRequired).toHaveBeenLastCalledWith(true);
-        expect(tileRequests[0].aborted).toBe(true);
-        await setResolution(999);
-        const excluded = source.getTile(3, 1, 0, 1, getProjection('EPSG:3857')!);
-        excluded.load();
-        expect(excluded.getState()).toBe(TileState.EMPTY);
-        expect(tileRequests).toHaveLength(1);
-    });
-
-    it('accepts equivalent projection aliases without ignoring the limit', async () => {
-        const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-        const replacement = new View({projection: 'EPSG:900913', center: [0, 0], resolution: 2000});
-        mapService.setView(replacement);
-        publishViewport(replacement);
-        fixture.detectChanges();
-        await fixture.whenStable();
-        expect(warn).not.toHaveBeenCalled();
-        expect(fixture.componentInstance.mapLayer.getMaxResolution()).toBe(resolutions[4]);
-        expect(zoomRequired).toHaveBeenLastCalledWith(true);
-    });
-
-    it.each([resolutions.length, -1, 1.5])('warns and blocks an invalid matrix index %s without asking the user to zoom', async (index) => {
-        const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-        fixture.componentRef.setInput('minTileMatrixIndex', index);
-        fixture.detectChanges();
-        await fixture.whenStable();
-        expect(warn).toHaveBeenCalledWith(expect.stringContaining(`Invalid minTileMatrixIndex ${index}:`));
-        expect(fixture.componentInstance.mapLayer.getMaxResolution()).toBe(0);
-        expect(fixture.componentInstance.mapLayer.isVisible(view)).toBe(false);
-        expect(zoomRequired).toHaveBeenLastCalledWith(false);
-        await setResolution(1);
-        expect(zoomRequired).toHaveBeenLastCalledWith(false);
-        source = fixture.componentInstance.mapLayer.getSource() as OGCMapTile;
-        source.getTile(4, 0, 0, 1, getProjection('EPSG:3857')!).load();
-        expect(tileRequests).toHaveLength(0);
     });
 });
 
@@ -528,8 +687,7 @@ describe('OGC map tile projection switching', () => {
             mapService.setView(view);
             const zoomRequired = vi.fn();
             fixture.componentInstance.zoomRequired.subscribe(zoomRequired);
-            fixture.componentRef.setInput('minTileMatrixIndex', 4);
-            fixture.componentRef.setInput('minTileMatrixSetId', 'CustomWebMercator');
+            fixture.componentRef.setInput('maxResolution', cutoff);
 
             async function setResolution(resolution: number): Promise<void> {
                 view.setResolution(resolution);

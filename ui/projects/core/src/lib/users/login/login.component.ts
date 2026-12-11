@@ -7,7 +7,7 @@ import {MatProgressSpinner} from '@angular/material/progress-spinner';
 import {firstValueFrom} from 'rxjs';
 import {geoengineValidators, NotificationService, UserService, FxLayoutDirective, FxFlexDirective} from '@geoengine/common';
 import {CoreConfig} from '../../config.service';
-import {SidenavHeaderComponent} from '../../sidenav/sidenav-header/sidenav-header.component';
+import {PanelHeaderComponent} from '../../panel/panel-header/panel-header.component';
 import {User} from '../user.model';
 
 enum FormStatus {
@@ -21,7 +21,7 @@ enum FormStatus {
     templateUrl: './login.component.html',
     styleUrls: ['./login.component.scss'],
     changeDetection: ChangeDetectionStrategy.OnPush,
-    imports: [FormField, FxFlexDirective, FxLayoutDirective, MatButton, MatFormField, MatInput, MatProgressSpinner, SidenavHeaderComponent],
+    imports: [FormField, FxFlexDirective, FxLayoutDirective, MatButton, MatFormField, MatInput, MatProgressSpinner, PanelHeaderComponent],
 })
 export class LoginComponent implements OnInit {
     private readonly config = inject(CoreConfig);

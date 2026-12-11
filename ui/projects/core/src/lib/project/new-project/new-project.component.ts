@@ -17,7 +17,7 @@ import {
     FxLayoutDirective,
     FxFlexDirective,
 } from '@geoengine/common';
-import {SidenavHeaderComponent} from '../../sidenav/sidenav-header/sidenav-header.component';
+import {PanelHeaderComponent} from '../../panel/panel-header/panel-header.component';
 import {SpatialReferenceService, WEB_MERCATOR} from '../../spatial-references/spatial-reference.service';
 import {ProjectService} from '../project.service';
 
@@ -27,7 +27,7 @@ import {ProjectService} from '../project.service';
     styleUrls: ['./new-project.component.scss'],
     changeDetection: ChangeDetectionStrategy.OnPush,
     imports: [
-        SidenavHeaderComponent,
+        PanelHeaderComponent,
         FormsModule,
         ReactiveFormsModule,
         FxLayoutDirective,

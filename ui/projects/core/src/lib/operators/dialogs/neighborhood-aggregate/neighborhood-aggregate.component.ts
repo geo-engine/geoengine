@@ -35,9 +35,9 @@ import {
 } from '@geoengine/common';
 import {UUID} from '../../../backend/backend.model';
 import {SymbologyCreatorComponent} from '../../../layers/symbology/symbology-creator/symbology-creator.component';
-import {LayoutService, SidenavConfig} from '../../../layout.service';
+import {LayoutService, PanelConfig} from '../../../layout.service';
+import {PanelHeaderComponent} from '../../../panel/panel-header/panel-header.component';
 import {ProjectService} from '../../../project/project.service';
-import {SidenavHeaderComponent} from '../../../sidenav/sidenav-header/sidenav-header.component';
 import {LayerSelectionComponent} from '../helpers/layer-selection/layer-selection.component';
 import {OperatorDialogContainerComponent} from '../helpers/operator-dialog-container/operator-dialog-container.component';
 import {OperatorOutputNameComponent} from '../helpers/operator-output-name/operator-output-name.component';
@@ -74,7 +74,7 @@ interface RectangleNeighborhoodForm extends NeighborhoodForm {
     styleUrls: ['./neighborhood-aggregate.component.scss'],
     changeDetection: ChangeDetectionStrategy.OnPush,
     imports: [
-        SidenavHeaderComponent,
+        PanelHeaderComponent,
         FormsModule,
         ReactiveFormsModule,
         OperatorDialogContainerComponent,
@@ -109,7 +109,7 @@ export class NeighborhoodAggregateComponent implements AfterViewInit, OnDestroy 
     /**
      * If the inputs are empty, show the following button.
      */
-    readonly dataListConfig = input<SidenavConfig>();
+    readonly dataListConfig = input<PanelConfig>();
 
     readonly RASTER_TYPE = [ResultTypes.RASTER];
     readonly form: FormGroup<NeighborhoodAggregateForm>;
@@ -308,7 +308,7 @@ export class NeighborhoodAggregateComponent implements AfterViewInit, OnDestroy 
             return;
         }
 
-        this.layoutService.setSidenavContentComponent(dataListConfig);
+        this.layoutService.setPanel(dataListConfig);
     }
 
     protected setMatrix(matrix: number[][]): void {

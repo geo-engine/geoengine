@@ -2,7 +2,7 @@
     <input class="input-dropzone" type="file" #fileInput id="file" multiple (change)="selectFiles($any($event.target))" />
     <h3>Drag and drop file here</h3>
     <h3>or</h3>
-    <button class="browse-button" type="button" mat-raised-button color="primary" (click)="fileInput.click()">Browse for file</button>
+    <button class="browse-button" type="button" mat-flat-button (click)="fileInput.click()">Browse for file</button>
 </mat-card>
 
 @if (selectedFiles?.length) {

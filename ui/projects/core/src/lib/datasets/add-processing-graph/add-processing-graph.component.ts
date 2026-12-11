@@ -14,8 +14,8 @@ import {
 } from '@geoengine/common';
 import {GeoEngineErrorDict, RasterResultDescriptorDict, UUID, VectorResultDescriptorDict} from '../../backend/backend.model';
 import {DialogHelpComponent} from '../../dialogs/dialog-help/dialog-help.component';
+import {PanelHeaderComponent} from '../../panel/panel-header/panel-header.component';
 import {ProjectService} from '../../project/project.service';
-import {SidenavHeaderComponent} from '../../sidenav/sidenav-header/sidenav-header.component';
 
 @Component({
     selector: 'geoengine-add-processing-graph',
@@ -23,7 +23,7 @@ import {SidenavHeaderComponent} from '../../sidenav/sidenav-header/sidenav-heade
     styleUrls: ['./add-processing-graph.component.scss'],
     changeDetection: ChangeDetectionStrategy.OnPush,
     imports: [
-        SidenavHeaderComponent,
+        PanelHeaderComponent,
         DialogHelpComponent,
         FormsModule,
         ReactiveFormsModule,

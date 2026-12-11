@@ -1,6 +1,6 @@
 import {describe, expect, it} from 'vitest';
-import {RasterLayer, UNSAVED_LAYER_ID} from './layer.model';
 import {RasterSymbology} from '../symbology/symbology.model';
+import {RasterLayer, UNSAVED_LAYER_ID} from './layer.model';
 
 describe('Layer', () => {
     const symbology = RasterSymbology.fromRasterSymbologyDict({

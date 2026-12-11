@@ -14,8 +14,6 @@ import {
     timeStepDurationToTimeStepDict,
     UserService,
 } from '@geoengine/common';
-import {Project} from './project.model';
-import {ProjectService} from './project.service';
 import {UUID} from '../backend/backend.model';
 import {BackendService} from '../backend/backend.service';
 import {CoreConfig, DEFAULT_CORE_CONFIG} from '../config.service';
@@ -23,6 +21,8 @@ import {MapService, ViewportSize} from '../map/map.service';
 import {SpatialReferenceService, WGS_84} from '../spatial-references/spatial-reference.service';
 import {Session} from '../users/session.model';
 import {User} from '../users/user.model';
+import {Project} from './project.model';
+import {ProjectService} from './project.service';
 
 describe('test project methods in projectService', () => {
     let notificationServiceSpy: {
@@ -146,7 +146,7 @@ describe('test project methods in projectService', () => {
                 bounds: {
                     spatialReference: 'EPSG:4326',
                     boundingBox: {lowerLeftCoordinate: {x: -180, y: -90}, upperRightCoordinate: {x: 180, y: 90}},
-                    timeInterval: new Time(moment.utc('2014-04-01 12:00:00')).toDict(),
+                    timeInterval: new Time(moment.utc('2014-04-01 00:00:00')).toDict(),
                 },
                 layers: [],
                 plots: [],
@@ -178,7 +178,7 @@ describe('test project methods in projectService', () => {
                 name: 'Default',
                 description: 'Default project',
                 spatialReference: WGS_84.spatialReference,
-                time: new Time(moment.utc('2014-04-01 12:00:00')),
+                time: new Time(moment.utc('2014-04-01 00:00:00')),
                 bbox: {lowerLeftCoordinate: {x: -180, y: -90}, upperRightCoordinate: {x: 180, y: 90}},
                 plots: [],
                 layers: [],
@@ -209,7 +209,7 @@ describe('test project methods in projectService', () => {
                         },
                     },
                     spatialReference: 'EPSG:4326',
-                    timeInterval: {start: 1396353600000, end: 1396353600000},
+                    timeInterval: {start: 1396310400000, end: 1396310400000},
                 },
                 timeStep: {
                     step: 1,
@@ -269,7 +269,7 @@ describe('test project methods in projectService', () => {
                 name: 'newTestName',
                 description: 'Default project',
                 spatialReference: WGS_84.spatialReference,
-                time: new Time(moment.utc('2014-04-01 12:00:00')),
+                time: new Time(moment.utc('2014-04-01 00:00:00')),
                 bbox: {lowerLeftCoordinate: {x: -180, y: -90}, upperRightCoordinate: {x: 180, y: 90}},
                 plots: [],
                 layers: [],
@@ -297,7 +297,7 @@ describe('test project methods in projectService', () => {
                             name: 'Default',
                             description: 'Default project',
                             spatialReference: WGS_84.spatialReference,
-                            time: new Time(moment.utc('2014-04-01 12:00:00')),
+                            time: new Time(moment.utc('2014-04-01 00:00:00')),
                             bbox: {lowerLeftCoordinate: {x: -180, y: -90}, upperRightCoordinate: {x: 180, y: 90}},
                             plots: [],
                             layers: [],
@@ -365,7 +365,7 @@ describe('test project methods in projectService', () => {
                             name: 'Default',
                             description: 'Default project',
                             spatialReference: WGS_84.spatialReference,
-                            time: new Time(moment.utc('2014-04-01 12:00:00')),
+                            time: new Time(moment.utc('2014-04-01 00:00:00')),
                             bbox: {lowerLeftCoordinate: {x: -180, y: -90}, upperRightCoordinate: {x: 180, y: 90}},
                             plots: [],
                             layers: [],

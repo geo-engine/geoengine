@@ -1,0 +1,84 @@
+:host {
+    display: flex;
+    justify-content: flex-end;
+    min-width: 0;
+}
+
+.search-field {
+    box-sizing: border-box; // with its padding, as wide as its parent
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+
+    width: 100%;
+    max-width: 25rem;
+    height: 40px;
+    padding: 0 1rem;
+
+    border-radius: 20px;
+    background-color: var(--mat-sys-surface-container-highest);
+    color: var(--mat-sys-on-surface-variant);
+    cursor: text;
+
+    &:focus-within {
+        outline: 2px solid var(--mat-sys-primary);
+        outline-offset: -2px;
+    }
+
+    input {
+        flex: 1;
+        min-width: 0;
+        border: none;
+        outline: none;
+        background: none;
+        font: var(--mat-sys-body-medium);
+        color: var(--mat-sys-on-surface);
+
+        &::placeholder {
+            color: var(--mat-sys-on-surface-variant);
+        }
+
+        // the clear button below replaces the one of the browser, which has its own color
+        &::-webkit-search-cancel-button {
+            display: none;
+        }
+    }
+
+    // the trailing icon, at the end of the field like the leading icon at its start
+    &:has(.clear) {
+        padding-inline-end: 0.25rem;
+    }
+
+    .clear {
+        flex: none;
+        color: var(--mat-sys-on-surface-variant);
+    }
+}
+
+// the popup and the panel of the autocomplete are in overlays outside of this component
+::ng-deep .topbar-search-popup {
+    width: min(25rem, calc(100vw - 2rem));
+    padding: 0.5rem;
+
+    border-radius: var(--mat-sys-corner-large);
+    background-color: var(--mat-sys-surface);
+    box-shadow: var(--mat-sys-level2);
+
+    .search-field {
+        max-width: none;
+    }
+}
+
+// A card below the field, like the popup. Material squares the top corners of a panel below its field; the class
+// `-visible` outweighs that rule.
+::ng-deep .cdk-overlay-pane .topbar-search-panel.mat-mdc-autocomplete-panel.mat-mdc-autocomplete-visible {
+    margin-top: 8px;
+    border-radius: var(--mat-sys-corner-large);
+    box-shadow: var(--mat-sys-level2);
+}
+
+::ng-deep .topbar-search-panel .mdc-list-item__primary-text {
+    // lets the results fill the option, so that their descriptions can be cut off
+    flex: 1;
+    min-width: 0;
+}

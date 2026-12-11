@@ -3,11 +3,11 @@ import {FeatureLike} from 'ol/Feature';
 import {GeoJSON as OlFormatGeoJSON} from 'ol/format';
 import {ProjectionLike as OlProjectionLike} from 'ol/proj';
 import OlRenderFeature, {toFeature} from 'ol/render/Feature';
-import {LayerType} from './layer.model';
 import {UUID} from '../datasets/dataset.model';
 import {SpatialReference} from '../spatial-references/spatial-reference.model';
 import {Time} from '../time/time.model';
 import {featureToHash} from '../util/conversions';
+import {LayerType} from './layer.model';
 
 export abstract class LayerData {
     readonly type: LayerType;

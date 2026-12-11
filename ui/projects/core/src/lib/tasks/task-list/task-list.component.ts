@@ -33,7 +33,7 @@ import {combineLatest, forkJoin, map, mergeMap, of, startWith, Subject, Subscrip
 import {NotificationService, UserService, errorMessage} from '@geoengine/common';
 import {TaskStatusDict, TaskStatusType, UUID} from '../../backend/backend.model';
 import {BackendService} from '../../backend/backend.service';
-import {SidenavHeaderComponent} from '../../sidenav/sidenav-header/sidenav-header.component';
+import {PanelHeaderComponent} from '../../panel/panel-header/panel-header.component';
 
 @Injectable()
 export class MyCustomPaginatorIntl implements MatPaginatorIntl {
@@ -67,7 +67,7 @@ export class MyCustomPaginatorIntl implements MatPaginatorIntl {
     changeDetection: ChangeDetectionStrategy.OnPush,
     providers: [{provide: MatPaginatorIntl, useClass: MyCustomPaginatorIntl}],
     imports: [
-        SidenavHeaderComponent,
+        PanelHeaderComponent,
         MatFormField,
         MatLabel,
         MatSelect,

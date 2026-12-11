@@ -1,4 +1,4 @@
-<geoengine-sidenav-header>Save As</geoengine-sidenav-header>
+<geoengine-panel-header>Save As</geoengine-panel-header>
 @if ((created$ | async) === false) {
     <p>Save the current project under a new name.</p>
     <form [formGroup]="form" (ngSubmit)="$event.preventDefault(); save()">
@@ -13,12 +13,11 @@
                 }
             </mat-form-field>
         </div>
-        <button mat-raised-button color="primary" type="submit" [disabled]="(form.statusChanges | async) !== 'VALID'">Save</button>
+        <button mat-flat-button type="submit" [disabled]="(form.statusChanges | async) !== 'VALID'">Save</button>
     </form>
 }
 @if (created$ | async) {
     <p class="finished">
-        Saved project name <em>{{ form.controls['name'].value }}</em
-        >.
+        Saved project name <em>{{ form.controls['name'].value }}</em>.
     </p>
 }
