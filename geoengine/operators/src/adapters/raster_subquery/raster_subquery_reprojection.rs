@@ -94,6 +94,7 @@ where
                 approximation_error: self.approximation_error,
             },
             delivered_bounds: None,
+            in_grid_bounds: self.state.in_spatial_grid.grid_bounds(),
             pool: pool.clone(),
         };
         futures::future::ok(accu).boxed()
@@ -524,6 +525,8 @@ pub struct TileWithProjectionCoordinates<T> {
     spec: InputPixelIndicesSpec,
     /// the bounds of all input tiles folded so far
     delivered_bounds: Option<GridBoundingBox2D>,
+    /// the pixels of the input tiles, so the pixels outside of them, which have no data, need no tile
+    in_grid_bounds: GridBoundingBox2D,
     pool: Arc<ThreadPool>,
 }
 
@@ -537,6 +540,7 @@ impl<T: Pixel> FoldTileAccu for TileWithProjectionCoordinates<T> {
             self.indices
                 .get()
                 .and_then(InputPixelIndices::bounds)
+                .and_then(|b| b.intersection(&self.in_grid_bounds))
                 .is_none_or(|b| self.delivered_bounds.is_some_and(|d| d.contains(&b))),
             "output pixels of tile {:?} map outside of the input tiles {:?}",
             self.accu_tile.tile_position,
