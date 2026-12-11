@@ -12,6 +12,8 @@ describe('MainComponent', () => {
 
     it('adds the selected data source citation to the exported PNG', async () => {
         const fillText = vi.fn();
+        const roundRect = vi.fn();
+        const fill = vi.fn();
         const drawImage = vi.fn();
         const fillRect = vi.fn();
         const measureText = vi.fn((value: string) => ({width: value.length * 10}));
@@ -39,9 +41,10 @@ describe('MainComponent', () => {
                 moveTo: vi.fn(),
                 lineTo: vi.fn(),
                 rect: vi.fn(),
+                roundRect,
                 closePath: vi.fn(),
                 stroke: vi.fn(),
-                fill: vi.fn(),
+                fill,
             })),
             toDataURL: vi.fn(() => 'data:image/png;base64,captioned'),
         };
@@ -83,6 +86,11 @@ describe('MainComponent', () => {
             expect.any(Number),
             expect.any(Number),
         );
+        // the box ends in the bottom right corner of the 800×600 image
+        const [boxX, boxY, boxWidth, boxHeight] = roundRect.mock.calls[0] as number[];
+        expect(boxX + boxWidth).toBeCloseTo(800);
+        expect(boxY + boxHeight).toBeCloseTo(600);
+        expect(fill.mock.invocationCallOrder[0]).toBeLessThan(fillText.mock.invocationCallOrder[0]);
     });
 
     it('calculates golden ratio sides', () => {

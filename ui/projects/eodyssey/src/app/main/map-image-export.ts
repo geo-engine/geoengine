@@ -51,27 +51,39 @@ export async function addCitationToMapImage(mapImage: string, citation: string):
     const FONT_SCALE_DIVISOR = 60;
     const FONT_WEIGHT = 600;
     const FONT_FAMILY = 'sans-serif';
-    const TEXT_IN_IMAGE_MARGIN = 8;
+    const TEXT_COLOR = 'rgba(255, 255, 255, 0.95)';
+    // a translucent dark box in the bottom right corner, as the attribution of web maps, keeps the text readable
+    const BACKGROUND_COLOR = 'rgba(0, 0, 0, 0.55)';
+    const PADDING_PER_FONT_SIZE = 0.4;
+    const CORNER_RADIUS_PER_FONT_SIZE = 0.3;
 
     const fontSize = Math.max(MIN_FONT_SIZE, Math.round(Math.min(width, height) / FONT_SCALE_DIVISOR));
     const lineHeight = fontSize * 1.2;
+    const padding = fontSize * PADDING_PER_FONT_SIZE;
     const [maxTextWidth] = goldenRatioSides(width);
 
     context.drawImage(image, 0, 0, width, height);
     context.font = `${FONT_WEIGHT} ${fontSize}px ${FONT_FAMILY}`;
     context.textBaseline = 'middle';
-    context.fillStyle = 'rgba(255, 255, 255, 0.9)';
 
     const lines = wrapText(context, citation, maxTextWidth);
 
-    const lastLineWidth = Math.max(...lines.map((line) => context.measureText(line).width));
-    const textHeight = lines.length * lineHeight;
-    const x = width - lastLineWidth - TEXT_IN_IMAGE_MARGIN;
-    const y = height - textHeight - TEXT_IN_IMAGE_MARGIN;
+    const textWidth = Math.min(maxTextWidth, Math.max(...lines.map((line) => context.measureText(line).width)));
+    const boxWidth = textWidth + 2 * padding;
+    const boxHeight = lines.length * lineHeight + 2 * padding;
+    const boxX = width - boxWidth;
+    const boxY = height - boxHeight;
 
+    // only the corner that points into the map is rounded, the others lie on the edges of the image
+    context.fillStyle = BACKGROUND_COLOR;
+    context.beginPath();
+    context.roundRect(boxX, boxY, boxWidth, boxHeight, [fontSize * CORNER_RADIUS_PER_FONT_SIZE, 0, 0, 0]);
+    context.fill();
+
+    context.fillStyle = TEXT_COLOR;
     lines.forEach((line, index) => {
-        const lineY = y + lineHeight * (index + 0.5);
-        context.fillText(line, x, lineY, maxTextWidth);
+        const lineY = boxY + padding + lineHeight * (index + 0.5);
+        context.fillText(line, boxX + padding, lineY, maxTextWidth);
     });
 
     return canvas.toDataURL('image/png');
