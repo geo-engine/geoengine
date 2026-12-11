@@ -797,7 +797,7 @@ pub struct RasterStackerParameters {
     /// - `rename`: explicitly provides names for all resulting bands.
     #[schema(examples(json!({ "type": "default" }), json!({ "type": "suffix", "values": ["_a", "_b"] })))]
     pub rename_bands: RenameBands,
-    /// Override the origin of the stacked output grid.
+    /// Override the origin of the stacked output grid: it is anchored at the pixel edge of the first input nearest to `outputOrigin`.
     /// If `None`, the first input's origin is used.
     #[schema(examples(json!({ "x": 2.0, "y": -2.0 })))]
     #[serde(default, skip_serializing_if = "Option::is_none")]

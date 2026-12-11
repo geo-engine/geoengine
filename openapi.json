@@ -13944,7 +13944,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/Coordinate2D",
-                "description": "Override the origin of the stacked output grid.\nIf `None`, the first input's origin is used."
+                "description": "Override the origin of the stacked output grid: it is anchored at the pixel edge of the first input nearest to `outputOrigin`.\nIf `None`, the first input's origin is used."
               },
               {
                 "type": "null"

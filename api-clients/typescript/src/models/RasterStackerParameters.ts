@@ -42,7 +42,7 @@ export interface RasterStackerParameters {
      */
     renameBands: RenameBands;
     /**
-     * Override the origin of the stacked output grid.
+     * Override the origin of the stacked output grid: it is anchored at the pixel edge of the first input nearest to `outputOrigin`.
      * If `None`, the first input's origin is used.
      */
     outputOrigin?: Coordinate2D | null;
