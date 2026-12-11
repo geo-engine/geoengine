@@ -1216,8 +1216,7 @@ async fn it_clips_ndvi_with_germany() {
     let (bytes, _) = raster_stream_to_png_bytes(
         processor,
         RasterQueryRectangle::new(
-            // the stacker uses the NDVI grid, whose origin (-180, 90) is 900 rows and 1800 columns from (0, 0)
-            GridBoundingBox2D::new([-551 + 900, 58 + 1800], [-473 + 900, 150 + 1800]).unwrap(),
+            germany_bounds(),
             TimeInstance::from(DateTime::new_utc(2014, 4, 1, 0, 0, 0)).into(),
             BandSelection::first(),
         ),
@@ -1411,11 +1410,11 @@ async fn it_rewrites_the_resolution_of_a_rasterization_and_its_sibling_for_overv
         .unwrap()
         .get_u8()
         .unwrap();
-    // Germany at 0.4°: 5.6°–15.2° E and 47.2°–55.2° N, in the NDVI grid whose origin is (-180, 90)
+    // Germany at 0.4°: 5.6°–15.2° E and 47.2°–55.2° N
     let tiles = query_tiles(
         processor,
         &exe_ctx,
-        GridBoundingBox2D::new([-138 + 225, 14 + 450], [-119 + 225, 37 + 450]).unwrap(),
+        GridBoundingBox2D::new([-138, 14], [-119, 37]).unwrap(),
         TimeInstance::from(DateTime::new_utc(2014, 4, 1, 0, 0, 0)).into(),
     )
     .await;

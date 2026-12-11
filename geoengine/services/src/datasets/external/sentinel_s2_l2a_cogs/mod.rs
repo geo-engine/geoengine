@@ -1093,8 +1093,8 @@ mod tests {
             .collect::<Vec<_>>()
             .await;
 
-        // The sentinel COG source is natively 512x512-tiled; the queried region (~1830 px) spans 4 x 4 = 16 tiles
-        assert_eq!(result.len(), 16);
+        // This are 5 x 5 tiles since the sentinel tile intersects 5 x5 geo engine tiles
+        assert_eq!(result.len(), 25);
 
         Ok(())
     }
@@ -1438,14 +1438,17 @@ mod tests {
 
         let query_context = execution_context.mock_query_context_test_default();
 
-        // a pixel whose tile lies within the COG's first block, the one served by the mock
         let data_bounds = SpatialPartition2D::new_unchecked(
-            (499_990., 9_799_960.).into(),
-            (500_000., 9_799_970.).into(),
+            (499_980., 9_804_800.).into(),
+            (499_990., 9_804_810.).into(),
         );
 
-        let sp: geoengine_datatypes::raster::GridBoundingBox<[isize; 2]> =
-            tiling_geo_transform.spatial_to_grid_bounds(&data_bounds);
+        let sp: geoengine_datatypes::raster::GridBoundingBox<[isize; 2]> = gdal_source
+            .raster_result_descriptor()
+            .spatial_grid_descriptor()
+            .spatial_grid
+            .geo_transform
+            .spatial_to_grid_bounds(&data_bounds);
 
         let stream = gdal_source
             .raster_query(

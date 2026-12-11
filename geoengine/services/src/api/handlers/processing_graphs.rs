@@ -1823,15 +1823,15 @@ mod tests {
                 "spatialGrid": {
                     "descriptor": "source",
                     "spatialGrid" : {
-                        "geoTransform": {"originCoordinate":{"x":-180.0,"y":90.0}, "xPixelSize": 0.1, "yPixelSize": -0.1},
+                        "geoTransform": {"originCoordinate":{"x":0.0,"y":0.0}, "xPixelSize": 0.1, "yPixelSize": -0.1},
                         "gridBounds": {
                             "bottomRightIdx": {
-                                "xIdx": 3599,
-                                "yIdx": 1799
+                                "xIdx": 1799,
+                                "yIdx": 899
                             },
                             "topLeftIdx": {
-                                "xIdx": 0,
-                                "yIdx": 0
+                                "xIdx": -1800,
+                                "yIdx": -900
                             }
                         }
                     }

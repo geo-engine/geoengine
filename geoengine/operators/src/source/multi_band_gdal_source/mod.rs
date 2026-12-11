@@ -8,6 +8,7 @@ use crate::optimization::{
     OptimizableOperator, OptimizationError, SourceOverviewLevelMustBePowerOfTwo,
 };
 use crate::source::GdalDatasetParameters;
+use crate::source::gdal_source::with_tiles_anchored_near_zero;
 use crate::source::gdal_read::{
     BlockIo, ensure_overview_level_exists, overview_source, tile_stream,
 };
@@ -483,12 +484,10 @@ impl InitializedGdalSourceOperator {
         tile_size: TileSize,
         default_cache_ttl: CacheTtlSeconds,
     ) -> Self {
-        // The output tiling is driven by the (config-provided) tile size, not by the
-        // dataset's default tiling. Keep the dataset's geo-transform and bounds.
-        let result_descriptor = RasterResultDescriptor {
+        let result_descriptor = with_tiles_anchored_near_zero(RasterResultDescriptor {
             spatial_grid: result_descriptor.spatial_grid.with_tile_size(tile_size),
             ..result_descriptor
-        };
+        });
         let tiling_grid = result_descriptor.spatial_grid.tiling_grid_definition();
         InitializedGdalSourceOperator {
             name,
@@ -540,6 +539,7 @@ impl InitializedGdalSourceOperator {
                 None,
             )
         };
+        let result_descriptor = with_tiles_anchored_near_zero(result_descriptor);
 
         let tiling_grid = result_descriptor.spatial_grid.tiling_grid_definition();
 
@@ -2309,6 +2309,8 @@ mod tests {
         let expected_tiles = [
             "2025-01-01_global_b0_tile_0.tif",
             "2025-01-01_global_b0_tile_1.tif",
+            "2025-01-01_global_b0_tile_2.tif",
+            "2025-01-01_global_b0_tile_3.tif",
         ];
 
         let expected_time = TimeInterval::new_unchecked(

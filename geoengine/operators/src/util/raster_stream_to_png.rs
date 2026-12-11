@@ -479,12 +479,11 @@ mod tests {
 
         let gdal_source = GdalSourceProcessor::<u8>::new_no_overview(
             meta_data.result_descriptor.clone(),
-            meta_data.result_descriptor.tiling_grid_definition(),
             Box::new(meta_data),
         );
 
         let query = RasterQueryRectangle::new(
-            GridBoundingBox2D::new([100, 1700], [701, 2299]).unwrap(),
+            GridBoundingBox2D::new([-800, -100], [-199, 499]).unwrap(),
             TimeInstance::from(DateTime::new_utc(2014, 1, 1, 0, 0, 0)).into(),
             BandSelection::first(),
         );
@@ -588,7 +587,6 @@ mod tests {
 
         let gdal_source = GdalSourceProcessor::<u8>::new_no_overview(
             meta_data.result_descriptor.clone(),
-            meta_data.result_descriptor.tiling_grid_definition(),
             Box::new(meta_data),
         );
 
@@ -599,7 +597,7 @@ mod tests {
         };
 
         let query = RasterQueryRectangle::new(
-            GridBoundingBox2D::new([100, 1700], [701, 2299]).unwrap(),
+            GridBoundingBox2D::new([-800, -100], [-199, 499]).unwrap(),
             TimeInstance::from(DateTime::new_utc(2014, 1, 1, 0, 0, 0)).into(),
             BandSelection::first(),
         );

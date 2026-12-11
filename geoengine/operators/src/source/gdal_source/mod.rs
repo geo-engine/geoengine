@@ -27,8 +27,8 @@ use geoengine_datatypes::raster::TileSize;
 use geoengine_datatypes::{
     dataset::NamedData,
     primitives::{
-        BandSelection, CacheHint, CacheTtlSeconds, RasterQueryRectangle, SpatialResolution,
-        TimeInterval, TryIrregularTimeFillIterExt, TryRegularTimeFillIterExt,
+        BandSelection, CacheHint, CacheTtlSeconds, Coordinate2D, RasterQueryRectangle,
+        SpatialResolution, TimeInterval, TryIrregularTimeFillIterExt, TryRegularTimeFillIterExt,
     },
     raster::{
         GridBoundingBox2D, Pixel, RasterDataType, RasterTile2D, SpatialGridDefinition, TilingGrid,
@@ -135,14 +135,16 @@ where
         }
     }
 
+    /// A processor for the full resolution of `meta_data`, with the tiles anchored as
+    /// [`GdalSource`] anchors them.
     pub fn new_no_overview(
-        produced_result_descriptor: RasterResultDescriptor,
-        tiling_grid: TilingGrid,
+        meta_data_result_descriptor: RasterResultDescriptor,
         meta_data: GdalMetaData,
     ) -> Self {
+        let produced_result_descriptor = with_tiles_anchored_near_zero(meta_data_result_descriptor);
         Self::new(
-            produced_result_descriptor,
-            tiling_grid,
+            produced_result_descriptor.clone(),
+            produced_result_descriptor.tiling_grid_definition(),
             meta_data,
             NonZeroU32::MIN,
             None,
@@ -446,6 +448,20 @@ impl RasterOperator for GdalSource {
     span_fn!(GdalSource);
 }
 
+/// Sources anchor their tiles at the pixel edge nearest to (0, 0), so that the tiles of all sources on one pixel
+/// grid line up, whatever the origins of their files. The pixel grid and the extent stay the same.
+/// Compute an overview grid before, from the native origin: the moved origin need not lie on the file's overview grid.
+pub(crate) fn with_tiles_anchored_near_zero(
+    result_descriptor: RasterResultDescriptor,
+) -> RasterResultDescriptor {
+    let mut result_descriptor = result_descriptor;
+    result_descriptor.spatial_grid.spatial_grid = result_descriptor
+        .spatial_grid
+        .spatial_grid
+        .with_moved_origin_to_nearest_grid_edge(Coordinate2D::new(0., 0.));
+    result_descriptor
+}
+
 #[derive(Clone)]
 pub struct InitializedGdalSourceOperator {
     pub name: CanonicOperatorName,
@@ -472,12 +488,10 @@ impl InitializedGdalSourceOperator {
         tile_size: TileSize,
         default_cache_ttl: CacheTtlSeconds,
     ) -> Self {
-        // The output tiling is driven by the (config-provided) tile size, not by the
-        // dataset's default tiling. Keep the dataset's geo-transform and bounds.
-        let result_descriptor = RasterResultDescriptor {
+        let result_descriptor = with_tiles_anchored_near_zero(RasterResultDescriptor {
             spatial_grid: result_descriptor.spatial_grid.with_tile_size(tile_size),
             ..result_descriptor
-        };
+        });
         let tiling_grid = result_descriptor.spatial_grid.tiling_grid_definition();
         InitializedGdalSourceOperator {
             name,
@@ -535,6 +549,7 @@ impl InitializedGdalSourceOperator {
                 None,
             )
         };
+        let result_descriptor = with_tiles_anchored_near_zero(result_descriptor);
 
         let tiling_grid = result_descriptor.spatial_grid.tiling_grid_definition();
 
@@ -1317,6 +1332,251 @@ mod tests {
         );
 
         assert!(tile.unwrap().tiles_equal_ignoring_cache_hint(&expected));
+    }
+
+    async fn initialize_gdal_source(
+        exe_ctx: &MockExecutionContext,
+        data: NamedData,
+        overview_level: Option<u32>,
+    ) -> Box<dyn InitializedRasterOperator> {
+        GdalSource {
+            params: GdalSourceParameters {
+                data,
+                overview_level: overview_level.map(|level| NonZeroU32::new(level).unwrap()),
+            },
+        }
+        .typed()
+        .initialize(ProcessingGraphOperatorPath::initialize_root(), exe_ctx)
+        .await
+        .unwrap()
+    }
+
+    #[tokio::test]
+    async fn it_anchors_the_tiles_at_the_pixel_edge_nearest_to_zero() {
+        use geoengine_datatypes::raster::GridIndexAccess;
+
+        let mut exe_ctx = MockExecutionContext::test_default();
+        let query_ctx = exe_ctx.mock_query_context_test_default();
+        let ndvi = add_ndvi_dataset(&mut exe_ctx);
+
+        let initialized = initialize_gdal_source(&exe_ctx, ndvi.clone(), None).await;
+        let grid = initialized.result_descriptor().spatial_grid.spatial_grid;
+        assert_eq!(grid.geo_transform().origin_coordinate, (0., 0.).into());
+        assert_eq!(
+            grid.grid_bounds(),
+            GridBoundingBox2D::new([-900, -1800], [899, 1799]).unwrap()
+        );
+
+        // the tile right below and east of (0, 0) holds the pixels of the file from its centre
+        let tiles = query_gdal_source(
+            &exe_ctx,
+            &query_ctx,
+            ndvi,
+            GridBoundingBox2D::new([0, 0], [511, 511]).unwrap(),
+            TimeInterval::new_unchecked(1_388_534_400_000, 1_388_534_400_001),
+        )
+        .await;
+        assert_eq!(tiles.len(), 1);
+        let tile = tiles.into_iter().next().unwrap().unwrap();
+
+        let file = gdal::Dataset::open(geoengine_datatypes::test_data!(
+            "raster/modis_ndvi/MOD13A2_M_NDVI_2014-01-01.TIFF"
+        ))
+        .unwrap();
+        let expected = file
+            .rasterband(1)
+            .unwrap()
+            .read_as::<u8>((1800, 900), (512, 512), (512, 512), None)
+            .unwrap();
+        for y in 0..512 {
+            for x in 0..512 {
+                let value = expected.data()[y * 512 + x];
+                let read = tile.get_at_grid_index_unchecked([y as isize, x as isize]);
+                assert_eq!(read, (value != 0).then_some(value), "pixel [{y}, {x}]");
+            }
+        }
+    }
+
+    /// A 64 × 16 pixel file at x = −179.9 with a resolution of 0.1, whose blocks of 8 × 8 pixels have the
+    /// values 1, 2, 3, …, so that the pixels of its levels 2 and 8 have the values of single blocks.
+    fn add_blocks_off_the_zero_grid(
+        exe_ctx: &mut MockExecutionContext,
+        dir: &std::path::Path,
+    ) -> NamedData {
+        use geoengine_datatypes::dataset::{DataId, DatasetId};
+        use geoengine_datatypes::spatial_reference::SpatialReference;
+        use geoengine_datatypes::util::Identifier;
+
+        let file_path = dir.join("blocks.tif");
+        let values: Vec<u8> = (0..16_u8)
+            .flat_map(|y| (0..64_u8).map(move |x| 1 + x / 8 + 8 * (y / 8)))
+            .collect();
+        let mut dataset = gdal::DriverManager::get_driver_by_name("GTiff")
+            .unwrap()
+            .create_with_band_type::<u8, _>(&file_path, 64, 16, 1)
+            .unwrap();
+        dataset
+            .set_spatial_ref(&gdal::spatial_ref::SpatialRef::from_epsg(4326).unwrap())
+            .unwrap();
+        dataset
+            .set_geo_transform(&[-179.9, 0.1, 0., 90., 0., -0.1])
+            .unwrap();
+        dataset
+            .rasterband(1)
+            .unwrap()
+            .write((0, 0), (64, 16), &mut gdal::raster::Buffer::new((64, 16), values))
+            .unwrap();
+        dataset.close().unwrap();
+
+        let params = GdalDatasetParameters {
+            file_path,
+            rasterband_channel: 1,
+            geo_transform: GdalDatasetGeoTransform {
+                origin_coordinate: (-179.9, 90.).into(),
+                x_pixel_size: NonZeroFiniteF64::new_unchecked(0.1),
+                y_pixel_size: NonZeroFiniteF64::new_unchecked(-0.1),
+            },
+            width: 64,
+            height: 16,
+            file_not_found_handling: FileNotFoundHandling::Error,
+            no_data_value: Some(0.),
+            properties_mapping: None,
+            gdal_open_options: None,
+            gdal_config_options: None,
+            allow_alphaband_as_mask: false,
+            retry: None,
+            tile_size: None,
+        };
+        let meta_data = GdalMetaDataStatic {
+            time: None,
+            result_descriptor: RasterResultDescriptor {
+                data_type: RasterDataType::U8,
+                spatial_reference: SpatialReference::epsg_4326().into(),
+                time: crate::engine::TimeDescriptor::new_irregular(None),
+                spatial_grid: SpatialGridDescriptor::new_source(
+                    params.spatial_grid_definition(),
+                    TileSize::default_512(),
+                ),
+                bands: crate::engine::RasterBandDescriptors::new_single_band(),
+            },
+            params,
+            cache_ttl: None,
+        };
+        let name = NamedData::with_system_name("blocks");
+        exe_ctx.add_meta_data(
+            DataId::from(DatasetId::new()),
+            name.clone(),
+            Box::new(meta_data),
+        );
+        name
+    }
+
+    #[tokio::test]
+    async fn it_keeps_the_georeference_of_a_file_off_the_zero_grid_at_overview_levels() {
+        use geoengine_datatypes::raster::GridIndexAccess;
+
+        let dir = tempfile::tempdir().unwrap();
+        let mut exe_ctx = MockExecutionContext::test_default();
+        let query_ctx = exe_ctx.mock_query_context_test_default();
+        let blocks = add_blocks_off_the_zero_grid(&mut exe_ctx, dir.path());
+        let file = gdal::Dataset::open(dir.path().join("blocks.tif")).unwrap();
+        let file_values = file
+            .rasterband(1)
+            .unwrap()
+            .read_as::<u8>((0, 0), (64, 16), (64, 16), None)
+            .unwrap();
+
+        for level in [2_u32, 8] {
+            let initialized = initialize_gdal_source(&exe_ctx, blocks.clone(), Some(level)).await;
+            let grid = initialized.result_descriptor().spatial_grid.spatial_grid;
+            let file_level = GeoTransform::new_unchecked(
+                (-179.9, 90.).into(),
+                0.1 * f64::from(level),
+                -0.1 * f64::from(level),
+            );
+            assert!(
+                file_level.is_valid_pixel_edge(grid.geo_transform().origin_coordinate),
+                "level {level}: the origin {:?} is no pixel edge of the file's level",
+                grid.geo_transform().origin_coordinate
+            );
+
+            let tiles: Vec<RasterTile2D<u8>> = initialized
+                .query_processor()
+                .unwrap()
+                .get_u8()
+                .unwrap()
+                .raster_query(
+                    RasterQueryRectangle::new(
+                        grid.grid_bounds(),
+                        TimeInterval::default(),
+                        BandSelection::first(),
+                    ),
+                    &query_ctx,
+                )
+                .await
+                .unwrap()
+                .map(Result::unwrap)
+                .collect()
+                .await;
+
+            let mut compared = 0;
+            for tile in &tiles {
+                let geo_transform = tile.tile_geo_transform();
+                let tile_size = tile.tile_information().tile_size;
+                for y in 0..tile_size.axis_size_y() as isize {
+                    for x in 0..tile_size.axis_size_x() as isize {
+                        let Some(value) = tile.get_at_grid_index_unchecked([y, x]) else {
+                            continue;
+                        };
+                        let centre = geo_transform.grid_idx_to_pixel_center_coordinate_2d([y, x].into());
+                        let file_x = ((centre.x + 179.9) / 0.1).floor() as usize;
+                        let file_y = ((90. - centre.y) / 0.1).floor() as usize;
+                        assert_eq!(
+                            value,
+                            file_values.data()[file_y * 64 + file_x],
+                            "level {level}: pixel at {centre:?}"
+                        );
+                        compared += 1;
+                    }
+                }
+            }
+            assert_eq!(compared, 64 * 16 / (level * level) as usize, "level {level}");
+        }
+    }
+
+    #[tokio::test]
+    async fn it_nests_the_tiles_of_different_tile_sizes() {
+        let mut exe_ctx = MockExecutionContext::test_default();
+        let ndvi = add_ndvi_dataset(&mut exe_ctx);
+
+        let mut tilings = vec![];
+        for tile_size in [512, 1024, 4096] {
+            exe_ctx.tiling_specification.tile_size = TileSize::new_unchecked(tile_size, tile_size);
+            let initialized = initialize_gdal_source(&exe_ctx, ndvi.clone(), None).await;
+            tilings.push(initialized.result_descriptor().tiling_strategy());
+        }
+
+        // every tile edge of a larger tile size is a tile edge of the smaller ones
+        for tiling in &tilings {
+            assert_eq!(tiling.geo_transform, tilings[0].geo_transform);
+        }
+        for tile in tilings[2].tile_information_iterator_from_pixel_bounds(
+            GridBoundingBox2D::new([-900, -1800], [899, 1799]).unwrap(),
+        ) {
+            for smaller in &tilings[..2] {
+                let upper_left = tile.global_upper_left_pixel_idx();
+                assert_eq!(
+                    smaller
+                        .pixel_idx_to_tile_idx(upper_left)
+                        .grid_idx()
+                        * [
+                            smaller.tile_size.axis_size_y() as isize,
+                            smaller.tile_size.axis_size_x() as isize
+                        ],
+                    upper_left
+                );
+            }
+        }
     }
 
     async fn initialize_ndvi_at_overview_level(

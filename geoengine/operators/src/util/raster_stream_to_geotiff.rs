@@ -1253,7 +1253,6 @@ mod tests {
 
         let gdal_source = GdalSourceProcessor::<u8>::new_no_overview(
             metadata.result_descriptor.clone(),
-            metadata.result_descriptor.tiling_grid_definition(),
             Box::new(metadata),
         );
 
@@ -1281,10 +1280,14 @@ mod tests {
         .await
         .unwrap();
 
+        // geoengine_datatypes::util::test::save_test_bytes(
+        //    &bytes,
+        //    "../test_data/raster/geotiff_from_stream_compressed.tiff",
+        // );
+
         assert_eq!(
-            include_bytes!(
-                "../../../test_data/raster/geotiff_with_no_data_from_stream_compressed.tiff"
-            ) as &[u8],
+            include_bytes!("../../../test_data/raster/geotiff_from_stream_compressed.tiff")
+                as &[u8],
             bytes.as_slice()
         );
     }
@@ -1300,7 +1303,6 @@ mod tests {
 
         let gdal_source = GdalSourceProcessor::<u8>::new_no_overview(
             metadata.result_descriptor.clone(),
-            metadata.result_descriptor.tiling_grid_definition(),
             Box::new(metadata),
         );
 
@@ -1346,7 +1348,6 @@ mod tests {
 
         let gdal_source = GdalSourceProcessor::<u8>::new_no_overview(
             metadata.result_descriptor.clone(),
-            metadata.result_descriptor.tiling_grid_definition(),
             Box::new(metadata),
         );
 
@@ -1397,7 +1398,6 @@ mod tests {
 
         let gdal_source = GdalSourceProcessor::<u8>::new_no_overview(
             metadata.result_descriptor.clone(),
-            metadata.result_descriptor.tiling_grid_definition(),
             Box::new(metadata),
         );
 
@@ -1450,7 +1450,6 @@ mod tests {
 
         let gdal_source = GdalSourceProcessor::<u8>::new_no_overview(
             metadata.result_descriptor.clone(),
-            metadata.result_descriptor.tiling_grid_definition(),
             Box::new(metadata),
         );
 
@@ -1503,7 +1502,6 @@ mod tests {
 
         let gdal_source = GdalSourceProcessor::<u8>::new_no_overview(
             metadata.result_descriptor.clone(),
-            metadata.result_descriptor.tiling_grid_definition(),
             Box::new(metadata),
         );
 
@@ -1576,7 +1574,6 @@ mod tests {
 
         let gdal_source = GdalSourceProcessor::<u8>::new_no_overview(
             metadata.result_descriptor.clone(),
-            metadata.result_descriptor.tiling_grid_definition(),
             Box::new(metadata),
         );
 
@@ -1617,7 +1614,6 @@ mod tests {
 
         let gdal_source = GdalSourceProcessor::<u8>::new_no_overview(
             metadata.result_descriptor.clone(),
-            metadata.result_descriptor.tiling_grid_definition(),
             Box::new(metadata),
         );
 
@@ -1723,7 +1719,6 @@ mod tests {
 
         let gdal_source = GdalSourceProcessor::<u8>::new_no_overview(
             metadata.result_descriptor.clone(),
-            metadata.result_descriptor.tiling_grid_definition(),
             Box::new(metadata),
         );
 
@@ -1838,7 +1833,6 @@ mod tests {
 
         let gdal_source = GdalSourceProcessor::<u8>::new_no_overview(
             metadata.result_descriptor.clone(),
-            metadata.result_descriptor.tiling_grid_definition(),
             Box::new(metadata),
         );
 
@@ -2051,7 +2045,6 @@ mod tests {
 
         let gdal_source = GdalSourceProcessor::<u8>::new_no_overview(
             metadata.result_descriptor.clone(),
-            metadata.result_descriptor.tiling_grid_definition(),
             Box::new(metadata),
         );
 

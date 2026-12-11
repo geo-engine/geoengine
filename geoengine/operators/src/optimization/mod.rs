@@ -468,7 +468,7 @@ mod tests {
                         },
                         {
                             "params": {
-                                "outputOriginReference": {"x": -180.0, "y": 90.0},
+                                "outputOriginReference": {"x": 0.0, "y": 0.0},
                                 "outputResolution": {
                                     "x": 0.2,
                                     "y": 0.2
@@ -589,7 +589,7 @@ mod tests {
                         },
                         {
                             "params": {
-                                "outputOriginReference": {"x": -180.0, "y": 90.0},
+                                "outputOriginReference": {"x": 0.0, "y": 0.0},
                                 "outputResolution": {
                                     "x": 0.8,
                                     "y": 0.8
@@ -710,7 +710,7 @@ mod tests {
                         },
                         {
                             "params": {
-                                "outputOriginReference": {"x": -180.0, "y": 90.0},
+                                "outputOriginReference": {"x": 0.0, "y": 0.0},
                                 "outputResolution": {
                                     "x": 0.6,
                                     "y": 0.6
@@ -1650,7 +1650,7 @@ mod tests {
                                                         "rasters": [
                                                             {
                                                                 "params": {
-                                                                    "outputOriginReference": {"x": -180.0, "y": 90.0},
+                                                                    "outputOriginReference": {"x": 0.0, "y": 0.0},
                                                                     "outputResolution": {
                                                                         "x": 0.6,
                                                                         "y": 0.6

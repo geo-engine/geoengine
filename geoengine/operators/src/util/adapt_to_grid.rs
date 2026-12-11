@@ -539,12 +539,12 @@ mod tests {
         .typed()
     }
 
-    /// The NDVI, moved by one pixel to the west
-    fn ndvi_one_pixel_west(exe_ctx: &mut MockExecutionContext) -> TypedRasterOperator {
+    /// The NDVI, moved by `pixels` to the west
+    fn ndvi_west(exe_ctx: &mut MockExecutionContext, pixels: u32) -> TypedRasterOperator {
         use geoengine_datatypes::dataset::{DataId, DatasetId, NamedData};
         use geoengine_datatypes::util::Identifier;
 
-        let origin = Coordinate2D::new(-180.1, 90.);
+        let origin = Coordinate2D::new(-180. - 0.1 * f64::from(pixels), 90.);
         let mut meta_data = crate::util::gdal::create_ndvi_meta_data();
         meta_data.params.geo_transform.origin_coordinate = origin;
         let spatial_grid = &mut meta_data.result_descriptor.spatial_grid;
@@ -554,12 +554,49 @@ mod tests {
             spatial_grid.tile_size,
         );
         let id: DataId = DatasetId::new().into();
-        let name = NamedData::with_system_name("ndvi_one_pixel_west");
+        let name = NamedData::with_system_name(format!("ndvi_{pixels}_pixels_west"));
         exe_ctx.add_meta_data(id, name.clone(), Box::new(meta_data));
         GdalSource {
             params: GdalSourceParameters::new(name),
         }
         .typed()
+    }
+
+    /// Sources on one pixel grid have the same tiles, whatever the origins of their files, so a
+    /// stacker over them re-tiles none of them.
+    #[tokio::test]
+    async fn it_stacks_sources_on_one_pixel_grid_without_re_tiling() {
+        use crate::engine::MultipleRasterSources;
+        use crate::processing::{RasterStacker, RasterStackerParams};
+        use geoengine_datatypes::raster::RenameBands;
+
+        let mut exe_ctx = MockExecutionContext::test_default();
+        let sources = vec![ndvi(&mut exe_ctx), ndvi_west(&mut exe_ctx, 1)];
+        let mut descriptors = vec![];
+        for source in &sources {
+            let initialized = source
+                .clone()
+                .initialize(ProcessingGraphOperatorPath::initialize_root(), &exe_ctx)
+                .await
+                .unwrap();
+            descriptors.push(initialized.result_descriptor().spatial_grid);
+        }
+        let stacker = RasterStacker {
+            params: RasterStackerParams {
+                rename_bands: RenameBands::Default,
+                output_origin: None,
+            },
+            sources: MultipleRasterSources { rasters: sources },
+        }
+        .typed()
+        .initialize(ProcessingGraphOperatorPath::initialize_root(), &exe_ctx)
+        .await
+        .unwrap();
+
+        // the stacker re-tiles exactly the sources whose tiling differs from its output's
+        for descriptor in descriptors {
+            assert!(descriptor.has_same_tiling(&stacker.result_descriptor().spatial_grid));
+        }
     }
 
     /// At 2× the resolution, the overview levels of inputs shifted by one pixel are not
@@ -577,7 +614,7 @@ mod tests {
                 output_origin: None,
             },
             sources: MultipleRasterSources {
-                rasters: vec![ndvi(&mut exe_ctx), ndvi_one_pixel_west(&mut exe_ctx)],
+                rasters: vec![ndvi(&mut exe_ctx), ndvi_west(&mut exe_ctx, 1)],
             },
         }
         .typed();

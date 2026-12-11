@@ -941,7 +941,7 @@ mod tests {
 
         // Zoom level 2 (4x downsampled)
         let (tiles_z2, origin_z2) = calculate_tiles_for_zoom_level(&descriptor, &tiling_spec, 2);
-        assert_eq!(tiles_z2, GridShape2D::new_2d(1, 2));
+        assert_eq!(tiles_z2, GridShape2D::new_2d(2, 2));
         assert!(origin_z2.x.is_finite());
         assert!(origin_z2.y.is_finite());
 
@@ -973,13 +973,13 @@ mod tests {
         assert_eq!(tiles_z0, GridShape2D::new_2d(6, 6));
 
         let (tiles_z1, _origin_z1) = calculate_tiles_for_zoom_level(&descriptor, &tiling_spec, 1);
-        assert_eq!(tiles_z1, GridShape2D::new_2d(3, 3));
+        assert_eq!(tiles_z1, GridShape2D::new_2d(4, 4));
 
         let (tiles_z2, _origin_z2) = calculate_tiles_for_zoom_level(&descriptor, &tiling_spec, 2);
         assert_eq!(tiles_z2, GridShape2D::new_2d(2, 2));
 
         let (tiles_z3, _origin_z3) = calculate_tiles_for_zoom_level(&descriptor, &tiling_spec, 3);
-        assert_eq!(tiles_z3, GridShape2D::new_2d(1, 1));
+        assert_eq!(tiles_z3, GridShape2D::new_2d(2, 2));
 
         // Verify consistency with calculate_tiles_for_zoom_levels
         let all_tiles = calculate_tiles_for_zoom_levels(&descriptor, &tiling_spec, max_zoom);
@@ -1009,7 +1009,7 @@ mod tests {
             vec![
                 (0, GridShape2D::new_2d(4, 8)),
                 (1, GridShape2D::new_2d(2, 4)),
-                (2, GridShape2D::new_2d(1, 2)),
+                (2, GridShape2D::new_2d(2, 2)),
             ]
         );
 
@@ -1036,9 +1036,9 @@ mod tests {
             tiles_with_levels,
             vec![
                 (0, GridShape2D::new_2d(6, 6)),
-                (1, GridShape2D::new_2d(3, 3)),
+                (1, GridShape2D::new_2d(4, 4)),
                 (2, GridShape2D::new_2d(2, 2)),
-                (3, GridShape2D::new_2d(1, 1)),
+                (3, GridShape2D::new_2d(2, 2)),
             ]
         );
 
@@ -1068,9 +1068,9 @@ mod tests {
             tiles_with_levels,
             vec![
                 (0, GridShape2D::new_2d(6, 6)),
-                (1, GridShape2D::new_2d(3, 3)),
+                (1, GridShape2D::new_2d(4, 4)),
                 (2, GridShape2D::new_2d(2, 2)),
-                (3, GridShape2D::new_2d(1, 1)),
+                (3, GridShape2D::new_2d(2, 2)),
             ]
         );
 
@@ -1256,8 +1256,8 @@ mod tests {
         .unwrap();
 
         let (matrix_width, _matrix_height) = (2, 1);
-        // the y-area now fits into one tile, resulting in 1x2 tiles
-        let (actual_width, actual_height) = (2, 1);
+        // the y-area overlaps two tiles, so the output will merge the two tiles in the y-direction, resulting in 2x1 tiles
+        let (actual_width, actual_height) = (2, 2);
         let actual_matrix_size = calculate_number_of_tiles(&tiling_spatial_grid_definition);
 
         assert_eq!(
@@ -1590,11 +1590,11 @@ mod tests {
                 scale_denominator: 407_286_157.394_767_17,
                 cell_size: 114_040.124_070_534_79,
                 corner_of_origin: CornerOfOrigin::TopLeft,
-                point_of_origin: [-20_037_508.342_789_244, 20_100_884.943_711_966],
+                point_of_origin: [-58_354_990.030_488_94, 58_418_366.631_411_66],
                 tile_width: to_non_zero_u16(512),
                 tile_height: to_non_zero_u16(512),
-                matrix_width: to_non_zero_u64(1),
-                matrix_height: to_non_zero_u64(1),
+                matrix_width: to_non_zero_u64(2),
+                matrix_height: to_non_zero_u64(2),
                 variable_matrix_widths: vec![],
             },
             "Level 0 properties should match expected values"
