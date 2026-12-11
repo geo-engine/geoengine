@@ -19,6 +19,10 @@ pub type GdalGeoTransform = [f64; 6];
 /// pixel edge.
 pub const PIXEL_EDGE_TOLERANCE: f64 = 1e-6;
 
+/// The largest relative difference at which [`GeoTransform::is_compatible_grid`] still accepts two pixel sizes as
+/// equal: over a million pixels, the edges then drift apart by at most [`PIXEL_EDGE_TOLERANCE`] pixels.
+pub const PIXEL_SIZE_TOLERANCE: f64 = PIXEL_EDGE_TOLERANCE / 1e6;
+
 /// The `GeoTransform` specifies the relation between pixel coordinates and geographic coordinates.
 /// The pixel sizes are always finite and non-zero, which is enforced by their type.
 /// Usually, the x pixel size is positive and the y pixel size is negative, but upside-down datasets
@@ -354,10 +358,15 @@ impl GeoTransform {
             && is_edge(coordinate.y, edge_coord.y, self.y_pixel_size().get())
     }
 
+    /// Whether `other` has the same pixel sizes, within [`PIXEL_SIZE_TOLERANCE`], and its origin on a pixel edge of
+    /// this grid. The pixel sizes are compared relatively, since sizes derived from coordinate vectors differ in more
+    /// than the last bits.
     pub fn is_compatible_grid(&self, other: GeoTransform) -> bool {
+        let same_size =
+            |a: f64, b: f64| (a - b).abs() <= a.abs().max(b.abs()) * PIXEL_SIZE_TOLERANCE;
         self.is_valid_pixel_edge(other.origin_coordinate)
-            && approx_eq!(f64, self.x_pixel_size().get(), other.x_pixel_size().get())
-            && approx_eq!(f64, self.y_pixel_size().get(), other.y_pixel_size().get())
+            && same_size(self.x_pixel_size().get(), other.x_pixel_size().get())
+            && same_size(self.y_pixel_size().get(), other.y_pixel_size().get())
     }
 
     pub fn is_compatible_grid_generic<G: GeoTransformAccess>(&self, g: &G) -> bool {
@@ -731,5 +740,20 @@ mod tests {
             europe_origin.x + 0.008_928_571_428_571 * 1e-3,
             europe_origin.y
         )));
+    }
+
+    #[test]
+    fn it_compares_pixel_sizes_relatively() {
+        // 0.1° derived as `(x[n - 1] - x[0]) / (n - 1)`: globally (n = 3600) and for a subset
+        // (n = 127 from index 2600), 19 float steps apart
+        let global = GeoTransform::new_unchecked((0., 0.).into(), 0.099_999_999_999_999_99, -0.1);
+        let subset = GeoTransform::new_unchecked((0., 0.).into(), 0.099_999_999_999_999_73, -0.1);
+        assert!(global.is_compatible_grid(subset));
+        assert!(subset.is_compatible_grid(global));
+
+        let other = GeoTransform::new_unchecked((0., 0.).into(), 0.1 * (1. + 1e-9), -0.1);
+        assert!(!global.is_compatible_grid(other));
+        let other = GeoTransform::new_unchecked((0., 0.).into(), 0.1, -0.1 * (1. + 1e-9));
+        assert!(!global.is_compatible_grid(other));
     }
 }
