@@ -152,7 +152,7 @@ impl AdaptToGrid {
             &params,
             exe_ctx,
         )
-        .await
+        .await?
         {
             Some((optimized, initialized)) => {
                 let result_descriptor = initialized.result_descriptor().clone();
@@ -209,15 +209,19 @@ impl AdaptToGrid {
     }
 
     /// The operator optimized to the overview level of `params`, initialized.
-    /// If it does not initialize, e.g. because its inputs are not pixel-aligned at that level,
-    /// the next finer level is tried.
-    /// `None` if there is no coarser overview level or none initializes: the unoptimized
-    /// operator is valid and produces the same output grid, only at a higher cost.
+    /// If its inputs are not pixel-aligned at that level, or the level does not exist, the next
+    /// finer level is tried.
+    /// `None` if there is no coarser overview level, the operator cannot be optimized, or no level
+    /// initializes: the unoptimized operator is valid and produces the same output grid, only at a
+    /// higher cost.
+    ///
+    /// # Errors
+    /// Any other error of initializing the optimized operator, e.g. missing data.
     async fn initialized_at_overview_level(
         operator: &dyn InitializedRasterOperator,
         params: &WarpParams,
         exe_ctx: &dyn ExecutionContext,
-    ) -> Option<(TypedRasterOperator, Box<dyn InitializedRasterOperator>)> {
+    ) -> Result<Option<(TypedRasterOperator, Box<dyn InitializedRasterOperator>)>> {
         let mut params = *params;
         let mut failed = false;
         loop {
@@ -225,14 +229,14 @@ impl AdaptToGrid {
                 Ok(optimized) => optimized,
                 Err(error) => {
                     tracing::warn!(%error, "optimizing to an overview level failed, reading the full resolution");
-                    return None;
+                    return Ok(None);
                 }
             };
             let Some(optimized) = optimized else {
                 if failed {
                     tracing::warn!("no overview level initialized, reading the full resolution");
                 }
-                return None;
+                return Ok(None);
             };
             match optimized
                 .clone()
@@ -246,9 +250,12 @@ impl AdaptToGrid {
                             "reading a finer overview level"
                         );
                     }
-                    return Some((optimized, initialized));
+                    return Ok(Some((optimized, initialized)));
                 }
-                Err(error) => {
+                Err(
+                    error @ (error::Error::RasterInputsNotReTileCompatible { .. }
+                    | error::Error::OverviewLevelNotAvailable { .. }),
+                ) => {
                     tracing::warn!(%error, resolution = ?params.output_resolution, "initializing the operator on an overview level failed, trying the next finer level");
                     failed = true;
                     // half the level; at full resolution `source_at_overview_level` gives `None`
@@ -256,6 +263,7 @@ impl AdaptToGrid {
                         .output_resolution
                         .and_then(|resolution| (resolution / 2.).ok());
                 }
+                Err(error) => return Err(error),
             }
         }
     }
@@ -715,6 +723,34 @@ mod tests {
                 "the stacker should read overview level 2, was {source:?}"
             );
         }
+    }
+
+    /// Only a grid that does not line up on an overview level falls back to the next finer one.
+    #[tokio::test]
+    async fn it_returns_other_errors_of_the_optimized_graph() {
+        let mut exe_ctx = MockExecutionContext::test_default();
+        let ndvi = ndvi(&mut exe_ctx);
+        let initialized = ndvi
+            .clone()
+            .initialize(ProcessingGraphOperatorPath::initialize_root(), &exe_ctx)
+            .await
+            .unwrap();
+        // the optimized source cannot find its data any more
+        exe_ctx.named_data.clear();
+
+        let result = AdaptToGrid::new_create_result_descriptor(ndvi, initialized)
+            .adapt_to_grid(
+                TargetGrid {
+                    spatial_reference: SpatialReference::epsg_4326(),
+                    resolution: Some(SpatialResolution::new_unchecked(0.8, 0.8)),
+                    origin: None,
+                },
+                WarpMethods::CONTINUOUS,
+                &exe_ctx,
+            )
+            .await;
+
+        assert!(result.is_err(), "the error should be returned");
     }
 
     fn warp(source: TypedRasterOperator, params: WarpParams) -> TypedRasterOperator {
