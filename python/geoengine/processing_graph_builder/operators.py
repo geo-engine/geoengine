@@ -452,26 +452,22 @@ class Downsampling(RasterOperator):
 
 
 class ReTile(RasterOperator):
-    """Moves raster tiles onto another tile size or origin without resampling."""
+    """Moves raster tiles onto another tile size without resampling."""
 
     source: RasterOperator
     tile_size: tuple[int, int] | None
-    output_origin: tuple[float, float] | None
 
     def __init__(
         self,
         source_operator: RasterOperator,
         tile_size: tuple[int, int] | None = None,
-        output_origin: tuple[float, float] | None = None,
     ):
         """Creates a new ReTile operator.
 
         ``tile_size`` is given as a ``(rows, columns)`` tuple.
-        The tiles are anchored at the pixel edge of the source nearest to ``output_origin``.
         """
         self.source = source_operator
         self.tile_size = tile_size
-        self.output_origin = output_origin
 
     def name(self) -> str:
         return "ReTile"
@@ -480,8 +476,6 @@ class ReTile(RasterOperator):
         params: dict[str, Any] = {}
         if self.tile_size is not None:
             params["tileSize"] = [self.tile_size[0], self.tile_size[1]]
-        if self.output_origin is not None:
-            params["origin"] = {"x": self.output_origin[0], "y": self.output_origin[1]}
 
         return {
             "type": self.name(),
@@ -502,11 +496,7 @@ class ReTile(RasterOperator):
         if params.get("tileSize") is not None:
             tile_size = (int(params["tileSize"][0]), int(params["tileSize"][1]))
 
-        output_origin = None
-        if params.get("origin") is not None:
-            output_origin = (float(params["origin"]["x"]), float(params["origin"]["y"]))
-
-        return ReTile(source_operator=source, tile_size=tile_size, output_origin=output_origin)
+        return ReTile(source_operator=source, tile_size=tile_size)
 
 
 class ColumnNames:

@@ -354,7 +354,6 @@ mod tests {
                     2 * service_tile_size.axis_size_y(),
                     2 * service_tile_size.axis_size_x(),
                 )),
-                origin: None,
             },
             sources: SingleRasterSource { raster: source },
         }

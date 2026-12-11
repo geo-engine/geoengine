@@ -697,9 +697,9 @@ impl TryFrom<TemporalRasterAggregation> for OperatorsTemporalRasterAggregation {
 
 /// The `ReTile` operator re-tiles raster data onto a different tile grid without resampling.
 ///
-/// Each output pixel maps to exactly one input pixel (identity). The output origin and tile
-/// size can be overridden via the parameters; by default the input's tile origin (for a source,
-/// the pixel edge nearest to (0, 0)) and the tiling specification's tile size are used.
+/// Each output pixel is the input pixel at the same position (identity). The tile size can be
+/// overridden via the parameters; by default the tiling specification's tile size is used.
+/// The tiles start at the pixel edge nearest to (0, 0), as those of every raster.
 ///
 /// ## Inputs
 ///
@@ -709,8 +709,7 @@ impl TryFrom<TemporalRasterAggregation> for OperatorsTemporalRasterAggregation {
     examples(json!({
         "type": "ReTile",
         "params": {
-            "tileSize": [512, 512],
-            "origin": { "x": 2.0, "y": -2.0 }
+            "tileSize": [512, 512]
         },
         "sources": {
             "raster": {
@@ -732,10 +731,6 @@ pub struct ReTileParameters {
     /// Override the output tile size.
     /// If `None`, the configured default tile size is used.
     pub tile_size: Option<crate::api::model::datatypes::TileSize>,
-    /// Override the output tiling origin: the tiles are anchored at the pixel edge of the source nearest to `origin`.
-    /// If `None`, the input's tile origin is used, which for a source is its pixel edge nearest to (0, 0).
-    #[schema(examples(json!({ "x": 2.0, "y": -2.0 })))]
-    pub origin: Option<crate::api::model::datatypes::Coordinate2D>,
 }
 
 impl TryFrom<ReTile> for OperatorsReTile {
@@ -745,7 +740,6 @@ impl TryFrom<ReTile> for OperatorsReTile {
         Ok(OperatorsReTile {
             params: OperatorsReTileParameters {
                 tile_size: value.params.tile_size.map(Into::into),
-                origin: value.params.origin.map(Into::into),
             },
             sources: (*value.sources).try_into()?,
         })
@@ -3647,7 +3641,6 @@ mod tests {
             r#type: Default::default(),
             params: ReTileParameters {
                 tile_size: Some(TileSize::new_unchecked(4, 8).into()),
-                origin: Some(Coordinate2D { x: 2.0, y: -2.0 }),
             },
             sources: Box::new(SingleRasterSource {
                 raster: RasterOperator::GdalSource(GdalSource {
@@ -3665,7 +3658,6 @@ mod tests {
             operators.params.tile_size,
             Some(TileSize::new_unchecked(4, 8))
         );
-        assert_eq!(operators.params.origin, Some((2.0, -2.0).into()));
     }
 
     #[test]

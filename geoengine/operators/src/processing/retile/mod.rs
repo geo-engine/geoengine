@@ -15,11 +15,11 @@ use futures::future::BoxFuture;
 use futures::stream::BoxStream;
 use futures::{FutureExt, TryFutureExt};
 use geoengine_datatypes::primitives::{
-    BandSelection, CacheHint, Coordinate2D, RasterQueryRectangle, SpatialResolution, TimeInterval,
+    BandSelection, CacheHint, RasterQueryRectangle, SpatialResolution, TimeInterval,
 };
 use geoengine_datatypes::raster::{
-    BoundedGrid, ChangeGridBounds, GridBlit, GridBoundingBox2D, GridBounds, GridIdx2D, GridOrEmpty,
-    Pixel, RasterTile2D, TileInformation, TileSize,
+    ChangeGridBounds, GridBlit, GridBoundingBox2D, GridOrEmpty, Pixel, RasterTile2D,
+    TileInformation, TileSize,
 };
 use rayon::ThreadPool;
 use serde::{Deserialize, Serialize};
@@ -36,10 +36,6 @@ use std::sync::Arc;
 pub struct ReTileParams {
     /// Override the output tile size. If `None`, the global tiling specification's tile size is used.
     pub tile_size: Option<TileSize>,
-    /// Override the output tiling origin: the tiles are anchored at the pixel edge of the input
-    /// nearest to `origin`. If `None`, the input's tile origin is used, which for a source is
-    /// its pixel edge nearest to (0, 0).
-    pub origin: Option<Coordinate2D>,
 }
 
 pub type ReTile = Operator<ReTileParams, SingleRasterSource>;
@@ -52,12 +48,9 @@ impl OperatorName for ReTile {
 impl RasterOperator for ReTile {
     /// Initializes the `ReTile` operator.
     ///
-    /// Derives the output tiling specification from the input dataset's spatial grid:
-    /// - **origin**: the input's pixel edge nearest to `ReTileParams::origin`, or the input's tile origin
-    /// - **tile size**: from `ReTileParams::tile_size`, or the configured default tile size
-    ///
-    /// Computes the output spatial grid (same spatial extent and resolution as input, but
-    /// aligned to the new tiling origin) and stores it in the result descriptor.
+    /// The output has the input's spatial grid and the tile size of `ReTileParams::tile_size`,
+    /// or the configured default tile size. Its tiles start at the pixel edge nearest to (0, 0),
+    /// as those of the input.
     async fn _initialize(
         self: Box<Self>,
         path: ProcessingGraphOperatorPath,
@@ -81,7 +74,7 @@ impl RasterOperator for ReTile {
 /// The initialized (ready-to-execute) form of the `ReTile` operator.
 ///
 /// Stores the output result descriptor, whose spatial grid defines the output
-/// tiling (origin and tile size), and the source operator.
+/// tiling, and the source operator.
 pub struct InitializedReTile<O: InitializedRasterOperator> {
     name: CanonicOperatorName,
     path: ProcessingGraphOperatorPath,
@@ -106,12 +99,8 @@ impl<O: InitializedRasterOperator> InitializedReTile<O> {
             .tile_size
             .unwrap_or_else(|| context.tiling_specification().tile_size);
 
-        let output_spatial_grid = SpatialGridDescriptor::new_source(
-            params.origin.map_or(in_spatial_grid, |origin| {
-                in_spatial_grid.with_moved_origin_to_nearest_grid_edge(origin)
-            }),
-            output_tile_size,
-        );
+        let output_spatial_grid =
+            SpatialGridDescriptor::new_source(in_spatial_grid, output_tile_size);
 
         let output_result_descriptor = RasterResultDescriptor {
             spatial_reference: in_descriptor.spatial_reference,
@@ -199,23 +188,9 @@ where
         }
     }
 
-    /// How an output tile reads the source: output pixel `p` is input pixel `p + shift`.
+    /// How an output tile reads the source: output pixel `p` is input pixel `p`.
     fn sub_query(&self) -> ReTileSubQuery<P> {
-        let in_spatial_grid = self.source.result_descriptor().spatial_grid_descriptor();
-        let out_spatial_grid = self.out_result_descriptor.spatial_grid_descriptor();
-        // The grids are pixel-aligned (checked on initialization), so output pixel `p` is
-        // input pixel `p + shift`. Integer math avoids float rounding at tile edges.
-        let shift = in_spatial_grid
-            .tiling_grid_definition()
-            .tiling_geo_transform()
-            .coordinate_to_grid_idx_2d(
-                out_spatial_grid
-                    .tiling_grid_definition()
-                    .tiling_geo_transform()
-                    .grid_idx_to_pixel_center_coordinate_2d(GridIdx2D::new([0, 0])),
-            );
         ReTileSubQuery {
-            shift,
             _phantom_pixel_type: PhantomData,
         }
     }
@@ -320,13 +295,11 @@ where
 
 /// Sub-query implementation that bridges the output tile grid to input queries.
 ///
-/// Input and output have the same pixel size and pixel-aligned origins, so output pixel
-/// `p` is input pixel `p + shift`: each output tile queries its shifted bounds and
-/// `re_tile_fold` copies the input pixels back, without interpolation.
+/// Input and output have the same pixel grid and tiles starting at the same pixel, so output
+/// pixel `p` is input pixel `p`: each output tile queries its bounds and `re_tile_fold` copies
+/// the input pixels, without interpolation.
 #[derive(Debug, Clone)]
 pub struct ReTileSubQuery<T> {
-    /// Offset from output to input pixel indices.
-    shift: GridIdx2D,
     _phantom_pixel_type: PhantomData<T>,
 }
 
@@ -350,13 +323,11 @@ where
         pool: &Arc<ThreadPool>,
     ) -> Self::TileAccuFuture {
         let output_grid = GridOrEmpty::new_empty_shape(tile_info.global_pixel_bounds());
-        let shift = self.shift;
         let pool = pool.clone();
         Box::pin(async move {
             Ok(ReTileAccu {
                 output_tile_info: tile_info,
                 output_grid,
-                shift,
                 // An output tile can fall outside every input's extent (e.g. the
                 // union grid of a `RasterStacker`), in which case the fold sees no
                 // input tiles. Fall back to the query interval like
@@ -368,7 +339,7 @@ where
         })
     }
 
-    /// Queries the input pixels of the output tile, i.e. its bounds shifted by `shift`.
+    /// Queries the input pixels of the output tile, i.e. its bounds.
     fn tile_query_rectangle(
         &self,
         tile_info: TileInformation,
@@ -376,14 +347,8 @@ where
         time: TimeInterval,
         band_idx: u32,
     ) -> Result<Option<RasterQueryRectangle>> {
-        let out_bounds = tile_info.global_pixel_bounds();
-        let input_pixel_bounds = GridBoundingBox2D::new_unchecked(
-            out_bounds.min_index() + self.shift,
-            out_bounds.max_index() + self.shift,
-        );
-
         Ok(Some(RasterQueryRectangle::new(
-            input_pixel_bounds,
+            tile_info.global_pixel_bounds(),
             time,
             BandSelection::new_single(band_idx),
         )))
@@ -402,8 +367,6 @@ where
 pub struct ReTileAccu<T: Pixel> {
     pub output_tile_info: TileInformation,
     pub output_grid: GridOrEmpty<GridBoundingBox2D, T>,
-    /// Offset from output to input pixel indices.
-    pub shift: GridIdx2D,
     pub time: Option<TimeInterval>,
     pub cache_hint: CacheHint,
     pub pool: Arc<ThreadPool>,
@@ -442,8 +405,8 @@ impl<T: Pixel> FoldTileAccuMut for ReTileAccu<T> {
 
 /// Fold function that copies an input tile into the output tile.
 ///
-/// Input and output have the same pixel size and pixel-aligned origins, so this is a
-/// blit of the overlapping pixels after an integer index shift; no interpolation.
+/// Input and output have the same pixel grid, so this is a blit of the overlapping pixels;
+/// no interpolation.
 pub fn re_tile_fold<T: Pixel>(
     mut accu: ReTileAccu<T>,
     tile: RasterTile2D<T>,
@@ -456,17 +419,8 @@ pub fn re_tile_fold<T: Pixel>(
             return accu;
         }
 
-        let shift = accu.shift;
-        let in_bounds = tile.bounding_box();
-        let in_tile_grid = tile
-            .into_inner_positioned_grid()
-            .set_grid_bounds(GridBoundingBox2D::new_unchecked(
-                in_bounds.min_index() - shift,
-                in_bounds.max_index() - shift,
-            ))
-            .expect("shifting valid bounds keeps them valid");
-
-        accu.output_grid.grid_blit_from(&in_tile_grid);
+        accu.output_grid
+            .grid_blit_from(&tile.into_inner_positioned_grid());
 
         accu
     })
@@ -483,9 +437,10 @@ mod tests {
     };
     use crate::mock::{MockRasterSource, MockRasterSourceParams};
     use futures::StreamExt;
+    use geoengine_datatypes::primitives::Coordinate2D;
     use geoengine_datatypes::raster::TilingSpecification;
     use geoengine_datatypes::raster::{
-        GeoTransform, Grid, GridShape2D, RasterDataType, SpatialGridDefinition, TileIdx, TileSize,
+        GeoTransform, Grid, GridShape2D, RasterDataType, TileIdx, TileSize,
     };
     use geoengine_datatypes::spatial_reference::SpatialReference;
     use geoengine_datatypes::util::test::TestDefault;
@@ -537,10 +492,7 @@ mod tests {
         .typed();
 
         let retile = ReTile {
-            params: ReTileParams {
-                tile_size: None,
-                origin: None,
-            },
+            params: ReTileParams { tile_size: None },
             sources: SingleRasterSource { raster: mrs },
         }
         .typed();
@@ -592,7 +544,6 @@ mod tests {
             output_grid: GridOrEmpty::new_empty_shape(
                 GridBoundingBox2D::new_min_max(0, 3, 0, 3).unwrap(),
             ),
-            shift: GridIdx2D::new([0, 0]),
             time: None,
             cache_hint: CacheHint::max_duration(),
             pool: std::sync::Arc::new(rayon::ThreadPoolBuilder::new().build().unwrap()),
@@ -648,7 +599,6 @@ mod tests {
         let retile = ReTile {
             params: ReTileParams {
                 tile_size: Some(TileSize::new_unchecked(3, 3)),
-                origin: None,
             },
             sources: SingleRasterSource {
                 raster: MockRasterSource {
@@ -711,84 +661,8 @@ mod tests {
         }
     }
 
-    /// Initializes a `ReTile` with `origin` over an empty source of `grid`.
-    async fn retiled_grid(
-        grid: SpatialGridDefinition,
-        origin: Coordinate2D,
-    ) -> SpatialGridDefinition {
-        let source = MockRasterSource::<u8> {
-            params: MockRasterSourceParams {
-                data: vec![],
-                result_descriptor: RasterResultDescriptor {
-                    data_type: RasterDataType::U8,
-                    spatial_reference: SpatialReference::epsg_4326().into(),
-                    time: TimeDescriptor::new_irregular(Some(TimeInterval::default())),
-                    spatial_grid: SpatialGridDescriptor::source_from_parts(
-                        grid.geo_transform(),
-                        grid.grid_bounds(),
-                        TileSize::new_unchecked(4, 4),
-                    ),
-                    bands: RasterBandDescriptors::new_single_band(),
-                },
-            },
-        }
-        .typed();
-        ReTile {
-            params: ReTileParams {
-                tile_size: None,
-                origin: Some(origin),
-            },
-            sources: SingleRasterSource { raster: source },
-        }
-        .typed()
-        .initialize(
-            ProcessingGraphOperatorPath::initialize_root(),
-            &MockExecutionContext::test_default(),
-        )
-        .await
-        .unwrap()
-        .result_descriptor()
-        .spatial_grid_descriptor()
-        .spatial_grid
-    }
-
     #[tokio::test]
-    async fn it_anchors_the_tiles_at_the_nearest_pixel_edge() {
-        let input = SpatialGridDefinition::new(
-            GeoTransform::new_unchecked(Coordinate2D::new(0., 0.), 1., -1.),
-            GridBoundingBox2D::new_min_max(0, 7, 0, 7).unwrap(),
-        );
-
-        let output = retiled_grid(input, Coordinate2D::new(2.4, -1.6)).await;
-
-        assert_eq!(
-            output.geo_transform().origin_coordinate,
-            Coordinate2D::new(2., -2.)
-        );
-        assert_eq!(
-            output.grid_bounds(),
-            GridBoundingBox2D::new_min_max(-2, 5, -2, 5).unwrap()
-        );
-        assert_eq!(output.spatial_partition(), input.spatial_partition());
-    }
-
-    #[tokio::test]
-    async fn it_keeps_the_number_of_pixels_for_an_origin_one_pixel_off() {
-        let input = SpatialGridDefinition::new(
-            GeoTransform::new_unchecked(Coordinate2D::new(-180., 90.), 0.1, -0.1),
-            GridBoundingBox2D::new_min_max(0, 1799, 0, 3599).unwrap(),
-        );
-
-        let output = retiled_grid(input, Coordinate2D::new(-180.1, 90.)).await;
-
-        assert_eq!(
-            output.grid_bounds(),
-            GridBoundingBox2D::new_min_max(0, 1799, 1, 3600).unwrap()
-        );
-    }
-
-    #[tokio::test]
-    async fn it_initializes_on_an_overview_level_with_an_origin_one_pixel_off() {
+    async fn it_keeps_its_parameters_on_an_overview_level() {
         use crate::source::{GdalSource, GdalSourceParameters};
         use crate::util::gdal::add_ndvi_dataset;
 
@@ -798,8 +672,7 @@ mod tests {
         }
         .typed();
         let params = ReTileParams {
-            tile_size: None,
-            origin: Some(Coordinate2D::new(-180.1, 90.)),
+            tile_size: Some(TileSize::new_unchecked(256, 256)),
         };
         let initialized = ReTile {
             params: params.clone(),
@@ -831,11 +704,7 @@ mod tests {
             grid.spatial_resolution(),
             SpatialResolution::new_unchecked(0.4, 0.4)
         );
-        let overview = GeoTransform::new_unchecked(Coordinate2D::new(-180., 90.), 0.4, -0.4);
-        assert!(
-            overview.is_valid_pixel_edge(grid.geo_transform().origin_coordinate),
-            "the output origin is a pixel edge of the overview grid"
-        );
+        assert_eq!(grid.tile_size, TileSize::new_unchecked(256, 256));
     }
 
     #[tokio::test]
@@ -844,12 +713,11 @@ mod tests {
             assert_footprints_follow_the_data, one_of_four_tiles_source,
         };
 
-        // moved by one pixel, so that each output tile reads two input tiles
+        // twice as wide as the input tiles, so that each output tile reads two input tiles
         assert_footprints_follow_the_data(
             ReTile {
                 params: ReTileParams {
-                    tile_size: Some(TileSize::new_unchecked(2, 2)),
-                    origin: Some(Coordinate2D::new(1., -1.)),
+                    tile_size: Some(TileSize::new_unchecked(2, 4)),
                 },
                 sources: one_of_four_tiles_source().into(),
             }
