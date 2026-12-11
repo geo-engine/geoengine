@@ -9,6 +9,7 @@ use crate::datasets::{DatasetIdAndName, DatasetName};
 use crate::processing_graphs::processing_graph::ProcessingGraphId;
 use crate::processing_graphs::registry::ProcessingGraphRegistry;
 use crate::quota::ComputationId;
+use crate::tasks::TaskContext;
 use crate::{
     error,
     tasks::{Task, TaskId, TaskManager, TaskStatusInfo},
@@ -30,7 +31,9 @@ use geoengine_operators::source::{
 use geoengine_operators::util::gdal_writer_process::{
     GdalWriterOptions, WrittenRaster, raster_stream_to_files,
 };
-use geoengine_operators::util::raster_stream_to_geotiff::GdalCompressionNumThreads;
+use geoengine_operators::util::raster_stream_to_geotiff::{
+    GdalCompressionNumThreads, ToGeoTiffProgress, ToGeoTiffProgressConsumer,
+};
 use serde::{Deserialize, Serialize};
 use snafu::{ResultExt, ensure};
 use std::path::PathBuf;
@@ -86,6 +89,19 @@ pub struct RasterDatasetFromProcessingGraphResult {
 
 impl TaskStatusInfo for RasterDatasetFromProcessingGraphResult {}
 
+pub struct ToGeoTiffTaskContext<TC: TaskContext> {
+    context: TC,
+}
+
+#[async_trait::async_trait]
+impl<TC: TaskContext> ToGeoTiffProgressConsumer for ToGeoTiffTaskContext<TC> {
+    async fn consume_progress(&self, status: ToGeoTiffProgress) {
+        self.context
+            .set_completion(status.percent_done(), Box::new(status.to_string()))
+            .await;
+    }
+}
+
 pub struct RasterDatasetFromProcessingGraphTask<C: SessionContext> {
     pub source_name: String,
 
@@ -98,7 +114,10 @@ pub struct RasterDatasetFromProcessingGraphTask<C: SessionContext> {
 }
 
 impl<C: SessionContext> RasterDatasetFromProcessingGraphTask<C> {
-    async fn process(&self) -> error::Result<RasterDatasetFromProcessingGraphResult> {
+    async fn process(
+        &self,
+        progress: impl ToGeoTiffProgressConsumer + Send,
+    ) -> error::Result<RasterDatasetFromProcessingGraphResult> {
         let processing_graph = self
             .ctx
             .db()
@@ -175,6 +194,7 @@ impl<C: SessionContext> RasterDatasetFromProcessingGraphTask<C> {
             },
             &worker_config,
             Box::pin(futures::future::pending()), // datasets shall continue to be built in the background and not cancelled
+            progress,
         ).await)
         .map_err(crate::error::Error::from)?;
 
@@ -184,7 +204,6 @@ impl<C: SessionContext> RasterDatasetFromProcessingGraphTask<C> {
             written,
             &self.file_path,
             result_descriptor,
-            &query_rect,
             self.ctx.as_ref(),
             DataPath::Upload(self.upload),
         )
@@ -202,9 +221,9 @@ impl<C: SessionContext> RasterDatasetFromProcessingGraphTask<C> {
 impl<C: SessionContext> Task<C::TaskContext> for RasterDatasetFromProcessingGraphTask<C> {
     async fn run(
         &self,
-        _ctx: C::TaskContext,
+        ctx: C::TaskContext,
     ) -> error::Result<Box<dyn crate::tasks::TaskStatusInfo>, Box<dyn ErrorSource>> {
-        let response = self.process().await;
+        let response = self.process(ToGeoTiffTaskContext { context: ctx }).await;
 
         response
             .map(TaskStatusInfo::boxed)
@@ -297,7 +316,6 @@ async fn create_dataset<C: SessionContext>(
     written: WrittenRaster,
     out_dir: &std::path::Path,
     origin_result_descriptor: &RasterResultDescriptor,
-    query_rectangle: &geoengine_datatypes::primitives::RasterQueryRectangle,
     ctx: &C,
     data_path: DataPath,
 ) -> error::Result<DatasetIdAndName> {
@@ -310,23 +328,17 @@ async fn create_dataset<C: SessionContext>(
     let last_end = written.files[written.files.len() - 1].0.end();
     let result_time_interval = TimeInterval::new(first_start, last_end)?;
 
-    let exe_ctx = ctx.execution_context()?;
-
-    let source_tiling_spatial_grid =
-        origin_result_descriptor.tiling_grid_definition(exe_ctx.tiling_specification());
-    let query_tiling_spatial_grid =
-        source_tiling_spatial_grid.with_other_bounds(query_rectangle.spatial_bounds());
-    let result_descriptor_bounds = origin_result_descriptor
-        .spatial_grid_descriptor()
-        .intersection_with_tiling_grid(&query_tiling_spatial_grid)
-        .ok_or(error::Error::EmptyDatasetCannotBeImported)?; // TODO: maybe allow empty datasets?
-
-    // TODO: this is not how it is intended to work with the spatial grid descriptor. The source should propably not need that defined in its params since it can be derived from the dataset!
-    let (_state, dataset_source_descriptor_spatial_grid) = result_descriptor_bounds.as_parts();
-
-    let dataset_spatial_grid = geoengine_operators::engine::SpatialGridDescriptor::new_source(
-        dataset_source_descriptor_spatial_grid,
+    // the file's geo transform has its origin at the file's upper left corner, so use 0-based
+    // bounds. The files cover the query snapped to whole tiles, and so does the dataset, as
+    // adding its tiles would grow a smaller extent to theirs anyway.
+    let file_shape = GridShape2D::new_2d(
+        written.grid_bounds.axis_size_y(),
+        written.grid_bounds.axis_size_x(),
     );
+    let file_grid =
+        SpatialGridDefinition::new(written.geo_transform.into(), file_shape.bounding_box());
+    let dataset_spatial_grid =
+        geoengine_operators::engine::SpatialGridDescriptor::new_source(file_grid);
 
     let result_descriptor = RasterResultDescriptor {
         data_type: origin_result_descriptor.data_type,
@@ -355,14 +367,7 @@ async fn create_dataset<C: SessionContext>(
         tags: Some(vec!["workflow".to_owned()]),
     };
 
-    // the file's geo transform has its origin at the file's upper left corner, so use 0-based bounds
-    let file_shape = GridShape2D::new_2d(
-        written.grid_bounds.axis_size_y(),
-        written.grid_bounds.axis_size_x(),
-    );
-    let spatial_partition =
-        SpatialGridDefinition::new(written.geo_transform.into(), file_shape.bounding_box())
-            .spatial_partition();
+    let spatial_partition = file_grid.spatial_partition();
 
     let mut tiles = Vec::new();
     for (time, paths) in &written.files {
