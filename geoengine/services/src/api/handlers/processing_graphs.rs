@@ -931,7 +931,8 @@ mod tests {
             RasterQueryRectangle, TimeInterval,
         },
         raster::{
-            GeoTransform, GridBoundingBox2D, RasterDataType, TileIdx, TileSize, TilingSpecification,
+            GeoTransform, GridBoundingBox2D, RasterDataType, TileIdx, TileOverlap, TileSize,
+            TilingSpecification,
         },
         spatial_reference::SpatialReference,
         util::{arrow::arrow_ipc_file_to_record_batches, test::TestDefault},
@@ -1350,6 +1351,7 @@ mod tests {
         let tile = |start| geoengine_datatypes::raster::RasterTile2D::<u8> {
             time: TimeInterval::new_unchecked(start, start + 1000),
             tile_position: TileIdx::new_y_x(0, 0),
+            overlap: TileOverlap::zero(),
             band: 0,
             global_geo_transform: GeoTransform::test_default(),
             grid_array: geoengine_datatypes::raster::Grid::new([2, 2].into(), vec![1, 2, 3, 4])

@@ -17,6 +17,7 @@ pub enum VectorOperator {
     LineSimplification(Box<models::LineSimplification>),
     MockPointSource(Box<models::MockPointSource>),
     OgrSource(Box<models::OgrSource>),
+    OnnxObjectDetection(Box<models::OnnxObjectDetection>),
     PointInPolygonFilter(Box<models::PointInPolygonFilter>),
     RasterVectorJoin(Box<models::RasterVectorJoin>),
     Reprojection(Box<models::Reprojection>),
@@ -43,6 +44,7 @@ impl Serialize for VectorOperator {
             Self::LineSimplification(x) => ("LineSimplification", serde_json::to_value(x)),
             Self::MockPointSource(x) => ("MockPointSource", serde_json::to_value(x)),
             Self::OgrSource(x) => ("OgrSource", serde_json::to_value(x)),
+            Self::OnnxObjectDetection(x) => ("OnnxObjectDetection", serde_json::to_value(x)),
             Self::PointInPolygonFilter(x) => ("PointInPolygonFilter", serde_json::to_value(x)),
             Self::RasterVectorJoin(x) => ("RasterVectorJoin", serde_json::to_value(x)),
             Self::Reprojection(x) => ("Reprojection", serde_json::to_value(x)),
@@ -72,6 +74,7 @@ impl<'de> Deserialize<'de> for VectorOperator {
             Some("LineSimplification") => serde_json::from_value(value).map(Self::LineSimplification).map_err(serde::de::Error::custom),
             Some("MockPointSource") => serde_json::from_value(value).map(Self::MockPointSource).map_err(serde::de::Error::custom),
             Some("OgrSource") => serde_json::from_value(value).map(Self::OgrSource).map_err(serde::de::Error::custom),
+            Some("OnnxObjectDetection") => serde_json::from_value(value).map(Self::OnnxObjectDetection).map_err(serde::de::Error::custom),
             Some("PointInPolygonFilter") => serde_json::from_value(value).map(Self::PointInPolygonFilter).map_err(serde::de::Error::custom),
             Some("RasterVectorJoin") => serde_json::from_value(value).map(Self::RasterVectorJoin).map_err(serde::de::Error::custom),
             Some("Reprojection") => serde_json::from_value(value).map(Self::Reprojection).map_err(serde::de::Error::custom),
@@ -80,7 +83,7 @@ impl<'de> Deserialize<'de> for VectorOperator {
             Some("VectorExpression") => serde_json::from_value(value).map(Self::VectorExpression).map_err(serde::de::Error::custom),
             Some("VectorJoin") => serde_json::from_value(value).map(Self::VectorJoin).map_err(serde::de::Error::custom),
             Some("VisualPointClustering") => serde_json::from_value(value).map(Self::VisualPointClustering).map_err(serde::de::Error::custom),
-            Some(tag) => Err(serde::de::Error::unknown_variant(tag, &["ColumnRangeFilter", "LineSimplification", "MockPointSource", "OgrSource", "PointInPolygonFilter", "RasterVectorJoin", "Reprojection", "TimeProjection", "TimeShift", "VectorExpression", "VectorJoin", "VisualPointClustering"])),
+            Some(tag) => Err(serde::de::Error::unknown_variant(tag, &["ColumnRangeFilter", "LineSimplification", "MockPointSource", "OgrSource", "OnnxObjectDetection", "PointInPolygonFilter", "RasterVectorJoin", "Reprojection", "TimeProjection", "TimeShift", "VectorExpression", "VectorJoin", "VisualPointClustering"])),
             None => Err(serde::de::Error::missing_field("type")),
         }
     }

@@ -26,7 +26,7 @@ pub use self::async_util::{
 };
 pub use self::gdal_config_options::{GdalConfigOptions, TemporaryGdalThreadLocalConfigOptions};
 pub use self::rayon::create_rayon_thread_pool;
-pub use adapt_to_grid::{AdaptToGrid, TargetGrid, WarpMethods};
+pub use adapt_to_grid::{AdaptToGrid, TargetGrid, WarpMethods, strip_tile_overlap};
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;
 

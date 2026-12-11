@@ -117,7 +117,7 @@ where
             .state
             .out_spatial_grid
             .grid_bounds()
-            .intersection(&tile_info.global_pixel_bounds());
+            .intersection(&tile_info.core_pixel_bounds());
 
         let valid_spatial_bounds = valid_pixel_bounds.map(|pb| {
             self.state
@@ -423,7 +423,7 @@ where
         accu.set_time(t_union);
         accu.set_cache_hint(accu.accu_tile.cache_hint.merged(&tile.cache_hint));
 
-        let tile_bounds = tile.tile_information().global_pixel_bounds();
+        let tile_bounds = tile.tile_information().core_pixel_bounds();
         accu.delivered_bounds = Some(
             accu.delivered_bounds
                 .map_or(tile_bounds, |b| b.extended(&tile_bounds)),
@@ -474,7 +474,7 @@ where
         .get()
         .expect("the indices are computed before the first fold with data");
 
-    let tile_bounds = tile.tile_information().global_pixel_bounds();
+    let tile_bounds = tile.tile_information().core_pixel_bounds();
     let [min_y, min_x] = tile_bounds.min_index().0;
     let [max_y, max_x] = tile_bounds.max_index().0;
     let tile_width = tile_bounds.axis_size_x();
@@ -567,7 +567,7 @@ impl<T: Pixel> FoldTileAccuMut for TileWithProjectionCoordinates<T> {
 #[cfg(test)]
 mod tests {
     use futures::StreamExt;
-    use geoengine_datatypes::raster::{TileIdx, TileSize};
+    use geoengine_datatypes::raster::{TileIdx, TileOverlap, TileSize};
     use geoengine_datatypes::{
         primitives::{BandSelection, TimeStep},
         raster::{
@@ -605,6 +605,7 @@ mod tests {
                     .into(),
                 properties: Default::default(),
                 cache_hint: CacheHint::no_cache(),
+                overlap: TileOverlap::zero(),
             },
             RasterTile2D {
                 time: TimeInterval::new_unchecked(0, 5),
@@ -614,6 +615,7 @@ mod tests {
                 grid_array: Grid::new([2, 2].into(), vec![7, 8, 9, 10]).unwrap().into(),
                 properties: Default::default(),
                 cache_hint: CacheHint::no_cache(),
+                overlap: TileOverlap::zero(),
             },
             RasterTile2D {
                 time: TimeInterval::new_unchecked(5, 10),
@@ -625,6 +627,7 @@ mod tests {
                     .into(),
                 properties: Default::default(),
                 cache_hint: CacheHint::no_cache(),
+                overlap: TileOverlap::zero(),
             },
             RasterTile2D {
                 time: TimeInterval::new_unchecked(5, 10),
@@ -636,6 +639,7 @@ mod tests {
                     .into(),
                 properties: Default::default(),
                 cache_hint: CacheHint::no_cache(),
+                overlap: TileOverlap::zero(),
             },
         ];
 
@@ -724,6 +728,7 @@ mod tests {
 
         let tile = |x: isize, values: Vec<u8>| RasterTile2D {
             time: TimeInterval::new_unchecked(0, 5),
+            overlap: TileOverlap::zero(),
             tile_position: TileIdx::new_y_x(-1, x),
             band: 0,
             global_geo_transform: TestDefault::test_default(),
@@ -850,6 +855,7 @@ mod tests {
             grid_array: Grid::new([2, 2].into(), values).unwrap().into(),
             properties: Default::default(),
             cache_hint: CacheHint::no_cache(),
+            overlap: TileOverlap::zero(),
         };
         let data = vec![
             tile(0, 0, vec![1, 2, 3, 4]),
@@ -972,6 +978,7 @@ mod tests {
             grid_array: Grid::new([2, 2].into(), values).unwrap().into(),
             properties: Default::default(),
             cache_hint: CacheHint::no_cache(),
+            overlap: TileOverlap::zero(),
         };
         let data = vec![tile(0, vec![1, 2, 3, 4]), tile(1, vec![5, 6, 7, 8])];
 
@@ -1067,6 +1074,7 @@ mod tests {
             grid_array: Grid::new([2, 2].into(), vec![2, 5, 4, 7]).unwrap().into(),
             properties: Default::default(),
             cache_hint: CacheHint::no_cache(),
+            overlap: TileOverlap::zero(),
         };
         assert_eq_two_list_of_tiles_u8(&[expected], &res, false);
     }

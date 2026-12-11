@@ -239,7 +239,7 @@ impl TileSpans {
         projection: &KernelProjection,
         pool: &ThreadPool,
     ) -> Result<Self> {
-        let [min_y, min_x] = tile_info.global_pixel_bounds().min_index().0;
+        let [min_y, min_x] = tile_info.core_pixel_bounds().min_index().0;
         let [height, width] = [
             tile_info.tile_size.axis_size_y(),
             tile_info.tile_size.axis_size_x(),
@@ -415,7 +415,7 @@ impl KernelProjection {
             .grids
             .out_spatial_grid
             .grid_bounds()
-            .intersection(&tile_info.global_pixel_bounds())
+            .intersection(&tile_info.core_pixel_bounds())
         else {
             return Ok(None);
         };
@@ -1057,7 +1057,7 @@ impl<'a, P: Pixel> SubQueryTileAggregator<'a, P> for WarpKernelSubQuery<P> {
                 Some(projection) => TileSpans::projected(kernel, &tile_info, &projection, &pool)?,
                 None => TileSpans::separable(
                     kernel,
-                    &tile_info.global_pixel_bounds(),
+                    &tile_info.core_pixel_bounds(),
                     &output_geo_transform,
                     &input_geo_transform,
                 ),
@@ -1085,7 +1085,7 @@ impl<'a, P: Pixel> SubQueryTileAggregator<'a, P> for WarpKernelSubQuery<P> {
             None => {
                 let TileSpans::Separable { y, x } = TileSpans::separable(
                     self.kernel,
-                    &tile_info.global_pixel_bounds(),
+                    &tile_info.core_pixel_bounds(),
                     &self.output_geo_transform,
                     &self.input_geo_transform,
                 ) else {
@@ -1243,7 +1243,7 @@ struct InputTile<'a, P: Pixel> {
 
 impl<'a, P: Pixel> InputTile<'a, P> {
     fn new(tile: &'a RasterTile2D<P>) -> Self {
-        let bounds = tile.tile_information().global_pixel_bounds();
+        let bounds = tile.tile_information().core_pixel_bounds();
         Self {
             grid: match &tile.grid_array {
                 GridOrEmpty::Grid(grid) => Some(grid),
@@ -1645,7 +1645,7 @@ mod tests {
         );
         let spans = TileSpans::separable(
             WarpKernel::Mode,
-            &out_tile.global_pixel_bounds(),
+            &out_tile.core_pixel_bounds(),
             &out_geo_transform,
             &GeoTransform::test_default(),
         );

@@ -13,8 +13,8 @@ use futures::TryStreamExt;
 use geoengine_datatypes::{
     primitives::{BandSelection, CacheHint, RasterQueryRectangle, TimeInterval, TimeStep},
     raster::{
-        EmptyGrid2D, GeoTransform, Grid2D, GridBoundingBox2D, GridShape2D, RasterDataType,
-        RasterTile2D, RenameBands, TileIdx, TileSize,
+        EmptyGrid2D, GeoTransform, Grid2D, GridBoundingBox2D, GridBounds, GridShape2D, GridSize,
+        RasterDataType, RasterTile2D, RenameBands, TileIdx, TileOverlap, TileSize,
     },
     spatial_reference::SpatialReference,
     util::test::TestDefault,
@@ -58,6 +58,7 @@ pub(crate) fn tile_in(
     RasterTile2D {
         time,
         tile_position: TileIdx::new_y_x(-1, tile_x),
+        overlap: TileOverlap::zero(),
         band,
         global_geo_transform: TestDefault::test_default(),
         grid_array: if has_data {
@@ -252,9 +253,10 @@ pub(crate) fn assert_data_within_footprints(tiles: &[RasterTile2D<u8>], footprin
             .iter()
             .find(|footprint| footprint.time == tile.time)
             .expect("every time step of the data has a footprint");
-        let upper_left = tile.tile_information().global_upper_left_pixel_idx();
-        let [y_min, x_min] = upper_left.inner();
-        let width = tile.tile_information().tile_size.axis_size_x();
+        // the grid of a tile holds its overlap too
+        let bounds = tile.tile_information().total_pixel_bounds();
+        let [y_min, x_min] = bounds.min_index().0;
+        let width = bounds.axis_size_x();
         let materialized = tile.clone().into_materialized_tile();
         for (index, _) in materialized
             .grid_array
