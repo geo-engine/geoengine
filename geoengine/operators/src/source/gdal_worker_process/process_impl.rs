@@ -60,43 +60,48 @@ const GDAL_RETRY_EXPONENTIAL_BACKOFF_FACTOR: f64 = 2.;
 /// Returns a reference to the cached `gdalsource-process` path.
 /// The detection logic runs exactly once on the very first call.
 fn get_gdalsource_path() -> &'static Path {
-    GDALSOURCE_PROCESS_PATH.get_or_init(|| {
-        // 1. Try the environment variable path first
-        if let Ok(env_path) = env::var("GDALSOURCE_PROCESS_PATH")
-            && !env_path.is_empty()
-        {
-            let path = PathBuf::from(env_path);
-            if path.is_file() {
-                tracing::debug!(
-                    "Using gdalsource-process path from environment variable: {}",
-                    path.display()
-                );
-                return path;
-            }
+    GDALSOURCE_PROCESS_PATH
+        .get_or_init(|| sibling_binary_path("gdalsource-process", "GDALSOURCE_PROCESS_PATH"))
+}
+
+/// Resolves the path of a helper binary: the file in `env_var` if it exists,
+/// otherwise the executable `name` next to the current executable or in one of its ancestors.
+pub fn sibling_binary_path(name: &str, env_var: &str) -> PathBuf {
+    // 1. Try the environment variable path first
+    if let Ok(env_path) = env::var(env_var)
+        && !env_path.is_empty()
+    {
+        let path = PathBuf::from(env_path);
+        if path.is_file() {
+            tracing::debug!(
+                "Using {name} path from environment variable: {}",
+                path.display()
+            );
+            return path;
         }
+    }
 
-        // 2. Fallback detection logic
-        let mut exe_dir = env::current_exe()
-            .unwrap_or_else(|_| env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+    // 2. Fallback detection logic
+    let mut exe_dir = env::current_exe()
+        .unwrap_or_else(|_| env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
 
-        if exe_dir.is_file() {
-            exe_dir.pop();
-        }
+    if exe_dir.is_file() {
+        exe_dir.pop();
+    }
 
-        let binary_name = format!("gdalsource-process{}", std::env::consts::EXE_SUFFIX);
+    let binary_name = format!("{name}{}", std::env::consts::EXE_SUFFIX);
 
-        // A server binary has the worker as a sibling. Test binaries run from a subdirectory of
-        // the profile directory that holds the worker: `deps/` or `build/<package>/<hash>/out/`.
-        let path = exe_dir
-            .ancestors()
-            .map(|dir| dir.join(&binary_name))
-            .find(|path| path.is_file())
-            .unwrap_or_else(|| exe_dir.join(&binary_name));
+    // A server binary has the helper as a sibling. Test binaries run from a subdirectory of
+    // the profile directory that holds the helper: `deps/` or `build/<package>/<hash>/out/`.
+    let path = exe_dir
+        .ancestors()
+        .map(|dir| dir.join(&binary_name))
+        .find(|path| path.is_file())
+        .unwrap_or_else(|| exe_dir.join(&binary_name));
 
-        tracing::debug!("Detected gdalsource-process path: {}", path.display());
+    tracing::debug!("Detected {name} path: {}", path.display());
 
-        path
-    })
+    path
 }
 
 pub struct ChildProcessGuard {
@@ -286,12 +291,25 @@ impl Default for OpenTelemetryConfig {
 pub fn spawn_ipc_server_process<S, R>(
     worker_config: &WorkerConfig,
 ) -> Result<(ChildProcessGuard, IpcSender<S>, IpcReceiver<R>), IpcProcessError> {
+    spawn_ipc_process(get_gdalsource_path(), worker_config)
+}
+
+/// Spawns the helper binary `exe_path` and establishes the IPC channels with it,
+/// like [`spawn_ipc_server_process`] does for the `gdalsource-process`.
+///
+/// # Errors
+/// Returns an `IpcProcessError` if the process fails to start, or if the IPC channels fail to establish communication.
+///
+/// # Panics
+/// Panics if the `WorkerConfig` cannot be serialized, which should not happen.
+pub fn spawn_ipc_process<S, R>(
+    exe_path: &Path,
+    worker_config: &WorkerConfig,
+) -> Result<(ChildProcessGuard, IpcSender<S>, IpcReceiver<R>), IpcProcessError> {
     let (server, token) = ipc::IpcOneShotServer::<(IpcSender<S>, IpcReceiver<R>)>::new()
         .map_err(IpcProcessError::from)?;
 
     tracing::debug!("spawn_ipc_server token: {}", token);
-
-    let exe_path = get_gdalsource_path();
 
     let config_json =
         serde_json::to_string(worker_config).expect("WorkerConfig should always serialize");
