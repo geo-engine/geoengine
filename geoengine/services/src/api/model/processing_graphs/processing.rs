@@ -730,6 +730,7 @@ pub struct ReTile {
 pub struct ReTileParameters {
     /// Override the output tile size.
     /// If `None`, the configured default tile size is used.
+    #[schema(examples(json!([1024, 1024])))]
     pub tile_size: Option<crate::api::model::datatypes::TileSize>,
 }
 
