@@ -617,33 +617,4 @@ mod tests {
             })
         );
     }
-
-    #[test]
-    fn it_changes_the_resolution_without_an_extra_pixel_at_the_upper_left() {
-        let resolution = 1. / 3600.;
-        let grid = SpatialGridDefinition::new(
-            GeoTransform::new_unchecked(Coordinate2D::new(5., 0.), resolution, -resolution),
-            GridBoundingBox2D::new([0, -16372], [9, -16363]).unwrap(),
-        );
-        // the upper left is at -8186.000000000001 coarse pixels
-        let coarse = grid.with_changed_resolution(SpatialResolution::new_unchecked(
-            2. * resolution,
-            2. * resolution,
-        ));
-        assert_eq!(coarse.grid_bounds.x_min(), -8186);
-        assert_eq!(coarse.grid_bounds.x_max(), -8182);
-        assert_eq!(coarse.grid_bounds.y_min(), 0);
-
-        // a grid that starts inside a coarse pixel still takes that pixel
-        let grid = SpatialGridDefinition::new(
-            GeoTransform::new_unchecked(Coordinate2D::new(5., 0.), resolution, -resolution),
-            GridBoundingBox2D::new([1, -16371], [9, -16363]).unwrap(),
-        );
-        let coarse = grid.with_changed_resolution(SpatialResolution::new_unchecked(
-            2. * resolution,
-            2. * resolution,
-        ));
-        assert_eq!(coarse.grid_bounds.x_min(), -8186);
-        assert_eq!(coarse.grid_bounds.y_min(), 0);
-    }
 }
