@@ -7,7 +7,7 @@ use geoengine_datatypes::{
 };
 pub use metadata::{
     MlModelInputNoDataHandling, MlModelLoadingInfo, MlModelMetadata, MlModelOutputNoDataHandling,
-    ModelTiling,
+    ModelTiling, ensure_at_most_max_tile_size,
 };
 use ort::value::TensorElementType;
 use snafu::Snafu;
@@ -113,6 +113,10 @@ pub enum MachineLearningError {
         overlap: [u32; 2],
         input_shape: MlTensorShape3D,
     },
+    #[snafu(display(
+        "The model shape {shape:?} has more than {max} rows or columns, the largest tile size."
+    ))]
+    ModelShapeTooLarge { shape: MlTensorShape3D, max: usize },
     #[snafu(display("A detection model may have at most 256 classes, found {num_classes}."))]
     TooManyDetectionClasses { num_classes: u32 },
     #[snafu(display(

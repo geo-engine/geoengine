@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use geoengine_datatypes::{
     machine_learning::MlTensorShape3D,
-    raster::{RasterDataType, TileSize},
+    raster::{MAX_TILE_SIZE_AXIS, RasterDataType, TileSize},
 };
 use postgres_types::{FromSql, ToSql};
 
@@ -103,6 +103,9 @@ impl MlModelMetadata {
         tile_size: Option<TileSize>,
         input_tile_size: TileSize,
     ) -> Result<ModelTiling, MachineLearningError> {
+        ensure_at_most_max_tile_size(self.input_shape)?;
+        ensure_at_most_max_tile_size(self.output_shape)?;
+
         if self.input_is_single_pixel() && self.output_is_single_pixel() {
             return Ok(ModelTiling {
                 tile: tile_size.unwrap_or(input_tile_size),
@@ -143,6 +146,18 @@ impl MlModelMetadata {
             _ => Err(error()),
         }
     }
+}
+
+/// Rejects a model shape with more rows or columns than the largest tile: a model file must not
+/// make a query allocate huge grids.
+pub fn ensure_at_most_max_tile_size(shape: MlTensorShape3D) -> Result<(), MachineLearningError> {
+    if shape.y as usize > MAX_TILE_SIZE_AXIS || shape.x as usize > MAX_TILE_SIZE_AXIS {
+        return Err(MachineLearningError::ModelShapeTooLarge {
+            shape,
+            max: MAX_TILE_SIZE_AXIS,
+        });
+    }
+    Ok(())
 }
 
 /// How a model is applied to a raster, see [`MlModelMetadata::tiling`].
@@ -199,6 +214,15 @@ mod tests {
     fn it_applies_per_pixel_models_to_tiles() {
         assert_eq!(tiling(1, 1, None).unwrap(), (7, 0, 0));
         assert_eq!(tiling(1, 1, Some(4)).unwrap(), (4, 0, 0));
+    }
+
+    #[test]
+    fn it_rejects_models_larger_than_the_largest_tile() {
+        // the input of 5000 would be read around tiles of 4096
+        assert!(tiling(5000, 4096, None).is_err());
+        // the output of 5000 would be cropped to tiles of 4096
+        assert!(tiling(4096, 5000, Some(4096)).is_err());
+        assert!(tiling(4096, 4096, None).is_ok());
     }
 
     #[test]

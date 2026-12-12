@@ -30,6 +30,7 @@ use crate::error;
 use crate::machine_learning::{
     MlModelLoadingInfo,
     detection_decoder::{BoxFormat, Detection, DetectionDecoder, YoloBoxesDecoder, nms},
+    ensure_at_most_max_tile_size,
     error::{
         InputResolutionMismatch, InputTypeMismatch, InvalidDetectionOverlap, Ort,
         TooManyDetectionClasses, UnsupportedDetectionOutputShape,
@@ -126,6 +127,7 @@ impl VectorOperator for OnnxObjectDetection {
         let in_descriptor = source.result_descriptor();
         let model_loading_info = context.ml_model_loading_info(&params.model).await?;
         let metadata = &model_loading_info.metadata;
+        ensure_at_most_max_tile_size(metadata.input_shape)?;
 
         // the cores between the overlaps must not be empty
         let core = TileSize::new(
@@ -1075,6 +1077,23 @@ mod window_tests {
         }
         .typed()
         .initialize(ProcessingGraphOperatorPath::initialize_root(), &exe_ctx(4))
+        .await;
+        assert!(result.is_err());
+    }
+
+    #[tokio::test]
+    async fn it_rejects_models_larger_than_the_largest_tile() {
+        let mut exe_ctx = exe_ctx(4);
+        let model = exe_ctx.ml_models.get_mut(&model_name()).unwrap();
+        model.metadata.input_shape = MlTensorShape3D::new_y_x_bands(5000, 5000, 1);
+        let result = OnnxObjectDetection {
+            params: params(0),
+            sources: SingleRasterSource {
+                raster: objects(&[t0()], &[]),
+            },
+        }
+        .typed()
+        .initialize(ProcessingGraphOperatorPath::initialize_root(), &exe_ctx)
         .await;
         assert!(result.is_err());
     }

@@ -11,6 +11,10 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use std::num::NonZeroUsize;
 
+/// The largest tile size accepted from API users and models, per axis.
+/// Larger tiles let a single request allocate huge grids.
+pub const MAX_TILE_SIZE_AXIS: usize = 4096;
+
 /// A tile size in pixels — distinguishes tile dimensions from pixel coordinates.
 /// Both axes are always non-zero, which is enforced by their type.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

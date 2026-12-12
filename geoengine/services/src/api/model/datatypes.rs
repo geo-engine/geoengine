@@ -2579,9 +2579,7 @@ mod tests {
     }
 }
 
-/// The largest tile size accepted from API users, per axis.
-/// Larger tiles let a single request allocate huge grids.
-pub const MAX_TILE_SIZE_AXIS: usize = 4096;
+pub use geoengine_datatypes::raster::MAX_TILE_SIZE_AXIS;
 
 /// The smallest tile size accepted from API users, per axis.
 /// Smaller tiles make one sub-query per tiny tile, e.g. in `ReTile`, each reading a whole input tile.

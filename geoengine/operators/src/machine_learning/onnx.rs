@@ -2044,6 +2044,33 @@ pub(crate) mod window_tests {
     }
 
     #[tokio::test]
+    async fn it_rejects_models_larger_than_the_largest_tile_at_registration() {
+        // `test_huge.onnx` declares [1, 5000, 5000, 1]: one run would allocate 100 MB per window
+        let model = MlModelLoadingInfo {
+            storage_path: test_data!("ml/onnx/test_huge.onnx").to_owned(),
+            metadata: MlModelMetadata {
+                input_type: RasterDataType::F32,
+                output_type: RasterDataType::F32,
+                input_shape: MlTensorShape3D::new_y_x_bands(5000, 5000, 1),
+                output_shape: MlTensorShape3D::new_y_x_bands(5000, 5000, 1),
+                input_no_data_handling: MlModelInputNoDataHandling::SkipIfNoData,
+                output_no_data_handling: MlModelOutputNoDataHandling::NanIsNoData,
+                resolution_independent: false,
+            },
+        };
+        let session = crate::machine_learning::onnx_util::load_onnx_model_from_loading_info(
+            test_ort_environment().get().await.unwrap(),
+            &model,
+        )
+        .unwrap();
+        let result = crate::machine_learning::onnx_util::check_onnx_model_matches_metadata(
+            &session,
+            &model.metadata,
+        );
+        assert!(result.is_err());
+    }
+
+    #[tokio::test]
     async fn it_runs_on_overview_levels_only_if_resolution_independent() {
         use crate::source::{GdalSource, GdalSourceParameters};
         use crate::util::gdal::add_ndvi_dataset;

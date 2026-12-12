@@ -1,6 +1,6 @@
 use crate::engine::{BoxRasterQueryProcessor, QueryContext};
 use crate::machine_learning::{
-    MachineLearningError, MlModelLoadingInfo, MlModelMetadata,
+    MachineLearningError, MlModelLoadingInfo, MlModelMetadata, ensure_at_most_max_tile_size,
     error::{
         InvalidOutputType, MetadataModelInputShapeMismatch, MetadataModelInputTypeMismatch,
         MetadataModelOutputShapeMismatch, MultipleInputsNotSupported, Ort,
@@ -216,6 +216,8 @@ pub fn check_onnx_model_matches_metadata(
     session: &Session,
     model_metadata: &MlModelMetadata,
 ) -> Result<(), MachineLearningError> {
+    // the output of a detection model is a list of candidates, not a raster: the operators check it
+    ensure_at_most_max_tile_size(model_metadata.input_shape)?;
     check_onnx_model_input_matches_metadata(
         session,
         model_metadata.input_shape,
