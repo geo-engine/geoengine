@@ -603,10 +603,11 @@ impl<O: InitializedRasterOperator> InitializedRasterOperator for InitializedWarp
         let in_descriptor = self.source.result_descriptor();
         let out_data_type = self.result_descriptor.data_type;
 
-        // the same grid: nothing to warp
+        // the same grid and tile size: nothing to warp
         if !self.reproject
             && in_descriptor.spatial_grid.as_parts().1
                 == self.result_descriptor.spatial_grid.as_parts().1
+            && in_descriptor.spatial_grid.tile_size == self.result_descriptor.spatial_grid.tile_size
         {
             return Ok(converted_processor(
                 source,
@@ -1095,6 +1096,64 @@ mod tests {
         .await;
 
         assert_raster_tiles_eq_ascii(&tiles, &input());
+    }
+
+    /// Defensive: no `Warp` today has the grid of its input with another tile size (the service
+    /// `Warp` of `AdaptToGrid` only exists for another grid), but one would re-tile, not forward.
+    #[tokio::test]
+    async fn it_re_tiles_the_source_on_the_same_grid_with_another_tile_size() {
+        let exe_ctx = mock_exe_ctx();
+        let source = input()
+            .mock_raster_source::<u8>()
+            .typed()
+            .initialize(ProcessingGraphOperatorPath::initialize_root(), &exe_ctx)
+            .await
+            .unwrap();
+        let tile_size = TileSize::new_unchecked(2, 2);
+        let out_grid = source
+            .result_descriptor()
+            .spatial_grid
+            .with_tile_size(tile_size);
+        let params = resample_params(SpatialResolution::new_unchecked(1., 1.));
+        let warp = InitializedWarp::with_output_grid(
+            WarpOrigin {
+                name: CanonicOperatorName::from(&Warp {
+                    params,
+                    sources: SingleRasterSource {
+                        raster: input().mock_raster_source::<u8>().typed(),
+                    },
+                }),
+                path: ProcessingGraphOperatorPath::initialize_root(),
+                operator_name: Warp::TYPE_NAME,
+                always_reproject: false,
+            },
+            source,
+            params,
+            out_grid,
+            &exe_ctx,
+        )
+        .unwrap();
+
+        let processor = warp.query_processor().unwrap().get_u8().unwrap();
+        let tiles: Vec<_> = processor
+            .raster_query(
+                RasterQueryRectangle::new(
+                    out_grid.as_parts().1.grid_bounds(),
+                    TimeInterval::new_unchecked(0, 10),
+                    BandSelection::first(),
+                ),
+                &exe_ctx.mock_query_context(TestDefault::test_default()),
+            )
+            .await
+            .unwrap()
+            .map(Result::unwrap)
+            .collect()
+            .await;
+
+        assert_eq!(tiles.len(), 9);
+        for tile in &tiles {
+            assert_eq!(tile.tile_information().tile_size, tile_size);
+        }
     }
 
     /// 2014-04-01 of the NDVI test data
