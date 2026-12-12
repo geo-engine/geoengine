@@ -174,7 +174,8 @@ mod tests {
     use actix_web_httpauth::headers::authorization::Bearer;
     use geoengine_datatypes::{machine_learning::MlTensorShape3D, raster::RasterDataType};
     use geoengine_operators::machine_learning::{
-        MlModelInputNoDataHandling, MlModelMetadata, MlModelOutputNoDataHandling,
+        MlModelInputDimOrder, MlModelInputNoDataHandling, MlModelMetadata,
+        MlModelOutputNoDataHandling,
     };
     use tokio_postgres::NoTls;
 
@@ -256,5 +257,83 @@ mod tests {
         let res_model: MlModel = test::read_body_json(res).await;
 
         assert_eq!(model, res_model.into());
+    }
+
+    #[ge_context::test]
+    async fn it_uploads_models_with_the_bands_first(app_ctx: PostgresContext<NoTls>) {
+        let mut test_data = TestDataUploads::default(); // remember created folder and remove them on drop
+
+        let session = app_ctx.create_anonymous_session().await.unwrap();
+        let session_id = session.id();
+
+        // input `[batch, 2, -1, -1]`, output `[batch, 1, -1, -1]`
+        let body = vec![(
+            "model.onnx",
+            include_bytes!("../../../../test_data/ml/onnx/test_bands_first_difference.onnx"),
+        )];
+        let req = test::TestRequest::post()
+            .uri("/upload")
+            .append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())))
+            .set_multipart(body);
+        let res = send_test_request(req, app_ctx.clone()).await;
+        assert_eq!(res.status(), 200);
+        let upload: IdResponse<UploadId> = test::read_body_json(res).await;
+        test_data.uploads.push(upload.id);
+
+        let model = |name: &str, input_dim_order| crate::machine_learning::MlModel {
+            name: MlModelName::try_new(Some(session.user.id.to_string()), name).unwrap(),
+            display_name: "Bands First".to_string(),
+            description: "Band 0 minus band 1".to_string(),
+            upload: upload.id,
+            file_name: "model.onnx".to_string(),
+            metadata: MlModelMetadata {
+                input_type: RasterDataType::F32,
+                output_type: RasterDataType::F32,
+                // the tile size, since the model's height and width are dynamic
+                input_shape: MlTensorShape3D::new_y_x_bands(512, 512, 2),
+                output_shape: MlTensorShape3D::new_y_x_bands(512, 512, 1),
+                input_no_data_handling: MlModelInputNoDataHandling::SkipIfNoData,
+                output_no_data_handling: MlModelOutputNoDataHandling::NanIsNoData,
+                output_measurement: Default::default(),
+                input_dim_order,
+            },
+        };
+        let add = |model: crate::machine_learning::MlModel| {
+            let api_model: MlModel = model.into();
+            test::TestRequest::post()
+                .uri("/ml/models")
+                .append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())))
+                .set_json(&api_model)
+        };
+
+        let res = send_test_request(
+            add(model("bands_last", MlModelInputDimOrder::BandsLast)),
+            app_ctx.clone(),
+        )
+        .await;
+        assert_eq!(res.status(), 400);
+        let error: serde_json::Value = test::read_body_json(res).await;
+        assert!(
+            error["message"]
+                .as_str()
+                .unwrap()
+                .contains("do not fit the metadata input shape"),
+            "{error}"
+        );
+
+        let bands_first = model("bands_first", MlModelInputDimOrder::BandsFirst);
+        let res = send_test_request(add(bands_first.clone()), app_ctx.clone()).await;
+        assert_eq!(res.status(), 200);
+
+        let req = test::TestRequest::get()
+            .uri(&format!(
+                "/ml/models/{}",
+                MlModel::from(bands_first.clone()).name
+            ))
+            .append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())));
+        let res = send_test_request(req, app_ctx).await;
+        assert_eq!(res.status(), 200);
+        let res_model: MlModel = test::read_body_json(res).await;
+        assert_eq!(bands_first, res_model.into());
     }
 }
