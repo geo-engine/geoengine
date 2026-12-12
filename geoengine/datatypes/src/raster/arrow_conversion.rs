@@ -1,4 +1,7 @@
-use super::{Grid2D, GridOrEmpty, GridOrEmpty2D, GridSize, Pixel, RasterTile2D, TypedGrid2D};
+use super::{
+    Grid2D, GridBoundingBox2D, GridBounds, GridOrEmpty, GridOrEmpty2D, GridSize, Pixel,
+    RasterTile2D, TypedGrid2D,
+};
 use crate::{raster::RasterDataType, spatial_reference::SpatialReferenceOption, util::Result};
 use arrow::{
     array::{Array, ArrayRef, PrimitiveBuilder},
@@ -18,12 +21,27 @@ pub const Y_SIZE_KEY: &str = "ySize";
 pub const TIME_KEY: &str = "time";
 pub const SPATIAL_REF_KEY: &str = "spatialReference";
 pub const BAND_KEY: &str = "band";
+/// The tile's pixels on the tiling grid, as a `GridBoundingBox2D` of the API
+pub const PIXEL_BOUNDS_KEY: &str = "pixelBounds";
+/// The query's pixels on the same grid as `PIXEL_BOUNDS_KEY`
+pub const QUERY_PIXEL_BOUNDS_KEY: &str = "queryPixelBounds";
+
+fn grid_bounds_json(bounds: GridBoundingBox2D) -> String {
+    let [min_y, min_x] = *bounds.min_index().inner();
+    let [max_y, max_x] = *bounds.max_index().inner();
+    serde_json::json!({
+        "topLeftIdx": {"xIdx": min_x, "yIdx": min_y},
+        "bottomRightIdx": {"xIdx": max_x, "yIdx": max_y},
+    })
+    .to_string()
+}
 
 pub fn raster_tile_2d_to_arrow_ipc_file<P: Pixel>(
     tile: RasterTile2D<P>,
     spatial_ref: SpatialReferenceOption,
+    query_bounds: GridBoundingBox2D,
 ) -> Result<Vec<u8>> {
-    let record_batch = raster_tile_2d_to_arrow_record_batch(tile, spatial_ref)?;
+    let record_batch = raster_tile_2d_to_arrow_record_batch(tile, spatial_ref, query_bounds)?;
 
     let mut file_writer = FileWriter::try_new_with_options(
         Vec::new(),
@@ -39,8 +57,17 @@ pub fn raster_tile_2d_to_arrow_ipc_file<P: Pixel>(
 fn raster_tile_2d_to_arrow_record_batch<P: Pixel>(
     tile: RasterTile2D<P>,
     spatial_ref: SpatialReferenceOption,
+    query_bounds: GridBoundingBox2D,
 ) -> Result<RecordBatch> {
     let metadata: HashMap<String, String> = [
+        (
+            PIXEL_BOUNDS_KEY.to_string(),
+            grid_bounds_json(tile.tile_information().global_pixel_bounds()),
+        ),
+        (
+            QUERY_PIXEL_BOUNDS_KEY.to_string(),
+            grid_bounds_json(query_bounds),
+        ),
         (
             GEO_TRANSFORM_KEY.to_string(),
             serde_json::to_string(&tile.tile_geo_transform()).unwrap_or_default(),
@@ -237,7 +264,7 @@ mod tests {
             TimeInterval::default(),
             TileInformation {
                 global_geo_transform: TestDefault::test_default(),
-                global_tile_position: [0, 0].into(),
+                global_tile_position: [1, 1].into(),
                 tile_size_in_pixels: [3, 2].into(),
             },
             0,
@@ -247,9 +274,12 @@ mod tests {
             CacheHint::no_cache(),
         );
 
-        let bytes =
-            raster_tile_2d_to_arrow_ipc_file(raster_tile, SpatialReference::epsg_4326().into())
-                .unwrap();
+        let bytes = raster_tile_2d_to_arrow_ipc_file(
+            raster_tile,
+            SpatialReference::epsg_4326().into(),
+            GridBoundingBox2D::new([4, 1], [9, 2]).unwrap(),
+        )
+        .unwrap();
 
         let mut reader = FileReader::try_new(std::io::Cursor::new(bytes), None).unwrap();
         let schema = reader.schema();
@@ -257,7 +287,7 @@ mod tests {
         assert_eq!(
             serde_json::from_str::<serde_json::Value>(&schema.metadata()[GEO_TRANSFORM_KEY])
                 .unwrap(),
-            serde_json::json!({"originCoordinate":{"x":0.0,"y":0.0}, "xPixelSize": 1., "yPixelSize": -1.})
+            serde_json::json!({"originCoordinate":{"x":2.0,"y":-3.0}, "xPixelSize": 1., "yPixelSize": -1.})
         );
         assert_eq!(schema.metadata()[X_SIZE_KEY], "2");
         assert_eq!(schema.metadata()[Y_SIZE_KEY], "3");
@@ -266,6 +296,17 @@ mod tests {
             "{\"start\":-8334601228800000,\"end\":8210266876799999}"
         );
         assert_eq!(schema.metadata()[SPATIAL_REF_KEY], "EPSG:4326");
+        // the tile has the pixels 3..=5 × 2..=3, the query sticks out of it
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&schema.metadata()[PIXEL_BOUNDS_KEY])
+                .unwrap(),
+            serde_json::json!({"topLeftIdx": {"xIdx": 2, "yIdx": 3}, "bottomRightIdx": {"xIdx": 3, "yIdx": 5}})
+        );
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&schema.metadata()[QUERY_PIXEL_BOUNDS_KEY])
+                .unwrap(),
+            serde_json::json!({"topLeftIdx": {"xIdx": 1, "yIdx": 4}, "bottomRightIdx": {"xIdx": 2, "yIdx": 9}})
+        );
 
         let data = reader.next().unwrap().unwrap();
 
@@ -296,9 +337,12 @@ mod tests {
             CacheHint::no_cache(),
         );
 
-        let bytes =
-            raster_tile_2d_to_arrow_ipc_file(raster_tile, SpatialReference::epsg_4326().into())
-                .unwrap();
+        let bytes = raster_tile_2d_to_arrow_ipc_file(
+            raster_tile,
+            SpatialReference::epsg_4326().into(),
+            GridBoundingBox2D::new([4, 1], [9, 2]).unwrap(),
+        )
+        .unwrap();
 
         let mut reader = FileReader::try_new(std::io::Cursor::new(bytes), None).unwrap();
         let schema = reader.schema();
