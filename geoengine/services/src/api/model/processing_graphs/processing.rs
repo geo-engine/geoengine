@@ -2054,8 +2054,8 @@ impl TryFrom<Onnx> for OperatorsOnnx {
 /// The `OnnxObjectDetection` operator runs an object-detection model on a raster
 /// and emits the detections as polygons with a `class` and a `score` column.
 ///
-/// The model runs on windows of its input size. Neighbouring windows overlap by `overlap` pixels
-/// on each side; the centres of the windows without the overlap, the cores, tile the raster. A
+/// The model runs on windows of its input size. Each window reaches `overlap` pixels beyond its
+/// core on each side, so neighbouring windows share 2 × `overlap` pixels; the cores tile the raster. A
 /// detection is kept only by the window whose core contains the centre of its box (after clipping
 /// the box to the window), so an object in an overlap is usually reported once: two windows see
 /// different surroundings and may place its box differently, and there is no non-maximum
@@ -2124,7 +2124,8 @@ pub struct OnnxObjectDetectionParameters {
     pub conf_threshold: f32,
     /// `IoU` threshold for non-maximum suppression.
     pub iou_threshold: f32,
-    /// How far neighbouring model windows overlap on each side, in pixels `[rows, columns]`.
+    /// How far each model window reaches beyond its core on each side, in pixels `[rows, columns]`;
+    /// neighbouring windows share twice as many.
     /// Less than half the model input per axis.
     #[serde(default, skip_serializing_if = "is_zero_overlap")]
     #[schema(examples(json!([32, 32])))]

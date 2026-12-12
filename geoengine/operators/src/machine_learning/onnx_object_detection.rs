@@ -69,7 +69,8 @@ pub struct OnnxObjectDetectionParams {
     pub conf_threshold: f32,
     /// `IoU` threshold for non-maximum suppression.
     pub iou_threshold: f32,
-    /// How far neighbouring model windows overlap on each side, in pixels `[y, x]`.
+    /// How far each model window reaches beyond its core on each side, in pixels `[y, x]`;
+    /// neighbouring windows share twice as many.
     /// Less than half the model input per axis.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub overlap: [u32; 2],
@@ -98,8 +99,8 @@ impl OnnxObjectDetectionParams {
 /// Applies an object-detection ONNX model to a raster and emits the detected
 /// bounding boxes as `MultiPolygon` rectangle features.
 ///
-/// The model runs on windows of its input size. The windows overlap by `overlap` on each side;
-/// their centres, the cores, tile the source grid. A detection is kept only by the window whose
+/// The model runs on windows of its input size. Each window reaches `overlap` beyond its core on
+/// each side, so neighbours share 2 × `overlap`; the cores tile the source grid. A detection is kept only by the window whose
 /// core contains the centre of its box, so an object is usually reported once: there is no
 /// non-maximum suppression across windows, which see different surroundings.
 pub type OnnxObjectDetection = Operator<OnnxObjectDetectionParams, SingleRasterSource>;

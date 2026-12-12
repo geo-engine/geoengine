@@ -1540,8 +1540,8 @@ class OnnxObjectDetection(VectorOperator):
         """Creates a new OnnxObjectDetection operator.
 
         The model outputs raw YOLO boxes; `objectness` is `True` for YOLOv5/v6/v7 and `False` for
-        YOLOv8/v9/v10. `overlap` `(rows, columns)` is how far neighbouring model windows overlap
-        on each side.
+        YOLOv8/v9/v10. `overlap` `(rows, columns)` is how far each model window reaches beyond its
+        core on each side; neighbouring windows share twice as many pixels.
         """
         self.source = source
         self.model = model
