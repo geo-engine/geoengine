@@ -702,6 +702,10 @@ mod tests {
             coverages.push(test::read_body(res).await);
         }
 
+        assert!(
+            geoengine_datatypes::util::image_has_data(&coverages[0], ImageFormat::Tiff),
+            "the coverage of 512 has no data"
+        );
         let mut expected = tempfile::NamedTempFile::new().unwrap();
         expected.write_all(&coverages[0]).unwrap();
         assert_image_equals_with_format(expected.path(), &coverages[1], ImageFormat::Tiff);

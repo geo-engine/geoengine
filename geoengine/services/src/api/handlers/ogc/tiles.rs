@@ -1424,6 +1424,13 @@ mod tests {
                 assert_eq!(res.status(), 200, "{uri}");
                 images.push((size, actix_web::test::read_body(res).await));
             }
+            assert!(
+                geoengine_datatypes::util::image_has_data(
+                    &images[0].1,
+                    geoengine_datatypes::util::ImageFormat::Png
+                ),
+                "tile {tile}: the tile of 512 has no data"
+            );
             for (size, image) in &images[1..] {
                 assert!(image == &images[0].1, "tiles of {size}, tile {tile}");
             }
