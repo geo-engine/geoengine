@@ -737,11 +737,11 @@ class GridBoundingBox2D:
 
     @property
     def width(self) -> int:
-        return abs(self.bottom_right_idx.x_idx - self.top_left_idx.x_idx)
+        return abs(self.bottom_right_idx.x_idx - self.top_left_idx.x_idx) + 1
 
     @property
     def height(self) -> int:
-        return abs(self.top_left_idx.y_idx - self.bottom_right_idx.y_idx)
+        return abs(self.top_left_idx.y_idx - self.bottom_right_idx.y_idx) + 1
 
     def contains_idx(self, idx: GridIdx2D) -> bool:
         """Test if a `GridIdx2D` is contained by this"""
@@ -1844,10 +1844,21 @@ class GeoTransform:
         return SpatialResolution(x_resolution=abs(self.x_pixel_size), y_resolution=abs(self.y_pixel_size))
 
     def spatial_to_grid_bounds(self, bounds: SpatialPartition2D | BoundingBox2D) -> GridBoundingBox2D:
-        """Converts a BoundingBox2D or a SpatialPartition2D into a GridBoundingBox2D"""
-        ul = self.coord_to_pixel_ul(bounds.xmin, bounds.ymax)
-        rl = self.coord_to_pixel_lr(bounds.xmax, bounds.ymin)
-        return GridBoundingBox2D(top_left_idx=ul, bottom_right_idx=rl)
+        """The pixels that intersect the bounds, with the server's rule: the lower right corner is excluded"""
+        # as the server, move the lower right corner by a millionth pixel into the bounds
+        epsilon = 0.000_001
+        x_max = bounds.xmax - self.x_pixel_size * epsilon
+        y_min = bounds.ymin - self.y_pixel_size * epsilon
+        return GridBoundingBox2D(
+            top_left_idx=GridIdx2D(
+                x_idx=int(np.floor((bounds.xmin - self.x_min) / self.x_pixel_size)),
+                y_idx=int(np.floor((bounds.ymax - self.y_max) / self.y_pixel_size)),
+            ),
+            bottom_right_idx=GridIdx2D(
+                x_idx=int(np.floor((x_max - self.x_min) / self.x_pixel_size)),
+                y_idx=int(np.floor((y_min - self.y_max) / self.y_pixel_size)),
+            ),
+        )
 
     def grid_bounds_to_spatial_bounds(self, bounds: GridBoundingBox2D) -> SpatialPartition2D:
         """Converts a GridBoundingBox2D into a SpatialPartition2D"""

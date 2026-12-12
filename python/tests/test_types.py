@@ -179,6 +179,21 @@ class TypesTests(unittest.TestCase):
         self.assertEqual(grid_idx.x_idx, 5)
         self.assertEqual(grid_idx.y_idx, 10)
 
+    def test_geo_transform_spatial_to_grid_bounds(self):
+        """The pixels that intersect the bounds, as the server computes them"""
+        gt = ge.GeoTransform(x_min=-180.0, y_max=90.0, x_pixel_size=0.1, y_pixel_size=-0.1)
+
+        # bounds on pixel edges exclude the pixels starting at the lower right corner
+        bounds = gt.spatial_to_grid_bounds(ge.BoundingBox2D(-60.0, -40.0, 60.0, 40.0))
+        self.assertEqual(bounds.top_left_idx, ge.GridIdx2D(x_idx=1200, y_idx=500))
+        self.assertEqual(bounds.bottom_right_idx, ge.GridIdx2D(x_idx=2399, y_idx=1299))
+        self.assertEqual((bounds.width, bounds.height), (1200, 800))
+
+        # bounds within pixels keep them
+        bounds = gt.spatial_to_grid_bounds(ge.BoundingBox2D(-59.97, -39.97, 59.97, 39.97))
+        self.assertEqual(bounds.top_left_idx, ge.GridIdx2D(x_idx=1200, y_idx=500))
+        self.assertEqual(bounds.bottom_right_idx, ge.GridIdx2D(x_idx=2399, y_idx=1299))
+
     def test_geo_transform_pixel_to_coord(self):
         """Test the pixel to coordinate conversion of geo transforms."""
         gt = ge.GeoTransform(100.0, 200.0, 10.0, -10.0)
