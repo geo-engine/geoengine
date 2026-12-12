@@ -1,4 +1,4 @@
-import {Component, ChangeDetectionStrategy, DestroyRef, ElementRef, AfterViewChecked, inject} from '@angular/core';
+import {Component, ChangeDetectionStrategy, DestroyRef, ElementRef, afterEveryRender, inject} from '@angular/core';
 import {PanelRef} from '../panel-ref.service';
 
 /**
@@ -11,15 +11,14 @@ import {PanelRef} from '../panel-ref.service';
     changeDetection: ChangeDetectionStrategy.OnPush,
     imports: [],
 })
-export class PanelHeaderComponent implements AfterViewChecked {
+export class PanelHeaderComponent {
     private readonly elementRef = inject<ElementRef<HTMLElement>>(ElementRef);
     private readonly panelRef = inject(PanelRef);
 
     constructor() {
         inject(DestroyRef).onDestroy(() => this.panelRef.setTitle(undefined));
-    }
 
-    ngAfterViewChecked(): void {
-        this.panelRef.setTitle(this.elementRef.nativeElement.textContent ?? undefined);
+        // the text may come from bindings of the content, so it is read again after each render
+        afterEveryRender(() => this.panelRef.setTitle(this.elementRef.nativeElement.textContent ?? undefined));
     }
 }

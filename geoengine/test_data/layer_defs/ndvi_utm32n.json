@@ -1,0 +1,42 @@
+{
+  "id": "7ce0e68e-59bc-48f3-a87b-69e781018ed6",
+  "name": "NDVI UTM 32N",
+  "description": "NDVI of April 2014 over Central Europe in EPSG:32632",
+  "processingGraph": {
+    "type": "Raster",
+    "operator": {
+      "type": "GdalSource",
+      "params": {
+        "data": "ndvi_utm32n"
+      }
+    }
+  },
+  "symbology": {
+    "type": "raster",
+    "opacity": 1,
+    "rasterColorizer": {
+      "type": "singleBand",
+      "band": 0,
+      "bandColorizer": {
+        "type": "linearGradient",
+        "breakpoints": [
+          {
+            "value": 1,
+            "color": [166, 97, 26, 255]
+          },
+          {
+            "value": 128,
+            "color": [245, 245, 190, 255]
+          },
+          {
+            "value": 255,
+            "color": [26, 150, 65, 255]
+          }
+        ],
+        "noDataColor": [0, 0, 0, 0],
+        "underColor": [0, 0, 0, 0],
+        "overColor": [26, 150, 65, 255]
+      }
+    }
+  }
+}

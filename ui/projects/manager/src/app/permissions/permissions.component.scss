@@ -2,7 +2,7 @@ cdk-virtual-scroll-viewport {
     height: 100%;
 }
 
-:host .cdk-virtual-scroll-content-wrapper {
+:host ::ng-deep .cdk-virtual-scroll-content-wrapper {
     width: 100%;
 }
 

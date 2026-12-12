@@ -1,5 +1,6 @@
 @if (collapsed()) {
     <button
+        type="button"
         mat-icon-button
         [class.geoengine-primary]="isAnyActive()"
         [matMenuTriggerFor]="menu"
@@ -14,13 +15,14 @@
             @let color = button.color ? button.color() : undefined;
             @let active = isActive(button.panelConfig);
             <button
+                type="button"
                 mat-menu-item
                 [class]="color ? 'geoengine-' + color : ''"
                 [class.active]="active"
                 [attr.aria-current]="active ? 'true' : undefined"
                 (click)="button.panelConfig ? toggleComponent(button.panelConfig) : undefined"
             >
-                <ng-container *ngTemplateOutlet="buttonIcon; context: {$implicit: button}"></ng-container>
+                <ng-container *ngTemplateOutlet="buttonIcon; context: {$implicit: button}" />
                 <span class="mat-body-medium">{{ text(button.tooltip) }}</span>
             </button>
         }
@@ -33,6 +35,7 @@
             @let active = isActive(button.panelConfig);
             @if (labelled()) {
                 <button
+                    type="button"
                     mat-button
                     class="labelled-button"
                     [class]="color ? 'geoengine-' + color : ''"
@@ -45,15 +48,16 @@
                         <mat-icon>{{ text(button.icon.name) }}</mat-icon>
                     }
                     @if (button.icon.type === 'svg') {
-                        <mat-icon [svgIcon]="button.icon.name"></mat-icon>
+                        <mat-icon [svgIcon]="button.icon.name" />
                     }
                     @if (button.icon.type === 'loading') {
-                        <mat-spinner diameter="18"></mat-spinner>
+                        <mat-spinner diameter="18" />
                     }
                     {{ tooltip }}
                 </button>
             } @else {
                 <button
+                    type="button"
                     mat-icon-button
                     [class]="color ? 'geoengine-' + color : ''"
                     [attr.aria-label]="tooltip"
@@ -62,7 +66,7 @@
                     [matTooltip]="tooltip"
                     matTooltipPosition="below"
                 >
-                    <ng-container *ngTemplateOutlet="buttonIcon; context: {$implicit: button}"></ng-container>
+                    <ng-container *ngTemplateOutlet="buttonIcon; context: {$implicit: button}" />
                 </button>
             }
         }
@@ -75,9 +79,9 @@
         <mat-icon>{{ text(button.icon.name) }}</mat-icon>
     }
     @if (button.icon.type === 'svg') {
-        <mat-icon [svgIcon]="button.icon.name"></mat-icon>
+        <mat-icon [svgIcon]="button.icon.name" />
     }
     @if (button.icon.type === 'loading') {
-        <mat-spinner diameter="24"></mat-spinner>
+        <mat-spinner diameter="24" />
     }
 </ng-template>

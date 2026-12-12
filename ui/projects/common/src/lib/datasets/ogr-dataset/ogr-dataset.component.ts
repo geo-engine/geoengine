@@ -1,5 +1,5 @@
 import {CommonModule as AngularCommonModule} from '@angular/common';
-import {ChangeDetectorRef, Component, OnChanges, SimpleChanges, inject, input, ChangeDetectionStrategy} from '@angular/core';
+import {ChangeDetectorRef, Component, effect, inject, input, untracked, ChangeDetectionStrategy} from '@angular/core';
 import {FormControl, FormGroup, FormsModule, ReactiveFormsModule, Validators} from '@angular/forms';
 import {MatButtonModule} from '@angular/material/button';
 import {MatChipInputEvent, MatChipsModule} from '@angular/material/chips';
@@ -74,7 +74,7 @@ interface OgrDatasetForm {
     changeDetection: ChangeDetectionStrategy.OnPush,
     styleUrl: './ogr-dataset.component.css',
 })
-export class OgrDatasetComponent implements OnChanges {
+export class OgrDatasetComponent {
     protected datasetsService = inject(DatasetsService);
     protected uploadsService = inject(UploadsService);
     protected userService = inject(UserService);
@@ -128,25 +128,26 @@ export class OgrDatasetComponent implements OnChanges {
             errorHandling: control<OgrSourceErrorSpec>('ignore', true),
             spatialReference: control('EPSG:4326', true), // TODO: validate sref string
         });
-    }
-    ngOnChanges(changes: SimpleChanges): void {
-        const uploadId = this.uploadId();
-        if (changes.uploadId && uploadId) {
-            void this.setUpMetadataSpecification(uploadId);
-            return;
-        }
 
-        const metaData = this.metaData();
-        if (changes.metaData && metaData) {
-            this.fillMetaDataForm({
-                mainFile: metaData.loadingInfo.fileName,
-                layerName: metaData.loadingInfo.layerName,
-                metaData: metaData,
-            });
-            return;
-        }
-    }
+        // an upload to create a dataset from
+        effect(() => {
+            const uploadId = this.uploadId();
+            if (uploadId) untracked(() => void this.setUpMetadataSpecification(uploadId));
+        });
 
+        // the metadata of a dataset to edit
+        effect(() => {
+            const metaData = this.metaData();
+            if (!metaData) return;
+            untracked(() =>
+                this.fillMetaDataForm({
+                    mainFile: metaData.loadingInfo.fileName,
+                    layerName: metaData.loadingInfo.layerName,
+                    metaData: metaData,
+                }),
+            );
+        });
+    }
     changeTimeType(): void {
         const form = this.formMetaData.controls;
         const timeType = form.timeType.value;

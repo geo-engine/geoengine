@@ -2,7 +2,7 @@
 <div class="header">
     <mat-form-field subscriptSizing="dynamic">
         <mat-label>Status filter</mat-label>
-        <mat-select [(value)]="filter" (valueChange)="setFilter($event)">
+        <mat-select [value]="filter()" (valueChange)="setFilter($event)">
             <mat-option><em>No Filter</em></mat-option>
             @for (taskStatus of taskStatusOptions; track taskStatus) {
                 <mat-option [value]="taskStatus">
@@ -11,19 +11,17 @@
             }
         </mat-select>
     </mat-form-field>
-    <button mat-mini-fab (click)="refreshPage()">
+    <button type="button" mat-mini-fab (click)="refreshPage()">
         <mat-icon>refresh</mat-icon>
     </button>
 </div>
 <div class="table-container">
-    @if (isLoading) {
-        <mat-spinner></mat-spinner>
-    }
-    @if (!isLoading && !tasks.length) {
+    @if (isLoading()) {
+        <mat-spinner />
+    } @else if (!tasks().length) {
         <p class="empty">no tasks available</p>
-    }
-    @if (!isLoading && tasks.length) {
-        <table mat-table [dataSource]="tasks">
+    } @else {
+        <table mat-table [dataSource]="tasks()">
             <ng-container matColumnDef="status">
                 <th mat-header-cell *matHeaderCellDef>Status</th>
                 <td mat-cell *matCellDef="let row">{{ row.status }}</td>
@@ -87,7 +85,7 @@
                 <th mat-header-cell *matHeaderCellDef>Actions</th>
                 <td mat-cell *matCellDef="let row">
                     @if (row.status === 'running') {
-                        <button class="geoengine-tertiary" mat-flat-button (click)="abortTask(row.taskId)">
+                        <button type="button" class="geoengine-tertiary" mat-flat-button (click)="abortTask(row.taskId)">
                             <mat-icon>block</mat-icon>
                             abort
                         </button>
@@ -102,4 +100,4 @@
         </table>
     }
 </div>
-<mat-paginator [pageSize]="pageSize"> </mat-paginator>
+<mat-paginator [pageSize]="pageSize" [pageIndex]="pageIndex()" [length]="length()" (page)="changePage($event)" />

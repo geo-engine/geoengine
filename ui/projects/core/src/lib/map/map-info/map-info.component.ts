@@ -11,7 +11,6 @@ import {
     linkedSignal,
     viewChild,
 } from '@angular/core';
-import {toSignal} from '@angular/core/rxjs-interop';
 import {MatIconButton} from '@angular/material/button';
 import {MatIcon} from '@angular/material/icon';
 import {MatTooltip} from '@angular/material/tooltip';
@@ -19,10 +18,9 @@ import OlMousePosition from 'ol/control/MousePosition';
 import OlScaleLine from 'ol/control/ScaleLine';
 import {Coordinate} from 'ol/coordinate';
 import {Extent} from 'ol/extent';
-import {map} from 'rxjs';
 import {NotificationService} from '@geoengine/common';
-import {ProjectService} from '../../project/project.service';
 import {SpatialReferenceService} from '../../spatial-references/spatial-reference.service';
+import {MapState} from '../map-state';
 import {MapService} from '../map.service';
 
 /** What the map info shows next to the coordinates of the pointer: the scale line or the resolution of a pixel together with the extent */
@@ -54,7 +52,7 @@ export interface FormattedExtent {
 })
 export class MapInfoComponent {
     private readonly mapService = inject(MapService);
-    private readonly projectService = inject(ProjectService);
+    private readonly mapState = inject(MapState);
     private readonly spatialReferenceService = inject(SpatialReferenceService);
     private readonly clipboard = inject(Clipboard);
     private readonly notificationService = inject(NotificationService);
@@ -63,12 +61,11 @@ export class MapInfoComponent {
     readonly defaultMode = input<MapInfoMode>('scale');
     readonly mode = linkedSignal(() => this.defaultMode());
 
-    private readonly viewport = toSignal(this.mapService.getViewportSizeStream());
-    private readonly units = toSignal(
-        this.projectService
-            .getSpatialReferenceStream()
-            .pipe(map((spatialReference) => this.spatialReferenceService.getOlProjection(spatialReference).getUnits())),
-    );
+    private readonly viewport = this.mapService.viewportSize;
+    private readonly units = computed(() => {
+        const spatialReference = this.mapState.spatialReference();
+        return spatialReference ? this.spatialReferenceService.getOlProjection(spatialReference).getUnits() : undefined;
+    });
 
     readonly resolution = computed(() => {
         const viewport = this.viewport();

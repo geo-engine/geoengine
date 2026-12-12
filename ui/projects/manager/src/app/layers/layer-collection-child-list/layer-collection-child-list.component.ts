@@ -3,9 +3,8 @@ import {FormArray, FormControl} from '@angular/forms';
 import {MatButton} from '@angular/material/button';
 import {MatDialog} from '@angular/material/dialog';
 import {MatIcon} from '@angular/material/icon';
-import {firstValueFrom} from 'rxjs';
 import {LayerCollectionListing, LayerListing, ProviderLayerCollectionId} from '@geoengine/api-client';
-import {CollectionNavigation, ConfirmationService, LayerCollectionListComponent, LayersService, CommonModule} from '@geoengine/common';
+import {CollectionNavigation, ConfirmationService, LayerCollectionListComponent, LayersService, dialogClosed} from '@geoengine/common';
 import {AddLayerItemComponent} from '../add-layer-item/add-layer-item.component';
 import {ItemId} from '../layers.component';
 
@@ -20,7 +19,7 @@ export interface CollectionForm {
     templateUrl: './layer-collection-child-list.component.html',
     styleUrl: './layer-collection-child-list.component.scss',
     changeDetection: ChangeDetectionStrategy.OnPush,
-    imports: [CommonModule, MatButton, MatIcon],
+    imports: [MatButton, MatIcon, LayerCollectionListComponent],
 })
 export class LayerCollectionChildListComponent {
     private readonly layersService = inject(LayersService);
@@ -79,7 +78,7 @@ export class LayerCollectionChildListComponent {
             },
         });
 
-        const itemId = await firstValueFrom(dialogRef.afterClosed());
+        const itemId = await dialogClosed(dialogRef);
 
         if (!itemId) {
             return;

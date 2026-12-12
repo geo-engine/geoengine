@@ -4,55 +4,57 @@
     <mat-step completed="false">
         <ng-template matStepLabel>Upload files</ng-template>
 
-        <geoengine-drag-and-drop (selectFilesEvent)="selectedFiles = $event"></geoengine-drag-and-drop>
+        <geoengine-drag-and-drop (selectFilesEvent)="selectedFiles.set($event)" />
 
         <div class="actions">
-            <button type="button" mat-flat-button [disabled]="!selectedFiles?.length" (click)="upload()">Upload</button>
+            <button type="button" mat-flat-button [disabled]="!selectedFiles().length" (click)="upload()">Upload</button>
         </div>
-        @if (progress$ | async; as progress) {
-            <mat-progress-bar mode="determinate" [value]="progress"></mat-progress-bar>
+        @if (progress(); as progress) {
+            <mat-progress-bar mode="determinate" [value]="progress" />
         }
     </mat-step>
 
     <mat-step [stepControl]="formMetaData">
         <ng-template matStepLabel>Specify meta data</ng-template>
-        <geoengine-ogr-dataset [uploadId]="uploadId"></geoengine-ogr-dataset>
+        <geoengine-ogr-dataset [uploadId]="uploadId()" />
     </mat-step>
 
-    <mat-step [stepControl]="formNameDescription">
-        <form [formGroup]="formNameDescription" (ngSubmit)="submitCreate()">
+    <mat-step [completed]="nameDescriptionForm().valid()">
+        <form [formRoot]="nameDescriptionForm">
             <ng-template matStepLabel>Specify dataset name and description</ng-template>
             <p>
                 <mat-form-field appearance="fill">
                     <mat-label>Display Name</mat-label>
-                    <input matInput type="text" placeholder="New Dataset" formControlName="displayName" />
+                    <input matInput type="text" placeholder="New Dataset" [formField]="nameDescriptionForm.displayName" />
                 </mat-form-field>
             </p>
             <p>
                 <mat-form-field appearance="fill">
                     <mat-label>Dataset Name</mat-label>
-                    <input matInput type="text" placeholder="data_set_name" formControlName="name" />
-                    @if (userNamePrefix !== '_') {
-                        <span matTextPrefix>{{ userNamePrefix }}:</span>
+                    <input matInput type="text" placeholder="data_set_name" [formField]="nameDescriptionForm.name" />
+                    @if (userNamePrefix() !== '_') {
+                        <span matTextPrefix>{{ userNamePrefix() }}:</span>
                     }
                 </mat-form-field>
             </p>
             <p>
                 <mat-form-field appearance="fill">
                     <mat-label>Dataset Description</mat-label>
-                    <textarea matInput formControlName="description"></textarea>
+                    <textarea matInput [formField]="nameDescriptionForm.description"></textarea>
                 </mat-form-field>
             </p>
 
             <div class="actions">
-                <button type="submit" mat-flat-button [disabled]="(formNameDescription.statusChanges | async) !== 'VALID'">Create</button>
+                <button type="submit" mat-flat-button [disabled]="nameDescriptionForm().invalid() || nameDescriptionForm().submitting()">
+                    Create
+                </button>
             </div>
         </form>
     </mat-step>
     <mat-step editable="false" completed="false">
         <ng-template matStepLabel>Done</ng-template>
         <div class="actions">
-            <button mat-flat-button (click)="addToMap()">Add to map</button>
+            <button type="button" mat-flat-button (click)="addToMap()">Add to map</button>
         </div>
     </mat-step>
 </mat-stepper>

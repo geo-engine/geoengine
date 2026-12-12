@@ -10,7 +10,7 @@ import {
     TypedDataProviderDefinitionToJSON,
     WildliveDataConnectorDefinitionTypeEnum,
 } from '@geoengine/api-client';
-import {ConfirmationService, errorToText, LayersService, PermissionsService} from '@geoengine/common';
+import {ConfirmationService, LayersService, PermissionsService, GeoEngineError} from '@geoengine/common';
 import {AppConfig} from '../../app-config.service';
 import {PermissionsComponent} from '../../permissions/permissions.component';
 import {ProviderInputComponent} from '../provider-input/provider-input.component';
@@ -100,7 +100,7 @@ export class ProviderEditorComponent {
             this.provider.set(provider);
             this.updatedDefinition.set(undefined);
         } catch (e) {
-            const error = await errorToText(e, 'Unknown error while updating provider');
+            const error = await GeoEngineError.toText(e, 'Unknown error while updating provider');
             this.snackBar.open(error, 'Close');
         }
     }
@@ -117,7 +117,7 @@ export class ProviderEditorComponent {
             this.snackBar.open('Provider successfully deleted.', 'Close', {duration: this.config.DEFAULTS.SNACKBAR_DURATION});
             this.providerDeleted.emit(undefined);
         } catch (error) {
-            const errorMessage = await errorToText(error, 'Deleting provider failed.');
+            const errorMessage = await GeoEngineError.toText(error, 'Deleting provider failed.');
             this.snackBar.open(errorMessage, 'Close', {panelClass: ['error-snackbar']});
         }
     }

@@ -1,5 +1,5 @@
 <mat-card appearance="outlined" class="dropzone">
-    <input class="input-dropzone" type="file" #fileInput id="file" multiple (change)="selectFiles($any($event.target))" />
+    <input class="input-dropzone" type="file" #fileInput id="file" multiple (change)="selectFiles(fileInput)" />
     <h3>Drag and drop file here</h3>
     <h3>or</h3>
     <button class="browse-button" type="button" mat-flat-button (click)="fileInput.click()">Browse for file</button>
@@ -10,13 +10,13 @@
         @for (file of selectedFiles; track file) {
             <mat-list dense>
                 <mat-list-item>
-                    <button class="deleteIcon" mat-icon-button matListItemMeta (click)="removeFile(file)">
+                    <button type="button" class="deleteIcon" mat-icon-button matListItemMeta (click)="removeFile(file)">
                         <mat-icon>delete</mat-icon>
                     </button>
                     <span matListItemTitle>{{ file.name }}</span>
                     <span matListItemLine class="file-size">{{ formatBytes(file.size) }}</span>
                 </mat-list-item>
-                <mat-divider></mat-divider>
+                <mat-divider />
             </mat-list>
         }
     </mat-card>

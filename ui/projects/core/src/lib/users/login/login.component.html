@@ -15,7 +15,7 @@
         </form>
     }
     @case (FormStatus.Loading) {
-        <mat-spinner></mat-spinner>
+        <mat-spinner />
     }
     @case (FormStatus.LoggedIn) {
         <geoengine-panel-header>User Info</geoengine-panel-header>
@@ -32,7 +32,7 @@
             }
         </div>
         <div fxLayout="row" class="container">
-            <button mat-flat-button (click)="$event.preventDefault(); logout()" fxFlex>Logout</button>
+            <button type="button" mat-flat-button (click)="$event.preventDefault(); logout()" fxFlex>Logout</button>
         </div>
     }
 }

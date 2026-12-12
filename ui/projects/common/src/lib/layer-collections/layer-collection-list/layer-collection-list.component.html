@@ -1,6 +1,6 @@
 <cdk-virtual-scroll-viewport [itemSize]="itemSizePx" (scrolledIndexChange)="onScrolledIndexChange($event)">
     <mat-nav-list>
-        <ng-container *cdkVirtualFor="let item of source; trackBy: trackById">
+        <ng-container *cdkVirtualFor="let item of items().items(); trackBy: trackById">
             @if (item.type === 'collection') {
                 @if (collectionNavigation() === CollectionNavigation.Disabled) {
                     <mat-list-item (click)="select(item)" [class.selected]="highlightSelection() && selectedCollection === item">
@@ -32,7 +32,7 @@
                                     <p class="text-line secondary-text">{{ item.description }}</p>
                                 </div>
                             </div>
-                            <button class="button" mat-icon-button (click)="navigateToCollection(item)">
+                            <button type="button" class="button" mat-icon-button (click)="navigateToCollection(item)">
                                 <mat-icon>chevron_right</mat-icon>
                             </button>
                         </div>
@@ -46,12 +46,12 @@
                     [layer]="item"
                     (addClick)="select(item)"
                     [class.selected]="highlightSelection() && selectedLayer === item"
-                ></geoengine-layer-collection-layer>
+                />
             }
         </ng-container>
     </mat-nav-list>
 
-    @if (source?.loading$ | async) {
-        <mat-spinner [diameter]="loadingSpinnerDiameterPx()"></mat-spinner>
+    @if (items().isLoading()) {
+        <mat-spinner [diameter]="loadingSpinnerDiameterPx()" />
     }
 </cdk-virtual-scroll-viewport>

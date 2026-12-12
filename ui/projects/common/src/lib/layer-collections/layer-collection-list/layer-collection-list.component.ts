@@ -1,23 +1,21 @@
-import {DataSource} from '@angular/cdk/collections';
 import {CdkVirtualScrollViewport, CdkFixedSizeVirtualScroll, CdkVirtualForOf} from '@angular/cdk/scrolling';
-import {AsyncPipe} from '@angular/common';
 import {
     Component,
     ChangeDetectionStrategy,
-    OnChanges,
-    SimpleChanges,
     ChangeDetectorRef,
+    computed,
+    effect,
     inject,
     input,
     output,
+    signal,
+    untracked,
     viewChild,
 } from '@angular/core';
 import {MatIconButton} from '@angular/material/button';
 import {MatIcon} from '@angular/material/icon';
 import {MatNavList, MatListItem, MatListItemIcon, MatListItemTitle, MatListItemLine} from '@angular/material/list';
 import {MatProgressSpinner} from '@angular/material/progress-spinner';
-import {BehaviorSubject, EMPTY, from, Observable, range, Subject} from 'rxjs';
-import {concatMap, scan, startWith, tap} from 'rxjs/operators';
 import {
     CollectionItem as LayerCollectionItemDict,
     ProviderLayerCollectionId as ProviderLayerCollectionIdDict,
@@ -25,7 +23,10 @@ import {
     LayerCollectionListing,
 } from '@geoengine/api-client';
 import {LayoutService} from '../../layout.service';
+import {NotificationService} from '../../notification.service';
+import {GeoEngineError} from '../../util/errors';
 import {createIconDataUrl} from '../../util/icons';
+import {PagedItems} from '../../util/paged-items';
 import {LayerCollectionLayerComponent} from '../layer-collection-layer/layer-collection-layer.component';
 import {LayerCollectionSearch} from '../layer-collection.model';
 import {LayersService} from '../layers.service';
@@ -68,12 +69,13 @@ export enum CollectionNavigation {
         MatIconButton,
         LayerCollectionLayerComponent,
         MatProgressSpinner,
-        AsyncPipe,
     ],
 })
-export class LayerCollectionListComponent implements OnChanges {
+export class LayerCollectionListComponent {
     private readonly layersService = inject(LayersService);
     private readonly changeDetectorRef = inject(ChangeDetectorRef);
+    // not provided in every app
+    private readonly notificationService = inject(NotificationService, {optional: true});
 
     readonly CollectionNavigation = CollectionNavigation;
 
@@ -102,22 +104,32 @@ export class LayerCollectionListComponent implements OnChanges {
 
     readonly loadingSpinnerDiameterPx = input<number>(3 * LayoutService.remInPx);
 
-    source?: LayerCollectionItemDataSource;
+    /** Changes to load the items of the collection again */
+    private readonly refreshes = signal(0);
+
+    /** The items of the collection, loaded page by page while scrolling */
+    readonly items = computed(() => {
+        this.refreshes();
+        // cannot increase the page size, since it is limited by the server
+        return new PagedItems(collectionItemsFetcher(this.layersService, this.collection()), 20);
+    });
 
     selectedCollection?: LayerCollectionListing;
     selectedLayer?: LayerListing;
 
-    ngOnChanges(changes: SimpleChanges): void {
-        if (changes.collection) {
-            this.setUpSource();
-        }
+    constructor() {
+        effect(() => {
+            const items = this.items();
+            // the viewport has its height only after the rendering
+            untracked(() => setTimeout(() => this.load(items.loadUntil(this.calculateInitialNumberOfElements()))));
+        });
     }
 
     refreshCollection(): void {
-        this.setUpSource();
-        this.changeDetectorRef.markForCheck();
+        this.refreshes.update((refreshes) => refreshes + 1);
     }
 
+    /** Renders the items again, e.g., after one of them changed */
     refresh(): void {
         this.changeDetectorRef.markForCheck();
     }
@@ -131,7 +143,7 @@ export class LayerCollectionListComponent implements OnChanges {
 
         // only fetch when scrolled to the end
         if (end >= total) {
-            this.source?.fetchMoreData(1);
+            this.load(this.items().loadMore());
         }
     }
 
@@ -167,12 +179,10 @@ export class LayerCollectionListComponent implements OnChanges {
         this.navigateCollection.emit(item);
     }
 
-    protected setUpSource(): void {
-        this.source = new LayerCollectionItemDataSource(this.layersService, this.collection());
-
-        setTimeout(() => {
-            this.source?.init(this.calculateInitialNumberOfElements());
-        });
+    private load(loading: Promise<void>): void {
+        loading.catch(async (error: unknown) =>
+            this.notificationService?.error(await GeoEngineError.toText(error, 'Could not load the layers')),
+        );
     }
 
     protected calculateInitialNumberOfElements(): number {
@@ -184,96 +194,31 @@ export class LayerCollectionListComponent implements OnChanges {
 }
 
 /**
- * A custom data source that allows fetching datasets for a virtual scroll source.
+ * Loads a page of the items of
+ * - the root collection if `undefined`
+ * - a collection if `ProviderLayerCollectionIdDict`
+ * - a search result if `LayerCollectionSearch`
  */
-class LayerCollectionItemDataSource extends DataSource<LayerCollectionItemDict> {
-    // cannot increase this, since it is limited by the server
-    readonly scrollFetchSize = 20;
-
-    readonly loading$ = new BehaviorSubject(false);
-
-    protected nextBatch$ = new Subject<number>();
-    protected noMoreData = false;
-    protected offset = 0;
-
-    protected getCollectionItems: (offset: number, limit: number) => Promise<Array<LayerCollectionItemDict>>;
-
-    constructor(
-        protected layersService: LayersService,
-        protected collection?: ProviderLayerCollectionIdDict | LayerCollectionSearch,
-    ) {
-        super();
-
-        if (collection && 'providerId' in collection && 'collectionId' in collection) {
-            this.getCollectionItems = async (offset, limit): Promise<Array<LayerCollectionItemDict>> => {
-                const res = await layersService.getLayerCollectionItems(collection.providerId, collection.collectionId, offset, limit);
-                return res.items;
-            };
-        } else if (collection && 'type' in collection && collection.type === 'search') {
-            const search: LayerCollectionSearch = collection;
-            this.getCollectionItems = async (offset, limit): Promise<Array<LayerCollectionItemDict>> => {
-                const res = await layersService.search({
-                    provider: search.id.providerId,
-                    collection: search.id.collectionId,
-                    searchType: search.searchType,
-                    searchString: search.searchString,
+function collectionItemsFetcher(
+    layersService: LayersService,
+    collection: ProviderLayerCollectionIdDict | LayerCollectionSearch | undefined,
+): (offset: number, limit: number) => Promise<Array<LayerCollectionItemDict>> {
+    if (collection && 'providerId' in collection && 'collectionId' in collection) {
+        return async (offset, limit) =>
+            (await layersService.getLayerCollectionItems(collection.providerId, collection.collectionId, offset, limit)).items;
+    }
+    if (collection && 'type' in collection && collection.type === 'search') {
+        return async (offset, limit) =>
+            (
+                await layersService.search({
+                    provider: collection.id.providerId,
+                    collection: collection.id.collectionId,
+                    searchType: collection.searchType,
+                    searchString: collection.searchString,
                     limit,
                     offset,
-                });
-                return res.items;
-            };
-        } else {
-            this.getCollectionItems = async (offset, limit): Promise<Array<LayerCollectionItemDict>> => {
-                const res = await layersService.getRootLayerCollectionItems(offset, limit);
-                return res.items;
-            };
-        }
+                })
+            ).items;
     }
-
-    init(numberOfElements: number): void {
-        this.fetchMoreData(Math.ceil(numberOfElements / this.scrollFetchSize)); // initially populate source
-    }
-
-    connect(): Observable<Array<LayerCollectionItemDict>> {
-        return this.nextBatch$.pipe(
-            concatMap((numberOfTimes) => range(0, numberOfTimes)),
-            concatMap(() => this.getMoreDataFromServer()),
-            scan((acc, newValues) => [...acc, ...newValues]),
-            startWith([]), // emit empty array initially to trigger loading animation properly
-        );
-    }
-
-    /**
-     * Clean up resources
-     */
-    disconnect(): void {
-        // do nothing
-    }
-
-    fetchMoreData(numberOfTimes: number): void {
-        this.nextBatch$.next(numberOfTimes);
-    }
-
-    protected getMoreDataFromServer(): Observable<Array<LayerCollectionItemDict>> {
-        if (this.noMoreData) {
-            return EMPTY;
-        }
-
-        this.loading$.next(true);
-
-        const offset = this.offset;
-        const limit = this.scrollFetchSize;
-
-        return from(this.getCollectionItems(offset, limit)).pipe(
-            tap((items) => {
-                this.offset += items.length;
-
-                if (items.length < limit) {
-                    this.noMoreData = true;
-                }
-
-                this.loading$.next(false);
-            }),
-        );
-    }
+    return async (offset, limit) => (await layersService.getRootLayerCollectionItems(offset, limit)).items;
 }

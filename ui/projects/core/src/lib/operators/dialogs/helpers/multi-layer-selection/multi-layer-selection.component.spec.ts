@@ -1,7 +1,6 @@
 import {inputBinding, provideZonelessChangeDetection, signal, WritableSignal} from '@angular/core';
 import {ComponentFixture, TestBed} from '@angular/core/testing';
 import {By} from '@angular/platform-browser';
-import {of} from 'rxjs';
 import {beforeEach, describe, expect, it, vi, type Mock} from 'vitest';
 import {
     GeoTransform,
@@ -19,7 +18,6 @@ import {
     ResultTypes,
     UnitlessMeasurement,
 } from '@geoengine/common';
-import {MATERIAL_MODULES} from '../../../../core.module';
 import {DialogSectionHeadingComponent} from '../../../../dialogs/dialog-section-heading/dialog-section-heading.component';
 import {ProjectService} from '../../../../project/project.service';
 import {WGS_84} from '../../../../spatial-references/spatial-reference.service';
@@ -34,6 +32,7 @@ describe('MultiLayerSelectionComponent', () => {
 
     /** Mock Layers **/
     const layer1: Layer = new RasterLayer({
+        id: 'layer-1',
         name: 'test-layer1',
         processingGraphId: '1',
         isLegendVisible: true,
@@ -58,6 +57,7 @@ describe('MultiLayerSelectionComponent', () => {
         }),
     });
     const layer2: Layer = new RasterLayer({
+        id: 'layer-2',
         name: 'test-layer2',
         processingGraphId: '2',
         isLegendVisible: true,
@@ -82,6 +82,7 @@ describe('MultiLayerSelectionComponent', () => {
         }),
     });
     const layer3: Layer = new RasterLayer({
+        id: 'layer-3',
         name: 'test-layer3',
         processingGraphId: '3',
         isLegendVisible: true,
@@ -109,38 +110,35 @@ describe('MultiLayerSelectionComponent', () => {
 
     /** Mock project Service **/
     let projectServiceSpy: {
-        getLayerStream: Mock;
-        getLayerMetadata: Mock;
+        layers: WritableSignal<Array<Layer>>;
+        layerMetadata: Mock;
     };
 
     beforeEach(async () => {
         projectServiceSpy = {
-            getLayerStream: vi.fn().mockName('ProjectService.getLayerStream'),
-            getLayerMetadata: vi.fn().mockName('ProjectService.getLayerMetadata'),
+            layers: signal<Array<Layer>>(mockLayers),
+            layerMetadata: vi.fn().mockName('ProjectService.layerMetadata'),
         };
 
         /** ProjectService returns Mock Layers **/
-        projectServiceSpy.getLayerStream.mockReturnValue(of<Array<Layer>>(mockLayers));
-        projectServiceSpy.getLayerMetadata.mockReturnValue(
-            of<RasterLayerMetadata>(
-                new RasterLayerMetadata(
-                    RasterDataTypes.Byte,
-                    WGS_84.spatialReference,
-                    [{name: 'band', measurement: new UnitlessMeasurement().toDict()}],
-                    new SpatialGridDescriptor(
-                        new SpatialGridDefinition(
-                            new GeoTransform(new Coordinate2D([0.0, 0.0]), 1.0, -1.0),
-                            new GridBoundingBox2D(new GridIdx2D(0, 0), new GridIdx2D(100, 100)),
-                        ),
-                        'source',
+        projectServiceSpy.layerMetadata.mockResolvedValue(
+            new RasterLayerMetadata(
+                RasterDataTypes.Byte,
+                WGS_84.spatialReference,
+                [{name: 'band', measurement: new UnitlessMeasurement().toDict()}],
+                new SpatialGridDescriptor(
+                    new SpatialGridDefinition(
+                        new GeoTransform(new Coordinate2D([0.0, 0.0]), 1.0, -1.0),
+                        new GridBoundingBox2D(new GridIdx2D(0, 0), new GridIdx2D(100, 100)),
                     ),
+                    'source',
                 ),
             ),
         );
 
         await TestBed.configureTestingModule({
             providers: [provideZonelessChangeDetection(), {provide: ProjectService, useValue: projectServiceSpy}],
-            imports: [...MATERIAL_MODULES, MultiLayerSelectionComponent, DialogSectionHeadingComponent],
+            imports: [MultiLayerSelectionComponent, DialogSectionHeadingComponent],
         }).compileComponents();
 
         layersInput = signal([]);
@@ -274,6 +272,35 @@ describe('MultiLayerSelectionComponent', () => {
             component.updateLayer(i, mockLayers[0]);
             await testInputs(numLayers);
         }
+    });
+
+    it('keeps at most max layers', async () => {
+        layersInput.set(mockLayers);
+        minLengthInput.set(1);
+        maxLengthInput.set(3);
+        await fixture.whenStable();
+
+        component.value.set([...mockLayers]);
+        maxLengthInput.set(2);
+        await fixture.whenStable();
+
+        expect(component.value()).toEqual([layer1, layer2]);
+    });
+
+    it('tracks the options without duplicate keys', async () => {
+        const consoleWarn = vi.spyOn(console, 'warn');
+        const consoleError = vi.spyOn(console, 'error');
+
+        layersInput.set(mockLayers);
+        minLengthInput.set(1);
+        maxLengthInput.set(3);
+        await fixture.whenStable();
+        component.add();
+        component.add();
+        await fixture.whenStable();
+
+        const messages = [...consoleWarn.mock.calls, ...consoleError.mock.calls].map((call) => String(call[0]));
+        expect(messages.filter((message) => message.includes('NG0955'))).toEqual([]);
     });
 });
 

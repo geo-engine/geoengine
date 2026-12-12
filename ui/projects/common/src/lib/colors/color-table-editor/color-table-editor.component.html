@@ -5,12 +5,12 @@
             [ngModel]="colorAttribute"
             (ngModelChange)="updateColorAt(i, $event)"
             [colorAttributeHinter]="colorHints()"
-        ></geoengine-color-attribute-input>
-        <button mat-icon-button (click)="removeColorAt(i)" class="grid-removebutton"><mat-icon>remove</mat-icon></button>
+        />
+        <button type="button" mat-icon-button (click)="removeColorAt(i)" class="grid-removebutton"><mat-icon>remove</mat-icon></button>
         @if (isNoNumber(i)) {
             <div class="grid-errormsg">Value must be a number!</div>
         }
     </div>
 </cdk-virtual-scroll-viewport>
 <br />
-<button mat-icon-button (click)="appendColor()"><mat-icon>add</mat-icon></button>
+<button type="button" mat-icon-button (click)="appendColor()"><mat-icon>add</mat-icon></button>

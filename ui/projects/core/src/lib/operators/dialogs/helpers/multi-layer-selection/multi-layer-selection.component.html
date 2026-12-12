@@ -21,7 +21,7 @@
                         class="mat-select-{{ i }}"
                         [value]="selectedLayer"
                         (selectionChange)="updateLayer(i, $event.value)"
-                        (onBlur)="wasTouched.set(true)"
+                        (closed)="touch.emit()"
                     >
                         @for (layer of filteredLayers.value(); track layer.id) {
                             <mat-option class="mat-option-{{ i }}" [value]="layer">{{ layer.name }}</mat-option>
@@ -29,17 +29,15 @@
                     </mat-select>
                 </mat-form-field>
                 <button type="button" mat-icon-button class="info" (click)="toggleExpand(i)">
-                    @if (layerDetails()[i].expanded) {
+                    @if (details(i).expanded) {
                         <mat-icon>expand_less</mat-icon>
                     } @else {
                         <mat-icon>expand_more</mat-icon>
                     }
                 </button>
             </div>
-            @if (layerDetails()[i].expanded) {
-                <geoengine-layer-collection-layer-details
-                    [layerMetadata]="layerDetails()[i].metadata"
-                ></geoengine-layer-collection-layer-details>
+            @if (details(i).expanded) {
+                <geoengine-layer-collection-layer-details [layerMetadata]="details(i).metadata" />
             }
         }
     </div>
