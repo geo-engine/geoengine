@@ -406,7 +406,11 @@ mod tests {
         );
         let presented = MdPresentation::Raw.presented_grid(&raw);
         assert_eq!(presented.grid_bounds(), raw.grid_bounds());
-        assert_eq!(presented.spatial_partition(), raw.spatial_partition());
+        // spelled out: `raw.spatial_partition()` assumes north-up and comes out upside down
+        assert_eq!(
+            presented.spatial_partition(),
+            SpatialPartition2D::new_unchecked((0., 4.).into(), (10., -12.).into())
+        );
         assert!((presented.geo_transform().y_pixel_size().get() + 2.).abs() < f64::EPSILON);
 
         // from row 0, the north edge is `height` rows from the origin, as for a single file
