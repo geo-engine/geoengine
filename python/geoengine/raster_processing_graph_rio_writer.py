@@ -150,6 +150,13 @@ class RasterProcessingGraphRioWriter:
         """
 
         assert self.processing_graph is not None, "The processing graph must be set"
+        # only the data's extent, so that the files have no margins of no-data
+        query = RasterQueryRectangle(
+            query.spatial_bounds.intersection(self.result_descriptor.spatial_bounds.to_bounding_box()),
+            query.time,
+            query.raster_bands,
+            query.srs,
+        )
         self.dataset_geo_transform = None  # each query sets the grid of its datasets
         try:
             async for tile in self.processing_graph.raster_stream(query):
