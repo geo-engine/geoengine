@@ -202,7 +202,6 @@ fn header_params(
         gdal_config_options,
         allow_alphaband_as_mask: false,
         retry: None,
-        tile_size: None,
     }
 }
 

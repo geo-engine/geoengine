@@ -894,7 +894,7 @@ mod tests {
         let service_tile_size = exe_ctx.tiling_specification().tile_size;
         let large = TileSize::new_unchecked(1024, 1024);
         let mut meta_data = crate::util::gdal::create_ndvi_meta_data();
-        meta_data.params.tile_size = Some(large);
+        meta_data.tile_size = Some(large);
         let id: DataId = DatasetId::new().into();
         let name = NamedData::with_system_name("ndvi_1024");
         exe_ctx.add_meta_data(id, name.clone(), Box::new(meta_data));

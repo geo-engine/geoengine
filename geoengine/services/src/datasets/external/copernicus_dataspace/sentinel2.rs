@@ -622,7 +622,6 @@ mod tests {
                     ),
                     allow_alphaband_as_mask: true,
                     retry: None,
-                    tile_size: None,
                 },
             ),
             cache_ttl: Some(CacheTtlSeconds::new(

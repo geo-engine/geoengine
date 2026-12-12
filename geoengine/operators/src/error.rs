@@ -7,7 +7,7 @@ use geoengine_datatypes::dataset::{DataId, NamedData};
 use geoengine_datatypes::error::ErrorSource;
 use geoengine_datatypes::machine_learning::MlModelName;
 use geoengine_datatypes::primitives::{Coordinate2D, FeatureDataType, TimeInterval};
-use geoengine_datatypes::raster::{RasterDataType, TileSize};
+use geoengine_datatypes::raster::RasterDataType;
 use geoengine_datatypes::spatial_reference::SpatialReferenceOption;
 use itertools::join;
 use snafu::prelude::*;
@@ -481,14 +481,6 @@ pub enum Error {
     RasterStackerInputsNotOnOneGrid {
         origin: Coordinate2D,
         index: usize,
-    },
-
-    #[snafu(display(
-        "All files of a dataset must use the same tile size override, found {first:?} and {other:?}"
-    ))]
-    InconsistentTileSizeOverride {
-        first: Option<TileSize>,
-        other: Option<TileSize>,
     },
 
     #[snafu(display(

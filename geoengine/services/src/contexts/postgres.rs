@@ -2068,7 +2068,6 @@ mod tests {
             gdal_config_options: None,
             allow_alphaband_as_mask: false,
             retry: None,
-            tile_size: None,
         };
 
         let meta = StaticMetaData {
@@ -2112,6 +2111,7 @@ mod tests {
                 step: 0,
             },
             cache_ttl: None,
+            tile_size: None,
         };
 
         let id = db
@@ -2129,12 +2129,10 @@ mod tests {
         let tile_size = Some(TileSize::new_unchecked(256, 128));
         let meta = GdalMetaDataStatic {
             time: None,
-            params: GdalDatasetParameters {
-                tile_size,
-                ..gdal_params.clone()
-            },
+            params: gdal_params.clone(),
             result_descriptor: raster_descriptor.clone(),
             cache_ttl: None,
+            tile_size,
         };
 
         let id = db
@@ -2146,30 +2144,12 @@ mod tests {
         let meta: Box<dyn MetaData<GdalLoadingInfo, RasterResultDescriptor, RasterQueryRectangle>> =
             db.meta_data(&id.into()).await.unwrap();
 
-        assert_eq!(meta.tile_size().unwrap(), tile_size);
-
-        let part = |tile_size| geoengine_operators::source::GdalLoadingInfoTemporalSlice {
-            time: TimeInterval::default(),
-            params: Some(GdalDatasetParameters {
-                tile_size,
-                ..gdal_params.clone()
-            }),
-            cache_ttl: None,
-        };
-        let mixed_tile_sizes = GdalMetaDataList {
-            result_descriptor: raster_descriptor.clone(),
-            params: vec![part(tile_size), part(None)],
-        };
-        assert!(
-            db.add_dataset(raster_ds.clone(), mixed_tile_sizes.into(), None)
-                .await
-                .is_err(),
-            "a list whose files use different tile sizes can never be loaded"
-        );
+        assert_eq!(meta.tile_size(), tile_size);
 
         let meta = GdalMetaDataList {
             result_descriptor: raster_descriptor.clone(),
             params: vec![],
+            tile_size: None,
         };
 
         let id = db
@@ -2195,6 +2175,7 @@ mod tests {
             },
             band_offset: 0,
             cache_ttl: None,
+            tile_size: None,
         };
 
         let id = db

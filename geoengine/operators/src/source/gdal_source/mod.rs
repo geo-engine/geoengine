@@ -441,7 +441,7 @@ impl RasterOperator for GdalSource {
         }
 
         let tile_size = meta_data
-            .tile_size()?
+            .tile_size()
             .unwrap_or_else(|| context.tiling_specification().tile_size);
         let op_name = CanonicOperatorName::from(&self);
         let op = if self.params.overview_level.is_none() {
@@ -920,7 +920,6 @@ mod tests {
             gdal_config_options: None,
             allow_alphaband_as_mask: true,
             retry: None,
-            tile_size: None,
         };
         let replaced = params
             .replace_time_placeholders(
@@ -1178,7 +1177,6 @@ mod tests {
             gdal_config_options: None,
             allow_alphaband_as_mask: true,
             retry: None,
-            tile_size: None,
         };
 
         let dataset_parameters_json = serde_json::to_value(&dataset_parameters).unwrap();
@@ -1227,7 +1225,6 @@ mod tests {
                 "gdalConfigOptions": null,
                 "allowAlphabandAsMask": true,
                 "retry": null,
-                "tileSize": null,
             })
         );
 
@@ -1465,7 +1462,6 @@ mod tests {
             gdal_config_options: None,
             allow_alphaband_as_mask: false,
             retry: None,
-            tile_size: None,
         };
         let meta_data = GdalMetaDataStatic {
             time: None,
@@ -1481,6 +1477,7 @@ mod tests {
             },
             params,
             cache_ttl: None,
+            tile_size: None,
         };
         let name = NamedData::with_system_name("blocks");
         exe_ctx.add_meta_data(

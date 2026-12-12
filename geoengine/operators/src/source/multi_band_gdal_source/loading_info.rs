@@ -11,7 +11,7 @@ use geoengine_datatypes::{
         BandSelection, CacheHint, CacheTtlSeconds, QueryRectangle, SpatialPartition2D,
         SpatialPartitioned, TimeInterval,
     },
-    raster::TileInformation,
+    raster::{TileInformation, TileSize},
 };
 use postgres_types::{FromSql, ToSql};
 use serde::{Deserialize, Serialize};
@@ -23,6 +23,9 @@ pub struct GdalMultiBand {
     /// Dataset-level TTL fallback used when no tile-level TTL is provided.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cache_ttl: Option<CacheTtlSeconds>,
+    /// The dataset's tile size, `None` means the configured default tile size.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tile_size: Option<TileSize>,
 }
 
 /// The loading info of a query: its parts in time order, which together have the gap-free time
@@ -300,7 +303,6 @@ mod tests {
                 gdal_config_options: None,
                 allow_alphaband_as_mask: true,
                 retry: None,
-                tile_size: None,
             },
         };
         let part = MultiBandGdalLoadingInfoPart::new(

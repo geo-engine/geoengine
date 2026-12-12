@@ -2285,6 +2285,7 @@ mod tests {
                     .unwrap(),
                 result_descriptor: raster_descriptor_from_dataset(&input_dataset, 1).unwrap(),
                 cache_ttl: None,
+                tile_size: None,
             }),
         );
         (exe_ctx, name)

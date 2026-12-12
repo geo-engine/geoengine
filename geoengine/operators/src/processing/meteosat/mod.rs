@@ -274,7 +274,6 @@ mod test_util {
                 gdal_config_options: None,
                 allow_alphaband_as_mask: true,
                 retry: None,
-                tile_size: None,
             },
             result_descriptor: RasterResultDescriptor {
                 data_type: RasterDataType::I16,
@@ -305,6 +304,7 @@ mod test_util {
                 .unwrap(),
             },
             cache_ttl: None,
+            tile_size: None,
         };
         ctx.add_meta_data(dataset_id, dataset_name.clone(), Box::new(meta));
 

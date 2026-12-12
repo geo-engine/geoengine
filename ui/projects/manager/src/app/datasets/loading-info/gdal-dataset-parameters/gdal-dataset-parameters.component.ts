@@ -1,19 +1,9 @@
 import {ChangeDetectionStrategy, Component, input} from '@angular/core';
-import {
-    AbstractControl,
-    FormArray,
-    FormControl,
-    FormGroup,
-    NG_VALUE_ACCESSOR,
-    ValidationErrors,
-    Validators,
-    FormsModule,
-    ReactiveFormsModule,
-} from '@angular/forms';
+import {FormArray, FormControl, FormGroup, NG_VALUE_ACCESSOR, Validators, FormsModule, ReactiveFormsModule} from '@angular/forms';
 import {MatOption} from '@angular/material/autocomplete';
 import {MatIconButton, MatButton} from '@angular/material/button';
 import {MatIcon} from '@angular/material/icon';
-import {MatError, MatFormField, MatLabel, MatInput} from '@angular/material/input';
+import {MatFormField, MatLabel, MatInput} from '@angular/material/input';
 import {MatSelect} from '@angular/material/select';
 import {MatSlideToggle} from '@angular/material/slide-toggle';
 import {DataPath, FileNotFoundHandling, GdalDatasetParameters, RasterPropertiesEntryType} from '@geoengine/api-client';
@@ -41,16 +31,6 @@ export interface GdalDatasetParametersForm {
     gdalOpenOptions: FormArray<FormControl<string>>;
     gdalConfigOptions: FormArray<FormArray<FormControl<string>>>;
     allowAlphabandAsMask: FormControl<boolean>;
-    tileSize: FormGroup<TileSizeForm>;
-}
-
-/** Whole pixels within the bounds of the API */
-const TILE_SIZE_AXIS_VALIDATORS = [Validators.min(64), Validators.max(4096), Validators.pattern(/^\d+$/)];
-
-/** Both empty: the server's default tile size */
-export interface TileSizeForm {
-    rows: FormControl<number | null>;
-    columns: FormControl<number | null>;
 }
 
 export interface GdalDatasetGeoTransformForm {
@@ -92,7 +72,6 @@ export interface RasterPropertiesKeyForm {
         ReactiveFormsModule,
         MatFormField,
         MatLabel,
-        MatError,
         MatInput,
         MatSelect,
         MatOption,
@@ -307,18 +286,6 @@ export class GdalDatasetParametersComponent {
                 nonNullable: true,
                 validators: [Validators.required],
             }),
-            tileSize: new FormGroup<TileSizeForm>(
-                {
-                    rows: new FormControl(gdalParams.tileSize?.[0] ?? null, {validators: TILE_SIZE_AXIS_VALIDATORS}),
-                    columns: new FormControl(gdalParams.tileSize?.[1] ?? null, {validators: TILE_SIZE_AXIS_VALIDATORS}),
-                },
-                {
-                    validators: (group: AbstractControl): ValidationErrors | null => {
-                        const {rows, columns} = (group as FormGroup<TileSizeForm>).getRawValue();
-                        return (rows === null) === (columns === null) ? null : {incompleteTileSize: true};
-                    },
-                },
-            ),
         });
     }
 }

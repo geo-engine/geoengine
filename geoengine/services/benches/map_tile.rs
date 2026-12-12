@@ -646,6 +646,7 @@ fn map_tile(c: &mut Criterion) {
         params: gdal_parameters_from_dataset(&dataset, 1, &cog, None, None).unwrap(),
         result_descriptor: raster_descriptor_from_dataset(&dataset, 1).unwrap(),
         cache_ttl: None,
+        tile_size: None,
     };
     drop(dataset);
     let source = TypedRasterOperator::from(GdalSource {

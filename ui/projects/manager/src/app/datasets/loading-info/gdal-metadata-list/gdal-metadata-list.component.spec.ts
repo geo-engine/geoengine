@@ -1,11 +1,15 @@
-import {TestBed} from '@angular/core/testing';
-import {describe, expect, it} from 'vitest';
+import {ComponentFixture, TestBed} from '@angular/core/testing';
+import {beforeEach, describe, expect, it} from 'vitest';
 import {FileNotFoundHandling, GdalMetaDataList, RasterDataType} from '@geoengine/api-client';
 import {DatasetsService} from '@geoengine/common';
 import {GdalMetadataListComponent} from './gdal-metadata-list.component';
 
 describe('GdalMetadataListComponent', () => {
-    function metaData(tileSize: number[]): GdalMetaDataList {
+    beforeEach(() => {
+        TestBed.configureTestingModule({providers: [{provide: DatasetsService, useValue: {}}]});
+    });
+
+    function metaData(tileSize: number[] | null): GdalMetaDataList {
         return {
             type: 'GdalMetaDataList',
             params: [
@@ -20,7 +24,6 @@ describe('GdalMetadataListComponent', () => {
                         height: 1800,
                         fileNotFoundHandling: FileNotFoundHandling.NoData,
                         noDataValue: 0,
-                        tileSize,
                     },
                 },
             ],
@@ -37,18 +40,45 @@ describe('GdalMetadataListComponent', () => {
                 },
                 time: {bounds: null, dimension: {type: 'irregular'}},
             },
+            tileSize,
         };
     }
 
-    function saved(loaded: GdalMetaDataList): GdalMetaDataList {
-        TestBed.configureTestingModule({providers: [{provide: DatasetsService, useValue: {}}]});
+    function render(loaded: GdalMetaDataList): ComponentFixture<GdalMetadataListComponent> {
         const fixture = TestBed.createComponent(GdalMetadataListComponent);
         fixture.componentRef.setInput('metaData', loaded);
         fixture.detectChanges();
-        return fixture.componentInstance.getMetaData() as GdalMetaDataList;
+        return fixture;
     }
 
-    it('keeps the tile size of the loading info it saves', () => {
-        expect(saved(metaData([1024, 2048])).params[0].params?.tileSize).toEqual([1024, 2048]);
+    function rendered(rows: number | null, columns: number | null): {invalid: boolean; errors: string[]} {
+        const fixture = render(metaData(null));
+        const form = fixture.componentInstance.form;
+        form.controls.tileSize.setValue({rows, columns});
+        fixture.detectChanges();
+        const errors = Array.from((fixture.nativeElement as HTMLElement).querySelectorAll('mat-error')).map(
+            (error) => error.textContent?.trim() ?? '',
+        );
+        return {invalid: form.controls.tileSize.invalid, errors};
+    }
+
+    it('keeps the tile size of the meta data it saves', () => {
+        const saved = (loaded: GdalMetaDataList): GdalMetaDataList => render(loaded).componentInstance.getMetaData() as GdalMetaDataList;
+
+        expect(saved(metaData([1024, 2048])).tileSize).toEqual([1024, 2048]);
+        expect(saved(metaData(null)).tileSize).toBeNull();
+    });
+
+    it('shows an error for a tile size with only one axis', () => {
+        expect(rendered(1024, null)).toEqual({invalid: true, errors: ['Set both tile rows and columns, or neither.']});
+        expect(rendered(null, null)).toEqual({invalid: false, errors: []});
+        expect(rendered(1024, 2048)).toEqual({invalid: false, errors: []});
+    });
+
+    it('accepts only whole pixels within the bounds of the API as tile size', () => {
+        expect(rendered(1024.5, 1024).invalid).toBe(true);
+        expect(rendered(1024, 1024.5).invalid).toBe(true);
+        expect(rendered(32, 1024).invalid).toBe(true);
+        expect(rendered(1024, 8192).invalid).toBe(true);
     });
 });

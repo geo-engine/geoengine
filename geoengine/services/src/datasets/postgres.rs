@@ -734,8 +734,8 @@ where
 
         let meta_data: MetaDataDefinition = try_get_dataset_by_index_operators(&row, 0, &id)?;
 
-        let (result_descriptor, dataset_cache_ttl) = match meta_data {
-            MetaDataDefinition::GdalMultiBand(b) => (b.result_descriptor, b.cache_ttl),
+        let (result_descriptor, dataset_cache_ttl, tile_size) = match meta_data {
+            MetaDataDefinition::GdalMultiBand(b) => (b.result_descriptor, b.cache_ttl, b.tile_size),
             _ => return Err(geoengine_operators::error::Error::DataIdTypeMissMatch),
         };
 
@@ -752,6 +752,7 @@ where
             dataset_id: id,
             result_descriptor,
             dataset_cache_ttl,
+            tile_size,
             data_path,
             part_steps,
             db: self.clone(),
@@ -770,6 +771,7 @@ where
     dataset_id: DatasetId,
     result_descriptor: RasterResultDescriptor,
     dataset_cache_ttl: Option<geoengine_datatypes::primitives::CacheTtlSeconds>,
+    tile_size: Option<geoengine_datatypes::raster::TileSize>,
     data_path: DataPath,
     /// The most time steps of one answer, see `loading_info_part_steps` in the settings.
     part_steps: usize,
@@ -988,6 +990,10 @@ where
         &self,
     ) -> Result<RasterResultDescriptor, geoengine_operators::error::Error> {
         Ok(self.result_descriptor.clone())
+    }
+
+    fn tile_size(&self) -> Option<geoengine_datatypes::raster::TileSize> {
+        self.tile_size
     }
 
     async fn time_steps(
@@ -1299,7 +1305,6 @@ where
         );
 
         self.check_dataset_namespace(&name)?;
-        meta_data.validate_tile_size()?;
 
         // TODO: check `data_path` exists?
 
@@ -1396,8 +1401,6 @@ where
         dataset: DatasetId,
         meta_data: &MetaDataDefinition,
     ) -> Result<()> {
-        meta_data.validate_tile_size()?;
-
         let mut conn = self.conn_pool.get().await?;
 
         let tx = conn.build_transaction().start().await?;
@@ -1510,16 +1513,6 @@ where
         dataset: DatasetId,
         tiles: Vec<AddDatasetTile>,
     ) -> Result<()> {
-        // shortcut: the multi-band source has no per-dataset tile size, store one per dataset when needed
-        let files = tiles
-            .iter()
-            .filter(|tile| tile.params.tile_size.is_some())
-            .map(|tile| tile.params.file_path.to_string_lossy().into_owned())
-            .collect::<Vec<_>>();
-        if !files.is_empty() {
-            return Err(Error::DatasetTileSizeNotSupported { files });
-        }
-
         let mut conn = self.conn_pool.get().await?;
         let tx = conn.build_transaction().start().await?;
 

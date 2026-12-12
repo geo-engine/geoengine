@@ -37,6 +37,20 @@
         </mat-form-field>
     </div>
 
+    <div class="flex-container" formGroupName="tileSize">
+        <mat-form-field appearance="fill">
+            <mat-label>Tile rows (empty: server default)</mat-label>
+            <input matInput type="number" formControlName="rows" />
+        </mat-form-field>
+        <mat-form-field appearance="fill">
+            <mat-label>Tile columns (empty: server default)</mat-label>
+            <input matInput type="number" formControlName="columns" />
+        </mat-form-field>
+        @if (form.controls.tileSize.errors?.incompleteTileSize) {
+            <mat-error>Set both tile rows and columns, or neither.</mat-error>
+        }
+    </div>
+
     <div class="container">
         <mat-nav-list class="left">
             @for (control of form.controls.timeSlices.controls; track control) {

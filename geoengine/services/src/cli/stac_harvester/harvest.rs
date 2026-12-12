@@ -455,6 +455,7 @@ async fn create_dataset_api(
                     bands: RasterBandDescriptors::new(bands).context("Invalid band descriptors")?,
                 },
                 cache_ttl: None,
+                tile_size: None,
             }),
         },
     };
@@ -1344,7 +1345,6 @@ fn try_create_tile_for_band(
                 .no_data_value
                 .or_else(|| common::no_data_value_for_rasterband(asset, rasterband_channel)),
             properties_mapping: None,
-            tile_size: None,
             gdal_open_options: None,
             gdal_config_options: gdal_config_options.map(|opts| {
                 opts.into_iter()

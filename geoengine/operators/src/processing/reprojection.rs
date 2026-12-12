@@ -1231,10 +1231,10 @@ mod tests {
                 gdal_config_options: None,
                 allow_alphaband_as_mask: true,
                 retry: None,
-                tile_size: None,
             },
             result_descriptor: result_descriptor.clone(),
             cache_ttl: None,
+            tile_size: None,
         };
 
         let mut exe_ctx =
@@ -1339,10 +1339,10 @@ mod tests {
                 gdal_config_options: None,
                 allow_alphaband_as_mask: true,
                 retry: None,
-                tile_size: None,
             },
             result_descriptor: result_descriptor.clone(),
             cache_ttl: None,
+            tile_size: None,
         };
 
         let mut exe_ctx =

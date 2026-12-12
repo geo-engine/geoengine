@@ -762,7 +762,6 @@ mod tests {
             gdal_config_options: None,
             allow_alphaband_as_mask: false,
             retry: None,
-            tile_size: None,
         };
 
         let vector_meta = StaticMetaData {
@@ -794,6 +793,7 @@ mod tests {
                 step: 0,
             },
             cache_ttl: None,
+            tile_size: None,
         };
 
         let _ = db

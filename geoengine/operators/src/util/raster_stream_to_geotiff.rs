@@ -848,7 +848,6 @@ impl<P: Pixel + GdalType> GdalDatasetHolder<P> {
             gdal_config_options: None,
             allow_alphaband_as_mask: true,
             retry: None,
-            tile_size: None,
         };
 
         let uncompressed_byte_size = intermediate_dataset_parameters.width
