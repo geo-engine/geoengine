@@ -361,12 +361,14 @@ impl OnnxObjectDetectionProcessor {
         }
 
         let input_name = session.inputs()[0].name().to_string();
-        let (session, output) = crate::util::spawn_blocking(move || {
-            let output = run_model(&mut session, &input_name, &input.data);
-            (session, output)
+        let params = self.params.clone();
+        let (session, detections) = crate::util::spawn_blocking(move || {
+            let detections = run_model(&mut session, &input_name, &input.data)
+                .and_then(|output| decode(&params, output));
+            (session, detections)
         })
         .await?;
-        let detections = self.decode(output?)?;
+        let detections = detections?;
 
         // pixels of the window: the core starts at the overlap
         let [overlap_y, overlap_x] = self.params.overlap.map(|overlap| overlap as f32);
@@ -429,46 +431,45 @@ impl OnnxObjectDetectionProcessor {
         }
         Ok((Some(build_collection(&records, input.cache_hint)?), session))
     }
+}
 
-    /// Decodes the model output, applies the confidence threshold and the non-maximum suppression.
-    fn decode(&self, (shape, raw): (Vec<i64>, Vec<f32>)) -> Result<Vec<Detection>> {
-        let DetectionLayout::YoloBoxes { objectness } = self.params.layout;
-        let decoder = YoloBoxesDecoder::new(
-            self.params.num_classes as usize,
-            objectness,
-            BoxFormat::Center,
-        );
+/// Decodes the model output, applies the confidence threshold and the non-maximum suppression.
+fn decode(
+    params: &OnnxObjectDetectionParams,
+    (shape, raw): (Vec<i64>, Vec<f32>),
+) -> Result<Vec<Detection>> {
+    let DetectionLayout::YoloBoxes { objectness } = params.layout;
+    let decoder = YoloBoxesDecoder::new(params.num_classes as usize, objectness, BoxFormat::Center);
 
-        // The decoder flattens the tensor and recovers the candidate count by
-        // integer division, so a channel count that disagrees with the shape
-        // yields plausible but wrong detections. Reject instead.
-        // Detectors export either `[channels, N]` or `[1, channels, N]`;
-        // both are seen in practice, so accept either and derive the pair.
-        let expected_channels = decoder.num_channels();
-        let actual_channels = match shape.as_slice() {
-            [channels, _] | [1, channels, _] => *channels,
-            _ => -1,
-        };
-        ensure!(
-            actual_channels == expected_channels as i64
-                && expected_channels > 0
-                && raw.len() % expected_channels == 0,
-            UnsupportedDetectionOutputShape {
-                shape: shape.iter().map(|d| *d as usize).collect::<Vec<_>>(),
-                expected_channels,
-            }
-        );
+    // The decoder flattens the tensor and recovers the candidate count by
+    // integer division, so a channel count that disagrees with the shape
+    // yields plausible but wrong detections. Reject instead.
+    // Detectors export either `[channels, N]` or `[1, channels, N]`;
+    // both are seen in practice, so accept either and derive the pair.
+    let expected_channels = decoder.num_channels();
+    let actual_channels = match shape.as_slice() {
+        [channels, _] | [1, channels, _] => *channels,
+        _ => -1,
+    };
+    ensure!(
+        actual_channels == expected_channels as i64
+            && expected_channels > 0
+            && raw.len() % expected_channels == 0,
+        UnsupportedDetectionOutputShape {
+            shape: shape.iter().map(|d| *d as usize).collect::<Vec<_>>(),
+            expected_channels,
+        }
+    );
 
-        let detections = decoder
-            .decode(&raw)
-            .into_iter()
-            .filter(|detection| detection.score >= self.params.conf_threshold)
-            .collect::<Vec<_>>();
-        Ok(nms(&detections, self.params.iou_threshold)
-            .into_iter()
-            .map(|i| detections[i])
-            .collect())
-    }
+    let detections = decoder
+        .decode(&raw)
+        .into_iter()
+        .filter(|detection| detection.score >= params.conf_threshold)
+        .collect::<Vec<_>>();
+    Ok(nms(&detections, params.iou_threshold)
+        .into_iter()
+        .map(|i| detections[i])
+        .collect())
 }
 
 /// Runs the model on one input and returns the shape and values of its first output.
