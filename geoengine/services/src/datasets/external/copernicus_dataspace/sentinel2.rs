@@ -834,8 +834,8 @@ mod tests {
                     .is_err()
             );
 
-            // within half a pixel of the level, and the 5 decimals of the bbox
-            let half_pixel = produced.x_pixel_size().get().abs() / 2.;
+            // the area, grown to the native pixels of 10 m, and rounded outward to the 5 decimals of the bbox
+            let native_pixel = 10.;
             let wgs84 = |grow: f64| {
                 SpatialPartition2D::new_unchecked(
                     (area.upper_left().x - grow, area.upper_left().y + grow).into(),
@@ -846,7 +846,7 @@ mod tests {
                 .unwrap()
                 .unwrap()
             };
-            let (outer, inner) = (wgs84(half_pixel), wgs84(-half_pixel));
+            let (outer, inner) = (wgs84(native_pixel), wgs84(0.));
             let digits = 1e-5;
             let recorded = recorded.lock().unwrap().clone();
             assert_eq!(recorded.len(), 1, "level {overview_level:?}: {recorded:?}");
