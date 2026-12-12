@@ -124,7 +124,7 @@ No operator loads a whole dataset into memory.
 Clients can consume results as streams, too: the Python library's `raster_stream` and `vector_stream` process the result piece by piece.
 
 Some interfaces collect a stream into a single response and therefore have limits.
-WMS images are at most `[wms] max_image_width` × `max_image_height` pixels, and a WCS response consists of at most `[wcs] tile_limit` tiles.
+WMS images are at most `[wms] max_image_width` × `max_image_height` pixels, and a WCS response has at most the pixels of `[wcs] tile_limit` tiles of the service tile size, over all bands and time steps.
 For large results, use the streaming interfaces or create a dataset from the processing graph with `POST /datasetFromProcessingGraph/{id}`, which runs as a background task.
 
 ## Caching
