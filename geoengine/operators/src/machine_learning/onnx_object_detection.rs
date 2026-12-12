@@ -35,7 +35,7 @@ use crate::machine_learning::{
         InputResolutionMismatch, InputTypeMismatch, InvalidDetectionOverlap,
         InvalidInputTensorShape, Ort, TooManyDetectionClasses, UnsupportedDetectionOutputShape,
     },
-    onnx_util::{OrtEnvironment, load_onnx_model_from_loading_info, read_model_input},
+    onnx_util::{OrtEnvironment, load_onnx_model, read_model_input},
 };
 use crate::optimization::OptimizationError;
 use crate::util::Result;
@@ -524,10 +524,7 @@ impl QueryProcessor for OnnxObjectDetectionProcessor {
             return Ok(stream::empty().boxed());
         };
 
-        let session = load_onnx_model_from_loading_info(
-            self.ort_environment.get().await?,
-            &self.model_loading_info,
-        )?;
+        let session = load_onnx_model(&self.ort_environment, &self.model_loading_info).await?;
 
         let state = QueryState {
             session,

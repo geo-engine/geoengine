@@ -11,7 +11,7 @@ use crate::{
         error::{
             InputTypeMismatch, InvalidInputTensorShape, Ort, UnsupportedNumberOfOutputAttributes,
         },
-        onnx_util::{OrtEnvironment, load_onnx_model_from_loading_info, read_model_input},
+        onnx_util::{OrtEnvironment, load_onnx_model, read_model_input},
     },
     optimization::OptimizationError,
     processing::{Downsampling, DownsamplingMethod, DownsamplingParams, DownsamplingResolution},
@@ -469,10 +469,7 @@ where
     ) -> Result<BoxStream<'a, Result<RasterTile2D<TOut>>>> {
         // TODO: re-use session accross queries?
         // TODO: use another method: https://github.com/pykeio/ort/issues/402#issuecomment-2949993914
-        let session = load_onnx_model_from_loading_info(
-            self.ort_environment.get().await?,
-            &self.model_loading_info,
-        )?;
+        let session = load_onnx_model(&self.ort_environment, &self.model_loading_info).await?;
 
         let state = QueryState {
             session,

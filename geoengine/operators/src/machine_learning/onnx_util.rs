@@ -64,6 +64,20 @@ pub fn load_onnx_model_from_loading_info(
         })
 }
 
+/// [`load_onnx_model_from_loading_info`] off the async runtime: loading reads and optimizes the
+/// whole model file.
+pub async fn load_onnx_model(
+    ort_environment: &OrtEnvironment,
+    ml_model_loading_info: &MlModelLoadingInfo,
+) -> crate::util::Result<Session> {
+    let environment = ort_environment.get().await?.clone();
+    let ml_model_loading_info = ml_model_loading_info.clone();
+    Ok(crate::util::spawn_blocking(move || {
+        load_onnx_model_from_loading_info(&environment, &ml_model_loading_info)
+    })
+    .await??)
+}
+
 pub fn try_onnx_tensor_to_ml_tensorshape_3d(
     tensor_dimensions: &ort::value::Shape,
 ) -> Result<MlTensorShape3D, MachineLearningError> {
