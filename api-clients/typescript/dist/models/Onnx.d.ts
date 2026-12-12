@@ -13,9 +13,11 @@ import type { OnnxParameters } from './OnnxParameters';
 /**
  * The `Onnx` operator applies a machine learning model to a raster stack.
  *
- * The model gets all bands of its input. A model with a 1×1 input and output is applied to
- * every pixel. Any other model is applied to each output tile: it reads the tile's pixels and a
- * halo of neighbouring pixels around them, and the central part of its output becomes the tile.
+ * The model gets all bands of its input as one NHWC tensor `[1, rows, columns, bands]` of its input
+ * data type, which must be the data type of the input raster. A model with a 1×1 input and
+ * output is applied to every pixel. Any other model is applied to each output tile: it reads the
+ * tile's pixels and a halo of neighbouring pixels around them, and the central part of its output
+ * becomes the tile. Model inputs and outputs may have at most 4096 rows and columns.
  *
  * ## Tile size and halo
  *
@@ -23,7 +25,8 @@ import type { OnnxParameters } from './OnnxParameters';
  * The model reads `(input - tile) / 2` pixels around each tile and `(output - tile) / 2` pixels
  * are cut off each side of its output, per axis.
  * Both differences must be non-negative and even, so the model keeps the resolution and its halo
- * is symmetric. Pixels of the halo outside the input's data are no-data.
+ * is symmetric. No-data pixels, also those of the halo outside the input's data, get the model's
+ * no-data value, or NaN for float and 0 for integer input if the model has none.
  *
  * | model input | model output | `tileSize` | tile | halo | cut off |
  * |---|---|---|---|---|---|
@@ -33,8 +36,15 @@ import type { OnnxParameters } from './OnnxParameters';
  * | 1 | 1 | – | the input's tile size | 0 | 0 |
  *
  * A model with a single output pixel for a larger input is rejected, as it would run once per
- * pixel. The input may have any tile size; it is read tile by tile under each model window. A
- * source with much larger tiles than the model's should get a `ReTile` in front.
+ * pixel. The input may have any tile size; the input tiles under each model window are read with
+ * one query. A source with much larger tiles than the model's should get a `ReTile` in front.
+ *
+ * ## Resolution
+ *
+ * A model that is registered as resolution independent runs on the resolution that is asked
+ * for, e.g. on overview levels when zoomed out. Any other model runs on the full resolution of
+ * its input for every zoom level and its output is downsampled, which is expensive when zoomed
+ * out.
  * @export
  * @interface Onnx
  */

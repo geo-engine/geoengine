@@ -15,10 +15,10 @@ pub struct OnnxObjectDetectionParameters {
     /// The object-detection model to run.
     #[serde(rename = "model")]
     pub model: String,
-    /// The spatial resolution (in linear units per pixel) the model was trained at.
+    /// The spatial resolution (in linear units per pixel) the model was trained at, positive.
     #[serde(rename = "expectedResolution")]
     pub expected_resolution: f64,
-    /// Relative tolerance for the resolution check. A source is accepted when `|actual - expected| / expected <= resolution_epsilon`.
+    /// Relative tolerance for the resolution check, not negative. A source is accepted when `|actual - expected| / expected <= resolution_epsilon`.
     #[serde(rename = "resolutionEpsilon")]
     pub resolution_epsilon: f64,
     /// How the model's raw output tensor is interpreted.

@@ -1971,9 +1971,11 @@ impl TryFrom<NeighborhoodAggregate> for OperatorsNeighborhoodAggregate {
 
 /// The `Onnx` operator applies a machine learning model to a raster stack.
 ///
-/// The model gets all bands of its input. A model with a 1×1 input and output is applied to
-/// every pixel. Any other model is applied to each output tile: it reads the tile's pixels and a
-/// halo of neighbouring pixels around them, and the central part of its output becomes the tile.
+/// The model gets all bands of its input as one NHWC tensor `[1, rows, columns, bands]` of its input
+/// data type, which must be the data type of the input raster. A model with a 1×1 input and
+/// output is applied to every pixel. Any other model is applied to each output tile: it reads the
+/// tile's pixels and a halo of neighbouring pixels around them, and the central part of its output
+/// becomes the tile. Model inputs and outputs may have at most 4096 rows and columns.
 ///
 /// ## Tile size and halo
 ///
@@ -1981,7 +1983,8 @@ impl TryFrom<NeighborhoodAggregate> for OperatorsNeighborhoodAggregate {
 /// The model reads `(input - tile) / 2` pixels around each tile and `(output - tile) / 2` pixels
 /// are cut off each side of its output, per axis.
 /// Both differences must be non-negative and even, so the model keeps the resolution and its halo
-/// is symmetric. Pixels of the halo outside the input's data are no-data.
+/// is symmetric. No-data pixels, also those of the halo outside the input's data, get the model's
+/// no-data value, or NaN for float and 0 for integer input if the model has none.
 ///
 /// | model input | model output | `tileSize` | tile | halo | cut off |
 /// |---|---|---|---|---|---|
@@ -1991,8 +1994,15 @@ impl TryFrom<NeighborhoodAggregate> for OperatorsNeighborhoodAggregate {
 /// | 1 | 1 | – | the input's tile size | 0 | 0 |
 ///
 /// A model with a single output pixel for a larger input is rejected, as it would run once per
-/// pixel. The input may have any tile size; it is read tile by tile under each model window. A
-/// source with much larger tiles than the model's should get a `ReTile` in front.
+/// pixel. The input may have any tile size; the input tiles under each model window are read with
+/// one query. A source with much larger tiles than the model's should get a `ReTile` in front.
+///
+/// ## Resolution
+///
+/// A model that is registered as resolution independent runs on the resolution that is asked
+/// for, e.g. on overview levels when zoomed out. Any other model runs on the full resolution of
+/// its input for every zoom level and its output is downsampled, which is expensive when zoomed
+/// out.
 #[api_operator(
     title = "ONNX",
     examples(json!({
@@ -2040,18 +2050,25 @@ impl TryFrom<Onnx> for OperatorsOnnx {
 /// The `OnnxObjectDetection` operator runs an object-detection model on a raster
 /// and emits the detections as polygons with a `class` and a `score` column.
 ///
-/// The model runs on windows of its input size over all bands it expects. Neighbouring windows
-/// overlap by `overlap` pixels on each side; the centres of the windows without the overlap, the
-/// cores, tile the raster. A detection is kept only by the window whose core contains the centre
-/// of its box (after clipping the box to the window), so an object in an overlap is reported once.
+/// The model runs on windows of its input size. Neighbouring windows overlap by `overlap` pixels
+/// on each side; the centres of the windows without the overlap, the cores, tile the raster. A
+/// detection is kept only by the window whose core contains the centre of its box (after clipping
+/// the box to the window), so an object in an overlap is usually reported once: two windows see
+/// different surroundings and may place its box differently, and there is no non-maximum
+/// suppression across windows.
 /// Choose `overlap` at least half the size of the largest object, so that the window that keeps
 /// an object sees all of it. Only boxes that intersect the query are returned.
 ///
 /// ## Inputs
 ///
-/// The `OnnxObjectDetection` operator expects exactly one _raster_ input. It may have any tile
-/// size. Its spatial resolution must match the resolution the model was trained at; it is not
-/// resampled.
+/// The `OnnxObjectDetection` operator expects exactly one _raster_ input of data type `F32`, with
+/// as many bands as the model reads. It may have any tile size. The model gets all bands as one
+/// NHWC `float32` tensor `[1, rows, columns, bands]` and must output `float32`; its input may have
+/// at most 4096 rows and columns. No-data pixels, also those of a window outside the input's data,
+/// get the model's no-data value, or 0 if it has none.
+///
+/// The input's spatial resolution must match the resolution the model was trained at; it is not
+/// resampled, also not when zoomed out.
 ///
 /// ## Outputs
 ///
@@ -2089,9 +2106,9 @@ pub struct OnnxObjectDetection {
 pub struct OnnxObjectDetectionParameters {
     /// The object-detection model to run.
     pub model: crate::api::model::datatypes::MlModelName,
-    /// The spatial resolution (in linear units per pixel) the model was trained at.
+    /// The spatial resolution (in linear units per pixel) the model was trained at, positive.
     pub expected_resolution: f64,
-    /// Relative tolerance for the resolution check. A source is accepted when
+    /// Relative tolerance for the resolution check, not negative. A source is accepted when
     /// `|actual - expected| / expected <= resolution_epsilon`.
     pub resolution_epsilon: f64,
     /// How the model's raw output tensor is interpreted.

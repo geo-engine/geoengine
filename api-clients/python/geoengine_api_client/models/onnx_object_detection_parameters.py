@@ -30,8 +30,8 @@ class OnnxObjectDetectionParameters(BaseModel):
     OnnxObjectDetectionParameters
     """ # noqa: E501
     model: StrictStr = Field(description="The object-detection model to run.")
-    expected_resolution: Union[StrictFloat, StrictInt] = Field(description="The spatial resolution (in linear units per pixel) the model was trained at.", alias="expectedResolution")
-    resolution_epsilon: Union[StrictFloat, StrictInt] = Field(description="Relative tolerance for the resolution check. A source is accepted when `|actual - expected| / expected <= resolution_epsilon`.", alias="resolutionEpsilon")
+    expected_resolution: Union[StrictFloat, StrictInt] = Field(description="The spatial resolution (in linear units per pixel) the model was trained at, positive.", alias="expectedResolution")
+    resolution_epsilon: Union[StrictFloat, StrictInt] = Field(description="Relative tolerance for the resolution check, not negative. A source is accepted when `|actual - expected| / expected <= resolution_epsilon`.", alias="resolutionEpsilon")
     layout: DetectionLayout = Field(description="How the model's raw output tensor is interpreted.")
     num_classes: Annotated[int, Field(strict=True, ge=0)] = Field(description="Number of object classes the model can predict, at most 256.", alias="numClasses")
     conf_threshold: Union[StrictFloat, StrictInt] = Field(description="Confidence threshold applied to decoded detections.", alias="confThreshold")

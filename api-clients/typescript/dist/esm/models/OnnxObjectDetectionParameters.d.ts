@@ -20,11 +20,11 @@ export interface OnnxObjectDetectionParameters {
      */
     model: string;
     /**
-     * The spatial resolution (in linear units per pixel) the model was trained at.
+     * The spatial resolution (in linear units per pixel) the model was trained at, positive.
      */
     expectedResolution: number;
     /**
-     * Relative tolerance for the resolution check. A source is accepted when
+     * Relative tolerance for the resolution check, not negative. A source is accepted when
      * `|actual - expected| / expected <= resolution_epsilon`.
      */
     resolutionEpsilon: number;

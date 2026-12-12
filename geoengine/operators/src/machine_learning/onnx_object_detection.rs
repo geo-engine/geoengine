@@ -56,9 +56,9 @@ pub enum DetectionLayout {
 pub struct OnnxObjectDetectionParams {
     /// The name of the detection model.
     pub model: MlModelName,
-    /// The spatial resolution (in linear units per pixel) the model was trained at.
+    /// The spatial resolution (in linear units per pixel) the model was trained at, positive.
     pub expected_resolution: f64,
-    /// Relative tolerance for the resolution check. A source is accepted when
+    /// Relative tolerance for the resolution check, not negative. A source is accepted when
     /// `|actual - expected| / expected <= resolution_epsilon`.
     pub resolution_epsilon: f64,
     /// How to interpret the model's raw output tensor.
@@ -100,7 +100,8 @@ impl OnnxObjectDetectionParams {
 ///
 /// The model runs on windows of its input size. The windows overlap by `overlap` on each side;
 /// their centres, the cores, tile the source grid. A detection is kept only by the window whose
-/// core contains the centre of its box, so an object is reported once.
+/// core contains the centre of its box, so an object is usually reported once: there is no
+/// non-maximum suppression across windows, which see different surroundings.
 pub type OnnxObjectDetection = Operator<OnnxObjectDetectionParams, SingleRasterSource>;
 
 impl OperatorName for OnnxObjectDetection {
