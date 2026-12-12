@@ -4,7 +4,7 @@ use async_trait::async_trait;
 use futures::stream::BoxStream;
 use futures::{StreamExt, stream};
 use geoengine_datatypes::collections::{MultiPolygonCollection, VectorDataType};
-use geoengine_datatypes::machine_learning::MlModelName;
+use geoengine_datatypes::machine_learning::{MlModelName, MlTensorShape3D};
 use geoengine_datatypes::primitives::{
     BoundingBox2D, CacheHint, ColumnSelection, Coordinate2D, FeatureData, FeatureDataType,
     Measurement, MultiPolygon, SpatialResolution, TimeInterval, VectorQueryRectangle,
@@ -32,8 +32,8 @@ use crate::machine_learning::{
     detection_decoder::{BoxFormat, Detection, DetectionDecoder, YoloBoxesDecoder, nms},
     ensure_at_most_max_tile_size,
     error::{
-        InputResolutionMismatch, InputTypeMismatch, InvalidDetectionOverlap, Ort,
-        TooManyDetectionClasses, UnsupportedDetectionOutputShape,
+        InputResolutionMismatch, InputTypeMismatch, InvalidDetectionOverlap,
+        InvalidInputTensorShape, Ort, TooManyDetectionClasses, UnsupportedDetectionOutputShape,
     },
     onnx_util::{OrtEnvironment, load_onnx_model_from_loading_info, read_model_input},
 };
@@ -173,6 +173,27 @@ impl VectorOperator for OnnxObjectDetection {
             InputTypeMismatch {
                 model_input_type: RasterDataType::F32,
                 source_type: in_descriptor.data_type,
+            }
+        );
+        ensure!(
+            metadata.input_type == RasterDataType::F32
+                && metadata.output_type == RasterDataType::F32,
+            error::InvalidOperatorSpec {
+                reason: format!(
+                    "A detection model must have f32 input and output, found {:?} and {:?}.",
+                    metadata.input_type, metadata.output_type
+                ),
+            }
+        );
+        ensure!(
+            metadata.num_input_bands() == in_descriptor.bands.count(),
+            InvalidInputTensorShape {
+                model_shape: metadata.input_shape,
+                input_shape: MlTensorShape3D::new_y_x_bands(
+                    metadata.input_shape.y,
+                    metadata.input_shape.x,
+                    in_descriptor.bands.count()
+                ),
             }
         );
 
@@ -1096,6 +1117,38 @@ mod window_tests {
         .initialize(ProcessingGraphOperatorPath::initialize_root(), &exe_ctx)
         .await;
         assert!(result.is_err());
+    }
+
+    #[tokio::test]
+    async fn it_rejects_sources_and_models_that_do_not_fit() {
+        let two_bands = source(
+            [16, 16],
+            4,
+            &[t0()],
+            2,
+            |_, _, _, _| Some(0.),
+            |_| CacheHint::no_cache(),
+        );
+        let u8_input = |metadata: &mut MlModelMetadata| metadata.input_type = RasterDataType::U8;
+        let u8_output = |metadata: &mut MlModelMetadata| metadata.output_type = RasterDataType::U8;
+        let cases: [(TypedRasterOperator, &dyn Fn(&mut MlModelMetadata)); 3] = [
+            // the model reads one band
+            (two_bands, &|_| {}),
+            (objects(&[t0()], &[]), &u8_input),
+            (objects(&[t0()], &[]), &u8_output),
+        ];
+        for (case, (source, change)) in cases.into_iter().enumerate() {
+            let mut exe_ctx = exe_ctx(4);
+            change(&mut exe_ctx.ml_models.get_mut(&model_name()).unwrap().metadata);
+            let result = OnnxObjectDetection {
+                params: params(0),
+                sources: SingleRasterSource { raster: source },
+            }
+            .typed()
+            .initialize(ProcessingGraphOperatorPath::initialize_root(), &exe_ctx)
+            .await;
+            assert!(result.is_err(), "case {case}");
+        }
     }
 
     #[tokio::test]
