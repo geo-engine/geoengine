@@ -237,8 +237,19 @@ impl GeoTransform {
 
     /// compute the index of the upper left pixel that is contained in the `partition`
     pub fn upper_left_pixel_idx(&self, partition: &SpatialPartition2D) -> GridIdx2D {
-        let upper_left_coordinate = partition.upper_left();
-        self.coordinate_to_grid_idx_2d(upper_left_coordinate)
+        // the clamp below would hide the swapped rows of a positive y pixel size
+        debug_assert!(self.y_axis_is_neg());
+        // as for the lower right, a coordinate an epsilon before the edge of the next pixel, e.g. by float noise,
+        // does not include the pixel before
+        let epsilon: Coordinate2D = (
+            self.x_pixel_size().get() * PIXEL_EDGE_TOLERANCE,
+            self.y_pixel_size().get() * PIXEL_EDGE_TOLERANCE,
+        )
+            .into();
+        let GridIdx([y, x]) = self.coordinate_to_grid_idx_2d(partition.upper_left() + epsilon);
+        // ensure we don't accidentally go beyond the lower right pixel, e.g. in partitions narrower than the epsilon
+        let GridIdx([lr_y, lr_x]) = self.lower_right_pixel_idx(partition);
+        [y.min(lr_y), x.min(lr_x)].into()
     }
 
     /// compute the index of the lower right pixel that is contained in the `partition`
@@ -286,7 +297,7 @@ impl GeoTransform {
         &self,
         spatial_partition: &SpatialPartition2D,
     ) -> GridBoundingBox2D {
-        let GridIdx([ul_y, ul_x]) = self.coordinate_to_grid_idx_2d(spatial_partition.upper_left());
+        let GridIdx([ul_y, ul_x]) = self.upper_left_pixel_idx(spatial_partition);
         let GridIdx([lr_y, lr_x]) = self.lower_right_pixel_idx(spatial_partition); // this is the pixel inside the spatial partition
 
         debug_assert!(ul_x <= lr_x);
@@ -365,10 +376,17 @@ impl GeoTransform {
             && is_edge(coordinate.y, edge_coord.y, self.y_pixel_size().get())
     }
 
+    /// Whether `other` has the same pixel sizes, within float noise, and its origin on a pixel edge of this grid and
+    /// vice versa. Pixel sizes derived from coordinate vectors differ in more than the last bits.
     pub fn is_compatible_grid(&self, other: GeoTransform) -> bool {
+        // 4500 ulps are a relative difference of about 1e-12: over a million pixels, the edges drift apart by about
+        // `PIXEL_EDGE_TOLERANCE` pixels; the epsilon keeps the absolute comparison for tiny pixel sizes
+        let same_size = |a: f64, b: f64| approx_eq!(f64, a, b, epsilon = f64::EPSILON, ulps = 4500);
+        // both ways, since the edge tolerance is measured in the pixels of the grid that is checked
         self.is_valid_pixel_edge(other.origin_coordinate)
-            && approx_eq!(f64, self.x_pixel_size().get(), other.x_pixel_size().get())
-            && approx_eq!(f64, self.y_pixel_size().get(), other.y_pixel_size().get())
+            && other.is_valid_pixel_edge(self.origin_coordinate)
+            && same_size(self.x_pixel_size().get(), other.x_pixel_size().get())
+            && same_size(self.y_pixel_size().get(), other.y_pixel_size().get())
     }
 
     pub fn is_compatible_grid_generic<G: GeoTransformAccess>(&self, g: &G) -> bool {
@@ -772,5 +790,54 @@ mod tests {
             europe_origin.x + 0.008_928_571_428_571 * 1e-3,
             europe_origin.y
         )));
+    }
+
+    #[test]
+    fn it_compares_pixel_sizes_relatively() {
+        // 0.1° derived as `(x[n - 1] - x[0]) / (n - 1)`: globally (n = 3600) and for a subset
+        // (n = 127 from index 2600), 19 float steps apart
+        let global = GeoTransform::new_unchecked((0., 0.).into(), 0.099_999_999_999_999_99, -0.1);
+        let subset = GeoTransform::new_unchecked((0., 0.).into(), 0.099_999_999_999_999_73, -0.1);
+        assert!(global.is_compatible_grid(subset));
+        assert!(subset.is_compatible_grid(global));
+
+        let other = GeoTransform::new_unchecked((0., 0.).into(), 0.1 * (1. + 1e-9), -0.1);
+        assert!(!global.is_compatible_grid(other));
+        let other = GeoTransform::new_unchecked((0., 0.).into(), 0.1, -0.1 * (1. + 1e-9));
+        assert!(!global.is_compatible_grid(other));
+    }
+
+    #[test]
+    fn it_keeps_small_pixel_sizes_compatible_within_the_float_epsilon() {
+        let a = GeoTransform::new_unchecked((0., 0.).into(), 1e-5, -1e-5);
+        let b = GeoTransform::new_unchecked((0., 0.).into(), 1e-5 + 1e-16, -1e-5 - 1e-16);
+        assert!(a.is_compatible_grid(b));
+        assert!(b.is_compatible_grid(a));
+    }
+
+    #[test]
+    fn it_checks_the_compatibility_of_grids_in_both_directions() {
+        // the origin of `b` is within the edge tolerance in pixels of `a`, but `a`'s origin is not in pixels of `b`
+        let a = GeoTransform::new_unchecked((0., 0.).into(), 1., -1.);
+        let b = GeoTransform::new_unchecked((1e6 - 0.99e-6, 0.).into(), 1. + 0.9e-12, -1.);
+        assert_eq!(a.is_compatible_grid(b), b.is_compatible_grid(a));
+    }
+
+    #[test]
+    fn it_clamps_the_upper_left_pixel_of_a_partition_narrower_than_the_tolerance() {
+        let geo_transform = GeoTransform::new_unchecked((0., 0.).into(), 1., -1.);
+        let partition =
+            SpatialPartition2D::new_unchecked((1. - 1e-8, 0.).into(), (1. - 0.5e-8, -1.).into());
+        let bounds = geo_transform.spatial_to_grid_bounds(&partition);
+        assert_eq!((bounds.x_min(), bounds.x_max()), (0, 0));
+    }
+
+    #[test]
+    #[cfg(debug_assertions)]
+    #[should_panic(expected = "y_axis_is_neg")]
+    fn it_requires_a_negative_y_pixel_size_for_the_upper_left_pixel() {
+        let geo_transform = GeoTransform::new_unchecked((0., 0.).into(), 1., 1.);
+        let partition = SpatialPartition2D::new_unchecked((0., 10.).into(), (10., 0.).into());
+        geo_transform.upper_left_pixel_idx(&partition);
     }
 }
