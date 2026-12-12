@@ -4,7 +4,9 @@ use snafu::ResultExt;
 use crate::util::Result;
 use crate::{error, optimization::OptimizationError};
 use async_trait::async_trait;
-use geoengine_datatypes::{dataset::NamedData, primitives::SpatialResolution, util::ByteSize};
+use geoengine_datatypes::{
+    dataset::NamedData, primitives::SpatialResolution, raster::TileSize, util::ByteSize,
+};
 
 use super::{
     CreateSpan, ExecutionContext, PlotResultDescriptor, ProcessingGraphOperatorPath,
@@ -235,6 +237,14 @@ impl CanonicOperatorName {
     ///
     pub fn new_unchecked<T: Serialize>(value: &T) -> Self {
         CanonicOperatorName(serde_json::to_vec(&value).expect("it should be checked by the caller"))
+    }
+
+    /// This name for the tiles of `tile_size`, for caches that must keep tiles of other sizes apart
+    #[must_use]
+    pub fn with_tile_size(mut self, tile_size: TileSize) -> Self {
+        let [y, x] = tile_size.into_inner();
+        self.0.extend_from_slice(format!("@{y}x{x}").as_bytes());
+        self
     }
 }
 

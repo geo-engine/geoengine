@@ -81,7 +81,7 @@ GET /api/wcs/{id}?service=WCS&version=1.1.1&request=GetCoverage&identifier={id}&
 ```
 
 `gridoffsets` sets the resolution of the result.
-A response consists of at most `[wcs] tile_limit` tiles; for larger areas, request several coverages or use the [raster stream](/docs/the-geo-engine/queries-and-streams).
+A response has at most the pixels of `[wcs] tile_limit` tiles of the service tile size (`[raster.tiling_specification]`), over all bands and time steps; for larger areas, request several coverages or use the [raster stream](/docs/the-geo-engine/queries-and-streams).
 
 ## OGC API Tiles
 

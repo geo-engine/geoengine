@@ -82,6 +82,20 @@ pub fn assert_image_equals_tiff(expected: &Path, found: &[u8]) {
     );
 }
 
+/// Whether the image has data: a pixel that is not transparent (PNG), or not the no-data value 0 (single-band TIFF)
+///
+/// # Panics
+/// - if the bytes cannot be loaded as an image
+///
+pub fn image_has_data(bytes: &[u8], format: ImageFormat) -> bool {
+    let image = image::load_from_memory_with_format(bytes, format.into())
+        .expect("Failed to make image from bytes");
+    match format {
+        ImageFormat::Png => image.to_rgba8().pixels().any(|pixel| pixel[3] > 0),
+        ImageFormat::Tiff => image.to_luma8().pixels().any(|pixel| pixel[0] > 0),
+    }
+}
+
 /// Image format
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 

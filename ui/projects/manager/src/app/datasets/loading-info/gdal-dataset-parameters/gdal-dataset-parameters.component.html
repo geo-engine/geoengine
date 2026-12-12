@@ -49,6 +49,9 @@
             <mat-label>Tile columns (empty: server default)</mat-label>
             <input matInput type="number" formControlName="columns" />
         </mat-form-field>
+        @if (form().controls.tileSize.errors?.incompleteTileSize) {
+            <mat-error>Set both tile rows and columns, or neither.</mat-error>
+        }
     </div>
 
     <div class="flex-container">

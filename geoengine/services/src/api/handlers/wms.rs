@@ -1194,6 +1194,13 @@ mod tests {
                     assert_eq!(res.headers().get(CONTENT_TYPE).unwrap(), "image/png");
                     images.push((size, actix_web::test::read_body(res).await));
                 }
+                assert!(
+                    geoengine_datatypes::util::image_has_data(
+                        &images[0].1,
+                        geoengine_datatypes::util::ImageFormat::Png
+                    ),
+                    "resolution {resolution}, offset {offset}: the image of 512 has no data"
+                );
                 for (size, image) in &images[1..] {
                     assert!(
                         image == &images[0].1,
