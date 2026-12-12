@@ -1,4 +1,4 @@
-import {AfterViewInit, Component, effect, forwardRef, signal, ChangeDetectionStrategy} from '@angular/core';
+import {afterNextRender, Component, effect, forwardRef, signal, ChangeDetectionStrategy} from '@angular/core';
 import {toSignal} from '@angular/core/rxjs-interop';
 import {ControlValueAccessor, FormControl, NG_VALUE_ACCESSOR, ReactiveFormsModule} from '@angular/forms';
 import {MatButton} from '@angular/material/button';
@@ -21,7 +21,7 @@ import {UUID} from '@geoengine/common';
     changeDetection: ChangeDetectionStrategy.OnPush,
     imports: [ReactiveFormsModule, MatFormField, MatInput, MatButton, MatLabel],
 })
-export class IdInputComponent implements ControlValueAccessor, AfterViewInit {
+export class IdInputComponent implements ControlValueAccessor {
     readonly idControl = new FormControl<UUID>('', {nonNullable: true});
 
     readonly isDisabled = signal(false);
@@ -34,6 +34,11 @@ export class IdInputComponent implements ControlValueAccessor, AfterViewInit {
             if (!newValue) return;
             this.onChange(newValue);
         });
+
+        // a new id only if the form wrote none
+        afterNextRender(() => {
+            if (!this.idControl.value) this.generate();
+        });
     }
 
     protected onTouched: () => void = () => {
@@ -43,12 +48,6 @@ export class IdInputComponent implements ControlValueAccessor, AfterViewInit {
     private onChange: (value: string) => void = () => {
         /* do nothing */
     };
-
-    ngAfterViewInit(): void {
-        if (!this.idControl.value) {
-            this.generate();
-        }
-    }
 
     generate(): void {
         const newId = uuidv4();

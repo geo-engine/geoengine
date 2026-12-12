@@ -1,19 +1,14 @@
 <geoengine-panel-header>Extract Raster Values and Add it to a Vector Layer</geoengine-panel-header>
 
-<form [formGroup]="form" (ngSubmit)="$event.preventDefault(); add()">
-    <geoengine-operator-dialog-container>
+<form [formRoot]="form">
+    <geoengine-operator-dialog-container [loading]="form().submitting()">
         <a mat-icon-button operatorInputIcon href="https://docs.geoengine.io/operators/rastervectorjoin.html" target="_blank">
             <mat-icon>help_center</mat-icon>
         </a>
 
         <ng-container operatorInput>
-            <geoengine-layer-selection [types]="allowedVectorTypes" formControlName="vectorLayer"></geoengine-layer-selection>
-            <geoengine-multi-layer-selection
-                [types]="allowedRasterTypes"
-                formControlName="rasterLayers"
-                [minLength]="minNumberOfRasterInputs"
-                [maxLength]="maxNumberOfRasterInputs"
-            ></geoengine-multi-layer-selection>
+            <geoengine-layer-selection [types]="allowedVectorTypes" [formField]="form.vectorLayer" />
+            <geoengine-multi-layer-selection [types]="allowedRasterTypes" [formField]="form.rasterLayers" />
         </ng-container>
 
         <a mat-icon-button operatorParametersIcon href="https://docs.geoengine.io/operators/rastervectorjoin.html" target="_blank">
@@ -22,62 +17,54 @@
 
         <ng-container operatorParameters>
             <p>Specify new column names:</p>
-            <mat-button-toggle-group
-                id="name-type"
-                [multiple]="false"
-                formControlName="columnNamesType"
-                (ngModelChange)="updateColumnNamesType()"
-            >
-                <mat-button-toggle [value]="ColumnNames.Default">Default</mat-button-toggle>
-                <mat-button-toggle [value]="ColumnNames.Suffix">Suffix</mat-button-toggle>
-                <mat-button-toggle [value]="ColumnNames.Names">Names</mat-button-toggle>
+            <mat-button-toggle-group id="name-type" [multiple]="false" [formField]="form.columnNamesType">
+                <mat-button-toggle value="default">Default</mat-button-toggle>
+                <mat-button-toggle value="suffix">Suffix</mat-button-toggle>
+                <mat-button-toggle value="names">Names</mat-button-toggle>
             </mat-button-toggle-group>
 
-            @if (form.controls.columnNamesType.value !== ColumnNames.Default) {
-                <div formArrayName="columnNamesValues">
-                    @for (control of columnNameValues.controls; track control; let i = $index) {
+            @if (model().columnNamesType !== 'default') {
+                <div>
+                    @for (columnName of form.columnNamesValues; track $index) {
                         <mat-form-field>
-                            <mat-label>{{ columnNameHint(i) }} </mat-label>
-                            <input matInput type="text" [formControlName]="i" />
-                            @if (control.hasError('forbiddenValue')) {
-                                <mat-error>Conflict with existing column names</mat-error>
+                            <mat-label>{{ columnNameHint($index) }} </mat-label>
+                            <input matInput type="text" [formField]="columnName" />
+                            @if (columnNameErrors()[$index]; as error) {
+                                <mat-hint class="error">{{ error }}</mat-hint>
                             }
                         </mat-form-field>
-                    }
-                    @if (columnNameValues.hasError('duplicate')) {
-                        <mat-error class="name-error">Duplicate Name</mat-error>
                     }
                 </div>
             }
             <section>
                 <label>Temporal Aggregation Method:</label>
-                <mat-radio-group formControlName="temporalAggregation" fxLayout="column">
+                <mat-radio-group [formField]="form.temporalAggregation" fxLayout="column">
                     <mat-radio-button value="none">No aggregation</mat-radio-button>
                     <mat-radio-button value="first">Use first value</mat-radio-button>
                     <mat-radio-button value="mean">Average value</mat-radio-button>
                 </mat-radio-group>
-                <mat-checkbox formControlName="temporalAggregationIgnoreNodata">Ignore no data values</mat-checkbox>
+                <mat-checkbox [formField]="form.temporalAggregationIgnoreNodata">Ignore no data values</mat-checkbox>
             </section>
             <section>
                 <label>Feature Aggregation Method:</label>
-                <mat-radio-group formControlName="featureAggregation" fxLayout="column">
+                <mat-radio-group [formField]="form.featureAggregation" fxLayout="column">
                     <mat-radio-button value="first">Use first value</mat-radio-button>
                     <mat-radio-button value="mean">Average value</mat-radio-button>
                 </mat-radio-group>
-                <mat-checkbox formControlName="featureAggregationIgnoreNodata">Ignore no data values</mat-checkbox>
+                <mat-checkbox [formField]="form.featureAggregationIgnoreNodata">Ignore no data values</mat-checkbox>
             </section>
         </ng-container>
 
         <ng-container layerSpecification>
-            <geoengine-operator-output-name formControlName="name">
-                @if (form.controls.name.errors?.required || form.controls.name.errors?.onlyWhitespace) {
+            <geoengine-operator-output-name [formField]="form.name">
+                @if (form.name().invalid()) {
                     <mat-hint align="end" class="error"> The name must be non-empty. </mat-hint>
                 }
             </geoengine-operator-output-name>
         </ng-container>
 
         <ng-container actions>
-            <button mat-flat-button type="submit" [disabled]="form.invalid">Create</button>
+            <button mat-flat-button type="submit" [disabled]="form().invalid() || form().submitting()">Create</button>
         </ng-container>
     </geoengine-operator-dialog-container>
 </form>

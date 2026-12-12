@@ -3,70 +3,70 @@
         <!-- TODO: use default font size for layer menu -->
         <mat-menu #layerMenu="matMenu" [hidden]="menu()">
             @if (layer().isVisible) {
-                <button mat-menu-item (click)="projectService.changeLayer(layer(), {isVisible: false})">
+                <button type="button" mat-menu-item (click)="projectService.changeLayer(layer(), {isVisible: false})">
                     <mat-icon>visibility_off</mat-icon>
                     <span class="mat-body-medium">Hide Layer</span>
                 </button>
             } @else {
-                <button mat-menu-item (click)="projectService.changeLayer(layer(), {isVisible: true})">
+                <button type="button" mat-menu-item (click)="projectService.changeLayer(layer(), {isVisible: true})">
                     <mat-icon>visibility</mat-icon>
                     <span class="mat-body-medium">Show Layer</span>
                 </button>
             }
             @if (layer().isLegendVisible) {
-                <button mat-menu-item (click)="toggleLegend(layer())">
+                <button type="button" mat-menu-item (click)="toggleLegend(layer())">
                     <mat-icon>expand_less</mat-icon>
                     <span class="mat-body-medium">Hide Legend</span>
                 </button>
             } @else {
-                <button mat-menu-item (click)="toggleLegend(layer())">
+                <button type="button" mat-menu-item (click)="toggleLegend(layer())">
                     <mat-icon>expand_more</mat-icon>
                     <span class="mat-body-medium">Show Legend</span>
                 </button>
             }
             @if (layer().layerType === 'vector') {
-                <button mat-menu-item (click)="showDatatable(layer())">
+                <button type="button" mat-menu-item (click)="showDatatable(layer())">
                     <mat-icon>table</mat-icon>
                     <span class="mat-body-medium">Show Datatable</span>
                 </button>
             }
 
-            <mat-divider></mat-divider>
-            <button mat-menu-item (click)="dialog.open(RenameLayerComponent, {data: {layer: layer()}})">
+            <mat-divider />
+            <button type="button" mat-menu-item (click)="dialog.open(RenameLayerComponent, {data: {layer: layer()}})">
                 <mat-icon>mode_edit</mat-icon>
                 <span class="mat-body-medium">Rename</span>
             </button>
-            <button mat-menu-item (click)="showSymbologyEditor(layer())">
+            <button type="button" mat-menu-item (click)="showSymbologyEditor(layer())">
                 <mat-icon>color_lens</mat-icon>
                 <span class="mat-body-medium">Edit Symbology</span>
             </button>
 
-            <mat-divider></mat-divider>
-            <button mat-menu-item (click)="dialog.open(LineageGraphComponent, {data: {layer: layer()}, maxWidth: '80vw'})">
+            <mat-divider />
+            <button type="button" mat-menu-item (click)="openLineageGraph()">
                 <mat-icon>merge_type</mat-icon>
                 <span class="mat-body-medium">Lineage</span>
             </button>
-            <button mat-menu-item (click)="showProvenance(layer())">
+            <button type="button" mat-menu-item (click)="showProvenance(layer())">
                 <mat-icon>description</mat-icon>
                 <span class="mat-body-medium">Show Provenance</span>
             </button>
-            <button mat-menu-item (click)="copyWorkflowIdToClipboard(layer())">
+            <button type="button" mat-menu-item (click)="copyWorkflowIdToClipboard(layer())">
                 <mat-icon>content_copy</mat-icon>
                 <span class="mat-body-medium">Copy Processing Graph Id to Clipboard</span>
             </button>
 
-            <mat-divider></mat-divider>
-            <button mat-menu-item (click)="showDownload(layer())">
+            <mat-divider />
+            <button type="button" mat-menu-item (click)="showDownload(layer())">
                 <mat-icon>file_download</mat-icon>
                 <span class="mat-body-medium">Download Layer</span>
             </button>
-            <button mat-menu-item (click)="downloadMetadata(layer())">
+            <button type="button" mat-menu-item (click)="downloadMetadata(layer())">
                 <mat-icon>file_download</mat-icon>
                 <span class="mat-body-medium">Download Metadata</span>
             </button>
 
-            <mat-divider></mat-divider>
-            <button mat-menu-item (click)="projectService.removeLayer(layer())">
+            <mat-divider />
+            <button type="button" mat-menu-item (click)="projectService.removeLayer(layer())">
                 <mat-icon>delete</mat-icon>
                 <span class="mat-body-medium">Remove</span>
             </button>
@@ -74,8 +74,9 @@
 
         <div class="list-element-inner-container layer-list-element" fxLayout="column" fxLayoutAlign="space-between none">
             <div fxLayout="row" fxLayoutAlign="space-between center">
-                @if ((projectService.getLayerStatusStream(layer()) | async) === LoadingState.ERROR) {
+                @if (state()?.status() === LoadingState.ERROR) {
                     <button
+                        type="button"
                         mat-icon-button
                         class="geoengine-error error-button"
                         aria-label="Reload"
@@ -85,8 +86,9 @@
                     </button>
                 }
 
-                @if ((projectService.getLayerStatusStream(layer()) | async) !== LoadingState.ERROR) {
+                @if (state()?.status() !== LoadingState.ERROR) {
                     <button
+                        type="button"
                         mat-icon-button
                         (click)="toggleLegend(layer())"
                         [attr.aria-label]="(layer().isLegendVisible ? 'Hide' : 'Show') + ' legend of ' + layer().name"
@@ -98,37 +100,35 @@
                             <mat-icon mat-list-icon>visibility_off</mat-icon>
                         }
                         @if (layer().isVisible) {
-                            @switch (layer().symbology.symbologyType) {
+                            @let layerIcon = icon();
+                            @switch (layerIcon?.type) {
                                 @case (ST.POINT) {
                                     <mat-icon>
-                                        <geoengine-point-icon [iconStyle]="$any(getIconStyleStream(layer()) | async)">
-                                        </geoengine-point-icon>
+                                        <geoengine-point-icon [iconStyle]="layerIcon.style" />
                                     </mat-icon>
                                 }
                                 @case (ST.LINE) {
                                     <mat-icon>
-                                        <geoengine-line-icon [iconStyle]="$any(getIconStyleStream(layer()) | async)"> </geoengine-line-icon>
+                                        <geoengine-line-icon [iconStyle]="layerIcon.style" />
                                     </mat-icon>
                                 }
                                 @case (ST.POLYGON) {
                                     <mat-icon>
-                                        <geoengine-polygon-icon [iconStyle]="$any(getIconStyleStream(layer()) | async)">
-                                        </geoengine-polygon-icon>
+                                        <geoengine-polygon-icon [iconStyle]="layerIcon.style" />
                                     </mat-icon>
                                 }
                                 @case (ST.RASTER) {
                                     <mat-icon mat-list-icon>
-                                        @switch (projectService.getLayerDataStatusStream(layer()) | async) {
+                                        @switch (state()?.dataStatus()) {
                                             @case (LoadingState.NODATAFORGIVENTIME) {
                                                 <span class="lineThrough">access_time</span>
                                             }
                                             @default {
                                                 <geoengine-raster-icon
-                                                    [colorizer]="rasterSymbology(layer()).rasterColorizer"
+                                                    [colorizer]="layerIcon.symbology.rasterColorizer"
                                                     [xCells]="6"
                                                     [yCells]="6"
-                                                >
-                                                </geoengine-raster-icon>
+                                                />
                                             }
                                         }
                                     </mat-icon>
@@ -162,6 +162,7 @@
 
                 @if (menu()) {
                     <button
+                        type="button"
                         mat-icon-button
                         class="secondary_action"
                         [matMenuTriggerFor]="layerMenu"
@@ -176,39 +177,26 @@
             </div>
 
             @if (layer().isLegendVisible) {
-                @switch (layer().symbology.getSymbologyType()) {
-                    @case (ST.POINT) {
-                        <div fxLayoutAlign="space-between stretch" fxLayout="row" class="legend no-drag">
-                            <geoengine-vector-legend fxFlex="grow" [layer]="$any(layer())"> </geoengine-vector-legend>
-                            <button mat-icon-button aria-label="Hide legend" (click)="toggleLegend(layer())">
-                                <mat-icon>expand_less</mat-icon>
-                            </button>
-                        </div>
-                    }
-                    @case (ST.LINE) {
-                        <div fxLayoutAlign="space-between stretch" fxLayout="row" class="legend no-drag">
-                            <geoengine-vector-legend fxFlex="grow" [layer]="$any(layer())"> </geoengine-vector-legend>
-                            <button mat-icon-button aria-label="Hide legend" (click)="toggleLegend(layer())">
-                                <mat-icon>expand_less</mat-icon>
-                            </button>
-                        </div>
-                    }
-                    @case (ST.POLYGON) {
-                        <div fxLayoutAlign="space-between stretch" fxLayout="row" class="legend no-drag">
-                            <geoengine-vector-legend fxFlex="grow" [layer]="$any(layer())"> </geoengine-vector-legend>
-                            <button mat-icon-button aria-label="Hide legend" (click)="toggleLegend(layer())">
-                                <mat-icon>expand_less</mat-icon>
-                            </button>
-                        </div>
-                    }
-                    @case (ST.RASTER) {
-                        <div class="legend raster-legend no-drag">
-                            <geoengine-raster-legend [layer]="$any(layer())"></geoengine-raster-legend>
-                            <button mat-icon-button class="legend-toggle" aria-label="Hide legend" (click)="toggleLegend(layer())">
-                                <mat-icon>expand_less</mat-icon>
-                            </button>
-                        </div>
-                    }
+                @if (vectorLayer(); as vectorLayer) {
+                    <div fxLayoutAlign="space-between stretch" fxLayout="row" class="legend no-drag">
+                        <geoengine-vector-legend fxFlex="grow" [layer]="vectorLayer" />
+                        <button type="button" mat-icon-button aria-label="Hide legend" (click)="toggleLegend(layer())">
+                            <mat-icon>expand_less</mat-icon>
+                        </button>
+                    </div>
+                } @else if (rasterLayer(); as rasterLayer) {
+                    <div class="legend raster-legend no-drag">
+                        <geoengine-raster-legend [layer]="rasterLayer" [metadata]="rasterMetadata()" />
+                        <button
+                            type="button"
+                            mat-icon-button
+                            class="legend-toggle"
+                            aria-label="Hide legend"
+                            (click)="toggleLegend(layer())"
+                        >
+                            <mat-icon>expand_less</mat-icon>
+                        </button>
+                    </div>
                 }
             }
 
@@ -224,21 +212,13 @@
             <!--                        </geoengine-layer-list-workflow-parameter-slider>-->
             <!--                    </div>-->
 
-            <mat-progress-bar
-                [mode]="(projectService.getLayerStatusStream(layer()) | async) === LoadingState.LOADING ? 'query' : 'determinate'"
-                [value]="100"
-            ></mat-progress-bar>
+            <mat-progress-bar [mode]="state()?.status() === LoadingState.LOADING ? 'query' : 'determinate'" [value]="100" />
             @if (rateLimited()) {
                 <div class="rate-limit-hint" role="status">
                     <mat-icon aria-hidden="true">hourglass_empty</mat-icon>
                     <span>The data source is limiting requests. Tiles load with a delay.</span>
                 </div>
             }
-            <!--                    <mat-progress-bar-->
-            <!--                        [mode]="(projectService.getLayerDataStatusStream(layer) | async) === LoadingState.LOADING ? 'query' : 'determinate'"-->
-            <!--                        [value]="100"-->
-            <!--                        [color]="(layerService.getSelectedLayerStream() | async) === layer ? 'accent' : 'primary'"-->
-            <!--                    ></mat-progress-bar>-->
         </div>
     </div>
 </div>

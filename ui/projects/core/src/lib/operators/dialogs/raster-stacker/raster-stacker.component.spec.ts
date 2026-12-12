@@ -1,7 +1,17 @@
-import {describe, expect, it} from 'vitest';
+import {TestBed} from '@angular/core/testing';
+import {describe, expect, it, vi} from 'vitest';
 import {RasterOperator} from '@geoengine/api-client';
-import {Coordinate2D, GeoTransform, GridBoundingBox2D, GridIdx2D, SpatialGridDefinition} from '@geoengine/common';
-import {Regrid, regriddedOperator} from './raster-stacker.component';
+import {
+    Coordinate2D,
+    GeoTransform,
+    GridBoundingBox2D,
+    GridIdx2D,
+    NotificationService,
+    RasterLayer,
+    SpatialGridDefinition,
+} from '@geoengine/common';
+import {ProjectService} from '../../../project/project.service';
+import {outputOptions, RasterStackerComponent, Regrid, regriddedOperator} from './raster-stacker.component';
 
 const operator: RasterOperator = {
     type: 'GdalSource',
@@ -88,5 +98,51 @@ describe('regriddedOperator', () => {
             },
             sources: {raster: operator},
         });
+    });
+});
+
+describe('outputOptions', () => {
+    it('lists the distinct values with the inputs that have them', () => {
+        expect(outputOptions(['EPSG:4326', 'EPSG:3857', 'EPSG:4326'])).toEqual([
+            {value: 'EPSG:4326', likeLayers: '(like layers A, C)'},
+            {value: 'EPSG:3857', likeLayers: '(like layer B)'},
+        ]);
+    });
+
+    it('compares the values with the given equality', () => {
+        const options = outputOptions([regrid(0, 0, 1, 1), regrid(0, 0, 1, 1)], (a, b) => a.resolution.x === b.resolution.x);
+
+        expect(options).toEqual([{value: regrid(0, 0, 1, 1), likeLayers: '(like layers A, B)'}]);
+    });
+});
+
+describe('RasterStackerComponent', () => {
+    it('reports when the metadata of the inputs cannot be loaded, and keeps the submit blocked meanwhile', async () => {
+        let rejectMetadata: (error: Error) => void = () => undefined;
+        const projectService = {
+            layerMetadata: vi.fn(async () => new Promise((_resolve, reject) => (rejectMetadata = reject))),
+            getProcessingGraph: vi.fn(() => Promise.resolve({type: 'Raster', operator})),
+        };
+        const notificationService = {error: vi.fn()};
+        TestBed.configureTestingModule({
+            providers: [
+                {provide: ProjectService, useValue: projectService},
+                {provide: NotificationService, useValue: notificationService},
+            ],
+        });
+        const component = TestBed.runInInjectionContext(() => new RasterStackerComponent());
+        const layers = [{workflowId: 'a'}, {workflowId: 'b'}] as Array<RasterLayer>;
+
+        component.model.update((model) => ({...model, rasterLayers: layers}));
+        TestBed.tick();
+        await vi.waitFor(() => expect(projectService.layerMetadata).toHaveBeenCalledTimes(2));
+        expect(component.isLoadingMetadata()).toBe(true);
+
+        rejectMetadata(new Error('metadata unavailable'));
+        await vi.waitFor(() => {
+            TestBed.tick();
+            expect(notificationService.error).toHaveBeenCalledWith('metadata unavailable');
+        });
+        expect(component.isLoadingMetadata()).toBe(false);
     });
 });

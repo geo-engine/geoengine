@@ -1,23 +1,19 @@
 <geoengine-panel-header>Save As</geoengine-panel-header>
-@if ((created$ | async) === false) {
+@if (created()) {
+    <p class="finished">
+        Saved project name <em>{{ model().name }}</em>.
+    </p>
+} @else {
     <p>Save the current project under a new name.</p>
-    <form [formGroup]="form" (ngSubmit)="$event.preventDefault(); save()">
+    <form [formRoot]="form">
         <div fxLayout="row">
             <mat-form-field fxFlex>
-                <input matInput type="text" placeholder="Project Name" formControlName="name" />
-                @if (form.controls.name.errors?.nameInUsage) {
-                    <mat-hint align="end" class="error"> The name is already in usage. </mat-hint>
-                }
-                @if (form.controls.name.errors?.required || form.controls.name.errors?.onlyWhitespace) {
+                <input matInput type="text" placeholder="Project Name" [formField]="form.name" />
+                @if (form.name().invalid()) {
                     <mat-hint align="end" class="error"> The name must be non-empty. </mat-hint>
                 }
             </mat-form-field>
         </div>
-        <button mat-flat-button type="submit" [disabled]="(form.statusChanges | async) !== 'VALID'">Save</button>
+        <button mat-flat-button type="submit" [disabled]="form().invalid() || form().submitting()">Save</button>
     </form>
-}
-@if (created$ | async) {
-    <p class="finished">
-        Saved project name <em>{{ form.controls['name'].value }}</em>.
-    </p>
 }

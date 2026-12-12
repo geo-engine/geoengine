@@ -1,19 +1,20 @@
 import {provideHttpClient, withInterceptorsFromDi} from '@angular/common/http';
 import {provideAppInitializer, inject, importProvidersFrom, provideZonelessChangeDetection} from '@angular/core';
+import {MAT_CARD_CONFIG} from '@angular/material/card';
+import {MAT_FORM_FIELD_DEFAULT_OPTIONS} from '@angular/material/form-field';
 import {BrowserModule, bootstrapApplication} from '@angular/platform-browser';
-import {provideAnimations} from '@angular/platform-browser/animations';
 import {CommonConfig, NotificationService, RandomColorService, UserService} from '@geoengine/common';
 import {
     CoreConfig,
     LayoutService,
     MapService,
+    MapState,
     ProjectService,
     PanelRef,
     SpatialReferenceService,
     SheetService,
-    CoreModule,
 } from '@geoengine/core';
-import {AppConfig as ManagerAppConfig} from '@geoengine/manager';
+import {AppConfig as ManagerAppConfig} from '@geoengine/manager/config';
 import {AppConfig} from './app/app-config.service';
 import {AppRoutingModule} from './app/app-routing.module';
 import {AppComponent} from './app/app.component';
@@ -21,7 +22,9 @@ import {AppComponent} from './app/app.component';
 bootstrapApplication(AppComponent, {
     providers: [
         provideZonelessChangeDetection(),
-        importProvidersFrom(BrowserModule, AppRoutingModule, CoreModule),
+        importProvidersFrom(BrowserModule, AppRoutingModule),
+        {provide: MAT_FORM_FIELD_DEFAULT_OPTIONS, useValue: {appearance: 'fill'}},
+        {provide: MAT_CARD_CONFIG, useValue: {appearance: 'outlined'}},
         AppConfig,
         ManagerAppConfig,
         {
@@ -43,12 +46,12 @@ bootstrapApplication(AppComponent, {
         MapService,
         NotificationService,
         ProjectService,
+        {provide: MapState, useExisting: ProjectService},
         RandomColorService,
         PanelRef,
         SpatialReferenceService,
         UserService,
         SheetService,
         provideHttpClient(withInterceptorsFromDi()),
-        provideAnimations(),
     ],
 }).catch((err) => console.error(err));

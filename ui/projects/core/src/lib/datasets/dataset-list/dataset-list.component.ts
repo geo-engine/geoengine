@@ -1,13 +1,8 @@
-import {DataSource} from '@angular/cdk/collections';
 import {CdkVirtualScrollViewport, CdkFixedSizeVirtualScroll, CdkVirtualForOf} from '@angular/cdk/scrolling';
-import {AsyncPipe} from '@angular/common';
-import {Component, OnInit, ChangeDetectionStrategy, AfterViewInit, inject, input, viewChild} from '@angular/core';
+import {Component, ChangeDetectionStrategy, afterNextRender, inject, input, viewChild} from '@angular/core';
 import {MatNavList} from '@angular/material/list';
 import {MatProgressSpinner} from '@angular/material/progress-spinner';
-import {BehaviorSubject, EMPTY, Observable, range, Subject} from 'rxjs';
-import {concatMap, filter, first, scan, tap} from 'rxjs/operators';
-import {Dataset} from '@geoengine/common';
-import {UUID} from '../../backend/backend.model';
+import {Dataset, NotificationService, PagedItems, UUID, GeoEngineError} from '@geoengine/common';
 import {LayoutService} from '../../layout.service';
 import {PanelHeaderComponent} from '../../panel/panel-header/panel-header.component';
 import {DatasetComponent} from '../dataset/dataset.component';
@@ -26,11 +21,11 @@ import {DatasetService} from '../dataset.service';
         CdkVirtualForOf,
         DatasetComponent,
         MatProgressSpinner,
-        AsyncPipe,
     ],
 })
-export class DatasetListComponent implements OnInit, AfterViewInit {
-    datasetService = inject(DatasetService);
+export class DatasetListComponent {
+    private readonly datasetService = inject(DatasetService);
+    private readonly notificationService = inject(NotificationService);
 
     readonly viewport = viewChild.required(CdkVirtualScrollViewport);
 
@@ -44,14 +39,11 @@ export class DatasetListComponent implements OnInit, AfterViewInit {
 
     readonly loadingSpinnerDiameterPx: number = 3 * LayoutService.remInPx;
 
-    datasetSource?: DatasetDataSource;
+    readonly datasets = new PagedItems<Dataset>((offset, limit) => this.datasetService.getDatasets(offset, limit));
 
-    ngOnInit(): void {
-        this.datasetSource = new DatasetDataSource(this.datasetService);
-    }
-
-    ngAfterViewInit(): void {
-        this.datasetSource?.init(this.calculateInitialNumberOfElements());
+    constructor() {
+        // the viewport has its height only after the first rendering
+        afterNextRender(() => this.load(this.datasets.loadUntil(this.calculateInitialNumberOfElements())));
     }
 
     /**
@@ -63,7 +55,7 @@ export class DatasetListComponent implements OnInit, AfterViewInit {
 
         // only fetch when scrolled to the end
         if (end >= total) {
-            this.datasetSource?.fetchMoreData(1);
+            this.load(this.datasets.loadMore());
         }
     }
 
@@ -77,76 +69,10 @@ export class DatasetListComponent implements OnInit, AfterViewInit {
         // add one such that scrolling happens
         return numberOfElements + 1;
     }
-}
 
-/**
- * A custom data source that allows fetching datasets for a virtual scroll source.
- */
-class DatasetDataSource extends DataSource<Dataset> {
-    // cannot increase this, since it is limited by the server
-    readonly scrollFetchSize = 20;
-
-    readonly loading$ = new BehaviorSubject(false);
-
-    protected nextBatch$ = new Subject<number>();
-    protected noMoreData = false;
-    protected offset = 0;
-
-    protected getDatasets: (offset: number, limit: number) => Observable<Array<Dataset>>;
-
-    constructor(protected datasetService: DatasetService) {
-        super();
-
-        this.getDatasets = (offset, limit): Observable<Array<Dataset>> =>
-            datasetService.getDatasets(offset, limit).pipe(
-                first(), // first because we only want to fetch once
-            );
-    }
-
-    init(numberOfElements: number): void {
-        this.fetchMoreData(Math.ceil(numberOfElements / this.scrollFetchSize)); // initially populate source
-    }
-
-    connect(): Observable<Array<Dataset>> {
-        return this.nextBatch$.pipe(
-            filter(() => !this.loading$.value),
-            concatMap((numberOfTimes) => range(0, numberOfTimes)),
-            concatMap(() => this.getMoreDataFromServer()),
-            scan((acc, newValues) => [...acc, ...newValues]),
-        );
-    }
-
-    /**
-     * Clean up resources
-     */
-    disconnect(): void {
-        // do nothing
-    }
-
-    fetchMoreData(numberOfTimes: number): void {
-        this.nextBatch$.next(numberOfTimes);
-    }
-
-    protected getMoreDataFromServer(): Observable<Array<Dataset>> {
-        if (this.noMoreData) {
-            return EMPTY;
-        }
-
-        this.loading$.next(true);
-
-        const offset = this.offset;
-        const limit = this.scrollFetchSize;
-
-        return this.getDatasets(offset, limit).pipe(
-            tap((datasets) => {
-                this.offset += datasets.length;
-
-                if (datasets.length < limit) {
-                    this.noMoreData = true;
-                }
-
-                this.loading$.next(false);
-            }),
+    private load(loading: Promise<void>): void {
+        loading.catch(async (error: unknown) =>
+            this.notificationService.error(await GeoEngineError.toText(error, 'Could not load the datasets')),
         );
     }
 }

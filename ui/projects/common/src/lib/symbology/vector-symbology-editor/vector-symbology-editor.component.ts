@@ -1,5 +1,4 @@
-import {AsyncPipe} from '@angular/common';
-import {Component, ChangeDetectionStrategy, OnChanges, SimpleChanges, OnInit, inject, input, output} from '@angular/core';
+import {Component, ChangeDetectionStrategy, effect, inject, input, output, signal, untracked} from '@angular/core';
 import {FormsModule} from '@angular/forms';
 import {MatOption} from '@angular/material/autocomplete';
 import {MatCard, MatCardHeader, MatCardAvatar, MatCardTitle, MatCardContent} from '@angular/material/card';
@@ -7,11 +6,9 @@ import {MatIcon} from '@angular/material/icon';
 import {MatFormField, MatLabel} from '@angular/material/input';
 import {MatSelect} from '@angular/material/select';
 import {MatSlideToggle} from '@angular/material/slide-toggle';
-import {ReplaySubject} from 'rxjs';
 import {FeatureDataType} from '@geoengine/api-client';
 import {BLACK, WHITE} from '../../colors/color';
 import {ProcessingGraphsService} from '../../processing-graphs/processing-graphs.service';
-import {AsyncValueDefault} from '../../util/pipes/async-converters.pipe';
 import {ColorParamEditorComponent} from '../color-param-editor/color-param-editor.component';
 import {NumberParamEditorComponent} from '../number-param-editor/number-param-editor.component';
 import {
@@ -53,11 +50,9 @@ import {
         MatLabel,
         MatSelect,
         MatOption,
-        AsyncPipe,
-        AsyncValueDefault,
     ],
 })
-export class VectorSymbologyEditorComponent implements OnChanges, OnInit {
+export class VectorSymbologyEditorComponent {
     private readonly processingGraphsService = inject(ProcessingGraphsService);
 
     readonly symbologyWorkflow = input.required<SymbologyWorkflow<VectorSymbology>>();
@@ -69,24 +64,19 @@ export class VectorSymbologyEditorComponent implements OnChanges, OnInit {
     showFillColorEditor = false;
     showRadiusEditor = false;
 
-    numericAttributes = new ReplaySubject<Array<string>>(1);
-    allAttributes = new ReplaySubject<Array<string>>(1);
+    readonly numericAttributes = signal<Array<string>>([]);
+    readonly allAttributes = signal<Array<string>>([]);
 
-    ngOnChanges(changes: SimpleChanges): void {
-        const symbologyWorkflow = this.symbologyWorkflow();
-        if (changes.symbologyWorkflow && symbologyWorkflow) {
-            this.currentSymbology = symbologyWorkflow.symbology.clone();
-            this.showFillColorEditor =
-                this.currentSymbology instanceof PointSymbology ||
-                this.currentSymbology instanceof ClusteredPointSymbology ||
-                this.currentSymbology instanceof PolygonSymbology;
-            this.showRadiusEditor = this.currentSymbology instanceof PointSymbology;
-            void this.initializeAttributes();
-        }
+    constructor() {
+        // runs before the template is checked, so that the template has a symbology
+        effect(() => {
+            const symbologyWorkflow = this.symbologyWorkflow();
+            untracked(() => this.setUp(symbologyWorkflow));
+        });
     }
 
-    ngOnInit(): void {
-        this.currentSymbology = this.symbologyWorkflow().symbology.clone();
+    private setUp(symbologyWorkflow: SymbologyWorkflow<VectorSymbology>): void {
+        this.currentSymbology = symbologyWorkflow.symbology.clone();
         this.showFillColorEditor =
             this.currentSymbology instanceof PointSymbology ||
             this.currentSymbology instanceof ClusteredPointSymbology ||
@@ -495,8 +485,8 @@ export class VectorSymbologyEditorComponent implements OnChanges, OnInit {
                     metadata.columns[column].dataType === FeatureDataType.Int ||
                     metadata.columns[column].dataType === FeatureDataType.Float,
             );
-            this.numericAttributes.next(numericColumnNames);
-            this.allAttributes.next(allColumnNames);
+            this.numericAttributes.set(numericColumnNames);
+            this.allAttributes.set(allColumnNames);
         });
     }
 }

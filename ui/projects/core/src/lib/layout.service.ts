@@ -1,10 +1,13 @@
-import {ComponentType} from '@angular/cdk/portal';
 import {Binding, Injectable, computed, signal} from '@angular/core';
 import {LayoutService as CommonLayoutService} from '@geoengine/common';
+import {ComponentReference} from './util/lazy-component';
 
-/** The content of the panel: a component and the bindings of its inputs, e.g. `inputBinding('layer', () => layer)` */
+/**
+ * The content of the panel: a component and the bindings of its inputs, e.g. `inputBinding('layer', () => layer)`.
+ * A `LazyComponent` loads the component when the panel opens.
+ */
 export interface PanelConfig {
-    readonly component: ComponentType<unknown>;
+    readonly component: ComponentReference;
     readonly bindings?: Array<Binding>;
     /** Whether the back button of the panel returns to the panel before */
     readonly keepParent?: boolean;

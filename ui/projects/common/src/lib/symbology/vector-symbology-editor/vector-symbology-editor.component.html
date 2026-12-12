@@ -51,10 +51,7 @@
             <mat-card-title>Fill Color</mat-card-title>
         </mat-card-header>
         <mat-card-content>
-            <geoengine-color-param-editor
-                [(ngModel)]="fillColor"
-                [attributes]="numericAttributes | async | valueDefault: []"
-            ></geoengine-color-param-editor>
+            <geoengine-color-param-editor [(ngModel)]="fillColor" [attributes]="numericAttributes()" />
         </mat-card-content>
     </mat-card>
 }
@@ -68,16 +65,9 @@
     </mat-card-header>
     <mat-card-content>
         <h3 class="mat-body-large">Color</h3>
-        <geoengine-color-param-editor
-            [(ngModel)]="strokeColor"
-            [attributes]="numericAttributes | async | valueDefault: []"
-        ></geoengine-color-param-editor>
+        <geoengine-color-param-editor [(ngModel)]="strokeColor" [attributes]="numericAttributes()" />
         <h3 class="mat-body-large">Width</h3>
-        <geoengine-number-param-editor
-            [(ngModel)]="strokeWidth"
-            [min]="1"
-            [attributes]="numericAttributes | async | valueDefault: []"
-        ></geoengine-number-param-editor>
+        <geoengine-number-param-editor [(ngModel)]="strokeWidth" [min]="1" [attributes]="numericAttributes()" />
     </mat-card-content>
 </mat-card>
 
@@ -91,11 +81,7 @@
             <mat-card-title>Radius</mat-card-title>
         </mat-card-header>
         <mat-card-content>
-            <geoengine-number-param-editor
-                [(ngModel)]="radius"
-                [min]="1"
-                [attributes]="numericAttributes | async | valueDefault: []"
-            ></geoengine-number-param-editor>
+            <geoengine-number-param-editor [(ngModel)]="radius" [min]="1" [attributes]="numericAttributes()" />
         </mat-card-content>
     </mat-card>
 }
@@ -114,28 +100,18 @@
                 <mat-label>Derive label from attribute</mat-label>
                 <mat-select placeholder="Attribute" [(ngModel)]="textAttribute">
                     <mat-option [value]="undefined"><em>None</em></mat-option>
-                    @for (attribute of allAttributes | async; track attribute) {
+                    @for (attribute of allAttributes(); track attribute) {
                         <mat-option [value]="attribute">{{ attribute }}</mat-option>
                     }
                 </mat-select>
             </mat-form-field>
             @if (hasText) {
                 <h3 class="mat-body-large">Fill Color</h3>
-                <geoengine-color-param-editor
-                    [(ngModel)]="textFillColor"
-                    [attributes]="numericAttributes | async | valueDefault: []"
-                ></geoengine-color-param-editor>
+                <geoengine-color-param-editor [(ngModel)]="textFillColor" [attributes]="numericAttributes()" />
                 <h3 class="mat-body-large">Stroke Color</h3>
-                <geoengine-color-param-editor
-                    [(ngModel)]="textStrokeColor"
-                    [attributes]="numericAttributes | async | valueDefault: []"
-                ></geoengine-color-param-editor>
+                <geoengine-color-param-editor [(ngModel)]="textStrokeColor" [attributes]="numericAttributes()" />
                 <h3 class="mat-body-large">Stroke Width</h3>
-                <geoengine-number-param-editor
-                    [(ngModel)]="textStrokeWidth"
-                    [min]="1"
-                    [attributes]="numericAttributes | async | valueDefault: []"
-                ></geoengine-number-param-editor>
+                <geoengine-number-param-editor [(ngModel)]="textStrokeWidth" [min]="1" [attributes]="numericAttributes()" />
             }
         </mat-card-content>
     </mat-card>

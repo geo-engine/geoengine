@@ -7,19 +7,20 @@ import {MAT_DIALOG_DATA, MatDialogRef, MatDialogTitle} from '@angular/material/d
 import {MatIcon} from '@angular/material/icon';
 import {MatFormField, MatLabel, MatInput, MatError} from '@angular/material/input';
 import {MatSnackBar} from '@angular/material/snack-bar';
-import {filter, merge} from 'rxjs';
 import {LayerCollectionListing, LayerListing, ProcessingGraph, ProviderLayerCollectionId} from '@geoengine/api-client';
 import {
     CollectionNavigation,
     ConfirmationService,
-    errorToText,
     geoengineValidators,
     LAYER_DB_PROVIDER_ID,
     LAYER_DB_ROOT_COLLECTION_ID,
     LayersService,
-    CommonModule,
     FxLayoutDirective,
     FxFlexDirective,
+    GeoEngineError,
+    CodeEditorComponent,
+    LayerCollectionNavigationComponent,
+    onDialogDismiss,
 } from '@geoengine/common';
 import {ItemId, ItemType} from '../layers.component';
 
@@ -45,7 +46,6 @@ enum ChildType {
         MatDialogTitle,
         MatButton,
         MatIcon,
-        CommonModule,
         FormsModule,
         ReactiveFormsModule,
         FxLayoutDirective,
@@ -60,6 +60,8 @@ enum ChildType {
         MatLabel,
         MatInput,
         MatError,
+        CodeEditorComponent,
+        LayerCollectionNavigationComponent,
     ],
 })
 export class AddLayerItemComponent {
@@ -102,7 +104,8 @@ export class AddLayerItemComponent {
         }>(MAT_DIALOG_DATA);
 
         this.parentCollectionId = config.parent;
-        merge(this.dialogRef.backdropClick(), this.dialogRef.keydownEvents().pipe(filter((event) => event.key === 'Escape'))).subscribe(
+        onDialogDismiss(
+            this.dialogRef,
             // eslint-disable-next-line @typescript-eslint/no-misused-promises
             async (event) => {
                 event.stopPropagation();
@@ -146,7 +149,7 @@ export class AddLayerItemComponent {
                 const res: ItemId = {type: ItemType.Collection, collection: collection};
                 this.dialogRef.close(res);
             } catch (error) {
-                const errorMessage = await errorToText(error, 'Creating collection failed.');
+                const errorMessage = await GeoEngineError.toText(error, 'Creating collection failed.');
                 this.snackBar.open(errorMessage, 'Close', {panelClass: ['error-snackbar']});
             }
         } else if (this.form.controls.itemType.value === ItemType.Layer) {
@@ -160,7 +163,7 @@ export class AddLayerItemComponent {
                 const res: ItemId = {type: ItemType.Layer, layer: layer};
                 this.dialogRef.close(res);
             } catch (error) {
-                const errorMessage = await errorToText(error, 'Creating layer failed.');
+                const errorMessage = await GeoEngineError.toText(error, 'Creating layer failed.');
                 this.snackBar.open(errorMessage, 'Close', {panelClass: ['error-snackbar']});
             }
         }
@@ -172,7 +175,7 @@ export class AddLayerItemComponent {
             const res: ItemId = {type: ItemType.Layer, layer: layer.id.layerId};
             this.dialogRef.close(res);
         } catch (error) {
-            const errorMessage = await errorToText(error, 'Adding layer failed.');
+            const errorMessage = await GeoEngineError.toText(error, 'Adding layer failed.');
             this.snackBar.open(errorMessage, 'Close', {panelClass: ['error-snackbar']});
         }
     }
@@ -183,7 +186,7 @@ export class AddLayerItemComponent {
             const res: ItemId = {type: ItemType.Collection, collection: collection.id.collectionId};
             this.dialogRef.close(res);
         } catch (error) {
-            const errorMessage = await errorToText(error, 'Adding collection failed.');
+            const errorMessage = await GeoEngineError.toText(error, 'Adding collection failed.');
             this.snackBar.open(errorMessage, 'Close', {panelClass: ['error-snackbar']});
         }
     }

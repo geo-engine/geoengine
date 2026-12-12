@@ -1,7 +1,7 @@
 <form (ngSubmit)="login()">
     <div class="container" [ngClass]="{'accent-color': color() === 'accent'}" fxLayout="column" fxLayoutAlign="space-around">
         <mat-card appearance="outlined" class="login">
-            <ng-content select="mat-card-header"></ng-content>
+            <ng-content select="mat-card-header" />
 
             <mat-card-content>
                 @switch (formStatus()) {
@@ -14,7 +14,7 @@
                         }
                     }
                     @case (FormStatus.Loading) {
-                        <mat-spinner></mat-spinner>
+                        <mat-spinner />
                     }
                 }
             </mat-card-content>

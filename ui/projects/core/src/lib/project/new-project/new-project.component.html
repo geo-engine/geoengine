@@ -1,19 +1,21 @@
 <geoengine-panel-header>New Project</geoengine-panel-header>
-@if ((created$ | async) === false) {
+@if (isCreated()) {
+    <p class="finished">
+        Created project <em>{{ model().name }}</em> and switched to it. <br /><br />
+        You are ready to go!
+    </p>
+} @else {
     <p>Create a new, blank project.</p>
-    <form [formGroup]="form" (ngSubmit)="$event.preventDefault(); create()">
+    <form [formRoot]="form">
         <div fxLayout="row">
             <mat-form-field fxFlex>
-                <input matInput type="text" placeholder="Project Name" formControlName="name" />
-                @if (form.controls.name.errors?.nameInUsage) {
-                    <mat-hint class="error">The name is already in usage. </mat-hint>
-                }
+                <input matInput type="text" placeholder="Project Name" [formField]="form.name" />
             </mat-form-field>
         </div>
         <div fxLayout="row">
             <mat-form-field fxFlex>
-                <mat-select placeholder="Spatial Reference" formControlName="spatialReference">
-                    @for (spatialReference of spatialReferenceOptions; track spatialReference) {
+                <mat-select placeholder="Spatial Reference" [formField]="form.spatialReference">
+                    @for (spatialReference of spatialReferenceOptions; track spatialReference.spatialReference.srsString) {
                         <mat-option [value]="spatialReference.spatialReference">
                             {{ spatialReference.name }}
                         </mat-option>
@@ -21,12 +23,6 @@
                 </mat-select>
             </mat-form-field>
         </div>
-        <button mat-flat-button type="submit" [disabled]="(form.statusChanges | async) !== 'VALID'">Create</button>
+        <button mat-flat-button type="submit" [disabled]="form().invalid() || form().submitting()">Create</button>
     </form>
-}
-@if (created$ | async) {
-    <p class="finished">
-        Created project <em>{{ form.controls['name'].value }}</em> and switched to it. <br /><br />
-        You are ready to go!
-    </p>
 }
