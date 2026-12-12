@@ -248,7 +248,7 @@ impl AdaptToGrid {
                     return Ok(Some((optimized, initialized)));
                 }
                 Err(
-                    error @ (error::Error::RasterInputsNotReTileCompatible { .. }
+                    error @ (error::Error::RasterStackerInputsNotOnOneGrid { .. }
                     | error::Error::OverviewLevelNotAvailable { .. }),
                 ) => {
                     tracing::warn!(%error, resolution = ?params.output_resolution, "initializing the operator on an overview level failed, trying the next finer level");

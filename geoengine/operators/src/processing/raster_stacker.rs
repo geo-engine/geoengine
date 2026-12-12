@@ -97,12 +97,12 @@ impl RasterOperator for RasterStacker {
                 .spatial_grid_descriptor()
                 .spatial_grid
                 .with_moved_origin_exact_grid(output_origin)
-                .ok_or(crate::error::Error::RasterInputsNotReTileCompatible {
+                .ok_or(crate::error::Error::RasterStackerInputsNotOnOneGrid {
                     origin: output_origin,
                     index: idx,
                 })?;
             result_grid = result_grid.merge(&aligned_grid).ok_or(
-                crate::error::Error::RasterInputsNotReTileCompatible {
+                crate::error::Error::RasterStackerInputsNotOnOneGrid {
                     origin: output_origin,
                     index: idx,
                 },
@@ -1648,12 +1648,20 @@ mod tests {
             }
             .typed();
 
+            let Err(error) = stacker
+                .initialize(ProcessingGraphOperatorPath::initialize_root(), &exe_ctx)
+                .await
+            else {
+                panic!("the stacker must reject inputs on different grids");
+            };
             assert!(matches!(
-                stacker
-                    .initialize(ProcessingGraphOperatorPath::initialize_root(), &exe_ctx)
-                    .await,
-                Err(crate::error::Error::RasterInputsNotReTileCompatible { .. })
+                error,
+                crate::error::Error::RasterStackerInputsNotOnOneGrid { .. }
             ));
+            assert_eq!(
+                error.to_string(),
+                "The stacker requires all raster inputs to have the same pixel size and be aligned to one pixel grid. Input 1 is not on the grid of the first input (origin (0, 0)). Resample it with a Warp before stacking."
+            );
         }
     }
 
