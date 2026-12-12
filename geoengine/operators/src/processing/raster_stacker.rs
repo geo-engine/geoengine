@@ -110,18 +110,16 @@ impl RasterOperator for RasterStacker {
             aligned_grids.push(aligned_grid);
         }
 
-        // the largest tile size, the first of equal areas: each of its tiles is read once, the
-        // smaller tiles of the other inputs are re-tiled up
-        let area = |tile_size: TileSize| tile_size.axis_size_y() * tile_size.axis_size_x();
+        // the largest tile size of each axis, so no input is read in narrower tiles than its own; the
+        // tiles of the other inputs are re-tiled up
         let tile_size = in_descriptors
             .iter()
             .map(|descriptor| descriptor.spatial_grid.tile_size)
             .reduce(|largest, tile_size| {
-                if area(tile_size) > area(largest) {
-                    tile_size
-                } else {
-                    largest
-                }
+                TileSize::new_unchecked(
+                    largest.axis_size_y().max(tile_size.axis_size_y()),
+                    largest.axis_size_x().max(tile_size.axis_size_x()),
+                )
             })
             .expect("there must be at least one input");
         // a source only if all inputs are sources of the same grid, with their common overview levels
@@ -757,6 +755,57 @@ mod tests {
                 +-------------+
                 "})
             .tile_origin([-1, 0]),
+        );
+    }
+
+    /// The output's tile size is the largest of the inputs on each axis, so it is not narrower than any input.
+    #[tokio::test]
+    async fn it_stacks_onto_the_largest_tile_size_of_each_axis() {
+        use crate::processing::{ReTile, ReTileParams};
+
+        let tiles = AsciiRasterTiles::new(indoc! {"
+            [0, 10)
+            +-------+-------+
+            |  0  1 |  4  5 |
+            |  2  3 |  6  7 |
+            +-------+-------+
+            "})
+        .tile_origin([-1, 0]);
+        let time = TimeDescriptor::new_irregular(None);
+        let retiled = |tile_size: TileSize| {
+            ReTile {
+                params: ReTileParams {
+                    tile_size: Some(tile_size),
+                },
+                sources: SingleRasterSource {
+                    raster: mock_source(&tiles, time),
+                },
+            }
+            .typed()
+        };
+
+        let op = RasterStacker {
+            params: RasterStackerParams {
+                rename_bands: RenameBands::Default,
+            },
+            sources: MultipleRasterSources {
+                rasters: vec![
+                    retiled(TileSize::new_unchecked(2, 4)),
+                    retiled(TileSize::new_unchecked(4, 2)),
+                ],
+            },
+        }
+        .typed()
+        .initialize(
+            ProcessingGraphOperatorPath::initialize_root(),
+            &MockExecutionContext::new_with_tiling_spec(tiles.tiling_specification()),
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(
+            op.result_descriptor().spatial_grid.tile_size,
+            TileSize::new_unchecked(4, 4)
         );
     }
 
