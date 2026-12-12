@@ -13,7 +13,7 @@ import {
 import {MatOption} from '@angular/material/autocomplete';
 import {MatIconButton, MatButton} from '@angular/material/button';
 import {MatIcon} from '@angular/material/icon';
-import {MatFormField, MatLabel, MatInput} from '@angular/material/input';
+import {MatError, MatFormField, MatLabel, MatInput} from '@angular/material/input';
 import {MatSelect} from '@angular/material/select';
 import {MatSlideToggle} from '@angular/material/slide-toggle';
 import {DataPath, FileNotFoundHandling, GdalDatasetParameters, RasterPropertiesEntryType} from '@geoengine/api-client';
@@ -43,6 +43,9 @@ export interface GdalDatasetParametersForm {
     allowAlphabandAsMask: FormControl<boolean>;
     tileSize: FormGroup<TileSizeForm>;
 }
+
+/** Whole pixels within the bounds of the API */
+const TILE_SIZE_AXIS_VALIDATORS = [Validators.min(64), Validators.max(4096), Validators.pattern(/^\d+$/)];
 
 /** Both empty: the server's default tile size */
 export interface TileSizeForm {
@@ -89,6 +92,7 @@ export interface RasterPropertiesKeyForm {
         ReactiveFormsModule,
         MatFormField,
         MatLabel,
+        MatError,
         MatInput,
         MatSelect,
         MatOption,
@@ -305,8 +309,8 @@ export class GdalDatasetParametersComponent {
             }),
             tileSize: new FormGroup<TileSizeForm>(
                 {
-                    rows: new FormControl(gdalParams.tileSize?.[0] ?? null, {validators: [Validators.min(64), Validators.max(4096)]}),
-                    columns: new FormControl(gdalParams.tileSize?.[1] ?? null, {validators: [Validators.min(64), Validators.max(4096)]}),
+                    rows: new FormControl(gdalParams.tileSize?.[0] ?? null, {validators: TILE_SIZE_AXIS_VALIDATORS}),
+                    columns: new FormControl(gdalParams.tileSize?.[1] ?? null, {validators: TILE_SIZE_AXIS_VALIDATORS}),
                 },
                 {
                     validators: (group: AbstractControl): ValidationErrors | null => {
