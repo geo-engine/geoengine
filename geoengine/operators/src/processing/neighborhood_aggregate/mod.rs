@@ -143,7 +143,7 @@ impl RasterOperator for NeighborhoodAggregate {
         let raster_source = initialized_source.raster;
 
         // dimensions must not be larger as the neighboring tiles
-        let tile_size = raster_source.result_descriptor().spatial_grid.tile_size;
+        let tile_size = raster_source.result_descriptor().spatial_grid.tile_size();
         let dimensions = self.params.neighborhood.dimensions();
         ensure!(
             dimensions.axis_size_x() <= tile_size.axis_size_x()

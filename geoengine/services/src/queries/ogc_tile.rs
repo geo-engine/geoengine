@@ -374,7 +374,7 @@ pub async fn tile_on_grid<T>(
             wrapped
                 .result_descriptor
                 .spatial_grid_descriptor()
-                .spatial_grid,
+                .spatial_grid_definition(),
             tiling_specification.tile_size,
         ),
         query.tile_matrix,

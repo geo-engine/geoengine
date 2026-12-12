@@ -453,7 +453,7 @@ impl<O: InitializedRasterOperator> InitializedWarp<O> {
                 (out_resolution.y() / in_resolution.y()).get(),
                 (out_resolution.x() / in_resolution.x()).get(),
             ),
-            self.result_descriptor.spatial_grid.tile_size,
+            self.result_descriptor.spatial_grid.tile_size(),
             threads,
         );
         kernels::ensure_mode_fits_memory_budget(&estimate, budget, data_type)
@@ -607,7 +607,8 @@ impl<O: InitializedRasterOperator> InitializedRasterOperator for InitializedWarp
         if !self.reproject
             && in_descriptor.spatial_grid.as_parts().1
                 == self.result_descriptor.spatial_grid.as_parts().1
-            && in_descriptor.spatial_grid.tile_size == self.result_descriptor.spatial_grid.tile_size
+            && in_descriptor.spatial_grid.tile_size()
+                == self.result_descriptor.spatial_grid.tile_size()
         {
             return Ok(converted_processor(
                 source,

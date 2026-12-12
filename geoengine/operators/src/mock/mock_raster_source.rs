@@ -361,7 +361,9 @@ where
         }
 
         let mut result_descriptor = self.params.result_descriptor;
-        result_descriptor.spatial_grid.tile_size = tiling_specification.tile_size;
+        result_descriptor.spatial_grid = result_descriptor
+            .spatial_grid
+            .with_tile_size(tiling_specification.tile_size);
 
         Ok(InitializedMockRasterSource {
             name,

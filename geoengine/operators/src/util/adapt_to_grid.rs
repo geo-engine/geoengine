@@ -384,7 +384,7 @@ mod tests {
             wrapped
                 .result_descriptor
                 .spatial_grid_descriptor()
-                .tile_size,
+                .tile_size(),
             service_tile_size
         );
         assert_eq!(
@@ -392,7 +392,7 @@ mod tests {
                 .initialized_operator
                 .result_descriptor()
                 .spatial_grid_descriptor()
-                .tile_size,
+                .tile_size(),
             service_tile_size
         );
         wrapped
@@ -581,8 +581,8 @@ mod tests {
         let spatial_grid = &mut meta_data.result_descriptor.spatial_grid;
         *spatial_grid = SpatialGridDescriptor::source_from_parts(
             GeoTransform::new(origin, 0.1, -0.1).unwrap(),
-            spatial_grid.spatial_grid.grid_bounds(),
-            spatial_grid.tile_size,
+            spatial_grid.spatial_grid_definition().grid_bounds(),
+            spatial_grid.tile_size(),
         );
         let id: DataId = DatasetId::new().into();
         let name = NamedData::with_system_name(format!("ndvi_{pixels}_pixels_west"));
@@ -922,7 +922,8 @@ mod tests {
                 wrapped.operator
             );
             assert_eq!(
-                wrapped.result_descriptor.spatial_grid.tile_size, tile_size,
+                wrapped.result_descriptor.spatial_grid.tile_size(),
+                tile_size,
                 "{resolution}"
             );
 

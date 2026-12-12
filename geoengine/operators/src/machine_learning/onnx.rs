@@ -77,7 +77,7 @@ impl RasterOperator for Onnx {
         let model_loading_info = context.ml_model_loading_info(&self.params.model).await?;
 
         // the model sees the input's tiles, whose size is source-specific
-        let tiling_shape = in_descriptor.spatial_grid.tile_size.grid_shape();
+        let tiling_shape = in_descriptor.spatial_grid.tile_size().grid_shape();
 
         // check that we can use the model input / output shape with the operator
         check_model_shape(&model_loading_info.metadata, tiling_shape)?;

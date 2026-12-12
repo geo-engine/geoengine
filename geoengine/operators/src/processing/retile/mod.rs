@@ -700,7 +700,7 @@ mod tests {
             grid.spatial_resolution(),
             SpatialResolution::new_unchecked(0.4, 0.4)
         );
-        assert_eq!(grid.tile_size, TileSize::new_unchecked(256, 256));
+        assert_eq!(grid.tile_size(), TileSize::new_unchecked(256, 256));
     }
 
     /// `ReTile` changes only the tile size of its input's grid, e.g. not whether it is a source.
