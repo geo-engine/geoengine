@@ -370,14 +370,16 @@ impl GeoTransform {
     }
 
     /// Whether `other` has the same pixel sizes, within [`PIXEL_SIZE_TOLERANCE`], and its origin on a pixel edge of
-    /// this grid. The pixel sizes are compared relatively, since sizes derived from coordinate vectors differ in more
+    /// this grid and vice versa. The pixel sizes are compared relatively, since sizes derived from coordinate vectors differ in more
     /// than the last bits.
     pub fn is_compatible_grid(&self, other: GeoTransform) -> bool {
         // the old absolute comparison still holds for pixel sizes too small for the relative one
         let same_size = |a: f64, b: f64| {
             approx_eq!(f64, a, b) || (a - b).abs() <= a.abs().max(b.abs()) * PIXEL_SIZE_TOLERANCE
         };
+        // both ways, since the edge tolerance is measured in the pixels of the grid that is checked
         self.is_valid_pixel_edge(other.origin_coordinate)
+            && other.is_valid_pixel_edge(self.origin_coordinate)
             && same_size(self.x_pixel_size().get(), other.x_pixel_size().get())
             && same_size(self.y_pixel_size().get(), other.y_pixel_size().get())
     }
@@ -776,6 +778,14 @@ mod tests {
         let b = GeoTransform::new_unchecked((0., 0.).into(), 1e-5 + 1e-16, -1e-5 - 1e-16);
         assert!(a.is_compatible_grid(b));
         assert!(b.is_compatible_grid(a));
+    }
+
+    #[test]
+    fn it_checks_the_compatibility_of_grids_in_both_directions() {
+        // the origin of `b` is within the edge tolerance in pixels of `a`, but `a`'s origin is not in pixels of `b`
+        let a = GeoTransform::new_unchecked((0., 0.).into(), 1., -1.);
+        let b = GeoTransform::new_unchecked((1e6 - 0.99e-6, 0.).into(), 1. + 0.9e-12, -1.);
+        assert_eq!(a.is_compatible_grid(b), b.is_compatible_grid(a));
     }
 
     #[test]
