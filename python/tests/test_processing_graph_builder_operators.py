@@ -409,6 +409,46 @@ class OperatorsTests(unittest.TestCase):
             wb.operators.Onnx.from_operator_dict(processing_graph.to_dict()).to_dict(), processing_graph.to_dict()
         )
 
+    def test_onnx_object_detection(self):
+        processing_graph = wb.operators.OnnxObjectDetection(
+            source=wb.operators.GdalSource("ndvi"),
+            model="yolo",
+            expected_resolution=0.1,
+            num_classes=80,
+            overlap=(32, 16),
+        )
+
+        self.assertEqual(
+            processing_graph.to_dict(),
+            {
+                "type": "OnnxObjectDetection",
+                "params": {
+                    "model": "yolo",
+                    "expectedResolution": 0.1,
+                    "resolutionEpsilon": 0.01,
+                    "layout": {"yoloBoxes": {"objectness": False}},
+                    "numClasses": 80,
+                    "confThreshold": 0.5,
+                    "iouThreshold": 0.5,
+                    "overlap": [32, 16],
+                },
+                "sources": {"raster": {"type": "GdalSource", "params": {"data": "ndvi"}}},
+            },
+        )
+        self.assertEqual(
+            wb.operators.VectorOperator.from_operator_dict(processing_graph.to_dict()).to_dict(),
+            processing_graph.to_dict(),
+        )
+
+        without_overlap = wb.operators.OnnxObjectDetection(
+            source=wb.operators.GdalSource("ndvi"), model="yolo", expected_resolution=0.1, num_classes=1
+        )
+        self.assertNotIn("overlap", without_overlap.to_dict()["params"])
+        self.assertEqual(
+            wb.operators.OnnxObjectDetection.from_operator_dict(without_overlap.to_dict()).to_dict(),
+            without_overlap.to_dict(),
+        )
+
     def test_raster_stacker(self):
         source_operator1 = wb.operators.GdalSource("ndvi")
         source_operator2 = wb.operators.GdalSource("elevation")
