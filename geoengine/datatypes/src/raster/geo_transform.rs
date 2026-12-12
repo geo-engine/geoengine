@@ -19,10 +19,6 @@ pub type GdalGeoTransform = [f64; 6];
 /// pixel edge.
 pub const PIXEL_EDGE_TOLERANCE: f64 = 1e-6;
 
-/// The largest relative difference at which [`GeoTransform::is_compatible_grid`] still accepts two pixel sizes as
-/// equal: over a million pixels, the edges then drift apart by at most [`PIXEL_EDGE_TOLERANCE`] pixels.
-pub const PIXEL_SIZE_TOLERANCE: f64 = PIXEL_EDGE_TOLERANCE / 1e6;
-
 /// The `GeoTransform` specifies the relation between pixel coordinates and geographic coordinates.
 /// The pixel sizes are always finite and non-zero, which is enforced by their type.
 /// Usually, the x pixel size is positive and the y pixel size is negative, but upside-down datasets
@@ -369,14 +365,12 @@ impl GeoTransform {
             && is_edge(coordinate.y, edge_coord.y, self.y_pixel_size().get())
     }
 
-    /// Whether `other` has the same pixel sizes, within [`PIXEL_SIZE_TOLERANCE`], and its origin on a pixel edge of
-    /// this grid and vice versa. The pixel sizes are compared relatively, since sizes derived from coordinate vectors differ in more
-    /// than the last bits.
+    /// Whether `other` has the same pixel sizes, within float noise, and its origin on a pixel edge of this grid and
+    /// vice versa. Pixel sizes derived from coordinate vectors differ in more than the last bits.
     pub fn is_compatible_grid(&self, other: GeoTransform) -> bool {
-        // the old absolute comparison still holds for pixel sizes too small for the relative one
-        let same_size = |a: f64, b: f64| {
-            approx_eq!(f64, a, b) || (a - b).abs() <= a.abs().max(b.abs()) * PIXEL_SIZE_TOLERANCE
-        };
+        // 4500 ulps are a relative difference of about 1e-12: over a million pixels, the edges drift apart by about
+        // `PIXEL_EDGE_TOLERANCE` pixels; the epsilon keeps the absolute comparison for tiny pixel sizes
+        let same_size = |a: f64, b: f64| approx_eq!(f64, a, b, epsilon = f64::EPSILON, ulps = 4500);
         // both ways, since the edge tolerance is measured in the pixels of the grid that is checked
         self.is_valid_pixel_edge(other.origin_coordinate)
             && other.is_valid_pixel_edge(self.origin_coordinate)
