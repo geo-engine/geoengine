@@ -14,6 +14,7 @@ use crate::{
         onnx_util::{OrtEnvironment, load_onnx_model_from_loading_info, read_model_input},
     },
     optimization::OptimizationError,
+    processing::{Downsampling, DownsamplingMethod, DownsamplingParams, DownsamplingResolution},
     util::Result,
 };
 use async_trait::async_trait;
@@ -200,16 +201,35 @@ impl InitializedRasterOperator for InitializedOnnx {
         &self,
         target_resolution: SpatialResolution,
     ) -> Result<TypedRasterOperator, OptimizationError> {
-        // a model that is not resolution independent runs on the full resolution, and the
-        // operators above downsample its output
-        let raster = if self.model_loading_info.metadata.resolution_independent {
-            self.source.optimize(target_resolution)?
-        } else {
-            self.source_operator.clone()
-        };
-        Ok(Onnx {
+        if self.model_loading_info.metadata.resolution_independent {
+            return Ok(Onnx {
+                params: self.params.clone(),
+                sources: SingleRasterSource {
+                    raster: self.source.optimize(target_resolution)?,
+                },
+            }
+            .typed());
+        }
+
+        // the model runs on the full resolution and its output is downsampled, so that the
+        // operators above get the resolution they asked for
+        let onnx = Onnx {
             params: self.params.clone(),
-            sources: SingleRasterSource { raster },
+            sources: SingleRasterSource {
+                raster: self.source_operator.clone(),
+            },
+        }
+        .typed();
+        if target_resolution == self.result_descriptor.spatial_grid.spatial_resolution() {
+            return Ok(onnx);
+        }
+        Ok(Downsampling {
+            params: DownsamplingParams {
+                sampling_method: DownsamplingMethod::NearestNeighbor,
+                output_resolution: DownsamplingResolution::Resolution(target_resolution),
+                output_origin_reference: None,
+            },
+            sources: SingleRasterSource { raster: onnx },
         }
         .typed())
     }
@@ -2109,12 +2129,79 @@ pub(crate) mod window_tests {
                 .optimize(SpatialResolution::new(0.8, 0.8).unwrap())
                 .unwrap();
 
-            let source = &serde_json::to_value(&optimized).unwrap()["sources"]["raster"];
+            let optimized = serde_json::to_value(&optimized).unwrap();
             if resolution_independent {
-                assert_eq!(source["params"]["overviewLevel"], 8);
+                assert_eq!(optimized["sources"]["raster"]["params"]["overviewLevel"], 8);
             } else {
-                assert_eq!(source, &serde_json::to_value(&gdal).unwrap());
+                // the model runs on the full resolution, its output is downsampled
+                assert_eq!(optimized["type"], "Downsampling");
+                assert_eq!(
+                    optimized["sources"]["raster"]["sources"]["raster"],
+                    serde_json::to_value(&gdal).unwrap()
+                );
             }
         }
+    }
+
+    #[tokio::test]
+    async fn it_outputs_the_optimized_resolution_if_not_resolution_independent() {
+        use crate::engine::MultipleRasterSources;
+        use crate::processing::{RasterStacker, RasterStackerParams};
+        use crate::source::{GdalSource, GdalSourceParameters};
+        use crate::util::gdal::add_ndvi_dataset;
+        use geoengine_datatypes::primitives::SpatialResolution;
+        use geoengine_datatypes::raster::RenameBands;
+
+        let mut exe_ctx = MockExecutionContext::test_default();
+        let ndvi = add_ndvi_dataset(&mut exe_ctx);
+        exe_ctx.ml_models.insert(
+            model_name(),
+            MlModelLoadingInfo {
+                storage_path: test_data!("ml/onnx/test_classification.onnx").to_owned(),
+                metadata: MlModelMetadata {
+                    input_type: RasterDataType::U8,
+                    output_type: RasterDataType::U8,
+                    input_shape: MlTensorShape3D::new_single_pixel_bands(1),
+                    output_shape: MlTensorShape3D::new_single_pixel_single_band(),
+                    input_no_data_handling: MlModelInputNoDataHandling::SkipIfNoData,
+                    output_no_data_handling: MlModelOutputNoDataHandling::NanIsNoData,
+                    resolution_independent: false,
+                },
+            },
+        );
+        let gdal = GdalSource {
+            params: GdalSourceParameters {
+                data: ndvi,
+                overview_level: None,
+            },
+        }
+        .typed();
+
+        // the stacker needs both inputs on the grid of 0.8
+        let resolution = SpatialResolution::new(0.8, 0.8).unwrap();
+        let optimized = RasterStacker {
+            params: RasterStackerParams {
+                rename_bands: RenameBands::Default,
+            },
+            sources: MultipleRasterSources {
+                rasters: vec![onnx(gdal.clone(), None), gdal],
+            },
+        }
+        .typed()
+        .initialize(ProcessingGraphOperatorPath::initialize_root(), &exe_ctx)
+        .await
+        .unwrap()
+        .optimize(resolution)
+        .unwrap()
+        .initialize(ProcessingGraphOperatorPath::initialize_root(), &exe_ctx)
+        .await
+        .unwrap();
+        assert_eq!(
+            optimized
+                .result_descriptor()
+                .spatial_grid
+                .spatial_resolution(),
+            resolution
+        );
     }
 }
