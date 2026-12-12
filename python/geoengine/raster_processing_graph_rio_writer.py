@@ -6,9 +6,12 @@ from typing import cast
 import numpy as np
 import rasterio as rio
 
+from geoengine.error import InputException
 from geoengine.processing_graph import ProcessingGraph
+from geoengine.raster import RasterTile2D
 from geoengine.types import (
     GeoTransform,
+    GridIdx2D,
     QueryRectangle,
     RasterQueryRectangle,
     RasterResultDescriptor,
@@ -75,36 +78,22 @@ class RasterProcessingGraphRioWriter:
             del self.current_dataset
             self.current_dataset = None
 
-    # pylint: disable=too-many-locals, too-many-statements
-
-    def create_gdal_geo_transform_width_height(self, query: QueryRectangle):
-        """Create the tiling geo transform, width and height for the current query."""
-
-        geo_transform = self.result_descriptor.geo_transform
-        valid_bounds = query.spatial_bounds.intersection(self.result_descriptor.spatial_bounds.to_bounding_box())
-        grid_bounds = geo_transform.spatial_to_grid_bounds(valid_bounds)
-
-        width = grid_bounds.width
-        height = grid_bounds.height
-
-        geo_transform = GeoTransform(
-            valid_bounds.xmin, valid_bounds.ymax, geo_transform.x_pixel_size, geo_transform.y_pixel_size
+    def set_dataset_grid(self, tile: RasterTile2D):
+        """Set the geo transform, width and height of the datasets to the pixels of the query."""
+        if tile.pixel_bounds is None or tile.query_pixel_bounds is None:
+            raise InputException("Writing needs the pixel bounds of the tile and the query, sent by the server")
+        query = tile.query_pixel_bounds
+        # the query's upper left pixel, relative to the tile
+        x_offset = query.top_left_idx.x_idx - tile.pixel_bounds.top_left_idx.x_idx
+        y_offset = query.top_left_idx.y_idx - tile.pixel_bounds.top_left_idx.y_idx
+        self.dataset_geo_transform = GeoTransform(
+            tile.geo_transform.pixel_x_to_coord_x(x_offset),
+            tile.geo_transform.pixel_y_to_coord_y(y_offset),
+            tile.geo_transform.x_pixel_size,
+            tile.geo_transform.y_pixel_size,
         )
-
-        if self.dataset_geo_transform is None:
-            self.dataset_geo_transform = geo_transform
-        else:
-            assert self.dataset_geo_transform == geo_transform, "Can not change the geo transform of the dataset"
-
-        if self.dataset_width is None:
-            self.dataset_width = width
-        else:
-            assert self.dataset_width == width, "The width of the current dataset does not match the new one"
-
-        if self.dataset_height is None:
-            self.dataset_height = height
-        else:
-            assert self.dataset_height == height, "The height of the current dataset does not match the new one"
+        self.dataset_width = query.width
+        self.dataset_height = query.height
 
     def __create_new_dataset(self, query: RasterQueryRectangle | QueryRectangle):
         """Create a new dataset for the current query."""
@@ -160,11 +149,13 @@ class RasterProcessingGraphRioWriter:
         :param skip_empty_times: Skip timeslices where all pixels are empty/nodata
         """
 
-        self.create_gdal_geo_transform_width_height(query)
-
         assert self.processing_graph is not None, "The processing graph must be set"
+        self.dataset_geo_transform = None  # each query sets the grid of its datasets
         try:
             async for tile in self.processing_graph.raster_stream(query):
+                if self.dataset_geo_transform is None:
+                    self.set_dataset_grid(tile)
+
                 if self.current_time != tile.time:
                     self.close_current_dataset()
                     self.current_time = tile.time
@@ -180,8 +171,10 @@ class RasterProcessingGraphRioWriter:
                 assert self.dataset_height is not None
                 assert self.dataset_width is not None
 
-                ul_tile_px_idx = self.dataset_geo_transform.coord_to_pixel_ul(
-                    tile.geo_transform.x_min, tile.geo_transform.y_max
+                assert tile.pixel_bounds is not None and tile.query_pixel_bounds is not None
+                ul_tile_px_idx = GridIdx2D(
+                    x_idx=tile.pixel_bounds.top_left_idx.x_idx - tile.query_pixel_bounds.top_left_idx.x_idx,
+                    y_idx=tile.pixel_bounds.top_left_idx.y_idx - tile.query_pixel_bounds.top_left_idx.y_idx,
                 )
 
                 lr_tile_px_x = ul_tile_px_idx.x_idx + self.tile_size

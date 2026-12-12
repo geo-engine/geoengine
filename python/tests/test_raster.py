@@ -9,6 +9,7 @@ import pyarrow as pa
 import rasterio as rio
 
 import geoengine as ge
+from geoengine.processing_graph import RasterStreamProcessing
 
 
 class RasterTests(unittest.TestCase):
@@ -96,23 +97,44 @@ class RasterTests(unittest.TestCase):
         self.assertEqual(origin_x, self.test_data.geo_transform.x_min + self.test_data.geo_transform.x_pixel_size / 2)
         self.assertEqual(origin_y, self.test_data.geo_transform.y_max + self.test_data.geo_transform.y_pixel_size / 2)
 
-    def test_to_xarray_clips_to_the_pixels_of_the_bounds(self) -> None:
-        """Bounds on pixel edges keep the pixels beyond them out, despite the float errors of 51.2 - 0.1 * i"""
-        tile = ge.RasterTile2D(
-            shape=(512, 512),
-            data=pa.array(np.zeros(512 * 512, dtype=np.uint8)),
-            geo_transform=ge.GeoTransform(x_min=0.0, y_max=51.2, x_pixel_size=0.1, y_pixel_size=-0.1),
-            crs="EPSG:4326",
-            time=ge.TimeInterval(start=datetime(2020, 1, 1)),
-            band=0,
-        )
+    def test_to_xarray_clips_to_the_pixels_of_the_query(self) -> None:
+        """The clip keeps the query's pixels, as the server sends their bounds with each tile"""
+        # the server's tiling grid has its origin at (0, 0)
+        grid = ge.GeoTransform(x_min=0.0, y_max=0.0, x_pixel_size=0.1, y_pixel_size=-0.1)
 
-        clipped = tile.to_xarray(clip_with_bounds=ge.BoundingBox2D(-60.0, -40.0, 60.0, 40.0))
-        self.assertEqual(clipped.shape, (400, 512))
+        def tiles(bbox: ge.BoundingBox2D) -> list[ge.RasterTile2D]:
+            """The tiles of 512 × 512 pixels around (0, 0) that intersect -60..60, -40..40"""
+            return [
+                ge.RasterTile2D(
+                    shape=(512, 512),
+                    data=pa.array(np.zeros(512 * 512, dtype=np.uint8)),
+                    geo_transform=ge.GeoTransform(
+                        x_min=tile_x * 51.2, y_max=-tile_y * 51.2, x_pixel_size=0.1, y_pixel_size=-0.1
+                    ),
+                    crs="EPSG:4326",
+                    time=ge.TimeInterval(start=datetime(2020, 1, 1)),
+                    band=0,
+                    pixel_bounds=ge.GridBoundingBox2D(
+                        top_left_idx=ge.GridIdx2D(x_idx=tile_x * 512, y_idx=tile_y * 512),
+                        bottom_right_idx=ge.GridIdx2D(x_idx=tile_x * 512 + 511, y_idx=tile_y * 512 + 511),
+                    ),
+                    query_pixel_bounds=grid.spatial_to_grid_bounds(bbox),
+                )
+                for tile_y in [-1, 0]
+                for tile_x in [-2, -1, 0, 1]
+            ]
 
-        # bounds within a pixel keep it
-        clipped = tile.to_xarray(clip_with_bounds=ge.BoundingBox2D(10.03, -40.0, 20.0, 40.01))
-        self.assertEqual(clipped.shape, (401, 100))
+        bbox = ge.BoundingBox2D(-60.0, -40.0, 60.0, 40.0)
+        merged = RasterStreamProcessing.merge_tiles([tile.to_xarray(clip_to_query=True) for tile in tiles(bbox)])
+        assert merged is not None
+        self.assertEqual(merged.shape, (1, 800, 1200))
+
+        # bounds within pixels keep them
+        bbox = ge.BoundingBox2D(-59.97, -39.97, 59.97, 39.97)
+        merged = RasterStreamProcessing.merge_tiles([tile.to_xarray(clip_to_query=True) for tile in tiles(bbox)])
+        assert merged is not None
+        self.assertEqual(merged.shape, (1, 800, 1200))
+        self.assertAlmostEqual(float(merged.y.max()), 39.95)
 
     def test_from_ge_record_batch(self) -> None:
         time = np.datetime64(datetime(2020, 1, 1, 0, 0, 0, 0), "ms").astype(np.int64)

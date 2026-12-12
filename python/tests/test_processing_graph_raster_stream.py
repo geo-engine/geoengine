@@ -14,6 +14,7 @@ import xarray as xr
 
 import geoengine as ge
 from geoengine.types import RasterBandDescriptor
+from tests.ge_test import GeoEngineTestInstance
 
 from . import UrllibMocker
 
@@ -175,3 +176,18 @@ class ProcessingGraphRasterStreamTests(unittest.TestCase):
                 assert array.isel({"band": 0, "time": 0}, drop=True).equals(original_array)
 
             asyncio.run(inner2())
+
+    def test_clipping_a_stream_to_the_query(self):
+        """The clip keeps the query's pixels, also where tiles have floating point edges like 51.2"""
+        with GeoEngineTestInstance() as ge_instance:
+            ge_instance.wait_for_ready()
+            ge.initialize(ge_instance.address())
+
+            processing_graph = ge.register_processing_graph(
+                {"type": "Raster", "operator": {"type": "GdalSource", "params": {"data": "ndvi"}}}
+            )
+            query = ge.QueryRectangle(ge.BoundingBox2D(-60.0, -40.0, 60.0, 40.0), ge.TimeInterval(datetime(2014, 1, 1)))
+
+            array = asyncio.run(processing_graph.raster_stream_into_xarray(query, clip_to_query_rectangle=True))
+
+            self.assertEqual(array.shape, (1, 1, 800, 1200))  # time, band, y, x
