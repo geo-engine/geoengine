@@ -352,6 +352,7 @@ fn create_search_query(full_info: bool) -> String {
             SELECT $1::uuid as id
             UNION ALL SELECT DISTINCT child FROM collection_children JOIN parents ON (id = parent)
         )
+        SELECT * FROM (
         SELECT DISTINCT *
         FROM (
             SELECT
@@ -367,8 +368,8 @@ fn create_search_query(full_info: bool) -> String {
                 JOIN layers uc ON (ul.layer_id = uc.id)
                 JOIN (SELECT DISTINCT layer FROM collection_layers JOIN parents ON (collection = id)) cl ON (id = cl.layer)
             WHERE ul.user_id = $4 AND name ILIKE $5
-        )
-        ORDER BY {}name ASC
+        )) items
+        ORDER BY {}name COLLATE \"C\" ASC
         LIMIT $2
         OFFSET $3;",
         if full_info {
@@ -458,6 +459,7 @@ where
         let stmt = tx
             .prepare(
                 "
+        SELECT * FROM (
         SELECT DISTINCT id, name, description, properties, is_layer
         FROM (
             SELECT 
@@ -481,8 +483,8 @@ where
                 JOIN layers uc ON (ul.layer_id = uc.id)
                 JOIN collection_layers cl ON (layer_id = cl.layer)
             WHERE ul.user_id = $4 AND cl.collection = $1
-        )
-        ORDER BY is_layer ASC, name ASC
+        )) items
+        ORDER BY is_layer ASC, name COLLATE \"C\" ASC
         LIMIT $2 
         OFFSET $3;            
         ",
@@ -924,7 +926,7 @@ where
                     JOIN layer_providers l ON (p.provider_id = l.id)
                 WHERE
                     p.user_id = $3
-                ORDER BY priority desc, name ASC
+                ORDER BY priority desc, name COLLATE \"C\" ASC
                 LIMIT $1
                 OFFSET $2;
                 ",
