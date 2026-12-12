@@ -487,21 +487,57 @@ mod tests {
         },
         processing::{Expression, ExpressionParams, RasterStacker, RasterStackerParams},
         source::{GdalSource, GdalSourceParameters},
-        util::gdal::add_ndvi_dataset,
+        util::gdal::create_ndvi_meta_data_with_cache_ttl,
     };
     use futures::{StreamExt, TryStreamExt};
     use geoengine_datatypes::{
-        primitives::{BandSelection, RasterQueryRectangle, TimeInterval},
-        raster::{GridBoundingBox2D, RasterDataType, RenameBands, TilesEqualIgnoringCacheHint},
-        util::test::TestDefault,
+        dataset::{DatasetId, NamedData},
+        primitives::{BandSelection, CacheTtlSeconds, RasterQueryRectangle, TimeInterval},
+        raster::{
+            GridBoundingBox2D, RasterDataType, RasterTile2D, RenameBands,
+            TilesEqualIgnoringCacheHint,
+        },
+        util::{Identifier, test::TestDefault},
     };
     use std::sync::Arc;
+
+    /// Tiles are only cached with a cache TTL, which the NDVI test dataset has not
+    fn add_cached_ndvi_dataset(exe_ctx: &mut MockExecutionContext) -> NamedData {
+        let name = NamedData::with_system_name("ndvi");
+        exe_ctx.add_meta_data(
+            DatasetId::new().into(),
+            name.clone(),
+            Box::new(create_ndvi_meta_data_with_cache_ttl(CacheTtlSeconds::new(
+                60,
+            ))),
+        );
+        name
+    }
+
+    /// Fails unless the cache answers `query` on its own, without the source
+    async fn assert_cached(
+        query_ctx: &dyn QueryContext,
+        operator: &InitializedCacheOperator<Box<dyn InitializedRasterOperator>>,
+        query: RasterQueryRectangle,
+    ) {
+        let cache = query_ctx.cache().expect("the test sets a cache");
+        let hit = AsyncCache::<RasterTile2D<u8>>::query_cache(
+            cache.as_ref(),
+            &operator.canonic_name(),
+            &query,
+        )
+        .await;
+        assert!(
+            matches!(hit, Ok(Some(_))),
+            "the cache should answer {query:?}"
+        );
+    }
 
     #[tokio::test]
     async fn it_caches() {
         let mut exe_ctx = MockExecutionContext::test_default();
 
-        let ndvi_id = add_ndvi_dataset(&mut exe_ctx);
+        let ndvi_id = add_cached_ndvi_dataset(&mut exe_ctx);
 
         let operator = GdalSource {
             params: GdalSourceParameters::new(ndvi_id.clone()),
@@ -542,8 +578,17 @@ mod tests {
         // wait for the cache to be filled, which happens asynchronously
         tokio::time::sleep(std::time::Duration::from_secs(1)).await;
 
-        // delete the dataset to make sure the result is served from the cache
-        exe_ctx.delete_meta_data(&ndvi_id);
+        // the cache holds the result, so it does not come from the source
+        assert_cached(
+            &query_ctx,
+            &cached_op,
+            RasterQueryRectangle::new(
+                GridBoundingBox2D::new([-90, -180], [89, 179]).unwrap(),
+                TimeInterval::default(),
+                BandSelection::first(),
+            ),
+        )
+        .await;
 
         let stream_from_cache = processor
             .query(
@@ -570,7 +615,7 @@ mod tests {
     async fn it_reuses_bands_from_cache_entries() {
         let mut exe_ctx = MockExecutionContext::test_default();
 
-        let ndvi_id = add_ndvi_dataset(&mut exe_ctx);
+        let ndvi_id = add_cached_ndvi_dataset(&mut exe_ctx);
 
         let operator = RasterStacker {
             params: RasterStackerParams {
@@ -655,8 +700,17 @@ mod tests {
         // wait for the cache to be filled, which happens asynchronously
         tokio::time::sleep(std::time::Duration::from_secs(1)).await;
 
-        // delete the dataset to make sure the result is served from the cache
-        exe_ctx.delete_meta_data(&ndvi_id);
+        // the cache holds the result, so it does not come from the source
+        assert_cached(
+            &query_ctx,
+            &cached_op,
+            RasterQueryRectangle::new(
+                GridBoundingBox2D::new([-90, -180], [89, 179]).unwrap(),
+                TimeInterval::default(),
+                BandSelection::new_single(1),
+            ),
+        )
+        .await;
 
         // now query only the second band
         let stream_from_cache = processor
@@ -684,7 +738,7 @@ mod tests {
     async fn it_serves_bands_in_ascending_order_from_cache() {
         let mut exe_ctx = MockExecutionContext::test_default();
 
-        let ndvi_id = add_ndvi_dataset(&mut exe_ctx);
+        let ndvi_id = add_cached_ndvi_dataset(&mut exe_ctx);
 
         let stacked_operator = RasterStacker {
             params: RasterStackerParams {
@@ -742,8 +796,17 @@ mod tests {
         // wait for the cache to be filled, which happens asynchronously
         tokio::time::sleep(std::time::Duration::from_secs(1)).await;
 
-        // delete the dataset to make sure the result is served from the cache
-        exe_ctx.delete_meta_data(&ndvi_id);
+        // the cache holds the result, so it does not come from the source
+        assert_cached(
+            &query_ctx,
+            &cached_op,
+            RasterQueryRectangle::new(
+                GridBoundingBox2D::new([-90, -180], [89, 179]).unwrap(),
+                TimeInterval::default(),
+                BandSelection::new(vec![0, 1]).unwrap(),
+            ),
+        )
+        .await;
 
         let bands_from_cache = processor
             .query(query(vec![0, 1]), &query_ctx)
@@ -767,7 +830,7 @@ mod tests {
     async fn it_reuses_multi_band_subset() {
         let mut exe_ctx = MockExecutionContext::test_default();
 
-        let ndvi_id = add_ndvi_dataset(&mut exe_ctx);
+        let ndvi_id = add_cached_ndvi_dataset(&mut exe_ctx);
 
         let source_operator_a = GdalSource {
             params: GdalSourceParameters::new(ndvi_id.clone()),
@@ -849,8 +912,27 @@ mod tests {
         // wait for the cache to be filled, which happens asynchronously
         tokio::time::sleep(std::time::Duration::from_secs(1)).await;
 
-        // delete the dataset to make sure the result is served from the cache
-        exe_ctx.delete_meta_data(&ndvi_id);
+        // the cache holds the result, so it does not come from the source
+        assert_cached(
+            &query_ctx,
+            &cached_op,
+            RasterQueryRectangle::new(
+                GridBoundingBox2D::new([-90, -180], [89, 179]).unwrap(),
+                TimeInterval::default(),
+                BandSelection::first_n(1),
+            ),
+        )
+        .await;
+        assert_cached(
+            &query_ctx,
+            &cached_op,
+            RasterQueryRectangle::new(
+                GridBoundingBox2D::new([-90, -180], [89, 179]).unwrap(),
+                TimeInterval::default(),
+                BandSelection::new_single(1),
+            ),
+        )
+        .await;
 
         // now query only the second band
         let stream_from_cache_0 = processor
