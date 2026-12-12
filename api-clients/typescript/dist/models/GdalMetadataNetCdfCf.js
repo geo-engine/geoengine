@@ -65,6 +65,7 @@ function GdalMetadataNetCdfCfFromJSONTyped(json, ignoreDiscriminator) {
         'step': (0, TimeStep_1.TimeStepFromJSON)(json['step']),
         'bandOffset': json['bandOffset'],
         'cacheTtl': json['cacheTtl'] === undefined ? undefined : json['cacheTtl'] === null ? null : json['cacheTtl'],
+        'tileSize': json['tileSize'] === undefined ? undefined : json['tileSize'] === null ? null : json['tileSize'],
     };
 }
 function GdalMetadataNetCdfCfToJSON(json) {
@@ -83,5 +84,6 @@ function GdalMetadataNetCdfCfToJSONTyped(value, ignoreDiscriminator = false) {
         'step': (0, TimeStep_1.TimeStepToJSON)(value['step']),
         'bandOffset': value['bandOffset'],
         'cacheTtl': value['cacheTtl'],
+        'tileSize': value['tileSize'],
     };
 }

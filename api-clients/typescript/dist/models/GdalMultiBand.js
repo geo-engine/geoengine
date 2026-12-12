@@ -48,6 +48,7 @@ function GdalMultiBandFromJSONTyped(json, ignoreDiscriminator) {
         'type': json['type'],
         'resultDescriptor': (0, RasterResultDescriptor_1.RasterResultDescriptorFromJSON)(json['resultDescriptor']),
         'cacheTtl': json['cacheTtl'] === undefined ? undefined : json['cacheTtl'] === null ? null : json['cacheTtl'],
+        'tileSize': json['tileSize'] === undefined ? undefined : json['tileSize'] === null ? null : json['tileSize'],
     };
 }
 function GdalMultiBandToJSON(json) {
@@ -61,5 +62,6 @@ function GdalMultiBandToJSONTyped(value, ignoreDiscriminator = false) {
         'type': value['type'],
         'resultDescriptor': (0, RasterResultDescriptor_1.RasterResultDescriptorToJSON)(value['resultDescriptor']),
         'cacheTtl': value['cacheTtl'],
+        'tileSize': value['tileSize'],
     };
 }

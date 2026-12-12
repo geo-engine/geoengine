@@ -60,6 +60,12 @@ export interface GdalMetaDataStatic {
      * 
      */
     cacheTtl?: number | null;
+    /**
+     * The dataset's tile size. If absent, the configured default tile size is used.
+     * Tiles start at the pixel edge nearest to (0, 0), not at a file's corner, so a tile size
+     * equal to the file size does not give one tile per file.
+     */
+    tileSize?: Array<number> | null;
 }
 
 
@@ -99,6 +105,7 @@ export function GdalMetaDataStaticFromJSONTyped(json: any, ignoreDiscriminator: 
         'params': GdalDatasetParametersFromJSON(json['params']),
         'resultDescriptor': RasterResultDescriptorFromJSON(json['resultDescriptor']),
         'cacheTtl': json['cacheTtl'] === undefined ? undefined : json['cacheTtl'] === null ? null : json['cacheTtl'],
+        'tileSize': json['tileSize'] === undefined ? undefined : json['tileSize'] === null ? null : json['tileSize'],
     };
 }
 
@@ -118,6 +125,7 @@ export function GdalMetaDataStaticToJSONTyped(value?: GdalMetaDataStatic | null,
         'params': GdalDatasetParametersToJSON(value['params']),
         'resultDescriptor': RasterResultDescriptorToJSON(value['resultDescriptor']),
         'cacheTtl': value['cacheTtl'],
+        'tileSize': value['tileSize'],
     };
 }
 

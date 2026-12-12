@@ -42,8 +42,7 @@ class GdalDatasetParameters(BaseModel):
     gdal_open_options: Optional[List[StrictStr]] = Field(default=None, alias="gdalOpenOptions")
     gdal_config_options: Optional[List[Annotated[List[StrictStr], Field(min_length=2, max_length=2)]]] = Field(default=None, alias="gdalConfigOptions")
     allow_alphaband_as_mask: Optional[StrictBool] = Field(default=None, alias="allowAlphabandAsMask")
-    tile_size: Optional[Annotated[List[Annotated[int, Field(le=4096, strict=True, ge=64)]], Field(min_length=2, max_length=2)]] = Field(default=None, description="Optional tile size override. If absent, the configured default tile size is used. Tiles start at the pixel edge nearest to (0, 0), not at the file's corner, so a tile size equal to the file size does not give one tile per file. Tiles added to a multi-band dataset (`POST /dataset/{dataset}/tiles`) reject it.", alias="tileSize")
-    __properties: ClassVar[List[str]] = ["filePath", "rasterbandChannel", "geoTransform", "width", "height", "fileNotFoundHandling", "noDataValue", "propertiesMapping", "gdalOpenOptions", "gdalConfigOptions", "allowAlphabandAsMask", "tileSize"]
+    __properties: ClassVar[List[str]] = ["filePath", "rasterbandChannel", "geoTransform", "width", "height", "fileNotFoundHandling", "noDataValue", "propertiesMapping", "gdalOpenOptions", "gdalConfigOptions", "allowAlphabandAsMask"]
 
     model_config = ConfigDict(
         validate_by_name=True,
@@ -113,11 +112,6 @@ class GdalDatasetParameters(BaseModel):
         if self.gdal_config_options is None and "gdal_config_options" in self.model_fields_set:
             _dict['gdalConfigOptions'] = None
 
-        # set to None if tile_size (nullable) is None
-        # and model_fields_set contains the field
-        if self.tile_size is None and "tile_size" in self.model_fields_set:
-            _dict['tileSize'] = None
-
         return _dict
 
     @classmethod
@@ -140,8 +134,7 @@ class GdalDatasetParameters(BaseModel):
             "propertiesMapping": [GdalMetadataMapping.from_dict(_item) for _item in obj["propertiesMapping"]] if obj.get("propertiesMapping") is not None else None,
             "gdalOpenOptions": obj.get("gdalOpenOptions"),
             "gdalConfigOptions": obj.get("gdalConfigOptions"),
-            "allowAlphabandAsMask": obj.get("allowAlphabandAsMask"),
-            "tileSize": obj.get("tileSize")
+            "allowAlphabandAsMask": obj.get("allowAlphabandAsMask")
         })
         return _obj
 

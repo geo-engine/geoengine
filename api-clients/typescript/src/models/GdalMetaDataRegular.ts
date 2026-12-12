@@ -82,6 +82,12 @@ export interface GdalMetaDataRegular {
      * 
      */
     cacheTtl?: number | null;
+    /**
+     * The dataset's tile size. If absent, the configured default tile size is used.
+     * Tiles start at the pixel edge nearest to (0, 0), not at a file's corner, so a tile size
+     * equal to the file size does not give one tile per file.
+     */
+    tileSize?: Array<number> | null;
 }
 
 
@@ -126,6 +132,7 @@ export function GdalMetaDataRegularFromJSONTyped(json: any, ignoreDiscriminator:
         'dataTime': TimeIntervalFromJSON(json['dataTime']),
         'step': TimeStepFromJSON(json['step']),
         'cacheTtl': json['cacheTtl'] === undefined ? undefined : json['cacheTtl'] === null ? null : json['cacheTtl'],
+        'tileSize': json['tileSize'] === undefined ? undefined : json['tileSize'] === null ? null : json['tileSize'],
     };
 }
 
@@ -147,6 +154,7 @@ export function GdalMetaDataRegularToJSONTyped(value?: GdalMetaDataRegular | nul
         'dataTime': TimeIntervalToJSON(value['dataTime']),
         'step': TimeStepToJSON(value['step']),
         'cacheTtl': value['cacheTtl'],
+        'tileSize': value['tileSize'],
     };
 }
 

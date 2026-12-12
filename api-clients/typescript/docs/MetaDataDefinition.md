@@ -14,6 +14,7 @@ Name | Type
 `dataTime` | [TimeInterval](TimeInterval.md)
 `step` | [TimeStep](TimeStep.md)
 `cacheTtl` | number
+`tileSize` | Array&lt;number&gt;
 `time` | [TimeInterval](TimeInterval.md)
 `start` | number
 `end` | number
@@ -34,6 +35,7 @@ const example = {
   "dataTime": null,
   "step": null,
   "cacheTtl": null,
+  "tileSize": null,
   "time": null,
   "start": null,
   "end": null,

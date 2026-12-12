@@ -38,6 +38,12 @@ export interface GdalMultiBand {
      * Dataset-level TTL fallback used when no tile-level TTL is provided.
      */
     cacheTtl?: number | null;
+    /**
+     * The dataset's tile size. If absent, the configured default tile size is used.
+     * Tiles start at the pixel edge nearest to (0, 0), not at a file's corner, so a tile size
+     * equal to the file size does not give one tile per file.
+     */
+    tileSize?: Array<number> | null;
 }
 
 
@@ -74,6 +80,7 @@ export function GdalMultiBandFromJSONTyped(json: any, ignoreDiscriminator: boole
         'type': json['type'],
         'resultDescriptor': RasterResultDescriptorFromJSON(json['resultDescriptor']),
         'cacheTtl': json['cacheTtl'] === undefined ? undefined : json['cacheTtl'] === null ? null : json['cacheTtl'],
+        'tileSize': json['tileSize'] === undefined ? undefined : json['tileSize'] === null ? null : json['tileSize'],
     };
 }
 
@@ -91,6 +98,7 @@ export function GdalMultiBandToJSONTyped(value?: GdalMultiBand | null, ignoreDis
         'type': value['type'],
         'resultDescriptor': RasterResultDescriptorToJSON(value['resultDescriptor']),
         'cacheTtl': value['cacheTtl'],
+        'tileSize': value['tileSize'],
     };
 }
 

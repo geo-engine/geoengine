@@ -61,12 +61,6 @@ export interface GdalDatasetParameters {
      *
      */
     allowAlphabandAsMask?: boolean;
-    /**
-     * Optional tile size override. If absent, the configured default tile size is used.
-     * Tiles start at the pixel edge nearest to (0, 0), not at the file's corner, so a tile size equal to the file size does not give one tile per file.
-     * Tiles added to a multi-band dataset (`POST /dataset/{dataset}/tiles`) reject it.
-     */
-    tileSize?: Array<number> | null;
 }
 /**
  * Check if a given object implements the GdalDatasetParameters interface.

@@ -45,6 +45,12 @@ export interface GdalMetaDataList {
      * 
      */
     params: Array<GdalLoadingInfoTemporalSlice>;
+    /**
+     * The dataset's tile size. If absent, the configured default tile size is used.
+     * Tiles start at the pixel edge nearest to (0, 0), not at a file's corner, so a tile size
+     * equal to the file size does not give one tile per file.
+     */
+    tileSize?: Array<number> | null;
 }
 
 
@@ -82,6 +88,7 @@ export function GdalMetaDataListFromJSONTyped(json: any, ignoreDiscriminator: bo
         'type': json['type'],
         'resultDescriptor': RasterResultDescriptorFromJSON(json['resultDescriptor']),
         'params': ((json['params'] as Array<any>).map(GdalLoadingInfoTemporalSliceFromJSON)),
+        'tileSize': json['tileSize'] === undefined ? undefined : json['tileSize'] === null ? null : json['tileSize'],
     };
 }
 
@@ -99,6 +106,7 @@ export function GdalMetaDataListToJSONTyped(value?: GdalMetaDataList | null, ign
         'type': value['type'],
         'resultDescriptor': RasterResultDescriptorToJSON(value['resultDescriptor']),
         'params': ((value['params'] as Array<any>).map(GdalLoadingInfoTemporalSliceToJSON)),
+        'tileSize': value['tileSize'],
     };
 }
 

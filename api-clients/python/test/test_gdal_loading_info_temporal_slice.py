@@ -69,8 +69,7 @@ class TestGdalLoadingInfoTemporalSlice(unittest.TestCase):
                             ''
                             ]
                         ], 
-                    allow_alphaband_as_mask = True, 
-                    tile_size = null, ),
+                    allow_alphaband_as_mask = True, ),
                 cache_ttl = 0
             )
         else:

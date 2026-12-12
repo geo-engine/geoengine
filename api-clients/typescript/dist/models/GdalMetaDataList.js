@@ -51,6 +51,7 @@ function GdalMetaDataListFromJSONTyped(json, ignoreDiscriminator) {
         'type': json['type'],
         'resultDescriptor': (0, RasterResultDescriptor_1.RasterResultDescriptorFromJSON)(json['resultDescriptor']),
         'params': (json['params'].map(GdalLoadingInfoTemporalSlice_1.GdalLoadingInfoTemporalSliceFromJSON)),
+        'tileSize': json['tileSize'] === undefined ? undefined : json['tileSize'] === null ? null : json['tileSize'],
     };
 }
 function GdalMetaDataListToJSON(json) {
@@ -64,5 +65,6 @@ function GdalMetaDataListToJSONTyped(value, ignoreDiscriminator = false) {
         'type': value['type'],
         'resultDescriptor': (0, RasterResultDescriptor_1.RasterResultDescriptorToJSON)(value['resultDescriptor']),
         'params': (value['params'].map(GdalLoadingInfoTemporalSlice_1.GdalLoadingInfoTemporalSliceToJSON)),
+        'tileSize': value['tileSize'],
     };
 }

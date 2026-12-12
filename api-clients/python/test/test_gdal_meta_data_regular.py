@@ -95,8 +95,7 @@ class TestGdalMetaDataRegular(unittest.TestCase):
                             ''
                             ]
                         ], 
-                    allow_alphaband_as_mask = True, 
-                    tile_size = null, ),
+                    allow_alphaband_as_mask = True, ),
                 time_placeholders = {
                     'key' : geoengine_api_client.models.gdal_source_time_placeholder.GdalSourceTimePlaceholder(
                         format = '', 
@@ -108,7 +107,10 @@ class TestGdalMetaDataRegular(unittest.TestCase):
                 step = geoengine_api_client.models.time_step.TimeStep(
                     granularity = 'millis', 
                     step = 0, ),
-                cache_ttl = 0
+                cache_ttl = 0,
+                tile_size = [
+                    64
+                    ]
             )
         else:
             return GdalMetaDataRegular(
@@ -172,8 +174,7 @@ class TestGdalMetaDataRegular(unittest.TestCase):
                             ''
                             ]
                         ], 
-                    allow_alphaband_as_mask = True, 
-                    tile_size = null, ),
+                    allow_alphaband_as_mask = True, ),
                 time_placeholders = {
                     'key' : geoengine_api_client.models.gdal_source_time_placeholder.GdalSourceTimePlaceholder(
                         format = '', 

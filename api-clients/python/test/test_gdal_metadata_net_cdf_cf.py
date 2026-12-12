@@ -95,15 +95,17 @@ class TestGdalMetadataNetCdfCf(unittest.TestCase):
                             ''
                             ]
                         ], 
-                    allow_alphaband_as_mask = True, 
-                    tile_size = null, ),
+                    allow_alphaband_as_mask = True, ),
                 start = 56,
                 end = 56,
                 step = geoengine_api_client.models.time_step.TimeStep(
                     granularity = 'millis', 
                     step = 0, ),
                 band_offset = 0,
-                cache_ttl = 0
+                cache_ttl = 0,
+                tile_size = [
+                    64
+                    ]
             )
         else:
             return GdalMetadataNetCdfCf(
@@ -167,8 +169,7 @@ class TestGdalMetadataNetCdfCf(unittest.TestCase):
                             ''
                             ]
                         ], 
-                    allow_alphaband_as_mask = True, 
-                    tile_size = null, ),
+                    allow_alphaband_as_mask = True, ),
                 start = 56,
                 end = 56,
                 step = geoengine_api_client.models.time_step.TimeStep(

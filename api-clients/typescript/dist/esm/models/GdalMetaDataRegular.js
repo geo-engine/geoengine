@@ -57,6 +57,7 @@ export function GdalMetaDataRegularFromJSONTyped(json, ignoreDiscriminator) {
         'dataTime': TimeIntervalFromJSON(json['dataTime']),
         'step': TimeStepFromJSON(json['step']),
         'cacheTtl': json['cacheTtl'] === undefined ? undefined : json['cacheTtl'] === null ? null : json['cacheTtl'],
+        'tileSize': json['tileSize'] === undefined ? undefined : json['tileSize'] === null ? null : json['tileSize'],
     };
 }
 export function GdalMetaDataRegularToJSON(json) {
@@ -74,5 +75,6 @@ export function GdalMetaDataRegularToJSONTyped(value, ignoreDiscriminator = fals
         'dataTime': TimeIntervalToJSON(value['dataTime']),
         'step': TimeStepToJSON(value['step']),
         'cacheTtl': value['cacheTtl'],
+        'tileSize': value['tileSize'],
     };
 }
