@@ -180,18 +180,13 @@ impl AdaptToGrid {
             sources: source.operator.into(),
         };
         let span = warp.span();
-        // the output has the tile size of the services, whatever the input's is
+        // the output has the tile size of the services, whatever the input's is; the caches keep
+        // its tiles apart from those of the same `Warp` in a graph by their tile size
         let tile_size = exe_ctx.tiling_specification().tile_size;
-        let name = if out_grid.tile_size == tile_size {
-            CanonicOperatorName::from(&warp)
-        } else {
-            // the cache must not mix these tiles with those of the same `Warp` in a graph
-            CanonicOperatorName::from(&(&warp, tile_size))
-        };
         let initialized = exe_ctx.wrap_initialized_raster_operator(
             InitializedWarp::with_output_grid(
                 WarpOrigin {
-                    name,
+                    name: CanonicOperatorName::from(&warp),
                     path: ProcessingGraphOperatorPath::initialize_root(),
                     operator_name: Warp::TYPE_NAME,
                     always_reproject: false,
@@ -418,8 +413,8 @@ mod tests {
         let TypedRasterOperator::Warp(warp) = &wrapped.operator else {
             panic!("the operator should be warped, was {:?}", wrapped.operator);
         };
-        // the cache must not mix its tiles with those of the same `Warp` in a graph
-        assert_ne!(
+        // the caches keep its tiles apart from those of the same `Warp` in a graph by their tile size
+        assert_eq!(
             wrapped.initialized_operator.canonic_name(),
             CanonicOperatorName::from(warp.as_ref())
         );
