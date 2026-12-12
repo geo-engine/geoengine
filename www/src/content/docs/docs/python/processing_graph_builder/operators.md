@@ -776,6 +776,34 @@ Creates a new Onnx operator.
 `tile_size` `(rows, columns)` is the central part of the model output that is kept,
 the whole model output if `None`.
 
+## OnnxObjectDetection Objects
+
+```python
+class OnnxObjectDetection(VectorOperator)
+```
+
+Runs an object-detection ONNX model on a raster and outputs the boxes as polygons.
+
+#### \_\_init\_\_
+
+```python
+def __init__(source: RasterOperator,
+             model: str,
+             expected_resolution: float,
+             num_classes: int,
+             resolution_epsilon: float = 0.01,
+             objectness: bool = False,
+             conf_threshold: float = 0.5,
+             iou_threshold: float = 0.5,
+             overlap: tuple[int, int] = (0, 0))
+```
+
+Creates a new OnnxObjectDetection operator.
+
+The model outputs raw YOLO boxes; `objectness` is `True` for YOLOv5/v6/v7 and `False` for
+YOLOv8/v9/v10. `overlap` `(rows, columns)` is how far neighbouring model windows overlap
+on each side.
+
 ## PolygonRasterizationValue Objects
 
 ```python
