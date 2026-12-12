@@ -1212,8 +1212,9 @@ mod tests {
     }
 
     /// A per-pixel model with output tiles of 256 over the NDVI read in tiles of 1024 renders as
-    /// with output tiles of 512 over the NDVI in tiles of 512: at the NDVI's resolution, on its
-    /// pixel grid and half a pixel off.
+    /// with output tiles of 512 over the NDVI in tiles of 512, and a model with a halo over the NDVI
+    /// in tiles of 1024 as over the NDVI in tiles of 512: at the NDVI's resolution, on its pixel
+    /// grid and half a pixel off.
     #[ge_context::test]
     #[allow(clippy::too_many_lines)]
     async fn it_renders_a_model_of_another_tile_size_over_a_dataset_of_another_tile_size(
@@ -1243,41 +1244,64 @@ mod tests {
         let session = admin_login(&app_ctx).await;
         let ctx = app_ctx.session_context(session.clone());
 
-        // `test_regression.onnx`: three f32 bands per pixel to one
-        let req = actix_web::test::TestRequest::post()
-            .uri("/upload")
-            .append_header((header::AUTHORIZATION, Bearer::new(session.id().to_string())))
-            .set_multipart(vec![(
-                "model.onnx",
-                include_bytes!("../../../../test_data/ml/onnx/test_regression.onnx"),
-            )]);
-        let res = send_test_request(req, app_ctx.clone()).await;
-        assert_eq!(res.status(), 200);
-        let upload: IdResponse<UploadId> = actix_web::test::read_body_json(res).await;
-        uploads.uploads.push(upload.id);
-        let model = ctx
-            .db()
-            .add_model(MlModel {
-                name: MlModelName::new_unchecked(None, "test_regression"),
-                display_name: "Test Regression".to_string(),
-                description: String::new(),
-                upload: upload.id,
-                file_name: "model.onnx".to_string(),
-                metadata: MlModelMetadata {
-                    input_type: RasterDataType::F32,
-                    output_type: RasterDataType::F32,
-                    input_shape: MlTensorShape3D::new_single_pixel_bands(3),
-                    output_shape: MlTensorShape3D::new_single_pixel_single_band(),
-                    input_no_data_handling: MlModelInputNoDataHandling::SkipIfNoData,
-                    output_no_data_handling: MlModelOutputNoDataHandling::NanIsNoData,
-                    resolution_independent: false,
+        let mut add_model = async |file: &'static [u8], name: &str, metadata: MlModelMetadata| {
+            let req = actix_web::test::TestRequest::post()
+                .uri("/upload")
+                .append_header((header::AUTHORIZATION, Bearer::new(session.id().to_string())))
+                .set_multipart(vec![("model.onnx", file)]);
+            let res = send_test_request(req, app_ctx.clone()).await;
+            assert_eq!(res.status(), 200);
+            let upload: IdResponse<UploadId> = actix_web::test::read_body_json(res).await;
+            uploads.uploads.push(upload.id);
+            ctx.db()
+                .add_model(MlModel {
+                    name: MlModelName::new_unchecked(None, name),
+                    display_name: name.to_string(),
+                    description: String::new(),
+                    upload: upload.id,
+                    file_name: "model.onnx".to_string(),
+                    metadata,
+                })
+                .await
+                .unwrap()
+                .name
+        };
+        // `test_regression.onnx`: three f32 bands per pixel to one, their sum, up to 765
+        let regression = add_model(
+            include_bytes!("../../../../test_data/ml/onnx/test_regression.onnx"),
+            "test_regression",
+            MlModelMetadata {
+                input_type: RasterDataType::F32,
+                output_type: RasterDataType::F32,
+                input_shape: MlTensorShape3D::new_single_pixel_bands(3),
+                output_shape: MlTensorShape3D::new_single_pixel_single_band(),
+                input_no_data_handling: MlModelInputNoDataHandling::SkipIfNoData,
+                output_no_data_handling: MlModelOutputNoDataHandling::NanIsNoData,
+                resolution_independent: false,
+            },
+        )
+        .await;
+        // `test_conv_overlap.onnx`: a 4×4 window (a 2×2 tile and a halo of 1) to 2×2, the sums of
+        // the window's rows, up to 1020; its fixed input allows only tiles of 2×2
+        let conv = add_model(
+            include_bytes!("../../../../test_data/ml/onnx/test_conv_overlap.onnx"),
+            "test_conv_overlap",
+            MlModelMetadata {
+                input_type: RasterDataType::F32,
+                output_type: RasterDataType::F32,
+                input_shape: MlTensorShape3D::new_y_x_bands(4, 4, 1),
+                output_shape: MlTensorShape3D::new_y_x_bands(2, 2, 1),
+                input_no_data_handling: MlModelInputNoDataHandling::EncodedNoData {
+                    no_data_value: 0.,
                 },
-            })
-            .await
-            .unwrap()
-            .name;
+                output_no_data_handling: MlModelOutputNoDataHandling::NanIsNoData,
+                resolution_independent: false,
+            },
+        )
+        .await;
 
-        let mut ids = vec![];
+        let mut regression_ids = vec![];
+        let mut conv_ids = vec![];
         for (source_size, model_size) in [(512, 512), (1024, 256)] {
             let (_, data) = add_ndvi_to_datasets_with_tile_size(
                 &app_ctx,
@@ -1296,9 +1320,9 @@ mod tests {
                 },
             }
             .typed();
-            let onnx = Onnx {
+            let regression = Onnx {
                 params: OnnxParams {
-                    model: model.clone(),
+                    model: regression.clone(),
                     tile_size: Some(TileSize::new_unchecked(model_size, model_size)),
                 },
                 sources: SingleRasterSource {
@@ -1307,64 +1331,81 @@ mod tests {
                             rename_bands: RenameBands::Default,
                         },
                         sources: MultipleRasterSources {
-                            rasters: vec![ndvi.clone(), ndvi.clone(), ndvi],
+                            rasters: vec![ndvi.clone(), ndvi.clone(), ndvi.clone()],
                         },
                     }
                     .typed(),
                 },
             };
-            let id = ctx
-                .db()
-                .register_processing_graph(ProcessingGraph {
-                    operator: TypedOperator::Raster(onnx.typed()),
-                })
-                .await
-                .unwrap();
-            ids.push(((source_size, model_size), id));
+            let conv = Onnx {
+                params: OnnxParams {
+                    model: conv.clone(),
+                    tile_size: None,
+                },
+                sources: SingleRasterSource { raster: ndvi },
+            };
+            for (onnx, ids) in [(regression, &mut regression_ids), (conv, &mut conv_ids)] {
+                let id = ctx
+                    .db()
+                    .register_processing_graph(ProcessingGraph {
+                        operator: TypedOperator::Raster(onnx.typed()),
+                    })
+                    .await
+                    .unwrap();
+                ids.push((source_size, id));
+            }
         }
 
-        let raster_colorizer = RasterColorizer::SingleBand(SingleBandRasterColorizer {
-            r#type: Default::default(),
-            band: 0,
-            band_colorizer: Colorizer::linear_gradient(
-                vec![
-                    (0.0, RgbaColor::white()).try_into().unwrap(),
-                    (255.0, RgbaColor::black()).try_into().unwrap(),
-                ],
-                RgbaColor::transparent(),
-                RgbaColor::white(),
-                RgbaColor::black(),
+        let style = |max: f64| {
+            let raster_colorizer = RasterColorizer::SingleBand(SingleBandRasterColorizer {
+                r#type: Default::default(),
+                band: 0,
+                band_colorizer: Colorizer::linear_gradient(
+                    vec![
+                        (0.0, RgbaColor::white()).try_into().unwrap(),
+                        (max, RgbaColor::black()).try_into().unwrap(),
+                    ],
+                    RgbaColor::transparent(),
+                    RgbaColor::white(),
+                    RgbaColor::black(),
+                )
+                .unwrap()
+                .into(),
+            });
+            format!(
+                "custom:{}",
+                serde_json::to_string(&raster_colorizer).unwrap()
             )
-            .unwrap()
-            .into(),
-        });
-        let style = format!(
-            "custom:{}",
-            serde_json::to_string(&raster_colorizer).unwrap()
-        );
+        };
 
-        // 512 × 512 pixels of the NDVI (0.1°) from (10°, 60°), or half a pixel to the south-east
-        for offset in [0., 0.05] {
-            let (west, north) = (10. + offset, 60. - offset);
-            let bbox = format!("{},{west},{north},{}", north - 51.2, west + 51.2);
-            let mut images = vec![];
-            for (time, ids) in [
-                ("2014-04-01T12:00:00.0Z", &ids[..]),
-                ("2000-01-01T12:00:00.0Z", &ids[..1]),
-            ] {
-                for (sizes, id) in ids {
+        // the regression on 512 × 512 pixels of the NDVI (0.1°) from (10°, 60°), the model with a
+        // halo, which runs once per 2×2 pixels, on 32 × 32 from (10°, 52.8°), across the border
+        // of the tiles of 512 at 51.2°, which is no border of the tiles of 1024; on the pixel grid
+        // and half a pixel to the south-east
+        for (ids, max, pixels, (west, north)) in [
+            (&regression_ids, 765., 512, (10., 60.)),
+            (&conv_ids, 1020., 32, (10., 52.8)),
+        ] {
+            let style = style(max);
+            let size = pixels.to_string();
+            for offset in [0., 0.05] {
+                let (west, north) = (west + offset, north - offset);
+                let extent = f64::from(pixels) * 0.1;
+                let bbox = format!("{},{west},{north},{}", north - extent, west + extent);
+                let mut images = vec![];
+                for (source_size, id) in ids {
                     let params = &[
                         ("request", "GetMap"),
                         ("service", "WMS"),
                         ("version", "1.3.0"),
                         ("layers", &id.to_string()),
                         ("bbox", &bbox),
-                        ("width", "512"),
-                        ("height", "512"),
+                        ("width", &size),
+                        ("height", &size),
                         ("crs", "EPSG:4326"),
                         ("styles", &style),
                         ("format", "image/png"),
-                        ("time", time),
+                        ("time", "2014-04-01T12:00:00.0Z"),
                     ];
                     let req = actix_web::test::TestRequest::get()
                         .uri(&format!(
@@ -1376,21 +1417,23 @@ mod tests {
                             Bearer::new(session.id().to_string()),
                         ));
                     let res = send_test_request(req, app_ctx.clone()).await;
-                    assert_eq!(res.status(), 200, "{sizes:?}, {time}");
+                    assert_eq!(res.status(), 200, "{source_size}, max {max}");
                     assert_eq!(res.headers().get(CONTENT_TYPE).unwrap(), "image/png");
-                    images.push((*sizes, actix_web::test::read_body(res).await));
+                    images.push((source_size, actix_web::test::read_body(res).await));
                 }
+                assert!(
+                    geoengine_datatypes::util::image_has_data(
+                        &images[0].1,
+                        geoengine_datatypes::util::ImageFormat::Png
+                    ),
+                    "max {max}, offset {offset}: the image over 512 has no data"
+                );
+                assert!(
+                    images[1].1 == images[0].1,
+                    "max {max}, offset {offset}: the image over {} differs",
+                    images[1].0
+                );
             }
-            // the last image has no data
-            assert!(
-                images[0].1 != images[2].1,
-                "offset {offset}: the image has data"
-            );
-            assert!(
-                images[1].1 == images[0].1,
-                "tiles of {:?}, offset {offset}",
-                images[1].0
-            );
         }
     }
 
