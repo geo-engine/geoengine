@@ -153,6 +153,7 @@ export class GdalMetadataListComponent {
     }
 
     getGdalParameters(form: FormGroup<GdalDatasetParametersForm>): GdalDatasetParameters {
+        const {rows, columns} = form.controls.tileSize.getRawValue();
         return {
             allowAlphabandAsMask: form.controls.allowAlphabandAsMask.value,
             fileNotFoundHandling: form.controls.fileNotFoundHandling.value,
@@ -184,6 +185,7 @@ export class GdalMetadataListComponent {
                 };
             }),
             rasterbandChannel: form.controls.rasterbandChannel.value,
+            tileSize: rows !== null && columns !== null ? [rows, columns] : null,
         };
     }
 

@@ -40,6 +40,17 @@
         </mat-form-field>
     </div>
 
+    <div class="flex-container" formGroupName="tileSize">
+        <mat-form-field appearance="fill">
+            <mat-label>Tile rows (empty: server default)</mat-label>
+            <input matInput type="number" formControlName="rows" />
+        </mat-form-field>
+        <mat-form-field appearance="fill">
+            <mat-label>Tile columns (empty: server default)</mat-label>
+            <input matInput type="number" formControlName="columns" />
+        </mat-form-field>
+    </div>
+
     <div class="flex-container">
         <mat-form-field appearance="fill">
             <mat-label>File not found handling</mat-label>
