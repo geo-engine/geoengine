@@ -1,7 +1,6 @@
 import {ChangeDetectionStrategy, Component, signal} from '@angular/core';
 import {TestBed} from '@angular/core/testing';
 import {form, FormField} from '@angular/forms/signals';
-import {Observable, of} from 'rxjs';
 import {describe, expect, it} from 'vitest';
 import {Layer, LayerMetadata, ResultTypes} from '@geoengine/common';
 import {ProjectService} from '../../../../project/project.service';
@@ -11,7 +10,7 @@ const rasterLayer = {name: 'raster layer'} as Layer;
 
 @Component({
     selector: 'geoengine-test-host',
-    template: `<geoengine-layer-selection [types]="types" [formField]="layerForm.layer"></geoengine-layer-selection>`,
+    template: `<geoengine-layer-selection [types]="types" [formField]="layerForm.layer" />`,
     changeDetection: ChangeDetectionStrategy.OnPush,
     imports: [LayerSelectionComponent, FormField],
 })
@@ -29,8 +28,9 @@ describe('LayerSelectionComponent', () => {
                 {
                     provide: ProjectService,
                     useValue: {
-                        getLayerStream: (): Observable<Array<Layer>> => of([rasterLayer]),
-                        getLayerMetadata: (): Observable<LayerMetadata> => of({resultType: ResultTypes.RASTER} as LayerMetadata),
+                        layers: signal<Array<Layer>>([rasterLayer]),
+                        layerMetadata: async (): Promise<LayerMetadata> =>
+                            Promise.resolve({resultType: ResultTypes.RASTER} as LayerMetadata),
                     },
                 },
             ],

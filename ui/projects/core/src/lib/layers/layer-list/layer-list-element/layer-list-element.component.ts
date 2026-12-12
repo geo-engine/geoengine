@@ -1,8 +1,6 @@
 import {Clipboard} from '@angular/cdk/clipboard';
 import {CdkDragHandle} from '@angular/cdk/drag-drop';
-import {AsyncPipe} from '@angular/common';
 import {Component, ChangeDetectionStrategy, ChangeDetectorRef, computed, inject, input, inputBinding} from '@angular/core';
-import {toObservable, toSignal} from '@angular/core/rxjs-interop';
 import {MatIconButton} from '@angular/material/button';
 import {MatDialog} from '@angular/material/dialog';
 import {MatDivider} from '@angular/material/divider';
@@ -10,15 +8,17 @@ import {MatIcon} from '@angular/material/icon';
 import {MatMenu, MatMenuItem, MatMenuTrigger} from '@angular/material/menu';
 import {MatProgressBar} from '@angular/material/progress-bar';
 import {MatTooltip} from '@angular/material/tooltip';
-import {last, map, Observable, of, startWith, switchMap} from 'rxjs';
-import {RasterBandDescriptor} from '@geoengine/api-client';
 import {
-    IconStyle,
+    ClusteredPointSymbology,
     Layer,
+    LineIconStyle,
+    LineSymbology,
     NotificationService,
-    RasterLayerMetadata,
+    PointIconStyle,
+    PointSymbology,
+    PolygonIconStyle,
+    PolygonSymbology,
     RasterSymbology,
-    Symbology,
     SymbologyType,
     ProcessingGraphsService,
     FxLayoutDirective,
@@ -28,23 +28,24 @@ import {
     PolygonIconComponent,
     RasterIconComponent,
     FxFlexDirective,
+    GeoEngineError,
+    RasterLayer,
+    RasterLayerMetadata,
+    VectorLayer,
 } from '@geoengine/common';
 import {CoreConfig} from '../../../config.service';
 import {openLayerDatatable} from '../../../datatable/layer-datatable';
-import {DownloadLayerComponent} from '../../../download-layer/download-layer.component';
 import {LayoutService} from '../../../layout.service';
 import {MapService} from '../../../map/map.service';
 import {ReadStatusService} from '../../../map/read-status.service';
+import {PANELS} from '../../../panel/panels';
 import {LoadingState} from '../../../project/loading-state.model';
 import {ProjectService} from '../../../project/project.service';
-import {LineageGraphComponent} from '../../../provenance/lineage-graph/lineage-graph.component';
-import {ProvenanceTableComponent} from '../../../provenance/table/provenance-table.component';
 import {SheetService} from '../../../sheet/sheet.service';
 import {filenameFromHttpHeaders} from '../../../util/http';
 import {RasterLegendComponent} from '../../legend/legend-raster/raster-legend.component';
 import {VectorLegendComponent} from '../../legend/legend-vector/vector-legend.component';
 import {RenameLayerComponent} from '../../rename-layer/rename-layer.component';
-import {SymbologyEditorComponent} from '../../symbology/symbology-editor/symbology-editor.component';
 /**
  * The layer list component displays active layers, legends and other controlls.
  */
@@ -72,7 +73,6 @@ import {SymbologyEditorComponent} from '../../symbology/symbology-editor/symbolo
         VectorLegendComponent,
         RasterLegendComponent,
         MatProgressBar,
-        AsyncPipe,
     ],
 })
 export class LayerListElementComponent {
@@ -93,17 +93,33 @@ export class LayerListElementComponent {
 
     private readonly readStatusService = inject(ReadStatusService);
 
+    /** The metadata and the data of this layer */
+    readonly state = computed(() => this.projectService.layerState(this.layer().id));
+
+    /** The layer for the legend of a vector layer */
+    protected readonly vectorLayer = computed(() => {
+        const layer = this.layer();
+        return layer instanceof VectorLayer ? layer : undefined;
+    });
+    /** The layer for the legend of a raster layer */
+    protected readonly rasterLayer = computed(() => {
+        const layer = this.layer();
+        return layer instanceof RasterLayer ? layer : undefined;
+    });
+
+    /** The metadata for the legend of a raster layer, `undefined` while it loads */
+    protected readonly rasterMetadata = computed(() => {
+        const metadata = this.state()?.metadata();
+        return metadata instanceof RasterLayerMetadata ? metadata : undefined;
+    });
+
     /** Whether the tiles of this layer are loading; only raster layers read tiles. */
-    private readonly tilesLoading = toSignal(
-        toObservable(this.layer).pipe(
-            switchMap((layer) =>
-                layer.layerType === 'raster'
-                    ? this.projectService.getLayerDataStatusStream(layer).pipe(map((state) => state === LoadingState.LOADING))
-                    : of(false),
-            ),
-        ),
-        {initialValue: false},
+    private readonly tilesLoading = computed(
+        () => this.layer().layerType === 'raster' && this.state()?.dataStatus() === LoadingState.LOADING,
     );
+
+    /** What the icon of the layer shows, by the type of its symbology */
+    readonly icon = computed((): LayerIcon | undefined => layerIcon(this.layer()));
 
     /** Whether the tiles of this raster layer wait for reads that their data source rate limits. */
     readonly rateLimited = this.readStatusService.throttled(
@@ -115,27 +131,24 @@ export class LayerListElementComponent {
     readonly ST = SymbologyType;
     readonly LoadingState = LoadingState;
     readonly RenameLayerComponent = RenameLayerComponent;
-    readonly LineageGraphComponent = LineageGraphComponent;
+
+    /** Opens the lineage graph of the layer in a dialog, after loading it with its graph library */
+    async openLineageGraph(): Promise<void> {
+        let lineageGraph;
+        try {
+            lineageGraph = await import('../../../provenance/lineage-graph/lineage-graph.component');
+        } catch (error) {
+            this.notificationService.error(await GeoEngineError.toText(error, 'The lineage graph could not be loaded.'));
+            return;
+        }
+        this.dialog.open(lineageGraph.LineageGraphComponent, {data: {layer: this.layer()}, maxWidth: '80vw'});
+    }
 
     /**
      * select a layer
      */
-    toggleLegend(layer: Layer): void {
-        this.projectService.toggleLegend(layer);
-    }
-
-    /**
-     * method to get the symbology stream of a layer. This is used by the icons and legend components.
-     */
-    getLayerSymbologyStream(layer: Layer): Observable<Symbology> {
-        return this.projectService.getLayerChangesStream(layer).pipe(map(() => layer.symbology));
-    }
-
-    getIconStyleStream(layer: Layer): Observable<IconStyle> {
-        return this.projectService.getLayerChangesStream(layer).pipe(
-            startWith(layer),
-            map((l) => l.symbology.getIconStyle()),
-        );
+    async toggleLegend(layer: Layer): Promise<void> {
+        await this.projectService.toggleLegend(layer);
     }
 
     /**
@@ -155,17 +168,12 @@ export class LayerListElementComponent {
     }
 
     showProvenance(layer: Layer): void {
-        const name = this.projectService.getLayerChangesStream(layer).pipe(map((l) => 'Provenance of ' + l.name));
-        const removeTrigger = this.projectService.getLayerChangesStream(layer).pipe(
-            last(),
-            map(() => undefined),
-        );
         this.sheetService.show({
-            name,
-            component: ProvenanceTableComponent,
+            name: computed(() => 'Provenance of ' + (this.projectService.layerState(layer.id)?.layer().name ?? layer.name)),
+            component: PANELS.provenanceTable,
             bindings: [inputBinding('layer', () => layer)],
             id: layer.id,
-            removeTrigger,
+            isRemoved: computed(() => this.projectService.layerState(layer.id) === undefined),
         });
         this.layoutService.setLayerDetailViewVisibility(true);
     }
@@ -176,14 +184,7 @@ export class LayerListElementComponent {
     }
 
     showSymbologyEditor(layer: Layer): void {
-        this.layoutService.setPanel({component: SymbologyEditorComponent, bindings: [inputBinding('layer', () => layer)]});
-    }
-
-    getBands(layer: Layer): Observable<Array<RasterBandDescriptor>> {
-        return this.projectService.getLayerMetadata(layer).pipe(
-            map((metaData) => metaData as RasterLayerMetadata),
-            map((metaData) => metaData.bands),
-        );
+        this.layoutService.setPanel({component: PANELS.symbologyEditor, bindings: [inputBinding('layer', () => layer)]});
     }
 
     copyWorkflowIdToClipboard(layer: Layer): void {
@@ -211,10 +212,30 @@ export class LayerListElementComponent {
     }
 
     showDownload(layer: Layer): void {
-        this.layoutService.setPanel({component: DownloadLayerComponent, bindings: [inputBinding('layer', () => layer)]});
+        this.layoutService.setPanel({component: PANELS.downloadLayer, bindings: [inputBinding('layer', () => layer)]});
     }
+}
 
-    rasterSymbology(layer: Layer): RasterSymbology {
-        return layer.symbology as RasterSymbology;
+/** The icon of a layer: the style of a vector icon or the symbology of a raster icon, by the type of the symbology */
+type LayerIcon =
+    | {readonly type: SymbologyType.POINT; readonly style: PointIconStyle}
+    | {readonly type: SymbologyType.LINE; readonly style: LineIconStyle}
+    | {readonly type: SymbologyType.POLYGON; readonly style: PolygonIconStyle}
+    | {readonly type: SymbologyType.RASTER; readonly symbology: RasterSymbology};
+
+function layerIcon(layer: Layer): LayerIcon | undefined {
+    const symbology = layer.symbology;
+    if (symbology instanceof PointSymbology || symbology instanceof ClusteredPointSymbology) {
+        return {type: SymbologyType.POINT, style: symbology.getIconStyle()};
     }
+    if (symbology instanceof LineSymbology) {
+        return {type: SymbologyType.LINE, style: symbology.getIconStyle()};
+    }
+    if (symbology instanceof PolygonSymbology) {
+        return {type: SymbologyType.POLYGON, style: symbology.getIconStyle()};
+    }
+    if (symbology instanceof RasterSymbology) {
+        return {type: SymbologyType.RASTER, symbology};
+    }
+    return undefined;
 }

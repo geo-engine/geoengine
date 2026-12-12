@@ -3,7 +3,6 @@ import {MatButton} from '@angular/material/button';
 import {MatDialog} from '@angular/material/dialog';
 import {MatIcon} from '@angular/material/icon';
 import {MatNavList, MatListItem, MatListItemTitle, MatListItemLine} from '@angular/material/list';
-import {firstValueFrom} from 'rxjs';
 import {LayerCollectionListing, LayerListing, ProviderLayerCollectionId} from '@geoengine/api-client';
 import {
     CollectionNavigation,
@@ -12,7 +11,7 @@ import {
     LayerCollectionNavigationComponent,
     LayersService,
     UUID,
-    CommonModule,
+    dialogClosed,
 } from '@geoengine/common';
 import {AddLayerItemComponent} from './add-layer-item/add-layer-item.component';
 import {LayerCollectionEditorComponent} from './layer-collection-editor/layer-collection-editor.component';
@@ -38,9 +37,9 @@ export type ItemId = {type: ItemType.Layer; layer: UUID} | {type: ItemType.Colle
         MatListItem,
         MatListItemTitle,
         MatListItemLine,
-        CommonModule,
         LayerCollectionEditorComponent,
         LayerEditorComponent,
+        LayerCollectionNavigationComponent,
     ],
 })
 export class LayersComponent {
@@ -100,7 +99,7 @@ export class LayersComponent {
             },
         });
 
-        const itemId = await firstValueFrom(dialogRef.afterClosed());
+        const itemId = await dialogClosed(dialogRef);
 
         if (!itemId) {
             return;

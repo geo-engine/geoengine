@@ -2,17 +2,17 @@
     <h3 class="mat-body-large">Start</h3>
 }
 
-<form [formGroup]="form">
-    <geoengine-time-input formControlName="start"></geoengine-time-input>
+<div>
+    <geoengine-time-input [formField]="form.start" />
 
     @if (allowRanges()) {
         <h3 class="mat-body-large" fxLayout="row" fxLayoutAlign="space-between center">
             End
-            <mat-slide-toggle #timeAsPoint formControlName="timeAsPoint" class="mat-body-large">same as start</mat-slide-toggle>
+            <mat-slide-toggle [formField]="form.timeAsPoint" class="mat-body-large">same as start</mat-slide-toggle>
         </h3>
-        <geoengine-time-input formControlName="end" [isDisabled]="timeAsPoint.checked"></geoengine-time-input>
-        @if (form.invalid) {
-            <span class="error">Start must be before End.</span>
+        <geoengine-time-input [formField]="form.end" [isDisabled]="model().timeAsPoint" />
+        @for (error of form.end().errors(); track error.kind) {
+            <span class="error">{{ error.message }}</span>
         }
     }
-</form>
+</div>

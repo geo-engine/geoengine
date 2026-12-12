@@ -3,15 +3,13 @@ import {ChangeDetectionStrategy, Component, inject, input, resource} from '@angu
 import {MatButton} from '@angular/material/button';
 import {MatCard, MatCardHeader, MatCardTitle, MatCardContent} from '@angular/material/card';
 import {Router} from '@angular/router';
-import {firstValueFrom} from 'rxjs';
-import {UserService} from '@geoengine/common';
+import {User, UserService} from '@geoengine/common';
 import {PanelHeaderComponent} from '../../panel/panel-header/panel-header.component';
 import {IfGuestDirective} from '../../util/directives/if-guest.directive';
 import {IfLoggedInDirective} from '../../util/directives/if-logged-in.directive';
 import {QuotaInfoComponent} from '../quota/quota-info/quota-info.component';
 import {RolesComponent} from '../roles/roles.component';
 import {UserSessionComponent} from '../user-session/user-session.component';
-import {User} from '../user.model';
 
 @Component({
     selector: 'geoengine-oidc',
@@ -45,7 +43,7 @@ export class OidcComponent {
     readonly user = resource({
         defaultValue: undefined,
         loader: async (): Promise<User | undefined> => {
-            const session = await firstValueFrom(this.userService.getSessionStream());
+            const session = await this.userService.waitForSession();
             if (!session.user || session.user.isGuest) {
                 return undefined;
             }

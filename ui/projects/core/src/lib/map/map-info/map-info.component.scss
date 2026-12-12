@@ -1,3 +1,5 @@
+@use '../../../../styles/card';
+
 :host {
     display: flex;
     flex-direction: column;
@@ -7,10 +9,7 @@
     min-height: 28px;
     padding: 0.25rem 0.75rem;
 
-    // like the other cards and controls on the map
-    border-radius: var(--mat-sys-corner-large);
-    background-color: var(--mat-sys-surface);
-    box-shadow: var(--mat-sys-level2);
+    @include card.card;
     color: var(--mat-sys-on-surface-variant);
 
     font: var(--mat-sys-body-small);

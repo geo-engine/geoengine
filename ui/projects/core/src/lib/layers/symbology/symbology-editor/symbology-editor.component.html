@@ -1,6 +1,6 @@
 <geoengine-panel-header>Symbology of {{ layer().name }}</geoengine-panel-header>
 <div class="container">
-    @if (rasterSymbologyWorkflow$ | async; as symbologyWorkflow) {
+    @if (rasterSymbologyWorkflow(); as symbologyWorkflow) {
         <div class="specification">
             <geoengine-dialog-help>
                 <p>The symbology editor enables customization of the style for vector layers.</p>
@@ -19,18 +19,18 @@
 
             <geoengine-raster-symbology-editor
                 [symbologyWorkflow]="symbologyWorkflow"
-                [queryParams]="queryParams$ | async | valueDefault: undefined"
+                [queryParams]="queryParams()"
                 (changedSymbology)="changeRasterSymbology($event)"
-            ></geoengine-raster-symbology-editor>
+            />
         </div>
         <div class="actions">
-            <button mat-raised-button (click)="resetRasterChanges()" [disabled]="!unappliedRasterChanges">Reset</button>
+            <button type="button" mat-raised-button (click)="resetRasterChanges()" [disabled]="!unappliedRasterChanges">Reset</button>
 
-            <button mat-flat-button (click)="applyRasterChanges()" [disabled]="!unappliedRasterChanges">Apply</button>
+            <button type="button" mat-flat-button (click)="applyRasterChanges()" [disabled]="!unappliedRasterChanges">Apply</button>
         </div>
     }
 
-    @if (vectorSymbologyWorkflow$ | async; as symbologyWorkflow) {
+    @if (vectorSymbologyWorkflow(); as symbologyWorkflow) {
         <div class="specification">
             <geoengine-dialog-help>
                 <p>The Symbology Editor enables customization of the style for raster layers.</p>
@@ -57,10 +57,7 @@
                 </p>
             </geoengine-dialog-help>
 
-            <geoengine-vector-symbology-editor
-                [symbologyWorkflow]="symbologyWorkflow"
-                (changedSymbology)="changeVectorSymbology($event)"
-            ></geoengine-vector-symbology-editor>
+            <geoengine-vector-symbology-editor [symbologyWorkflow]="symbologyWorkflow" (changedSymbology)="changeVectorSymbology($event)" />
         </div>
     }
 </div>

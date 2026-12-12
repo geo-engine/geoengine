@@ -1,14 +1,11 @@
-import {AsyncPipe} from '@angular/common';
-import {AfterViewInit, ChangeDetectionStrategy, Component, ElementRef, OnDestroy, inject, input} from '@angular/core';
+import {ChangeDetectionStrategy, Component, ElementRef, inject, input, signal} from '@angular/core';
 import {MatButton} from '@angular/material/button';
-import {BehaviorSubject, Subscription} from 'rxjs';
-import {filter, first} from 'rxjs/operators';
-import {Plot, AsyncNumberSanitizer, AsyncValueDefault} from '@geoengine/common';
 import {LayoutService} from '../../layout.service';
 import {OperatorListComponent} from '../../operators/dialogs/operator-list/operator-list.component';
 import {PanelHeaderComponent} from '../../panel/panel-header/panel-header.component';
 import {LoadingState} from '../../project/loading-state.model';
 import {ProjectService} from '../../project/project.service';
+import {whenDefined} from '../../util/signals';
 import {PlotListEntryComponent} from '../plot-list-entry/plot-list-entry.component';
 
 /**
@@ -19,9 +16,9 @@ import {PlotListEntryComponent} from '../plot-list-entry/plot-list-entry.compone
     templateUrl: './plot-list.component.html',
     styleUrls: ['./plot-list.component.scss'],
     changeDetection: ChangeDetectionStrategy.OnPush,
-    imports: [PanelHeaderComponent, MatButton, PlotListEntryComponent, AsyncPipe, AsyncNumberSanitizer, AsyncValueDefault],
+    imports: [PanelHeaderComponent, MatButton, PlotListEntryComponent],
 })
-export class PlotListComponent implements AfterViewInit, OnDestroy {
+export class PlotListComponent {
     readonly projectService = inject(ProjectService);
     private readonly layoutService = inject(LayoutService);
     private readonly elementRef = inject<ElementRef<HTMLElement>>(ElementRef);
@@ -31,33 +28,22 @@ export class PlotListComponent implements AfterViewInit, OnDestroy {
      */
     readonly operatorsListConfig = input({component: OperatorListComponent});
 
-    readonly cardWidth$ = new BehaviorSubject<number | undefined>(undefined);
+    readonly cardWidth = signal<number | undefined>(undefined);
 
     readonly defaultLoadingState = LoadingState.LOADING;
 
-    private subscriptions: Array<Subscription> = [];
-
-    ngAfterViewInit(): void {
-        this.subscriptions.push(
-            this.projectService
-                .getPlotStream()
-                .pipe(
-                    filter((plots) => plots.length > 0),
-                    first(),
-                )
-                .subscribe(() => {
-                    setTimeout(() => {
-                        const cardContent = this.elementRef.nativeElement.querySelector('mat-card-content');
-                        if (!cardContent) return;
-                        const width = parseInt(getComputedStyle(cardContent).width, 10);
-                        this.cardWidth$.next(width);
-                    });
+    constructor() {
+        // measures the width of the cards once, as soon as there is a first one
+        whenDefined(
+            () => this.projectService.plots().at(0),
+            () =>
+                setTimeout(() => {
+                    const cardContent = this.elementRef.nativeElement.querySelector('mat-card-content');
+                    if (!cardContent) return;
+                    const width = parseInt(getComputedStyle(cardContent).width, 10);
+                    this.cardWidth.set(width);
                 }),
         );
-    }
-
-    ngOnDestroy(): void {
-        this.subscriptions.forEach((subscription) => subscription.unsubscribe());
     }
 
     /**
@@ -65,9 +51,5 @@ export class PlotListComponent implements AfterViewInit, OnDestroy {
      */
     goToOperatorsTab(): void {
         this.layoutService.setPanel(this.operatorsListConfig());
-    }
-
-    idOfPlot(index: number, plot: Plot): string {
-        return plot.id;
     }
 }

@@ -1,13 +1,13 @@
 <geoengine-panel-header>Vector expression</geoengine-panel-header>
 
-<form [formGroup]="form" (ngSubmit)="add()">
-    <geoengine-operator-dialog-container [loading]="loading$ | async | valueDefault: false">
+<form [formRoot]="form">
+    <geoengine-operator-dialog-container [loading]="form().submitting()">
         <a mat-icon-button operatorInputIcon href="https://docs.geoengine.io/operators/vectorexpression.html" target="_blank">
             <mat-icon>help_center</mat-icon>
         </a>
 
         <ng-container operatorInput>
-            <geoengine-layer-selection [types]="allowedLayerTypes" formControlName="source"></geoengine-layer-selection>
+            <geoengine-layer-selection [types]="allowedLayerTypes" [formField]="form.source" />
         </ng-container>
 
         <a mat-icon-button operatorParametersIcon href="https://docs.geoengine.io/operators/vectorexpression.html" target="_blank">
@@ -16,49 +16,43 @@
 
         <ng-container operatorParameters>
             <div>
-                <geoengine-dialog-section-heading
-                    title="Geometry input"
-                    subtitle="Info about the geometry."
-                ></geoengine-dialog-section-heading>
+                <geoengine-dialog-section-heading title="Geometry input" subtitle="Info about the geometry." />
 
                 <mat-form-field>
                     <mat-label>Input geometry variable</mat-label>
-                    <input matInput formControlName="geometryColumnName" />
-                    <mat-hint>Type: {{ inputGeometryType | async }}</mat-hint>
+                    <input matInput [formField]="form.geometryColumnName" />
+                    <mat-hint>Type: {{ inputGeometryType() }}</mat-hint>
                 </mat-form-field>
             </div>
 
-            <div formArrayName="inputColumns">
+            <div>
                 <div fxLayout="row">
-                    <geoengine-dialog-section-heading
-                        title="Attribute selection"
-                        subtitle="Please select the attributes."
-                    ></geoengine-dialog-section-heading>
+                    <geoengine-dialog-section-heading title="Attribute selection" subtitle="Please select the attributes." />
                     <div fxFlex fxLayout="row" fxLayoutAlign="end">
-                        <button type="button" (click)="addColumn()" mat-button [disabled]="addColumnDisabled">
+                        <button type="button" (click)="addColumn()" mat-button [disabled]="addColumnDisabled()">
                             <mat-icon>add_circle_outline</mat-icon>
                         </button>
                     </div>
                 </div>
 
-                @for (column of columnNames.controls; track i; let i = $index) {
+                @for (column of form.inputColumns; track $index; let i = $index) {
+                    @let columnName = column().value();
                     <div fxLayout="column" class="attributeRow">
                         <div class="attributeRow" fxLayout="row" fxFlex>
                             <mat-form-field>
-                                <mat-select placeholder="Attribute" [formControl]="column">
-                                    <!-- we need to provide the current value because it
-                  won't be in `availableAttributes$` anymore -->
-                                    @if (column.value !== null) {
-                                        <mat-option [value]="column.value">{{ column.value }}</mat-option>
+                                <mat-select placeholder="Attribute" [formField]="column">
+                                    <!-- the current value is not available anymore -->
+                                    @if (columnName !== null) {
+                                        <mat-option [value]="columnName">{{ columnName }}</mat-option>
                                     }
-                                    @for (attribute of availableAttributes$ | async; track attribute) {
+                                    @for (attribute of availableAttributes(); track attribute.name) {
                                         <mat-option [value]="attribute.name"
                                             >{{ attribute.name }} <em>({{ attribute.datatype }})</em></mat-option
                                         >
                                     }
                                 </mat-select>
-                                @if (column.value !== null) {
-                                    <mat-hint>Type: {{ typeOfColumn(column.value) | async }}</mat-hint>
+                                @if (columnName !== null) {
+                                    <mat-hint>Type: {{ typeOfColumn(columnName) }}</mat-hint>
                                 }
                             </mat-form-field>
                             <button type="button" (click)="removeColumn(i)" mat-button>
@@ -70,30 +64,29 @@
             </div>
 
             <div>
-                <geoengine-dialog-section-heading
-                    title="Specify output"
-                    subtitle="Select attributes here."
-                ></geoengine-dialog-section-heading>
+                <geoengine-dialog-section-heading title="Specify output" subtitle="Select attributes here." />
 
-                <mat-radio-group formControlName="outputColumnType">
+                <mat-radio-group [formField]="form.outputColumnType">
                     <mat-radio-button value="column">I want to add a new number column</mat-radio-button>
                     <mat-radio-button value="geometry">I want to replace the geometries</mat-radio-button>
                 </mat-radio-group>
 
-                @switch (outputColumnType.value) {
+                @switch (model().outputColumnType) {
                     @case ('column') {
                         <mat-form-field>
                             <mat-label>Output column name</mat-label>
-                            <input matInput formControlName="outputColumnName" />
+                            <input matInput [formField]="form.outputColumnName" />
 
-                            @if (outputColumnName.errors?.duplicateName) {
-                                <mat-hint align="end" class="error">A column with this name already exists.</mat-hint>
+                            @for (error of form.outputColumnName().errors(); track error.kind) {
+                                @if (error.message) {
+                                    <mat-hint align="end" class="error">{{ error.message }}</mat-hint>
+                                }
                             }
                         </mat-form-field>
                     }
                     @case ('geometry') {
                         <mat-form-field>
-                            <mat-select placeholder="Attribute" formControlName="outputGeometryType">
+                            <mat-select placeholder="Attribute" [formField]="form.outputGeometryType">
                                 <mat-option value="MultiPoint">Multi Point</mat-option>
                                 <mat-option value="MultiLineString">Multi Line String</mat-option>
                                 <mat-option value="MultiPolygon">Multi Polygon</mat-option>
@@ -104,37 +97,25 @@
             </div>
 
             <div>
-                <geoengine-dialog-section-heading
-                    title="Specify expression"
-                    subtitle="Provide expression function."
-                ></geoengine-dialog-section-heading>
-                <geoengine-code-editor
-                    formControlName="expression"
-                    language="Rust"
-                    [header]="fnSignature | async | stringSanitizer"
-                ></geoengine-code-editor>
+                <geoengine-dialog-section-heading title="Specify expression" subtitle="Provide expression function." />
+                <geoengine-code-editor [formField]="form.expression" language="Rust" [header]="fnSignature()" />
 
-                @if (lastError$ | async; as lastError) {
+                @if (lastError(); as lastError) {
                     <pre class="error">{{ lastError }}</pre>
                 }
             </div>
         </ng-container>
 
         <ng-container layerSpecification>
-            <geoengine-operator-output-name
-                formControlName="layerName"
-                [suggestion]="'Expression on ' + (form.controls.source.valueChanges | async)?.name"
-            >
-                @if (layerName.errors?.required || layerName.errors?.onlyWhitespace) {
+            <geoengine-operator-output-name [formField]="form.layerName" [suggestion]="nameSuggestion()">
+                @if (form.layerName().invalid()) {
                     <mat-hint align="end" class="error">The name must be non-empty.</mat-hint>
                 }
             </geoengine-operator-output-name>
         </ng-container>
 
         <ng-container actions>
-            <button type="submit" mat-flat-button [disabled]="(form.statusChanges | async) !== 'VALID' || (loading$ | async)">
-                Create
-            </button>
+            <button type="submit" mat-flat-button [disabled]="form().invalid() || form().submitting()">Create</button>
         </ng-container>
     </geoengine-operator-dialog-container>
 </form>
