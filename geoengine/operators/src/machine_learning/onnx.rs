@@ -1879,15 +1879,15 @@ pub(crate) mod window_tests {
             .unwrap();
         assert_eq!(tiles.len(), 2);
 
-        // 3×3 source tiles under the first window, 3×2 under the second
-        let queries = queries.lock().unwrap();
-        assert_eq!(queries.len(), 9 + 6);
-        for bounds in queries.iter() {
-            assert_eq!(bounds.y_min() % 2, 0, "{bounds:?}");
-            assert_eq!(bounds.x_min() % 2, 0, "{bounds:?}");
-            assert_eq!(bounds.y_max(), bounds.y_min() + 1, "{bounds:?}");
-            assert_eq!(bounds.x_max(), bounds.x_min() + 1, "{bounds:?}");
-        }
+        // one query per window for the source tiles under it: 3×3 under the first window,
+        // 3×2 under the second
+        assert_eq!(
+            *queries.lock().unwrap(),
+            vec![
+                GridBoundingBox2D::new_min_max(0, 5, 0, 5).unwrap(),
+                GridBoundingBox2D::new_min_max(0, 5, 2, 5).unwrap(),
+            ]
+        );
     }
 
     #[tokio::test]

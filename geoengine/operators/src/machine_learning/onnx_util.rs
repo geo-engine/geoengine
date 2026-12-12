@@ -10,7 +10,10 @@ use futures::StreamExt;
 use geoengine_datatypes::{
     machine_learning::MlTensorShape3D,
     primitives::{BandSelection, CacheHint, RasterQueryRectangle, TimeInterval},
-    raster::{GridBoundingBox2D, GridIntersection, GridOrEmpty, GridSize, Pixel, RasterDataType},
+    raster::{
+        GridBoundingBox2D, GridBounds, GridIntersection, GridOrEmpty, GridSize, Pixel,
+        RasterDataType, TileInformation,
+    },
 };
 use ndarray::{Array3, Array4, ArrayView2, Zip, s};
 use ort::{environment::Environment, session::Session};
@@ -280,8 +283,8 @@ pub(crate) struct ModelInput<T> {
 // shortcut: each source tile is read (from the cache) by every model window that touches it: up to 9 with a halo, and once per model tile under it if the source tiles are larger; keep the last decoded source tiles if that shows in benchmarks
 /// Reads `window` of all `bands` of `source` at `time` into one model input.
 ///
-/// Each source tile under the window is queried as a whole, so that the query hits the raster
-/// caches. Pixels of the window outside the source's grid are `no_data` and invalid.
+/// One query reads the whole source tiles under the window, so that it hits the raster caches.
+/// Pixels of the window outside the source's grid are `no_data` and invalid.
 pub(crate) async fn read_model_input<T: Pixel>(
     source: &BoxRasterQueryProcessor<T>,
     window: GridBoundingBox2D,
@@ -303,61 +306,67 @@ pub(crate) async fn read_model_input<T: Pixel>(
     };
     let all_bands = BandSelection::new((0..bands).collect())?;
 
-    for tile_info in tiling_grid
-        .generate_data_tiling_strategy()
-        .tile_information_iterator_from_pixel_bounds(readable)
-    {
-        let query =
-            RasterQueryRectangle::new(tile_info.global_pixel_bounds(), time, all_bands.clone());
-        let mut tiles = source.raster_query(query, ctx).await?;
-        while let Some(tile) = tiles.next().await {
-            let tile = tile?;
-            input.cache_hint.merge_with(&tile.cache_hint);
+    // the source tiles under the window, whole
+    let strategy = tiling_grid.generate_data_tiling_strategy();
+    let tiles = strategy.global_pixel_grid_bounds_to_tile_grid_bounds(readable);
+    let tile_bounds = |tile| {
+        TileInformation::new(tile, strategy.tile_size, strategy.geo_transform).global_pixel_bounds()
+    };
+    let query = RasterQueryRectangle::new(
+        GridBoundingBox2D::new_unchecked(
+            tile_bounds(tiles.min_index()).min_index(),
+            tile_bounds(tiles.max_index()).max_index(),
+        ),
+        time,
+        all_bands,
+    );
 
-            let GridOrEmpty::Grid(grid) = &tile.grid_array else {
-                continue;
-            };
-            let tile_bounds = tile.tile_information().global_pixel_bounds();
-            let Some(copied) = tile_bounds.intersection(&window) else {
-                continue;
-            };
-            let shape = (tile_bounds.axis_size_y(), tile_bounds.axis_size_x());
-            // the copied pixels, in the tile and in the window
-            let rows = |bounds: GridBoundingBox2D| {
-                (copied.y_min() - bounds.y_min()) as usize
-                    ..=(copied.y_max() - bounds.y_min()) as usize
-            };
-            let columns = |bounds: GridBoundingBox2D| {
-                (copied.x_min() - bounds.x_min()) as usize
-                    ..=(copied.x_max() - bounds.x_min()) as usize
-            };
-            let band = tile.band as usize;
+    // one tile at a time is copied into the window
+    let mut tiles = source.raster_query(query, ctx).await?;
+    while let Some(tile) = tiles.next().await {
+        let tile = tile?;
+        input.cache_hint.merge_with(&tile.cache_hint);
 
-            let values = ArrayView2::from_shape(shape, &grid.inner_grid.data).map_err(|_| {
-                crate::error::Error::MustNotHappen {
-                    message: "a tile's data has the tile's shape".to_string(),
-                }
-            })?;
-            let validity =
-                ArrayView2::from_shape(shape, &grid.validity_mask.data).map_err(|_| {
-                    crate::error::Error::MustNotHappen {
-                        message: "a tile's mask has the tile's shape".to_string(),
-                    }
-                })?;
-            let validity = validity.slice(s![rows(tile_bounds), columns(tile_bounds)]);
-            Zip::from(
-                input
-                    .data
-                    .slice_mut(s![0, rows(window), columns(window), band]),
-            )
-            .and(values.slice(s![rows(tile_bounds), columns(tile_bounds)]))
-            .and(validity)
-            .for_each(|pixel, &value, &valid| *pixel = if valid { value } else { no_data });
+        let GridOrEmpty::Grid(grid) = &tile.grid_array else {
+            continue;
+        };
+        let tile_bounds = tile.tile_information().global_pixel_bounds();
+        let Some(copied) = tile_bounds.intersection(&window) else {
+            continue;
+        };
+        let shape = (tile_bounds.axis_size_y(), tile_bounds.axis_size_x());
+        // the copied pixels, in the tile and in the window
+        let rows = |bounds: GridBoundingBox2D| {
+            (copied.y_min() - bounds.y_min()) as usize..=(copied.y_max() - bounds.y_min()) as usize
+        };
+        let columns = |bounds: GridBoundingBox2D| {
+            (copied.x_min() - bounds.x_min()) as usize..=(copied.x_max() - bounds.x_min()) as usize
+        };
+        let band = tile.band as usize;
+
+        let values = ArrayView2::from_shape(shape, &grid.inner_grid.data).map_err(|_| {
+            crate::error::Error::MustNotHappen {
+                message: "a tile's data has the tile's shape".to_string(),
+            }
+        })?;
+        let validity = ArrayView2::from_shape(shape, &grid.validity_mask.data).map_err(|_| {
+            crate::error::Error::MustNotHappen {
+                message: "a tile's mask has the tile's shape".to_string(),
+            }
+        })?;
+        let validity = validity.slice(s![rows(tile_bounds), columns(tile_bounds)]);
+        Zip::from(
             input
-                .valid
-                .slice_mut(s![rows(window), columns(window), band])
-                .assign(&validity);
-        }
+                .data
+                .slice_mut(s![0, rows(window), columns(window), band]),
+        )
+        .and(values.slice(s![rows(tile_bounds), columns(tile_bounds)]))
+        .and(validity)
+        .for_each(|pixel, &value, &valid| *pixel = if valid { value } else { no_data });
+        input
+            .valid
+            .slice_mut(s![rows(window), columns(window), band])
+            .assign(&validity);
     }
 
     Ok(input)
