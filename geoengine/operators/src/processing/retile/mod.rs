@@ -326,8 +326,8 @@ where
                 output_grid,
                 // An output tile can fall outside every input's extent (e.g. the
                 // union grid of a `RasterStacker`), in which case the fold sees no
-                // input tiles. Fall back to the query interval like
-                // `AddTileOverlap` rather than failing the query.
+                // input tiles. Fall back to the query interval rather than failing
+                // the query.
                 time: Some(query_rect.time_interval()),
                 cache_hint: CacheHint::max_duration(),
                 pool,
