@@ -1204,6 +1204,189 @@ mod tests {
         }
     }
 
+    /// A per-pixel model with output tiles of 256 over the NDVI read in tiles of 1024 renders as
+    /// with output tiles of 512 over the NDVI in tiles of 512: at the NDVI's resolution, on its
+    /// pixel grid and half a pixel off.
+    #[ge_context::test]
+    #[allow(clippy::too_many_lines)]
+    async fn it_renders_a_model_of_another_tile_size_over_a_dataset_of_another_tile_size(
+        app_ctx: PostgresContext<NoTls>,
+    ) {
+        use crate::api::model::responses::IdResponse;
+        use crate::datasets::upload::UploadId;
+        use crate::machine_learning::{MlModel, MlModelDb};
+        use crate::util::tests::{
+            SetMultipartBody, TestDataUploads, add_ndvi_to_datasets_with_tile_size,
+        };
+        use geoengine_datatypes::machine_learning::{MlModelName, MlTensorShape3D};
+        use geoengine_datatypes::raster::{RasterDataType, RenameBands};
+        use geoengine_operators::engine::{
+            MultipleRasterSources, SingleRasterSource, TypedOperator,
+        };
+        use geoengine_operators::machine_learning::onnx::{Onnx, OnnxParams};
+        use geoengine_operators::machine_learning::{
+            MlModelInputNoDataHandling, MlModelMetadata, MlModelOutputNoDataHandling,
+        };
+        use geoengine_operators::processing::{
+            RasterStacker, RasterStackerParams, RasterTypeConversion, RasterTypeConversionParams,
+        };
+        use geoengine_operators::source::{GdalSource, GdalSourceParameters};
+
+        let mut uploads = TestDataUploads::default();
+        let session = admin_login(&app_ctx).await;
+        let ctx = app_ctx.session_context(session.clone());
+
+        // `test_regression.onnx`: three f32 bands per pixel to one
+        let req = actix_web::test::TestRequest::post()
+            .uri("/upload")
+            .append_header((header::AUTHORIZATION, Bearer::new(session.id().to_string())))
+            .set_multipart(vec![(
+                "model.onnx",
+                include_bytes!("../../../../test_data/ml/onnx/test_regression.onnx"),
+            )]);
+        let res = send_test_request(req, app_ctx.clone()).await;
+        assert_eq!(res.status(), 200);
+        let upload: IdResponse<UploadId> = actix_web::test::read_body_json(res).await;
+        uploads.uploads.push(upload.id);
+        let model = ctx
+            .db()
+            .add_model(MlModel {
+                name: MlModelName::new_unchecked(None, "test_regression"),
+                display_name: "Test Regression".to_string(),
+                description: String::new(),
+                upload: upload.id,
+                file_name: "model.onnx".to_string(),
+                metadata: MlModelMetadata {
+                    input_type: RasterDataType::F32,
+                    output_type: RasterDataType::F32,
+                    input_shape: MlTensorShape3D::new_single_pixel_bands(3),
+                    output_shape: MlTensorShape3D::new_single_pixel_single_band(),
+                    input_no_data_handling: MlModelInputNoDataHandling::SkipIfNoData,
+                    output_no_data_handling: MlModelOutputNoDataHandling::NanIsNoData,
+                    resolution_independent: false,
+                },
+            })
+            .await
+            .unwrap()
+            .name;
+
+        let mut ids = vec![];
+        for (source_size, model_size) in [(512, 512), (1024, 256)] {
+            let (_, data) = add_ndvi_to_datasets_with_tile_size(
+                &app_ctx,
+                TileSize::new_unchecked(source_size, source_size),
+            )
+            .await;
+            let ndvi = RasterTypeConversion {
+                params: RasterTypeConversionParams {
+                    output_data_type: RasterDataType::F32,
+                },
+                sources: SingleRasterSource {
+                    raster: GdalSource {
+                        params: GdalSourceParameters::new(data),
+                    }
+                    .typed(),
+                },
+            }
+            .typed();
+            let onnx = Onnx {
+                params: OnnxParams {
+                    model: model.clone(),
+                    tile_size: Some(TileSize::new_unchecked(model_size, model_size)),
+                },
+                sources: SingleRasterSource {
+                    raster: RasterStacker {
+                        params: RasterStackerParams {
+                            rename_bands: RenameBands::Default,
+                        },
+                        sources: MultipleRasterSources {
+                            rasters: vec![ndvi.clone(), ndvi.clone(), ndvi],
+                        },
+                    }
+                    .typed(),
+                },
+            };
+            let id = ctx
+                .db()
+                .register_processing_graph(ProcessingGraph {
+                    operator: TypedOperator::Raster(onnx.typed()),
+                })
+                .await
+                .unwrap();
+            ids.push(((source_size, model_size), id));
+        }
+
+        let raster_colorizer = RasterColorizer::SingleBand(SingleBandRasterColorizer {
+            r#type: Default::default(),
+            band: 0,
+            band_colorizer: Colorizer::linear_gradient(
+                vec![
+                    (0.0, RgbaColor::white()).try_into().unwrap(),
+                    (255.0, RgbaColor::black()).try_into().unwrap(),
+                ],
+                RgbaColor::transparent(),
+                RgbaColor::white(),
+                RgbaColor::black(),
+            )
+            .unwrap()
+            .into(),
+        });
+        let style = format!(
+            "custom:{}",
+            serde_json::to_string(&raster_colorizer).unwrap()
+        );
+
+        // 512 × 512 pixels of the NDVI (0.1°) from (10°, 60°), or half a pixel to the south-east
+        for offset in [0., 0.05] {
+            let (west, north) = (10. + offset, 60. - offset);
+            let bbox = format!("{},{west},{north},{}", north - 51.2, west + 51.2);
+            let mut images = vec![];
+            for (time, ids) in [
+                ("2014-04-01T12:00:00.0Z", &ids[..]),
+                ("2000-01-01T12:00:00.0Z", &ids[..1]),
+            ] {
+                for (sizes, id) in ids {
+                    let params = &[
+                        ("request", "GetMap"),
+                        ("service", "WMS"),
+                        ("version", "1.3.0"),
+                        ("layers", &id.to_string()),
+                        ("bbox", &bbox),
+                        ("width", "512"),
+                        ("height", "512"),
+                        ("crs", "EPSG:4326"),
+                        ("styles", &style),
+                        ("format", "image/png"),
+                        ("time", time),
+                    ];
+                    let req = actix_web::test::TestRequest::get()
+                        .uri(&format!(
+                            "/wms/{id}?{}",
+                            serde_urlencoded::to_string(params).unwrap()
+                        ))
+                        .append_header((
+                            header::AUTHORIZATION,
+                            Bearer::new(session.id().to_string()),
+                        ));
+                    let res = send_test_request(req, app_ctx.clone()).await;
+                    assert_eq!(res.status(), 200, "{sizes:?}, {time}");
+                    assert_eq!(res.headers().get(CONTENT_TYPE).unwrap(), "image/png");
+                    images.push((*sizes, actix_web::test::read_body(res).await));
+                }
+            }
+            // the last image has no data
+            assert!(
+                images[0].1 != images[2].1,
+                "offset {offset}: the image has data"
+            );
+            assert!(
+                images[1].1 == images[0].1,
+                "tiles of {:?}, offset {offset}",
+                images[1].0
+            );
+        }
+    }
+
     #[ge_context::test]
     async fn it_zoomes_very_far(app_ctx: PostgresContext<NoTls>) {
         let session = app_ctx.create_anonymous_session().await.unwrap();

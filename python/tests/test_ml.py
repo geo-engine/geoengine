@@ -1,8 +1,10 @@
 """Tests ML functionality"""
 
 import unittest
+from pathlib import Path
 
 import numpy as np
+import onnx
 from geoengine_api_client.models import (
     MlModelInputNoDataHandling,
     MlModelInputNoDataHandlingVariant,
@@ -18,6 +20,7 @@ from sklearn.ensemble import RandomForestClassifier
 
 import geoengine as ge
 from geoengine.ml import model_dim_to_tensorshape
+from geoengine.processing_graph_builder.operators import GdalSource, OnnxObjectDetection, RasterTypeConversion
 from tests.ge_test import GeoEngineTestInstance
 
 
@@ -208,3 +211,55 @@ class MlModelTests(unittest.TestCase):
                 str(exception.exception),
                 "Model output type `TensorProto.INT64` does not match the expected type `TensorProto.INT32`",
             )
+
+    def test_object_detection_graph(self) -> None:
+        """An `OnnxObjectDetection` graph of the builder registers and comes back unchanged"""
+
+        model = onnx.load(Path(__file__).parents[2] / "geoengine/test_data/ml/onnx/test_detection.onnx")
+
+        with GeoEngineTestInstance() as ge_instance:
+            ge_instance.wait_for_ready()
+
+            ge.initialize(ge_instance.address())
+
+            model_name = f"{ge.get_session().user_id}:test_detection"
+            ge.register_ml_model(
+                onnx_model=model,
+                model_config=ge.ml.MlModelConfig(
+                    name=model_name,
+                    file_name="model.onnx",
+                    metadata=MlModelMetadata(
+                        input_type=RasterDataType.F32,
+                        output_type=RasterDataType.F32,
+                        # one 4 × 4 window to 6 values of each of 4 boxes
+                        input_shape=MlTensorShape3D(y=4, x=4, bands=1),
+                        output_shape=MlTensorShape3D(y=6, x=4, bands=1),
+                        input_no_data_handling=MlModelInputNoDataHandling(
+                            variant=MlModelInputNoDataHandlingVariant.SKIPIFNODATA
+                        ),
+                        output_no_data_handling=MlModelOutputNoDataHandling(
+                            variant=MlModelOutputNoDataHandlingVariant.NANISNODATA
+                        ),
+                    ),
+                    display_name="Test Detection",
+                    description="A 4 × 4 window to 4 boxes of 2 classes",
+                ),
+            )
+
+            detection = OnnxObjectDetection(
+                RasterTypeConversion(GdalSource("ndvi"), "F32"),
+                model=model_name,
+                expected_resolution=0.1,
+                num_classes=2,
+                overlap=(1, 1),
+            )
+            processing_graph = ge.register_processing_graph(detection)
+
+            result_descriptor = processing_graph.get_result_descriptor()
+            assert isinstance(result_descriptor, ge.VectorResultDescriptor)
+            self.assertEqual(result_descriptor.data_type, ge.VectorDataType.MULTI_POLYGON)
+            self.assertEqual(str(result_descriptor.spatial_reference), "EPSG:4326")
+
+            stored = processing_graph.workflow_definition().to_dict()
+            assert isinstance(stored, dict)
+            self.assertEqual(OnnxObjectDetection.from_operator_dict(stored["operator"]).to_dict(), detection.to_dict())
