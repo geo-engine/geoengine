@@ -86,6 +86,13 @@ class TypesTests(unittest.TestCase):
         self.assertEqual(bbox.xmax, 100.0)
         self.assertEqual(bbox.ymax, 110.0)
 
+    def test_bounding_box_2d_intersection(self):
+        """The intersection of two bounding boxes is their overlap"""
+        a = ge.BoundingBox2D(0.0, 10.0, 100.0, 110.0)
+        b = ge.BoundingBox2D(50.0, -10.0, 150.0, 60.0)
+
+        self.assertEqual(a.intersection(b).as_bbox_tuple(), (50.0, 10.0, 100.0, 60.0))
+
     def test_spatial_bounds(self):
         """Test spatial bounds construction."""
         bounds = ge.BoundingBox2D(0.0, 10.0, 100.0, 110.0)
