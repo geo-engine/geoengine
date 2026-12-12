@@ -110,6 +110,7 @@ impl OperatorName for OnnxObjectDetection {
 
 #[async_trait]
 impl VectorOperator for OnnxObjectDetection {
+    #[allow(clippy::too_many_lines)]
     async fn _initialize(
         self: Box<Self>,
         path: ProcessingGraphOperatorPath,
@@ -1140,17 +1141,19 @@ mod window_tests {
             |_, _, _, _| Some(0.),
             |_| CacheHint::no_cache(),
         );
-        let u8_input = |metadata: &mut MlModelMetadata| metadata.input_type = RasterDataType::U8;
-        let u8_output = |metadata: &mut MlModelMetadata| metadata.output_type = RasterDataType::U8;
-        let cases: [(TypedRasterOperator, &dyn Fn(&mut MlModelMetadata)); 3] = [
+        let (f32, u8) = (RasterDataType::F32, RasterDataType::U8);
+        // the source, the model input and output types
+        let cases = [
             // the model reads one band
-            (two_bands, &|_| {}),
-            (objects(&[t0()], &[]), &u8_input),
-            (objects(&[t0()], &[]), &u8_output),
+            (two_bands, f32, f32),
+            (objects(&[t0()], &[]), u8, f32),
+            (objects(&[t0()], &[]), f32, u8),
         ];
-        for (case, (source, change)) in cases.into_iter().enumerate() {
+        for (case, (source, input_type, output_type)) in cases.into_iter().enumerate() {
             let mut exe_ctx = exe_ctx(4);
-            change(&mut exe_ctx.ml_models.get_mut(&model_name()).unwrap().metadata);
+            let metadata = &mut exe_ctx.ml_models.get_mut(&model_name()).unwrap().metadata;
+            metadata.input_type = input_type;
+            metadata.output_type = output_type;
             let result = OnnxObjectDetection {
                 params: params(0),
                 sources: SingleRasterSource { raster: source },
