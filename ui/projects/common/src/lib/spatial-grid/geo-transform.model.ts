@@ -45,8 +45,8 @@ export class GeoTransform implements ToDict<GeoTransformDict> {
     public spatialToGridBounds(spatialBounds: BoundingBox2D): GridBoundingBox2D {
         const ul = this.coordinateToPixelUlEdge(spatialBounds.upperLeftCoordinate);
         const lr = this.coordinateToPixelUlEdge(spatialBounds.lowerRightCoordinate);
-        const lrPlusOne = new GridIdx2D(lr.xIdx + 1, lr.yIdx + 1);
-        return new GridBoundingBox2D(ul, lrPlusOne);
+        // the lower right coordinate is the exclusive edge, grid bounds are inclusive
+        return new GridBoundingBox2D(ul, new GridIdx2D(lr.xIdx - 1, lr.yIdx - 1));
     }
 
     toDict(): GeoTransformDict {
