@@ -96,6 +96,24 @@ class RasterTests(unittest.TestCase):
         self.assertEqual(origin_x, self.test_data.geo_transform.x_min + self.test_data.geo_transform.x_pixel_size / 2)
         self.assertEqual(origin_y, self.test_data.geo_transform.y_max + self.test_data.geo_transform.y_pixel_size / 2)
 
+    def test_to_xarray_clips_to_the_pixels_of_the_bounds(self) -> None:
+        """Bounds on pixel edges keep the pixels beyond them out, despite the float errors of 51.2 - 0.1 * i"""
+        tile = ge.RasterTile2D(
+            shape=(512, 512),
+            data=pa.array(np.zeros(512 * 512, dtype=np.uint8)),
+            geo_transform=ge.GeoTransform(x_min=0.0, y_max=51.2, x_pixel_size=0.1, y_pixel_size=-0.1),
+            crs="EPSG:4326",
+            time=ge.TimeInterval(start=datetime(2020, 1, 1)),
+            band=0,
+        )
+
+        clipped = tile.to_xarray(clip_with_bounds=ge.BoundingBox2D(-60.0, -40.0, 60.0, 40.0))
+        self.assertEqual(clipped.shape, (400, 512))
+
+        # bounds within a pixel keep it
+        clipped = tile.to_xarray(clip_with_bounds=ge.BoundingBox2D(10.03, -40.0, 20.0, 40.01))
+        self.assertEqual(clipped.shape, (401, 100))
+
     def test_from_ge_record_batch(self) -> None:
         time = np.datetime64(datetime(2020, 1, 1, 0, 0, 0, 0), "ms").astype(np.int64)
         raster_data = rio.open("tests/responses/ndvi.tiff")

@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
+import math
 from collections.abc import AsyncIterator
-from typing import cast
 
 import geoengine_api_client
 import numpy as np
@@ -179,8 +179,17 @@ class RasterTile2D:
         array.rio.write_crs(self.crs, inplace=True)
 
         if clip_with_bounds is not None:
-            array = array.rio.clip_box(*clip_with_bounds.as_bbox_tuple(), auto_expand=True)
-            array = cast(xr.DataArray, array)
+            # the pixels that intersect the half-open bounds, as the server selects them; the tolerance keeps
+            # float errors from adding the pixel beyond a bound on a pixel edge
+            (xmin, ymin, xmax, ymax) = clip_with_bounds.as_bbox_tuple()
+            gt = self.geo_transform
+            eps = 1e-6
+            x = ((xmin - gt.x_min) / gt.x_pixel_size, (xmax - gt.x_min) / gt.x_pixel_size)
+            y = ((ymax - gt.y_max) / gt.y_pixel_size, (ymin - gt.y_max) / gt.y_pixel_size)
+            array = array.isel(
+                x=slice(max(0, math.floor(x[0] + eps)), max(0, math.ceil(x[1] - eps))),
+                y=slice(max(0, math.floor(y[0] + eps)), max(0, math.ceil(y[1] - eps))),
+            )
 
         return array
 
