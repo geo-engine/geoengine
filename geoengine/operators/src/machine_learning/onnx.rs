@@ -1834,12 +1834,13 @@ pub(crate) mod window_tests {
 
     #[tokio::test]
     async fn it_queries_whole_source_tiles() {
-        let exe_ctx = exe_ctx(2, conv_model(4, 2));
+        // source tiles of 4, output tiles of 2: the reads snap to the source's tiles, not the output's
+        let exe_ctx = exe_ctx(4, conv_model(4, 2));
         let initialize = |operator: TypedRasterOperator| {
             operator.initialize(ProcessingGraphOperatorPath::initialize_root(), &exe_ctx)
         };
-        let source = initialize(data_source(2)).await.unwrap();
-        let descriptor = initialize(onnx(data_source(2), None))
+        let source = initialize(data_source(4)).await.unwrap();
+        let descriptor = initialize(onnx(data_source(4), None))
             .await
             .unwrap()
             .result_descriptor()
@@ -1847,7 +1848,7 @@ pub(crate) mod window_tests {
         let model = conv_model(4, 2);
         let tiling = model
             .metadata
-            .tiling(None, TileSize::new_unchecked(2, 2))
+            .tiling(None, TileSize::new_unchecked(4, 4))
             .unwrap();
         let queries = Arc::new(Mutex::new(Vec::new()));
         let processor = OnnxProcessor::<f32, f32>::new(
@@ -1879,13 +1880,12 @@ pub(crate) mod window_tests {
             .unwrap();
         assert_eq!(tiles.len(), 2);
 
-        // one query per window for the source tiles under it: 3×3 under the first window,
-        // 3×2 under the second
+        // one query per window for the source tiles under it: 2×2 under each window
         assert_eq!(
             *queries.lock().unwrap(),
             vec![
-                GridBoundingBox2D::new_min_max(0, 5, 0, 5).unwrap(),
-                GridBoundingBox2D::new_min_max(0, 5, 2, 5).unwrap(),
+                GridBoundingBox2D::new_min_max(0, 7, 0, 7).unwrap(),
+                GridBoundingBox2D::new_min_max(0, 7, 0, 7).unwrap(),
             ]
         );
     }
