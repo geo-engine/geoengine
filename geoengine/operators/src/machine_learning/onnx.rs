@@ -1994,6 +1994,56 @@ pub(crate) mod window_tests {
     }
 
     #[tokio::test]
+    async fn it_binds_rows_and_columns_of_a_non_square_model() {
+        // `test_non_square.onnx`: [1, 64, 128, 3] to [1, 64, 128], the sum of the bands
+        let model = MlModelLoadingInfo {
+            storage_path: test_data!("ml/onnx/test_non_square.onnx").to_owned(),
+            metadata: MlModelMetadata {
+                input_type: RasterDataType::F32,
+                output_type: RasterDataType::F32,
+                input_shape: MlTensorShape3D::new_y_x_bands(64, 128, 3),
+                output_shape: MlTensorShape3D::new_y_x_bands(64, 128, 1),
+                input_no_data_handling: MlModelInputNoDataHandling::SkipIfNoData,
+                output_no_data_handling: MlModelOutputNoDataHandling::NanIsNoData,
+                resolution_independent: false,
+            },
+        };
+        let session = crate::machine_learning::onnx_util::load_onnx_model_from_loading_info(
+            test_ort_environment().get().await.unwrap(),
+            &model,
+        )
+        .unwrap();
+        crate::machine_learning::onnx_util::check_onnx_model_matches_metadata(
+            &session,
+            &model.metadata,
+        )
+        .unwrap();
+
+        let source = source(
+            [64, 128],
+            64,
+            &[t0()],
+            3,
+            |_, band, y, x| Some(if band == 0 { (y * 128 + x) as f32 } else { 0. }),
+            |_| CacheHint::no_cache(),
+        );
+        let tiles = query(
+            onnx(source, None),
+            &exe_ctx(64, model),
+            [0, 63, 0, 127],
+            t0(),
+        )
+        .await;
+        assert_eq!(tiles.len(), 1);
+        assert_eq!(
+            tiles[0].tile_information().tile_size.into_inner(),
+            [64, 128]
+        );
+        let expected = (0..64 * 128).map(|i| Some(i as f32)).collect::<Vec<_>>();
+        assert_eq!(data(&tiles[0]), Some(expected));
+    }
+
+    #[tokio::test]
     async fn it_runs_on_overview_levels_only_if_resolution_independent() {
         use crate::source::{GdalSource, GdalSourceParameters};
         use crate::util::gdal::add_ndvi_dataset;

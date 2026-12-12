@@ -80,12 +80,13 @@ pub fn try_onnx_tensor_to_ml_tensorshape_3d(
             y: 1,
             bands: (bands as u32),
         }),
-        [x, y] | [-1..=1, x, y] if x > 0 && y > 0 => Ok(MlTensorShape3D {
+        // NHWC: rows before columns
+        [y, x] | [-1..=1, y, x] if x > 0 && y > 0 => Ok(MlTensorShape3D {
             x: x as u32,
             y: y as u32,
             bands: 1,
         }),
-        [x, y, bands] | [-1..=1, x, y, bands] if x > 0 && y > 0 && bands > 0 => {
+        [y, x, bands] | [-1..=1, y, x, bands] if x > 0 && y > 0 && bands > 0 => {
             Ok(MlTensorShape3D {
                 x: x as u32,
                 y: y as u32,
