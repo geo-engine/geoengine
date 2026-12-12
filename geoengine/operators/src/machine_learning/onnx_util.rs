@@ -280,7 +280,7 @@ pub(crate) struct ModelInput<T> {
     pub cache_hint: CacheHint,
 }
 
-// shortcut: each source tile is read (from the cache) by every model window that touches it: up to 9 with a halo, and once per model tile under it if the source tiles are larger; keep the last decoded source tiles if that shows in benchmarks
+// shortcut: each source tile is read (from the cache, if enabled; a `ReTile` in front pays off only then) by every model window that touches it: up to 9 with a halo, and once per model tile under it if the source tiles are larger; keep the last decoded source tiles if that shows in benchmarks
 /// Reads `window` of all `bands` of `source` at `time` into one model input.
 ///
 /// One query reads the whole source tiles under the window, so that it hits the raster caches.
