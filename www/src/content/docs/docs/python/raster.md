@@ -16,9 +16,14 @@ A 2D raster tile as produced by the Geo Engine
 #### \_\_init\_\_
 
 ```python
-def __init__(shape: tuple[int, int], data: pa.Array,
-             geo_transform: gety.GeoTransform, crs: str,
-             time: gety.TimeInterval, band: int)
+def __init__(shape: tuple[int, int],
+             data: pa.Array,
+             geo_transform: gety.GeoTransform,
+             crs: str,
+             time: gety.TimeInterval,
+             band: int,
+             pixel_bounds: gety.GridBoundingBox2D | None = None,
+             query_pixel_bounds: gety.GridBoundingBox2D | None = None)
 ```
 
 Create a RasterTile2D object
@@ -110,11 +115,10 @@ Otherwise they will be the upper left edges.
 #### to\_xarray
 
 ```python
-def to_xarray(
-        clip_with_bounds: gety.SpatialBounds | None = None) -> xr.DataArray
+def to_xarray(clip_to_query: bool = False) -> xr.DataArray
 ```
 
-Return the raster tile as an xarray.DataArray.
+Return the raster tile as an xarray.DataArray, with only the pixels of the query if `clip_to_query` is set.
 
 **Notes**:
 
@@ -159,9 +163,14 @@ A stack of all the bands of a raster tile as produced by the Geo Engine
 #### \_\_init\_\_
 
 ```python
-def __init__(tile_shape: tuple[int, int], data: list[pa.Array],
-             geo_transform: gety.GeoTransform, crs: str,
-             time: gety.TimeInterval, bands: list[int])
+def __init__(tile_shape: tuple[int, int],
+             data: list[pa.Array],
+             geo_transform: gety.GeoTransform,
+             crs: str,
+             time: gety.TimeInterval,
+             bands: list[int],
+             pixel_bounds: gety.GridBoundingBox2D | None = None,
+             query_pixel_bounds: gety.GridBoundingBox2D | None = None)
 ```
 
 Create a RasterTileStack2D object
@@ -185,8 +194,7 @@ Return the raster stack as a 3D masked numpy array
 #### to\_xarray
 
 ```python
-def to_xarray(
-        clip_with_bounds: gety.SpatialBounds | None = None) -> xr.DataArray
+def to_xarray(clip_to_query: bool = False) -> xr.DataArray
 ```
 
 Return the raster stack as an xarray.DataArray

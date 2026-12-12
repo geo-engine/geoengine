@@ -1497,7 +1497,7 @@ def spatial_to_grid_bounds(
         bounds: SpatialPartition2D | BoundingBox2D) -> GridBoundingBox2D
 ```
 
-Converts a BoundingBox2D or a SpatialPartition2D into a GridBoundingBox2D
+The pixels that intersect the bounds, with the server&#x27;s rule: the lower right corner is excluded
 
 #### grid\_bounds\_to\_spatial\_bounds
 
