@@ -1,5 +1,15 @@
 import {ChangeDetectionStrategy, Component, input} from '@angular/core';
-import {FormArray, FormControl, FormGroup, NG_VALUE_ACCESSOR, Validators, FormsModule, ReactiveFormsModule} from '@angular/forms';
+import {
+    AbstractControl,
+    FormArray,
+    FormControl,
+    FormGroup,
+    NG_VALUE_ACCESSOR,
+    ValidationErrors,
+    Validators,
+    FormsModule,
+    ReactiveFormsModule,
+} from '@angular/forms';
 import {MatOption} from '@angular/material/autocomplete';
 import {MatIconButton, MatButton} from '@angular/material/button';
 import {MatIcon} from '@angular/material/icon';
@@ -31,6 +41,13 @@ export interface GdalDatasetParametersForm {
     gdalOpenOptions: FormArray<FormControl<string>>;
     gdalConfigOptions: FormArray<FormArray<FormControl<string>>>;
     allowAlphabandAsMask: FormControl<boolean>;
+    tileSize: FormGroup<TileSizeForm>;
+}
+
+/** Both empty: the server's default tile size */
+export interface TileSizeForm {
+    rows: FormControl<number | null>;
+    columns: FormControl<number | null>;
 }
 
 export interface GdalDatasetGeoTransformForm {
@@ -286,6 +303,18 @@ export class GdalDatasetParametersComponent {
                 nonNullable: true,
                 validators: [Validators.required],
             }),
+            tileSize: new FormGroup<TileSizeForm>(
+                {
+                    rows: new FormControl(gdalParams.tileSize?.[0] ?? null, {validators: [Validators.min(64), Validators.max(4096)]}),
+                    columns: new FormControl(gdalParams.tileSize?.[1] ?? null, {validators: [Validators.min(64), Validators.max(4096)]}),
+                },
+                {
+                    validators: (group: AbstractControl): ValidationErrors | null => {
+                        const {rows, columns} = (group as FormGroup<TileSizeForm>).getRawValue();
+                        return (rows === null) === (columns === null) ? null : {incompleteTileSize: true};
+                    },
+                },
+            ),
         });
     }
 }

@@ -884,6 +884,95 @@ mod tests {
         tiles.into_iter().next().unwrap()
     }
 
+    /// A source read in tiles of 1024 at its own resolution, an overview level and a finer one:
+    /// without a `Warp` the tiles have the size of the descriptor, the source's; with one, the
+    /// service tile size.
+    #[tokio::test]
+    async fn it_emits_the_tile_size_of_its_descriptor_for_a_source_of_another_tile_size() {
+        use futures::StreamExt;
+        use geoengine_datatypes::dataset::{DataId, DatasetId, NamedData};
+        use geoengine_datatypes::primitives::{BandSelection, RasterQueryRectangle};
+        use geoengine_datatypes::raster::{GridBounds, GridSize};
+        use geoengine_datatypes::util::Identifier;
+
+        let mut exe_ctx = MockExecutionContext::test_default();
+        let service_tile_size = exe_ctx.tiling_specification().tile_size;
+        let large = TileSize::new_unchecked(1024, 1024);
+        let mut meta_data = crate::util::gdal::create_ndvi_meta_data();
+        meta_data.params.tile_size = Some(large);
+        let id: DataId = DatasetId::new().into();
+        let name = NamedData::with_system_name("ndvi_1024");
+        exe_ctx.add_meta_data(id, name.clone(), Box::new(meta_data));
+        let source = GdalSource {
+            params: GdalSourceParameters::new(name),
+        }
+        .typed();
+
+        for (resolution, warped, tile_size) in [
+            (0.1, false, large),
+            (0.2, false, large),
+            (0.05, true, service_tile_size),
+        ] {
+            let wrapped = adapt_graph(
+                source.clone(),
+                SpatialResolution::new_unchecked(resolution, resolution),
+                SpatialReference::epsg_4326(),
+                &exe_ctx,
+            )
+            .await;
+            assert_eq!(
+                !warps(&wrapped.operator).is_empty(),
+                warped,
+                "{resolution}: {:?}",
+                wrapped.operator
+            );
+            assert_eq!(
+                wrapped.result_descriptor.spatial_grid.tile_size, tile_size,
+                "{resolution}"
+            );
+
+            let start = wrapped
+                .result_descriptor
+                .tiling_grid_definition()
+                .tiling_grid_bounds()
+                .min_index();
+            let processor = wrapped
+                .initialized_operator
+                .query_processor()
+                .unwrap()
+                .get_u8()
+                .unwrap();
+            let query_ctx = exe_ctx.mock_query_context_test_default();
+            let tiles: Vec<_> = processor
+                .query(
+                    RasterQueryRectangle::new(
+                        GridBoundingBox2D::new(start, start + [1099, 1099]).unwrap(),
+                        TimeInterval::new_unchecked(1_396_310_400_000, 1_396_310_400_001),
+                        BandSelection::first(),
+                    ),
+                    &query_ctx,
+                )
+                .await
+                .unwrap()
+                .map(Result::unwrap)
+                .collect()
+                .await;
+
+            assert!(tiles.iter().any(|tile| !tile.is_empty()), "{resolution}");
+            for tile in &tiles {
+                assert_eq!(tile.tile_information().tile_size, tile_size, "{resolution}");
+                assert_eq!(
+                    [
+                        tile.grid_array.shape_ref().axis_size_y(),
+                        tile.grid_array.shape_ref().axis_size_x()
+                    ],
+                    [tile_size.axis_size_y(), tile_size.axis_size_x()],
+                    "{resolution}"
+                );
+            }
+        }
+    }
+
     #[tokio::test]
     async fn it_rewrites_the_resolution_of_a_warp_in_the_graph_for_overviews() {
         let mut exe_ctx = MockExecutionContext::test_default();

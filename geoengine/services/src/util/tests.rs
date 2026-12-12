@@ -74,8 +74,9 @@ use geoengine_operators::{
         ReprojectionParams,
     },
     source::{
-        FileNotFoundHandling, GdalDatasetGeoTransform, GdalDatasetParameters, GdalMetaDataStatic,
-        GdalSource, GdalSourceParameters, MultiBandGdalSource, MultiBandGdalSourceParameters,
+        FileNotFoundHandling, GdalDatasetGeoTransform, GdalDatasetParameters, GdalMetaDataRegular,
+        GdalMetaDataStatic, GdalSource, GdalSourceParameters, MultiBandGdalSource,
+        MultiBandGdalSourceParameters,
     },
     util::{
         gdal::{
@@ -264,9 +265,45 @@ pub async fn add_ndvi_to_datasets_with_cache_ttl(
     app_ctx: &PostgresContext<NoTls>,
     cache_ttl: CacheTtlSeconds,
 ) -> (DatasetId, NamedData) {
+    add_ndvi_meta_data_to_datasets(
+        app_ctx,
+        "NDVI",
+        create_ndvi_meta_data_with_cache_ttl(cache_ttl),
+    )
+    .await
+}
+
+/// Adds the NDVI as `NDVI_<tile size>`, read in tiles of `tile_size` (the `tileSize` of its loading info)
+///
+/// # Panics
+///
+/// Panics if the default session context could not be created.
+pub async fn add_ndvi_to_datasets_with_tile_size(
+    app_ctx: &PostgresContext<NoTls>,
+    tile_size: TileSize,
+) -> (DatasetId, NamedData) {
+    let mut meta_data = create_ndvi_meta_data();
+    meta_data.params.tile_size = Some(tile_size);
+    add_ndvi_meta_data_to_datasets(
+        app_ctx,
+        &format!(
+            "NDVI_{}x{}",
+            tile_size.axis_size_y(),
+            tile_size.axis_size_x()
+        ),
+        meta_data,
+    )
+    .await
+}
+
+async fn add_ndvi_meta_data_to_datasets(
+    app_ctx: &PostgresContext<NoTls>,
+    name: &str,
+    meta_data: GdalMetaDataRegular,
+) -> (DatasetId, NamedData) {
     let dataset_name = DatasetName {
         namespace: None,
-        name: "NDVI".to_string(),
+        name: name.to_string(),
     };
 
     let ndvi = DatasetDefinition {
@@ -283,9 +320,7 @@ pub async fn add_ndvi_to_datasets_with_cache_ttl(
             }]),
             tags: Some(vec!["raster".to_owned(), "test".to_owned()]),
         },
-        meta_data: MetaDataDefinition::GdalMetaDataRegular(create_ndvi_meta_data_with_cache_ttl(
-            cache_ttl,
-        )),
+        meta_data: MetaDataDefinition::GdalMetaDataRegular(meta_data),
     };
 
     let session = admin_login(app_ctx).await;
