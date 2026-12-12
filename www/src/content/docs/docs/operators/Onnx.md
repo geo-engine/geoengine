@@ -28,7 +28,11 @@ no-data value, or NaN for float and 0 for integer input if the model has none.
 
 A model with a single output pixel for a larger input is rejected, as it would run once per
 pixel. The input may have any tile size; the input tiles under each model window are read with
-one query. A source with much larger tiles than the model's should get a `ReTile` in front.
+one query, by every window that touches them. A `ReTile` in front of a source with much larger
+tiles than the model's therefore pays off only with the raster cache enabled.
+The services (WMS, WCS, OGC API) re-tile the output to their tile size of 512: choose a
+`tileSize` that divides it, e.g. 256 for a model of 572 to 388, as the model otherwise runs
+about 3 times per output tile.
 
 ## Resolution
 

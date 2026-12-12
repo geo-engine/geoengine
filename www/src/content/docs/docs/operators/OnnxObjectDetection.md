@@ -5,8 +5,8 @@ title: OnnxObjectDetection
 The `OnnxObjectDetection` operator runs an object-detection model on a raster
 and emits the detections as polygons with a `class` and a `score` column.
 
-The model runs on windows of its input size. Neighbouring windows overlap by `overlap` pixels
-on each side; the centres of the windows without the overlap, the cores, tile the raster. A
+The model runs on windows of its input size. Each window reaches `overlap` pixels beyond its
+core on each side, so neighbouring windows share 2 × `overlap` pixels; the cores tile the raster. A
 detection is kept only by the window whose core contains the centre of its box (after clipping
 the box to the window), so an object in an overlap is usually reported once: two windows see
 different surroundings and may place its box differently, and there is no non-maximum
@@ -32,16 +32,16 @@ and the time interval of the time step that produced them.
 
 ## Parameters
 
-| Name               | Type            | Description                                                                                                                                       | Examples                             |
-| ------------------ | --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------ |
-| model              | MlModelName     | The object-detection model to run.                                                                                                                | `"my-detection-model"`               |
-| expectedResolution | number          | The spatial resolution (in linear units per pixel) the model was trained at, positive.                                                            | `0.1`                                |
-| resolutionEpsilon  | number          | Relative tolerance for the resolution check, not negative. A source is accepted when<br>`\|actual - expected\| / expected <= resolution_epsilon`. | `0.01`                               |
-| layout             | DetectionLayout | How the model's raw output tensor is interpreted.                                                                                                 | `{"yoloBoxes":{"objectness":false}}` |
-| numClasses         | integer         | Number of object classes the model can predict, at most 256.                                                                                      | `80`                                 |
-| confThreshold      | number          | Confidence threshold applied to decoded detections.                                                                                               | `0.5`                                |
-| iouThreshold       | number          | `IoU` threshold for non-maximum suppression.                                                                                                      | `0.5`                                |
-| overlap            | array           | How far neighbouring model windows overlap on each side, in pixels `[rows, columns]`.<br>Less than half the model input per axis.                 | `[32,32]`                            |
+| Name               | Type            | Description                                                                                                                                                                           | Examples                             |
+| ------------------ | --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------ |
+| model              | MlModelName     | The object-detection model to run.                                                                                                                                                    | `"my-detection-model"`               |
+| expectedResolution | number          | The spatial resolution (in linear units per pixel) the model was trained at, positive.                                                                                                | `0.1`                                |
+| resolutionEpsilon  | number          | Relative tolerance for the resolution check, not negative. A source is accepted when<br>`\|actual - expected\| / expected <= resolution_epsilon`.                                     | `0.01`                               |
+| layout             | DetectionLayout | How the model's raw output tensor is interpreted.                                                                                                                                     | `{"yoloBoxes":{"objectness":false}}` |
+| numClasses         | integer         | Number of object classes the model can predict, at most 256.                                                                                                                          | `80`                                 |
+| confThreshold      | number          | Confidence threshold applied to decoded detections.                                                                                                                                   | `0.5`                                |
+| iouThreshold       | number          | `IoU` threshold for non-maximum suppression.                                                                                                                                          | `0.5`                                |
+| overlap            | array           | How far each model window reaches beyond its core on each side, in pixels `[rows, columns]`;<br>neighbouring windows share twice as many.<br>Less than half the model input per axis. | `[32,32]`                            |
 
 ## Sources
 

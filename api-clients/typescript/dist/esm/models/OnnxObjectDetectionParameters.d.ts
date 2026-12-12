@@ -45,7 +45,8 @@ export interface OnnxObjectDetectionParameters {
      */
     iouThreshold: number;
     /**
-     * How far neighbouring model windows overlap on each side, in pixels `[rows, columns]`.
+     * How far each model window reaches beyond its core on each side, in pixels `[rows, columns]`;
+     * neighbouring windows share twice as many.
      * Less than half the model input per axis.
      */
     overlap?: Array<number>;

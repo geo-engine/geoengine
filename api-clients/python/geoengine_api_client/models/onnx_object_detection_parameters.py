@@ -36,7 +36,7 @@ class OnnxObjectDetectionParameters(BaseModel):
     num_classes: Annotated[int, Field(strict=True, ge=0)] = Field(description="Number of object classes the model can predict, at most 256.", alias="numClasses")
     conf_threshold: Union[StrictFloat, StrictInt] = Field(description="Confidence threshold applied to decoded detections.", alias="confThreshold")
     iou_threshold: Union[StrictFloat, StrictInt] = Field(description="`IoU` threshold for non-maximum suppression.", alias="iouThreshold")
-    overlap: Optional[List[Annotated[int, Field(strict=True, ge=0)]]] = Field(default=None, description="How far neighbouring model windows overlap on each side, in pixels `[rows, columns]`. Less than half the model input per axis.")
+    overlap: Optional[List[Annotated[int, Field(strict=True, ge=0)]]] = Field(default=None, description="How far each model window reaches beyond its core on each side, in pixels `[rows, columns]`; neighbouring windows share twice as many. Less than half the model input per axis.")
     __properties: ClassVar[List[str]] = ["model", "expectedResolution", "resolutionEpsilon", "layout", "numClasses", "confThreshold", "iouThreshold", "overlap"]
 
     model_config = ConfigDict(

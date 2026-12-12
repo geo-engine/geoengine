@@ -33,7 +33,7 @@ pub struct OnnxObjectDetectionParameters {
     /// `IoU` threshold for non-maximum suppression.
     #[serde(rename = "iouThreshold")]
     pub iou_threshold: f32,
-    /// How far neighbouring model windows overlap on each side, in pixels `[rows, columns]`. Less than half the model input per axis.
+    /// How far each model window reaches beyond its core on each side, in pixels `[rows, columns]`; neighbouring windows share twice as many. Less than half the model input per axis.
     #[serde(rename = "overlap", skip_serializing_if = "Option::is_none")]
     pub overlap: Option<Vec<i32>>,
 }
