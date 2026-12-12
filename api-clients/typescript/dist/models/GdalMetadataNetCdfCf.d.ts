@@ -52,6 +52,12 @@ export interface GdalMetadataNetCdfCf {
      *
      */
     cacheTtl?: number | null;
+    /**
+     * The dataset's tile size. If absent, the configured default tile size is used.
+     * Tiles start at the pixel edge nearest to (0, 0), not at a file's corner, so a tile size
+     * equal to the file size does not give one tile per file.
+     */
+    tileSize?: Array<number> | null;
 }
 /**
  * @export

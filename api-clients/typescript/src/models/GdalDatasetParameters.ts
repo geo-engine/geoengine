@@ -84,12 +84,6 @@ export interface GdalDatasetParameters {
      * 
      */
     allowAlphabandAsMask?: boolean;
-    /**
-     * Optional tile size override. If absent, the configured default tile size is used.
-     * Tiles start at the pixel edge nearest to (0, 0), not at the file's corner, so a tile size equal to the file size does not give one tile per file.
-     * Tiles added to a multi-band dataset (`POST /dataset/{dataset}/tiles`) reject it.
-     */
-    tileSize?: Array<number> | null;
 }
 
 
@@ -128,7 +122,6 @@ export function GdalDatasetParametersFromJSONTyped(json: any, ignoreDiscriminato
         'gdalOpenOptions': json['gdalOpenOptions'] === undefined ? undefined : json['gdalOpenOptions'] === null ? null : json['gdalOpenOptions'],
         'gdalConfigOptions': json['gdalConfigOptions'] === undefined ? undefined : json['gdalConfigOptions'] === null ? null : json['gdalConfigOptions'],
         'allowAlphabandAsMask': json['allowAlphabandAsMask'] == null ? undefined : json['allowAlphabandAsMask'],
-        'tileSize': json['tileSize'] === undefined ? undefined : json['tileSize'] === null ? null : json['tileSize'],
     };
 }
 
@@ -154,7 +147,6 @@ export function GdalDatasetParametersToJSONTyped(value?: GdalDatasetParameters |
         'gdalOpenOptions': value['gdalOpenOptions'],
         'gdalConfigOptions': value['gdalConfigOptions'],
         'allowAlphabandAsMask': value['allowAlphabandAsMask'],
-        'tileSize': value['tileSize'],
     };
 }
 

@@ -514,8 +514,7 @@ CREATE TYPE "GdalDatasetParameters" AS (
     gdal_open_options text [],
     gdal_config_options "StringPair" [],
     allow_alphaband_as_mask boolean,
-    retry "GdalRetryOptions",
-    tile_size "TileSize"
+    retry "GdalRetryOptions"
 );
 
 CREATE TYPE "TimeReference" AS ENUM (
@@ -539,14 +538,16 @@ CREATE TYPE "GdalMetaDataRegular" AS (
     time_placeholders "TextGdalSourceTimePlaceholderKeyValue" [],
     data_time "TimeInterval",
     step "TimeStep",
-    cache_ttl int
+    cache_ttl int,
+    tile_size "TileSize"
 );
 
 CREATE TYPE "GdalMetaDataStatic" AS (
     time "TimeInterval",
     params "GdalDatasetParameters",
     result_descriptor "RasterResultDescriptor",
-    cache_ttl int
+    cache_ttl int,
+    tile_size "TileSize"
 );
 
 CREATE TYPE "GdalMetadataNetCdfCf" AS (
@@ -556,7 +557,8 @@ CREATE TYPE "GdalMetadataNetCdfCf" AS (
     "end" bigint,
     step "TimeStep",
     band_offset bigint,
-    cache_ttl int
+    cache_ttl int,
+    tile_size "TileSize"
 );
 
 CREATE TYPE "GdalLoadingInfoTemporalSlice" AS (
@@ -567,12 +569,14 @@ CREATE TYPE "GdalLoadingInfoTemporalSlice" AS (
 
 CREATE TYPE "GdalMetaDataList" AS (
     result_descriptor "RasterResultDescriptor",
-    params "GdalLoadingInfoTemporalSlice" []
+    params "GdalLoadingInfoTemporalSlice" [],
+    tile_size "TileSize"
 );
 
 CREATE TYPE "GdalMultiBand" AS (
     result_descriptor "RasterResultDescriptor",
-    cache_ttl int
+    cache_ttl int,
+    tile_size "TileSize"
 );
 
 CREATE TYPE "MetaDataDefinition" AS (

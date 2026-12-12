@@ -443,7 +443,7 @@ impl RasterOperator for MultiBandGdalSource {
         }
 
         let tile_size = meta_data
-            .tile_size()?
+            .tile_size()
             .unwrap_or_else(|| context.tiling_specification().tile_size);
         let op_name = CanonicOperatorName::from(&self);
         let op = if self.params.overview_level.is_none() {
@@ -917,7 +917,6 @@ mod tests {
             gdal_config_options: None,
             allow_alphaband_as_mask: true,
             retry: None,
-            tile_size: None,
         };
 
         let dataset_parameters_json = serde_json::to_value(&dataset_parameters).unwrap();
@@ -966,7 +965,6 @@ mod tests {
                 "gdalConfigOptions": null,
                 "allowAlphabandAsMask": true,
                 "retry": null,
-                "tileSize": null,
             })
         );
 
@@ -2511,7 +2509,6 @@ mod tests {
                             gdal_config_options: None,
                             allow_alphaband_as_mask: true,
                             retry: None,
-                            tile_size: None,
                         },
                     });
                 }
@@ -2731,7 +2728,6 @@ mod tests {
                     gdal_config_options: None,
                     allow_alphaband_as_mask: true,
                     retry: None,
-                    tile_size: None,
                 },
             };
 
@@ -2833,7 +2829,6 @@ mod tests {
             gdal_config_options: None,
             allow_alphaband_as_mask: true,
             retry: None,
-            tile_size: None,
         };
 
         let mut params_b = dataset_params.clone();

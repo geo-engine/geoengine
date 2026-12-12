@@ -642,7 +642,6 @@ impl SentinelS2L2aCogsMetaData {
                 retry: Some(GdalRetryOptions {
                     max_retries: self.gdal_retries.number_of_retries,
                 }),
-                tile_size: None,
             }),
             cache_ttl,
         })
@@ -994,7 +993,6 @@ mod tests {
                     ]),
                 allow_alphaband_as_mask: true,
                 retry: Some(GdalRetryOptions { max_retries: 10 }),
-                tile_size: None,
             }),
             cache_ttl: Some(CacheTtlSeconds::new(86_400)),
         }];
@@ -1394,7 +1392,6 @@ mod tests {
                         ]),
                     allow_alphaband_as_mask: true,
                     retry: Some(GdalRetryOptions { max_retries: 999 }),
-                    tile_size: None,
                 }),
                 cache_ttl: None,
             }]
@@ -1431,6 +1428,7 @@ mod tests {
                 result_descriptor,
                 params,
                 cache_ttl: None,
+                tile_size: None,
             }),
         );
 

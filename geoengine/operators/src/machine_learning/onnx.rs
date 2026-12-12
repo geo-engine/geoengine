@@ -88,8 +88,10 @@ impl RasterOperator for Onnx {
         let model_loading_info = context.ml_model_loading_info(&self.params.model).await?;
         let metadata = &model_loading_info.metadata;
 
-        let tiling =
-            metadata.tiling(self.params.tile_size, in_descriptor.spatial_grid.tile_size)?;
+        let tiling = metadata.tiling(
+            self.params.tile_size,
+            in_descriptor.spatial_grid.tile_size(),
+        )?;
 
         // check that the number of input bands fits the model input
         ensure!(

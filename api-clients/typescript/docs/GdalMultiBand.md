@@ -9,6 +9,7 @@ Name | Type
 `type` | string
 `resultDescriptor` | [RasterResultDescriptor](RasterResultDescriptor.md)
 `cacheTtl` | number
+`tileSize` | Array&lt;number&gt;
 
 ## Example
 
@@ -20,6 +21,7 @@ const example = {
   "type": null,
   "resultDescriptor": null,
   "cacheTtl": null,
+  "tileSize": null,
 } satisfies GdalMultiBand
 
 console.log(example)

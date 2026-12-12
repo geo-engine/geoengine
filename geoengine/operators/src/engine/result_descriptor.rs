@@ -99,7 +99,7 @@ impl SpatialGridDescriptorState {
 #[derive(Debug, Copy, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct SpatialGridDescriptor {
-    pub spatial_grid: SpatialGridDefinition,
+    spatial_grid: SpatialGridDefinition,
     state: SpatialGridDescriptorState,
     /// A source dataset declares that every file has the power-of-two overview levels
     /// `2..=max_overview_level`; 1 declares that they have no overviews. `None`: unknown, GDAL
@@ -107,7 +107,7 @@ pub struct SpatialGridDescriptor {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     max_overview_level: Option<NonZeroU32>,
     #[serde(default = "TileSize::default_512")]
-    pub tile_size: TileSize,
+    tile_size: TileSize,
 }
 
 impl SpatialGridDescriptor {
@@ -132,6 +132,16 @@ impl SpatialGridDescriptor {
     /// The largest declared overview level, see [`Self::with_max_overview_level`].
     pub fn max_overview_level(&self) -> Option<NonZeroU32> {
         self.max_overview_level
+    }
+
+    /// The spatial grid, without the tile size and state.
+    pub fn spatial_grid_definition(&self) -> SpatialGridDefinition {
+        self.spatial_grid
+    }
+
+    /// The size of the tiles in which the raster is produced.
+    pub fn tile_size(&self) -> TileSize {
+        self.tile_size
     }
 
     /// Keeps everything else, e.g. the declared overview levels.

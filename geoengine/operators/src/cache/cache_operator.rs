@@ -47,7 +47,7 @@ impl InitializedRasterOperator for InitializedCacheOperator<Box<dyn InitializedR
         let cache_key = self
             .source
             .canonic_name()
-            .with_tile_size(self.source.result_descriptor().spatial_grid.tile_size);
+            .with_tile_size(self.source.result_descriptor().spatial_grid.tile_size());
         let processor_result = self.source.query_processor();
         match processor_result {
             Ok(p) => {

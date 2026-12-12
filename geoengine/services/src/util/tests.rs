@@ -273,7 +273,7 @@ pub async fn add_ndvi_to_datasets_with_cache_ttl(
     .await
 }
 
-/// Adds the NDVI as `NDVI_<tile size>`, read in tiles of `tile_size` (the `tileSize` of its loading info)
+/// Adds the NDVI as `NDVI_<tile size>`, read in tiles of `tile_size` (the `tileSize` of its meta data)
 ///
 /// # Panics
 ///
@@ -283,7 +283,7 @@ pub async fn add_ndvi_to_datasets_with_tile_size(
     tile_size: TileSize,
 ) -> (DatasetId, NamedData) {
     let mut meta_data = create_ndvi_meta_data();
-    meta_data.params.tile_size = Some(tile_size);
+    meta_data.tile_size = Some(tile_size);
     add_ndvi_meta_data_to_datasets(
         app_ctx,
         &format!(
@@ -420,7 +420,6 @@ pub async fn add_land_cover_to_datasets<D: GeoEngineDb>(db: &D) -> DatasetName {
                 gdal_config_options: None,
                 allow_alphaband_as_mask: false,
                 retry: None,
-                tile_size: None,
             },
             result_descriptor: RasterResultDescriptor {
                 data_type: RasterDataType::U8,
@@ -453,6 +452,7 @@ pub async fn add_land_cover_to_datasets<D: GeoEngineDb>(db: &D) -> DatasetName {
                 ].into()))]).unwrap(),
             },
             cache_ttl: None,
+            tile_size: None,
         }),
     };
 

@@ -1991,7 +1991,8 @@ mod tests {
                 GeoTransform::test_default(),
                 TimeDescriptor::new_irregular(Some(TimeInterval::default())),
             );
-            result_descriptor.spatial_grid.tile_size = tile_size;
+            result_descriptor.spatial_grid =
+                result_descriptor.spatial_grid.with_tile_size(tile_size);
             // a tile to cache; the empty tiles of the mock are not cached
             let tile = RasterTile2D::new(
                 TimeInterval::default(),

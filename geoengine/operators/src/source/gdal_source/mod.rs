@@ -441,7 +441,7 @@ impl RasterOperator for GdalSource {
         }
 
         let tile_size = meta_data
-            .tile_size()?
+            .tile_size()
             .unwrap_or_else(|| context.tiling_specification().tile_size);
         let op_name = CanonicOperatorName::from(&self);
         let op = if self.params.overview_level.is_none() {
@@ -920,7 +920,6 @@ mod tests {
             gdal_config_options: None,
             allow_alphaband_as_mask: true,
             retry: None,
-            tile_size: None,
         };
         let replaced = params
             .replace_time_placeholders(
@@ -1178,7 +1177,6 @@ mod tests {
             gdal_config_options: None,
             allow_alphaband_as_mask: true,
             retry: None,
-            tile_size: None,
         };
 
         let dataset_parameters_json = serde_json::to_value(&dataset_parameters).unwrap();
@@ -1227,7 +1225,6 @@ mod tests {
                 "gdalConfigOptions": null,
                 "allowAlphabandAsMask": true,
                 "retry": null,
-                "tileSize": null,
             })
         );
 
@@ -1364,7 +1361,10 @@ mod tests {
         let ndvi = add_ndvi_dataset(&mut exe_ctx);
 
         let initialized = initialize_gdal_source(&exe_ctx, ndvi.clone(), None).await;
-        let grid = initialized.result_descriptor().spatial_grid.spatial_grid;
+        let grid = initialized
+            .result_descriptor()
+            .spatial_grid
+            .spatial_grid_definition();
         assert_eq!(grid.geo_transform().origin_coordinate, (-180., 90.).into());
         assert_eq!(
             grid.grid_bounds(),
@@ -1462,7 +1462,6 @@ mod tests {
             gdal_config_options: None,
             allow_alphaband_as_mask: false,
             retry: None,
-            tile_size: None,
         };
         let meta_data = GdalMetaDataStatic {
             time: None,
@@ -1478,6 +1477,7 @@ mod tests {
             },
             params,
             cache_ttl: None,
+            tile_size: None,
         };
         let name = NamedData::with_system_name("blocks");
         exe_ctx.add_meta_data(
@@ -1505,7 +1505,10 @@ mod tests {
 
         for level in [2_u32, 8] {
             let initialized = initialize_gdal_source(&exe_ctx, blocks.clone(), Some(level)).await;
-            let grid = initialized.result_descriptor().spatial_grid.spatial_grid;
+            let grid = initialized
+                .result_descriptor()
+                .spatial_grid
+                .spatial_grid_definition();
             let file_level = GeoTransform::new_unchecked(
                 (-179.9, 90.).into(),
                 0.1 * f64::from(level),
@@ -1644,7 +1647,11 @@ mod tests {
             inner: crate::util::gdal::create_ndvi_meta_data(),
             queries: Default::default(),
         };
-        let native = meta_data.inner.result_descriptor.spatial_grid.spatial_grid;
+        let native = meta_data
+            .inner
+            .result_descriptor
+            .spatial_grid
+            .spatial_grid_definition();
         let queries = meta_data.queries.clone();
         let name = NamedData::with_system_name("recorded_ndvi");
         exe_ctx.add_meta_data(

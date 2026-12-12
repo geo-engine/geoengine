@@ -9145,17 +9145,6 @@
           },
           "allowAlphabandAsMask": {
             "type": "boolean"
-          },
-          "tileSize": {
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/TileSize",
-                "description": "Optional tile size override. If absent, the configured default tile size is used.\nTiles start at the pixel edge nearest to (0, 0), not at the file's corner, so a tile size equal to the file size does not give one tile per file.\nTiles added to a multi-band dataset (`POST /dataset/{dataset}/tiles`) reject it."
-              },
-              {
-                "type": "null"
-              }
-            ]
           }
         }
       },
@@ -9213,6 +9202,17 @@
             "items": {
               "$ref": "#/components/schemas/GdalLoadingInfoTemporalSlice"
             }
+          },
+          "tileSize": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TileSize",
+                "description": "The dataset's tile size. If absent, the configured default tile size is used.\nTiles start at the pixel edge nearest to (0, 0), not at a file's corner, so a tile size\nequal to the file size does not give one tile per file."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -9263,6 +9263,17 @@
                 "type": "null"
               }
             ]
+          },
+          "tileSize": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TileSize",
+                "description": "The dataset's tile size. If absent, the configured default tile size is used.\nTiles start at the pixel edge nearest to (0, 0), not at a file's corner, so a tile size\nequal to the file size does not give one tile per file."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -9300,6 +9311,17 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/CacheTtlSeconds"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "tileSize": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TileSize",
+                "description": "The dataset's tile size. If absent, the configured default tile size is used.\nTiles start at the pixel edge nearest to (0, 0), not at a file's corner, so a tile size\nequal to the file size does not give one tile per file."
               },
               {
                 "type": "null"
@@ -9376,6 +9398,17 @@
                 "type": "null"
               }
             ]
+          },
+          "tileSize": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TileSize",
+                "description": "The dataset's tile size. If absent, the configured default tile size is used.\nTiles start at the pixel edge nearest to (0, 0), not at a file's corner, so a tile size\nequal to the file size does not give one tile per file."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -9400,6 +9433,17 @@
               {
                 "$ref": "#/components/schemas/CacheTtlSeconds",
                 "description": "Dataset-level TTL fallback used when no tile-level TTL is provided."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "tileSize": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TileSize",
+                "description": "The dataset's tile size. If absent, the configured default tile size is used.\nTiles start at the pixel edge nearest to (0, 0), not at a file's corner, so a tile size\nequal to the file size does not give one tile per file."
               },
               {
                 "type": "null"

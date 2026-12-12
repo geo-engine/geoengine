@@ -18,6 +18,9 @@ pub struct GdalMetaDataList {
     pub result_descriptor: Box<models::RasterResultDescriptor>,
     #[serde(rename = "params")]
     pub params: Vec<models::GdalLoadingInfoTemporalSlice>,
+    /// The dataset's tile size. If absent, the configured default tile size is used. Tiles start at the pixel edge nearest to (0, 0), not at a file's corner, so a tile size equal to the file size does not give one tile per file.
+    #[serde(rename = "tileSize", default, with = "::serde_with::rust::double_option", skip_serializing_if = "Option::is_none")]
+    pub tile_size: Option<Option<Vec<i32>>>,
 }
 
 impl GdalMetaDataList {
@@ -26,6 +29,7 @@ impl GdalMetaDataList {
             r#type,
             result_descriptor: Box::new(result_descriptor),
             params,
+            tile_size: None,
         }
     }
 }

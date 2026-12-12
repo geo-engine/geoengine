@@ -531,7 +531,6 @@ impl<D: GeoEngineDb> NetCdfCfDataProvider<D> {
             gdal_config_options: None,
             allow_alphaband_as_mask: true,
             retry: None,
-            tile_size: None,
         };
 
         let pixel_shape = GridShape2D::new_2d(params.height as usize, params.width as usize);
@@ -2038,7 +2037,6 @@ mod tests {
                     gdal_config_options: None,
                     allow_alphaband_as_mask: true,
                     retry: None,
-                    tile_size: None,
                 },),
                 cache_ttl: None,
             }
@@ -2172,7 +2170,6 @@ mod tests {
                     gdal_config_options: None,
                     allow_alphaband_as_mask: true,
                     retry: None,
-                    tile_size: None,
                 }),
                 cache_ttl: None,
             }

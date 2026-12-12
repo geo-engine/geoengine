@@ -1161,7 +1161,6 @@ mod tests {
             gdal_config_options: None,
             allow_alphaband_as_mask: true,
             retry: None,
-            tile_size: None,
         }
     }
 
@@ -1338,7 +1337,6 @@ mod tests {
                 gdal_config_options: None,
                 allow_alphaband_as_mask: true,
                 retry: None,
-                tile_size: None,
             },
             read_id: None,
             request: GdalRequest::Read {
@@ -1428,7 +1426,6 @@ mod tests {
                 gdal_config_options: None,
                 allow_alphaband_as_mask: true,
                 retry: None,
-                tile_size: None,
             },
             read_id: None,
             request: GdalRequest::Read {
@@ -1510,7 +1507,6 @@ mod tests {
             gdal_config_options: None,
             allow_alphaband_as_mask: true,
             retry: None,
-            tile_size: None,
         };
 
         let mut gdc = GdalDatasetHolder::default();
@@ -1641,7 +1637,6 @@ mod tests {
             gdal_config_options: None,
             allow_alphaband_as_mask: true,
             retry: None,
-            tile_size: None,
         };
 
         let gdal_read_advice = GdalReadAdvise {
@@ -1686,7 +1681,6 @@ mod tests {
             gdal_config_options: None,
             allow_alphaband_as_mask: true,
             retry: None,
-            tile_size: None,
         };
 
         // invalid channel => error
@@ -1730,7 +1724,6 @@ mod tests {
             ),
             allow_alphaband_as_mask: true,
             retry: Some(super::super::GdalRetryOptions { max_retries: 99 }),
-            tile_size: None,
         }
     }
 
@@ -2041,7 +2034,6 @@ mod tests {
             ]),
             allow_alphaband_as_mask: true,
             retry: None,
-            tile_size: None,
         };
 
         // 404 => no data
@@ -2094,7 +2086,6 @@ mod tests {
             ]),
             allow_alphaband_as_mask: true,
             retry: None,
-            tile_size: None,
         };
 
         // 500 => error
@@ -2152,7 +2143,6 @@ mod tests {
             ]),
             allow_alphaband_as_mask: true,
             retry: None,
-            tile_size: None,
         };
 
         // The `/vsicurl/` prefix is added when the dataset is opened
@@ -2257,7 +2247,6 @@ mod tests {
             gdal_config_options: None,
             allow_alphaband_as_mask: true,
             retry: None,
-            tile_size: None,
         };
 
         let ge_global_dataset_grid = SpatialGridDefinition::new(
@@ -2372,7 +2361,6 @@ mod tests {
             gdal_config_options: None,
             allow_alphaband_as_mask: true,
             retry: None,
-            tile_size: None,
         };
 
         let gdal_read_advice = GdalReadAdvise {
@@ -2464,7 +2452,6 @@ mod tests {
             gdal_config_options: None,
             allow_alphaband_as_mask: true,
             retry: None,
-            tile_size: None,
         };
 
         let gdal_read_advice = GdalReadAdvise {
@@ -2531,7 +2518,6 @@ mod tests {
             gdal_config_options: None,
             allow_alphaband_as_mask: true,
             retry: None,
-            tile_size: None,
         };
 
         let gdal_read_advice = GdalReadAdvise {
@@ -2725,7 +2711,6 @@ mod tests {
             gdal_config_options: None,
             allow_alphaband_as_mask: true,
             retry: None,
-            tile_size: None,
         }
     }
 

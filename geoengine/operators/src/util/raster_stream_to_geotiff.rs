@@ -848,7 +848,6 @@ impl<P: Pixel + GdalType> GdalDatasetHolder<P> {
             gdal_config_options: None,
             allow_alphaband_as_mask: true,
             retry: None,
-            tile_size: None,
         };
 
         let uncompressed_byte_size = intermediate_dataset_parameters.width
@@ -1697,7 +1696,7 @@ mod tests {
             GeoTransform::test_default(),
             TimeDescriptor::new_irregular(None),
         );
-        result_descriptor.spatial_grid.tile_size = tile_size;
+        result_descriptor.spatial_grid = result_descriptor.spatial_grid.with_tile_size(tile_size);
         let processor = MockRasterSourceProcessor {
             result_descriptor,
             data: vec![],

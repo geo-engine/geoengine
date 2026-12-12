@@ -22,6 +22,9 @@ pub struct GdalMetaDataStatic {
     pub result_descriptor: RasterResultDescriptor,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cache_ttl: Option<CacheTtlSeconds>,
+    /// The dataset's tile size, `None` means the configured default tile size.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tile_size: Option<TileSize>,
 }
 
 #[async_trait]
@@ -71,8 +74,8 @@ impl MetaData<GdalLoadingInfo, RasterResultDescriptor, RasterQueryRectangle>
         Ok(self.result_descriptor.clone())
     }
 
-    fn tile_size(&self) -> Result<Option<TileSize>> {
-        Ok(self.params.tile_size)
+    fn tile_size(&self) -> Option<TileSize> {
+        self.tile_size
     }
 
     fn box_clone(
@@ -96,6 +99,9 @@ pub struct GdalMetaDataRegular {
     pub step: TimeStep,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cache_ttl: Option<CacheTtlSeconds>,
+    /// The dataset's tile size, `None` means the configured default tile size.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tile_size: Option<TileSize>,
 }
 
 #[async_trait]
@@ -160,8 +166,8 @@ impl MetaData<GdalLoadingInfo, RasterResultDescriptor, RasterQueryRectangle>
         Ok(self.result_descriptor.clone())
     }
 
-    fn tile_size(&self) -> Result<Option<TileSize>> {
-        Ok(self.params.tile_size)
+    fn tile_size(&self) -> Option<TileSize> {
+        self.tile_size
     }
 
     fn box_clone(
@@ -188,6 +194,9 @@ pub struct GdalMetadataNetCdfCf {
     pub band_offset: usize,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cache_ttl: Option<CacheTtlSeconds>,
+    /// The dataset's tile size, `None` means the configured default tile size.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tile_size: Option<TileSize>,
 }
 
 #[async_trait]
@@ -208,6 +217,7 @@ impl MetaData<GdalLoadingInfo, RasterResultDescriptor, RasterQueryRectangle>
                 params,
                 result_descriptor: self.result_descriptor.clone(),
                 cache_ttl: self.cache_ttl,
+                tile_size: None,
             }
             .loading_info(query)
             .await;
@@ -241,8 +251,8 @@ impl MetaData<GdalLoadingInfo, RasterResultDescriptor, RasterQueryRectangle>
         Ok(self.result_descriptor.clone())
     }
 
-    fn tile_size(&self) -> Result<Option<TileSize>> {
-        Ok(self.params.tile_size)
+    fn tile_size(&self) -> Option<TileSize> {
+        self.tile_size
     }
 
     fn box_clone(
@@ -258,6 +268,9 @@ impl MetaData<GdalLoadingInfo, RasterResultDescriptor, RasterQueryRectangle>
 pub struct GdalMetaDataList {
     pub result_descriptor: RasterResultDescriptor,
     pub params: Vec<GdalLoadingInfoTemporalSlice>,
+    /// The dataset's tile size, `None` means the configured default tile size.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tile_size: Option<TileSize>,
 }
 
 #[async_trait]
@@ -331,16 +344,8 @@ impl MetaData<GdalLoadingInfo, RasterResultDescriptor, RasterQueryRectangle> for
         Ok(self.result_descriptor.clone())
     }
 
-    fn tile_size(&self) -> Result<Option<TileSize>> {
-        let mut overrides = self
-            .params
-            .iter()
-            .filter_map(|part| part.params.as_ref().map(|params| params.tile_size));
-        let first = overrides.next().flatten();
-        if let Some(other) = overrides.find(|other| *other != first) {
-            return Err(Error::InconsistentTileSizeOverride { first, other });
-        }
-        Ok(first)
+    fn tile_size(&self) -> Option<TileSize> {
+        self.tile_size
     }
 
     fn box_clone(
@@ -733,7 +738,6 @@ mod tests {
                 gdal_config_options: None,
                 allow_alphaband_as_mask: true,
                 retry: None,
-                tile_size: None,
             },
             time_placeholders: hashmap! {
                 "%TIME%".to_string() => GdalSourceTimePlaceholder {
@@ -747,6 +751,7 @@ mod tests {
             ),
             step: TimeStep::millis(11).unwrap(),
             cache_ttl: None,
+            tile_size: None,
         }
     }
 
@@ -762,6 +767,7 @@ mod tests {
             params: regular_metadata.params,
             result_descriptor: regular_metadata.result_descriptor,
             cache_ttl: None,
+            tile_size: None,
         };
 
         let loading_info = metadata
@@ -1008,30 +1014,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn meta_data_list_rejects_inconsistent_tile_size_overrides() {
-        let regular = create_regular_metadata();
-        let part = |tile_size| GdalLoadingInfoTemporalSlice {
-            time: TimeInterval::default(),
-            params: Some(GdalDatasetParameters {
-                tile_size,
-                ..regular.params.clone()
-            }),
-            cache_ttl: None,
-        };
-        let list = |params| GdalMetaDataList {
-            result_descriptor: regular.result_descriptor.clone(),
-            params,
-        };
-        let size = Some(TileSize::new_unchecked(256, 256));
-
-        assert_eq!(
-            list(vec![part(size), part(size)]).tile_size().unwrap(),
-            size
-        );
-        assert!(list(vec![part(size), part(None)]).tile_size().is_err());
-    }
-
     #[allow(clippy::too_many_lines)]
     #[tokio::test]
     async fn test_meta_data_list() {
@@ -1065,7 +1047,6 @@ mod tests {
                         gdal_config_options: None,
                         allow_alphaband_as_mask: true,
                         retry: None,
-                        tile_size: None,
                     }),
                     cache_ttl: None,
                 },
@@ -1084,7 +1065,6 @@ mod tests {
                         gdal_config_options: None,
                         allow_alphaband_as_mask: true,
                         retry: None,
-                        tile_size: None,
                     }),
                     cache_ttl: None,
                 },
@@ -1103,11 +1083,11 @@ mod tests {
                         gdal_config_options: None,
                         allow_alphaband_as_mask: true,
                         retry: None,
-                        tile_size: None,
                     }),
                     cache_ttl: None,
                 },
             ],
+            tile_size: None,
         };
 
         assert_eq!(
@@ -1186,13 +1166,13 @@ mod tests {
                 gdal_config_options: None,
                 allow_alphaband_as_mask: true,
                 retry: None,
-                tile_size: None,
             },
             start: time_start,
             end: time_end,
             step: time_step,
             band_offset: 0,
             cache_ttl: None,
+            tile_size: None,
         };
 
         let query = RasterQueryRectangle::new(
@@ -1257,13 +1237,13 @@ mod tests {
                 gdal_config_options: None,
                 allow_alphaband_as_mask: true,
                 retry: None,
-                tile_size: None,
             },
             start: time_start,
             end: time_end,
             step: time_step,
             band_offset: 1,
             cache_ttl: None,
+            tile_size: None,
         };
 
         let query = RasterQueryRectangle::new(
@@ -1331,13 +1311,13 @@ mod tests {
                 gdal_config_options: None,
                 allow_alphaband_as_mask: true,
                 retry: None,
-                tile_size: None,
             },
             start: time_start,
             end: time_end,
             step: time_step,
             band_offset: 0,
             cache_ttl: None,
+            tile_size: None,
         };
 
         let query = RasterQueryRectangle::new(
@@ -1422,7 +1402,6 @@ mod tests {
                 gdal_config_options: None,
                 allow_alphaband_as_mask: true,
                 retry: None,
-                tile_size: None,
             },
             step: time_step,
             dataset_time_start: time_start,
@@ -1506,7 +1485,6 @@ mod tests {
                     gdal_config_options: None,
                     allow_alphaband_as_mask: true,
                     retry: None,
-                    tile_size: None,
                 },
                 step: time_step,
                 dataset_time_start: TimeInstance::from(DateTime::new_utc(2010, 1, 1, 0, 0, 0)),

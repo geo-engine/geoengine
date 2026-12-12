@@ -626,7 +626,9 @@ pub fn build_tile_matrices(
     let tile_height = to_non_zero_u16(tile_height);
 
     let tiling_spatial_grid_definition = TilingSpatialGridDefinition::new(
-        result_descriptor.spatial_grid_descriptor().spatial_grid,
+        result_descriptor
+            .spatial_grid_descriptor()
+            .spatial_grid_definition(),
         tiling_specification.tile_size,
     );
     let tiling_geo_transform = tiling_spatial_grid_definition.tiling_geo_transform();
@@ -776,7 +778,7 @@ pub fn calculate_tiles_for_zoom_level(
 
     // Create the tiling definition for this resolution
     let tiling_def = TilingSpatialGridDefinition::new(
-        downsampled_grid.spatial_grid,
+        downsampled_grid.spatial_grid_definition(),
         tiling_specification.tile_size,
     );
 
@@ -824,7 +826,7 @@ fn calculate_tiles_for_zoom_levels(
 
         // Create the tiling definition for this resolution
         let tiling_def = TilingSpatialGridDefinition::new(
-            downsampled_grid.spatial_grid,
+            downsampled_grid.spatial_grid_definition(),
             tiling_specification.tile_size,
         );
 
@@ -1093,7 +1095,9 @@ mod tests {
         .clone();
 
         let tiling_spatial_grid_definition = TilingSpatialGridDefinition::new(
-            result_descriptor.spatial_grid_descriptor().spatial_grid,
+            result_descriptor
+                .spatial_grid_descriptor()
+                .spatial_grid_definition(),
             tiling_specification.tile_size,
         );
         let tiling_strategy = tiling_spatial_grid_definition.generate_data_tiling_strategy();
@@ -1157,7 +1161,9 @@ mod tests {
         .clone();
 
         let tiling_spatial_grid_definition = TilingSpatialGridDefinition::new(
-            result_descriptor.spatial_grid_descriptor().spatial_grid,
+            result_descriptor
+                .spatial_grid_descriptor()
+                .spatial_grid_definition(),
             tiling_specification.tile_size,
         );
         let tiling_strategy = tiling_spatial_grid_definition.generate_data_tiling_strategy();
@@ -1234,7 +1240,9 @@ mod tests {
         let result_descriptor = initialized_operator.result_descriptor();
 
         let tiling_spatial_grid_definition = TilingSpatialGridDefinition::new(
-            result_descriptor.spatial_grid_descriptor().spatial_grid,
+            result_descriptor
+                .spatial_grid_descriptor()
+                .spatial_grid_definition(),
             tiling_specification.tile_size,
         );
         let tiling_strategy = tiling_spatial_grid_definition.generate_data_tiling_strategy();
@@ -1327,7 +1335,7 @@ mod tests {
                     },
                 )
                 .unwrap()
-                .spatial_grid,
+                .spatial_grid_definition(),
                 tiling_specification.tile_size,
             );
 
@@ -1413,7 +1421,9 @@ mod tests {
             // Calculate actual tiles from the initialized operator's descriptor
             let resampled_descriptor = initialized_operator.result_descriptor();
             let resampled_tiling_def = TilingSpatialGridDefinition::new(
-                resampled_descriptor.spatial_grid_descriptor().spatial_grid,
+                resampled_descriptor
+                    .spatial_grid_descriptor()
+                    .spatial_grid_definition(),
                 tiling_spec.tile_size,
             );
             let resampled_grid_bounds = resampled_tiling_def.tiling_grid_bounds();
@@ -1477,7 +1487,9 @@ mod tests {
 
         // Error case 3: Out-of-bounds tile coordinates
         let tiling_spatial_grid_definition = TilingSpatialGridDefinition::new(
-            descriptor.spatial_grid_descriptor().spatial_grid,
+            descriptor
+                .spatial_grid_descriptor()
+                .spatial_grid_definition(),
             tiling_spec.tile_size,
         );
 
@@ -1608,7 +1620,7 @@ mod tests {
                 },
             )
             .unwrap()
-            .spatial_grid,
+            .spatial_grid_definition(),
             tiling_spec.tile_size,
         );
         let bbox_0_0_0 = tms_spec

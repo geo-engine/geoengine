@@ -42,8 +42,8 @@ pub trait MultiBandGdalMetaData: Debug + Send + Sync {
     ) -> Result<MultiBandGdalFootprints>;
 
     /// The dataset's tile size override, `None` means the configured default tile size.
-    fn tile_size(&self) -> Result<Option<TileSize>> {
-        Ok(None)
+    fn tile_size(&self) -> Option<TileSize> {
+        None
     }
 
     /// A boxed copy, for `Clone` of `Box<dyn MultiBandGdalMetaData>`.

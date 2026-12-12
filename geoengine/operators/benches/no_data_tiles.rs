@@ -112,6 +112,7 @@ fn cog_meta_data(path: &str) -> GdalMetaDataStatic {
         params: gdal_parameters_from_dataset(&dataset, 1, Path::new(path), None, None).unwrap(),
         result_descriptor: raster_descriptor_from_dataset(&dataset, 1).unwrap(),
         cache_ttl: None,
+        tile_size: None,
     }
 }
 

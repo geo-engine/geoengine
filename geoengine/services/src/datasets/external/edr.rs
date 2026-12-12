@@ -764,7 +764,6 @@ impl EdrCollectionMetaData {
                 ]),
                 allow_alphaband_as_mask: false,
                 retry: None,
-                tile_size: None,
             }),
             cache_ttl: provider.cache_ttl,
         })
@@ -1223,6 +1222,7 @@ impl MetaDataProvider<GdalLoadingInfo, RasterResultDescriptor, RasterQueryRectan
             result_descriptor: collection
                 .get_raster_result_descriptor(geo_transform, grid_shape)?,
             params,
+            tile_size: None,
         }))
     }
 }
@@ -1833,7 +1833,6 @@ mod tests {
                         ),]),
                         allow_alphaband_as_mask: false,
                         retry: None,
-                        tile_size: None,
                     }),
                     cache_ttl: Default::default(),
                 },
@@ -1864,7 +1863,6 @@ mod tests {
                         ),]),
                         allow_alphaband_as_mask: false,
                         retry: None,
-                        tile_size: None,
                     }),
                     cache_ttl: Default::default(),
                 }

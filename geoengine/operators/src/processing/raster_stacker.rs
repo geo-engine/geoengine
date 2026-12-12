@@ -88,21 +88,21 @@ impl RasterOperator for RasterStacker {
         // grid, whose origin the output has. Inputs that need a different resolution or a
         // non-aligned origin must be resampled before stacking.
         let first_spatial_grid = in_descriptors[0].spatial_grid_descriptor();
-        let mut result_grid = first_spatial_grid.spatial_grid;
+        let mut result_grid = first_spatial_grid.spatial_grid_definition();
         let output_origin = result_grid.geo_transform().origin_coordinate;
         let mut aligned_grids = Vec::with_capacity(in_descriptors.len());
 
         for (idx, descriptor) in in_descriptors.iter().enumerate() {
             let aligned_grid = descriptor
                 .spatial_grid_descriptor()
-                .spatial_grid
+                .spatial_grid_definition()
                 .with_moved_origin_exact_grid(output_origin)
-                .ok_or(crate::error::Error::RasterInputsNotReTileCompatible {
+                .ok_or(crate::error::Error::RasterStackerInputsNotOnOneGrid {
                     origin: output_origin,
                     index: idx,
                 })?;
             result_grid = result_grid.merge(&aligned_grid).ok_or(
-                crate::error::Error::RasterInputsNotReTileCompatible {
+                crate::error::Error::RasterStackerInputsNotOnOneGrid {
                     origin: output_origin,
                     index: idx,
                 },
@@ -114,7 +114,7 @@ impl RasterOperator for RasterStacker {
         // tiles of the other inputs are re-tiled up
         let tile_size = in_descriptors
             .iter()
-            .map(|descriptor| descriptor.spatial_grid.tile_size)
+            .map(|descriptor| descriptor.spatial_grid.tile_size())
             .reduce(|largest, tile_size| {
                 TileSize::new_unchecked(
                     largest.axis_size_y().max(tile_size.axis_size_y()),
@@ -723,7 +723,7 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(
-            op.result_descriptor().spatial_grid.tile_size,
+            op.result_descriptor().spatial_grid.tile_size(),
             TileSize::new_unchecked(2, 4)
         );
 
@@ -810,7 +810,7 @@ mod tests {
         .unwrap();
 
         assert_eq!(
-            op.result_descriptor().spatial_grid.tile_size,
+            op.result_descriptor().spatial_grid.tile_size(),
             TileSize::new_unchecked(4, 4)
         );
     }
@@ -831,7 +831,7 @@ mod tests {
             GeoTransform::new_unchecked(Coordinate2D::new(0., 0.), 1., -1.),
             TimeDescriptor::new_irregular(Some(time)),
         );
-        result_descriptor.spatial_grid.tile_size = tile_size;
+        result_descriptor.spatial_grid = result_descriptor.spatial_grid.with_tile_size(tile_size);
         // half a pixel off the grid of the descriptor
         let tile = RasterTile2D::<u8>::new(
             time,
@@ -882,7 +882,7 @@ mod tests {
             GeoTransform::new_unchecked(Coordinate2D::new(0., 0.), 1., -1.),
             TimeDescriptor::new_irregular(Some(time)),
         );
-        result_descriptor.spatial_grid.tile_size = tile_size;
+        result_descriptor.spatial_grid = result_descriptor.spatial_grid.with_tile_size(tile_size);
         // a whole pixel off the origin of the descriptor
         let tile = RasterTile2D::<u8>::new(
             time,
@@ -1527,7 +1527,7 @@ mod tests {
                 tile_size,
             );
             let tiling_geo_transform =
-                TilingSpatialGridDefinition::new(grid.spatial_grid, tile_size)
+                TilingSpatialGridDefinition::new(grid.spatial_grid_definition(), tile_size)
                     .tiling_geo_transform();
             let tile = RasterTile2D::new(
                 time,
@@ -1648,12 +1648,20 @@ mod tests {
             }
             .typed();
 
+            let Err(error) = stacker
+                .initialize(ProcessingGraphOperatorPath::initialize_root(), &exe_ctx)
+                .await
+            else {
+                panic!("the stacker must reject inputs on different grids");
+            };
             assert!(matches!(
-                stacker
-                    .initialize(ProcessingGraphOperatorPath::initialize_root(), &exe_ctx)
-                    .await,
-                Err(crate::error::Error::RasterInputsNotReTileCompatible { .. })
+                error,
+                crate::error::Error::RasterStackerInputsNotOnOneGrid { .. }
             ));
+            assert_eq!(
+                error.to_string(),
+                "The stacker requires all raster inputs to have the same pixel size and be aligned to one pixel grid. Input 1 is not on the grid of the first input (origin (0, 0)). Resample it with a Warp before stacking."
+            );
         }
     }
 

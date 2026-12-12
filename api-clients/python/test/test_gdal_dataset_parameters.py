@@ -65,10 +65,7 @@ class TestGdalDatasetParameters(unittest.TestCase):
                         ''
                         ]
                     ],
-                allow_alphaband_as_mask = True,
-                tile_size = [
-                    64
-                    ]
+                allow_alphaband_as_mask = True
             )
         else:
             return GdalDatasetParameters(

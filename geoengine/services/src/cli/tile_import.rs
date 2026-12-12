@@ -472,6 +472,7 @@ async fn add_dataset_and_tiles_to_geoengine(
                 r#type: crate::api::model::operators::GdalMultiBandTypeTag::GdalMultiBandTypeTag,
                 result_descriptor: result_descriptor.into(),
                 cache_ttl: None,
+                tile_size: None,
             }),
         },
     };
@@ -532,7 +533,6 @@ async fn add_dataset_and_tiles_to_geoengine(
                     gdal_open_options: None,
                     gdal_config_options: None,
                     allow_alphaband_as_mask: false,
-                    tile_size: None,
                 },
             };
 

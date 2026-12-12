@@ -362,11 +362,13 @@ async fn create_dataset<C: SessionContext>(
             params,
             result_descriptor,
             cache_ttl,
+            tile_size: None,
         })
     } else {
         MetaDataDefinition::GdalMetaDataList(GdalMetaDataList {
             result_descriptor,
             params: slice_info,
+            tile_size: None,
         })
     };
 

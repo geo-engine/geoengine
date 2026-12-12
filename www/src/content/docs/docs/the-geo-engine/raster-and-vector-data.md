@@ -33,7 +33,7 @@ Operators propagate no data, e.g., an [`Expression`](/docs/operators/expression)
 ### Tiles
 
 Geo Engine splits rasters into tiles of a fixed size.
-A GDAL dataset can set its own tile size with `tileSize`; otherwise it uses `[raster.tiling_specification]` from the server configuration, 512 × 512 pixels by default.
+A GDAL dataset can set its own tile size with `tileSize` in its meta data, for all of its files at once; otherwise it uses `[raster.tiling_specification]` from the server configuration, 512 × 512 pixels by default.
 Tiles are the unit in which rasters are loaded, processed, cached and streamed.
 The tile grid starts at the pixel edge of the raster's spatial grid nearest to (0, 0), not at the upper left corner of the data, so tiles of rasters with the same pixel grid and tile size line up with each other.
 [`ReTile`](/docs/operators/retile) moves a raster onto another tile size without resampling.

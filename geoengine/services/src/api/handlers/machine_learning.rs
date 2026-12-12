@@ -68,13 +68,14 @@ pub(crate) async fn add_ml_model<C: ApplicationContext>(
     model: web::Json<MlModel>,
 ) -> Result<web::Json<MlModelNameResponse>, MachineLearningError> {
     let session_context = app_ctx.session_context(session);
+    let exe_context = session_context
+        .execution_context()
+        .expect("Execution Context must exist");
+
     // convert the payload from json to apy and then to backend type
     let model: crate::machine_learning::MlModel = model.into_inner().into();
 
     // This call also checks that the file is available!
-    let exe_context = session_context
-        .execution_context()
-        .expect("Execution Context must exist");
     let ml_model_metadata = model.loading_info()?;
     // the shapes are checked by the operator that uses the model: they depend on its parameters
     // initialize model

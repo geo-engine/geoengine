@@ -248,7 +248,7 @@ impl AdaptToGrid {
                     return Ok(Some((optimized, initialized)));
                 }
                 Err(
-                    error @ (error::Error::RasterInputsNotReTileCompatible { .. }
+                    error @ (error::Error::RasterStackerInputsNotOnOneGrid { .. }
                     | error::Error::OverviewLevelNotAvailable { .. }),
                 ) => {
                     tracing::warn!(%error, resolution = ?params.output_resolution, "initializing the operator on an overview level failed, trying the next finer level");
@@ -384,7 +384,7 @@ mod tests {
             wrapped
                 .result_descriptor
                 .spatial_grid_descriptor()
-                .tile_size,
+                .tile_size(),
             service_tile_size
         );
         assert_eq!(
@@ -392,7 +392,7 @@ mod tests {
                 .initialized_operator
                 .result_descriptor()
                 .spatial_grid_descriptor()
-                .tile_size,
+                .tile_size(),
             service_tile_size
         );
         wrapped
@@ -581,8 +581,8 @@ mod tests {
         let spatial_grid = &mut meta_data.result_descriptor.spatial_grid;
         *spatial_grid = SpatialGridDescriptor::source_from_parts(
             GeoTransform::new(origin, 0.1, -0.1).unwrap(),
-            spatial_grid.spatial_grid.grid_bounds(),
-            spatial_grid.tile_size,
+            spatial_grid.spatial_grid_definition().grid_bounds(),
+            spatial_grid.tile_size(),
         );
         let id: DataId = DatasetId::new().into();
         let name = NamedData::with_system_name(format!("ndvi_{pixels}_pixels_west"));
@@ -894,7 +894,7 @@ mod tests {
         let service_tile_size = exe_ctx.tiling_specification().tile_size;
         let large = TileSize::new_unchecked(1024, 1024);
         let mut meta_data = crate::util::gdal::create_ndvi_meta_data();
-        meta_data.params.tile_size = Some(large);
+        meta_data.tile_size = Some(large);
         let id: DataId = DatasetId::new().into();
         let name = NamedData::with_system_name("ndvi_1024");
         exe_ctx.add_meta_data(id, name.clone(), Box::new(meta_data));
@@ -922,7 +922,8 @@ mod tests {
                 wrapped.operator
             );
             assert_eq!(
-                wrapped.result_descriptor.spatial_grid.tile_size, tile_size,
+                wrapped.result_descriptor.spatial_grid.tile_size(),
+                tile_size,
                 "{resolution}"
             );
 

@@ -260,7 +260,9 @@ mod tests {
         descriptor: &RasterResultDescriptor,
     ) -> GridShape2D {
         let tiling_grid = TilingSpatialGridDefinition::new(
-            descriptor.spatial_grid_descriptor().spatial_grid,
+            descriptor
+                .spatial_grid_descriptor()
+                .spatial_grid_definition(),
             execution_context.tiling_specification().tile_size,
         );
 

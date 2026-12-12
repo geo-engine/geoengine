@@ -1050,6 +1050,7 @@ pub async fn suggest_meta_data_handler<C: ApplicationContext>(
                     params: Some(gdal_params.into()),
                     cache_ttl: None,
                 }],
+                tile_size: None,
             }),
         }))
     }
@@ -3691,6 +3692,7 @@ mod tests {
                     r#type: Default::default(),
                     result_descriptor: create_ndvi_result_descriptor(true).into(),
                     cache_ttl: None,
+                    tile_size: None,
                 }),
             },
         };
@@ -3923,6 +3925,7 @@ mod tests {
                     r#type: Default::default(),
                     result_descriptor: create_ndvi_result_descriptor(true).into(),
                     cache_ttl: None,
+                    tile_size: None,
                 }),
             },
         };
@@ -4097,7 +4100,6 @@ mod tests {
                     gdal_open_options: None,
                     gdal_config_options: None,
                     allow_alphaband_as_mask: true,
-                    tile_size: None,
                 },
             });
 
@@ -4130,7 +4132,6 @@ mod tests {
                     gdal_open_options: None,
                     gdal_config_options: None,
                     allow_alphaband_as_mask: true,
-                    tile_size: None,
                 },
             });
         }
@@ -5173,6 +5174,7 @@ mod tests {
                     r#type: Default::default(),
                     result_descriptor: create_ndvi_result_descriptor(true).into(),
                     cache_ttl: None,
+                    tile_size: None,
                 }),
             },
         };
@@ -5266,6 +5268,7 @@ mod tests {
                     r#type: Default::default(),
                     result_descriptor: create_ndvi_result_descriptor(false).into(),
                     cache_ttl: None,
+                    tile_size: None,
                 }),
             },
         };
@@ -5359,6 +5362,7 @@ mod tests {
                     r#type: Default::default(),
                     result_descriptor: create_ndvi_result_descriptor(true).into(),
                     cache_ttl: None,
+                    tile_size: None,
                 }),
             },
         };
@@ -5431,9 +5435,10 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn it_rejects_tile_size_overrides_of_dataset_tiles(
+    async fn it_reads_a_multi_band_dataset_in_the_tile_size_of_its_meta_data(
         app_ctx: PostgresContext<NoTls>,
     ) -> Result<()> {
+        let tile_size = geoengine_datatypes::raster::TileSize::new_unchecked(1024, 1024);
         let create = CreateDataset {
             data_path: DataPath::Volume(VolumeName("test_data".to_string())),
             definition: DatasetDefinition {
@@ -5450,11 +5455,13 @@ mod tests {
                     r#type: Default::default(),
                     result_descriptor: create_ndvi_result_descriptor(true).into(),
                     cache_ttl: None,
+                    tile_size: Some(tile_size.into()),
                 }),
             },
         };
 
         let session = admin_login(&app_ctx).await;
+        let ctx = app_ctx.session_context(session.clone());
 
         let req = actix_web::test::TestRequest::post()
             .uri("/dataset")
@@ -5464,25 +5471,63 @@ mod tests {
         let res = send_test_request(req, app_ctx.clone()).await;
         let DatasetNameResponse { dataset_name } = actix_web::test::read_body_json(res).await;
 
-        let mut tiles = create_ndvi_tiles()[..1].to_vec();
-        tiles[0].params.tile_size = Some([256, 256].try_into().unwrap());
-
         let req = actix_web::test::TestRequest::post()
             .uri(&format!("/dataset/{dataset_name}/tiles"))
             .append_header((header::AUTHORIZATION, Bearer::new(session.id().to_string())))
             .append_header((header::CONTENT_TYPE, "application/json"))
-            .set_payload(serde_json::to_string(&tiles)?);
+            .set_json(create_ndvi_tiles());
         let res = send_test_request(req, app_ctx.clone()).await;
+        assert_eq!(res.status(), 200, "response: {res:?}");
 
-        assert_eq!(res.status(), 400, "response: {res:?}");
-        let read_body: ErrorResponse = actix_web::test::read_body_json(res).await;
-        assert_eq!(
-            read_body,
-            ErrorResponse {
-                error: "CannotAddTilesToDataset".to_string(),
-                message: "Cannot add tiles to dataset: Dataset tiles of files `[\"raster/modis_ndvi/tiled/MOD13A2_M_NDVI_2014-01-01_1_1.tif\"]` set a tile size, which multi-band datasets do not support".to_string(),
-            }
+        let operator = MultiBandGdalSource {
+            r#type: Default::default(),
+            params: GdalSourceParameters {
+                data: dataset_name.into(),
+            },
+        };
+        let execution_context = ctx.execution_context()?;
+        let initialized = OperatorsMultiBandGdalSource::try_from(operator)
+            .unwrap()
+            .typed()
+            .initialize(
+                ProcessingGraphOperatorPath::initialize_root(),
+                &execution_context,
+            )
+            .await?;
+        let processor = initialized.query_processor()?;
+        let tiling = processor
+            .result_descriptor()
+            .spatial_grid_descriptor()
+            .tiling_grid_definition();
+        assert_eq!(tiling.tile_size(), tile_size);
+
+        let query_ctx = ctx.query_context(ProcessingGraphId::new(), ComputationId::new())?;
+        let query_rect = RasterQueryRectangle::new(
+            tiling
+                .tiling_spatial_grid_definition()
+                .spatial_bounds_to_compatible_spatial_grid(SpatialPartition2D::new_unchecked(
+                    (-180., 90.).into(),
+                    (180.0, -90.).into(),
+                ))
+                .grid_bounds(),
+            TimeInterval::new_instant(TimeInstance::from_str("2014-01-01T00:00:00Z").unwrap())
+                .unwrap(),
+            BandSelection::first(),
         );
+        let tiles = processor
+            .get_u8()
+            .unwrap()
+            .query(query_rect, &query_ctx)
+            .await
+            .unwrap()
+            .try_collect::<Vec<_>>()
+            .await?;
+
+        // 3600 × 1800 pixels in tiles of 1024 that start at (0, 0)
+        assert_eq!(tiles.len(), 4 * 2);
+        for tile in tiles {
+            assert_eq!(tile.tile_information().tile_size, tile_size);
+        }
 
         Ok(())
     }
@@ -5543,6 +5588,7 @@ mod tests {
                         .unwrap(),
                     },
                     cache_ttl: None,
+                    tile_size: None,
                 }),
             },
         };
@@ -5590,7 +5636,6 @@ mod tests {
                 gdal_open_options: None,
                 gdal_config_options: None,
                 allow_alphaband_as_mask: false,
-                tile_size: None,
             },
         };
 
@@ -5676,7 +5721,6 @@ mod tests {
                 gdal_open_options: None,
                 gdal_config_options: None,
                 allow_alphaband_as_mask: false,
-                tile_size: None,
             },
         };
 

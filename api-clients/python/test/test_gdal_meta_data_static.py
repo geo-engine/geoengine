@@ -70,8 +70,7 @@ class TestGdalMetaDataStatic(unittest.TestCase):
                             ''
                             ]
                         ], 
-                    allow_alphaband_as_mask = True, 
-                    tile_size = null, ),
+                    allow_alphaband_as_mask = True, ),
                 result_descriptor = geoengine_api_client.models.raster_result_descriptor.RasterResultDescriptor(
                     data_type = 'U8', 
                     spatial_reference = '', 
@@ -100,7 +99,10 @@ class TestGdalMetaDataStatic(unittest.TestCase):
                             name = '', 
                             measurement = null, )
                         ], ),
-                cache_ttl = 0
+                cache_ttl = 0,
+                tile_size = [
+                    64
+                    ]
             )
         else:
             return GdalMetaDataStatic(
@@ -136,8 +138,7 @@ class TestGdalMetaDataStatic(unittest.TestCase):
                             ''
                             ]
                         ], 
-                    allow_alphaband_as_mask = True, 
-                    tile_size = null, ),
+                    allow_alphaband_as_mask = True, ),
                 result_descriptor = geoengine_api_client.models.raster_result_descriptor.RasterResultDescriptor(
                     data_type = 'U8', 
                     spatial_reference = '', 
