@@ -642,6 +642,71 @@ mod tests {
         );
     }
 
+    /// The NDVI read in tiles of 2048 gives the coverage of the NDVI in tiles of 512, at its own
+    /// resolution, where no `Warp` re-tiles it.
+    #[ge_context::test]
+    async fn it_gets_the_coverage_of_a_dataset_of_another_tile_size_like_of_the_service_tile_size(
+        app_ctx: PostgresContext<NoTls>,
+    ) {
+        use crate::contexts::{ApplicationContext, SessionContext};
+        use crate::processing_graphs::processing_graph::ProcessingGraph;
+        use crate::processing_graphs::registry::ProcessingGraphRegistry;
+        use crate::util::tests::{add_ndvi_to_datasets_with_tile_size, admin_login};
+        use geoengine_operators::engine::{RasterOperator, TypedOperator};
+        use geoengine_operators::source::{GdalSource, GdalSourceParameters};
+        use std::io::Write;
+
+        let session = admin_login(&app_ctx).await;
+        let ctx = app_ctx.session_context(session.clone());
+
+        let mut coverages = vec![];
+        for size in [512, 2048] {
+            let (_, data) =
+                add_ndvi_to_datasets_with_tile_size(&app_ctx, TileSize::new_unchecked(size, size))
+                    .await;
+            let id = ctx
+                .db()
+                .register_processing_graph(ProcessingGraph {
+                    operator: TypedOperator::Raster(
+                        GdalSource {
+                            params: GdalSourceParameters::new(data),
+                        }
+                        .typed(),
+                    ),
+                })
+                .await
+                .unwrap();
+            let params = &[
+                ("service", "WCS"),
+                ("request", "GetCoverage"),
+                ("version", "1.1.1"),
+                ("identifier", &id.to_string()),
+                ("boundingbox", "20,-10,80,50,urn:ogc:def:crs:EPSG::4326"),
+                ("format", "image/tiff"),
+                ("gridbasecrs", "urn:ogc:def:crs:EPSG::4326"),
+                ("gridcs", "urn:ogc:def:cs:OGC:0.0:Grid2dSquareCS"),
+                ("gridtype", "urn:ogc:def:method:WCS:1.1:2dSimpleGrid"),
+                ("gridorigin", "80,-10"),
+                ("gridoffsets", "0.1,0.1"),
+                ("time", "2014-04-01T00:00:00.0Z"),
+                ("nodatavalue", "0.0"),
+            ];
+            let req = test::TestRequest::get()
+                .uri(&format!(
+                    "/wcs/{id}?{}",
+                    serde_urlencoded::to_string(params).unwrap()
+                ))
+                .append_header((header::AUTHORIZATION, Bearer::new(session.id().to_string())));
+            let res = send_test_request(req, app_ctx.clone()).await;
+            assert_eq!(res.status(), 200, "{:?}", res.response());
+            coverages.push(test::read_body(res).await);
+        }
+
+        let mut expected = tempfile::NamedTempFile::new().unwrap();
+        expected.write_all(&coverages[0]).unwrap();
+        assert_image_equals_with_format(expected.path(), &coverages[1], ImageFormat::Tiff);
+    }
+
     #[ge_context::test(tiling_spec = "tiling_spec")]
     async fn it_sets_cache_control_header(app_ctx: PostgresContext<NoTls>) {
         let session = app_ctx.create_anonymous_session().await.unwrap();
