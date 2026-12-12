@@ -630,7 +630,7 @@ mod tests {
                 .try_collect::<Vec<_>>()
                 .await
                 .unwrap();
-            assert!(!tiles.is_empty());
+            assert_ne!(tiles.len(), 0);
             for tile in tiles {
                 assert_eq!(tile.tile_information().tile_size, tile_size);
             }
