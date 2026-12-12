@@ -216,6 +216,8 @@ mod tests {
                 output_shape: MlTensorShape3D::new_y_x_bands(1, 1, 1),
                 input_no_data_handling: MlModelInputNoDataHandling::SkipIfNoData,
                 output_no_data_handling: MlModelOutputNoDataHandling::NanIsNoData,
+                output_measurement: Default::default(),
+                input_dim_order: Default::default(),
             },
         };
 

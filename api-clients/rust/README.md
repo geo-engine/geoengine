@@ -307,6 +307,7 @@ Class | Method | HTTP request | Description
  - [MetaDataDefinition](docs/MetaDataDefinition.md)
  - [MetaDataSuggestion](docs/MetaDataSuggestion.md)
  - [MlModel](docs/MlModel.md)
+ - [MlModelInputDimOrder](docs/MlModelInputDimOrder.md)
  - [MlModelInputNoDataHandling](docs/MlModelInputNoDataHandling.md)
  - [MlModelInputNoDataHandlingVariant](docs/MlModelInputNoDataHandlingVariant.md)
  - [MlModelMetadata](docs/MlModelMetadata.md)

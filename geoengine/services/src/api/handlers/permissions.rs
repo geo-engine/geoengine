@@ -558,6 +558,8 @@ mod tests {
                 output_type: RasterDataType::F64,
                 input_no_data_handling: MlModelInputNoDataHandling::SkipIfNoData,
                 output_no_data_handling: MlModelOutputNoDataHandling::NanIsNoData,
+                output_measurement: Default::default(),
+                input_dim_order: Default::default(),
             },
             name: MlModelName::new_unchecked(None, "myUnrealModel"),
             upload: upload_id,

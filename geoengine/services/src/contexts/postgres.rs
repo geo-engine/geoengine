@@ -5448,6 +5448,12 @@ mod tests {
                     geoengine_operators::machine_learning::MlModelInputNoDataHandling::SkipIfNoData,
                 output_no_data_handling:
                     geoengine_operators::machine_learning::MlModelOutputNoDataHandling::NanIsNoData,
+                output_measurement: geoengine_datatypes::primitives::Measurement::classification(
+                    "land cover".to_owned(),
+                    [(0, "water".to_owned()), (1, "forest".to_owned())].into(),
+                ),
+                input_dim_order:
+                    geoengine_operators::machine_learning::MlModelInputDimOrder::BandsFirst,
             },
             name: MlModelName::try_new(None::<&str>, "myUnrealModel").unwrap(),
             upload: upload_id,
@@ -5456,7 +5462,12 @@ mod tests {
         let MlModelIdAndName {
             id: model_id,
             name: model_name,
-        } = db.add_model(model).await.unwrap();
+        } = db.add_model(model.clone()).await.unwrap();
+
+        assert_eq!(
+            db.load_model(&model_name).await.unwrap().metadata,
+            model.metadata
+        );
 
         assert_eq!(
             db.resolve_model_name_to_id(&model_name)

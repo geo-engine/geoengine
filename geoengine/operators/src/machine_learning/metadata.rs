@@ -1,6 +1,8 @@
 use std::path::PathBuf;
 
-use geoengine_datatypes::{machine_learning::MlTensorShape3D, raster::RasterDataType};
+use geoengine_datatypes::{
+    machine_learning::MlTensorShape3D, primitives::Measurement, raster::RasterDataType,
+};
 use postgres_types::{FromSql, ToSql};
 
 /// Strategies to handle no-data in model inputs.
@@ -58,9 +60,22 @@ pub struct MlModelMetadata {
     pub input_type: RasterDataType,
     pub output_type: RasterDataType,
     pub input_shape: MlTensorShape3D,
-    pub output_shape: MlTensorShape3D, // TODO: output measurement, e.g. classification or regression, label names for classification. This would have to be provided by the model creator along the model file as it cannot be extracted from the model file(?)
+    pub output_shape: MlTensorShape3D,
     pub input_no_data_handling: MlModelInputNoDataHandling,
     pub output_no_data_handling: MlModelOutputNoDataHandling,
+    /// e.g. the class names of a classification; the model file does not contain them
+    pub output_measurement: Measurement,
+    pub input_dim_order: MlModelInputDimOrder,
+}
+
+/// The order of the dimensions of a model's input and output tensors, after an optional batch dimension:
+/// `[y, x, bands]` (`BandsLast`, e.g. `TensorFlow`) or `[bands, y, x]` (`BandsFirst`, e.g. `PyTorch`).
+/// Models of single pixels always get `[pixels, bands]`.
+#[derive(PartialEq, Eq, Debug, Copy, Clone, Default, ToSql, FromSql)]
+pub enum MlModelInputDimOrder {
+    #[default]
+    BandsLast,
+    BandsFirst,
 }
 
 impl MlModelMetadata {

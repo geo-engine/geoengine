@@ -7,7 +7,7 @@ use crate::{
     },
     error,
     machine_learning::{
-        MachineLearningError, MlModelInputNoDataHandling, MlModelLoadingInfo,
+        MachineLearningError, MlModelInputDimOrder, MlModelInputNoDataHandling, MlModelLoadingInfo,
         error::{InputTypeMismatch, Ort},
         onnx_util::{
             OrtEnvironment, check_model_input_features, check_model_shape,
@@ -22,7 +22,7 @@ use float_cmp::approx_eq;
 use futures::StreamExt;
 use futures::stream::BoxStream;
 use geoengine_datatypes::primitives::{
-    BandSelection, Measurement, RasterQueryRectangle, SpatialResolution, TimeInterval,
+    BandSelection, RasterQueryRectangle, SpatialResolution, TimeInterval,
 };
 use geoengine_datatypes::raster::{
     EmptyGrid2D, Grid2D, GridIdx2D, GridIndexAccess, GridShape2D, GridShapeAccess, GridSize,
@@ -102,7 +102,7 @@ impl RasterOperator for Onnx {
             spatial_grid: in_descriptor.spatial_grid,
             bands: vec![RasterBandDescriptor::new(
                 "prediction".to_string(), // TODO: parameter of the operator?
-                Measurement::Unitless,    // TODO: get output measurement from model metadata
+                model_loading_info.metadata.output_measurement.clone(),
             )]
             .try_into()?,
         };
@@ -345,8 +345,11 @@ where
                     ))
                 }
 
-                // TODO: use flat array instead of nested Vecs
-                let mut move_axis_pixels: Vec<Vec<TIn>> = vec![vec![TIn::zero(); num_bands]; width * height];
+                // the source has one tile per band; a tile model with the bands first takes them as they are,
+                // all others get the bands of each pixel next to each other
+                let bands_first = !self.model_loading_info.metadata.input_is_single_pixel()
+                    && self.model_loading_info.metadata.input_dim_order == MlModelInputDimOrder::BandsFirst;
+                let mut pixels = vec![TIn::zero(); width * height * num_bands];
 
                 for (tile_index, tile) in tiles.into_iter().enumerate() {
                     // TODO: use map_elements or map_elements_parallel to avoid the double loop
@@ -356,12 +359,16 @@ where
                             let pixel_value = tile
                                 .get_at_grid_index(GridIdx2D::from([y as isize, x as isize]))?
                                 .unwrap_or(in_no_data_value); // TODO: properly handle missing values or skip the pixel entirely instead
-                            move_axis_pixels[pixel_index][tile_index] = pixel_value;
+                            let index = if bands_first {
+                                tile_index * width * height + pixel_index
+                            } else {
+                                pixel_index * num_bands + tile_index
+                            };
+                            pixels[index] = pixel_value;
                         }
                     }
                 }
 
-                let pixels = move_axis_pixels.into_iter().flatten().collect::<Vec<TIn>>();
                 let outputs = if self.model_loading_info.metadata.input_is_single_pixel() {
                     let samples = Array2::from_shape_vec((width*height, num_bands), pixels).expect(
                         "Array2 should be valid because it is created from a Vec with the correct size",
@@ -370,7 +377,12 @@ where
                         .run(ort::inputs![&input_name => TensorRef::from_array_view(&samples).context(Ort)?])
                         .context(Ort)
                 } else if self.model_loading_info.metadata.input_shape.yx_matches_tile_shape(&tile_shape){
-                    let samples = Array4::from_shape_vec((1, height, width, num_bands), pixels).expect( // y,x, attributes
+                    let shape = if bands_first {
+                        (1, num_bands, height, width)
+                    } else {
+                        (1, height, width, num_bands)
+                    };
+                    let samples = Array4::from_shape_vec(shape, pixels).expect(
                         "Array4 should be valid because it is created from a Vec with the correct size",
                     );
                     session
@@ -532,6 +544,7 @@ impl_no_data_value_none!(i8, u8, i16, u16, i32, u32, i64, u64);
 #[cfg(test)]
 mod tests {
     use crate::engine::TimeDescriptor;
+    use crate::machine_learning::MlModelInputDimOrder;
     use crate::machine_learning::MlModelInputNoDataHandling;
     use crate::machine_learning::MlModelLoadingInfo;
     use crate::machine_learning::MlModelMetadata;
@@ -558,7 +571,7 @@ mod tests {
     use geoengine_datatypes::raster::TilesEqualIgnoringCacheHint;
     use geoengine_datatypes::{
         machine_learning::{MlModelName, MlTensorShape3D},
-        primitives::{CacheHint, RasterQueryRectangle, TimeInterval},
+        primitives::{CacheHint, Measurement, RasterQueryRectangle, TimeInterval},
         raster::{Grid, GridOrEmpty, GridShape, RasterDataType, RenameBands},
         spatial_reference::SpatialReference,
         test_data,
@@ -785,6 +798,11 @@ mod tests {
         }
         .typed();
 
+        let output_measurement = Measurement::classification(
+            "comparison".to_owned(),
+            [(33, "class a".to_owned()), (42, "class b".to_owned())].into(),
+        );
+
         let ml_model_loading_info = MlModelLoadingInfo {
             storage_path: test_data!("ml/onnx/test_classification.onnx").to_owned(),
             metadata: MlModelMetadata {
@@ -794,6 +812,8 @@ mod tests {
                 output_type: RasterDataType::I64,
                 input_no_data_handling: MlModelInputNoDataHandling::SkipIfNoData,
                 output_no_data_handling: MlModelOutputNoDataHandling::NanIsNoData,
+                output_measurement: output_measurement.clone(),
+                input_dim_order: Default::default(),
             },
         };
 
@@ -815,6 +835,11 @@ mod tests {
             .initialize(ProcessingGraphOperatorPath::initialize_root(), &exe_ctx)
             .await
             .unwrap();
+
+        assert_eq!(
+            op.result_descriptor().bands[0].measurement,
+            output_measurement
+        );
 
         let qp = op.query_processor().unwrap().get_i64().unwrap();
 
@@ -1023,6 +1048,8 @@ mod tests {
                 output_type: RasterDataType::F32,
                 input_no_data_handling: MlModelInputNoDataHandling::SkipIfNoData,
                 output_no_data_handling: MlModelOutputNoDataHandling::NanIsNoData,
+                output_measurement: Default::default(),
+                input_dim_order: Default::default(),
             },
         };
 
@@ -1070,6 +1097,109 @@ mod tests {
                 epsilon = 0.1
             );
         }
+    }
+
+    #[tokio::test]
+    async fn it_runs_a_model_with_the_bands_first_and_dynamic_sizes() {
+        let tile = |values: Vec<f32>| RasterTile2D {
+            time: TimeInterval::new_unchecked(0, 5),
+            tile_position: [-1, 0].into(),
+            band: 0,
+            global_geo_transform: TestDefault::test_default(),
+            grid_array: Grid::new([2, 2].into(), values).unwrap().into(),
+            properties: Default::default(),
+            cache_hint: CacheHint::no_cache(),
+        };
+        let source = |values: Vec<f32>| {
+            MockRasterSource {
+                params: MockRasterSourceParams {
+                    data: vec![tile(values)],
+                    result_descriptor: RasterResultDescriptor {
+                        data_type: RasterDataType::F32,
+                        spatial_reference: SpatialReference::epsg_4326().into(),
+                        time: TimeDescriptor::new_regular_with_epoch(
+                            None,
+                            TimeStep::millis(5).unwrap(),
+                        ),
+                        spatial_grid: SpatialGridDescriptor::source_from_parts(
+                            TestDefault::test_default(),
+                            GridBoundingBox2D::new_min_max(-2, -1, 0, 1).unwrap(),
+                        ),
+                        bands: RasterBandDescriptors::new_single_band(),
+                    },
+                },
+            }
+            .typed()
+        };
+
+        let stacker = RasterStacker {
+            params: RasterStackerParams {
+                rename_bands: RenameBands::Default,
+            },
+            sources: MultipleRasterSources {
+                rasters: vec![
+                    source(vec![1., 2., 3., 4.]),
+                    source(vec![10., 20., 30., 40.]),
+                ],
+            },
+        }
+        .typed();
+
+        // band 0 minus band 1, with the input `[batch, 2, -1, -1]` and the output `[batch, 1, -1, -1]`
+        let model_name = MlModelName {
+            namespace: None,
+            name: "test_bands_first_difference".into(),
+        };
+        let onnx = Onnx {
+            params: OnnxParams::new(model_name.clone()),
+            sources: SingleRasterSource { raster: stacker },
+        }
+        .typed();
+
+        let mut exe_ctx = MockExecutionContext::test_default();
+        exe_ctx.tiling_specification.tile_size_in_pixels = GridShape {
+            shape_array: [2, 2],
+        };
+        exe_ctx.ml_models.insert(
+            model_name,
+            MlModelLoadingInfo {
+                storage_path: test_data!("ml/onnx/test_bands_first_difference.onnx").to_owned(),
+                metadata: MlModelMetadata {
+                    input_type: RasterDataType::F32,
+                    input_shape: MlTensorShape3D::new_y_x_bands(2, 2, 2),
+                    output_shape: MlTensorShape3D::new_y_x_bands(2, 2, 1),
+                    output_type: RasterDataType::F32,
+                    input_no_data_handling: MlModelInputNoDataHandling::SkipIfNoData,
+                    output_no_data_handling: MlModelOutputNoDataHandling::NanIsNoData,
+                    output_measurement: Default::default(),
+                    input_dim_order: MlModelInputDimOrder::BandsFirst,
+                },
+            },
+        );
+
+        let op = onnx
+            .initialize(ProcessingGraphOperatorPath::initialize_root(), &exe_ctx)
+            .await
+            .unwrap();
+        let qp = op.query_processor().unwrap().get_f32().unwrap();
+
+        let query_rect = RasterQueryRectangle::new(
+            GridBoundingBox2D::new_min_max(-2, -1, 0, 1).unwrap(),
+            TimeInterval::new_unchecked(0, 5),
+            [0].try_into().unwrap(),
+        );
+        let query_ctx = exe_ctx.mock_query_context_test_default();
+        let result = qp
+            .raster_query(query_rect, &query_ctx)
+            .await
+            .unwrap()
+            .collect::<Vec<_>>()
+            .await
+            .into_iter()
+            .collect::<Result<Vec<_>>>()
+            .unwrap();
+
+        assert!(vec![tile(vec![-9., -18., -27., -36.])].tiles_equal_ignoring_cache_hint(&result));
     }
 
     #[tokio::test]
@@ -1183,6 +1313,8 @@ mod tests {
                 output_type: RasterDataType::F32,
                 input_no_data_handling: MlModelInputNoDataHandling::SkipIfNoData,
                 output_no_data_handling: MlModelOutputNoDataHandling::NanIsNoData,
+                output_measurement: Default::default(),
+                input_dim_order: Default::default(),
             },
         };
 

@@ -10,7 +10,9 @@
  * https://openapi-generator.tech
  * Do not edit the class manually.
  */
+import { MeasurementFromJSON, MeasurementToJSON, } from './Measurement';
 import { MlModelOutputNoDataHandlingFromJSON, MlModelOutputNoDataHandlingToJSON, } from './MlModelOutputNoDataHandling';
+import { MlModelInputDimOrderFromJSON, MlModelInputDimOrderToJSON, } from './MlModelInputDimOrder';
 import { MlModelInputNoDataHandlingFromJSON, MlModelInputNoDataHandlingToJSON, } from './MlModelInputNoDataHandling';
 import { MlTensorShape3DFromJSON, MlTensorShape3DToJSON, } from './MlTensorShape3D';
 import { RasterDataTypeFromJSON, RasterDataTypeToJSON, } from './RasterDataType';
@@ -46,6 +48,8 @@ export function MlModelMetadataFromJSONTyped(json, ignoreDiscriminator) {
         'outputShape': MlTensorShape3DFromJSON(json['outputShape']),
         'inputNoDataHandling': MlModelInputNoDataHandlingFromJSON(json['inputNoDataHandling']),
         'outputNoDataHandling': MlModelOutputNoDataHandlingFromJSON(json['outputNoDataHandling']),
+        'outputMeasurement': json['outputMeasurement'] == null ? undefined : MeasurementFromJSON(json['outputMeasurement']),
+        'inputDimOrder': json['inputDimOrder'] == null ? undefined : MlModelInputDimOrderFromJSON(json['inputDimOrder']),
     };
 }
 export function MlModelMetadataToJSON(json) {
@@ -62,5 +66,7 @@ export function MlModelMetadataToJSONTyped(value, ignoreDiscriminator = false) {
         'outputShape': MlTensorShape3DToJSON(value['outputShape']),
         'inputNoDataHandling': MlModelInputNoDataHandlingToJSON(value['inputNoDataHandling']),
         'outputNoDataHandling': MlModelOutputNoDataHandlingToJSON(value['outputNoDataHandling']),
+        'outputMeasurement': MeasurementToJSON(value['outputMeasurement']),
+        'inputDimOrder': MlModelInputDimOrderToJSON(value['inputDimOrder']),
     };
 }

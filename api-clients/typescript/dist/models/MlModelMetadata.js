@@ -17,7 +17,9 @@ exports.MlModelMetadataFromJSON = MlModelMetadataFromJSON;
 exports.MlModelMetadataFromJSONTyped = MlModelMetadataFromJSONTyped;
 exports.MlModelMetadataToJSON = MlModelMetadataToJSON;
 exports.MlModelMetadataToJSONTyped = MlModelMetadataToJSONTyped;
+const Measurement_1 = require("./Measurement");
 const MlModelOutputNoDataHandling_1 = require("./MlModelOutputNoDataHandling");
+const MlModelInputDimOrder_1 = require("./MlModelInputDimOrder");
 const MlModelInputNoDataHandling_1 = require("./MlModelInputNoDataHandling");
 const MlTensorShape3D_1 = require("./MlTensorShape3D");
 const RasterDataType_1 = require("./RasterDataType");
@@ -53,6 +55,8 @@ function MlModelMetadataFromJSONTyped(json, ignoreDiscriminator) {
         'outputShape': (0, MlTensorShape3D_1.MlTensorShape3DFromJSON)(json['outputShape']),
         'inputNoDataHandling': (0, MlModelInputNoDataHandling_1.MlModelInputNoDataHandlingFromJSON)(json['inputNoDataHandling']),
         'outputNoDataHandling': (0, MlModelOutputNoDataHandling_1.MlModelOutputNoDataHandlingFromJSON)(json['outputNoDataHandling']),
+        'outputMeasurement': json['outputMeasurement'] == null ? undefined : (0, Measurement_1.MeasurementFromJSON)(json['outputMeasurement']),
+        'inputDimOrder': json['inputDimOrder'] == null ? undefined : (0, MlModelInputDimOrder_1.MlModelInputDimOrderFromJSON)(json['inputDimOrder']),
     };
 }
 function MlModelMetadataToJSON(json) {
@@ -69,5 +73,7 @@ function MlModelMetadataToJSONTyped(value, ignoreDiscriminator = false) {
         'outputShape': (0, MlTensorShape3D_1.MlTensorShape3DToJSON)(value['outputShape']),
         'inputNoDataHandling': (0, MlModelInputNoDataHandling_1.MlModelInputNoDataHandlingToJSON)(value['inputNoDataHandling']),
         'outputNoDataHandling': (0, MlModelOutputNoDataHandling_1.MlModelOutputNoDataHandlingToJSON)(value['outputNoDataHandling']),
+        'outputMeasurement': (0, Measurement_1.MeasurementToJSON)(value['outputMeasurement']),
+        'inputDimOrder': (0, MlModelInputDimOrder_1.MlModelInputDimOrderToJSON)(value['inputDimOrder']),
     };
 }

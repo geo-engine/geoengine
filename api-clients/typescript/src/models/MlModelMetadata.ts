@@ -12,6 +12,13 @@
  */
 
 import { mapValues } from '../runtime';
+import type { Measurement } from './Measurement';
+import {
+    MeasurementFromJSON,
+    MeasurementFromJSONTyped,
+    MeasurementToJSON,
+    MeasurementToJSONTyped,
+} from './Measurement';
 import type { MlModelOutputNoDataHandling } from './MlModelOutputNoDataHandling';
 import {
     MlModelOutputNoDataHandlingFromJSON,
@@ -19,6 +26,13 @@ import {
     MlModelOutputNoDataHandlingToJSON,
     MlModelOutputNoDataHandlingToJSONTyped,
 } from './MlModelOutputNoDataHandling';
+import type { MlModelInputDimOrder } from './MlModelInputDimOrder';
+import {
+    MlModelInputDimOrderFromJSON,
+    MlModelInputDimOrderFromJSONTyped,
+    MlModelInputDimOrderToJSON,
+    MlModelInputDimOrderToJSONTyped,
+} from './MlModelInputDimOrder';
 import type { MlModelInputNoDataHandling } from './MlModelInputNoDataHandling';
 import {
     MlModelInputNoDataHandlingFromJSON,
@@ -71,6 +85,14 @@ export interface MlModelMetadata {
      * 
      */
     outputNoDataHandling: MlModelOutputNoDataHandling;
+    /**
+     * The measurement of the output band, e.g. the class names of a classification. Defaults to unitless.
+     */
+    outputMeasurement?: Measurement;
+    /**
+     * The order of the model's tensor dimensions. Defaults to the bands last.
+     */
+    inputDimOrder?: MlModelInputDimOrder;
 }
 
 
@@ -104,6 +126,8 @@ export function MlModelMetadataFromJSONTyped(json: any, ignoreDiscriminator: boo
         'outputShape': MlTensorShape3DFromJSON(json['outputShape']),
         'inputNoDataHandling': MlModelInputNoDataHandlingFromJSON(json['inputNoDataHandling']),
         'outputNoDataHandling': MlModelOutputNoDataHandlingFromJSON(json['outputNoDataHandling']),
+        'outputMeasurement': json['outputMeasurement'] == null ? undefined : MeasurementFromJSON(json['outputMeasurement']),
+        'inputDimOrder': json['inputDimOrder'] == null ? undefined : MlModelInputDimOrderFromJSON(json['inputDimOrder']),
     };
 }
 
@@ -124,6 +148,8 @@ export function MlModelMetadataToJSONTyped(value?: MlModelMetadata | null, ignor
         'outputShape': MlTensorShape3DToJSON(value['outputShape']),
         'inputNoDataHandling': MlModelInputNoDataHandlingToJSON(value['inputNoDataHandling']),
         'outputNoDataHandling': MlModelOutputNoDataHandlingToJSON(value['outputNoDataHandling']),
+        'outputMeasurement': MeasurementToJSON(value['outputMeasurement']),
+        'inputDimOrder': MlModelInputDimOrderToJSON(value['inputDimOrder']),
     };
 }
 
