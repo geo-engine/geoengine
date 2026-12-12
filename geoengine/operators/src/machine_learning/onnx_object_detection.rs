@@ -156,6 +156,14 @@ impl VectorOperator for OnnxObjectDetection {
         let actual = in_descriptor.spatial_grid.spatial_resolution();
         let expected = params.expected_resolution;
         let epsilon = params.resolution_epsilon;
+        ensure!(
+            expected > 0. && epsilon >= 0.,
+            error::InvalidOperatorSpec {
+                reason: format!(
+                    "The expected resolution must be positive and its epsilon not negative, found {expected} and {epsilon}."
+                ),
+            }
+        );
         let resolution_matches = (actual.x().get() - expected).abs() / expected <= epsilon
             && (actual.y().get() - expected).abs() / expected <= epsilon;
         ensure!(
@@ -347,12 +355,16 @@ impl OnnxObjectDetectionProcessor {
         ctx: &dyn QueryContext,
     ) -> Result<(Option<MultiPolygonCollection>, Session)> {
         let window = self.window(core);
+        let metadata = &self.model_loading_info.metadata;
         let input = read_model_input(
             &self.source,
             window,
             time,
-            self.model_loading_info.metadata.input_shape.bands,
-            0.,
+            metadata.input_shape.bands,
+            metadata
+                .input_no_data_handling
+                .no_data_value_encoding()
+                .unwrap_or(0.),
             ctx,
         )
         .await?;
@@ -1147,6 +1159,72 @@ mod window_tests {
             .await;
             assert!(result.is_err(), "case {case}");
         }
+    }
+
+    #[tokio::test]
+    async fn it_rejects_a_resolution_that_is_not_positive_and_a_negative_epsilon() {
+        for (expected_resolution, resolution_epsilon) in [(-1., 0.01), (1., -0.1)] {
+            let result = OnnxObjectDetection {
+                params: OnnxObjectDetectionParams {
+                    expected_resolution,
+                    resolution_epsilon,
+                    ..params(0)
+                },
+                sources: SingleRasterSource {
+                    raster: objects(&[t0()], &[]),
+                },
+            }
+            .typed()
+            .initialize(ProcessingGraphOperatorPath::initialize_root(), &exe_ctx(4))
+            .await;
+            assert!(
+                result.is_err(),
+                "{expected_resolution}, {resolution_epsilon}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn it_feeds_no_data_as_the_no_data_value_of_the_model() {
+        // the model detects pixels of value 1, which is its no-data value here
+        let source = source(
+            [16, 16],
+            4,
+            &[t0()],
+            1,
+            |_, _, y, x| ((y, x) != (5, 5)).then_some(0.),
+            |_| CacheHint::no_cache(),
+        );
+        let mut exe_ctx = exe_ctx(4);
+        exe_ctx
+            .ml_models
+            .get_mut(&model_name())
+            .unwrap()
+            .metadata
+            .input_no_data_handling =
+            MlModelInputNoDataHandling::EncodedNoData { no_data_value: 1. };
+        let found: Vec<MultiPolygonCollection> = OnnxObjectDetection {
+            params: params(0),
+            sources: SingleRasterSource { raster: source },
+        }
+        .typed()
+        .initialize(ProcessingGraphOperatorPath::initialize_root(), &exe_ctx)
+        .await
+        .unwrap()
+        .query_processor()
+        .unwrap()
+        .multi_polygon()
+        .unwrap()
+        .vector_query(
+            VectorQueryRectangle::new(everything(), t0(), ColumnSelection::all()),
+            &exe_ctx.mock_query_context_test_default(),
+        )
+        .await
+        .unwrap()
+        .try_collect()
+        .await
+        .unwrap();
+        assert_eq!(boxes(&found), vec![([4., 7., 4., 7.], t0())]);
     }
 
     #[tokio::test]
