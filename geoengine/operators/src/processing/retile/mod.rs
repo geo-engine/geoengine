@@ -26,16 +26,16 @@ use serde::{Deserialize, Serialize};
 use std::marker::PhantomData;
 use std::sync::Arc;
 
-/// Re-tiles raster data to another tile size, without resampling.
-///
-
+/// The parameters of [`ReTile`].
 #[derive(Debug, Serialize, Deserialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct ReTileParams {
-    /// Override the output tile size. If `None`, the global tiling specification's tile size is used.
+    /// The output tile size. If `None`, the configured tile size (`[raster.tiling_specification]`)
+    /// is used, not the input's.
     pub tile_size: Option<TileSize>,
 }
 
+/// Re-tiles raster data to another tile size, without resampling.
 pub type ReTile = Operator<ReTileParams, SingleRasterSource>;
 
 impl OperatorName for ReTile {
