@@ -1,6 +1,7 @@
 use super::{
     FromIndexFn, GeoTransform, GeoTransformAccess, Grid, GridBoundingBox2D, GridBoundingBoxExt,
-    GridBounds, GridIdx, GridIdx2D, GridIntersection, TileSize, TilingStrategy,
+    GridBounds, GridIdx, GridIdx2D, GridIntersection, TileSize, TilingSpecification,
+    TilingStrategy,
 };
 use crate::{
     operations::reproject::{Reproject, ReprojectClipped, suggest_output_spatial_grid_like_gdal},
@@ -221,21 +222,26 @@ impl GeoTransformAccess for SpatialGridDefinition {
 pub struct TilingSpatialGridDefinition {
     // Don't make this public to avoid leaking inner
     element_grid_definition: SpatialGridDefinition,
-    tile_size: TileSize,
+    tiling_specification: TilingSpecification,
 }
 
 impl TilingSpatialGridDefinition {
-    pub fn new(element_grid_definition: SpatialGridDefinition, tile_size: TileSize) -> Self {
+    pub fn new(
+        element_grid_definition: SpatialGridDefinition,
+        tiling_specification: TilingSpecification,
+    ) -> Self {
         Self {
             element_grid_definition,
-            tile_size,
+            tiling_specification,
         }
     }
 
-    /// The pixel grid with its origin at the pixel edge nearest to (0, 0), where the tiles start.
     pub fn tiling_spatial_grid_definition(&self) -> SpatialGridDefinition {
+        // TODO: maybe do this in new and store it?
         self.element_grid_definition
-            .with_moved_origin_to_nearest_grid_edge(Coordinate2D::new(0., 0.))
+            .with_moved_origin_to_nearest_grid_edge(
+                self.tiling_specification.tiling_origin_reference(),
+            )
     }
 
     pub fn tiling_geo_transform(&self) -> GeoTransform {
@@ -247,17 +253,17 @@ impl TilingSpatialGridDefinition {
     }
 
     pub fn tile_size(&self) -> TileSize {
-        self.tile_size
+        self.tiling_specification.tile_size
     }
 
     pub fn is_compatible_grid_generic<G: GeoTransformAccess>(&self, g: &G) -> bool {
         self.element_grid_definition.is_compatible_grid_generic(g)
     }
 
-    /// Tiles start at the pixel edge nearest to (0, 0), so grids on one pixel grid with the
-    /// same tile size have the same tiles, whatever their bounds.
+    /// Tiles start at the pixel edge nearest to the tiling origin reference, so grids on one pixel
+    /// grid with the same tiling specification have the same tiles, whatever their bounds.
     pub fn is_same_tiled_grid(&self, other: &TilingSpatialGridDefinition) -> bool {
-        self.tile_size == other.tile_size
+        self.tiling_specification == other.tiling_specification
             && self.is_compatible_grid_generic(&other.element_grid_definition)
     }
 
@@ -266,14 +272,14 @@ impl TilingSpatialGridDefinition {
     pub fn generate_data_tiling_strategy(&self) -> TilingStrategy {
         TilingStrategy {
             geo_transform: self.tiling_geo_transform(),
-            tile_size: self.tile_size,
+            tile_size: self.tiling_specification.tile_size,
         }
     }
 
     #[must_use]
     pub fn with_other_bounds(&self, new_bounds: GridBoundingBox2D) -> Self {
         let new_grid = SpatialGridDefinition::new(self.tiling_geo_transform(), new_bounds);
-        Self::new(new_grid, self.tile_size)
+        Self::new(new_grid, self.tiling_specification)
     }
 }
 
@@ -403,7 +409,7 @@ mod tests {
                     GeoTransform::new_with_coordinate_x_y_unchecked(x, 0.1, y, -0.1),
                     GridBoundingBox2D::new_min_max(0, 99, 0, 99).unwrap(),
                 ),
-                TileSize::new_unchecked(16, 16),
+                TilingSpecification::new(TileSize::new_unchecked(16, 16)),
             )
         };
         let reference = tiling(-180.05, 90.05);

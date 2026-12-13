@@ -186,6 +186,11 @@ impl TilingSpecification {
     pub fn new(tile_size: TileSize) -> Self {
         Self { tile_size }
     }
+
+    #[allow(clippy::unused_self)]
+    pub fn tiling_origin_reference(&self) -> Coordinate2D {
+        Coordinate2D::new(0., 0.)
+    }
 }
 
 impl GridShapeAccess for TilingSpecification {

@@ -629,7 +629,7 @@ pub fn build_tile_matrices(
         result_descriptor
             .spatial_grid_descriptor()
             .spatial_grid_definition(),
-        tiling_specification.tile_size,
+        tiling_specification,
     );
     let tiling_geo_transform = tiling_spatial_grid_definition.tiling_geo_transform();
     let (x_resolution, y_resolution) = (
@@ -779,7 +779,7 @@ pub fn calculate_tiles_for_zoom_level(
     // Create the tiling definition for this resolution
     let tiling_def = TilingSpatialGridDefinition::new(
         downsampled_grid.spatial_grid_definition(),
-        tiling_specification.tile_size,
+        *tiling_specification,
     );
 
     // Calculate actual tiles (accounts for origin alignment)
@@ -827,7 +827,7 @@ fn calculate_tiles_for_zoom_levels(
         // Create the tiling definition for this resolution
         let tiling_def = TilingSpatialGridDefinition::new(
             downsampled_grid.spatial_grid_definition(),
-            tiling_specification.tile_size,
+            *tiling_specification,
         );
 
         // Calculate actual tiles (accounts for origin alignment)
@@ -1098,7 +1098,7 @@ mod tests {
             result_descriptor
                 .spatial_grid_descriptor()
                 .spatial_grid_definition(),
-            tiling_specification.tile_size,
+            tiling_specification,
         );
         let tiling_strategy = tiling_spatial_grid_definition.generate_data_tiling_strategy();
 
@@ -1164,7 +1164,7 @@ mod tests {
             result_descriptor
                 .spatial_grid_descriptor()
                 .spatial_grid_definition(),
-            tiling_specification.tile_size,
+            tiling_specification,
         );
         let tiling_strategy = tiling_spatial_grid_definition.generate_data_tiling_strategy();
 
@@ -1243,7 +1243,7 @@ mod tests {
             result_descriptor
                 .spatial_grid_descriptor()
                 .spatial_grid_definition(),
-            tiling_specification.tile_size,
+            tiling_specification,
         );
         let tiling_strategy = tiling_spatial_grid_definition.generate_data_tiling_strategy();
 
@@ -1336,7 +1336,7 @@ mod tests {
                 )
                 .unwrap()
                 .spatial_grid_definition(),
-                tiling_specification.tile_size,
+                tiling_specification,
             );
 
             let bounds = tms_spec
@@ -1424,7 +1424,7 @@ mod tests {
                 resampled_descriptor
                     .spatial_grid_descriptor()
                     .spatial_grid_definition(),
-                tiling_spec.tile_size,
+                tiling_spec,
             );
             let resampled_grid_bounds = resampled_tiling_def.tiling_grid_bounds();
             let resampled_tiling_strategy = resampled_tiling_def.generate_data_tiling_strategy();
@@ -1490,7 +1490,7 @@ mod tests {
             descriptor
                 .spatial_grid_descriptor()
                 .spatial_grid_definition(),
-            tiling_spec.tile_size,
+            tiling_spec,
         );
 
         // Try to access tile beyond grid bounds (row too high)
@@ -1621,7 +1621,7 @@ mod tests {
             )
             .unwrap()
             .spatial_grid_definition(),
-            tiling_spec.tile_size,
+            tiling_spec,
         );
         let bbox_0_0_0 = tms_spec
             .tile_grid_bbox(&tiling_grid_definition, 0, 0, 0)

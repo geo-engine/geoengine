@@ -1526,9 +1526,11 @@ mod tests {
                 GridBoundingBox2D::new([900, min_x], [903, min_x + 3]).unwrap(),
                 tile_size,
             );
-            let tiling_geo_transform =
-                TilingSpatialGridDefinition::new(grid.spatial_grid_definition(), tile_size)
-                    .tiling_geo_transform();
+            let tiling_geo_transform = TilingSpatialGridDefinition::new(
+                grid.spatial_grid_definition(),
+                TilingSpecification::new(tile_size),
+            )
+            .tiling_geo_transform();
             let tile = RasterTile2D::new(
                 time,
                 [0, 0].into(),
