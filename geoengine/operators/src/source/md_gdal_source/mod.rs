@@ -183,40 +183,26 @@ where
             spatial_tiles.len(),
         );
 
-        let mut per_band: Vec<Vec<(usize, MdRequest)>> = Vec::with_capacity(band_groups.len());
+        let mut requests: Vec<(usize, MdRequest)> = Vec::new();
         for sel_band in band_groups {
             let (slices, missing) = loading_info.z_slices(&global_z, sel_band);
-            let mut reqs = Vec::with_capacity(slices.len() + missing.len());
-            for (gz, requests) in slices {
-                reqs.push((gz, MdRequest::Read(requests)));
-            }
-            for gz in missing {
-                reqs.push((
-                    gz,
-                    MdRequest::Gap(MdGapRequest {
-                        global_z: gz,
-                        output_band: sel_band,
-                    }),
-                ));
-            }
-            // reads and gaps are collected separately; the merge below needs one list
-            // ascending in its key, and a hole in the middle of the axis would otherwise
-            // put every gap after every read
-            reqs.sort_by_key(|(z, _)| *z);
-            per_band.push(reqs);
+            requests.extend(
+                slices
+                    .into_iter()
+                    .map(|(gz, reads)| (gz, MdRequest::Read(reads))),
+            );
+            requests.extend(missing.into_iter().map(|gz| (gz, MdRequest::Gap(sel_band))));
         }
-
-        // merge the per-band lists by global z; a stable sort of the concatenation keeps band
-        // order within a z, which is the fastest axis of the output
-        let mut requests: Vec<(usize, MdRequest)> = per_band.into_iter().flatten().collect();
+        // a stable sort of the bands' requests by global z keeps band order within a z, which
+        // is the fastest axis of the output
         requests.sort_by_key(|(z, _)| *z);
 
         // Canonical output order: `band` fastest, `space` (row by row) next, `time` slowest.
         // Groups are one z slice each, and within a group the tiles come before the requests,
         // so the order is (space, band) per time step.
-        let groups: Vec<Vec<MdRequest>> = requests
+        let groups: Vec<Vec<(usize, MdRequest)>> = requests
             .chunk_by(|a, b| a.0 == b.0)
-            .map(|group| group.iter().map(|(_, request)| request.clone()).collect())
+            .map(<[_]>::to_vec)
             .collect();
         let loading_info = Arc::new(loading_info);
 
@@ -228,7 +214,7 @@ where
                     stream::iter(group.clone()).map(move |request| (request, tile_info))
                 })
             })
-            .map(move |(request, tile_info)| {
+            .map(move |((global_z, request), tile_info)| {
                 let gdal_worker = gdal_worker.clone();
                 let blocks = blocks.clone();
                 let loading_info = Arc::clone(&loading_info);
@@ -237,6 +223,7 @@ where
                         MdRequest::Read(reads) => load_md_tile_from_files_async::<P>(
                             &loading_info,
                             &reads,
+                            global_z,
                             reader_mode,
                             level_factor,
                             tile_info,
@@ -246,9 +233,10 @@ where
                         )
                         .await
                         .map_err(Error::from),
-                        MdRequest::Gap(gap) => Ok(Some(empty_tile(
+                        MdRequest::Gap(output_band) => Ok(Some(empty_tile(
                             &loading_info,
-                            gap,
+                            global_z,
+                            output_band,
                             tile_info,
                             default_cache_ttl,
                         ))),
@@ -278,37 +266,23 @@ where
 enum MdRequest {
     /// every file holding the z slice; they are mosaicked into one tile
     Read(Vec<MdTileRequest>),
-    Gap(MdGapRequest),
+    /// the output band of a z slice that no file covers; it still needs a tile so that the
+    /// temporal axis is gap-free
+    Gap(u32),
 }
 
-/// A z slice that no file covers; it still needs a tile so that the temporal axis is
-/// gap-free.
-#[derive(Debug, Clone, Copy)]
-struct MdGapRequest {
-    global_z: usize,
-    /// the Geo Engine output band this tile belongs to
-    output_band: u32,
-}
-
+/// The empty tile of `output_band` at `global_z`, an index of `MdLoadingInfo::z_indices_in_time`.
 fn empty_tile<P: Pixel>(
     loading_info: &MdLoadingInfo,
-    gap: MdGapRequest,
+    global_z: usize,
+    output_band: u32,
     tile_info: TileInformation,
     default_cache_ttl: CacheTtlSeconds,
 ) -> RasterTile2D<P> {
-    let time_steps = loading_info.time_steps();
-
-    // a gap index outside `time_steps` would panic; an empty tile with a degenerate interval
-    // is recoverable, a panic in a query task is not
-    let time = time_steps
-        .get(gap.global_z)
-        .copied()
-        .unwrap_or_else(TimeInterval::default);
-
     RasterTile2D::new_with_properties(
-        time,
+        loading_info.time_steps()[global_z],
         tile_info.global_tile_position,
-        gap.output_band,
+        output_band,
         tile_info.global_geo_transform,
         GridOrEmpty::from(EmptyGrid::new(tile_info.global_pixel_bounds())).unbounded(),
         RasterProperties::default(),

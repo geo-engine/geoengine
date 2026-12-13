@@ -35,8 +35,8 @@ pub struct MdTileRequest {
     pub local_z: usize,
 }
 
-/// Reads one z slice for one query tile: every file in `requests` that holds that slice is
-/// blitted into the same tile, the way the spatial pieces of one time step are mosaicked.
+/// Reads the z slice `global_z` for one query tile: every file in `requests` that holds that
+/// slice is blitted into the same tile, the way the spatial pieces of one time step are mosaicked.
 /// A tile no file intersects comes back empty, never dropped: the stream must stay gap-free.
 /// Returns `None` only for empty `requests`, which `MdLoadingInfo::z_slices` never produces.
 /// Reads go through `blocks` if given and the cache hint allows it, like the reads of a
@@ -50,6 +50,7 @@ pub async fn load_md_tile_from_files_async<
 >(
     loading_info: &MdLoadingInfo,
     requests: &[MdTileRequest],
+    global_z: usize,
     reader_mode: GdalReaderMode,
     level_factor: NonZeroUsize,
     tile_information: TileInformation,
@@ -95,14 +96,8 @@ pub async fn load_md_tile_from_files_async<
         }
     }
 
-    let file = &loading_info.files()[first.file_idx];
-    let global_z = file.z_start
-        + first
-            .local_z
-            .checked_sub(file.local_offset)
-            .expect("z_slices sets local_z to at least local_offset");
     Ok(Some(raster_tile_from_frame(
-        file,
+        &loading_info.files()[first.file_idx],
         tile_information,
         global_z,
         frame,
