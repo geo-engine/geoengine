@@ -551,24 +551,19 @@ pub async fn add_md_dataset_tiles_handler<C: ApplicationContext>(
         .await
         .context(CannotLoadDatasetForAddingMdTiles)?;
 
-    ensure!(
-        dataset.source_operator == geoengine_operators::source::MdGdalSource::TYPE_NAME,
-        DatasetIsNotMdGdal
-    );
-
-    let meta_data = db
+    // the stored grid is raw, while `dataset.result_descriptor` is the presented one
+    let crate::datasets::storage::MetaDataDefinition::GdalMdMetaData(
+        geoengine_operators::source::GdalMdMetaData {
+            result_descriptor: dataset_descriptor,
+            variables,
+            wrap,
+            ..
+        },
+    ) = db
         .load_loading_info(&dataset_id)
         .await
-        .context(CannotLoadDatasetForAddingMdTiles)?;
-
-    let crate::datasets::storage::MetaDataDefinition::GdalMdMetaData(md_meta_data) = &meta_data
+        .context(CannotLoadDatasetForAddingMdTiles)?
     else {
-        return Err(AddDatasetMdTilesError::DatasetIsNotMdGdal);
-    };
-    let wrap = md_meta_data.wrap;
-    let variables = md_meta_data.variables.clone();
-
-    let TypedResultDescriptor::Raster(dataset_descriptor) = dataset.result_descriptor else {
         return Err(AddDatasetMdTilesError::DatasetIsNotMdGdal);
     };
 
