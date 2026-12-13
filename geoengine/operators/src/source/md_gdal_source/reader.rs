@@ -15,7 +15,7 @@ use std::sync::Arc;
 use tracing::{debug, trace};
 
 use crate::cache::new_raster_cache::SupportedRasterDataType;
-use crate::source::gdal_read::{BlockIo, MdSlice, Picked, pick_from_window};
+use crate::source::gdal_read::{BlockIo, MdSlice, Picked};
 use crate::source::gdal_worker_process::process_common::{GdalReadAdvise, GdalReadWindow};
 use crate::source::gdal_worker_process::reader::GdalPoolReader;
 use crate::source::gdal_worker_process::{
@@ -184,20 +184,22 @@ fn md_file_reads<'a, T: Pixel + GdalType + FromPrimitive + SupportedRasterDataTy
                 {
                     return Ok(read);
                 }
-                let read = reader
+                // the worker reads the window and answers only the picked pixels, the window's
+                // every `level_factor`-th row and column
+                Ok(reader
                     .read_md_slice_data::<T>(
                         dataset_params.clone(),
-                        window,
+                        GdalReadAdvise {
+                            gdal_read_widow: window.gdal_read_widow,
+                            ..read_advise
+                        },
                         slice.group.as_deref(),
                         &slice.array_name,
                         slice.z_index,
                         &slice.axis_mapping,
+                        level_factor,
                     )
-                    .await?;
-                Ok(match picked {
-                    Some(picked) => pick_from_window(dataset_params, read, picked, read_advise)?,
-                    None => read,
-                })
+                    .await?)
             })
         })
         .collect()

@@ -246,7 +246,8 @@ impl GdalPoolReader {
     }
 
     /// Reads one z-slice from a multidim array via the worker process in a single request, applying the same post-processing (Y-axis flip per z-slice)
-    /// and file-not-found handling as [`Self::read_tile_data`].
+    /// and file-not-found handling as [`Self::read_tile_data`]. It reads every `step`-th row and
+    /// column of the window, see `GdalReadKind::MdArray`.
     ///
     /// This method intentionally does **not** blit the results into the final tile
     /// bounds; callers composite the slices.
@@ -257,6 +258,7 @@ impl GdalPoolReader {
     ///
     /// # Panics
     /// Panics if a Y-axis flipped grid cannot be wrapped in a `MaskedGrid`.
+    #[allow(clippy::too_many_arguments)]
     pub async fn read_md_slice_data<T: Pixel + GdalType + FromPrimitive>(
         &self,
         dataset_params: GdalDatasetParameters,
@@ -265,6 +267,7 @@ impl GdalPoolReader {
         array_name: &str,
         z_index: usize,
         axis_mapping: &[MdAxisMapping],
+        step: NonZeroUsize,
     ) -> Result<GdalProcessReadResult<T>, GdalProcessPoolError> {
         let file_not_found_as_no_data =
             dataset_params.file_not_found_handling == FileNotFoundHandling::NoData;
@@ -296,6 +299,7 @@ impl GdalPoolReader {
                     array_name: array_name.to_string(),
                     z_index,
                     axis_mapping: axis_mapping.to_vec(),
+                    step,
                 },
             },
         });
