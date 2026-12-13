@@ -15588,6 +15588,17 @@
             "items": {
               "$ref": "#/components/schemas/StacProviderDatasetBand"
             }
+          },
+          "tileSize": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TileSize",
+                "description": "The size of the tiles the dataset is read in. If absent, the configured default tile size\nis used."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },

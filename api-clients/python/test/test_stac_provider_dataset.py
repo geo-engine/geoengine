@@ -68,6 +68,9 @@ class TestStacProviderDataset(unittest.TestCase):
                                 factor = 2, 
                                 asset_band = null, )
                             ], )
+                    ],
+                tile_size = [
+                    64
                     ]
             )
         else:
