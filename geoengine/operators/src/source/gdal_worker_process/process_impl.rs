@@ -1,9 +1,9 @@
 use super::{
     GdalDatasetGeoTransform, GdalDatasetParameters, GdalMetadataMapping,
     process_common::{
-        GdalDataGridVariant, GdalIpcMdPayload, GdalIpcPayload, GdalReadAdvise, GdalReadWindow,
-        IpcProcessError, IpcProcessGdalErrorKind, MdArrayInfo, MdAxisCoordinates, MdAxisMapping,
-        RasterInfo, level_of_factor, validate_md_axis_mapping,
+        GdalDataGridVariant, GdalIpcPayload, GdalReadAdvise, GdalReadWindow, IpcProcessError,
+        IpcProcessGdalErrorKind, MdArrayInfo, MdAxisCoordinates, MdAxisMapping, RasterInfo,
+        level_of_factor, validate_md_axis_mapping,
     },
     throttle::{report_throttled, take_rate_limit_status},
 };
@@ -1238,7 +1238,7 @@ impl GdalHandling {
         z_index: usize,
         axis_mapping: &[MdAxisMapping],
         progress: Option<RetryProgress>,
-    ) -> RetryOutcome<GdalIpcMdPayload<T>, IpcProcessError> {
+    ) -> RetryOutcome<GdalIpcPayload<T>, IpcProcessError> {
         Self::open_with_retry(cache, dataset_params, progress, true, |ds, params| {
             Self::load_md_tile_data(
                 ds,
@@ -1270,7 +1270,7 @@ impl GdalHandling {
         })
     }
 
-    /// Reads a z-slice from a multidimensional array and returns the raw source-order buffer.
+    /// Reads a z-slice from a multidimensional array, as the rows and columns of a raster read.
     #[allow(clippy::too_many_lines)]
     fn load_md_tile_data<T: Pixel + GdalType + FromPrimitive>(
         dataset: &mut GdalDataset,
@@ -1280,7 +1280,7 @@ impl GdalHandling {
         array_name: &str,
         z_index: usize,
         axis_mapping: &[MdAxisMapping],
-    ) -> Result<GdalIpcMdPayload<T>, IpcProcessError> {
+    ) -> Result<GdalIpcPayload<T>, IpcProcessError> {
         let _span = tracing::debug_span!(
             "gdal_load_md_tile_data",
             data_type = ?T::TYPE,
@@ -1341,11 +1341,13 @@ impl GdalHandling {
             let elapsed = start.elapsed();
             debug!("md data loaded -> returning z-slice, took {elapsed:?}");
 
-            Ok(GdalIpcMdPayload {
-                axis_sizes: array_count,
+            md_slice_payload(
+                &array_count,
+                axis_mapping,
                 properties,
                 data_variant,
-            })
+                read_advise,
+            )
         })
     }
 }
@@ -1512,6 +1514,131 @@ fn md_axis_coordinates(
         first,
         last,
         uniform,
+    })
+}
+
+/// Gathers the z-slice of a worker buffer into row-major `[y, x]` order. The worker reads one
+/// z index, so a z axis has size 1 and adds no offset.
+fn gather_md_slice<T: Copy>(
+    data: &[T],
+    axis_sizes: &[usize],
+    axis_mapping: &[MdAxisMapping],
+    size_y: usize,
+    size_x: usize,
+) -> Result<Vec<T>, IpcProcessError> {
+    if axis_sizes.len() != axis_mapping.len() {
+        return Err(IpcProcessError::IpcOther {
+            msg: "MD payload dimension count does not match its axis mapping".to_string(),
+        });
+    }
+
+    let axis_index = |role: fn(&MdAxisMapping) -> bool, name: &str| {
+        axis_mapping
+            .iter()
+            .position(role)
+            .ok_or_else(|| IpcProcessError::IpcOther {
+                msg: format!("MD axis mapping is missing {name}"),
+            })
+    };
+    // A variable without a z role is a single slice.
+    let z_size = axis_mapping
+        .iter()
+        .position(|axis| axis.is_z())
+        .map_or(1, |axis| axis_sizes[axis]);
+    let y_axis = axis_index(|axis| *axis == MdAxisMapping::Y, "Y")?;
+    let x_axis = axis_index(|axis| *axis == MdAxisMapping::X, "X")?;
+
+    if (z_size, axis_sizes[y_axis], axis_sizes[x_axis]) != (1, size_y, size_x) {
+        return Err(IpcProcessError::IpcOther {
+            msg: format!(
+                "MD payload shape {:?} does not match requested z/y/x shape (1, {size_y}, {size_x})",
+                (z_size, axis_sizes[y_axis], axis_sizes[x_axis])
+            ),
+        });
+    }
+
+    let expected_len = axis_sizes
+        .iter()
+        .try_fold(1usize, |size, axis_size| size.checked_mul(*axis_size));
+    if expected_len != Some(data.len()) {
+        return Err(IpcProcessError::IpcOther {
+            msg: format!(
+                "MD buffer has {} values but shape {:?} requires {}",
+                data.len(),
+                axis_sizes,
+                expected_len.unwrap_or(usize::MAX)
+            ),
+        });
+    }
+
+    let mut strides = vec![1usize; axis_sizes.len()];
+    for axis in (0..axis_sizes.len().saturating_sub(1)).rev() {
+        strides[axis] = strides[axis + 1] * axis_sizes[axis + 1];
+    }
+
+    let (y_stride, x_stride) = (strides[y_axis], strides[x_axis]);
+    let mut slice = Vec::with_capacity(size_y * size_x);
+    for y in 0..size_y {
+        let row = y * y_stride;
+        if x_stride == 1 {
+            slice.extend_from_slice(&data[row..row + size_x]);
+        } else {
+            slice.extend((0..size_x).map(|x| data[row + x * x_stride]));
+        }
+    }
+
+    Ok(slice)
+}
+
+/// The z-slice of an MD read as a raster read: the worker's buffer, in the array's own axis order
+/// with `axis_sizes`, gathered into the row-major `[y, x]` grid of `read_advise`.
+fn md_slice_payload<T: Pixel>(
+    axis_sizes: &[usize],
+    axis_mapping: &[MdAxisMapping],
+    properties: RasterProperties,
+    data_variant: GdalDataGridVariant<T>,
+    read_advise: GdalReadAdvise,
+) -> Result<GdalIpcPayload<T>, IpcProcessError> {
+    let size_x = read_advise.gdal_read_widow.size_x;
+    let size_y = read_advise.gdal_read_widow.size_y;
+    size_y
+        .checked_mul(size_x)
+        .ok_or_else(|| IpcProcessError::IpcOther {
+            msg: "MD slice dimensions overflow addressable memory".to_string(),
+        })?;
+
+    let gather = |values: &[T]| gather_md_slice(values, axis_sizes, axis_mapping, size_y, size_x);
+    let data_variant = match data_variant {
+        GdalDataGridVariant::Empty => GdalDataGridVariant::Empty,
+        GdalDataGridVariant::AllValid { data } => GdalDataGridVariant::AllValid {
+            data: gather(&data)?,
+        },
+        GdalDataGridVariant::WithNoData {
+            data,
+            no_data_value,
+        } => GdalDataGridVariant::WithNoData {
+            data: gather(&data)?,
+            no_data_value,
+        },
+        GdalDataGridVariant::WithExplicitMask {
+            data,
+            validity_mask,
+        } => GdalDataGridVariant::WithExplicitMask {
+            data: gather(&data)?,
+            validity_mask: gather_md_slice(
+                &validity_mask,
+                axis_sizes,
+                axis_mapping,
+                size_y,
+                size_x,
+            )?,
+        },
+    };
+
+    Ok(GdalIpcPayload {
+        dimensions: read_advise.read_window_bounds,
+        properties,
+        data_variant,
     })
 }
 
@@ -3320,5 +3447,63 @@ mod tests {
             ),
             "a missing level is an error, not a resampled read"
         );
+    }
+}
+
+#[cfg(test)]
+mod md_slice_tests {
+    use super::*;
+    use geoengine_datatypes::raster::{GridBoundingBox2D, GridShape2D};
+
+    fn advise() -> GdalReadAdvise {
+        GdalReadAdvise {
+            gdal_read_widow: GdalReadWindow::new([0, 0].into(), GridShape2D::new([2, 2])),
+            read_window_bounds: GridBoundingBox2D::new_unchecked([0, 0], [1, 1]),
+            bounds_of_target: GridBoundingBox2D::new_unchecked([0, 0], [1, 1]),
+            flip_y: false,
+        }
+    }
+
+    fn all_valid_data(payload: GdalIpcPayload<i32>) -> Vec<i32> {
+        match payload.data_variant {
+            GdalDataGridVariant::AllValid { data } => data,
+            other => panic!("expected all-valid data, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn md_slice_without_z_role_is_the_whole_buffer() {
+        let mapping = [MdAxisMapping::Y, MdAxisMapping::X];
+
+        let payload = md_slice_payload(
+            &[2, 2],
+            &mapping,
+            RasterProperties::default(),
+            GdalDataGridVariant::AllValid {
+                data: (0..4).collect(),
+            },
+            advise(),
+        )
+        .unwrap();
+
+        assert_eq!(all_valid_data(payload), vec![0, 1, 2, 3]);
+    }
+
+    #[test]
+    fn md_slice_gathers_strided_x_axis() {
+        let mapping = [MdAxisMapping::X, MdAxisMapping::Time, MdAxisMapping::Y];
+
+        let payload = md_slice_payload(
+            &[2, 1, 2],
+            &mapping,
+            RasterProperties::default(),
+            GdalDataGridVariant::AllValid {
+                data: (0..4).collect(),
+            },
+            advise(),
+        )
+        .unwrap();
+
+        assert_eq!(all_valid_data(payload), vec![0, 2, 1, 3]);
     }
 }

@@ -21,9 +21,8 @@ use rustc_hash::FxHasher;
 use super::{
     GdalProcessPoolAccess, RateLimitDomain,
     process_common::{
-        GdalIpcMdPayload, GdalIpcPayload, GdalRequest, HandedBackRead, IpcChannelMessage,
-        IpcChannelResult, IpcProcessError, IpcProcessRasterResult, RasterInfo, WorkerRequest,
-        WorkerResponse,
+        GdalIpcPayload, GdalRequest, HandedBackRead, IpcChannelMessage, IpcChannelResult,
+        IpcProcessError, IpcProcessRasterResult, RasterInfo, WorkerRequest, WorkerResponse,
     },
     process_impl::{ChildProcessGuard, WorkerConfig, spawn_ipc_server_process},
     throttle::{ObservedThrottle, ReadId, ReadStatusListener, ReportedThrottles, ThrottleEvent},
@@ -1882,7 +1881,7 @@ impl GdalPoolDispatcher {
         let IpcChannelResult::Raster(byte_payload) = result_ref else {
             return Err(GdalProcessPoolError::IpcProcessError {
                 source: IpcProcessError::IpcOther {
-                    msg: "expected a raster result but got an MD slice or a header".to_string(),
+                    msg: "expected a raster result but got a header".to_string(),
                 },
             });
         };
@@ -1911,40 +1910,6 @@ impl GdalPoolDispatcher {
     /// see [`HeaderCache`].
     pub fn cache_header(&self, file: Arc<str>, info: RasterInfo, cache_hint: CacheHint) -> bool {
         self.pool.header_cache.put(file, info, cache_hint)
-    }
-
-    /// Read one z-slice from a GDAL multidimensional array (one request, one response
-    /// containing the raw source-order buffer). Uses the same
-    /// leader/follower deduplication as [`Self::read_data`].
-    ///
-    /// # Panics
-    /// This function will panic if a required channel is dropped unexpectedly.
-    pub async fn read_md_slice_data<P: Pixel>(
-        &self,
-        request: IpcChannelMessage,
-    ) -> Result<GdalIpcMdPayload<P>, GdalProcessPoolError> {
-        let shared_res = self.dispatch_dedup(request).await?;
-
-        let result_ref = shared_res.0.as_ref().map_err(Clone::clone)?;
-
-        let IpcChannelResult::MdSlice(byte_payload) = result_ref else {
-            return Err(GdalProcessPoolError::IpcProcessError {
-                source: IpcProcessError::IpcOther {
-                    msg: "expected an MD slice result but got a 2D raster result".to_string(),
-                },
-            });
-        };
-
-        byte_payload
-            .try_into()
-            .map_err(|e: bytemuck::PodCastError| {
-                tracing::error!("Failed to cast MD payload: {:?}", e);
-                GdalProcessPoolError::IpcProcessError {
-                    source: IpcProcessError::PocCastError {
-                        error: e.to_string(),
-                    },
-                }
-            })
     }
 
     /// Read a header (`GdalRequest::Header`) without pixel

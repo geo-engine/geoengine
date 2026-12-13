@@ -5,9 +5,9 @@ use geoengine_datatypes::raster::Pixel;
 use geoengine_operators::source::gdal_worker_process::{
     GdalDatasetParameters, OpenTelemetryConfig, WorkerConfig, WorkerLoggingConfig,
     process_common::{
-        GdalHeaderKind, GdalIpcBytePayload, GdalIpcMdBytePayload, GdalReadAdvise, GdalReadKind,
-        GdalRequest, HandedBackRead, IpcChannelMessagePayload, IpcChannelResult, IpcProcessError,
-        WorkerRequest, WorkerResponse,
+        GdalHeaderKind, GdalIpcBytePayload, GdalReadAdvise, GdalReadKind, GdalRequest,
+        HandedBackRead, IpcChannelMessagePayload, IpcChannelResult, IpcProcessError, WorkerRequest,
+        WorkerResponse,
     },
     process_impl::{
         GDAL_HTTP_RETRY_CODES_WITHOUT_RATE_LIMITS, GdalDatasetHolder, GdalHandling,
@@ -466,8 +466,8 @@ fn read_and_send<T: GdalType + Pixel + FromPrimitive>(
                 retry,
             ),
             |payload| {
-                GdalIpcMdBytePayload::try_from(payload)
-                    .map(IpcChannelResult::MdSlice)
+                GdalIpcBytePayload::try_from(payload)
+                    .map(IpcChannelResult::Raster)
                     .map_err(Into::into)
             },
         ),
