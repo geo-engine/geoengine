@@ -1352,6 +1352,14 @@ impl GdalHandling {
     }
 }
 
+/// The group names of a "/"-separated MD group path, from the root; `None` is the root group.
+fn md_group_segments(group: Option<&str>) -> impl Iterator<Item = &str> {
+    group
+        .into_iter()
+        .flat_map(|g| g.split('/'))
+        .filter(|s| !s.is_empty())
+}
+
 /// Opens `array_name` below the (possibly nested, "/"-separated) MD `group` and passes the
 /// group and the array to `read`; `None` is the root group. A callback, because the array
 /// borrows its group.
@@ -1365,11 +1373,7 @@ fn with_md_array<R>(
     ) -> Result<R, IpcProcessError>,
 ) -> Result<R, IpcProcessError> {
     let mut group_h = dataset.root_group()?;
-    for segment in group
-        .filter(|g| !g.is_empty())
-        .into_iter()
-        .flat_map(|g| g.split('/'))
-    {
+    for segment in md_group_segments(group) {
         group_h = group_h
             .open_group(segment, CslStringList::new())
             .map_err(|e| IpcProcessError::IpcOther {
@@ -1388,10 +1392,12 @@ fn with_c_md_array<R>(
     array_name: &str,
     read: impl FnOnce(gdal_sys::GDALMDArrayH) -> Option<R>,
 ) -> Option<R> {
-    let full_name = match group.map(|g| g.trim_matches('/')).filter(|g| !g.is_empty()) {
-        Some(group) => format!("/{group}/{array_name}"),
-        None => format!("/{array_name}"),
-    };
+    let full_name = md_group_segments(group).fold(String::new(), |mut name, segment| {
+        name.push('/');
+        name.push_str(segment);
+        name
+    }) + "/"
+        + array_name;
     let full_name = CString::new(full_name).ok()?;
 
     // SAFETY: every handle is checked for null before use and released exactly once; the
@@ -3509,5 +3515,23 @@ mod md_slice_tests {
         .unwrap();
 
         assert_eq!(all_valid_data(payload), vec![0, 2, 1, 3]);
+    }
+
+    #[test]
+    fn md_group_segments_skip_empty_segments() {
+        assert_eq!(md_group_segments(None).count(), 0);
+        assert_eq!(md_group_segments(Some("/")).count(), 0);
+        assert_eq!(
+            md_group_segments(Some("/atmos")).collect::<Vec<_>>(),
+            ["atmos"]
+        );
+        assert_eq!(
+            md_group_segments(Some("atmos/")).collect::<Vec<_>>(),
+            ["atmos"]
+        );
+        assert_eq!(
+            md_group_segments(Some("/a//b/")).collect::<Vec<_>>(),
+            ["a", "b"]
+        );
     }
 }
