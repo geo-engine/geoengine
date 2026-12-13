@@ -18,8 +18,8 @@ use geoengine_datatypes::primitives::{
     BandSelection, CacheHint, RasterQueryRectangle, SpatialResolution, TimeInterval,
 };
 use geoengine_datatypes::raster::{
-    ChangeGridBounds, GridBlit, GridBoundingBox2D, GridOrEmpty, Pixel, RasterTile2D,
-    TileInformation, TileSize,
+    BoundedGrid, ChangeGridBounds, GridBlit, GridBoundingBox2D, GridBounds, GridIdx2D, GridOrEmpty,
+    Pixel, RasterTile2D, TileInformation, TileSize,
 };
 use rayon::ThreadPool;
 use serde::{Deserialize, Serialize};
@@ -184,9 +184,24 @@ where
         }
     }
 
-    /// How an output tile reads the source: output pixel `p` is input pixel `p`.
-    fn sub_query() -> ReTileSubQuery<P> {
+    /// How an output tile reads the source: output pixel `p` is input pixel `p + shift`, as the
+    /// tiles of the source can start at another pixel edge (another tile origin).
+    fn sub_query(&self) -> ReTileSubQuery<P> {
+        let in_tiling = self
+            .source
+            .result_descriptor()
+            .tiling_grid_definition()
+            .tiling_geo_transform();
+        let out_tiling = self
+            .out_result_descriptor
+            .tiling_grid_definition()
+            .tiling_geo_transform();
+        // the grids are pixel-aligned, so integer math avoids float rounding at tile edges
+        let shift = in_tiling.coordinate_to_grid_idx_2d(
+            out_tiling.grid_idx_to_pixel_center_coordinate_2d(GridIdx2D::new([0, 0])),
+        );
         ReTileSubQuery {
+            shift,
             _phantom_pixel_type: PhantomData,
         }
     }
@@ -235,7 +250,7 @@ where
             self.result_descriptor(),
             query,
             tiling_grid.generate_data_tiling_strategy(),
-            Self::sub_query(),
+            self.sub_query(),
             detail,
             ctx,
             output_bounds,
@@ -270,7 +285,7 @@ where
         let tiling_strategy = out_spatial_grid
             .tiling_grid_definition()
             .generate_data_tiling_strategy();
-        let sub_query = Self::sub_query();
+        let sub_query = self.sub_query();
 
         let time_stream = self.time_query(query.time_interval(), ctx).await?;
 
@@ -291,11 +306,13 @@ where
 
 /// Sub-query implementation that bridges the output tile grid to input queries.
 ///
-/// Input and output have the same pixel grid and tiles starting at the same pixel, so output
-/// pixel `p` is input pixel `p`: each output tile queries its bounds and `re_tile_fold` copies
-/// the input pixels, without interpolation.
+/// Input and output have the same pixel grid, so output pixel `p` is input pixel `p + shift`:
+/// each output tile queries its shifted bounds and `re_tile_fold` copies the input pixels back,
+/// without interpolation.
 #[derive(Debug, Clone)]
 pub struct ReTileSubQuery<T> {
+    /// Offset from output to input pixel indices, non-zero for inputs with another tile origin.
+    shift: GridIdx2D,
     _phantom_pixel_type: PhantomData<T>,
 }
 
@@ -319,11 +336,13 @@ where
         pool: &Arc<ThreadPool>,
     ) -> Self::TileAccuFuture {
         let output_grid = GridOrEmpty::new_empty_shape(tile_info.global_pixel_bounds());
+        let shift = self.shift;
         let pool = pool.clone();
         Box::pin(async move {
             Ok(ReTileAccu {
                 output_tile_info: tile_info,
                 output_grid,
+                shift,
                 // An output tile can fall outside every input's extent (e.g. the
                 // union grid of a `RasterStacker`), in which case the fold sees no
                 // input tiles. Fall back to the query interval rather than failing
@@ -335,7 +354,7 @@ where
         })
     }
 
-    /// Queries the input pixels of the output tile, i.e. its bounds.
+    /// Queries the input pixels of the output tile, i.e. its bounds shifted by `shift`.
     fn tile_query_rectangle(
         &self,
         tile_info: TileInformation,
@@ -343,8 +362,12 @@ where
         time: TimeInterval,
         band_idx: u32,
     ) -> Result<Option<RasterQueryRectangle>> {
+        let out_bounds = tile_info.global_pixel_bounds();
         Ok(Some(RasterQueryRectangle::new(
-            tile_info.global_pixel_bounds(),
+            GridBoundingBox2D::new_unchecked(
+                out_bounds.min_index() + self.shift,
+                out_bounds.max_index() + self.shift,
+            ),
             time,
             BandSelection::new_single(band_idx),
         )))
@@ -363,6 +386,8 @@ where
 pub struct ReTileAccu<T: Pixel> {
     pub output_tile_info: TileInformation,
     pub output_grid: GridOrEmpty<GridBoundingBox2D, T>,
+    /// Offset from output to input pixel indices.
+    pub shift: GridIdx2D,
     pub time: Option<TimeInterval>,
     pub cache_hint: CacheHint,
     pub pool: Arc<ThreadPool>,
@@ -401,8 +426,8 @@ impl<T: Pixel> FoldTileAccuMut for ReTileAccu<T> {
 
 /// Fold function that copies an input tile into the output tile.
 ///
-/// Input and output have the same pixel grid, so this is a blit of the overlapping pixels;
-/// no interpolation.
+/// Input and output have the same pixel grid, so this is a blit of the overlapping pixels after an
+/// integer index shift; no interpolation.
 pub fn re_tile_fold<T: Pixel>(
     mut accu: ReTileAccu<T>,
     tile: RasterTile2D<T>,
@@ -415,8 +440,17 @@ pub fn re_tile_fold<T: Pixel>(
             return accu;
         }
 
-        accu.output_grid
-            .grid_blit_from(&tile.into_inner_positioned_grid());
+        let shift = accu.shift;
+        let in_bounds = tile.bounding_box();
+        let in_tile_grid = tile
+            .into_inner_positioned_grid()
+            .set_grid_bounds(GridBoundingBox2D::new_unchecked(
+                in_bounds.min_index() - shift,
+                in_bounds.max_index() - shift,
+            ))
+            .expect("shifting valid bounds keeps them valid");
+
+        accu.output_grid.grid_blit_from(&in_tile_grid);
 
         accu
     })
@@ -540,6 +574,7 @@ mod tests {
             output_grid: GridOrEmpty::new_empty_shape(
                 GridBoundingBox2D::new_min_max(0, 3, 0, 3).unwrap(),
             ),
+            shift: GridIdx2D::new([0, 0]),
             time: None,
             cache_hint: CacheHint::max_duration(),
             pool: std::sync::Arc::new(rayon::ThreadPoolBuilder::new().build().unwrap()),

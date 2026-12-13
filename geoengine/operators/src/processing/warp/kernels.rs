@@ -918,12 +918,26 @@ where
             .spatial_grid_descriptor()
             .tiling_grid_definition();
 
+        // the weights are computed on the input tiled as without a tile origin, so that float
+        // rounding does not depend on it; the input pixels are then shifted by whole pixels
+        let in_tiling = in_spatial_grid.tiling_grid_definition();
+        let reference = in_tiling.with_tile_origin(None);
+        let input_shift = reference.tiling_geo_transform().coordinate_to_grid_idx_2d(
+            in_tiling
+                .tiling_geo_transform()
+                .grid_idx_to_pixel_center_coordinate_2d(GridIdx2D::new([0, 0])),
+        );
         let sub_query = WarpKernelSubQuery::<P> {
             kernel: self.kernel,
-            projection: self.projection,
-            input_geo_transform: in_spatial_grid
-                .tiling_grid_definition()
-                .tiling_geo_transform(),
+            projection: self.projection.map(|projection| KernelProjection {
+                grids: TileReprojectionSubqueryGridInfo {
+                    in_spatial_grid: reference.tiling_spatial_grid_definition(),
+                    ..projection.grids
+                },
+                ..projection
+            }),
+            input_geo_transform: reference.tiling_geo_transform(),
+            input_shift,
             output_geo_transform: out_tiling_grid.tiling_geo_transform(),
             mode_memory_budget: (self.kernel == WarpKernel::Mode && self.projection.is_some())
                 .then_some(self.mode_memory_budget),
@@ -960,7 +974,10 @@ where
         // an output pixel reads the input pixels under it and, for `bilinear`, their neighbours
         let output_bounds = source_box_mapping(
             [1, 1],
-            sub_query.input_geo_transform,
+            self.source
+                .result_descriptor()
+                .tiling_grid_definition()
+                .tiling_geo_transform(),
             sub_query.output_geo_transform,
             self.projection.map(|projection| {
                 (
@@ -1023,7 +1040,10 @@ where
 struct WarpKernelSubQuery<P> {
     kernel: WarpKernel,
     projection: Option<KernelProjection>,
+    /// the input tiled as without a tile origin
     input_geo_transform: GeoTransform,
+    /// the pixel index in `input_geo_transform` minus the index in the input's tiling
+    input_shift: GridIdx2D,
     output_geo_transform: GeoTransform,
     /// the limit for the memory of `mode` per output tile, if it is checked per tile
     mode_memory_budget: Option<usize>,
@@ -1052,6 +1072,7 @@ impl<'a, P: Pixel> SubQueryTileAggregator<'a, P> for WarpKernelSubQuery<P> {
         let (output_geo_transform, input_geo_transform) =
             (self.output_geo_transform, self.input_geo_transform);
         let (mode_memory_budget, tile_shape) = (self.mode_memory_budget, self.tile_shape);
+        let input_shift = self.input_shift;
         let time = query_rect.time_interval();
         let pool = pool.clone();
         crate::util::spawn_blocking(move || {
@@ -1068,7 +1089,10 @@ impl<'a, P: Pixel> SubQueryTileAggregator<'a, P> for WarpKernelSubQuery<P> {
                 let estimate = mode_memory_of_spans(&spans, P::TYPE, tile_shape);
                 ensure_mode_fits_memory_budget(&estimate, budget, P::TYPE)?;
             }
-            Ok(WarpKernelAccu::new(kernel, tile_info, spans, time, pool))
+            Ok(WarpKernelAccu {
+                input_shift,
+                ..WarpKernelAccu::new(kernel, tile_info, spans, time, pool)
+            })
         })
         .map_err(From::from)
         .and_then(|result| async { result })
@@ -1097,6 +1121,10 @@ impl<'a, P: Pixel> SubQueryTileAggregator<'a, P> for WarpKernelSubQuery<P> {
             }
         };
         Ok(bounds.map(|bounds| {
+            let bounds = GridBoundingBox2D::new_unchecked(
+                bounds.min_index() - self.input_shift,
+                bounds.max_index() - self.input_shift,
+            );
             RasterQueryRectangle::new(bounds, time, BandSelection::new_single(band_idx))
         }))
     }
@@ -1121,6 +1149,8 @@ pub struct WarpKernelAccu<P: Pixel> {
     pixels: Vec<PixelState<P>>,
     /// the position of the last input tile, to check that they come row by row
     last_tile_position: Option<TileIdx>,
+    /// added to the pixel indices of the input tiles (see `WarpKernelSubQuery::input_shift`)
+    input_shift: GridIdx2D,
     time: TimeInterval,
     cache_hint: CacheHint,
     pool: Arc<ThreadPool>,
@@ -1140,6 +1170,7 @@ impl<P: Pixel> WarpKernelAccu<P> {
             pixels: vec![PixelState::new(kernel); spans.len()],
             spans: Arc::new(spans),
             last_tile_position: None,
+            input_shift: GridIdx2D::new([0, 0]),
             time,
             cache_hint: CacheHint::max_duration(),
             pool,
@@ -1167,7 +1198,7 @@ impl<P: Pixel> WarpKernelAccu<P> {
         self.time = tile.time;
         self.cache_hint.merge_with(&tile.cache_hint);
 
-        let input = InputTile::new(tile);
+        let input = InputTile::new(tile, self.input_shift);
         let kernel = self.kernel;
         let spans = self.spans.clone();
         let width = spans.width();
@@ -1244,15 +1275,16 @@ struct InputTile<'a, P: Pixel> {
 }
 
 impl<'a, P: Pixel> InputTile<'a, P> {
-    fn new(tile: &'a RasterTile2D<P>) -> Self {
+    fn new(tile: &'a RasterTile2D<P>, shift: GridIdx2D) -> Self {
         let bounds = tile.tile_information().global_pixel_bounds();
+        let (min, max) = (bounds.min_index() + shift, bounds.max_index() + shift);
         Self {
             grid: match &tile.grid_array {
                 GridOrEmpty::Grid(grid) => Some(grid),
                 GridOrEmpty::Empty(_) => None,
             },
-            min: bounds.min_index().0,
-            max: bounds.max_index().0,
+            min: min.0,
+            max: max.0,
         }
     }
 
