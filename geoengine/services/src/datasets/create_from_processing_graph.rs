@@ -239,8 +239,6 @@ impl<C: SessionContext> Task<C::TaskContext> for RasterDatasetFromProcessingGrap
             .context(crate::error::Io)
             .map_err(ErrorSource::boxed)?;
 
-        //TODO: Dataset might already be in the database, if task was already close to finishing.
-
         Ok(())
     }
 
@@ -418,7 +416,16 @@ async fn create_dataset<C: SessionContext>(
     let result = db
         .add_dataset(properties.into(), meta_data, Some(data_path))
         .await?;
-    db.add_dataset_tiles(result.id, tiles).await?;
+    // a dataset without tiles is useless and would block its name
+    if let Err(error) = db.add_dataset_tiles(result.id, tiles).await {
+        if let Err(delete_error) = db.delete_dataset(result.id).await {
+            tracing::error!(
+                "Could not delete dataset {} after adding its tiles failed: {delete_error}",
+                result.id
+            );
+        }
+        return Err(error);
+    }
 
     Ok(result)
 }
