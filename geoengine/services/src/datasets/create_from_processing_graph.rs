@@ -239,6 +239,8 @@ impl<C: SessionContext> Task<C::TaskContext> for RasterDatasetFromProcessingGrap
             .context(crate::error::Io)
             .map_err(ErrorSource::boxed)?;
 
+        //TODO: an abort or a failed rollback delete between adding the dataset and its tiles still leaves a dataset without tiles.
+
         Ok(())
     }
 
