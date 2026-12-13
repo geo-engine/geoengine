@@ -1,6 +1,7 @@
 use super::{
     FromIndexFn, GeoTransform, GeoTransformAccess, Grid, GridBoundingBox2D, GridBoundingBoxExt,
-    GridBounds, GridIdx, GridIdx2D, GridIntersection, TileSize, TilingStrategy,
+    GridBounds, GridIdx, GridIdx2D, GridIntersection, TileSize, TilingSpecification,
+    TilingStrategy,
 };
 use crate::{
     operations::reproject::{Reproject, ReprojectClipped, suggest_output_spatial_grid_like_gdal},
@@ -221,36 +222,35 @@ impl GeoTransformAccess for SpatialGridDefinition {
 pub struct TilingSpatialGridDefinition {
     // Don't make this public to avoid leaking inner
     element_grid_definition: SpatialGridDefinition,
-    tile_size: TileSize,
-    /// Where pixel (0, 0) and so tile (0, 0) is anchored; `None` is (0, 0).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    tile_origin: Option<Coordinate2D>,
+    tiling_specification: TilingSpecification,
 }
 
 impl TilingSpatialGridDefinition {
-    pub fn new(element_grid_definition: SpatialGridDefinition, tile_size: TileSize) -> Self {
+    pub fn new(
+        element_grid_definition: SpatialGridDefinition,
+        tiling_specification: TilingSpecification,
+    ) -> Self {
         Self {
             element_grid_definition,
-            tile_size,
-            tile_origin: None,
+            tiling_specification,
         }
     }
 
-    /// Anchors the tiles at the pixel edge nearest to `tile_origin`, `None` at the one nearest to (0, 0).
+    /// Anchors the tiles at the pixel edge nearest to `tile_origin`, `None` at the one nearest to
+    /// (0, 0). The pixel grid itself is not moved, so the edge is snapped on every grid, e.g. on
+    /// each overview level.
     #[must_use]
-    pub fn with_tile_origin(self, tile_origin: Option<Coordinate2D>) -> Self {
-        Self {
-            tile_origin,
-            ..self
-        }
+    pub fn with_tile_origin(mut self, tile_origin: Option<Coordinate2D>) -> Self {
+        self.tiling_specification.tile_origin = tile_origin;
+        self
     }
 
-    /// The pixel grid with its origin at the pixel edge nearest to the tile origin, where the tiles
-    /// start. The pixel grid itself is not moved, so the edge is snapped on every grid, e.g. on each
-    /// overview level.
     pub fn tiling_spatial_grid_definition(&self) -> SpatialGridDefinition {
+        // TODO: maybe do this in new and store it?
         self.element_grid_definition
-            .with_moved_origin_to_nearest_grid_edge(self.tile_origin.unwrap_or_default())
+            .with_moved_origin_to_nearest_grid_edge(
+                self.tiling_specification.tiling_origin_reference(),
+            )
     }
 
     pub fn tiling_geo_transform(&self) -> GeoTransform {
@@ -262,7 +262,7 @@ impl TilingSpatialGridDefinition {
     }
 
     pub fn tile_size(&self) -> TileSize {
-        self.tile_size
+        self.tiling_specification.tile_size
     }
 
     pub fn is_compatible_grid_generic<G: GeoTransformAccess>(&self, g: &G) -> bool {
@@ -273,7 +273,7 @@ impl TilingSpatialGridDefinition {
     /// the same tiles and pixel indices, whatever their bounds.
     pub fn is_same_tiled_grid(&self, other: &TilingSpatialGridDefinition) -> bool {
         let tiling = self.tiling_geo_transform();
-        self.tile_size == other.tile_size
+        self.tile_size() == other.tile_size()
             && self.is_compatible_grid_generic(&other.element_grid_definition)
             && tiling.nearest_pixel_edge(other.tiling_geo_transform().origin_coordinate)
                 == GridIdx2D::new([0, 0])
@@ -284,14 +284,14 @@ impl TilingSpatialGridDefinition {
     pub fn generate_data_tiling_strategy(&self) -> TilingStrategy {
         TilingStrategy {
             geo_transform: self.tiling_geo_transform(),
-            tile_size: self.tile_size,
+            tile_size: self.tiling_specification.tile_size,
         }
     }
 
     #[must_use]
     pub fn with_other_bounds(&self, new_bounds: GridBoundingBox2D) -> Self {
         let new_grid = SpatialGridDefinition::new(self.tiling_geo_transform(), new_bounds);
-        Self::new(new_grid, self.tile_size).with_tile_origin(self.tile_origin)
+        Self::new(new_grid, self.tiling_specification)
     }
 }
 
@@ -421,7 +421,7 @@ mod tests {
                     GeoTransform::new_with_coordinate_x_y_unchecked(x, 0.1, y, -0.1),
                     GridBoundingBox2D::new_min_max(0, 99, 0, 99).unwrap(),
                 ),
-                TileSize::new_unchecked(16, 16),
+                TilingSpecification::new(TileSize::new_unchecked(16, 16)),
             )
         };
         let reference = tiling(-180.05, 90.05);
@@ -648,7 +648,7 @@ mod tests {
         TilingSpatialGridDefinition::new(
             native
                 .with_changed_resolution(SpatialResolution::new_unchecked(pixel_size, pixel_size)),
-            TileSize::new_unchecked(512, 512),
+            TilingSpecification::new(TileSize::new_unchecked(512, 512)),
         )
         .with_tile_origin(tile_origin)
     }
@@ -693,8 +693,11 @@ mod tests {
             GeoTransform::new_with_coordinate_x_y_unchecked(-180., 0.1, 90., -0.1),
             GridBoundingBox2D::new_min_max(0, 1799, 0, 3599).unwrap(),
         );
-        let tiling = TilingSpatialGridDefinition::new(grid, TileSize::new_unchecked(512, 512))
-            .with_tile_origin(Some(Coordinate2D::new(-180., 90.)));
+        let tiling = TilingSpatialGridDefinition::new(
+            grid,
+            TilingSpecification::new(TileSize::new_unchecked(512, 512)),
+        )
+        .with_tile_origin(Some(Coordinate2D::new(-180., 90.)));
 
         assert_coordinate(
             tiling.tiling_geo_transform().origin_coordinate,
@@ -741,8 +744,11 @@ mod tests {
             GeoTransform::new_with_coordinate_x_y_unchecked(-1000., 10., -2000., -10.),
             GridBoundingBox2D::new_min_max(0, 99, 0, 99).unwrap(),
         );
-        let tiling = TilingSpatialGridDefinition::new(grid, TileSize::new_unchecked(16, 16))
-            .with_tile_origin(Some(Coordinate2D::new(-1015., -2015.)));
+        let tiling = TilingSpatialGridDefinition::new(
+            grid,
+            TilingSpecification::new(TileSize::new_unchecked(16, 16)),
+        )
+        .with_tile_origin(Some(Coordinate2D::new(-1015., -2015.)));
 
         assert_coordinate(
             tiling.tiling_geo_transform().origin_coordinate,

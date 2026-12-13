@@ -180,11 +180,21 @@ impl Iterator for TileIdx2DIter {
 #[derive(Debug, Serialize, Deserialize, Clone, Copy, PartialEq)]
 pub struct TilingSpecification {
     pub tile_size: TileSize,
+    /// Where pixel (0, 0) and so tile (0, 0) is anchored; `None` is (0, 0).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tile_origin: Option<Coordinate2D>,
 }
 
 impl TilingSpecification {
     pub fn new(tile_size: TileSize) -> Self {
-        Self { tile_size }
+        Self {
+            tile_size,
+            tile_origin: None,
+        }
+    }
+
+    pub fn tiling_origin_reference(&self) -> Coordinate2D {
+        self.tile_origin.unwrap_or_default()
     }
 }
 
@@ -210,6 +220,7 @@ impl TestDefault for TilingSpecification {
     fn test_default() -> Self {
         Self {
             tile_size: TileSize::default_512(),
+            tile_origin: None,
         }
     }
 }

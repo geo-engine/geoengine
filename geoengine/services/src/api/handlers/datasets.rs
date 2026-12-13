@@ -2053,6 +2053,7 @@ mod tests {
     fn ctx_tiling_spec_600x600() -> TilingSpecification {
         TilingSpecification {
             tile_size: TileSize::new_unchecked(600, 600),
+            tile_origin: None,
         }
     }
 
@@ -3402,6 +3403,7 @@ mod tests {
     fn create_dataset_tiling_specification() -> TilingSpecification {
         TilingSpecification {
             tile_size: TileSize::new_unchecked(600, 600),
+            tile_origin: None,
         }
     }
 

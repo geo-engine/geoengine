@@ -1736,6 +1736,7 @@ mod tests {
     fn test_download_all_metadata_zip_tiling_spec() -> TilingSpecification {
         TilingSpecification {
             tile_size: TileSize::new_unchecked(600, 600),
+            tile_origin: None,
         }
     }
 
@@ -1874,6 +1875,7 @@ mod tests {
     fn dataset_from_processing_graph_task_success_tiling_spec() -> TilingSpecification {
         TilingSpecification {
             tile_size: TileSize::new_unchecked(512, 512),
+            tile_origin: None,
         }
     }
 

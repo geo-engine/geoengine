@@ -2662,6 +2662,7 @@ mod tests {
 
             let tiling_specification = TilingSpecification {
                 tile_size: TileSize::new_unchecked(2, 2),
+                tile_origin: None,
             };
 
             let query_rectangle = RasterQueryRectangle::new(

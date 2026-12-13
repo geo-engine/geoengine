@@ -702,7 +702,7 @@ mod tests {
         GeoTransform, GridBoundingBox2D, GridIdx2D, GridSize, RasterDataType, TileIdx, TileSize,
     };
     use geoengine_datatypes::raster::{RasterPropertiesEntryType, RasterPropertiesKey};
-    use geoengine_datatypes::raster::{TileInformation, TilingStrategy};
+    use geoengine_datatypes::raster::{TileInformation, TilingSpecification, TilingStrategy};
     use geoengine_datatypes::spatial_reference::SpatialReference;
     use geoengine_datatypes::util::Identifier;
     use geoengine_datatypes::util::test::{TestDefault, assert_eq_two_list_of_tiles};
@@ -2905,8 +2905,8 @@ mod tests {
 
         let grid = tile.grid_array.as_masked_grid().expect("should be a grid");
 
-        let tiling_grid =
-            TilingSpatialGridDefinition::new(data_grid, TileSize::new_unchecked(height, width));
+        let tiling_spec = TilingSpecification::new(TileSize::new_unchecked(height, width));
+        let tiling_grid = TilingSpatialGridDefinition::new(data_grid, tiling_spec);
 
         let expected_tile = raster_tile_from_file::<u16>(
             test_data!("raster/grid_blit_valid_only/expected.tif"),
