@@ -282,7 +282,11 @@ impl Default for OpenTelemetryConfig {
 /// Panics if the current executable path cannot be determined, or if the executable has no parent directory, which should not happen under normal circumstances.
 pub fn spawn_ipc_server_process<S, R>(
     worker_config: &WorkerConfig,
-) -> Result<(ChildProcessGuard, IpcSender<S>, IpcReceiver<R>), IpcProcessError> {
+) -> Result<(ChildProcessGuard, IpcSender<S>, IpcReceiver<R>), IpcProcessError>
+where
+    S: for<'de> Deserialize<'de> + Serialize + Send,
+    R: for<'de> Deserialize<'de> + Serialize + Send,
+{
     let (server, token) = ipc::IpcOneShotServer::<(IpcSender<S>, IpcReceiver<R>)>::new()
         .map_err(IpcProcessError::from)?;
 
@@ -295,7 +299,7 @@ pub fn spawn_ipc_server_process<S, R>(
 
     let mut cmd = Command::new(exe_path);
 
-    cmd.arg(token)
+    cmd.arg(&token)
         .arg(&config_json)
         .stderr(std::process::Stdio::inherit())
         // set at `exec`, so they also reach the dynamic loader (`LD_LIBRARY_PATH`) and libraries
@@ -308,10 +312,67 @@ pub fn spawn_ipc_server_process<S, R>(
             .env_remove("LLVM_PROFILE_FILE_NAME");
     }
 
-    let child = cmd.spawn().map_err(IpcProcessError::from)?;
+    let child = ChildProcessGuard {
+        child: cmd.spawn().map_err(IpcProcessError::from)?,
+    };
 
-    let (_rx, channels) = server.accept().map_err(IpcProcessError::from)?;
-    Ok((ChildProcessGuard { child }, channels.0, channels.1))
+    accept_child_channels(server, &token, child, WORKER_CONNECT_TIMEOUT)
+}
+
+/// How long a started worker may take to connect to the server.
+const WORKER_CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// Waits for `child` to connect to `server` and send its channels. Fails, and kills the child, if
+/// it exits or does not connect within `timeout`, since a blocking `accept` would wait forever.
+fn accept_child_channels<S, R>(
+    server: ipc::IpcOneShotServer<(IpcSender<S>, IpcReceiver<R>)>,
+    token: &str,
+    mut child: ChildProcessGuard,
+    timeout: Duration,
+) -> Result<(ChildProcessGuard, IpcSender<S>, IpcReceiver<R>), IpcProcessError>
+where
+    S: for<'de> Deserialize<'de> + Serialize + Send,
+    R: for<'de> Deserialize<'de> + Serialize + Send,
+{
+    let deadline = Instant::now() + timeout;
+    std::thread::scope(|scope| {
+        let accept = scope.spawn(move || server.accept());
+        let failure = loop {
+            if accept.is_finished() {
+                break None;
+            }
+            match child.child.try_wait() {
+                Ok(Some(status)) => {
+                    break Some(format!("worker exited before connecting: {status}"));
+                }
+                Err(e) => break Some(format!("cannot check the worker: {e}")),
+                Ok(None) if Instant::now() >= deadline => {
+                    break Some(format!("worker did not connect within {timeout:?}"));
+                }
+                Ok(None) => std::thread::sleep(Duration::from_millis(20)),
+            }
+        };
+
+        if let Some(msg) = failure {
+            drop(child);
+            // the child is gone, so connect ourselves with dummy channels to end the `accept`
+            if let (Ok((sender, _)), Ok((_, receiver)), Ok(server)) = (
+                ipc::channel::<S>(),
+                ipc::channel::<R>(),
+                IpcSender::connect(token.to_owned()),
+            ) {
+                let _ = server.send((sender, receiver));
+            }
+            let _ = accept.join();
+            return Err(IpcProcessError::IpcOther { msg });
+        }
+
+        let (_rx, channels) = accept
+            .join()
+            .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+            .map_err(IpcProcessError::from)?;
+        Ok((child, channels.0, channels.1))
+    })
 }
 
 /// Creates channels and connects to the IPC server with the given token,
@@ -1355,6 +1416,26 @@ mod tests {
         let recv = receiver.recv().unwrap();
 
         assert_eq!(msg, recv);
+    }
+
+    #[test]
+    fn it_fails_for_a_worker_that_exits_or_never_connects() {
+        for (program, arg) in [("true", None), ("sleep", Some("10"))] {
+            let (server, token) =
+                ipc::IpcOneShotServer::<(IpcSender<()>, IpcReceiver<()>)>::new().unwrap();
+            let child = Command::new(program).args(arg).spawn().unwrap();
+            let start = Instant::now();
+
+            let result = accept_child_channels(
+                server,
+                &token,
+                ChildProcessGuard::from_child(child),
+                Duration::from_millis(200),
+            );
+
+            assert!(matches!(result, Err(IpcProcessError::IpcOther { .. })));
+            assert!(start.elapsed() < Duration::from_secs(5), "{program}");
+        }
     }
 
     #[test]
