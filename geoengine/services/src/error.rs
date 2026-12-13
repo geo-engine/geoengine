@@ -612,6 +612,12 @@ pub enum Error {
     DatasetTileZIndexConflict {
         files: Vec<String>,
     },
+    #[snafu(display(
+        "MD tiles of files `{files:?}` duplicate a tile of the same band, file, group and array"
+    ))]
+    DuplicateMdTiles {
+        files: Vec<String>,
+    },
 }
 
 impl actix_web::error::ResponseError for Error {
