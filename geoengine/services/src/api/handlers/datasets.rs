@@ -239,6 +239,12 @@ pub async fn add_dataset_tiles_handler<C: ApplicationContext>(
         })
         .context(CannotLoadDatasetForAddingTiles)?;
 
+    // checked before any posted file is opened, so a non-owner cannot probe paths
+    db.ensure_permission(dataset_id, Permission::Owner)
+        .await
+        .boxed_context(crate::error::PermissionDb)
+        .context(CannotLoadDatasetForAddingTiles)?;
+
     let dataset = db
         .load_dataset(&dataset_id)
         .await
@@ -532,6 +538,12 @@ pub async fn add_md_dataset_tiles_handler<C: ApplicationContext>(
         .ok_or(error::Error::UnknownDatasetName {
             dataset_name: dataset.to_string(),
         })
+        .context(CannotLoadDatasetForAddingMdTiles)?;
+
+    // checked before any posted file is opened, so a non-owner cannot probe paths
+    db.ensure_permission(dataset_id, Permission::Owner)
+        .await
+        .boxed_context(crate::error::PermissionDb)
         .context(CannotLoadDatasetForAddingMdTiles)?;
 
     let dataset = db
@@ -7017,6 +7029,66 @@ mod tests {
             md_time_steps(&provider, TimeInterval::new_unchecked(day(6), day(7))).await?,
             vec![TimeInterval::new_unchecked(day(6), day(7))]
         );
+
+        Ok(())
+    }
+
+    #[ge_context::test]
+    async fn it_rejects_md_tiles_from_a_non_owner(app_ctx: PostgresContext<NoTls>) -> Result<()> {
+        let (meta_data, tiles) = md_dataset_meta(&gap_rows(), vec![api_band("temperature")]);
+
+        let admin_session = admin_login(&app_ctx).await;
+        let create = CreateDataset {
+            data_path: DataPath::Volume(VolumeName("test_data".to_string())),
+            definition: DatasetDefinition {
+                properties: AddDataset {
+                    name: None,
+                    display_name: "md owner".to_string(),
+                    description: "md owner".to_string(),
+                    source_operator: "MdGdalSource".to_string(),
+                    symbology: None,
+                    provenance: None,
+                    tags: None,
+                },
+                meta_data: meta_data.into(),
+            },
+        };
+        let req = actix_web::test::TestRequest::post()
+            .uri("/dataset")
+            .append_header((header::CONTENT_LENGTH, 0))
+            .append_header((
+                header::AUTHORIZATION,
+                Bearer::new(admin_session.id().to_string()),
+            ))
+            .append_header((header::CONTENT_TYPE, "application/json"))
+            .set_payload(serde_json::to_string(&create)?);
+        let res = send_test_request(req, app_ctx.clone()).await;
+        let DatasetNameResponse { dataset_name } = actix_web::test::read_body_json(res).await;
+
+        // the anonymous role can read the dataset, but does not own it
+        let session = app_ctx.create_anonymous_session().await.unwrap();
+        let tiles = tiles
+            .into_iter()
+            .map(|mut f| {
+                f.params.file_path = Path::new("md").join(f.params.file_path.file_name().unwrap());
+                f
+            })
+            .collect::<Vec<_>>();
+        let req = actix_web::test::TestRequest::post()
+            .uri(&format!("/dataset/{dataset_name}/md-tiles"))
+            .append_header((header::CONTENT_LENGTH, 0))
+            .append_header((header::AUTHORIZATION, Bearer::new(session.id().to_string())))
+            .append_header((header::CONTENT_TYPE, "application/json"))
+            .set_payload(serde_json::to_string(&tiles)?);
+        let res = send_test_request(req, app_ctx.clone()).await;
+
+        crate::api::model::responses::ErrorResponse::assert_eq_message_starts_with(
+            res,
+            400,
+            "CannotLoadDatasetForAddingMdTiles",
+            "Cannot load dataset for adding MD tiles",
+        )
+        .await;
 
         Ok(())
     }
