@@ -1112,11 +1112,11 @@ mod tests {
                     "{at}"
                 );
                 assert_eq!(direct.properties, block.properties, "{at}: properties");
-                // `created` is the time of each query, so only the expiry can match
+                // `created` and `expires` are times of each query, only the TTL can match
                 assert_eq!(
-                    direct.cache_hint.expires(),
-                    block.cache_hint.expires(),
-                    "{at}: cache expiry"
+                    direct.cache_hint.total_ttl_seconds(),
+                    block.cache_hint.total_ttl_seconds(),
+                    "{at}: cache TTL"
                 );
                 let bounds = direct.tile_information().global_pixel_bounds();
                 for row in bounds.y_min()..=bounds.y_max() {
@@ -1281,7 +1281,14 @@ mod tests {
                     .global_geo_transform
                     .origin_coordinate();
                 let shift = |level: f64, full: f64, pixel_size: f64| {
-                    ((level - full) / pixel_size).round() as isize
+                    let pixels = (level - full) / pixel_size;
+                    let shift = pixels.round() as isize;
+                    // both lattices are pixel edges near 0, less than a level pixel apart
+                    assert!(
+                        (pixels - shift as f64).abs() < 1e-9 && shift.abs() < LEVEL,
+                        "{name} {mode:?}: level origin {level} vs full resolution origin {full}"
+                    );
+                    shift
                 };
                 let shift_x = shift(
                     level_origin.x,
