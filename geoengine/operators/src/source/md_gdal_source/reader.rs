@@ -19,7 +19,7 @@ use crate::source::gdal_read::{BlockIo, MdSlice, Picked, pick_from_window};
 use crate::source::gdal_worker_process::process_common::{GdalReadAdvise, GdalReadWindow};
 use crate::source::gdal_worker_process::reader::GdalPoolReader;
 use crate::source::gdal_worker_process::{
-    GdalDatasetParameters, GdalPoolDispatcher, GdalProcessReadResult, GdalReaderMode,
+    GdalPoolDispatcher, GdalProcessReadResult, GdalReaderMode,
 };
 use crate::source::md_gdal_source::{
     MdDatasetFile, MdGdalSourceError, MdLoadingInfo, MdPresentation,
@@ -161,34 +161,38 @@ fn md_file_reads<'a, T: Pixel + GdalType + FromPrimitive + SupportedRasterDataTy
             let slice = Arc::clone(&slice);
             let pick = LevelPick::of(advise, level_factor);
             async move {
-                if let Some(pick) = pick {
-                    return read_picked::<T>(
-                        dataset_params,
-                        &slice,
-                        &pick,
-                        reader,
-                        blocks,
-                        cache_hint,
-                    )
-                    .await;
-                }
+                let (window, picked, read_advise) = match &pick {
+                    Some(pick) => (pick.window, Some(&pick.picked), pick.read_advise),
+                    None => (advise, None, advise),
+                };
                 if let Some(blocks) = blocks
                     && let Some(read) = blocks
-                        .read_md::<T>(dataset_params, &slice, advise, cache_hint)
+                        .read_md::<T>(
+                            dataset_params,
+                            &slice,
+                            window,
+                            picked,
+                            read_advise,
+                            cache_hint,
+                        )
                         .await?
                 {
                     return Ok(read);
                 }
-                Ok(reader
+                let read = reader
                     .read_md_slice_data::<T>(
                         dataset_params.clone(),
-                        advise,
+                        window,
                         slice.group.as_deref(),
                         &slice.array_name,
                         slice.z_index,
                         &slice.axis_mapping,
                     )
-                    .await?)
+                    .await?;
+                Ok(match picked {
+                    Some(picked) => pick_from_window(dataset_params, read, picked, read_advise)?,
+                    None => read,
+                })
             }
         })
         .collect()
@@ -295,47 +299,6 @@ impl LevelPick {
             },
         })
     }
-}
-
-/// Reads `pick` through `blocks` if they can serve it, else its window straight from the workers.
-async fn read_picked<T: Pixel + GdalType + FromPrimitive + SupportedRasterDataType>(
-    params: &GdalDatasetParameters,
-    slice: &MdSlice,
-    pick: &LevelPick,
-    reader: &GdalPoolReader,
-    blocks: Option<&BlockIo>,
-    cache_hint: CacheHint,
-) -> Result<GdalProcessReadResult<T>, MdGdalSourceError> {
-    if let Some(blocks) = blocks
-        && let Some(read) = blocks
-            .read_md_picked::<T>(
-                params,
-                slice,
-                pick.window,
-                &pick.picked,
-                pick.read_advise,
-                cache_hint,
-            )
-            .await?
-    {
-        return Ok(read);
-    }
-    let window = reader
-        .read_md_slice_data::<T>(
-            params.clone(),
-            pick.window,
-            slice.group.as_deref(),
-            &slice.array_name,
-            slice.z_index,
-            &slice.axis_mapping,
-        )
-        .await?;
-    Ok(pick_from_window(
-        params,
-        window,
-        &pick.picked,
-        pick.read_advise,
-    )?)
 }
 
 #[allow(clippy::too_many_arguments)]
