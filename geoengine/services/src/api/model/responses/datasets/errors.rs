@@ -109,14 +109,10 @@ impl fmt::Debug for UpdateDatasetError {
 #[snafu(visibility(pub(crate)))]
 #[snafu(context(suffix(false)))] // disables default `Snafu` suffix
 pub enum AddDatasetTilesError {
-    #[snafu(display("Cannot load dataset for adding tiles"))]
-    CannotLoadDatasetForAddingTiles {
-        source: error::Error,
-    },
+    #[snafu(display("Cannot load dataset for adding tiles: {source}"))]
+    CannotLoadDatasetForAddingTiles { source: error::Error },
     #[snafu(display("Cannot add tiles to dataset: {source}"))]
-    CannotAddTilesToDataset {
-        source: error::Error,
-    },
+    CannotAddTilesToDataset { source: error::Error },
     #[snafu(display("Cannot add tiles to dataset that is not a GdalMultiBand"))]
     DatasetIsNotGdalMultiBand,
     #[snafu(display("Tile file path does not exist: {file_path}"))]
@@ -124,13 +120,14 @@ pub enum AddDatasetTilesError {
         file_path: String,
         absolute_path: String,
     },
+    #[snafu(display("Dataset is missing a data path"))]
     DatasetIsMissingDataPath,
-    TileFilePathNotRelative {
-        file_path: String,
-    },
-    TileFileMustBeExternalPath {
-        file_path: String,
-    },
+    #[snafu(display("Tile file path must be relative to the data path: {file_path}"))]
+    TileFilePathNotRelative { file_path: String },
+    #[snafu(display(
+        "Tile file path of an external dataset must be a remote URL or GDAL VSI path: {file_path}"
+    ))]
+    TileFileMustBeExternalPath { file_path: String },
     CannotOpenTileFile {
         source: geoengine_operators::source::GdalProcessPoolError,
         file_path: String,
