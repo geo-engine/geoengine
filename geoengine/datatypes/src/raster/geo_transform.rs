@@ -19,6 +19,11 @@ pub type GdalGeoTransform = [f64; 6];
 /// pixel edge.
 pub const PIXEL_EDGE_TOLERANCE: f64 = 1e-6;
 
+/// The largest distance, in pixels, of a tile origin from the origin of its grid. Farther, the
+/// float rounding of the distance exceeds [`PIXEL_EDGE_TOLERANCE`], so the nearest pixel edge is
+/// no longer well defined; it also keeps pixel indices far from overflowing.
+pub const MAX_TILE_ORIGIN_PIXELS: f64 = PIXEL_EDGE_TOLERANCE / f64::EPSILON;
+
 /// The `GeoTransform` specifies the relation between pixel coordinates and geographic coordinates.
 /// The pixel sizes are always finite and non-zero, which is enforced by their type.
 /// Usually, the x pixel size is positive and the y pixel size is negative, but upside-down datasets
@@ -340,6 +345,32 @@ impl GeoTransform {
             ),
         ]
         .into()
+    }
+
+    /// A tile origin must be at most [`MAX_TILE_ORIGIN_PIXELS`] pixels from the origin in each axis.
+    ///
+    /// # Errors
+    /// If it is farther or not finite.
+    pub fn ensure_tile_origin_in_range(&self, tile_origin: Coordinate2D) -> Result<()> {
+        let in_range = |value: f64, origin: f64, pixel_size: f64| {
+            ((value - origin) / pixel_size).abs() <= MAX_TILE_ORIGIN_PIXELS
+        };
+        ensure!(
+            in_range(
+                tile_origin.x,
+                self.origin_coordinate.x,
+                self.x_pixel_size().get()
+            ) && in_range(
+                tile_origin.y,
+                self.origin_coordinate.y,
+                self.y_pixel_size().get()
+            ),
+            error::TileOriginOutOfRange {
+                tile_origin,
+                max_pixels: MAX_TILE_ORIGIN_PIXELS,
+            }
+        );
+        Ok(())
     }
 
     pub fn nearest_pixel_edge_coordinate(&self, coordinate: Coordinate2D) -> Coordinate2D {

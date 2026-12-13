@@ -4,7 +4,9 @@ pub use self::data_type::{
     pixel_from_f64_rounded,
 };
 pub use self::empty_grid::{EmptyGrid, EmptyGrid1D, EmptyGrid2D, EmptyGrid3D};
-pub use self::geo_transform::{GdalGeoTransform, GeoTransform, PIXEL_EDGE_TOLERANCE};
+pub use self::geo_transform::{
+    GdalGeoTransform, GeoTransform, MAX_TILE_ORIGIN_PIXELS, PIXEL_EDGE_TOLERANCE,
+};
 pub use self::grid::{
     Grid, Grid1D, Grid2D, Grid3D, GridShape, GridShape1D, GridShape2D, GridShape3D,
 };

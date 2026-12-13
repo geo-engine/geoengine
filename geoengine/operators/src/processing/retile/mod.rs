@@ -63,6 +63,14 @@ impl RasterOperator for ReTile {
             .sources
             .initialize_sources(path.clone(), context)
             .await?;
+        if let Some(tile_origin) = self.params.tile_origin {
+            initialized_source
+                .raster
+                .result_descriptor()
+                .spatial_grid
+                .geo_transform()
+                .ensure_tile_origin_in_range(tile_origin)?;
+        }
 
         Ok(
             InitializedReTile::new(name, path, self.params, initialized_source.raster, context)
@@ -1001,6 +1009,36 @@ mod tests {
                     "{tile_origin:?} {tile_size:?}"
                 );
             }
+        }
+    }
+
+    /// A tile origin too far from the input's grid would overflow the pixel indices: `ReTile`
+    /// rejects it, as one that is not finite.
+    #[tokio::test]
+    async fn it_rejects_a_tile_origin_out_of_range() {
+        let exe_ctx = MockExecutionContext::test_default();
+        for tile_origin in [(1e300, 0.), (0., -1e17), (f64::NAN, 0.)] {
+            let result = ReTile {
+                params: ReTileParams {
+                    tile_size: None,
+                    tile_origin: Some(tile_origin.into()),
+                },
+                sources: SingleRasterSource {
+                    raster: eight_by_eight_source(),
+                },
+            }
+            .typed()
+            .initialize(ProcessingGraphOperatorPath::initialize_root(), &exe_ctx)
+            .await;
+            assert!(
+                matches!(
+                    result,
+                    Err(crate::error::Error::DataType {
+                        source: geoengine_datatypes::error::Error::TileOriginOutOfRange { .. }
+                    })
+                ),
+                "{tile_origin:?}"
+            );
         }
     }
 
