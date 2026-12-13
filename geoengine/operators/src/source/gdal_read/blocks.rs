@@ -18,7 +18,7 @@
 //! pool joins concurrent requests for the file headers that give the levels and block sizes, and
 //! reuses them.
 //!
-//! A z-slice of an MD array is read the same way, as a level of factor 1 whose size comes from
+//! A z-slice of an MD array is read the same way, as a single level whose size comes from
 //! the file's parameters: its units are the whole slice if it is small enough, else virtual
 //! units, since the array's chunks are not known. No header is read for it.
 //!
@@ -75,11 +75,10 @@ pub struct BlockIo {
     remote_only: bool,
 }
 
-/// The part of one level of a file that a read covers at native size.
+/// The part of a level of a file or of an MD slice that a read covers at native size, and the
+/// units and pieces it is read and cached in.
 #[derive(Clone, Copy)]
-struct LevelWindow {
-    /// the level is this many times coarser than the full resolution
-    factor: NonZeroUsize,
+struct UnitWindow {
     /// in the level's pixel space
     window: GridBoundingBox2D,
     /// the level's size, y then x
@@ -127,8 +126,19 @@ pub struct MdSlice {
 /// What a unit is read from: a level of a raster band or a z-slice of an MD array.
 #[derive(Clone)]
 enum UnitSource {
-    Level,
+    /// a level this many times coarser than the full resolution
+    Level(NonZeroUsize),
     Md(Arc<MdSlice>),
+}
+
+impl UnitSource {
+    /// How many times coarser than the full resolution the units are; an MD slice has no levels.
+    fn factor(&self) -> NonZeroUsize {
+        match self {
+            Self::Level(factor) => *factor,
+            Self::Md(_) => NonZeroUsize::MIN,
+        }
+    }
 }
 
 impl BlockIo {
@@ -307,7 +317,7 @@ impl BlockIo {
                     &picked,
                     read_advise,
                     cache_hint,
-                    &UnitSource::Level,
+                    &UnitSource::Level(file_level.factor),
                 )
                 .await;
         }
@@ -318,7 +328,7 @@ impl BlockIo {
             level_window,
             read_advise,
             cache_hint,
-            &UnitSource::Level,
+            &UnitSource::Level(file_level.factor),
         )
         .await
     }
@@ -342,7 +352,7 @@ impl BlockIo {
     where
         T: Pixel + GdalType + FromPrimitive + SupportedRasterDataType,
     {
-        let Some(level_window) = md_level_window(params, read_advise) else {
+        let Some(level_window) = md_unit_window(params, read_advise) else {
             return Ok(None);
         };
         let file = md_file_id(params, slice);
@@ -381,7 +391,7 @@ impl BlockIo {
     where
         T: Pixel + GdalType + FromPrimitive + SupportedRasterDataType,
     {
-        let Some(level_window) = md_level_window(params, window) else {
+        let Some(level_window) = md_unit_window(params, window) else {
             return Ok(None);
         };
         self.read_picked(
@@ -402,7 +412,7 @@ impl BlockIo {
         &self,
         params: &GdalDatasetParameters,
         file: &Arc<str>,
-        level_window: LevelWindow,
+        level_window: UnitWindow,
         read_advise: GdalReadAdvise,
         cache_hint: CacheHint,
         source: &UnitSource,
@@ -460,7 +470,7 @@ impl BlockIo {
         &self,
         params: &GdalDatasetParameters,
         file: &Arc<str>,
-        level_window: &LevelWindow,
+        level_window: &UnitWindow,
         picked: &Picked,
         read_advise: GdalReadAdvise,
         cache_hint: CacheHint,
@@ -522,7 +532,7 @@ impl BlockIo {
         &self,
         params: &GdalDatasetParameters,
         file: &Arc<str>,
-        level_window: &LevelWindow,
+        level_window: &UnitWindow,
         piece: [usize; 2],
         cache_hint: CacheHint,
         source: &UnitSource,
@@ -532,7 +542,7 @@ impl BlockIo {
     {
         match self
             .cache
-            .get_block::<T>(block_key::<T>(file, level_window, piece))
+            .get_block::<T>(block_key::<T>(file, source.factor(), piece))
             .await
         {
             Ok(Some(tile)) => {
@@ -553,7 +563,7 @@ impl BlockIo {
         let this = self.clone();
         let (params, file_id, level_window, source) =
             (params.clone(), file.clone(), *level_window, source.clone());
-        let unit_key = block_key::<T>(file, &level_window, level_window.unit_of(piece));
+        let unit_key = block_key::<T>(file, source.factor(), level_window.unit_of(piece));
         let unit = self
             .cache
             .block_reads()
@@ -577,7 +587,7 @@ impl BlockIo {
         self,
         params: GdalDatasetParameters,
         file: Arc<str>,
-        level_window: LevelWindow,
+        level_window: UnitWindow,
         piece: [usize; 2],
         cache_hint: CacheHint,
         source: UnitSource,
@@ -592,10 +602,11 @@ impl BlockIo {
             bounds_of_target: unit_bounds,
             flip_y: false,
         };
+        let factor = source.factor();
         let read = match source {
-            UnitSource::Level => {
+            UnitSource::Level(factor) => {
                 self.reader
-                    .read_level_data::<T>(params, level_window.factor, read_advise)
+                    .read_level_data::<T>(params, factor, read_advise)
                     .await?
             }
             UnitSource::Md(slice) => {
@@ -629,7 +640,7 @@ impl BlockIo {
                 block_cache_hint(cache_hint, self.min_ttl),
             );
             self.cache
-                .insert_block(block_key::<T>(&file, &level_window, other), tile)
+                .insert_block(block_key::<T>(&file, factor, other), tile)
         });
         for inserted in join_all(inserts).await {
             if let Err(err) = inserted {
@@ -712,7 +723,7 @@ pub(crate) fn pick_from_window<T: Pixel>(
     )
 }
 
-impl LevelWindow {
+impl UnitWindow {
     /// The pieces that intersect `bounds`.
     fn pieces_in(&self, bounds: GridBoundingBox2D) -> impl Iterator<Item = [usize; 2]> + use<> {
         let [piece_y, piece_x] = self.piece_size;
@@ -986,10 +997,10 @@ pub fn file_id(params: &GdalDatasetParameters) -> Arc<str> {
         .into()
 }
 
-fn block_key<T: Pixel>(file: &Arc<str>, level_window: &LevelWindow, block: [usize; 2]) -> BlockKey {
+fn block_key<T: Pixel>(file: &Arc<str>, factor: NonZeroUsize, block: [usize; 2]) -> BlockKey {
     BlockKey {
         file: file.clone(),
-        factor: level_window.factor,
+        factor,
         block,
         data_type: T::TYPE,
     }
@@ -1010,7 +1021,7 @@ fn level_window(
     level: usize,
     factor: NonZeroUsize,
     read_advise: GdalReadAdvise,
-) -> Option<LevelWindow> {
+) -> Option<UnitWindow> {
     let level_layout = info.levels.get(level)?;
     let window = level_read_advise(read_advise, factor)?.gdal_read_widow;
     let (x_min, y_min) = window.gdal_window_start();
@@ -1033,8 +1044,7 @@ fn level_window(
         [VIRTUAL_UNIT_SIZE, VIRTUAL_UNIT_SIZE]
     };
 
-    Some(LevelWindow {
-        factor,
+    Some(UnitWindow {
         window: GridBoundingBox2D::new_min_max(
             y_min as isize,
             y_max as isize,
@@ -1048,12 +1058,11 @@ fn level_window(
     })
 }
 
-/// The window of an MD read in its z-slice, which is `params.width` x `params.height`, as a level
-/// of factor 1. `None` if the read resamples or reaches beyond the slice.
-fn md_level_window(
+/// The window of an MD read in its z-slice, which is `params.width` x `params.height`. `None` if the read resamples or reaches beyond the slice.
+fn md_unit_window(
     params: &GdalDatasetParameters,
     read_advise: GdalReadAdvise,
-) -> Option<LevelWindow> {
+) -> Option<UnitWindow> {
     let window = read_advise.gdal_read_widow;
     let (x_min, y_min) = window.gdal_window_start();
     let (size_x, size_y) = window.gdal_window_size();
@@ -1077,8 +1086,7 @@ fn md_level_window(
         [VIRTUAL_UNIT_SIZE, VIRTUAL_UNIT_SIZE]
     };
 
-    Some(LevelWindow {
-        factor: NonZeroUsize::MIN,
+    Some(UnitWindow {
         window: GridBoundingBox2D::new_min_max(
             y_min as isize,
             y_max as isize,
