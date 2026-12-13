@@ -105,9 +105,6 @@ impl GdalPoolReader {
         read_advise: GdalReadAdvise,
         level_factor: Option<NonZeroUsize>,
     ) -> Result<GdalProcessReadResult<T>, GdalProcessPoolError> {
-        let file_not_found_as_no_data =
-            dataset_params.file_not_found_handling == FileNotFoundHandling::NoData;
-
         // Compute a read_id from request content hash + timestamp.
         // Deduped concurrent reads share the same read_id (leader's timestamp).
         // Re-reads of the same tile later get a different read_id (different timestamp).
@@ -120,28 +117,48 @@ impl GdalPoolReader {
             band = dataset_params.rasterband_channel,
         );
 
+        self.read_pixels(
+            dataset_params,
+            read_id,
+            read_advise,
+            GdalReadKind::Raster { level_factor },
+        )
+        .instrument(span)
+        .await
+    }
+
+    /// Reads `kind` in a worker, flips it as `read_advise` says and returns no data for a
+    /// missing file if the dataset treats it so.
+    async fn read_pixels<T: Pixel + GdalType + FromPrimitive>(
+        &self,
+        dataset_params: GdalDatasetParameters,
+        read_id: String,
+        read_advise: GdalReadAdvise,
+        kind: GdalReadKind,
+    ) -> Result<GdalProcessReadResult<T>, GdalProcessPoolError> {
+        let file_not_found_as_no_data =
+            dataset_params.file_not_found_handling == FileNotFoundHandling::NoData;
+
         let res = self
             .dispatcher()
-            .read_data(IpcChannelMessage::new_request_tile_message(
+            .read_data::<T>(IpcChannelMessage::new_request_tile_message(
                 IpcChannelMessagePayload {
                     dataset_params,
                     read_id: Some(read_id),
                     request: GdalRequest::Read {
                         read_advise,
                         data_type: T::TYPE,
-                        kind: GdalReadKind::Raster { level_factor },
+                        kind,
                     },
                 },
             ))
-            .instrument(span)
             .await;
 
-        let Some(t) = read_result_or_no_data(res, file_not_found_as_no_data)? else {
+        let Some(payload) = read_result_or_no_data(res, file_not_found_as_no_data)? else {
             return Ok(GdalProcessReadResult::FileNotFoundAsNoData);
         };
 
-        // First, convert response to GridAndProperties
-        let GridAndProperties { grid, properties } = t.into();
+        let GridAndProperties { grid, properties } = payload.into();
         let grid = flip_grid_y_if_needed(grid, read_advise.flip_y);
         Ok(GdalProcessReadResult::Grid(Box::new(GridAndProperties {
             grid,
@@ -269,9 +286,6 @@ impl GdalPoolReader {
         axis_mapping: &[MdAxisMapping],
         step: NonZeroUsize,
     ) -> Result<GdalProcessReadResult<T>, GdalProcessPoolError> {
-        let file_not_found_as_no_data =
-            dataset_params.file_not_found_handling == FileNotFoundHandling::NoData;
-
         // extend the read_id with the MD-specific request parts
         let read_id = format!(
             "{}-{}-{array_name}-{z_index}",
@@ -288,39 +302,21 @@ impl GdalPoolReader {
             z_index,
         );
 
-        let request = IpcChannelMessage::new_request_tile_message(IpcChannelMessagePayload {
-            dataset_params,
-            read_id: Some(read_id),
-            request: GdalRequest::Read {
-                read_advise,
-                data_type: T::TYPE,
-                kind: GdalReadKind::MdArray {
-                    group: group.map(str::to_string),
-                    array_name: array_name.to_string(),
-                    z_index,
-                    axis_mapping: axis_mapping.to_vec(),
-                    step,
-                },
-            },
-        });
-
-        let res = self
-            .dispatcher()
-            .read_data::<T>(request)
-            .instrument(span)
-            .await;
-
-        let Some(payload) = read_result_or_no_data(res, file_not_found_as_no_data)? else {
-            return Ok(GdalProcessReadResult::FileNotFoundAsNoData);
-        };
-
         // the worker gathers the slice into the rows and columns of a raster read
-        let GridAndProperties { grid, properties } = payload.into();
-        let grid = flip_grid_y_if_needed(grid, read_advise.flip_y);
-        Ok(GdalProcessReadResult::Grid(Box::new(GridAndProperties {
-            grid,
-            properties,
-        })))
+        self.read_pixels(
+            dataset_params,
+            read_id,
+            read_advise,
+            GdalReadKind::MdArray {
+                group: group.map(str::to_string),
+                array_name: array_name.to_string(),
+                z_index,
+                axis_mapping: axis_mapping.to_vec(),
+                step,
+            },
+        )
+        .instrument(span)
+        .await
     }
 }
 

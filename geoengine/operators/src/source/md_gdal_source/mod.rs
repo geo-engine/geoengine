@@ -789,15 +789,7 @@ mod tests {
         let result_descriptor = RasterResultDescriptor::new(
             geoengine_datatypes::raster::RasterDataType::F32,
             geoengine_datatypes::spatial_reference::SpatialReference::epsg_4326().into(),
-            MdLoadingInfo::new(
-                time_steps.clone(),
-                md_files.clone(),
-                variables.clone(),
-                None,
-                wrap,
-            )
-            .unwrap()
-            .time_descriptor(),
+            MdFileTimes::from_intervals(time_steps.clone()).descriptor,
             SpatialGridDescriptor::source_from_parts(
                 presented,
                 GridBoundingBox2D::new_unchecked([0, 0], [height as isize - 1, width as isize - 1]),
