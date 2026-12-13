@@ -1923,6 +1923,8 @@ where
             .await
             .boxed_context(crate::error::PermissionDb)?;
 
+        lock_dataset_for_tiles(&tx, dataset).await?;
+
         validate_time(&tx, dataset, &tiles).await?;
 
         validate_z_index(&tx, dataset, &tiles).await?;
@@ -1948,6 +1950,8 @@ where
             .await
             .boxed_context(crate::error::PermissionDb)?;
 
+        lock_dataset_for_tiles(&tx, dataset).await?;
+
         validate_md_tiles(&tx, dataset, &tiles).await?;
 
         batch_insert_md_tiles(&tx, dataset, &tiles).await?;
@@ -1958,6 +1962,17 @@ where
 
         Ok(())
     }
+}
+
+/// Serializes tile batches of one dataset, so each validates against the rows the others added
+/// and extends the extents they wrote. Not FOR UPDATE, which conflicts with the tile FKs' KEY SHARE.
+async fn lock_dataset_for_tiles(tx: &Transaction<'_>, dataset: DatasetId) -> Result<()> {
+    tx.execute(
+        "SELECT 1 FROM datasets WHERE id = $1 FOR NO KEY UPDATE",
+        &[&dataset],
+    )
+    .await?;
+    Ok(())
 }
 
 /// Rejects MD tiles that would duplicate an existing row or another tile of the batch.
@@ -2102,7 +2117,6 @@ async fn update_dataset_extents_of(
     extents: impl Iterator<Item = (SpatialPartition2D, TimeInterval)>,
     meta_path: &str,
 ) -> Result<()> {
-    // serializes concurrent batches; not FOR UPDATE, which conflicts with the tile FKs' KEY SHARE
     let row = tx
         .query_one(
             r#"
@@ -2112,8 +2126,7 @@ async fn update_dataset_extents_of(
             FROM
                 datasets
             WHERE
-                id = $1
-            FOR NO KEY UPDATE;
+                id = $1;
             "#,
             &[&dataset],
         )
