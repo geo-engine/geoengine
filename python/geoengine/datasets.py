@@ -742,6 +742,10 @@ def add_md_dataset_tiles(
     `GdalMdMetaData` has a required `axis_mapping`, the role of each array dimension in source
     order. `[Time, Y, X]` reads a 3D `(time, y, x)` array; for a 4D `(time, depth, y, x)` array,
     `[Time, Fixed(index=2), Y, X]` reads depth 2.
+
+    The rows are posted in sequential chunks of about 5 MB of JSON, each with `timeout`.
+    The chunks are not atomic: after a failure the earlier chunks stay added, and posting
+    them again is rejected as duplicates, so retry with the remaining rows only.
     """
     if not isinstance(dataset, DatasetName):
         dataset = DatasetName(dataset)
@@ -750,11 +754,20 @@ def add_md_dataset_tiles(
 
     with geoengine_api_client.ApiClient(session.configuration) as api_client:
         datasets_api = geoengine_api_client.DatasetsApi(api_client)
-        datasets_api.add_md_dataset_tiles_handler(
-            str(dataset),
-            tiles,
-            _request_timeout=timeout,
-        )
+
+        # the server limits a dataset request's JSON to 10 MB by default
+        max_chunk_bytes = 5_000_000
+        chunk: list[geoengine_api_client.AddDatasetMdTile] = []
+        chunk_bytes = 0
+        for tile in tiles:
+            tile_bytes = len(tile.to_json())
+            if chunk and chunk_bytes + tile_bytes > max_chunk_bytes:
+                datasets_api.add_md_dataset_tiles_handler(str(dataset), chunk, _request_timeout=timeout)
+                chunk, chunk_bytes = [], 0
+            chunk.append(tile)
+            chunk_bytes += tile_bytes
+        if chunk:
+            datasets_api.add_md_dataset_tiles_handler(str(dataset), chunk, _request_timeout=timeout)
 
 
 def add_multiband_gdal_source(
