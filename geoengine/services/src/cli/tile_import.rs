@@ -115,6 +115,11 @@ pub struct TileImport {
     /// whether to share the layers with registered and anonymous users
     #[arg(long, value_enum, default_value_t = LayerShareMode::Share)]
     share_layers: LayerShareMode,
+
+    /// Tile size `ROWSxCOLUMNS` (e.g. `1024x1024`) the dataset is read in; default: the server's
+    /// configured tile size
+    #[arg(long, value_parser = super::parse_tile_size)]
+    tile_size: Option<crate::api::model::datatypes::TileSize>,
 }
 
 #[derive(clap::ValueEnum, Clone, Default, Debug, Serialize, PartialEq, Eq)]
@@ -202,6 +207,7 @@ pub async fn tile_import(params: TileImport) -> Result<(), anyhow::Error> {
             &params.local_data_dir,
             &params.volume_name,
             &params.remote_data_dir,
+            params.tile_size,
         )
         .await?;
 
@@ -443,6 +449,7 @@ async fn add_dataset_and_tiles_to_geoengine(
     local_data_dir: &str,
     volume_name: &str,
     remote_data_dir: &str,
+    tile_size: Option<crate::api::model::datatypes::TileSize>,
 ) -> anyhow::Result<Option<String>> {
     // the dataset declares only the overview levels every file has
     let mut result_descriptor = files[0].result_descriptor.clone();
@@ -472,7 +479,7 @@ async fn add_dataset_and_tiles_to_geoengine(
                 r#type: crate::api::model::operators::GdalMultiBandTypeTag::GdalMultiBandTypeTag,
                 result_descriptor: result_descriptor.into(),
                 cache_ttl: None,
-                tile_size: None,
+                tile_size,
             }),
         },
     };
@@ -716,4 +723,84 @@ fn extract_product_from_file(
         height,
         result_descriptor,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use geoengine_datatypes::test_data;
+    use httptest::{
+        Expectation, Server, all_of, matchers::json_decoded, matchers::request, responders,
+    };
+
+    #[tokio::test]
+    async fn it_creates_a_dataset_in_the_tile_size_of_the_import() {
+        let file = test_data!("raster/modis_ndvi/MOD13A2_M_NDVI_2014-01-01.TIFF").to_path_buf();
+        // built by hand: `extract_product_from_file` needs band descriptions, the test files have none
+        let gdal_dataset = GdalDataset::open(&file).unwrap();
+        let result_descriptor = raster_descriptor_from_dataset(&gdal_dataset, 1).unwrap();
+        let (width, height) = gdal_dataset.raster_size();
+        let product = ProductFile {
+            product_name: "MOD13A2_M_NDVI".to_string(),
+            path: file.clone(),
+            time: TimeInstance::from_millis_unchecked(0),
+            geo_transform: GdalGeoTransform::try_from(gdal_dataset.geo_transform().unwrap())
+                .unwrap()
+                .try_into()
+                .unwrap(),
+            spatial_partition: result_descriptor
+                .spatial_grid_descriptor()
+                .spatial_partition(),
+            width,
+            height,
+            result_descriptor,
+        };
+        let local_data_dir = file.parent().unwrap().to_str().unwrap();
+
+        for (tile_size, expected) in [
+            (
+                Some([1024, 2048].try_into().unwrap()),
+                serde_json::json!([1024, 2048]),
+            ),
+            // without a tile size, the dataset is read in the server's default
+            (None, serde_json::Value::Null),
+        ] {
+            let server = Server::run();
+            server.expect(
+                Expectation::matching(all_of![
+                    request::method_path("POST", "/api/dataset"),
+                    request::body(json_decoded(move |value: &serde_json::Value| {
+                        value["definition"]["metaData"]["tileSize"] == expected
+                    })),
+                ])
+                .respond_with(responders::json_encoded(
+                    serde_json::json!({"datasetName": "MOD13A2_M_NDVI"}),
+                )),
+            );
+            server.expect(
+                Expectation::matching(request::method_path(
+                    "POST",
+                    "/api/dataset/MOD13A2_M_NDVI/tiles",
+                ))
+                .respond_with(responders::status_code(200)),
+            );
+
+            let dataset_name = add_dataset_and_tiles_to_geoengine(
+                "session",
+                &reqwest::Client::new(),
+                "MOD13A2_M_NDVI",
+                std::slice::from_ref(&product),
+                86400,
+                server.url_str("/api").trim_end_matches('/'),
+                local_data_dir,
+                "volume",
+                "/remote",
+                tile_size,
+            )
+            .await
+            .unwrap();
+
+            assert_eq!(dataset_name.as_deref(), Some("MOD13A2_M_NDVI"));
+        }
+    }
 }

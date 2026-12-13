@@ -115,6 +115,11 @@ pub struct StacDiscoverMapping {
     /// `datetime_frequency` aggregation and answers in the bucket size it is asked for.
     #[arg(long, default_value_t = false)]
     pub datetime_frequency_aggregation: bool,
+
+    /// Tile size `ROWSxCOLUMNS` (e.g. `1024x1024`) the datasets of the mapping are read in, written
+    /// into the mapping next to their grid; default: the server's configured tile size
+    #[arg(long, value_parser = crate::cli::parse_tile_size)]
+    pub tile_size: Option<crate::api::model::datatypes::TileSize>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
@@ -212,6 +217,7 @@ pub(super) async fn discover_mapping(params: StacDiscoverMapping) -> Result<(), 
         &sample_band_info,
         params.full_projection_grid,
         &params.stac_collection,
+        params.tile_size.map(Into::into),
     );
 
     let provider_def = StacDataProviderDefinition {
@@ -538,6 +544,7 @@ fn build_datasets(
     sample_band_info: &HashMap<PartialDatasetKey, Vec<(String, String)>>,
     full_projection_grid: bool,
     stac_collection: &str,
+    tile_size: Option<TileSize>,
 ) -> Vec<StacProviderDataset> {
     let mut datasets: Vec<StacProviderDataset> = Vec::new();
 
@@ -623,7 +630,7 @@ fn build_datasets(
             projection: info.srs,
             spatial_grid,
             bands,
-            tile_size: None,
+            tile_size,
         });
     }
 
@@ -1294,6 +1301,7 @@ mod tests {
             epsgs: vec![],
             bbox: None,
             full_projection_grid: false,
+            tile_size: None,
             verbose: false,
             time_granularity: TimeGranularity::Days,
             time_step: 1,
@@ -1412,6 +1420,7 @@ mod tests {
             epsgs: vec![],
             bbox: None,
             full_projection_grid: false,
+            tile_size: None,
             verbose: false,
             time_granularity: TimeGranularity::Days,
             time_step: 1,
@@ -1492,17 +1501,25 @@ mod tests {
                 .all(|info| info.geo_transform.is_none())
         );
 
+        let tile_size = Some(TileSize::new_unchecked(1024, 2048));
         let datasets = build_datasets(
             &discovered_datasets,
             &HashMap::new(),
             &sample_band_info,
             false,
             "sentinel-2-l2a",
+            tile_size,
         );
         assert_ne!(datasets, [] as [_; 0]);
         assert!(datasets.iter().all(|dataset| {
             dataset.spatial_grid.geo_transform().origin_coordinate == (0.0, 0.0).into()
         }));
+        // the mapping keeps the tile size next to the grid of each dataset
+        assert!(
+            datasets
+                .iter()
+                .all(|dataset| dataset.tile_size == tile_size)
+        );
     }
 
     #[test]
@@ -1560,6 +1577,7 @@ mod tests {
             &sample_band_info,
             false,
             "clms_wsi_water-cover-duration_europe_laea_100m_yearly_v1",
+            None,
         );
         assert_eq!(datasets.len(), 1);
         assert_eq!(datasets[0].spatial_grid.geo_transform(), expected_transform);
@@ -1816,6 +1834,7 @@ mod tests {
             &sample_band_info,
             false,
             "sentinel-2-l2a",
+            None,
         );
 
         assert_eq!(datasets.len(), 1);
