@@ -7654,18 +7654,12 @@ mod tests {
         );
     }
 
-    /// Stored MD metadata stays raw: `dataset_md_tiles.bbox` and the descriptor keep the file's
-    /// own 0..360° grid and transform, and only the API and the operator present −180..180.
-    #[allow(clippy::float_cmp)]
-    #[allow(clippy::too_many_lines)]
-    #[ge_context::test]
-    async fn it_stores_a_wrapped_md_dataset_raw_and_presents_it(
-        app_ctx: PostgresContext<NoTls>,
-    ) -> Result<()> {
-        let session = admin_login(&app_ctx).await;
-        let ctx = app_ctx.session_context(session);
-        let db = ctx.db();
-
+    /// A `wrap: true` dataset over `md/wrap_0_360_multitile.nc` and its one row, both in the
+    /// file's own 0..360 grid.
+    fn wrapped_md_dataset() -> (
+        crate::datasets::storage::MetaDataDefinition,
+        AddDatasetMdTile,
+    ) {
         let time_steps: Vec<TimeInterval> = (0..2)
             .map(|i| {
                 TimeInterval::new_unchecked(
@@ -7755,7 +7749,71 @@ mod tests {
             None,
         );
 
-        let id_and_name = add_md_dataset(&db, "md wrapped", meta_data.into(), vec![tile]).await?;
+        (meta_data.into(), tile)
+    }
+
+    /// A wrapped dataset takes rows in its stored 0..360 grid through the upload handler.
+    #[ge_context::test]
+    async fn it_adds_md_tiles_to_a_wrapped_dataset(app_ctx: PostgresContext<NoTls>) -> Result<()> {
+        let (meta_data, tile) = wrapped_md_dataset();
+        let session = admin_login(&app_ctx).await;
+
+        let create = CreateDataset {
+            data_path: DataPath::Volume(VolumeName("test_data".to_string())),
+            definition: DatasetDefinition {
+                properties: AddDataset {
+                    name: None,
+                    display_name: "md wrapped upload".to_string(),
+                    description: "md wrapped upload".to_string(),
+                    source_operator: "MdGdalSource".to_string(),
+                    symbology: None,
+                    provenance: None,
+                    tags: None,
+                },
+                meta_data: meta_data.into(),
+            },
+        };
+        let req = actix_web::test::TestRequest::post()
+            .uri("/dataset")
+            .append_header((header::CONTENT_LENGTH, 0))
+            .append_header((header::AUTHORIZATION, Bearer::new(session.id().to_string())))
+            .append_header((header::CONTENT_TYPE, "application/json"))
+            .set_payload(serde_json::to_string(&create)?);
+        let res = send_test_request(req, app_ctx.clone()).await;
+        let DatasetNameResponse { dataset_name } = actix_web::test::read_body_json(res).await;
+
+        let req = actix_web::test::TestRequest::post()
+            .uri(&format!("/dataset/{dataset_name}/md-tiles"))
+            .append_header((header::CONTENT_LENGTH, 0))
+            .append_header((header::AUTHORIZATION, Bearer::new(session.id().to_string())))
+            .append_header((header::CONTENT_TYPE, "application/json"))
+            .set_payload(serde_json::to_string(&vec![tile])?);
+        let res = send_test_request(req, app_ctx.clone()).await;
+        assert_eq!(
+            res.status(),
+            200,
+            "response: {}",
+            String::from_utf8_lossy(&actix_web::test::read_body(res).await)
+        );
+
+        Ok(())
+    }
+
+    /// Stored MD metadata stays raw: `dataset_md_tiles.bbox` and the descriptor keep the file's
+    /// own 0..360° grid and transform, and only the API and the operator present −180..180.
+    #[allow(clippy::float_cmp)]
+    #[allow(clippy::too_many_lines)]
+    #[ge_context::test]
+    async fn it_stores_a_wrapped_md_dataset_raw_and_presents_it(
+        app_ctx: PostgresContext<NoTls>,
+    ) -> Result<()> {
+        let session = admin_login(&app_ctx).await;
+        let ctx = app_ctx.session_context(session);
+        let db = ctx.db();
+
+        let (meta_data, tile) = wrapped_md_dataset();
+
+        let id_and_name = add_md_dataset(&db, "md wrapped", meta_data, vec![tile]).await?;
 
         // the row is stored raw: 0..360 longitudes and the file's own transform
         let conn = db.conn_pool.get().await?;
