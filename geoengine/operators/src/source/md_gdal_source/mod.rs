@@ -1099,7 +1099,36 @@ mod tests {
             }
 
             assert!(!tiles[0].is_empty(), "{name}");
-            assert_eq!(tiles[0], tiles[1], "{name}");
+            assert_eq!(tiles[0].len(), tiles[1].len(), "{name}");
+            // field by field: a whole 512² tile in the message hides what differs, and the
+            // pixels under the mask are no data either way
+            for (direct, block) in tiles[0].iter().zip(&tiles[1]) {
+                let at = format!("{name} tile {:?} at {}", direct.tile_position, direct.time);
+                assert_eq!(direct.time, block.time, "{at}");
+                assert_eq!(direct.tile_position, block.tile_position, "{at}");
+                assert_eq!(direct.band, block.band, "{at}");
+                assert_eq!(
+                    direct.global_geo_transform, block.global_geo_transform,
+                    "{at}"
+                );
+                assert_eq!(direct.properties, block.properties, "{at}: properties");
+                // `created` is the time of each query, so only the expiry can match
+                assert_eq!(
+                    direct.cache_hint.expires(),
+                    block.cache_hint.expires(),
+                    "{at}: cache expiry"
+                );
+                let bounds = direct.tile_information().global_pixel_bounds();
+                for row in bounds.y_min()..=bounds.y_max() {
+                    for col in bounds.x_min()..=bounds.x_max() {
+                        let (direct, block) = (
+                            pixel_at(std::slice::from_ref(direct), row, col),
+                            pixel_at(std::slice::from_ref(block), row, col),
+                        );
+                        assert_eq!(direct, block, "{at}: pixel ({row}, {col})");
+                    }
+                }
+            }
         }
     }
 
@@ -1243,11 +1272,37 @@ mod tests {
                 .await;
                 assert!(!level.is_empty(), "{name} {mode:?}");
 
+                // each lattice has its origin at the pixel edge nearest to 0, so the level's can
+                // be a whole full resolution pixel off the full resolution's (wrapped: -0.125 vs
+                // 0.125), and its pixel `c` then covers full resolution pixels `2c + shift ..`
+                let full_gt = full[0].tile_information().global_geo_transform;
+                let level_origin = level[0]
+                    .tile_information()
+                    .global_geo_transform
+                    .origin_coordinate();
+                let shift = |level: f64, full: f64, pixel_size: f64| {
+                    ((level - full) / pixel_size).round() as isize
+                };
+                let shift_x = shift(
+                    level_origin.x,
+                    full_gt.origin_coordinate().x,
+                    full_gt.x_pixel_size().get(),
+                );
+                let shift_y = shift(
+                    level_origin.y,
+                    full_gt.origin_coordinate().y,
+                    full_gt.y_pixel_size().get(),
+                );
+
                 for row in level_spatial.y_min()..=level_spatial.y_max() {
                     for col in level_spatial.x_min()..=level_spatial.x_max() {
                         assert_eq!(
                             pixel_at(&level, row, col),
-                            pixel_at(&full, LEVEL * row + LEVEL / 2, LEVEL * col + LEVEL / 2),
+                            pixel_at(
+                                &full,
+                                LEVEL * row + LEVEL / 2 + shift_y,
+                                LEVEL * col + LEVEL / 2 + shift_x
+                            ),
                             "{name} {mode:?} at ({row}, {col})"
                         );
                     }
