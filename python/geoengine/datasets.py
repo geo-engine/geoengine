@@ -766,7 +766,7 @@ def add_md_dataset_tiles(
                 chunk, chunk_bytes = [], 0
             chunk.append(tile)
             chunk_bytes += tile_bytes
-        if chunk:
+        if chunk or not tiles:  # an empty list is still posted, so the server checks the dataset
             datasets_api.add_md_dataset_tiles_handler(str(dataset), chunk, _request_timeout=timeout)
 
 
