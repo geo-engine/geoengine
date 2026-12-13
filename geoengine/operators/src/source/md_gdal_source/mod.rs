@@ -1161,7 +1161,6 @@ mod tests {
     #[tokio::test]
     async fn test_query_overview_level_picks_the_center_pixels() {
         use crate::cache::new_raster_cache::{BlockReadMode, NewRasterCacheEnum};
-        const LEVEL: isize = 2;
 
         let cases = [
             (
@@ -1196,74 +1195,76 @@ mod tests {
                 BandSelection::first(),
             )
             .await;
-            let level_spatial = GridBoundingBox2D::new_unchecked(
-                [
-                    spatial.y_min().div_euclid(LEVEL),
-                    spatial.x_min().div_euclid(LEVEL),
-                ],
-                [
-                    spatial.y_max().div_euclid(LEVEL),
-                    spatial.x_max().div_euclid(LEVEL),
-                ],
-            );
-
-            for mode in [BlockReadMode::Off, BlockReadMode::On] {
-                let mut query_ctx = exe_ctx.mock_query_context_test_default();
-                query_ctx.new_raster_cache = Some(Arc::new(
-                    NewRasterCacheEnum::new_lru(100_000_000).with_block_read_mode(mode),
-                ));
-                let level = query_md_level(
-                    &exe_ctx,
-                    &query_ctx,
-                    name.clone(),
-                    level_spatial,
-                    time,
-                    BandSelection::first(),
-                    NonZeroU32::new(LEVEL as u32),
-                )
-                .await;
-                assert!(!level.is_empty(), "{name} {mode:?}");
-
-                // each lattice has its origin at the pixel edge nearest to 0, so the level's can
-                // be a whole full resolution pixel off the full resolution's (wrapped: -0.125 vs
-                // 0.125), and its pixel `c` then covers full resolution pixels `2c + shift ..`
-                let full_gt = full[0].tile_information().global_geo_transform;
-                let level_origin = level[0]
-                    .tile_information()
-                    .global_geo_transform
-                    .origin_coordinate();
-                let shift = |level: f64, full: f64, pixel_size: f64| {
-                    let pixels = (level - full) / pixel_size;
-                    let shift = pixels.round() as isize;
-                    // both lattices are pixel edges near 0, less than a level pixel apart
-                    assert!(
-                        (pixels - shift as f64).abs() < 1e-9 && shift.abs() < LEVEL,
-                        "{name} {mode:?}: level origin {level} vs full resolution origin {full}"
-                    );
-                    shift
-                };
-                let shift_x = shift(
-                    level_origin.x,
-                    full_gt.origin_coordinate().x,
-                    full_gt.x_pixel_size().get(),
-                );
-                let shift_y = shift(
-                    level_origin.y,
-                    full_gt.origin_coordinate().y,
-                    full_gt.y_pixel_size().get(),
+            for factor in [2_isize, 4] {
+                let level_spatial = GridBoundingBox2D::new_unchecked(
+                    [
+                        spatial.y_min().div_euclid(factor),
+                        spatial.x_min().div_euclid(factor),
+                    ],
+                    [
+                        spatial.y_max().div_euclid(factor),
+                        spatial.x_max().div_euclid(factor),
+                    ],
                 );
 
-                for row in level_spatial.y_min()..=level_spatial.y_max() {
-                    for col in level_spatial.x_min()..=level_spatial.x_max() {
-                        assert_eq!(
-                            pixel_at(&level, row, col),
-                            pixel_at(
-                                &full,
-                                LEVEL * row + LEVEL / 2 + shift_y,
-                                LEVEL * col + LEVEL / 2 + shift_x
-                            ),
-                            "{name} {mode:?} at ({row}, {col})"
+                for mode in [BlockReadMode::Off, BlockReadMode::On] {
+                    let mut query_ctx = exe_ctx.mock_query_context_test_default();
+                    query_ctx.new_raster_cache = Some(Arc::new(
+                        NewRasterCacheEnum::new_lru(100_000_000).with_block_read_mode(mode),
+                    ));
+                    let level = query_md_level(
+                        &exe_ctx,
+                        &query_ctx,
+                        name.clone(),
+                        level_spatial,
+                        time,
+                        BandSelection::first(),
+                        NonZeroU32::new(factor as u32),
+                    )
+                    .await;
+                    assert!(!level.is_empty(), "{name} {factor} {mode:?}");
+
+                    // each lattice has its origin at the pixel edge nearest to 0, so the level's
+                    // can be whole full resolution pixels off the full resolution's (wrapped:
+                    // -0.125 vs 0.125), and its pixel `c` covers those from `factor * c + shift`
+                    let full_gt = full[0].tile_information().global_geo_transform;
+                    let level_origin = level[0]
+                        .tile_information()
+                        .global_geo_transform
+                        .origin_coordinate();
+                    let shift = |level: f64, full: f64, pixel_size: f64| {
+                        let pixels = (level - full) / pixel_size;
+                        let shift = pixels.round() as isize;
+                        // both lattices are pixel edges near 0, less than a level pixel apart
+                        assert!(
+                            (pixels - shift as f64).abs() < 1e-9 && shift.abs() < factor,
+                            "{name} {factor} {mode:?}: level origin {level} vs full origin {full}"
                         );
+                        shift
+                    };
+                    let shift_x = shift(
+                        level_origin.x,
+                        full_gt.origin_coordinate().x,
+                        full_gt.x_pixel_size().get(),
+                    );
+                    let shift_y = shift(
+                        level_origin.y,
+                        full_gt.origin_coordinate().y,
+                        full_gt.y_pixel_size().get(),
+                    );
+
+                    for row in level_spatial.y_min()..=level_spatial.y_max() {
+                        for col in level_spatial.x_min()..=level_spatial.x_max() {
+                            assert_eq!(
+                                pixel_at(&level, row, col),
+                                pixel_at(
+                                    &full,
+                                    factor * row + factor / 2 + shift_y,
+                                    factor * col + factor / 2 + shift_x
+                                ),
+                                "{name} {factor} {mode:?} at ({row}, {col})"
+                            );
+                        }
                     }
                 }
             }
