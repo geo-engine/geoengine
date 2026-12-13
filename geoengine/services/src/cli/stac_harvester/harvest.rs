@@ -1530,6 +1530,7 @@ mod tests {
                 TileSize::default_512(),
             ),
             bands: vec![],
+            tile_size: None,
         };
 
         let name = dataset_name_for_harvest(collection, &dataset);
@@ -1757,6 +1758,7 @@ mod tests {
                     asset_title: "Blue - 10m".to_string(),
                     band_name: Some("blue".to_string()),
                 })],
+                tile_size: None,
             }],
             query_timeout_secs: 60,
             page_limit: 10,
@@ -1904,6 +1906,7 @@ mod tests {
                 TileSize::default_512(),
             ),
             bands: vec![],
+            tile_size: None,
         };
 
         // A yearly time dimension, as used for BioIS imperviousness data.

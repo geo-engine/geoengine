@@ -425,6 +425,7 @@ pub(super) fn provider(
             asset_title: "data".to_owned(),
             band_name: None,
         })],
+        tile_size: None,
     };
     let api_url = server.url_str("/").trim_end_matches('/').to_owned();
     let definition = StacDataProviderDefinition {

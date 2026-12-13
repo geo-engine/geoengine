@@ -943,7 +943,8 @@ CREATE TYPE "StacProviderDataset" AS (
     resolution "SpatialResolution",
     projection "SpatialReference",
     spatial_grid "SpatialGridDescriptor",
-    bands "StacProviderDatasetBand" []
+    bands "StacProviderDatasetBand" [],
+    tile_size "TileSize"
 );
 
 CREATE TYPE "StacGrid" AS (

@@ -18,3 +18,6 @@ ADD ATTRIBUTE tile_size "TileSize";
 
 ALTER TYPE "GdalMultiBand"
 ADD ATTRIBUTE tile_size "TileSize";
+
+ALTER TYPE "StacProviderDataset"
+ADD ATTRIBUTE tile_size "TileSize";

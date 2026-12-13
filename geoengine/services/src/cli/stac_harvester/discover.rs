@@ -623,6 +623,7 @@ fn build_datasets(
             projection: info.srs,
             spatial_grid,
             bands,
+            tile_size: None,
         });
     }
 

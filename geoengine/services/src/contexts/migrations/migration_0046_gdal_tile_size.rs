@@ -7,8 +7,8 @@ use async_trait::async_trait;
 use tokio_postgres::Transaction;
 
 /// This migration adds an optional tile size to the meta data of GDAL datasets (static, regular,
-/// NetCDF-CF, list and multi-band). Existing datasets get `NULL`, so they keep using the configured
-/// default tile size.
+/// NetCDF-CF, list and multi-band) and to the datasets of STAC providers. Existing datasets get
+/// `NULL`, so they keep using the configured default tile size.
 pub struct Migration0046GdalTileSize;
 
 #[async_trait]
@@ -111,5 +111,21 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(tile_sizes("zero").await, vec![Some(2048); 5]);
+
+        // the datasets of the STAC provider in the test data
+        let stac_tile_sizes = || async {
+            conn.query(
+                r"SELECT (d.tile_size).x
+                FROM layer_providers,
+                    unnest((definition).stac_data_provider_definition.datasets) AS d",
+                &[],
+            )
+            .await
+            .unwrap()
+            .iter()
+            .map(|row| row.get::<usize, Option<i64>>(0))
+            .collect::<Vec<_>>()
+        };
+        assert_eq!(stac_tile_sizes().await, vec![None; 3]);
     }
 }
