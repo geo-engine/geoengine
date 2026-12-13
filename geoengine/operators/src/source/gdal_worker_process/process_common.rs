@@ -151,13 +151,6 @@ pub enum GdalRequest {
         read_advise: GdalReadAdvise,
         /// We use this to know what type we serialize
         data_type: RasterDataType,
-        /// `None`: read `gdal_read_widow` from the full-resolution band, resampled to
-        /// `read_window_bounds`. `Some(factor)`: read it at one level of the band, at native size
-        /// and without resampling: 1 is the full resolution, `f` the overview of size
-        /// `ceil(size / f)`, see [`RasterInfo::level_of_factor`]. `read_window_bounds` must have
-        /// the window's size. A missing level is an error, never a resampled read.
-        /// MD arrays have no levels: an [`GdalReadKind::MdArray`] read must pass `None`.
-        level_factor: Option<NonZeroUsize>,
         kind: GdalReadKind,
     },
     /// Read a header only, without any pixel data.
@@ -168,7 +161,14 @@ pub enum GdalRequest {
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Hash)]
 pub enum GdalReadKind {
     /// Classic 2D rasterband read (`rasterband_channel` selects the band).
-    Raster,
+    Raster {
+        /// `None`: read `gdal_read_widow` from the full-resolution band, resampled to
+        /// `read_window_bounds`. `Some(factor)`: read it at one level of the band, at native size
+        /// and without resampling: 1 is the full resolution, `f` the overview of size
+        /// `ceil(size / f)`, see [`RasterInfo::level_of_factor`]. `read_window_bounds` must have
+        /// the window's size. A missing level is an error, never a resampled read.
+        level_factor: Option<NonZeroUsize>,
+    },
     /// Multidim array read: read the array `array_name` (in the MD group `group`,
     /// `None` = root group) at the z-slice `z_index` (file-local).
     MdArray {
@@ -209,16 +209,19 @@ impl IpcChannelMessagePayload {
     /// The pixels of the file a read covers, in full-resolution pixels, so that reads of different
     /// levels compare; `None` for header reads.
     pub fn full_resolution_read_bounds(&self) -> Option<GridBoundingBox2D> {
-        let (read_advise, level_factor) = match &self.request {
-            GdalRequest::Read {
-                read_advise,
-                level_factor,
-                ..
-            } => (read_advise, level_factor),
-            GdalRequest::Header(_) => return None,
+        let GdalRequest::Read {
+            read_advise, kind, ..
+        } = &self.request
+        else {
+            return None;
         };
-        // a resampled read (`None`) reads its window from the full resolution
-        let factor = level_factor.map_or(1, |factor| factor.get() as isize);
+        // a resampled read (`None`) and an MD read read their window from the full resolution
+        let factor = match kind {
+            GdalReadKind::Raster {
+                level_factor: Some(factor),
+            } => factor.get() as isize,
+            _ => 1,
+        };
         let (x, y) = read_advise.gdal_read_widow.gdal_window_start();
         let (size_x, size_y) = read_advise.gdal_read_widow.gdal_window_size();
         GridBoundingBox2D::new_min_max(

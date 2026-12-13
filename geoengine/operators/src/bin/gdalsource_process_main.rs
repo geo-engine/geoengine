@@ -1,5 +1,4 @@
 use std::fmt::Display;
-use std::num::NonZeroUsize;
 
 use gdal::raster::GdalType;
 use geoengine_datatypes::raster::Pixel;
@@ -311,13 +310,11 @@ fn handle_request(
         GdalRequest::Read {
             read_advise,
             data_type,
-            level_factor,
             kind,
         } => raster_type_dispatch(
             &dataset_params,
             read_advise,
             data_type,
-            level_factor,
             kind,
             retry,
             dataset_cache,
@@ -352,7 +349,6 @@ fn raster_type_dispatch(
     dataset_params: &GdalDatasetParameters,
     read_advise: GdalReadAdvise,
     data_type: geoengine_datatypes::raster::RasterDataType,
-    level_factor: Option<NonZeroUsize>,
     kind: GdalReadKind,
     retry: Option<RetryProgress>,
     dataset_cache: &mut GdalDatasetHolder,
@@ -364,7 +360,6 @@ fn raster_type_dispatch(
             read_and_send::<$t>(
                 dataset_params,
                 read_advise,
-                level_factor,
                 kind,
                 retry,
                 dataset_cache,
@@ -434,14 +429,13 @@ fn run(token: Token, retry: WorkerRetryConfig) {
 fn read_and_send<T: GdalType + Pixel + FromPrimitive>(
     dataset_params: &GdalDatasetParameters,
     read_advise: GdalReadAdvise,
-    level_factor: Option<NonZeroUsize>,
     kind: GdalReadKind,
     retry: Option<RetryProgress>,
     dataset_cache: &mut GdalDatasetHolder,
     sender: &IpcSender<WorkerResponse>,
 ) -> Result<(), IpcProcessError> {
     let outcome = match kind {
-        GdalReadKind::Raster => map_done(
+        GdalReadKind::Raster { level_factor } => map_done(
             GdalHandling::load_tile_data_resumable::<T>(
                 dataset_cache,
                 dataset_params,
@@ -455,12 +449,6 @@ fn read_and_send<T: GdalType + Pixel + FromPrimitive>(
                     .map_err(Into::into)
             },
         ),
-        // MD arrays have no levels
-        GdalReadKind::MdArray { .. } if level_factor.is_some() => {
-            RetryOutcome::Done(Err(IpcProcessError::IpcOther {
-                msg: "an MD array read cannot read an overview level".to_string(),
-            }))
-        }
         GdalReadKind::MdArray {
             group,
             array_name,

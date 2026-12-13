@@ -1858,8 +1858,7 @@ mod tests {
             request: GdalRequest::Read {
                 read_advise,
                 data_type: RasterDataType::U8,
-                level_factor: None,
-                kind: GdalReadKind::Raster,
+                kind: GdalReadKind::Raster { level_factor: None },
             },
         };
 
@@ -1977,8 +1976,7 @@ mod tests {
             request: GdalRequest::Read {
                 read_advise,
                 data_type: RasterDataType::U8,
-                level_factor: None,
-                kind: GdalReadKind::Raster,
+                kind: GdalReadKind::Raster { level_factor: None },
             },
         };
 
