@@ -5,9 +5,6 @@ use snafu::Snafu;
 #[snafu(visibility(pub(crate)))]
 #[snafu(context(suffix(false)))] // disables default `Snafu` suffix
 pub enum MdGdalSourceError {
-    #[snafu(display("Unsupported MD data request: {message}"))]
-    UnsupportedBandRequest { message: String },
-
     #[snafu(display("Error in the MD GdalSource reading process: {source}"))]
     #[snafu(context(false))]
     GdalProcessPoolError { source: GdalProcessPoolError },

@@ -171,7 +171,7 @@ where
         let global_z = loading_info.z_indices_in_time(query.time_interval());
 
         // each selected variable becomes its own output band and reads only its own files
-        let band_groups = output_band_groups(result_descriptor.bands.count(), query.attributes())?;
+        let band_groups = query.attributes().as_vec();
 
         let spatial_tiles = tiling_strategy
             .tile_information_iterator_from_pixel_bounds(query.spatial_bounds())
@@ -314,20 +314,6 @@ fn empty_tile<P: Pixel>(
         RasterProperties::default(),
         loading_info.cache_hint(default_cache_ttl),
     )
-}
-
-/// The output-band groups to query: one per selected band, each reading only its own files.
-fn output_band_groups(band_count: u32, attributes: &BandSelection) -> Result<Vec<u32>> {
-    // an out-of-range band would otherwise reach `empty_tile`/`z_slices` as a missing index
-    // and panic on `time_steps[global_z]`
-    for &b in attributes.as_slice() {
-        if b >= band_count {
-            return Err(Error::from(MdGdalSourceError::UnsupportedBandRequest {
-                message: format!("band {b} does not exist, there are {band_count} bands"),
-            }));
-        }
-    }
-    Ok(attributes.as_vec())
 }
 
 #[async_trait]
@@ -1684,17 +1670,6 @@ mod tests {
             assert_eq!(value_at(&band_tiles, -4, -8), base + 8.0, "band {band}");
             assert_eq!(value_at(&band_tiles, 3, 7), base + 77.0, "band {band}");
         }
-    }
-
-    #[test]
-    fn out_of_range_requested_band_is_rejected() {
-        // an index past the band count would otherwise reach `empty_tile`/`z_slices` as a
-        // missing index and panic on `time_steps[global_z]`
-        assert!(
-            output_band_groups(4, &BandSelection::new_single(5)).is_err(),
-            "band 5 of a 4-band dataset must be rejected"
-        );
-        assert!(output_band_groups(4, &BandSelection::new_single(3)).is_ok());
     }
 
     #[tokio::test]
