@@ -11,6 +11,7 @@
  * Do not edit the class manually.
  */
 import { TimeStepFromJSON, TimeStepToJSON, } from './TimeStep';
+import { Coordinate2DFromJSON, Coordinate2DToJSON, } from './Coordinate2D';
 import { RasterResultDescriptorFromJSON, RasterResultDescriptorToJSON, } from './RasterResultDescriptor';
 import { GdalDatasetParametersFromJSON, GdalDatasetParametersToJSON, } from './GdalDatasetParameters';
 /**
@@ -58,6 +59,7 @@ export function GdalMetadataNetCdfCfFromJSONTyped(json, ignoreDiscriminator) {
         'bandOffset': json['bandOffset'],
         'cacheTtl': json['cacheTtl'] === undefined ? undefined : json['cacheTtl'] === null ? null : json['cacheTtl'],
         'tileSize': json['tileSize'] === undefined ? undefined : json['tileSize'] === null ? null : json['tileSize'],
+        'tileOrigin': json['tileOrigin'] === undefined ? undefined : json['tileOrigin'] === null ? null : Coordinate2DFromJSON(json['tileOrigin']),
     };
 }
 export function GdalMetadataNetCdfCfToJSON(json) {
@@ -77,5 +79,6 @@ export function GdalMetadataNetCdfCfToJSONTyped(value, ignoreDiscriminator = fal
         'bandOffset': value['bandOffset'],
         'cacheTtl': value['cacheTtl'],
         'tileSize': value['tileSize'],
+        'tileOrigin': Coordinate2DToJSON(value['tileOrigin']),
     };
 }

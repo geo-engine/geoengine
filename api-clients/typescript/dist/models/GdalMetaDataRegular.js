@@ -21,6 +21,7 @@ exports.GdalMetaDataRegularToJSONTyped = GdalMetaDataRegularToJSONTyped;
 const runtime_1 = require("../runtime");
 const TimeStep_1 = require("./TimeStep");
 const TimeInterval_1 = require("./TimeInterval");
+const Coordinate2D_1 = require("./Coordinate2D");
 const GdalSourceTimePlaceholder_1 = require("./GdalSourceTimePlaceholder");
 const RasterResultDescriptor_1 = require("./RasterResultDescriptor");
 const GdalDatasetParameters_1 = require("./GdalDatasetParameters");
@@ -66,6 +67,7 @@ function GdalMetaDataRegularFromJSONTyped(json, ignoreDiscriminator) {
         'step': (0, TimeStep_1.TimeStepFromJSON)(json['step']),
         'cacheTtl': json['cacheTtl'] === undefined ? undefined : json['cacheTtl'] === null ? null : json['cacheTtl'],
         'tileSize': json['tileSize'] === undefined ? undefined : json['tileSize'] === null ? null : json['tileSize'],
+        'tileOrigin': json['tileOrigin'] === undefined ? undefined : json['tileOrigin'] === null ? null : (0, Coordinate2D_1.Coordinate2DFromJSON)(json['tileOrigin']),
     };
 }
 function GdalMetaDataRegularToJSON(json) {
@@ -84,5 +86,6 @@ function GdalMetaDataRegularToJSONTyped(value, ignoreDiscriminator = false) {
         'step': (0, TimeStep_1.TimeStepToJSON)(value['step']),
         'cacheTtl': value['cacheTtl'],
         'tileSize': value['tileSize'],
+        'tileOrigin': (0, Coordinate2D_1.Coordinate2DToJSON)(value['tileOrigin']),
     };
 }

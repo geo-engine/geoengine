@@ -10,6 +10,7 @@ Name | Type
 `resultDescriptor` | [RasterResultDescriptor](RasterResultDescriptor.md)
 `params` | [Array&lt;GdalLoadingInfoTemporalSlice&gt;](GdalLoadingInfoTemporalSlice.md)
 `tileSize` | Array&lt;number&gt;
+`tileOrigin` | [Coordinate2D](Coordinate2D.md)
 
 ## Example
 
@@ -22,6 +23,7 @@ const example = {
   "resultDescriptor": null,
   "params": null,
   "tileSize": null,
+  "tileOrigin": null,
 } satisfies GdalMetaDataList
 
 console.log(example)

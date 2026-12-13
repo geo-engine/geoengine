@@ -12,6 +12,7 @@ Name | Type
 `resultDescriptor` | [RasterResultDescriptor](RasterResultDescriptor.md)
 `cacheTtl` | number
 `tileSize` | Array&lt;number&gt;
+`tileOrigin` | [Coordinate2D](Coordinate2D.md)
 
 ## Example
 
@@ -26,6 +27,7 @@ const example = {
   "resultDescriptor": null,
   "cacheTtl": null,
   "tileSize": null,
+  "tileOrigin": null,
 } satisfies GdalMetaDataStatic
 
 console.log(example)

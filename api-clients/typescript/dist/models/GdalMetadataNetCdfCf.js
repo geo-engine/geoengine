@@ -19,6 +19,7 @@ exports.GdalMetadataNetCdfCfFromJSONTyped = GdalMetadataNetCdfCfFromJSONTyped;
 exports.GdalMetadataNetCdfCfToJSON = GdalMetadataNetCdfCfToJSON;
 exports.GdalMetadataNetCdfCfToJSONTyped = GdalMetadataNetCdfCfToJSONTyped;
 const TimeStep_1 = require("./TimeStep");
+const Coordinate2D_1 = require("./Coordinate2D");
 const RasterResultDescriptor_1 = require("./RasterResultDescriptor");
 const GdalDatasetParameters_1 = require("./GdalDatasetParameters");
 /**
@@ -66,6 +67,7 @@ function GdalMetadataNetCdfCfFromJSONTyped(json, ignoreDiscriminator) {
         'bandOffset': json['bandOffset'],
         'cacheTtl': json['cacheTtl'] === undefined ? undefined : json['cacheTtl'] === null ? null : json['cacheTtl'],
         'tileSize': json['tileSize'] === undefined ? undefined : json['tileSize'] === null ? null : json['tileSize'],
+        'tileOrigin': json['tileOrigin'] === undefined ? undefined : json['tileOrigin'] === null ? null : (0, Coordinate2D_1.Coordinate2DFromJSON)(json['tileOrigin']),
     };
 }
 function GdalMetadataNetCdfCfToJSON(json) {
@@ -85,5 +87,6 @@ function GdalMetadataNetCdfCfToJSONTyped(value, ignoreDiscriminator = false) {
         'bandOffset': value['bandOffset'],
         'cacheTtl': value['cacheTtl'],
         'tileSize': value['tileSize'],
+        'tileOrigin': (0, Coordinate2D_1.Coordinate2DToJSON)(value['tileOrigin']),
     };
 }

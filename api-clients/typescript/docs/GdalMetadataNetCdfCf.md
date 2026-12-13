@@ -16,6 +16,7 @@ Name | Type
 `bandOffset` | number
 `cacheTtl` | number
 `tileSize` | Array&lt;number&gt;
+`tileOrigin` | [Coordinate2D](Coordinate2D.md)
 
 ## Example
 
@@ -33,6 +34,7 @@ const example = {
   "bandOffset": null,
   "cacheTtl": null,
   "tileSize": null,
+  "tileOrigin": null,
 } satisfies GdalMetadataNetCdfCf
 
 console.log(example)

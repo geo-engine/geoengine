@@ -11,6 +11,7 @@
  * Do not edit the class manually.
  */
 import { TimeIntervalFromJSON, TimeIntervalToJSON, } from './TimeInterval';
+import { Coordinate2DFromJSON, Coordinate2DToJSON, } from './Coordinate2D';
 import { RasterResultDescriptorFromJSON, RasterResultDescriptorToJSON, } from './RasterResultDescriptor';
 import { GdalDatasetParametersFromJSON, GdalDatasetParametersToJSON, } from './GdalDatasetParameters';
 /**
@@ -47,6 +48,7 @@ export function GdalMetaDataStaticFromJSONTyped(json, ignoreDiscriminator) {
         'resultDescriptor': RasterResultDescriptorFromJSON(json['resultDescriptor']),
         'cacheTtl': json['cacheTtl'] === undefined ? undefined : json['cacheTtl'] === null ? null : json['cacheTtl'],
         'tileSize': json['tileSize'] === undefined ? undefined : json['tileSize'] === null ? null : json['tileSize'],
+        'tileOrigin': json['tileOrigin'] === undefined ? undefined : json['tileOrigin'] === null ? null : Coordinate2DFromJSON(json['tileOrigin']),
     };
 }
 export function GdalMetaDataStaticToJSON(json) {
@@ -63,5 +65,6 @@ export function GdalMetaDataStaticToJSONTyped(value, ignoreDiscriminator = false
         'resultDescriptor': RasterResultDescriptorToJSON(value['resultDescriptor']),
         'cacheTtl': value['cacheTtl'],
         'tileSize': value['tileSize'],
+        'tileOrigin': Coordinate2DToJSON(value['tileOrigin']),
     };
 }

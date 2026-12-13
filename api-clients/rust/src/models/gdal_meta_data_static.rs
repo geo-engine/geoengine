@@ -22,9 +22,12 @@ pub struct GdalMetaDataStatic {
     pub result_descriptor: Box<models::RasterResultDescriptor>,
     #[serde(rename = "cacheTtl", default, with = "::serde_with::rust::double_option", skip_serializing_if = "Option::is_none")]
     pub cache_ttl: Option<Option<i32>>,
-    /// The dataset's tile size. If absent, the configured default tile size is used. Tiles start at the pixel edge nearest to (0, 0), not at a file's corner, so a tile size equal to the file size does not give one tile per file.
+    /// The dataset's tile size. If absent, the configured default tile size is used. Tiles start at `tileOrigin`, by default not at a file's corner, so a tile size equal to the file size gives one tile per file only with the file's corner as `tileOrigin`.
     #[serde(rename = "tileSize", default, with = "::serde_with::rust::double_option", skip_serializing_if = "Option::is_none")]
     pub tile_size: Option<Option<Vec<i32>>>,
+    /// Where tile (0, 0) is anchored, a pixel edge of the dataset's grid, e.g. the upper left corner of its file: then the tiles start at the file's blocks on every overview level, and match them where the tile size is that level's block size. Coarser levels snap it to their nearest pixel edge. The dataset may grow past it. If absent, the tiles start at the pixel edge nearest to (0, 0).
+    #[serde(rename = "tileOrigin", default, with = "::serde_with::rust::double_option", skip_serializing_if = "Option::is_none")]
+    pub tile_origin: Option<Option<Box<models::Coordinate2D>>>,
 }
 
 impl GdalMetaDataStatic {
@@ -36,6 +39,7 @@ impl GdalMetaDataStatic {
             result_descriptor: Box::new(result_descriptor),
             cache_ttl: None,
             tile_size: None,
+            tile_origin: None,
         }
     }
 }

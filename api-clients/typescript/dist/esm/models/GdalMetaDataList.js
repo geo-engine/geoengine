@@ -10,6 +10,7 @@
  * https://openapi-generator.tech
  * Do not edit the class manually.
  */
+import { Coordinate2DFromJSON, Coordinate2DToJSON, } from './Coordinate2D';
 import { RasterResultDescriptorFromJSON, RasterResultDescriptorToJSON, } from './RasterResultDescriptor';
 import { GdalLoadingInfoTemporalSliceFromJSON, GdalLoadingInfoTemporalSliceToJSON, } from './GdalLoadingInfoTemporalSlice';
 /**
@@ -44,6 +45,7 @@ export function GdalMetaDataListFromJSONTyped(json, ignoreDiscriminator) {
         'resultDescriptor': RasterResultDescriptorFromJSON(json['resultDescriptor']),
         'params': (json['params'].map(GdalLoadingInfoTemporalSliceFromJSON)),
         'tileSize': json['tileSize'] === undefined ? undefined : json['tileSize'] === null ? null : json['tileSize'],
+        'tileOrigin': json['tileOrigin'] === undefined ? undefined : json['tileOrigin'] === null ? null : Coordinate2DFromJSON(json['tileOrigin']),
     };
 }
 export function GdalMetaDataListToJSON(json) {
@@ -58,5 +60,6 @@ export function GdalMetaDataListToJSONTyped(value, ignoreDiscriminator = false) 
         'resultDescriptor': RasterResultDescriptorToJSON(value['resultDescriptor']),
         'params': (value['params'].map(GdalLoadingInfoTemporalSliceToJSON)),
         'tileSize': value['tileSize'],
+        'tileOrigin': Coordinate2DToJSON(value['tileOrigin']),
     };
 }

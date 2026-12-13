@@ -13,6 +13,7 @@
 import { mapValues } from '../runtime';
 import { TimeStepFromJSON, TimeStepToJSON, } from './TimeStep';
 import { TimeIntervalFromJSON, TimeIntervalToJSON, } from './TimeInterval';
+import { Coordinate2DFromJSON, Coordinate2DToJSON, } from './Coordinate2D';
 import { GdalSourceTimePlaceholderFromJSON, GdalSourceTimePlaceholderToJSON, } from './GdalSourceTimePlaceholder';
 import { RasterResultDescriptorFromJSON, RasterResultDescriptorToJSON, } from './RasterResultDescriptor';
 import { GdalDatasetParametersFromJSON, GdalDatasetParametersToJSON, } from './GdalDatasetParameters';
@@ -58,6 +59,7 @@ export function GdalMetaDataRegularFromJSONTyped(json, ignoreDiscriminator) {
         'step': TimeStepFromJSON(json['step']),
         'cacheTtl': json['cacheTtl'] === undefined ? undefined : json['cacheTtl'] === null ? null : json['cacheTtl'],
         'tileSize': json['tileSize'] === undefined ? undefined : json['tileSize'] === null ? null : json['tileSize'],
+        'tileOrigin': json['tileOrigin'] === undefined ? undefined : json['tileOrigin'] === null ? null : Coordinate2DFromJSON(json['tileOrigin']),
     };
 }
 export function GdalMetaDataRegularToJSON(json) {
@@ -76,5 +78,6 @@ export function GdalMetaDataRegularToJSONTyped(value, ignoreDiscriminator = fals
         'step': TimeStepToJSON(value['step']),
         'cacheTtl': value['cacheTtl'],
         'tileSize': value['tileSize'],
+        'tileOrigin': Coordinate2DToJSON(value['tileOrigin']),
     };
 }

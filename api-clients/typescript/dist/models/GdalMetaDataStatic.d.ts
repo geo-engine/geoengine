@@ -9,6 +9,7 @@
  * Do not edit the class manually.
  */
 import type { TimeInterval } from './TimeInterval';
+import type { Coordinate2D } from './Coordinate2D';
 import type { RasterResultDescriptor } from './RasterResultDescriptor';
 import type { GdalDatasetParameters } from './GdalDatasetParameters';
 /**
@@ -39,10 +40,18 @@ export interface GdalMetaDataStatic {
     cacheTtl?: number | null;
     /**
      * The dataset's tile size. If absent, the configured default tile size is used.
-     * Tiles start at the pixel edge nearest to (0, 0), not at a file's corner, so a tile size
-     * equal to the file size does not give one tile per file.
+     * Tiles start at `tileOrigin`, by default not at a file's corner, so a tile size equal to the
+     * file size gives one tile per file only with the file's corner as `tileOrigin`.
      */
     tileSize?: Array<number> | null;
+    /**
+     * Where tile (0, 0) is anchored, a pixel edge of the dataset's grid, e.g. the upper left
+     * corner of its file: then the tiles start at the file's blocks on every overview level, and
+     * match them where the tile size is that level's block size. Coarser levels snap it to their
+     * nearest pixel edge. The dataset may grow past it. If absent, the tiles start at the pixel
+     * edge nearest to (0, 0).
+     */
+    tileOrigin?: Coordinate2D | null;
 }
 /**
  * @export
