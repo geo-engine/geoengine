@@ -1288,7 +1288,7 @@ impl GdalHandling {
             group = ?group,
             array = array_name,
             z_index,
-            window = ?read_advise.bounds_of_target,
+            window = ?read_advise.gdal_read_widow,
         )
         .entered();
         let start = Instant::now();
@@ -1320,6 +1320,16 @@ impl GdalHandling {
             let read_start = Instant::now();
             let data = md_array.read_as::<T>(array_start_index, array_count.clone())?;
             let data = gather_md_slice(data, &array_count, axis_mapping, step);
+            // the server builds its grid from these bounds and would panic on a mismatch
+            if data.len() != read_advise.read_window_bounds.number_of_elements() {
+                return Err(IpcProcessError::IpcOther {
+                    msg: format!(
+                        "MD read of {} values does not fill the bounds {:?} with step {step}",
+                        data.len(),
+                        read_advise.read_window_bounds
+                    ),
+                });
+            }
             tracing::debug!(
                 "GDAL md array read took {:?} for window size ({}, {})",
                 read_start.elapsed(),
