@@ -12,7 +12,7 @@ use crate::source::{
 use crate::util::gdal::add_ndvi_dataset;
 use crate::util::raster_stream_to_geotiff::{
     GdalCompressionNumThreads, GdalGeoTiffDatasetMetadata, GdalGeoTiffOptions,
-    single_timestep_raster_stream_to_geotiff_bytes,
+    raster_stream_to_multiband_geotiff_bytes,
 };
 use crate::util::raster_stream_to_png::raster_stream_to_png_bytes;
 use crate::util::test::AsciiRasterTilesExt;
@@ -1129,14 +1129,17 @@ async fn it_rasterizes_germany() {
         .get_u8()
         .unwrap();
 
-    let bytes = single_timestep_raster_stream_to_geotiff_bytes(
+    let query_ctx = exe_ctx.mock_query_context_test_default();
+    let tiling_specification = query_ctx.tiling_specification();
+    let (bytes, _) = raster_stream_to_multiband_geotiff_bytes(
         processor,
         RasterQueryRectangle::new(
             germany_bounds(),
             TimeInterval::new_unchecked(0, 1),
             BandSelection::first(),
         ),
-        exe_ctx.mock_query_context_test_default(),
+        None,
+        query_ctx,
         GdalGeoTiffDatasetMetadata {
             no_data_value: Some(0.),
             spatial_reference: SpatialReference::epsg_4326(),
@@ -1148,7 +1151,7 @@ async fn it_rasterizes_germany() {
         },
         None,
         Box::pin(futures::future::pending()),
-        (),
+        tiling_specification,
     )
     .await
     .unwrap();
