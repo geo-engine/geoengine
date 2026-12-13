@@ -1437,6 +1437,103 @@ mod tests {
         }
     }
 
+    /// The NDVI with tiles starting at its corner, or 6 pixels off it, gives the map tiles and the
+    /// coverage pixels of the NDVI without, in the `Custom` tile matrix set at its own resolution
+    /// and on the overview level 2× coarser, where no `Warp` re-tiles it.
+    #[ge_context::test]
+    async fn it_renders_the_native_tiles_of_a_dataset_with_a_tile_origin_like_without(
+        app_ctx: PostgresContext<NoTls>,
+    ) {
+        use crate::layers::{
+            layer::AddLayer,
+            listing::LayerCollectionProvider,
+            storage::{INTERNAL_PROVIDER_ID, LayerDb},
+        };
+        use crate::processing_graphs::processing_graph::ProcessingGraph;
+        use crate::util::tests::{add_ndvi_meta_data_to_datasets, admin_login, ndvi_255_symbology};
+        use geoengine_datatypes::primitives::Coordinate2D;
+        use geoengine_operators::engine::{RasterOperator, TypedOperator};
+        use geoengine_operators::source::{GdalSource, GdalSourceParameters};
+        use geoengine_operators::util::gdal::create_ndvi_meta_data;
+
+        let session = admin_login(&app_ctx).await;
+        let db = app_ctx.session_context(session.clone()).db();
+        let root = db.get_root_layer_collection_id().await.unwrap();
+
+        let mut collections = vec![];
+        for (name, tile_origin) in [
+            ("NDVI_plain", None),
+            ("NDVI_anchored", Some(Coordinate2D::new(-180., 90.))),
+            ("NDVI_off", Some(Coordinate2D::new(-179.4, 89.4))),
+        ] {
+            let mut meta_data = create_ndvi_meta_data();
+            meta_data.tile_origin = tile_origin;
+            let (_, data) = add_ndvi_meta_data_to_datasets(&app_ctx, name, meta_data).await;
+            let layer_id = db
+                .add_layer(
+                    AddLayer {
+                        name: name.to_string(),
+                        description: String::new(),
+                        processing_graph: ProcessingGraph {
+                            operator: TypedOperator::Raster(
+                                GdalSource {
+                                    params: GdalSourceParameters::new(data),
+                                }
+                                .typed(),
+                            ),
+                        },
+                        symbology: Some(ndvi_255_symbology()),
+                        properties: vec![],
+                        metadata: Default::default(),
+                    },
+                    &root,
+                )
+                .await
+                .unwrap();
+            collections.push(format!(
+                "/ogc/{INTERNAL_PROVIDER_ID}/{layer_id}/collections/{layer_id}"
+            ));
+        }
+
+        let tms = format!(
+            "/ogc/{INTERNAL_PROVIDER_ID}/{}/tileMatrixSets/{}",
+            collections[0].rsplit('/').next().unwrap(),
+            CustomNativeTMS::TILE_MATRIX_SET_ID
+        );
+        let res = get_tile(&app_ctx, &session, &tms, None).await;
+        let tile_matrices = read_body_json(res).await["tileMatrices"].clone();
+        let native = tile_matrices.as_array().unwrap().last().unwrap().clone();
+        let max_zoom: u32 = native["id"].as_str().unwrap().parse().unwrap();
+
+        for (zoom, row, col) in [(max_zoom, 0, 0), (max_zoom, 1, 2), (max_zoom - 1, 1, 1)] {
+            for kind in ["map", "coverage"] {
+                let mut tiles = vec![];
+                for collection in &collections {
+                    let uri = format!(
+                        "{collection}/{kind}/tiles/{}/{zoom}/{row}/{col}?datetime=2014-04-01T00:00:00Z",
+                        CustomNativeTMS::TILE_MATRIX_SET_ID
+                    );
+                    let res = get_tile(&app_ctx, &session, &uri, None).await;
+                    assert_eq!(res.status(), 200, "{uri}");
+                    tiles.push(actix_web::test::read_body(res).await);
+                }
+                for tile in &tiles[1..] {
+                    if kind == "map" {
+                        assert!(tile == &tiles[0], "{kind} tile {zoom}/{row}/{col}");
+                        continue;
+                    }
+                    // the GeoTIFF's corner, computed from another tile origin, is a float ulp off
+                    let (tile, expected) = (read_geotiff(tile), read_geotiff(&tiles[0]));
+                    assert_eq!(tile.bands, expected.bands, "{kind} tile {zoom}/{row}/{col}");
+                    assert_eq!(tile.valid_pixels, expected.valid_pixels);
+                    for (a, b) in tile.geo_transform.iter().zip(expected.geo_transform) {
+                        assert!((a - b).abs() < 1e-9, "{kind} tile {zoom}/{row}/{col}");
+                    }
+                }
+            }
+        }
+    }
+
     /// The `WebMercatorQuad` tile at `zoom` that contains `(lon, lat)`
     fn web_mercator_quad_tile(zoom: u8, lon: f64, lat: f64) -> (u64, u64) {
         let tiles = f64::from(1_u32 << zoom);

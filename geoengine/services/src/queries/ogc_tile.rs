@@ -22,7 +22,7 @@ use crate::{
 use geoengine_datatypes::{
     error::BoxedResultExt,
     primitives::{BandSelection, CacheHint, RasterQueryRectangle, TimeInterval},
-    raster::{GridBoundingBox2D, GridShape2D, TilingSpatialGridDefinition},
+    raster::{GridBoundingBox2D, GridShape2D},
     util::Identifier,
 };
 use geoengine_operators::{
@@ -370,13 +370,10 @@ pub async fn tile_on_grid<T>(
         .boxed_context(error::InitializingProcessingGraph)?;
 
     let grid_bounds = tms_spec.tile_grid_bbox(
-        &TilingSpatialGridDefinition::new(
-            wrapped
-                .result_descriptor
-                .spatial_grid_descriptor()
-                .spatial_grid_definition(),
-            tiling_specification.tile_size,
-        ),
+        &wrapped
+            .result_descriptor
+            .spatial_grid_descriptor()
+            .tiling_grid_definition(),
         query.tile_matrix,
         query.tile_row,
         query.tile_col,
