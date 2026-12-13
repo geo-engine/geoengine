@@ -12,13 +12,13 @@
  */
 
 import { mapValues } from '../runtime';
-import type { MdGdalSourceParameters } from './MdGdalSourceParameters';
+import type { GdalSourceParameters } from './GdalSourceParameters';
 import {
-    MdGdalSourceParametersFromJSON,
-    MdGdalSourceParametersFromJSONTyped,
-    MdGdalSourceParametersToJSON,
-    MdGdalSourceParametersToJSONTyped,
-} from './MdGdalSourceParameters';
+    GdalSourceParametersFromJSON,
+    GdalSourceParametersFromJSONTyped,
+    GdalSourceParametersToJSON,
+    GdalSourceParametersToJSONTyped,
+} from './GdalSourceParameters';
 
 /**
  * The [`MdGdalSource`] is a source operator that reads multidimensional (netCDF/Zarr) arrays
@@ -40,7 +40,7 @@ export interface MdGdalSource {
     /**
      * 
      */
-    params: MdGdalSourceParameters;
+    params: GdalSourceParameters;
 }
 
 
@@ -75,7 +75,7 @@ export function MdGdalSourceFromJSONTyped(json: any, ignoreDiscriminator: boolea
     return {
         
         'type': json['type'],
-        'params': MdGdalSourceParametersFromJSON(json['params']),
+        'params': GdalSourceParametersFromJSON(json['params']),
     };
 }
 
@@ -91,7 +91,7 @@ export function MdGdalSourceToJSONTyped(value?: MdGdalSource | null, ignoreDiscr
     return {
         
         'type': value['type'],
-        'params': MdGdalSourceParametersToJSON(value['params']),
+        'params': GdalSourceParametersToJSON(value['params']),
     };
 }
 

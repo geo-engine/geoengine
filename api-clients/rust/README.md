@@ -309,7 +309,6 @@ Class | Method | HTTP request | Description
  - [MdAxisMappingOneOf2](docs/MdAxisMappingOneOf2.md)
  - [MdAxisMappingOneOf3](docs/MdAxisMappingOneOf3.md)
  - [MdGdalSource](docs/MdGdalSource.md)
- - [MdGdalSourceParameters](docs/MdGdalSourceParameters.md)
  - [MdVariable](docs/MdVariable.md)
  - [MeanRasterPixelValuesOverTime](docs/MeanRasterPixelValuesOverTime.md)
  - [MeanRasterPixelValuesOverTimeParameters](docs/MeanRasterPixelValuesOverTimeParameters.md)

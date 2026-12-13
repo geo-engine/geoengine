@@ -16,12 +16,12 @@ pub struct MdGdalSource {
     #[serde(rename = "type")]
     pub r#type: Type,
     #[serde(rename = "params")]
-    pub params: Box<models::MdGdalSourceParameters>,
+    pub params: Box<models::GdalSourceParameters>,
 }
 
 impl MdGdalSource {
     /// The [`MdGdalSource`] is a source operator that reads multidimensional (netCDF/Zarr) arrays through GDAL, emitting one 2D raster tile per z slice.  ## Errors  If the given dataset does not exist, is not readable, or the requested bands are not part of the dataset, an error is thrown. 
-    pub fn new(r#type: Type, params: models::MdGdalSourceParameters) -> MdGdalSource {
+    pub fn new(r#type: Type, params: models::GdalSourceParameters) -> MdGdalSource {
         MdGdalSource {
             r#type,
             params: Box::new(params),

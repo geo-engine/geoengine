@@ -18,7 +18,7 @@ exports.MdGdalSourceFromJSON = MdGdalSourceFromJSON;
 exports.MdGdalSourceFromJSONTyped = MdGdalSourceFromJSONTyped;
 exports.MdGdalSourceToJSON = MdGdalSourceToJSON;
 exports.MdGdalSourceToJSONTyped = MdGdalSourceToJSONTyped;
-const MdGdalSourceParameters_1 = require("./MdGdalSourceParameters");
+const GdalSourceParameters_1 = require("./GdalSourceParameters");
 /**
  * @export
  */
@@ -46,7 +46,7 @@ function MdGdalSourceFromJSONTyped(json, ignoreDiscriminator) {
     }
     return {
         'type': json['type'],
-        'params': (0, MdGdalSourceParameters_1.MdGdalSourceParametersFromJSON)(json['params']),
+        'params': (0, GdalSourceParameters_1.GdalSourceParametersFromJSON)(json['params']),
     };
 }
 function MdGdalSourceToJSON(json) {
@@ -58,6 +58,6 @@ function MdGdalSourceToJSONTyped(value, ignoreDiscriminator = false) {
     }
     return {
         'type': value['type'],
-        'params': (0, MdGdalSourceParameters_1.MdGdalSourceParametersToJSON)(value['params']),
+        'params': (0, GdalSourceParameters_1.GdalSourceParametersToJSON)(value['params']),
     };
 }

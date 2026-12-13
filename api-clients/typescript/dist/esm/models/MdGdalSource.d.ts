@@ -8,7 +8,7 @@
  * https://openapi-generator.tech
  * Do not edit the class manually.
  */
-import type { MdGdalSourceParameters } from './MdGdalSourceParameters';
+import type { GdalSourceParameters } from './GdalSourceParameters';
 /**
  * The [`MdGdalSource`] is a source operator that reads multidimensional (netCDF/Zarr) arrays
  * through GDAL, emitting one 2D raster tile per z slice.
@@ -29,7 +29,7 @@ export interface MdGdalSource {
     /**
      *
      */
-    params: MdGdalSourceParameters;
+    params: GdalSourceParameters;
 }
 /**
  * @export

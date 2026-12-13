@@ -215,7 +215,6 @@ __all__ = [
     "MdAxisMappingOneOf2",
     "MdAxisMappingOneOf3",
     "MdGdalSource",
-    "MdGdalSourceParameters",
     "MdVariable",
     "MeanRasterPixelValuesOverTime",
     "MeanRasterPixelValuesOverTimeParameters",
@@ -718,7 +717,6 @@ from geoengine_api_client.models.md_axis_mapping_one_of1 import MdAxisMappingOne
 from geoengine_api_client.models.md_axis_mapping_one_of2 import MdAxisMappingOneOf2 as MdAxisMappingOneOf2
 from geoengine_api_client.models.md_axis_mapping_one_of3 import MdAxisMappingOneOf3 as MdAxisMappingOneOf3
 from geoengine_api_client.models.md_gdal_source import MdGdalSource as MdGdalSource
-from geoengine_api_client.models.md_gdal_source_parameters import MdGdalSourceParameters as MdGdalSourceParameters
 from geoengine_api_client.models.md_variable import MdVariable as MdVariable
 from geoengine_api_client.models.mean_raster_pixel_values_over_time import MeanRasterPixelValuesOverTime as MeanRasterPixelValuesOverTime
 from geoengine_api_client.models.mean_raster_pixel_values_over_time_parameters import MeanRasterPixelValuesOverTimeParameters as MeanRasterPixelValuesOverTimeParameters

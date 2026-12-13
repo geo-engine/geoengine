@@ -8,7 +8,7 @@ The [`MdGdalSource`] is a source operator that reads multidimensional (netCDF/Za
 Name | Type
 ------------ | -------------
 `type` | string
-`params` | [MdGdalSourceParameters](MdGdalSourceParameters.md)
+`params` | [GdalSourceParameters](GdalSourceParameters.md)
 
 ## Example
 

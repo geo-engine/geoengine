@@ -10,7 +10,7 @@
  * https://openapi-generator.tech
  * Do not edit the class manually.
  */
-import { MdGdalSourceParametersFromJSON, MdGdalSourceParametersToJSON, } from './MdGdalSourceParameters';
+import { GdalSourceParametersFromJSON, GdalSourceParametersToJSON, } from './GdalSourceParameters';
 /**
  * @export
  */
@@ -38,7 +38,7 @@ export function MdGdalSourceFromJSONTyped(json, ignoreDiscriminator) {
     }
     return {
         'type': json['type'],
-        'params': MdGdalSourceParametersFromJSON(json['params']),
+        'params': GdalSourceParametersFromJSON(json['params']),
     };
 }
 export function MdGdalSourceToJSON(json) {
@@ -50,6 +50,6 @@ export function MdGdalSourceToJSONTyped(value, ignoreDiscriminator = false) {
     }
     return {
         'type': value['type'],
-        'params': MdGdalSourceParametersToJSON(value['params']),
+        'params': GdalSourceParametersToJSON(value['params']),
     };
 }
