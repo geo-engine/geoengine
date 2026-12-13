@@ -2300,28 +2300,6 @@ mod tests {
             .try_collect::<Vec<_>>()
             .await?;
 
-        // // Write geotiff_bytes to disk
-        // let mut geotiff_bytes = raster_stream_to_geotiff_bytes(
-        //     processor,
-        //     query_rect,
-        //     query_ctx,
-        //     GdalGeoTiffDatasetMetadata {
-        //         no_data_value: Some(0.),
-        //         spatial_reference: SpatialReference::epsg_4326(),
-        //     },
-        //     GdalGeoTiffOptions {
-        //         as_cog: false,
-        //         compression_num_threads: GdalCompressionNumThreads::AllCpus,
-        //         force_big_tiff: false,
-        //     },
-        //     None,
-        //     Box::pin(futures::future::pending()),
-        // )
-        // .await?;
-
-        // std::fs::write("overview_level_2.tif", &geotiff_bytes[0])
-        //     .expect("Failed to write GeoTIFF file");
-
         let expected_tiles = [
             "2025-01-01_global_b0_tile_0.tif",
             "2025-01-01_global_b0_tile_1.tif",
