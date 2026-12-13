@@ -284,8 +284,8 @@ pub fn spawn_ipc_server_process<S, R>(
     worker_config: &WorkerConfig,
 ) -> Result<(ChildProcessGuard, IpcSender<S>, IpcReceiver<R>), IpcProcessError>
 where
-    S: for<'de> Deserialize<'de> + Serialize + Send,
-    R: for<'de> Deserialize<'de> + Serialize + Send,
+    S: for<'de> Deserialize<'de> + Serialize + Send + 'static,
+    R: for<'de> Deserialize<'de> + Serialize + Send + 'static,
 {
     let (server, token) = ipc::IpcOneShotServer::<(IpcSender<S>, IpcReceiver<R>)>::new()
         .map_err(IpcProcessError::from)?;
@@ -331,48 +331,45 @@ fn accept_child_channels<S, R>(
     timeout: Duration,
 ) -> Result<(ChildProcessGuard, IpcSender<S>, IpcReceiver<R>), IpcProcessError>
 where
-    S: for<'de> Deserialize<'de> + Serialize + Send,
-    R: for<'de> Deserialize<'de> + Serialize + Send,
+    S: for<'de> Deserialize<'de> + Serialize + Send + 'static,
+    R: for<'de> Deserialize<'de> + Serialize + Send + 'static,
 {
     let deadline = Instant::now() + timeout;
-    std::thread::scope(|scope| {
-        let accept = scope.spawn(move || server.accept());
-        let failure = loop {
-            if accept.is_finished() {
-                break None;
-            }
-            match child.child.try_wait() {
-                Ok(Some(status)) => {
-                    break Some(format!("worker exited before connecting: {status}"));
-                }
-                Err(e) => break Some(format!("cannot check the worker: {e}")),
-                Ok(None) if Instant::now() >= deadline => {
-                    break Some(format!("worker did not connect within {timeout:?}"));
-                }
-                Ok(None) => std::thread::sleep(Duration::from_millis(20)),
-            }
-        };
-
-        if let Some(msg) = failure {
-            drop(child);
-            // the child is gone, so connect ourselves with dummy channels to end the `accept`
-            if let (Ok((sender, _)), Ok((_, receiver)), Ok(server)) = (
-                ipc::channel::<S>(),
-                ipc::channel::<R>(),
-                IpcSender::connect(token.to_owned()),
-            ) {
-                let _ = server.send((sender, receiver));
-            }
-            let _ = accept.join();
-            return Err(IpcProcessError::IpcOther { msg });
+    let accept = std::thread::spawn(move || server.accept());
+    let failure = loop {
+        if accept.is_finished() {
+            break None;
         }
+        match child.child.try_wait() {
+            Ok(Some(status)) => break Some(format!("worker exited before connecting: {status}")),
+            Err(e) => break Some(format!("cannot check the worker: {e}")),
+            Ok(None) if Instant::now() >= deadline => {
+                break Some(format!("worker did not connect within {timeout:?}"));
+            }
+            Ok(None) => std::thread::sleep(Duration::from_millis(20)),
+        }
+    };
 
-        let (_rx, channels) = accept
-            .join()
-            .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
-            .map_err(IpcProcessError::from)?;
-        Ok((child, channels.0, channels.1))
-    })
+    if let Some(msg) = failure {
+        drop(child);
+        // the child is gone, so connect ourselves with dummy channels to end the `accept`
+        let unblocked = accept.is_finished()
+            || ipc::channel::<S>()
+                .and_then(|(sender, _)| Ok((sender, ipc::channel::<R>()?.1)))
+                .and_then(|pair| Ok((pair, IpcSender::connect(token.to_owned())?)))
+                .is_ok_and(|(pair, server)| server.send(pair).is_ok());
+        // else leave the blocked thread behind rather than block the caller forever
+        if unblocked {
+            let _ = accept.join();
+        }
+        return Err(IpcProcessError::IpcOther { msg });
+    }
+
+    let (_rx, channels) = accept
+        .join()
+        .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+        .map_err(IpcProcessError::from)?;
+    Ok((child, channels.0, channels.1))
 }
 
 /// Creates channels and connects to the IPC server with the given token,
