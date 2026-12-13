@@ -4,6 +4,7 @@ Module for working with datasets and source definitions
 
 from __future__ import annotations
 
+import contextlib
 import json
 import tempfile
 from abc import abstractmethod
@@ -769,7 +770,9 @@ def import_dataset(folder: Path | str, volume: str, path_in_volume: str, timeout
         try:
             datasets_api.add_dataset_tiles_handler(str(dataset_name), tiles, _request_timeout=timeout)
         except Exception:
-            datasets_api.delete_dataset_handler(str(dataset_name), _request_timeout=timeout)
+            # the tile error matters more than a failed rollback
+            with contextlib.suppress(Exception):
+                datasets_api.delete_dataset_handler(str(dataset_name), _request_timeout=timeout)
             raise
 
     return dataset_name
