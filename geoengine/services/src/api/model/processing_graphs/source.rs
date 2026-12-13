@@ -107,16 +107,7 @@ impl TryFrom<MultiBandGdalSource> for OperatorsMultiBandGdalSource {
     }))
 )]
 pub struct MdGdalSource {
-    pub params: MdGdalSourceParameters,
-}
-
-/// Parameters for the [`MdGdalSource`] operator.
-#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, ToSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct MdGdalSourceParameters {
-    /// Dataset name or identifier to be loaded.
-    #[schema(value_type = String, examples("era5-timeseries"))]
-    pub data: NamedData,
+    pub params: GdalSourceParameters,
 }
 
 impl TryFrom<MdGdalSource> for OperatorsMdGdalSource {
@@ -125,9 +116,7 @@ impl TryFrom<MdGdalSource> for OperatorsMdGdalSource {
     fn try_from(value: MdGdalSource) -> Result<Self, Self::Error> {
         Ok(OperatorsMdGdalSource {
             params: OperatorsMdGdalSourceParameters {
-                data: serde_json::from_str::<geoengine_datatypes::dataset::NamedData>(
-                    &serde_json::to_string(&value.params.data)?,
-                )?,
+                data: value.params.data.into(),
                 overview_level: None,
             },
         })
