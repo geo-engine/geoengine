@@ -157,10 +157,15 @@ fn md_file_reads<'a, T: Pixel + GdalType + FromPrimitive + SupportedRasterDataTy
 
     advises
         .into_iter()
-        .map(|advise| {
+        .filter_map(|advise| {
             let slice = Arc::clone(&slice);
             let pick = LevelPick::of(advise, level_factor);
-            async move {
+            // a coarser level only reads windows under the center of one of its pixels: the full
+            // resolution pixels of another window do not fit its grid
+            if pick.is_none() && level_factor > NonZeroUsize::MIN {
+                return None;
+            }
+            Some(async move {
                 let (window, picked, read_advise) = match &pick {
                     Some(pick) => (pick.window, Some(&pick.picked), pick.read_advise),
                     None => (advise, None, advise),
@@ -193,7 +198,7 @@ fn md_file_reads<'a, T: Pixel + GdalType + FromPrimitive + SupportedRasterDataTy
                     Some(picked) => pick_from_window(dataset_params, read, picked, read_advise)?,
                     None => read,
                 })
-            }
+            })
         })
         .collect()
 }
