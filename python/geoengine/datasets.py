@@ -731,14 +731,15 @@ def add_dataset_tiles(dataset: DatasetName | str, tiles: list[MultiBandGdalFileS
 DATASET_MANIFEST_FILE_NAME = "dataset.json"
 
 
-def import_dataset(folder: Path | str, volume: str, path_in_volume: str, timeout: int = 60) -> DatasetName:
+def import_dataset(folder: Path | str, volume: str, path_in_volume: str, timeout: int = 600) -> DatasetName:
     """
     Import a dataset that was created from a processing graph into a volume. Requires an admin session.
 
     Export: copy the dataset's upload folder, which contains its files and a `dataset.json`, to a folder
     inside the volume `volume` of the target Geo Engine, at the relative path `path_in_volume`.
     Import: call this function with that folder. It reads `folder/dataset.json`, creates the dataset on the
-    volume and adds its files as tiles. The server checks every file.
+    volume and adds its files as tiles. The server checks every file, so `timeout` (per request) is generous.
+    If adding the tiles fails, the created dataset is deleted again.
     """
 
     manifest = json.loads((Path(folder) / DATASET_MANIFEST_FILE_NAME).read_text(encoding="utf-8"))
@@ -765,7 +766,11 @@ def import_dataset(folder: Path | str, volume: str, path_in_volume: str, timeout
     with geoengine_api_client.ApiClient(session.configuration) as api_client:
         datasets_api = geoengine_api_client.DatasetsApi(api_client)
         dataset_name = DatasetName.from_response(datasets_api.create_dataset_handler(create, _request_timeout=timeout))
-        datasets_api.add_dataset_tiles_handler(str(dataset_name), tiles, _request_timeout=timeout)
+        try:
+            datasets_api.add_dataset_tiles_handler(str(dataset_name), tiles, _request_timeout=timeout)
+        except Exception:
+            datasets_api.delete_dataset_handler(str(dataset_name), _request_timeout=timeout)
+            raise
 
     return dataset_name
 
