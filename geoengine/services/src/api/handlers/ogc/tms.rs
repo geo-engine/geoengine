@@ -263,7 +263,7 @@ mod tests {
             descriptor
                 .spatial_grid_descriptor()
                 .spatial_grid_definition(),
-            execution_context.tiling_specification().tile_size,
+            execution_context.tiling_specification(),
         );
 
         let tiling_strategy = tiling_grid.generate_data_tiling_strategy();

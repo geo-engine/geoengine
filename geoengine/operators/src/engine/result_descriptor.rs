@@ -11,7 +11,7 @@ use geoengine_datatypes::primitives::{
 };
 use geoengine_datatypes::raster::{
     GeoTransform, GeoTransformAccess, Grid, GridBoundingBox2D, GridShape2D, GridShapeAccess,
-    SpatialGridDefinition, TileSize, TilingSpatialGridDefinition,
+    SpatialGridDefinition, TileSize, TilingSpatialGridDefinition, TilingSpecification,
 };
 use geoengine_datatypes::spatial_reference::CoordinateProjection;
 use geoengine_datatypes::util::ByteSize;
@@ -207,7 +207,11 @@ impl SpatialGridDescriptor {
     }
 
     pub fn tiling_grid_definition(&self) -> TilingSpatialGridDefinition {
-        TilingSpatialGridDefinition::new(self.spatial_grid, self.tile_size)
+        // TODO: we could also store the tiling_origin_reference and then use that directly?
+        TilingSpatialGridDefinition::new(
+            self.spatial_grid,
+            TilingSpecification::new(self.tile_size),
+        )
     }
 
     pub fn is_source(&self) -> bool {
