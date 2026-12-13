@@ -14320,7 +14320,7 @@
       "ReTile": {
         "type": "object",
         "title": "ReTile",
-        "description": "The `ReTile` operator re-tiles raster data onto a different tile grid without resampling.\n\nEach output pixel is the input pixel at the same position (identity). The tile size can be\noverridden via the parameters; by default the tiling specification's tile size is used.\nThe tiles start at the pixel edge nearest to (0, 0), as those of every raster.\n\n## Inputs\n\nThe `ReTile` operator expects exactly one _raster_ input.",
+        "description": "The `ReTile` operator re-tiles raster data onto a different tile grid without resampling.\n\nEach output pixel is the input pixel at the same position (identity). The tile size can be\noverridden via the parameters; by default the tiling specification's tile size is used.\nThe tiles start where those of the input start, or at the pixel edge nearest to `tileOrigin`.\nRe-tiling does not change pixel values, but it costs a copy of the pixels, and a downstream\noperator that needs another tiling, e.g. that of its other inputs, re-tiles again.\n\n## Inputs\n\nThe `ReTile` operator expects exactly one _raster_ input.",
         "required": [
           "type",
           "params",
@@ -14369,6 +14369,17 @@
               {
                 "$ref": "#/components/schemas/TileSize",
                 "description": "Override the output tile size.\nIf `None`, the configured default tile size is used."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "tileOrigin": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Coordinate2D",
+                "description": "Where tile (0, 0) of the output is anchored, in the coordinates of its spatial reference.\nSnapped to the nearest pixel edge of every grid, e.g. of each overview level, so it need\nnot be a pixel edge. If `None`, the output keeps the tile origin of the input."
               },
               {
                 "type": "null"

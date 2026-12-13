@@ -263,12 +263,17 @@ Moves raster tiles onto another tile size without resampling.
 
 ```python
 def __init__(source_operator: RasterOperator,
-             tile_size: tuple[int, int] | None = None)
+             tile_size: tuple[int, int] | None = None,
+             tile_origin: tuple[float, float] | None = None)
 ```
 
 Creates a new ReTile operator.
 
 `tile_size` is given as a `(rows, columns)` tuple.
+`tile_origin` is an `(x, y)` coordinate where the tiles start, snapped to the nearest
+pixel edge; by default the tiles start where those of the input start. Re-tiling does not
+change pixel values, but it costs a copy, and downstream operators with another tiling
+re-tile again.
 
 #### from\_operator\_dict
 

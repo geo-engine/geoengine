@@ -8,6 +8,7 @@ Parameters for the `ReTile` operator.
 Name | Type
 ------------ | -------------
 `tileSize` | Array&lt;number&gt;
+`tileOrigin` | [Coordinate2D](Coordinate2D.md)
 
 ## Example
 
@@ -17,6 +18,7 @@ import type { ReTileParameters } from '@geoengine/api-client'
 // TODO: Update the object below with actual values
 const example = {
   "tileSize": null,
+  "tileOrigin": null,
 } satisfies ReTileParameters
 
 console.log(example)

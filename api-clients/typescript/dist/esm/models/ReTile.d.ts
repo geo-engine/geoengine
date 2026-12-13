@@ -15,7 +15,9 @@ import type { ReTileParameters } from './ReTileParameters';
  *
  * Each output pixel is the input pixel at the same position (identity). The tile size can be
  * overridden via the parameters; by default the tiling specification's tile size is used.
- * The tiles start at the pixel edge nearest to (0, 0), as those of every raster.
+ * The tiles start where those of the input start, or at the pixel edge nearest to `tileOrigin`.
+ * Re-tiling does not change pixel values, but it costs a copy of the pixels, and a downstream
+ * operator that needs another tiling, e.g. that of its other inputs, re-tiles again.
  *
  * ## Inputs
  *

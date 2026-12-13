@@ -37,7 +37,10 @@ class TestReTileParameters(unittest.TestCase):
             return ReTileParameters(
                 tile_size = [
                     64
-                    ]
+                    ],
+                tile_origin = geoengine_api_client.models.coordinate2_d.Coordinate2D(
+                    x = 1.337, 
+                    y = 1.337, )
             )
         else:
             return ReTileParameters(
