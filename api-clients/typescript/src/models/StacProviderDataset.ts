@@ -75,6 +75,11 @@ export interface StacProviderDataset {
      * 
      */
     bands: Array<StacProviderDatasetBand>;
+    /**
+     * The size of the tiles the dataset is read in. If absent, the configured default tile size
+     * is used.
+     */
+    tileSize?: Array<number> | null;
 }
 
 
@@ -110,6 +115,7 @@ export function StacProviderDatasetFromJSONTyped(json: any, ignoreDiscriminator:
         'projection': json['projection'],
         'spatialGrid': SpatialGridDescriptorFromJSON(json['spatialGrid']),
         'bands': ((json['bands'] as Array<any>).map(StacProviderDatasetBandFromJSON)),
+        'tileSize': json['tileSize'] === undefined ? undefined : json['tileSize'] === null ? null : json['tileSize'],
     };
 }
 
@@ -131,6 +137,7 @@ export function StacProviderDatasetToJSONTyped(value?: StacProviderDataset | nul
         'projection': value['projection'],
         'spatialGrid': SpatialGridDescriptorToJSON(value['spatialGrid']),
         'bands': ((value['bands'] as Array<any>).map(StacProviderDatasetBandToJSON)),
+        'tileSize': value['tileSize'],
     };
 }
 

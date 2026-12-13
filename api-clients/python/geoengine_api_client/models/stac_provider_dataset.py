@@ -18,7 +18,8 @@ import re  # noqa: F401
 import json
 
 from pydantic import BaseModel, ConfigDict, Field, StrictStr
-from typing import Any, ClassVar, Dict, List
+from typing import Any, ClassVar, Dict, List, Optional
+from typing_extensions import Annotated
 from geoengine_api_client.models.raster_data_type import RasterDataType
 from geoengine_api_client.models.spatial_grid_descriptor import SpatialGridDescriptor
 from geoengine_api_client.models.spatial_resolution import SpatialResolution
@@ -38,7 +39,8 @@ class StacProviderDataset(BaseModel):
     projection: StrictStr
     spatial_grid: SpatialGridDescriptor = Field(alias="spatialGrid")
     bands: List[StacProviderDatasetBand]
-    __properties: ClassVar[List[str]] = ["name", "description", "dataType", "resolution", "projection", "spatialGrid", "bands"]
+    tile_size: Optional[Annotated[List[Annotated[int, Field(le=4096, strict=True, ge=64)]], Field(min_length=2, max_length=2)]] = Field(default=None, description="The size of the tiles the dataset is read in. If absent, the configured default tile size is used.", alias="tileSize")
+    __properties: ClassVar[List[str]] = ["name", "description", "dataType", "resolution", "projection", "spatialGrid", "bands", "tileSize"]
 
     model_config = ConfigDict(
         validate_by_name=True,
@@ -91,6 +93,11 @@ class StacProviderDataset(BaseModel):
             for _item_bands in self.bands:
                 _items.append(_item_bands.to_dict() if _item_bands is not None else None)
             _dict['bands'] = _items
+        # set to None if tile_size (nullable) is None
+        # and model_fields_set contains the field
+        if self.tile_size is None and "tile_size" in self.model_fields_set:
+            _dict['tileSize'] = None
+
         return _dict
 
     @classmethod
@@ -109,7 +116,8 @@ class StacProviderDataset(BaseModel):
             "resolution": SpatialResolution.from_dict(obj["resolution"]) if obj.get("resolution") is not None else None,
             "projection": obj.get("projection"),
             "spatialGrid": SpatialGridDescriptor.from_dict(obj["spatialGrid"]) if obj.get("spatialGrid") is not None else None,
-            "bands": [StacProviderDatasetBand.from_dict(_item) for _item in obj["bands"]] if obj.get("bands") is not None else None
+            "bands": [StacProviderDatasetBand.from_dict(_item) for _item in obj["bands"]] if obj.get("bands") is not None else None,
+            "tileSize": obj.get("tileSize")
         })
         return _obj
 

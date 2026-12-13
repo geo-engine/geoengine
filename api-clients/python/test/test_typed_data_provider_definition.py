@@ -150,7 +150,8 @@ class TestTypedDataProviderDefinition(unittest.TestCase):
                                         factor = 2, 
                                         asset_band = null, )
                                     ], )
-                            ], )
+                            ], 
+                        tile_size = null, )
                     ],
                 query_timeout_secs = 56,
                 page_limit = 56,
@@ -253,7 +254,8 @@ class TestTypedDataProviderDefinition(unittest.TestCase):
                                         factor = 2, 
                                         asset_band = null, )
                                     ], )
-                            ], )
+                            ], 
+                        tile_size = null, )
                     ],
         )
         """
