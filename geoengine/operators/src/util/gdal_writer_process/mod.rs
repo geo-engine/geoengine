@@ -403,7 +403,7 @@ mod tests {
     }
 
     /// Writes 2 time steps of a 2-band u8 raster: one pixel of t0/b0 is masked, t1/b1 is empty.
-    async fn write(out_dir: &Path, as_cog: bool) -> WrittenRaster {
+    async fn write(out_dir: &Path, as_cog: bool) -> Result<WrittenRaster> {
         let shape = GridShape2D::new_2d(SIZE, SIZE);
         let t0 = TimeInterval::new(0, 10).unwrap();
         let t1 = TimeInterval::new(10, 20).unwrap();
@@ -476,7 +476,6 @@ mod tests {
             (),
         )
         .await
-        .unwrap()
     }
 
     /// Reads a band file as `(values, mask)`.
@@ -495,7 +494,7 @@ mod tests {
     #[tokio::test]
     async fn it_writes_masked_gtiffs_per_time_step_and_band() {
         let dir = tempfile::tempdir().unwrap();
-        let written = write(dir.path(), false).await;
+        let written = write(dir.path(), false).await.unwrap();
 
         assert_eq!(written.files.len(), 2);
         assert!(written.files.iter().all(|(_, paths)| paths.len() == 2));
@@ -532,7 +531,7 @@ mod tests {
     #[tokio::test]
     async fn it_writes_cogs() {
         let dir = tempfile::tempdir().unwrap();
-        let written = write(dir.path(), true).await;
+        let written = write(dir.path(), true).await.unwrap();
 
         let t0 = Dataset::open(&written.files[0].1[0]).unwrap();
         assert_eq!(
@@ -544,6 +543,17 @@ mod tests {
 
         let file_count = std::fs::read_dir(dir.path()).unwrap().count();
         assert_eq!(file_count, 4, "the temporary GTiffs are deleted");
+    }
+
+    #[tokio::test]
+    async fn it_fails_without_hanging_if_the_writer_cannot_create_a_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let result = write(&dir.path().join("missing"), false).await;
+
+        assert!(
+            matches!(result, Err(Error::GdalWriterProcess { .. })),
+            "{result:?}"
+        );
     }
 
     #[test]
