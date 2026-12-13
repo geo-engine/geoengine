@@ -548,11 +548,18 @@ mod tests {
     #[tokio::test]
     async fn it_fails_without_hanging_if_the_writer_cannot_create_a_file() {
         let dir = tempfile::tempdir().unwrap();
-        let result = write(&dir.path().join("missing"), false).await;
+        let missing = dir.path().join("missing");
+        let result =
+            tokio::time::timeout(std::time::Duration::from_secs(30), write(&missing, false))
+                .await
+                .expect("the failing writer must not hang");
 
+        // GDAL names the file it cannot create, which a missing writer binary would not
+        let error = result.unwrap_err();
         assert!(
-            matches!(result, Err(Error::GdalWriterProcess { .. })),
-            "{result:?}"
+            matches!(error, Error::GdalWriterProcess { .. })
+                && error.to_string().contains(missing.to_str().unwrap()),
+            "{error}"
         );
     }
 
