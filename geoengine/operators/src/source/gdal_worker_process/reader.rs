@@ -255,8 +255,7 @@ impl GdalPoolReader {
                     request: GdalRequest::Read {
                         read_advise,
                         data_type: T::TYPE,
-                        level_factor,
-                        kind: GdalReadKind::Raster,
+                        kind: GdalReadKind::Raster { level_factor },
                     },
                 },
             ))
@@ -418,7 +417,6 @@ impl GdalPoolReader {
             request: GdalRequest::Read {
                 read_advise,
                 data_type: T::TYPE,
-                level_factor: None,
                 kind: GdalReadKind::MdArray {
                     group: group.map(str::to_string),
                     array_name: array_name.to_string(),

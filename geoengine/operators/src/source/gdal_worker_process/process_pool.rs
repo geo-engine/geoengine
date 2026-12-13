@@ -2230,7 +2230,6 @@ mod tests {
                     flip_y: true,
                 },
                 data_type: geoengine_datatypes::raster::RasterDataType::F32,
-                level_factor: None,
                 kind: GdalReadKind::MdArray {
                     group: None,
                     array_name: "tasmax".to_string(),
@@ -3341,8 +3340,7 @@ mod tests {
                     flip_y: false,
                 },
                 data_type: RasterDataType::U8,
-                level_factor: None,
-                kind: GdalReadKind::Raster,
+                kind: GdalReadKind::Raster { level_factor: None },
             },
         });
         let req = Box::new(QueuedRequest {
@@ -3954,7 +3952,11 @@ mod tests {
                 [row + size as isize - 1, col + size as isize - 1],
             ),
         );
-        if let GdalRequest::Read { level_factor, .. } = &mut req.request.0.request {
+        if let GdalRequest::Read {
+            kind: GdalReadKind::Raster { level_factor },
+            ..
+        } = &mut req.request.0.request
+        {
             *level_factor = std::num::NonZeroUsize::new(factor);
         }
         (req, rx)
