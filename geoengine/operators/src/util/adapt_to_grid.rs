@@ -357,6 +357,7 @@ mod tests {
                     2 * service_tile_size.axis_size_y(),
                     2 * service_tile_size.axis_size_x(),
                 )),
+                tile_origin: None,
             },
             sources: SingleRasterSource { raster: source },
         }
@@ -990,6 +991,7 @@ mod tests {
         let source = ReTile {
             params: ReTileParams {
                 tile_size: Some(TileSize::new_unchecked(1024, 1024)),
+                tile_origin: None,
             },
             sources: SingleRasterSource {
                 raster: GdalSource {

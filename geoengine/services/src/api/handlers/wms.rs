@@ -1218,6 +1218,7 @@ mod tests {
     /// of an output pixel at an input tile border are summed per tile, as with another tile size,
     /// so a few pixels may differ by one rounding step: measured 1 pixel by 1 at the anchored
     /// border at 24.8°E, none 6 pixels off. A tile origin off its pixel grid is rejected.
+    /// The same holds for a `ReTile` to a tile origin off the pixel grid, which is snapped.
     #[ge_context::test]
     #[allow(clippy::too_many_lines)]
     async fn it_renders_a_dataset_with_a_tile_origin_like_one_without(
@@ -1233,6 +1234,7 @@ mod tests {
 
         let mut ids = vec![];
         let mut dataset_ids = vec![];
+        let mut plain = None;
         for (name, tile_origin) in [
             ("NDVI_plain", None),
             ("NDVI_anchored", Some(Coordinate2D::new(-180., 90.))),
@@ -1246,6 +1248,7 @@ mod tests {
             let (dataset_id, data) =
                 add_ndvi_meta_data_to_datasets(&app_ctx, name, meta_data).await;
             dataset_ids.push(dataset_id);
+            plain.get_or_insert(data.clone());
             ids.push(
                 ctx.db()
                     .register_processing_graph(ProcessingGraph {
@@ -1260,6 +1263,30 @@ mod tests {
                     .unwrap(),
             );
         }
+
+        // re-tiled to a tile origin that is no pixel edge, neither at 0.1° nor at the overview
+        // level 2 (0.2°) that WMS optimizes the graph to
+        ids.push(
+            ctx.db()
+                .register_processing_graph(ProcessingGraph {
+                    operator: TypedOperator::Raster(
+                        geoengine_operators::processing::ReTile {
+                            params: geoengine_operators::processing::ReTileParams {
+                                tile_size: None,
+                                tile_origin: Some(Coordinate2D::new(-179.93, 89.97)),
+                            },
+                            sources: GdalSource {
+                                params: GdalSourceParameters::new(plain.clone().unwrap()),
+                            }
+                            .typed()
+                            .into(),
+                        }
+                        .typed(),
+                    ),
+                })
+                .await
+                .unwrap(),
+        );
 
         let meta_data: Box<
             dyn geoengine_operators::engine::MetaData<

@@ -699,7 +699,9 @@ impl TryFrom<TemporalRasterAggregation> for OperatorsTemporalRasterAggregation {
 ///
 /// Each output pixel is the input pixel at the same position (identity). The tile size can be
 /// overridden via the parameters; by default the tiling specification's tile size is used.
-/// The tiles start at the pixel edge nearest to (0, 0), as those of every raster.
+/// The tiles start where those of the input start, or at the pixel edge nearest to `tileOrigin`.
+/// Re-tiling does not change pixel values, but it costs a copy of the pixels, and a downstream
+/// operator that needs another tiling, e.g. that of its other inputs, re-tiles again.
 ///
 /// ## Inputs
 ///
@@ -732,15 +734,27 @@ pub struct ReTileParameters {
     /// If `None`, the configured default tile size is used.
     #[schema(examples(json!([1024, 1024])))]
     pub tile_size: Option<crate::api::model::datatypes::TileSize>,
+    /// Where tile (0, 0) of the output is anchored, in the coordinates of its spatial reference.
+    /// Snapped to the nearest pixel edge of every grid, e.g. of each overview level, so it need
+    /// not be a pixel edge. If `None`, the output keeps the tile origin of the input.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tile_origin: Option<crate::api::model::datatypes::Coordinate2D>,
 }
 
 impl TryFrom<ReTile> for OperatorsReTile {
     type Error = anyhow::Error;
 
     fn try_from(value: ReTile) -> Result<Self, Self::Error> {
+        if let Some(origin) = value.params.tile_origin {
+            anyhow::ensure!(
+                origin.x.is_finite() && origin.y.is_finite(),
+                "the tile origin of `ReTile` must be finite"
+            );
+        }
         Ok(OperatorsReTile {
             params: OperatorsReTileParameters {
                 tile_size: value.params.tile_size.map(Into::into),
+                tile_origin: value.params.tile_origin.map(Into::into),
             },
             sources: (*value.sources).try_into()?,
         })
@@ -3635,10 +3649,11 @@ mod tests {
 
     #[test]
     fn it_converts_retile_parameters() {
-        let api = ReTile {
+        let retile = |tile_origin: Option<Coordinate2D>| ReTile {
             r#type: Default::default(),
             params: ReTileParameters {
                 tile_size: Some(TileSize::new_unchecked(4, 8).into()),
+                tile_origin,
             },
             sources: Box::new(SingleRasterSource {
                 raster: RasterOperator::GdalSource(GdalSource {
@@ -3650,11 +3665,27 @@ mod tests {
             }),
         };
 
-        let operators = OperatorsReTile::try_from(api).expect("conversion failed");
+        // not a pixel edge: the grid is unknown here, it is snapped when the graph is initialized
+        let operators = OperatorsReTile::try_from(retile(Some(Coordinate2D { x: 0.3, y: -7.7 })))
+            .expect("conversion failed");
 
         assert_eq!(
             operators.params.tile_size,
             Some(TileSize::new_unchecked(4, 8))
+        );
+        assert_eq!(
+            operators.params.tile_origin,
+            Some(geoengine_datatypes::primitives::Coordinate2D::new(
+                0.3, -7.7
+            ))
+        );
+        assert!(
+            OperatorsReTile::try_from(retile(Some(Coordinate2D { x: f64::NAN, y: 0. }))).is_err()
+        );
+        assert!(
+            !serde_json::to_string(&retile(None).params)
+                .unwrap()
+                .contains("tileOrigin")
         );
     }
 

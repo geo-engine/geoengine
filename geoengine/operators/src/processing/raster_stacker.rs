@@ -702,6 +702,7 @@ mod tests {
         let large_tiles = ReTile {
             params: ReTileParams {
                 tile_size: Some(TileSize::new_unchecked(2, 4)),
+                tile_origin: None,
             },
             sources: SingleRasterSource {
                 raster: mock_source(&other_tiles, time),
@@ -783,6 +784,7 @@ mod tests {
             ReTile {
                 params: ReTileParams {
                     tile_size: Some(tile_size),
+                    tile_origin: None,
                 },
                 sources: SingleRasterSource {
                     raster: mock_source(&tiles, time),
@@ -1729,7 +1731,8 @@ mod tests {
     }
 
     /// An input whose tiles start 60 pixels off is re-tiled onto the output's tiles, by whole
-    /// pixels: the stack has the values of the same stack without tile origins.
+    /// pixels: the stack has the values of the same stack without tile origins. So has a stack
+    /// with a `ReTile` to a tile origin off the pixel grid as its second input.
     #[tokio::test]
     async fn it_stacks_inputs_of_other_tile_origins_like_without() {
         use geoengine_datatypes::dataset::{DatasetId, NamedData};
@@ -1746,22 +1749,30 @@ mod tests {
             Box::new(meta_data),
         );
 
+        let gdal = |data: NamedData| {
+            GdalSource {
+                params: GdalSourceParameters::new(data),
+            }
+            .typed()
+        };
+        let retiled = crate::processing::ReTile {
+            params: crate::processing::ReTileParams {
+                tile_size: None,
+                tile_origin: Some(Coordinate2D::new(-174.03, 83.96)),
+            },
+            sources: gdal(ndvi.clone()).into(),
+        }
+        .typed();
+
         let query_ctx = exe_ctx.mock_query_context_test_default();
         let mut stacks = vec![];
-        for second in [ndvi.clone(), anchored] {
+        for second in [gdal(ndvi.clone()), gdal(anchored), retiled] {
             let processor = RasterStacker {
                 params: RasterStackerParams {
                     rename_bands: RenameBands::Default,
                 },
                 sources: MultipleRasterSources {
-                    rasters: [ndvi.clone(), second]
-                        .map(|data| {
-                            GdalSource {
-                                params: GdalSourceParameters::new(data),
-                            }
-                            .typed()
-                        })
-                        .into(),
+                    rasters: vec![gdal(ndvi.clone()), second],
                 },
             }
             .typed()
@@ -1793,17 +1804,19 @@ mod tests {
         }
 
         assert!(stacks[0].iter().any(|tile| !tile.is_empty()));
-        assert_eq!(stacks[0].len(), stacks[1].len());
-        for (a, b) in stacks[0].iter().zip(&stacks[1]) {
-            assert_eq!(
-                (a.time, a.tile_position, a.band, a.global_geo_transform),
-                (b.time, b.tile_position, b.band, b.global_geo_transform)
-            );
-            assert_eq!(
-                a.grid_array, b.grid_array,
-                "{:?} {}",
-                a.tile_position, a.band
-            );
+        for stack in &stacks[1..] {
+            assert_eq!(stacks[0].len(), stack.len());
+            for (a, b) in stacks[0].iter().zip(stack) {
+                assert_eq!(
+                    (a.time, a.tile_position, a.band, a.global_geo_transform),
+                    (b.time, b.tile_position, b.band, b.global_geo_transform)
+                );
+                assert_eq!(
+                    a.grid_array, b.grid_array,
+                    "{:?} {}",
+                    a.tile_position, a.band
+                );
+            }
         }
     }
 }
