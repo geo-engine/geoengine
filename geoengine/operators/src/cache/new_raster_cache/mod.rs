@@ -1211,6 +1211,9 @@ where
         source: BoxRasterQueryProcessor<T>,
         canonic_operator_name: CanonicOperatorName,
     ) -> BoxRasterQueryProcessor<T> {
+        // the same operator can change its tile origin, e.g. when its dataset is updated
+        let canonic_operator_name =
+            canonic_operator_name.with_tile_origin(&source.result_descriptor().spatial_grid);
         Box::new(Self {
             source,
             canonic_operator_name,
@@ -2032,6 +2035,75 @@ mod tests {
             assert!(!tiles.is_empty());
             for tile in tiles {
                 assert_eq!(tile.unwrap().tile_information().tile_size, tile_size);
+            }
+        }
+    }
+
+    /// After the tile origin of the same operator changed, e.g. by an update of its dataset, the
+    /// cache serves no tiles of the old origin, whose pixel indices mean other pixels.
+    #[tokio::test]
+    async fn it_keeps_tiles_of_another_tile_origin_apart() {
+        use crate::mock::MockRasterSourceProcessor;
+        use geoengine_datatypes::primitives::Coordinate2D;
+
+        let bounds = GridBoundingBox2D::new_min_max(0, 3, 0, 3).unwrap();
+        let name = CanonicOperatorName::new(&"same_operator").unwrap();
+        let tile_size = TileSize::new_unchecked(2, 2);
+        let cached = |tile_origin: Option<Coordinate2D>| {
+            let mut result_descriptor = RasterResultDescriptor::with_datatype_and_num_bands(
+                RasterDataType::U8,
+                1,
+                bounds,
+                GeoTransform::test_default(),
+                TimeDescriptor::new_irregular(Some(TimeInterval::default())),
+            );
+            result_descriptor.spatial_grid = result_descriptor
+                .spatial_grid
+                .with_tile_size(tile_size)
+                .with_tile_origin(tile_origin);
+            let geo_transform = result_descriptor
+                .tiling_grid_definition()
+                .tiling_geo_transform();
+            let tile = RasterTile2D::new(
+                TimeInterval::default(),
+                [0, 0].into(),
+                0,
+                geo_transform,
+                geoengine_datatypes::raster::GridOrEmpty::new_empty_shape(tile_size.grid_shape()),
+                CacheHint::max_duration(),
+            );
+            let processor = RasterCacheQueryProcessor::boxed_new(
+                MockRasterSourceProcessor::<u8> {
+                    result_descriptor,
+                    data: vec![tile],
+                    tiling_specification: TilingSpecification::new(tile_size),
+                }
+                .boxed(),
+                name.clone(),
+            );
+            (processor, geo_transform)
+        };
+        let exe_ctx = MockExecutionContext::test_default();
+        let query_ctx = exe_ctx.mock_query_context_test_default();
+
+        for tile_origin in [None, Some(Coordinate2D::new(1., -1.))] {
+            let (processor, geo_transform) = cached(tile_origin);
+            let tiles = processor
+                .query(
+                    RasterQueryRectangle::new(
+                        bounds,
+                        TimeInterval::default(),
+                        BandSelection::first(),
+                    ),
+                    &query_ctx,
+                )
+                .await
+                .unwrap()
+                .collect::<Vec<_>>()
+                .await;
+            assert!(!tiles.is_empty());
+            for tile in tiles {
+                assert_eq!(tile.unwrap().global_geo_transform, geo_transform);
             }
         }
     }

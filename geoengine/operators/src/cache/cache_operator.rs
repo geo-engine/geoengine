@@ -43,11 +43,13 @@ impl InitializedRasterOperator for InitializedCacheOperator<Box<dyn InitializedR
     }
 
     fn query_processor(&self) -> Result<TypedRasterQueryProcessor> {
-        // the same operator can change its tile size, e.g. when its dataset is updated
+        // the same operator can change its tiling, e.g. when its dataset is updated
+        let spatial_grid = &self.source.result_descriptor().spatial_grid;
         let cache_key = self
             .source
             .canonic_name()
-            .with_tile_size(self.source.result_descriptor().spatial_grid.tile_size());
+            .with_tile_size(spatial_grid.tile_size())
+            .with_tile_origin(spatial_grid);
         let processor_result = self.source.query_processor();
         match processor_result {
             Ok(p) => {

@@ -10,8 +10,8 @@ use geoengine_datatypes::{
 
 use super::{
     CreateSpan, ExecutionContext, PlotResultDescriptor, ProcessingGraphOperatorPath,
-    RasterResultDescriptor, TypedPlotOperator, TypedPlotQueryProcessor, TypedRasterOperator,
-    TypedVectorOperator, VectorResultDescriptor,
+    RasterResultDescriptor, SpatialGridDescriptor, TypedPlotOperator, TypedPlotQueryProcessor,
+    TypedRasterOperator, TypedVectorOperator, VectorResultDescriptor,
     query_processor::{TypedRasterQueryProcessor, TypedVectorQueryProcessor},
 };
 
@@ -244,6 +244,22 @@ impl CanonicOperatorName {
     pub fn with_tile_size(mut self, tile_size: TileSize) -> Self {
         let [y, x] = tile_size.into_inner();
         self.0.extend_from_slice(format!("@{y}x{x}").as_bytes());
+        self
+    }
+
+    /// This name for the tiles of `spatial_grid`, for caches that must keep tiles of other tile
+    /// origins apart, e.g. after the tile origin of a dataset changed. Unchanged without a tile origin.
+    #[must_use]
+    pub fn with_tile_origin(mut self, spatial_grid: &SpatialGridDescriptor) -> Self {
+        if spatial_grid.tile_origin().is_some() {
+            // where the tiles start, not the coordinate before snapping it to the grid
+            let origin = spatial_grid
+                .tiling_grid_definition()
+                .tiling_geo_transform()
+                .origin_coordinate;
+            self.0
+                .extend_from_slice(format!("@{},{}", origin.x, origin.y).as_bytes());
+        }
         self
     }
 }
