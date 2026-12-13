@@ -184,7 +184,7 @@ impl fmt::Debug for AddDatasetTilesError {
 #[snafu(visibility(pub(crate)))]
 #[snafu(context(suffix(false)))] // disables default `Snafu` suffix
 pub enum AddDatasetMdTilesError {
-    #[snafu(display("Cannot load dataset for adding MD tiles"))]
+    #[snafu(display("Cannot load dataset for adding MD tiles: {source}"))]
     CannotLoadDatasetForAddingMdTiles { source: error::Error },
     #[snafu(display("Cannot add MD tiles to dataset: {source}"))]
     CannotAddMdTilesToDataset { source: error::Error },
@@ -192,49 +192,66 @@ pub enum AddDatasetMdTilesError {
     DatasetIsNotMdGdal,
     #[snafu(display("Dataset is missing a data path"))]
     MdDatasetIsMissingDataPath,
-    /// the file path failed one of the shared tile path checks
+    #[snafu(display("MD tile '{file_path}' has an invalid file path: {source}"))]
     InvalidMdTileFile {
         source: AddDatasetTilesError,
         file_path: String,
     },
+    #[snafu(display("MD tile '{file_path}' cannot be opened: {source}"))]
     CannotOpenMdTileFile {
         source: geoengine_operators::error::Error,
         file_path: String,
     },
+    #[snafu(display(
+        "MD tile '{file_path}' declares band {found}, but the dataset has {band_count} bands"
+    ))]
     MdTileBandDoesNotExist {
         band_count: u32,
         found: u32,
         file_path: String,
     },
+    #[snafu(display(
+        "MD tile '{file_path}' has the geo transform {found:?}, but the dataset declares {expected:?}"
+    ))]
     MdTileGeoTransformMismatch {
         expected: geoengine_datatypes::raster::GeoTransform,
         found: geoengine_datatypes::raster::GeoTransform,
         file_path: String,
     },
-    /// the file's grid cannot be presented with the dataset's `wrap` setting
+    #[snafu(display(
+        "MD tile '{file_path}' cannot be presented with the dataset's wrap setting: {message}"
+    ))]
     MdTileUnpresentable { message: String, file_path: String },
-    /// the array's z size disagrees with the declared time axis
+    #[snafu(display(
+        "MD tile '{file_path}' declares {expected} time steps, but its array has {found} z slices"
+    ))]
     MdTileSliceCountMismatch {
         expected: usize,
         found: usize,
         file_path: String,
     },
-    /// the declared per-dimension mapping is invalid for the array
+    #[snafu(display("MD tile '{file_path}' has an invalid axis mapping: {details}"))]
     MdTileAxisMappingInvalid { details: String, file_path: String },
-    /// the array's (x, y) size disagrees with the row's declared grid
+    #[snafu(display(
+        "MD tile '{file_path}' declares an (x, y) size of {declared:?}, but its array has {found:?}"
+    ))]
     MdTileArraySizeMismatch {
         declared: (usize, usize),
         found: (usize, usize),
         file_path: String,
     },
-    /// the row's geo transform does not put the cell centres on the file's coordinates
+    #[snafu(display(
+        "MD tile '{file_path}' expects {expected} on the {axis} axis, but the file has {found}"
+    ))]
     MdTileCoordinateMismatch {
         axis: String,
         expected: String,
         found: String,
         file_path: String,
     },
-    /// the array declares a CRS that contradicts the dataset's
+    #[snafu(display(
+        "MD tile '{file_path}' declares the CRS {found}, but the dataset declares {declared}"
+    ))]
     MdTileCrsMismatch {
         declared: String,
         found: String,
