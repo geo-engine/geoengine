@@ -116,6 +116,17 @@ impl ChildProcessGuard {
     }
 }
 
+impl ChildProcessGuard {
+    /// Waits up to `timeout` for the child to exit on its own, so the guard only kills a stuck child.
+    /// Blocks the calling thread.
+    pub fn wait_for_exit(&mut self, timeout: Duration) {
+        let deadline = Instant::now() + timeout;
+        while matches!(self.child.try_wait(), Ok(None)) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+}
+
 impl Drop for ChildProcessGuard {
     fn drop(&mut self) {
         // Forcefully kill the process when the guard is dropped

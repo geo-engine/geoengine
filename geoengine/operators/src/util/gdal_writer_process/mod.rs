@@ -34,6 +34,7 @@ use serde::{Deserialize, Serialize};
 use snafu::ResultExt;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
+use std::time::Duration;
 
 /// Session parameters of one writer process.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -249,7 +250,7 @@ where
     worker_config.logging.filename_prefix =
         format!("{}-writer", worker_config.logging.filename_prefix);
     // the guard kills the writer when this future is dropped, which also ends the bridge thread
-    let (_writer_guard, sender, receiver) = spawn_blocking(move || {
+    let (mut writer_guard, sender, receiver) = spawn_blocking(move || {
         spawn_ipc_process::<WriterRequest, WriterResponse>(gdalwriter_path(), &worker_config)
     })
     .await
@@ -352,6 +353,11 @@ where
             query_abort_trigger,
         )
         .await?;
+
+    // the writer exits after its reply; give it time to do so cleanly before the guard kills it
+    spawn_blocking(move || writer_guard.wait_for_exit(Duration::from_secs(5)))
+        .await
+        .context(error::TokioJoin)?;
 
     Ok(WrittenRaster {
         files,
