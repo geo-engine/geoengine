@@ -1016,7 +1016,9 @@ mod tests {
     /// rejects it, as one that is not finite.
     #[tokio::test]
     async fn it_rejects_a_tile_origin_out_of_range() {
-        let exe_ctx = MockExecutionContext::test_default();
+        let exe_ctx = MockExecutionContext::new_with_tiling_spec(TilingSpecification::new(
+            TileSize::new_unchecked(4, 4),
+        ));
         for tile_origin in [(1e300, 0.), (0., -1e17), (f64::NAN, 0.)] {
             let result = ReTile {
                 params: ReTileParams {
@@ -1037,7 +1039,8 @@ mod tests {
                         source: geoengine_datatypes::error::Error::TileOriginOutOfRange { .. }
                     })
                 ),
-                "{tile_origin:?}"
+                "{tile_origin:?} {:?}",
+                result.as_ref().err()
             );
         }
     }
