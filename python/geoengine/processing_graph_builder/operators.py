@@ -456,18 +456,25 @@ class ReTile(RasterOperator):
 
     source: RasterOperator
     tile_size: tuple[int, int] | None
+    tile_origin: tuple[float, float] | None
 
     def __init__(
         self,
         source_operator: RasterOperator,
         tile_size: tuple[int, int] | None = None,
+        tile_origin: tuple[float, float] | None = None,
     ):
         """Creates a new ReTile operator.
 
         ``tile_size`` is given as a ``(rows, columns)`` tuple.
+        ``tile_origin`` is an ``(x, y)`` coordinate where the tiles start, snapped to the nearest
+        pixel edge; by default the tiles start where those of the input start. Re-tiling does not
+        change pixel values, but it costs a copy, and downstream operators with another tiling
+        re-tile again.
         """
         self.source = source_operator
         self.tile_size = tile_size
+        self.tile_origin = tile_origin
 
     def name(self) -> str:
         return "ReTile"
@@ -476,6 +483,8 @@ class ReTile(RasterOperator):
         params: dict[str, Any] = {}
         if self.tile_size is not None:
             params["tileSize"] = [self.tile_size[0], self.tile_size[1]]
+        if self.tile_origin is not None:
+            params["tileOrigin"] = {"x": self.tile_origin[0], "y": self.tile_origin[1]}
 
         return {
             "type": self.name(),
@@ -495,8 +504,11 @@ class ReTile(RasterOperator):
         tile_size = None
         if params.get("tileSize") is not None:
             tile_size = (int(params["tileSize"][0]), int(params["tileSize"][1]))
+        tile_origin = None
+        if params.get("tileOrigin") is not None:
+            tile_origin = (float(params["tileOrigin"]["x"]), float(params["tileOrigin"]["y"]))
 
-        return ReTile(source_operator=source, tile_size=tile_size)
+        return ReTile(source_operator=source, tile_size=tile_size, tile_origin=tile_origin)
 
 
 class ColumnNames:
