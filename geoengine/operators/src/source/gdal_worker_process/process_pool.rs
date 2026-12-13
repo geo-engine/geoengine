@@ -2204,6 +2204,7 @@ mod tests {
                         super::super::process_common::MdAxisMapping::Y,
                         super::super::process_common::MdAxisMapping::X,
                     ],
+                    step: NonZeroUsize::MIN,
                 },
             },
         })

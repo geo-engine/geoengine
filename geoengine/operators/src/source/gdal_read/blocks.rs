@@ -45,9 +45,7 @@ use futures::stream::FuturesUnordered;
 use gdal::raster::GdalType;
 use geoengine_datatypes::primitives::{CacheHint, CacheTtlSeconds, TimeInterval};
 use geoengine_datatypes::raster::{
-    BoundedGrid, ChangeGridBounds, EmptyGrid, GeoTransform, Grid, GridBlit, GridBoundingBox2D,
-    GridBounds, GridIdx2D, GridOrEmpty, GridShape2D, GridShapeAccess, GridSize, MaskedGrid, Pixel,
-    RasterProperties, RasterTile2D, TileIdx,
+    ChangeGridBounds, EmptyGrid, GeoTransform, Grid, GridBlit, GridBoundingBox2D, GridBounds, GridIdx2D, GridOrEmpty, GridShape2D, GridShapeAccess, GridSize, MaskedGrid, Pixel, RasterProperties, RasterTile2D, TileIdx,
 };
 use num::FromPrimitive;
 use std::num::NonZeroUsize;
@@ -334,10 +332,10 @@ impl BlockIo {
     }
 
     /// Reads `window` of the z-slice `slice` of an MD file from whole units of the slice, placed
-    /// by `read_advise`. With `picked`, only those pixels of `window`, for a coarser read (see
-    /// [`pick_from_window`] for one without blocks); else `read_advise` is `window`. `None` if
-    /// the blocks cannot serve `window`: it resamples or reaches beyond the slice, so the caller
-    /// reads it directly.
+    /// by `read_advise`. With `picked`, only those pixels of `window`, for a coarser read (see the
+    /// `step` of `GdalReadKind::MdArray` for one without blocks); else `read_advise` is `window`.
+    /// `None` if the blocks cannot serve `window`: it resamples or reaches beyond the slice, so the
+    /// caller reads it directly.
     ///
     /// # Errors
     /// Returns an error if a unit read fails.
@@ -593,6 +591,7 @@ impl BlockIo {
                         &slice.array_name,
                         slice.z_index,
                         &slice.axis_mapping,
+                        NonZeroUsize::MIN,
                     )
                     .await?
             }
@@ -663,39 +662,6 @@ fn picked_grid<T: Pixel>(
         grid,
         properties,
     })))
-}
-
-/// The `picked` pixels of `window`, a read of an MD slice at its full resolution whose bounds are
-/// the pixels of the slice, placed by `read_advise`: the coarser read of an MD slice without
-/// blocks, which picks the same pixels as [`BlockIo::read_md`].
-///
-/// # Errors
-/// Returns an error if the picked pixels do not make a grid.
-pub(crate) fn pick_from_window<T: Pixel>(
-    params: &GdalDatasetParameters,
-    window: GdalProcessReadResult<T>,
-    picked: &Picked,
-    read_advise: GdalReadAdvise,
-) -> Result<GdalProcessReadResult<T>, GdalProcessPoolError> {
-    let block = match window {
-        GdalProcessReadResult::Grid(block) => *block,
-        GdalProcessReadResult::FileNotFoundAsNoData => {
-            return Ok(GdalProcessReadResult::FileNotFoundAsNoData);
-        }
-    };
-    let pixels = picked.rows.len() * picked.columns.len();
-    let mut data = vec![T::zero(); pixels];
-    let mut valid = vec![false; pixels];
-    let any_valid = picked.blit_from(&block, block.grid.bounding_box(), &mut data, &mut valid);
-    picked_grid(
-        params,
-        picked,
-        data,
-        valid,
-        any_valid,
-        block.properties,
-        read_advise,
-    )
 }
 
 impl UnitWindow {

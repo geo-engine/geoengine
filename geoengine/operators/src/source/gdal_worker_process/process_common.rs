@@ -180,6 +180,9 @@ pub enum GdalReadKind {
         z_index: usize,
         /// Role of each source-array dimension, in source order.
         axis_mapping: Vec<MdAxisMapping>,
+        /// Every `step`-th row and column of the window, from its first, for a coarser level of
+        /// the slice; `read_window_bounds` has their shape. 1 reads all of them.
+        step: NonZeroUsize,
     },
 }
 

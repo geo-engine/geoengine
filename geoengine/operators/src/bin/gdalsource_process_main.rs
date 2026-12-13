@@ -454,6 +454,7 @@ fn read_and_send<T: GdalType + Pixel + FromPrimitive>(
             array_name,
             z_index,
             axis_mapping,
+            step,
         } => map_done(
             GdalHandling::load_md_tile_data_resumable::<T>(
                 dataset_cache,
@@ -463,6 +464,7 @@ fn read_and_send<T: GdalType + Pixel + FromPrimitive>(
                 &array_name,
                 z_index,
                 &axis_mapping,
+                step,
                 retry,
             ),
             |payload| {
