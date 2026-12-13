@@ -677,6 +677,47 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn geotiff_from_stream_limit() {
+        let tiling_specification = TilingSpecification::new([600, 600].into());
+        let ecx = MockExecutionContext::new_with_tiling_spec(tiling_specification);
+        let ctx = ecx.mock_query_context_test_default();
+
+        let metadata = create_ndvi_meta_data();
+
+        let gdal_source = GdalSourceProcessor::<u8>::new_no_overview(
+            metadata.result_descriptor.clone(),
+            ctx.tiling_specification(),
+            Box::new(metadata),
+        );
+
+        let result = raster_stream_to_multiband_geotiff_bytes(
+            gdal_source.boxed(),
+            RasterQueryRectangle::new(
+                GridBoundingBox2D::new([-800, -100], [-201, 499]).unwrap(),
+                TimeInterval::new(1_388_534_400_000, 1_388_534_400_000 + 1000).unwrap(),
+                BandSelection::first(),
+            ),
+            None,
+            ctx,
+            GdalGeoTiffDatasetMetadata {
+                no_data_value: Some(0.),
+                spatial_reference: SpatialReference::epsg_4326(),
+            },
+            GdalGeoTiffOptions {
+                as_cog: false,
+                compression_num_threads: GdalCompressionNumThreads::NumThreads(1),
+                force_big_tiff: false,
+            },
+            Some(1),
+            Box::pin(futures::future::pending()),
+            tiling_specification,
+        )
+        .await;
+
+        assert!(matches!(result, Err(Error::TileLimitExceeded { limit: 1 })));
+    }
+
+    #[tokio::test]
     async fn it_writes_one_geotiff_band_per_time_step_and_raster_band() {
         use crate::engine::{RasterBandDescriptor, RasterBandDescriptors};
         use geoengine_datatypes::primitives::Measurement;
