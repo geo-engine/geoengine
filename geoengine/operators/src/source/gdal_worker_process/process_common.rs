@@ -234,14 +234,12 @@ impl IpcChannelMessagePayload {
     }
 }
 
-/// Result payload of a worker read: a classic 2D raster payload, or a multidim slice payload.
+/// Result payload of a worker request: the pixels of a read, or a header.
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
 pub enum IpcChannelResult {
-    /// Classic 2D rasterband read result.
+    /// Result of a [`GdalRequest::Read`]: a rasterband read, or the z-slice of an MD array
+    /// read, gathered into rows and columns by the worker.
     Raster(GdalIpcBytePayload),
-    /// Multidim read result: the single z-slice requested by [`GdalReadKind::MdArray`].
-    /// Uses the same byte encoding as `Raster`.
-    MdSlice(GdalIpcMdBytePayload),
     /// Header result of [`GdalHeaderKind::MdArray`].
     MdArrayInfo(MdArrayInfo),
     /// Header result of [`GdalHeaderKind::Raster`].
@@ -397,51 +395,6 @@ pub struct GdalIpcBytePayload {
     pub dimensions: GridBoundingBox2D,
     pub properties: GdalIpcRasterProperties,
     pub data_variant: GdalDataGridByteVariant,
-}
-
-/// Raw row-major multidimensional slice returned by the GDAL worker.
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
-pub struct GdalIpcMdBytePayload {
-    pub axis_sizes: Vec<usize>,
-    pub properties: GdalIpcRasterProperties,
-    pub data_variant: GdalDataGridByteVariant,
-}
-
-#[derive(Debug, Clone)]
-pub struct GdalIpcMdPayload<T> {
-    pub axis_sizes: Vec<usize>,
-    pub properties: RasterProperties,
-    pub data_variant: GdalDataGridVariant<T>,
-}
-
-impl<T> TryFrom<GdalIpcMdPayload<T>> for GdalIpcMdBytePayload
-where
-    T: NoUninit,
-{
-    type Error = bytemuck::PodCastError;
-
-    fn try_from(value: GdalIpcMdPayload<T>) -> Result<Self, Self::Error> {
-        Ok(Self {
-            axis_sizes: value.axis_sizes,
-            properties: value.properties.into(),
-            data_variant: value.data_variant.try_into()?,
-        })
-    }
-}
-
-impl<T> TryFrom<&GdalIpcMdBytePayload> for GdalIpcMdPayload<T>
-where
-    T: AnyBitPattern,
-{
-    type Error = bytemuck::PodCastError;
-
-    fn try_from(value: &GdalIpcMdBytePayload) -> Result<Self, Self::Error> {
-        Ok(Self {
-            axis_sizes: value.axis_sizes.clone(),
-            properties: value.properties.clone().into(),
-            data_variant: (&value.data_variant).try_into()?,
-        })
-    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
