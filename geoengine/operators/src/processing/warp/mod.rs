@@ -157,7 +157,10 @@ pub fn warped_spatial_grid(
     params: &WarpParams,
 ) -> Result<SpatialGridDescriptor> {
     let in_srs = source_srs(in_descriptor)?;
-    let in_grid = *in_descriptor.spatial_grid_descriptor();
+    // a new grid: its tiles start near (0, 0), not at the input's tile origin
+    let in_grid = in_descriptor
+        .spatial_grid_descriptor()
+        .with_tile_origin(None);
 
     let grid = match params.target_spatial_reference {
         Some(target_srs) if target_srs != in_srs => compute_output_spatial_grid(
@@ -603,12 +606,13 @@ impl<O: InitializedRasterOperator> InitializedRasterOperator for InitializedWarp
         let in_descriptor = self.source.result_descriptor();
         let out_data_type = self.result_descriptor.data_type;
 
-        // the same grid and tile size: nothing to warp
+        // the same grid and tiling: nothing to warp
         if !self.reproject
             && in_descriptor.spatial_grid.as_parts().1
                 == self.result_descriptor.spatial_grid.as_parts().1
-            && in_descriptor.spatial_grid.tile_size()
-                == self.result_descriptor.spatial_grid.tile_size()
+            && in_descriptor
+                .spatial_grid
+                .has_same_tiling(&self.result_descriptor.spatial_grid)
         {
             return Ok(converted_processor(
                 source,

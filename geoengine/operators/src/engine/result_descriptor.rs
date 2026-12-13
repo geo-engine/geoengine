@@ -108,6 +108,10 @@ pub struct SpatialGridDescriptor {
     max_overview_level: Option<NonZeroU32>,
     #[serde(default = "TileSize::default_512")]
     tile_size: TileSize,
+    /// Where tile (0, 0) is anchored, see [`TilingSpatialGridDefinition::with_tile_origin`].
+    /// Runtime-only: sources set it from their meta data.
+    #[serde(skip)]
+    tile_origin: Option<Coordinate2D>,
 }
 
 impl SpatialGridDescriptor {
@@ -117,6 +121,7 @@ impl SpatialGridDescriptor {
             state: SpatialGridDescriptorState::Source,
             max_overview_level: None,
             tile_size,
+            tile_origin: None,
         }
     }
 
@@ -150,6 +155,20 @@ impl SpatialGridDescriptor {
         Self { tile_size, ..self }
     }
 
+    /// Where tile (0, 0) is anchored; `None` at the pixel edge nearest to (0, 0).
+    pub fn tile_origin(&self) -> Option<Coordinate2D> {
+        self.tile_origin
+    }
+
+    /// Keeps everything else.
+    #[must_use]
+    pub fn with_tile_origin(self, tile_origin: Option<Coordinate2D>) -> Self {
+        Self {
+            tile_origin,
+            ..self
+        }
+    }
+
     pub fn source_from_parts(
         geo_transform: GeoTransform,
         grid_bounds: GridBoundingBox2D,
@@ -177,6 +196,7 @@ impl SpatialGridDescriptor {
             state: self.state,
             max_overview_level: None,
             tile_size: self.tile_size,
+            tile_origin: self.tile_origin,
         }
     }
 
@@ -189,6 +209,7 @@ impl SpatialGridDescriptor {
             state: self.state,
             max_overview_level: None,
             tile_size: self.tile_size,
+            tile_origin: self.tile_origin,
         })
     }
 
@@ -200,7 +221,7 @@ impl SpatialGridDescriptor {
         self.is_compatible_grid_generic(&other.spatial_grid)
     }
 
-    /// Do both grids produce the same tiles (same pixel grid and tile size)? Grid bounds may differ.
+    /// Do both grids produce the same tiles (same pixel grid, tile size and tile (0, 0))? Grid bounds may differ.
     pub fn has_same_tiling(&self, other: &Self) -> bool {
         self.tiling_grid_definition()
             .is_same_tiled_grid(&other.tiling_grid_definition())
@@ -208,6 +229,7 @@ impl SpatialGridDescriptor {
 
     pub fn tiling_grid_definition(&self) -> TilingSpatialGridDefinition {
         TilingSpatialGridDefinition::new(self.spatial_grid, self.tile_size)
+            .with_tile_origin(self.tile_origin)
     }
 
     pub fn is_source(&self) -> bool {
@@ -273,6 +295,8 @@ impl SpatialGridDescriptor {
                 state: SpatialGridDescriptorState::Merged,
                 max_overview_level: None,
                 tile_size: self.tile_size,
+                // a new grid, its tiles start near (0, 0)
+                tile_origin: None,
             })),
             None => Ok(None),
         }
@@ -309,6 +333,7 @@ impl SpatialGridDescriptor {
             state: SpatialGridDescriptorState::Merged,
             max_overview_level: None,
             tile_size: self.tile_size,
+            tile_origin: self.tile_origin,
         })
     }
 
@@ -530,6 +555,7 @@ impl RasterResultDescriptor {
                 state: SpatialGridDescriptorState::Source,
                 max_overview_level: None,
                 tile_size: TileSize::default_512(),
+                tile_origin: None,
             },
             bands: RasterBandDescriptors::new_multiple_bands(num_bands),
         }
@@ -1098,6 +1124,7 @@ mod db_types {
                     .and_then(|level| u32::try_from(level).ok())
                     .and_then(NonZeroU32::new),
                 tile_size: TileSize::default_512(), // runtime-only; sources overwrite this
+                tile_origin: None,
             }
         }
     }

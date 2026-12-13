@@ -123,7 +123,8 @@ impl RasterOperator for RasterStacker {
             })
             .expect("there must be at least one input");
         // a source only if all inputs are sources of the same grid, with their common overview levels
-        let result_spatial_grid = SpatialGridDescriptor::new_source(result_grid, tile_size);
+        let result_spatial_grid = SpatialGridDescriptor::new_source(result_grid, tile_size)
+            .with_tile_origin(first_spatial_grid.tile_origin());
         let result_spatial_grid = if in_descriptors
             .iter()
             .all(|descriptor| descriptor.spatial_grid.is_source())
