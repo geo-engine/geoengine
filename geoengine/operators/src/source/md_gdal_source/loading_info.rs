@@ -366,18 +366,6 @@ impl MdLoadingInfo {
         &self.variables[file.output_band as usize]
     }
 
-    /// The dataset's whole time axis as a `TimeDescriptor`: bounds span the concatenated
-    /// timeline, and the dimension is `Regular` when the slices are uniformly spaced.
-    ///
-    /// This is what the dataset's result descriptor advertises, and it is also what
-    /// decides whether a query time range can be filled from a regular grid. Note the
-    /// timeline may contain gap-filling steps for files that are not present, which keeps
-    /// the axis irregular — correct, since the steps really are irregular then.
-    #[must_use]
-    pub fn time_descriptor(&self) -> TimeDescriptor {
-        time_descriptor_for(&self.time_steps)
-    }
-
     #[must_use]
     pub fn files(&self) -> &[MdDatasetFile] {
         &self.files

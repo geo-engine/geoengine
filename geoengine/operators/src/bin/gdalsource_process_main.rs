@@ -435,19 +435,12 @@ fn read_and_send<T: GdalType + Pixel + FromPrimitive>(
     sender: &IpcSender<WorkerResponse>,
 ) -> Result<(), IpcProcessError> {
     let outcome = match kind {
-        GdalReadKind::Raster { level_factor } => map_done(
-            GdalHandling::load_tile_data_resumable::<T>(
-                dataset_cache,
-                dataset_params,
-                read_advise,
-                level_factor,
-                retry,
-            ),
-            |payload| {
-                GdalIpcBytePayload::try_from(payload)
-                    .map(IpcChannelResult::Raster)
-                    .map_err(Into::into)
-            },
+        GdalReadKind::Raster { level_factor } => GdalHandling::load_tile_data_resumable::<T>(
+            dataset_cache,
+            dataset_params,
+            read_advise,
+            level_factor,
+            retry,
         ),
         GdalReadKind::MdArray {
             group,
@@ -455,25 +448,23 @@ fn read_and_send<T: GdalType + Pixel + FromPrimitive>(
             z_index,
             axis_mapping,
             step,
-        } => map_done(
-            GdalHandling::load_md_tile_data_resumable::<T>(
-                dataset_cache,
-                dataset_params,
-                read_advise,
-                group.as_deref(),
-                &array_name,
-                z_index,
-                &axis_mapping,
-                step,
-                retry,
-            ),
-            |payload| {
-                GdalIpcBytePayload::try_from(payload)
-                    .map(IpcChannelResult::Raster)
-                    .map_err(Into::into)
-            },
+        } => GdalHandling::load_md_tile_data_resumable::<T>(
+            dataset_cache,
+            dataset_params,
+            read_advise,
+            group.as_deref(),
+            &array_name,
+            z_index,
+            &axis_mapping,
+            step,
+            retry,
         ),
     };
+    let outcome = map_done(outcome, |payload| {
+        GdalIpcBytePayload::try_from(payload)
+            .map(IpcChannelResult::Raster)
+            .map_err(Into::into)
+    });
     send_outcome(outcome, sender)
 }
 
