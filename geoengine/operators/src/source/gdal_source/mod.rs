@@ -428,7 +428,10 @@ impl RasterOperator for GdalSource {
             path
         );
 
-        let meta_data_result_descriptor = meta_data.result_descriptor().await?;
+        let mut meta_data_result_descriptor = meta_data.result_descriptor().await?;
+        meta_data_result_descriptor.spatial_grid = meta_data_result_descriptor
+            .spatial_grid
+            .with_tile_origin(meta_data.tile_origin());
 
         if let Some(overview_level) = self.params.overview_level {
             ensure_overview_level_exists(
@@ -544,8 +547,10 @@ impl InitializedGdalSourceOperator {
                 source_resolution_spatial_grid,
                 overview_level,
             ) {
+            // the tile origin is snapped on the overview level's grid, never moved
             let ovr_res = RasterResultDescriptor {
-                spatial_grid: SpatialGridDescriptor::new_source(ovr_spatial_grid, tile_size),
+                spatial_grid: SpatialGridDescriptor::new_source(ovr_spatial_grid, tile_size)
+                    .with_tile_origin(result_descriptor.spatial_grid.tile_origin()),
                 ..result_descriptor
             };
             (ovr_res, Some(source_resolution_spatial_grid))
@@ -1478,6 +1483,7 @@ mod tests {
             params,
             cache_ttl: None,
             tile_size: None,
+            tile_origin: None,
         };
         let name = NamedData::with_system_name("blocks");
         exe_ctx.add_meta_data(

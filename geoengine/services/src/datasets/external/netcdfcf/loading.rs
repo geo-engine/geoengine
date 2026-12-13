@@ -200,6 +200,7 @@ pub fn create_loading_info(
             .map(|modification| create_loading_info_part(params_blueprint, modification, cache_ttl))
             .collect(),
         tile_size: None,
+        tile_origin: None,
     }
 }
 

@@ -1305,6 +1305,7 @@ where
         );
 
         self.check_dataset_namespace(&name)?;
+        meta_data.validate_tile_origin()?;
 
         // TODO: check `data_path` exists?
 
@@ -1401,6 +1402,7 @@ where
         dataset: DatasetId,
         meta_data: &MetaDataDefinition,
     ) -> Result<()> {
+        meta_data.validate_tile_origin()?;
         let mut conn = self.conn_pool.get().await?;
 
         let tx = conn.build_transaction().start().await?;

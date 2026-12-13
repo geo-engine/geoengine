@@ -1235,6 +1235,7 @@ mod tests {
             result_descriptor: result_descriptor.clone(),
             cache_ttl: None,
             tile_size: None,
+            tile_origin: None,
         };
 
         let mut exe_ctx =
@@ -1343,6 +1344,7 @@ mod tests {
             result_descriptor: result_descriptor.clone(),
             cache_ttl: None,
             tile_size: None,
+            tile_origin: None,
         };
 
         let mut exe_ctx =

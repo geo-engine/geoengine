@@ -711,6 +711,90 @@ mod tests {
         assert_image_equals_with_format(expected.path(), &coverages[1], ImageFormat::Tiff);
     }
 
+    /// The NDVI with tiles starting at its corner, or 6 pixels off it, gives the coverage of the
+    /// NDVI without, at its own resolution and on the overview level 2× coarser.
+    #[ge_context::test]
+    async fn it_gets_the_coverage_of_a_dataset_with_a_tile_origin_like_without(
+        app_ctx: PostgresContext<NoTls>,
+    ) {
+        use crate::contexts::{ApplicationContext, SessionContext};
+        use crate::processing_graphs::processing_graph::ProcessingGraph;
+        use crate::processing_graphs::registry::ProcessingGraphRegistry;
+        use crate::util::tests::{add_ndvi_meta_data_to_datasets, admin_login};
+        use geoengine_datatypes::primitives::Coordinate2D;
+        use geoengine_operators::engine::{RasterOperator, TypedOperator};
+        use geoengine_operators::source::{GdalSource, GdalSourceParameters};
+        use geoengine_operators::util::gdal::create_ndvi_meta_data;
+        use std::io::Write;
+
+        let session = admin_login(&app_ctx).await;
+        let ctx = app_ctx.session_context(session.clone());
+
+        let mut ids = vec![];
+        for (name, tile_origin) in [
+            ("NDVI_plain", None),
+            ("NDVI_anchored", Some(Coordinate2D::new(-180., 90.))),
+            ("NDVI_off", Some(Coordinate2D::new(-179.4, 89.4))),
+        ] {
+            let mut meta_data = create_ndvi_meta_data();
+            meta_data.tile_origin = tile_origin;
+            let (_, data) = add_ndvi_meta_data_to_datasets(&app_ctx, name, meta_data).await;
+            ids.push(
+                ctx.db()
+                    .register_processing_graph(ProcessingGraph {
+                        operator: TypedOperator::Raster(
+                            GdalSource {
+                                params: GdalSourceParameters::new(data),
+                            }
+                            .typed(),
+                        ),
+                    })
+                    .await
+                    .unwrap(),
+            );
+        }
+
+        for offsets in ["0.1,0.1", "0.2,0.2"] {
+            let mut coverages = vec![];
+            for id in &ids {
+                let params = &[
+                    ("service", "WCS"),
+                    ("request", "GetCoverage"),
+                    ("version", "1.1.1"),
+                    ("identifier", &id.to_string()),
+                    ("boundingbox", "20,-10,80,50,urn:ogc:def:crs:EPSG::4326"),
+                    ("format", "image/tiff"),
+                    ("gridbasecrs", "urn:ogc:def:crs:EPSG::4326"),
+                    ("gridcs", "urn:ogc:def:cs:OGC:0.0:Grid2dSquareCS"),
+                    ("gridtype", "urn:ogc:def:method:WCS:1.1:2dSimpleGrid"),
+                    ("gridorigin", "80,-10"),
+                    ("gridoffsets", offsets),
+                    ("time", "2014-04-01T00:00:00.0Z"),
+                    ("nodatavalue", "0.0"),
+                ];
+                let req = test::TestRequest::get()
+                    .uri(&format!(
+                        "/wcs/{id}?{}",
+                        serde_urlencoded::to_string(params).unwrap()
+                    ))
+                    .append_header((header::AUTHORIZATION, Bearer::new(session.id().to_string())));
+                let res = send_test_request(req, app_ctx.clone()).await;
+                assert_eq!(res.status(), 200, "{offsets}");
+                coverages.push(test::read_body(res).await);
+            }
+
+            assert!(
+                geoengine_datatypes::util::image_has_data(&coverages[0], ImageFormat::Tiff),
+                "{offsets}"
+            );
+            let mut expected = tempfile::NamedTempFile::new().unwrap();
+            expected.write_all(&coverages[0]).unwrap();
+            for coverage in &coverages[1..] {
+                assert_image_equals_with_format(expected.path(), coverage, ImageFormat::Tiff);
+            }
+        }
+    }
+
     #[ge_context::test(tiling_spec = "tiling_spec")]
     async fn it_sets_cache_control_header(app_ctx: PostgresContext<NoTls>) {
         let session = app_ctx.create_anonymous_session().await.unwrap();

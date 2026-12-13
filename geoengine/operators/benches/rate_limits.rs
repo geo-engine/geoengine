@@ -135,6 +135,7 @@ fn add_dataset(env: &mut Env, server: &RangeServer, directory: &Path, file: &str
             result_descriptor,
             cache_ttl: None,
             tile_size: None,
+            tile_origin: None,
         }),
     )
 }

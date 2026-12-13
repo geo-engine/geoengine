@@ -97,6 +97,7 @@ pub fn create_ndvi_meta_data_with_cache_ttl(cache_ttl: CacheTtlSeconds) -> GdalM
         result_descriptor: create_ndvi_result_descriptor(true),
         cache_ttl: Some(cache_ttl),
         tile_size: None,
+        tile_origin: None,
     }
 }
 
@@ -199,6 +200,7 @@ pub fn create_ndvi_meta_data_cropped_to_valid_webmercator_bounds_with_cache_ttl(
         },
         cache_ttl: Some(cache_ttl),
         tile_size: None,
+        tile_origin: None,
     }
 }
 
@@ -291,6 +293,7 @@ pub fn create_ndvi_downscaled_3x_meta_data_with_cache_ttl(
         },
         cache_ttl: Some(cache_ttl),
         tile_size: None,
+        tile_origin: None,
     }
 }
 

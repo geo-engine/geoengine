@@ -247,6 +247,7 @@ fn add_dataset(
             result_descriptor,
             cache_ttl: None,
             tile_size: None,
+            tile_origin: None,
         }),
     );
     (name, max_overview_level)

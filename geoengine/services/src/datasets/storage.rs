@@ -251,6 +251,35 @@ impl MetaDataDefinition {
         }
     }
 
+    /// The tile origin of a GDAL dataset must be a pixel edge of its grid. At runtime it is snapped
+    /// to the nearest pixel edge of each grid, e.g. of an overview level.
+    pub fn validate_tile_origin(&self) -> Result<()> {
+        let (tile_origin, result_descriptor) = match self {
+            MetaDataDefinition::GdalMetaDataRegular(m) => (m.tile_origin, &m.result_descriptor),
+            MetaDataDefinition::GdalStatic(m) => (m.tile_origin, &m.result_descriptor),
+            MetaDataDefinition::GdalMetadataNetCdfCf(m) => (m.tile_origin, &m.result_descriptor),
+            MetaDataDefinition::GdalMetaDataList(m) => (m.tile_origin, &m.result_descriptor),
+            MetaDataDefinition::MockMetaData(_)
+            | MetaDataDefinition::OgrMetaData(_)
+            | MetaDataDefinition::GdalMultiBand(_) => return Ok(()),
+        };
+        match tile_origin {
+            Some(origin)
+                if result_descriptor
+                    .spatial_grid
+                    .spatial_grid_definition()
+                    .with_moved_origin_exact_grid(origin)
+                    .is_none() =>
+            {
+                Err(crate::error::Error::TileOriginNotOnPixelEdge {
+                    x: origin.x,
+                    y: origin.y,
+                })
+            }
+            _ => Ok(()),
+        }
+    }
+
     pub fn to_typed_metadata(&self) -> DatasetMetaData<'_> {
         match self {
             MetaDataDefinition::MockMetaData(d) => DatasetMetaData {

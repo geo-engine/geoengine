@@ -670,10 +670,17 @@ pub struct GdalMetaDataStatic {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cache_ttl: Option<CacheTtlSeconds>,
     /// The dataset's tile size. If absent, the configured default tile size is used.
-    /// Tiles start at the pixel edge nearest to (0, 0), not at a file's corner, so a tile size
-    /// equal to the file size does not give one tile per file.
+    /// Tiles start at `tileOrigin`, by default not at a file's corner, so a tile size equal to the
+    /// file size gives one tile per file only with the file's corner as `tileOrigin`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tile_size: Option<crate::api::model::datatypes::TileSize>,
+    /// Where tile (0, 0) is anchored, a pixel edge of the dataset's grid, e.g. the upper left
+    /// corner of its file: then the tiles start at the file's blocks on every overview level, and
+    /// match them where the tile size is that level's block size. Coarser levels snap it to their
+    /// nearest pixel edge. The dataset may grow past it. If absent, the tiles start at the pixel
+    /// edge nearest to (0, 0).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tile_origin: Option<Coordinate2D>,
 }
 
 impl From<geoengine_operators::source::GdalMetaDataStatic> for GdalMetaDataStatic {
@@ -685,6 +692,7 @@ impl From<geoengine_operators::source::GdalMetaDataStatic> for GdalMetaDataStati
             result_descriptor: value.result_descriptor.into(),
             cache_ttl: value.cache_ttl.map(Into::into),
             tile_size: value.tile_size.map(Into::into),
+            tile_origin: value.tile_origin.map(Into::into),
         }
     }
 }
@@ -697,6 +705,7 @@ impl From<GdalMetaDataStatic> for geoengine_operators::source::GdalMetaDataStati
             result_descriptor: value.result_descriptor.into(),
             cache_ttl: value.cache_ttl.map(Into::into),
             tile_size: value.tile_size.map(Into::into),
+            tile_origin: value.tile_origin.map(Into::into),
         }
     }
 }
@@ -1185,10 +1194,17 @@ pub struct GdalMetaDataRegular {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cache_ttl: Option<CacheTtlSeconds>,
     /// The dataset's tile size. If absent, the configured default tile size is used.
-    /// Tiles start at the pixel edge nearest to (0, 0), not at a file's corner, so a tile size
-    /// equal to the file size does not give one tile per file.
+    /// Tiles start at `tileOrigin`, by default not at a file's corner, so a tile size equal to the
+    /// file size gives one tile per file only with the file's corner as `tileOrigin`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tile_size: Option<crate::api::model::datatypes::TileSize>,
+    /// Where tile (0, 0) is anchored, a pixel edge of the dataset's grid, e.g. the upper left
+    /// corner of its file: then the tiles start at the file's blocks on every overview level, and
+    /// match them where the tile size is that level's block size. Coarser levels snap it to their
+    /// nearest pixel edge. The dataset may grow past it. If absent, the tiles start at the pixel
+    /// edge nearest to (0, 0).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tile_origin: Option<Coordinate2D>,
 }
 
 impl From<geoengine_operators::source::GdalMetaDataRegular> for GdalMetaDataRegular {
@@ -1206,6 +1222,7 @@ impl From<geoengine_operators::source::GdalMetaDataRegular> for GdalMetaDataRegu
             step: value.step.into(),
             cache_ttl: value.cache_ttl.map(Into::into),
             tile_size: value.tile_size.map(Into::into),
+            tile_origin: value.tile_origin.map(Into::into),
         }
     }
 }
@@ -1224,6 +1241,7 @@ impl From<GdalMetaDataRegular> for geoengine_operators::source::GdalMetaDataRegu
             step: value.step.into(),
             cache_ttl: value.cache_ttl.map(Into::into),
             tile_size: value.tile_size.map(Into::into),
+            tile_origin: value.tile_origin.map(Into::into),
         }
     }
 }
@@ -1417,10 +1435,17 @@ pub struct GdalMetadataNetCdfCf {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cache_ttl: Option<CacheTtlSeconds>,
     /// The dataset's tile size. If absent, the configured default tile size is used.
-    /// Tiles start at the pixel edge nearest to (0, 0), not at a file's corner, so a tile size
-    /// equal to the file size does not give one tile per file.
+    /// Tiles start at `tileOrigin`, by default not at a file's corner, so a tile size equal to the
+    /// file size gives one tile per file only with the file's corner as `tileOrigin`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tile_size: Option<crate::api::model::datatypes::TileSize>,
+    /// Where tile (0, 0) is anchored, a pixel edge of the dataset's grid, e.g. the upper left
+    /// corner of its file: then the tiles start at the file's blocks on every overview level, and
+    /// match them where the tile size is that level's block size. Coarser levels snap it to their
+    /// nearest pixel edge. The dataset may grow past it. If absent, the tiles start at the pixel
+    /// edge nearest to (0, 0).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tile_origin: Option<Coordinate2D>,
 }
 
 impl From<geoengine_operators::source::GdalMetadataNetCdfCf> for GdalMetadataNetCdfCf {
@@ -1435,6 +1460,7 @@ impl From<geoengine_operators::source::GdalMetadataNetCdfCf> for GdalMetadataNet
             band_offset: value.band_offset,
             cache_ttl: value.cache_ttl.map(Into::into),
             tile_size: value.tile_size.map(Into::into),
+            tile_origin: value.tile_origin.map(Into::into),
         }
     }
 }
@@ -1450,6 +1476,7 @@ impl From<GdalMetadataNetCdfCf> for geoengine_operators::source::GdalMetadataNet
             band_offset: value.band_offset,
             cache_ttl: value.cache_ttl.map(Into::into),
             tile_size: value.tile_size.map(Into::into),
+            tile_origin: value.tile_origin.map(Into::into),
         }
     }
 }
@@ -1461,10 +1488,17 @@ pub struct GdalMetaDataList {
     pub result_descriptor: RasterResultDescriptor,
     pub params: Vec<GdalLoadingInfoTemporalSlice>,
     /// The dataset's tile size. If absent, the configured default tile size is used.
-    /// Tiles start at the pixel edge nearest to (0, 0), not at a file's corner, so a tile size
-    /// equal to the file size does not give one tile per file.
+    /// Tiles start at `tileOrigin`, by default not at a file's corner, so a tile size equal to the
+    /// file size gives one tile per file only with the file's corner as `tileOrigin`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tile_size: Option<crate::api::model::datatypes::TileSize>,
+    /// Where tile (0, 0) is anchored, a pixel edge of the dataset's grid, e.g. the upper left
+    /// corner of its file: then the tiles start at the file's blocks on every overview level, and
+    /// match them where the tile size is that level's block size. Coarser levels snap it to their
+    /// nearest pixel edge. The dataset may grow past it. If absent, the tiles start at the pixel
+    /// edge nearest to (0, 0).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tile_origin: Option<Coordinate2D>,
 }
 
 impl From<geoengine_operators::source::GdalMetaDataList> for GdalMetaDataList {
@@ -1474,6 +1508,7 @@ impl From<geoengine_operators::source::GdalMetaDataList> for GdalMetaDataList {
             result_descriptor: value.result_descriptor.into(),
             params: value.params.into_iter().map(Into::into).collect(),
             tile_size: value.tile_size.map(Into::into),
+            tile_origin: value.tile_origin.map(Into::into),
         }
     }
 }
@@ -1484,6 +1519,7 @@ impl From<GdalMetaDataList> for geoengine_operators::source::GdalMetaDataList {
             result_descriptor: value.result_descriptor.into(),
             params: value.params.into_iter().map(Into::into).collect(),
             tile_size: value.tile_size.map(Into::into),
+            tile_origin: value.tile_origin.map(Into::into),
         }
     }
 }
