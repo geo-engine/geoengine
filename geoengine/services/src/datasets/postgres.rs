@@ -681,25 +681,18 @@ where
     }
 }
 
-#[async_trait]
-impl<Tls> MetaDataProvider<MdLoadingInfo, RasterResultDescriptor, MdLoadingInfoQueryRectangle>
-    for PostgresDb<Tls>
+impl<Tls> PostgresDb<Tls>
 where
     Tls: MakeTlsConnect<Socket> + Clone + Send + Sync + 'static + std::fmt::Debug,
     <Tls as MakeTlsConnect<Socket>>::Stream: Send + Sync,
     <Tls as MakeTlsConnect<Socket>>::TlsConnect: Send,
     <<Tls as MakeTlsConnect<Socket>>::TlsConnect as TlsConnect<Socket>>::Future: Send,
 {
-    async fn meta_data(
+    /// The meta data and data path of a dataset the session may read.
+    async fn meta_data_and_data_path(
         &self,
-        data_id: &DataId,
-    ) -> geoengine_operators::util::Result<
-        Box<dyn MetaData<MdLoadingInfo, RasterResultDescriptor, MdLoadingInfoQueryRectangle>>,
-    > {
-        let id = data_id
-            .internal()
-            .ok_or(geoengine_operators::error::Error::DataIdTypeMissMatch)?;
-
+        id: DatasetId,
+    ) -> geoengine_operators::util::Result<(MetaDataDefinition, DataPath)> {
         let mut conn = self.conn_pool.get().await.map_err(|e| {
             geoengine_operators::error::Error::MetaData {
                 source: Box::new(e),
@@ -747,6 +740,32 @@ where
             })?;
 
         let meta_data: MetaDataDefinition = try_get_dataset_by_index_operators(&row, 0, &id)?;
+        let data_path: DataPath = try_get_dataset_by_index_operators(&row, 1, &id)?;
+
+        Ok((meta_data, data_path))
+    }
+}
+
+#[async_trait]
+impl<Tls> MetaDataProvider<MdLoadingInfo, RasterResultDescriptor, MdLoadingInfoQueryRectangle>
+    for PostgresDb<Tls>
+where
+    Tls: MakeTlsConnect<Socket> + Clone + Send + Sync + 'static + std::fmt::Debug,
+    <Tls as MakeTlsConnect<Socket>>::Stream: Send + Sync,
+    <Tls as MakeTlsConnect<Socket>>::TlsConnect: Send,
+    <<Tls as MakeTlsConnect<Socket>>::TlsConnect as TlsConnect<Socket>>::Future: Send,
+{
+    async fn meta_data(
+        &self,
+        data_id: &DataId,
+    ) -> geoengine_operators::util::Result<
+        Box<dyn MetaData<MdLoadingInfo, RasterResultDescriptor, MdLoadingInfoQueryRectangle>>,
+    > {
+        let id = data_id
+            .internal()
+            .ok_or(geoengine_operators::error::Error::DataIdTypeMissMatch)?;
+
+        let (meta_data, data_path) = self.meta_data_and_data_path(id).await?;
 
         let MetaDataDefinition::GdalMdMetaData(m) = meta_data else {
             return Err(geoengine_operators::error::Error::DataIdTypeMissMatch);
@@ -757,8 +776,6 @@ where
             wrap,
             cache_ttl,
         } = m;
-
-        let data_path: DataPath = try_get_dataset_by_index_operators(&row, 1, &id)?;
 
         Ok(Box::new(MdGdalLoadingInfoProvider {
             dataset_id: id,
@@ -805,60 +822,12 @@ where
             .internal()
             .ok_or(geoengine_operators::error::Error::DataIdTypeMissMatch)?;
 
-        let mut conn = self.conn_pool.get().await.map_err(|e| {
-            geoengine_operators::error::Error::MetaData {
-                source: Box::new(e),
-            }
-        })?;
-        let tx = conn.build_transaction().start().await.map_err(|e| {
-            geoengine_operators::error::Error::MetaData {
-                source: Box::new(e),
-            }
-        })?;
-
-        if !self
-            .has_permission_in_tx(id, Permission::Read, &tx)
-            .await
-            .map_err(|e| geoengine_operators::error::Error::MetaData {
-                source: Box::new(e),
-            })?
-        {
-            return Err(geoengine_operators::error::Error::PermissionDenied);
-        }
-
-        let stmt = tx
-            .prepare(
-                "
-            SELECT
-                d.meta_data, d.data_path
-            FROM
-                user_permitted_datasets p JOIN datasets d
-                    ON (p.dataset_id = d.id)
-            WHERE
-                d.id = $1 AND p.user_id = $2
-            LIMIT 
-                1",
-            )
-            .await
-            .map_err(|e| geoengine_operators::error::Error::MetaData {
-                source: Box::new(e),
-            })?;
-
-        let row = tx
-            .query_one(&stmt, &[&id, &self.session.user.id])
-            .await
-            .map_err(|e| geoengine_operators::error::Error::MetaData {
-                source: Box::new(e),
-            })?;
-
-        let meta_data: MetaDataDefinition = try_get_dataset_by_index_operators(&row, 0, &id)?;
+        let (meta_data, data_path) = self.meta_data_and_data_path(id).await?;
 
         let (result_descriptor, dataset_cache_ttl) = match meta_data {
             MetaDataDefinition::GdalMultiBand(b) => (b.result_descriptor, b.cache_ttl),
             _ => return Err(geoengine_operators::error::Error::DataIdTypeMissMatch),
         };
-
-        let data_path: DataPath = try_get_dataset_by_index_operators(&row, 1, &id)?;
 
         let part_steps = get_config_element::<DatasetService>()
             .map_err(|e| geoengine_operators::error::Error::MetaData {
