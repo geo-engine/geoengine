@@ -466,6 +466,110 @@ pub fn re_tile_fold<T: Pixel>(
     .boxed()
 }
 
+/// The tile origins of [`differing_pixels_per_tile_origin`]: the NDVI's upper left corner, 3 and 2
+/// pixels off it, off the pixel grid, outside the data, and in its middle.
+#[cfg(test)]
+pub(crate) const TEST_TILE_ORIGINS: [(f64, f64); 5] = [
+    (-180., 90.),
+    (-179.7, 89.8),
+    (-179.93, 89.97),
+    (-180.3, 90.5),
+    (13.37, -7.77),
+];
+
+/// Per tile origin of [`TEST_TILE_ORIGINS`], the pixels in which `operator` over the NDVI re-tiled
+/// to that origin differs from `operator` over the NDVI, in value or no-data, in its upper left
+/// 60° × 60°. Both outputs are re-tiled to the tiles without a tile origin, which moves whole
+/// pixels, to compare them.
+#[cfg(test)]
+pub(crate) async fn differing_pixels_per_tile_origin(
+    operator: impl Fn(TypedRasterOperator) -> TypedRasterOperator,
+) -> Vec<usize> {
+    use crate::engine::{MockExecutionContext, RasterOperator};
+    use crate::source::{GdalSource, GdalSourceParameters};
+    use futures::TryStreamExt;
+    use geoengine_datatypes::primitives::{SpatialPartition2D, TimeInstance};
+    use geoengine_datatypes::util::test::TestDefault;
+    use std::str::FromStr;
+
+    let mut exe_ctx = MockExecutionContext::test_default();
+    let ndvi = GdalSource {
+        params: GdalSourceParameters::new(crate::util::gdal::add_ndvi_dataset(&mut exe_ctx)),
+    }
+    .typed();
+    let query_ctx = exe_ctx.mock_query_context_test_default();
+    let re_tiled = |tile_origin: (f64, f64), raster| {
+        ReTile {
+            params: ReTileParams {
+                tile_size: None,
+                tile_origin: Some(tile_origin.into()),
+            },
+            sources: SingleRasterSource { raster },
+        }
+        .typed()
+    };
+    let mut pixels = vec![];
+    for input in std::iter::once(ndvi.clone()).chain(
+        TEST_TILE_ORIGINS
+            .iter()
+            .map(|&tile_origin| re_tiled(tile_origin, ndvi.clone())),
+    ) {
+        let output = re_tiled((0., 0.), operator(input))
+            .initialize(ProcessingGraphOperatorPath::initialize_root(), &exe_ctx)
+            .await
+            .unwrap();
+        // the upper left corner of the NDVI, with land, sea and the first tiles of every tiling
+        let bounds = output
+            .result_descriptor()
+            .tiling_grid_definition()
+            .tiling_geo_transform()
+            .spatial_to_grid_bounds(&SpatialPartition2D::new_unchecked(
+                (-180., 90.).into(),
+                (-120., 30.).into(),
+            ));
+        let tiles: Vec<_> = output
+            .query_processor()
+            .unwrap()
+            .get_u8()
+            .unwrap()
+            .raster_query(
+                RasterQueryRectangle::new(
+                    bounds,
+                    TimeInterval::new_instant(
+                        TimeInstance::from_str("2014-04-01T00:00:00.000Z").unwrap(),
+                    )
+                    .unwrap(),
+                    BandSelection::first(),
+                ),
+                &query_ctx,
+            )
+            .await
+            .unwrap()
+            .try_collect()
+            .await
+            .unwrap();
+        pixels.push(
+            tiles
+                .into_iter()
+                .flat_map(|tile| {
+                    tile.grid_array
+                        .into_materialized_masked_grid()
+                        .masked_element_deref_iterator()
+                        .collect::<Vec<_>>()
+                })
+                .collect::<Vec<_>>(),
+        );
+    }
+    assert!(pixels[0].iter().any(Option::is_some));
+    pixels[1..]
+        .iter()
+        .map(|other| {
+            assert_eq!(other.len(), pixels[0].len());
+            other.iter().zip(&pixels[0]).filter(|(a, b)| a != b).count()
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

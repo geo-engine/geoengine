@@ -245,6 +245,17 @@ impl TilingSpatialGridDefinition {
         self
     }
 
+    /// This tiling as without a tile origin, and the pixel index in it minus the index in this
+    /// tiling. Resampling computes on it and shifts by whole pixels, so that float rounding does
+    /// not depend on the tile origin.
+    pub fn without_tile_origin(&self) -> (Self, GridIdx2D) {
+        let geo_transform = self.element_grid_definition.geo_transform;
+        let shift = geo_transform
+            .nearest_pixel_edge(self.tiling_specification.tiling_origin_reference())
+            - geo_transform.nearest_pixel_edge(Coordinate2D::default());
+        (self.with_tile_origin(None), shift)
+    }
+
     pub fn tiling_spatial_grid_definition(&self) -> SpatialGridDefinition {
         // TODO: maybe do this in new and store it?
         self.element_grid_definition
@@ -704,6 +715,27 @@ mod tests {
             Coordinate2D::new(-180., 90.),
         );
         assert_eq!(tiling.tiling_grid_bounds(), grid.grid_bounds());
+    }
+
+    #[test]
+    fn it_shifts_to_the_tiling_without_a_tile_origin_by_whole_pixels() {
+        let grid = SpatialGridDefinition::new(
+            GeoTransform::new_with_coordinate_x_y_unchecked(-180., 0.1, 90., -0.1),
+            GridBoundingBox2D::new_min_max(0, 1799, 0, 3599).unwrap(),
+        );
+        let tiling = TilingSpatialGridDefinition::new(
+            grid,
+            TilingSpecification::new(TileSize::new_unchecked(512, 512)),
+        )
+        .with_tile_origin(Some(Coordinate2D::new(-180., 90.)));
+
+        let (reference, shift) = tiling.without_tile_origin();
+        assert_eq!(reference, tiling.with_tile_origin(None));
+        assert_eq!(shift, GridIdx2D::new([-900, -1800]));
+        assert_eq!(
+            tiling.tiling_grid_bounds().shift_by_offset(shift),
+            reference.tiling_grid_bounds()
+        );
     }
 
     #[test]

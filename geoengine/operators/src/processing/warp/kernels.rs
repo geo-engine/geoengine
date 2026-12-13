@@ -920,13 +920,9 @@ where
 
         // the weights are computed on the input tiled as without a tile origin, so that float
         // rounding does not depend on it; the input pixels are then shifted by whole pixels
-        let in_tiling = in_spatial_grid.tiling_grid_definition();
-        let reference = in_tiling.with_tile_origin(None);
-        let input_shift = reference.tiling_geo_transform().coordinate_to_grid_idx_2d(
-            in_tiling
-                .tiling_geo_transform()
-                .grid_idx_to_pixel_center_coordinate_2d(GridIdx2D::new([0, 0])),
-        );
+        let (reference, input_shift) = in_spatial_grid
+            .tiling_grid_definition()
+            .without_tile_origin();
         let sub_query = WarpKernelSubQuery::<P> {
             kernel: self.kernel,
             projection: self.projection.map(|projection| KernelProjection {
