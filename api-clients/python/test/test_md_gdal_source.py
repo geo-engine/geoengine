@@ -36,13 +36,13 @@ class TestMdGdalSource(unittest.TestCase):
         if include_optional:
             return MdGdalSource(
                 type = 'MdGdalSource',
-                params = geoengine_api_client.models.md_gdal_source_parameters.MdGdalSourceParameters(
+                params = geoengine_api_client.models.gdal_source_parameters.GdalSourceParameters(
                     data = '', )
             )
         else:
             return MdGdalSource(
                 type = 'MdGdalSource',
-                params = geoengine_api_client.models.md_gdal_source_parameters.MdGdalSourceParameters(
+                params = geoengine_api_client.models.gdal_source_parameters.GdalSourceParameters(
                     data = '', ),
         )
         """

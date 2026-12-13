@@ -12,9 +12,9 @@ part of the dataset, an error is thrown.
 
 ## Parameters
 
-| Name | Type   | Description                              | Examples            |
-| ---- | ------ | ---------------------------------------- | ------------------- |
-| data | string | Dataset name or identifier to be loaded. | `"era5-timeseries"` |
+| Name | Type   | Description                              | Examples                        |
+| ---- | ------ | ---------------------------------------- | ------------------------------- |
+| data | string | Dataset name or identifier to be loaded. | `"ndvi"`<br>`"era5-timeseries"` |
 
 ## Examples
 

@@ -338,8 +338,6 @@ pub mod md_axis_mapping_one_of_3;
 pub use self::md_axis_mapping_one_of_3::MdAxisMappingOneOf3;
 pub mod md_gdal_source;
 pub use self::md_gdal_source::MdGdalSource;
-pub mod md_gdal_source_parameters;
-pub use self::md_gdal_source_parameters::MdGdalSourceParameters;
 pub mod md_variable;
 pub use self::md_variable::MdVariable;
 pub mod mean_raster_pixel_values_over_time;

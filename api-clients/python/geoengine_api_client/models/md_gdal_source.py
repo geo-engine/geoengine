@@ -19,7 +19,7 @@ import json
 
 from pydantic import BaseModel, ConfigDict, StrictStr, field_validator
 from typing import Any, ClassVar, Dict, List
-from geoengine_api_client.models.md_gdal_source_parameters import MdGdalSourceParameters
+from geoengine_api_client.models.gdal_source_parameters import GdalSourceParameters
 from typing import Optional, Set
 from typing_extensions import Self
 from pydantic_core import to_jsonable_python
@@ -29,7 +29,7 @@ class MdGdalSource(BaseModel):
     The [`MdGdalSource`] is a source operator that reads multidimensional (netCDF/Zarr) arrays through GDAL, emitting one 2D raster tile per z slice.  ## Errors  If the given dataset does not exist, is not readable, or the requested bands are not part of the dataset, an error is thrown. 
     """ # noqa: E501
     type: StrictStr
-    params: MdGdalSourceParameters
+    params: GdalSourceParameters
     __properties: ClassVar[List[str]] = ["type", "params"]
 
     @field_validator('type')
@@ -94,7 +94,7 @@ class MdGdalSource(BaseModel):
 
         _obj = cls.model_validate({
             "type": obj.get("type"),
-            "params": MdGdalSourceParameters.from_dict(obj["params"]) if obj.get("params") is not None else None
+            "params": GdalSourceParameters.from_dict(obj["params"]) if obj.get("params") is not None else None
         })
         return _obj
 

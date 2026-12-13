@@ -10845,7 +10845,7 @@
             ]
           },
           "params": {
-            "$ref": "#/components/schemas/MdGdalSourceParameters"
+            "$ref": "#/components/schemas/GdalSourceParameters"
           }
         },
         "examples": [
@@ -10856,22 +10856,6 @@
             }
           }
         ]
-      },
-      "MdGdalSourceParameters": {
-        "type": "object",
-        "description": "Parameters for the [`MdGdalSource`] operator.",
-        "required": [
-          "data"
-        ],
-        "properties": {
-          "data": {
-            "type": "string",
-            "description": "Dataset name or identifier to be loaded.",
-            "examples": [
-              "era5-timeseries"
-            ]
-          }
-        }
       },
       "MdVariable": {
         "type": "object",

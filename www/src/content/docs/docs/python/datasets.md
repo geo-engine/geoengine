@@ -423,6 +423,10 @@ How an array&#x27;s dimensions are read is not set per row: each variable of the
 order. `[Time, Y, X]` reads a 3D `(time, y, x)` array; for a 4D `(time, depth, y, x)` array,
 `[Time, Fixed(index=2), Y, X]` reads depth 2.
 
+The rows are posted in sequential chunks of about 5 MB of JSON, each with `timeout`.
+The chunks are not atomic: after a failure the earlier chunks stay added, and posting
+them again is rejected as duplicates, so retry with the remaining rows only.
+
 #### add\_multiband\_gdal\_source
 
 ```python

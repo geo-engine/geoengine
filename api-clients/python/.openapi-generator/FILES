@@ -178,7 +178,6 @@ docs/MdAxisMappingOneOf1.md
 docs/MdAxisMappingOneOf2.md
 docs/MdAxisMappingOneOf3.md
 docs/MdGdalSource.md
-docs/MdGdalSourceParameters.md
 docs/MdVariable.md
 docs/MeanRasterPixelValuesOverTime.md
 docs/MeanRasterPixelValuesOverTimeParameters.md
@@ -685,7 +684,6 @@ geoengine_api_client/models/md_axis_mapping_one_of1.py
 geoengine_api_client/models/md_axis_mapping_one_of2.py
 geoengine_api_client/models/md_axis_mapping_one_of3.py
 geoengine_api_client/models/md_gdal_source.py
-geoengine_api_client/models/md_gdal_source_parameters.py
 geoengine_api_client/models/md_variable.py
 geoengine_api_client/models/mean_raster_pixel_values_over_time.py
 geoengine_api_client/models/mean_raster_pixel_values_over_time_parameters.py
@@ -1167,7 +1165,6 @@ test/test_md_axis_mapping_one_of1.py
 test/test_md_axis_mapping_one_of2.py
 test/test_md_axis_mapping_one_of3.py
 test/test_md_gdal_source.py
-test/test_md_gdal_source_parameters.py
 test/test_md_variable.py
 test/test_mean_raster_pixel_values_over_time.py
 test/test_mean_raster_pixel_values_over_time_parameters.py
