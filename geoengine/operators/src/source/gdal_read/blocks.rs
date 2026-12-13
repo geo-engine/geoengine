@@ -322,7 +322,7 @@ impl BlockIo {
                 .await;
         }
 
-        self.read_window(
+        self.read_composed(
             params,
             &file,
             level_window,
@@ -333,82 +333,57 @@ impl BlockIo {
         .await
     }
 
-    /// Reads `read_advise` of the z-slice `slice` of an MD file from whole units of the slice.
-    /// `None` if the read is not one the blocks can serve: it resamples or reaches beyond the
-    /// file, so the caller reads it directly.
+    /// Reads `window` of the z-slice `slice` of an MD file from whole units of the slice, placed
+    /// by `read_advise`. With `picked`, only those pixels of `window`, for a coarser read (see
+    /// [`pick_from_window`] for one without blocks); else `read_advise` is `window`. `None` if
+    /// the blocks cannot serve `window`: it resamples or reaches beyond the slice, so the caller
+    /// reads it directly.
     ///
     /// # Errors
     /// Returns an error if a unit read fails.
     ///
     /// # Panics
     /// Never: an MD slice serializes to JSON.
-    pub async fn read_md<T>(
+    pub(crate) async fn read_md<T>(
         &self,
         params: &GdalDatasetParameters,
-        slice: &MdSlice,
+        slice: &Arc<MdSlice>,
+        window: GdalReadAdvise,
+        picked: Option<&Picked>,
         read_advise: GdalReadAdvise,
         cache_hint: CacheHint,
     ) -> Result<Option<GdalProcessReadResult<T>>, GdalProcessPoolError>
     where
         T: Pixel + GdalType + FromPrimitive + SupportedRasterDataType,
     {
-        let Some(level_window) = md_unit_window(params, read_advise) else {
+        let Some(unit_window) = md_unit_window(params, window) else {
             return Ok(None);
         };
         let file = md_file_id(params, slice);
-        self.read_window(
-            params,
-            &file,
-            level_window,
-            read_advise,
-            cache_hint,
-            &UnitSource::Md(Arc::new(slice.clone())),
-        )
-        .await
-        .map(Some)
-    }
-
-    /// Reads the `picked` pixels of the z-slice `slice` of an MD file from whole units of the
-    /// slice, the pixels of a coarser read (see [`pick_from_window`] for one without blocks).
-    /// `window` is the read at the full resolution that holds them, in the pixels of the slice;
-    /// `read_advise` places the picked pixels. `None` if the blocks cannot serve `window`, see
-    /// [`BlockIo::read_md`].
-    ///
-    /// # Errors
-    /// Returns an error if a unit read fails.
-    ///
-    /// # Panics
-    /// Never: an MD slice serializes to JSON.
-    pub(crate) async fn read_md_picked<T>(
-        &self,
-        params: &GdalDatasetParameters,
-        slice: &MdSlice,
-        window: GdalReadAdvise,
-        picked: &Picked,
-        read_advise: GdalReadAdvise,
-        cache_hint: CacheHint,
-    ) -> Result<Option<GdalProcessReadResult<T>>, GdalProcessPoolError>
-    where
-        T: Pixel + GdalType + FromPrimitive + SupportedRasterDataType,
-    {
-        let Some(level_window) = md_unit_window(params, window) else {
-            return Ok(None);
-        };
-        self.read_picked(
-            params,
-            &md_file_id(params, slice),
-            &level_window,
-            picked,
-            read_advise,
-            cache_hint,
-            &UnitSource::Md(Arc::new(slice.clone())),
-        )
-        .await
+        let source = UnitSource::Md(Arc::clone(slice));
+        match picked {
+            Some(picked) => {
+                self.read_picked(
+                    params,
+                    &file,
+                    &unit_window,
+                    picked,
+                    read_advise,
+                    cache_hint,
+                    &source,
+                )
+                .await
+            }
+            None => {
+                self.read_composed(params, &file, unit_window, read_advise, cache_hint, &source)
+                    .await
+            }
+        }
         .map(Some)
     }
 
     /// Composes `level_window` from its pieces, reading the units of the pieces not cached.
-    async fn read_window<T>(
+    async fn read_composed<T>(
         &self,
         params: &GdalDatasetParameters,
         file: &Arc<str>,
@@ -692,7 +667,7 @@ fn picked_grid<T: Pixel>(
 
 /// The `picked` pixels of `window`, a read of an MD slice at its full resolution whose bounds are
 /// the pixels of the slice, placed by `read_advise`: the coarser read of an MD slice without
-/// blocks, which picks the same pixels as [`BlockIo::read_md_picked`].
+/// blocks, which picks the same pixels as [`BlockIo::read_md`].
 ///
 /// # Errors
 /// Returns an error if the picked pixels do not make a grid.
@@ -1023,17 +998,10 @@ fn level_window(
     read_advise: GdalReadAdvise,
 ) -> Option<UnitWindow> {
     let level_layout = info.levels.get(level)?;
-    let window = level_read_advise(read_advise, factor)?.gdal_read_widow;
-    let (x_min, y_min) = window.gdal_window_start();
-    let (size_x, size_y) = window.gdal_window_size();
-    let (x_min, y_min) = (usize::try_from(x_min).ok()?, usize::try_from(y_min).ok()?);
-    if size_x == 0 || size_y == 0 {
-        return None;
-    }
-    let (x_max, y_max) = (x_min + size_x - 1, y_min + size_y - 1);
-    if x_max >= level_layout.size_x || y_max >= level_layout.size_y {
-        return None;
-    }
+    let window = window_bounds(
+        level_read_advise(read_advise, factor)?.gdal_read_widow,
+        [level_layout.size_y, level_layout.size_x],
+    )?;
 
     let block_pixels = level_layout.block_size_x * level_layout.block_size_y;
     let block_size = if (MIN_BLOCK_PIXELS..=MAX_BLOCK_PIXELS).contains(&block_pixels) {
@@ -1045,37 +1013,40 @@ fn level_window(
     };
 
     Some(UnitWindow {
-        window: GridBoundingBox2D::new_min_max(
-            y_min as isize,
-            y_max as isize,
-            x_min as isize,
-            x_max as isize,
-        )
-        .ok()?,
+        window,
         level_size: [level_layout.size_y, level_layout.size_x],
         block_size,
         piece_size: piece_size(block_size),
     })
 }
 
-/// The window of an MD read in its z-slice, which is `params.width` x `params.height`. `None` if the read resamples or reaches beyond the slice.
+/// The bounds of `window` in a raster of `size`, y then x. `None` if it is empty or reaches
+/// beyond the raster.
+fn window_bounds(window: GdalReadWindow, size: [usize; 2]) -> Option<GridBoundingBox2D> {
+    let (x_min, y_min) = window.gdal_window_start();
+    let (size_x, size_y) = window.gdal_window_size();
+    let (x_min, y_min) = (usize::try_from(x_min).ok()?, usize::try_from(y_min).ok()?);
+    if size_x == 0 || size_y == 0 || y_min + size_y > size[0] || x_min + size_x > size[1] {
+        return None;
+    }
+    GridBoundingBox2D::new_min_max(
+        y_min as isize,
+        (y_min + size_y - 1) as isize,
+        x_min as isize,
+        (x_min + size_x - 1) as isize,
+    )
+    .ok()
+}
+
+/// The window of an MD read in its z-slice, which is `params.width` x `params.height`. `None`
+/// if the read resamples or reaches beyond the slice.
 fn md_unit_window(
     params: &GdalDatasetParameters,
     read_advise: GdalReadAdvise,
 ) -> Option<UnitWindow> {
-    let window = read_advise.gdal_read_widow;
-    let (x_min, y_min) = window.gdal_window_start();
-    let (size_x, size_y) = window.gdal_window_size();
-    let (x_min, y_min) = (usize::try_from(x_min).ok()?, usize::try_from(y_min).ok()?);
-    let read_shape = read_advise.read_window_bounds.grid_shape();
-    if size_x == 0
-        || size_y == 0
-        || [size_y, size_x] != [read_shape.axis_size_y(), read_shape.axis_size_x()]
-    {
-        return None;
-    }
-    let (x_max, y_max) = (x_min + size_x - 1, y_min + size_y - 1);
-    if x_max >= params.width || y_max >= params.height {
+    let window = window_bounds(read_advise.gdal_read_widow, [params.height, params.width])?;
+    // a window of another size than its target is resampled
+    if window.grid_shape() != read_advise.read_window_bounds.grid_shape() {
         return None;
     }
 
@@ -1087,13 +1058,7 @@ fn md_unit_window(
     };
 
     Some(UnitWindow {
-        window: GridBoundingBox2D::new_min_max(
-            y_min as isize,
-            y_max as isize,
-            x_min as isize,
-            x_max as isize,
-        )
-        .ok()?,
+        window,
         level_size: [params.height, params.width],
         block_size,
         piece_size: piece_size(block_size),
