@@ -2146,6 +2146,7 @@ async fn update_dataset_extents_of(
     extents: impl Iterator<Item = (SpatialPartition2D, TimeInterval)>,
     meta_path: &str,
 ) -> Result<()> {
+    // serializes concurrent batches; not FOR UPDATE, which conflicts with the tile FKs' KEY SHARE
     let row = tx
         .query_one(
             r#"
@@ -2155,7 +2156,8 @@ async fn update_dataset_extents_of(
             FROM
                 datasets
             WHERE
-                id = $1;
+                id = $1
+            FOR NO KEY UPDATE;
             "#,
             &[&dataset],
         )
