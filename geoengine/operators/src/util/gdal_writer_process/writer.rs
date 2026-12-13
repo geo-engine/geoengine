@@ -60,7 +60,7 @@ macro_rules! with_pixel_type {
 }
 
 /// Serves one writer session: receives requests until `Finish` or an error and sends one reply.
-/// On error, the files that are being written are deleted.
+/// On error, the files may remain; the caller owns the output directory.
 pub fn run_writer(receiver: &IpcReceiver<WriterRequest>, sender: &IpcSender<WriterResponse>) {
     let mut writer = Writer::default();
 
@@ -68,7 +68,6 @@ pub fn run_writer(receiver: &IpcReceiver<WriterRequest>, sender: &IpcSender<Writ
 
     if let Err(error) = &result {
         tracing::error!(?error, "gdal writer failed");
-        writer.discard_current();
     }
 
     if let Err(error) = sender.send(result) {
@@ -159,15 +158,6 @@ impl Writer {
             finish_file(file, begin, *resampling)?;
         }
         Ok(())
-    }
-
-    fn discard_current(&mut self) {
-        for file in self.current.drain(..) {
-            drop(file.dataset);
-            for path in [&file.write_path, &file.path] {
-                let _ = std::fs::remove_file(path);
-            }
-        }
     }
 }
 
