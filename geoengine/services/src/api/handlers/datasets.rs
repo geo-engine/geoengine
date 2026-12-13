@@ -7187,6 +7187,37 @@ mod tests {
         Ok(())
     }
 
+    #[ge_context::test]
+    async fn it_rejects_duplicate_md_tiles(app_ctx: PostgresContext<NoTls>) -> Result<()> {
+        let (meta_data, tiles) = md_dataset_meta(
+            &[MdRow::of("md/time_series.nc", "temperature", 0, 8)],
+            vec![api_band("temperature")],
+        );
+
+        let session = admin_login(&app_ctx).await;
+        let ctx = app_ctx.session_context(session);
+        let db = ctx.db();
+
+        // within one batch
+        let doubled = [tiles.clone(), tiles.clone()].concat();
+        assert!(matches!(
+            add_md_dataset(&db, "md duplicate batch", meta_data.clone(), doubled).await,
+            Err(crate::error::Error::DuplicateMdTiles { .. })
+        ));
+
+        // against an existing row, even at another z index
+        let id_and_name = add_md_dataset(&db, "md duplicate row", meta_data, tiles.clone()).await?;
+        let mut again = tiles[0].clone();
+        again.params.file_path = Path::new("md").join("time_series.nc");
+        again.z_index += 1;
+        assert!(matches!(
+            db.add_md_dataset_tiles(id_and_name.id, vec![again]).await,
+            Err(crate::error::Error::DuplicateMdTiles { .. })
+        ));
+
+        Ok(())
+    }
+
     /// Variables need not have the same files: here `precipitation` lacks the middle file.
     /// The axis must still be the union over all bands, whichever bands a query selects. An
     /// axis built from one band would hold a single gap step for days 5..9, and

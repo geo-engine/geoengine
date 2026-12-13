@@ -60,21 +60,20 @@ CREATE TABLE dataset_md_tiles (
     gdal_params "GdalDatasetParameters" NOT NULL
 );
 
+-- a row is one array of one file; a NULL group is the root group, like ''
 CREATE UNIQUE INDEX dataset_md_tiles_unique_idx ON dataset_md_tiles (
     dataset_id,
-    time,
-    bbox,
     band,
-    z_index,
+    ((gdal_params).file_path),
+    (COALESCE(array_group, '')),
     array_name
 );
 
 -- helper type for batch checking MD tile validity
 CREATE TYPE "MdTileKey" AS (
-    time "TimeInterval",
-    bbox "SpatialPartition2D",
     band oid,
-    z_index bigint,
+    file_path text,
+    array_group text,
     array_name text
 );
 

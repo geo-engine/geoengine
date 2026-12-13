@@ -44,6 +44,7 @@ use geoengine_operators::source::{
     OgrSourceDataset, StepFootprint, TileFile,
 };
 use postgres_types::{FromSql, ToSql};
+use std::collections::HashSet;
 use tokio_postgres::{GenericClient, Transaction};
 
 pub async fn resolve_dataset_name_to_id<Tls>(
@@ -1688,10 +1689,9 @@ struct TileEntry {
 
 #[derive(Debug, Clone, PartialEq, ToSql, FromSql)]
 struct MdTileKey {
-    time: crate::api::model::datatypes::TimeInterval,
-    bbox: SpatialPartition2D,
     band: u32,
-    z_index: i64,
+    file_path: String,
+    array_group: Option<String>,
     array_name: String,
 }
 
@@ -1991,16 +1991,13 @@ where
     }
 }
 
-/// Rejects MD tiles that would duplicate an existing row.
+/// Rejects MD tiles that would duplicate an existing row or another tile of the batch.
 ///
-/// Unlike `validate_time`/`validate_z_index` for multi-band tiles, this does not require
-/// disjoint time intervals: one MD row spans all of a file's slices, so two files of the
-/// same variable legitimately have overlapping bounds.
-///
-/// A hole *between* files is not an error: `md_time_axis` gap-fills missing files
-/// and the operator turns the gap into an empty tile. Only an exact-key collision is rejected,
-/// because that row already exists and would be silently overwritten. A hole *inside* one
-/// file's own steps is rejected earlier, by `validate_md_tile`.
+/// A row is identified by its band and the array it reads: `(band, file_path, array_group,
+/// array_name)`, the key of `dataset_md_tiles_unique_idx`. Unlike `validate_time`/
+/// `validate_z_index` for multi-band tiles, times and footprints may overlap: one MD row spans
+/// all of a file's slices, and a hole *between* files is gap-filled by `md_time_axis`. A hole
+/// *inside* one file's own steps is rejected earlier, by `validate_md_tile`.
 async fn validate_md_tiles(
     tx: &Transaction<'_>,
     dataset: DatasetId,
@@ -2009,43 +2006,34 @@ async fn validate_md_tiles(
     let tile_keys = tiles
         .iter()
         .map(|tile| MdTileKey {
-            time: tile.file_time_bounds(),
-            bbox: tile.spatial_partition,
             band: tile.band,
-            z_index: tile.z_index,
+            file_path: tile.params.file_path.to_string_lossy().to_string(),
+            array_group: tile.array_group.clone(),
             array_name: tile.array_name.clone(),
         })
         .collect::<Vec<_>>();
 
-    // the tiles of the batch must not conflict with each other either, by the rule of the query
-    // below
-    let conflicts = |a: &MdTileKey, b: &MdTileKey| {
-        a.time == b.time
-            && geoengine_datatypes::primitives::SpatialPartition2D::from(a.bbox)
-                .intersects(&b.bbox.into())
-            && a.band == b.band
-            && a.z_index == b.z_index
-            && a.array_name == b.array_name
-    };
-    let conflicting_in_batch: Vec<String> = tile_keys
+    // `None` and "" are the same group to the unique index
+    let mut seen = HashSet::new();
+    let duplicates_in_batch: Vec<String> = tile_keys
         .iter()
-        .enumerate()
-        .flat_map(|(i, a)| {
-            tile_keys[i + 1..]
-                .iter()
-                .enumerate()
-                .filter(move |(_, b)| conflicts(a, b))
-                .flat_map(move |(j, _)| [i, i + 1 + j])
+        .filter(|k| {
+            !seen.insert((
+                k.band,
+                &k.file_path,
+                k.array_group.as_deref().unwrap_or_default(),
+                &k.array_name,
+            ))
         })
-        .map(|i| tiles[i].params.file_path.display().to_string())
+        .map(|k| k.file_path.clone())
         .collect();
-    if !conflicting_in_batch.is_empty() {
-        return Err(Error::DatasetTileZIndexConflict {
-            files: conflicting_in_batch,
+    if !duplicates_in_batch.is_empty() {
+        return Err(Error::DuplicateMdTiles {
+            files: duplicates_in_batch,
         });
     }
 
-    let conflicting = tx
+    let duplicates = tx
         .query(
             r#"
                 SELECT DISTINCT
@@ -2054,10 +2042,9 @@ async fn validate_md_tiles(
                     dataset_md_tiles dt, unnest($2::"MdTileKey"[]) as tk
                 WHERE
                     dataset_id = $1 AND
-                    dt.time = tk.time AND
-                    SPATIAL_PARTITION2D_INTERSECTS(dt.bbox, tk.bbox) AND
                     dt.band = tk.band AND
-                    dt.z_index = tk.z_index AND
+                    (dt.gdal_params).file_path = tk.file_path AND
+                    COALESCE(dt.array_group, '') = COALESCE(tk.array_group, '') AND
                     dt.array_name = tk.array_name
                 ;
                 "#,
@@ -2065,9 +2052,9 @@ async fn validate_md_tiles(
         )
         .await?;
 
-    if !conflicting.is_empty() {
-        return Err(Error::DatasetTileZIndexConflict {
-            files: conflicting.iter().map(|row| row.get(0)).collect(),
+    if !duplicates.is_empty() {
+        return Err(Error::DuplicateMdTiles {
+            files: duplicates.iter().map(|row| row.get(0)).collect(),
         });
     }
 
