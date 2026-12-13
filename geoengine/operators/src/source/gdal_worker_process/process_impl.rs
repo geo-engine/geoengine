@@ -1520,7 +1520,7 @@ fn md_axis_coordinates(
 /// Gathers the z-slice of a worker buffer into row-major `[y, x]` order. The worker reads one
 /// z index, so a z axis has size 1 and adds no offset.
 fn gather_md_slice<T: Copy>(
-    data: &[T],
+    data: Vec<T>,
     axis_sizes: &[usize],
     axis_mapping: &[MdAxisMapping],
     size_y: usize,
@@ -1577,6 +1577,10 @@ fn gather_md_slice<T: Copy>(
     }
 
     let (y_stride, x_stride) = (strides[y_axis], strides[x_axis]);
+    // the usual `[.., y, x]` layout already is the slice: no copy in the worker
+    if (y_stride, x_stride) == (size_x, 1) {
+        return Ok(data);
+    }
     let mut slice = Vec::with_capacity(size_y * size_x);
     for y in 0..size_y {
         let row = y * y_stride;
@@ -1607,26 +1611,26 @@ fn md_slice_payload<T: Pixel>(
             msg: "MD slice dimensions overflow addressable memory".to_string(),
         })?;
 
-    let gather = |values: &[T]| gather_md_slice(values, axis_sizes, axis_mapping, size_y, size_x);
+    let gather = |values: Vec<T>| gather_md_slice(values, axis_sizes, axis_mapping, size_y, size_x);
     let data_variant = match data_variant {
         GdalDataGridVariant::Empty => GdalDataGridVariant::Empty,
         GdalDataGridVariant::AllValid { data } => GdalDataGridVariant::AllValid {
-            data: gather(&data)?,
+            data: gather(data)?,
         },
         GdalDataGridVariant::WithNoData {
             data,
             no_data_value,
         } => GdalDataGridVariant::WithNoData {
-            data: gather(&data)?,
+            data: gather(data)?,
             no_data_value,
         },
         GdalDataGridVariant::WithExplicitMask {
             data,
             validity_mask,
         } => GdalDataGridVariant::WithExplicitMask {
-            data: gather(&data)?,
+            data: gather(data)?,
             validity_mask: gather_md_slice(
-                &validity_mask,
+                validity_mask,
                 axis_sizes,
                 axis_mapping,
                 size_y,
