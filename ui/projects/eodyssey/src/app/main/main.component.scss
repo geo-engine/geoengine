@@ -165,9 +165,10 @@ mat-toolbar {
         flex-direction: column;
         gap: 1px;
 
-        box-shadow: var(--mat-fab-small-pressed-container-elevation-shadow);
+        box-shadow: var(--mat-fab-small-container-elevation-shadow, var(--mat-sys-level3));
         border-radius: var(--mat-fab-small-container-shape, var(--mat-sys-corner-medium));
-        background: solid 1px var(--mat-button-toggle-divider-color);
+        // shows through the gap between the buttons as a divider
+        background-color: var(--mat-sys-outline-variant);
 
         .zoom-in {
             border-bottom-left-radius: 0;
