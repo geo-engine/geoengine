@@ -672,6 +672,7 @@ impl InitializedRasterOperator for InitializedGdalSourceOperator {
 
 #[cfg(test)]
 mod tests {
+    use geoengine_datatypes::raster::GridBounds;
     use geoengine_datatypes::util::NonZeroFiniteF64;
     use std::str::FromStr;
 
@@ -743,13 +744,15 @@ mod tests {
         assert_eq!(
             origin_split_tileing_strategy
                 .geo_transform
-                .upper_left_pixel_idx(&partition),
+                .spatial_to_grid_bounds(&partition)
+                .min_index(),
             [0, 0].into()
         );
         assert_eq!(
             origin_split_tileing_strategy
                 .geo_transform
-                .lower_right_pixel_idx(&partition),
+                .spatial_to_grid_bounds(&partition)
+                .max_index(),
             [1800 - 1, 3600 - 1].into()
         );
 
@@ -781,13 +784,15 @@ mod tests {
         assert_eq!(
             origin_split_tileing_strategy
                 .geo_transform
-                .upper_left_pixel_idx(&partition),
+                .spatial_to_grid_bounds(&partition)
+                .min_index(),
             [-900, -1800].into()
         );
         assert_eq!(
             origin_split_tileing_strategy
                 .geo_transform
-                .lower_right_pixel_idx(&partition),
+                .spatial_to_grid_bounds(&partition)
+                .max_index(),
             [1800 / 2 - 1, 3600 / 2 - 1].into()
         );
 

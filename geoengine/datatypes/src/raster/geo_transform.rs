@@ -236,21 +236,20 @@ impl GeoTransform {
     }
 
     /// The smallest and the largest pixel index, in grid order, that the rectangle between `a` and `b` covers, for
-    /// pixel sizes of any sign. A rectangle that ends within `end_tolerance` pixels after a pixel edge does not cover
-    /// the pixel after it, and one that starts within [`PIXEL_EDGE_TOLERANCE`] pixels before an edge, e.g. by float
-    /// noise, does not cover the pixel before it.
+    /// pixel sizes of any sign. A rectangle that starts or ends within `tolerance` pixels of a pixel edge, e.g. by
+    /// float noise, does not cover the pixel on the other side of that edge.
     fn covered_pixel_range(
         &self,
         a: Coordinate2D,
         b: Coordinate2D,
-        end_tolerance: f64,
+        tolerance: f64,
     ) -> (GridIdx2D, GridIdx2D) {
         let axis = |a: f64, b: f64, origin: f64, pixel_size: f64| {
             let (a, b) = ((a - origin) / pixel_size, (b - origin) / pixel_size);
             let (min, max) = (a.min(b), a.max(b));
             // never beyond the other end, e.g. in rectangles narrower than the tolerances
-            let last = (max - end_tolerance).floor().max(min.floor());
-            let first = (min + PIXEL_EDGE_TOLERANCE).floor().min(last);
+            let last = (max - tolerance).floor().max(min.floor());
+            let first = (min + tolerance).floor().min(last);
             (first as isize, last as isize)
         };
         let (x_first, x_last) = axis(
@@ -268,18 +267,8 @@ impl GeoTransform {
         ([y_first, x_first].into(), [y_last, x_last].into())
     }
 
-    /// compute the smallest index, in grid order, of the pixels that are contained in the `partition`
-    pub fn upper_left_pixel_idx(&self, partition: &SpatialPartition2D) -> GridIdx2D {
-        self.spatial_to_grid_bounds(partition).min_index()
-    }
-
-    /// compute the largest index, in grid order, of the pixels that are contained in the `partition`
-    pub fn lower_right_pixel_idx(&self, partition: &SpatialPartition2D) -> GridIdx2D {
-        self.spatial_to_grid_bounds(partition).max_index()
-    }
-
-    /// Transform a `BoundingBox2D` into a `GridBoundingBox2D`. The bounding box includes its lower right edge, so it
-    /// covers the pixel after it.
+    /// Transform a `BoundingBox2D` into the `GridBoundingBox2D` of all pixels it intersects, including those it only
+    /// touches at an edge.
     #[inline]
     pub fn bounding_box_2d_to_intersecting_grid_bounds(
         &self,
@@ -296,7 +285,7 @@ impl GeoTransform {
         &self,
         spatial_partition: &SpatialPartition2D,
     ) -> GridBoundingBox2D {
-        // the lower right edge is not part of the partition
+        // the lower right edge is not part of the partition, and float noise at either edge adds no pixel
         let (first, last) = self.covered_pixel_range(
             spatial_partition.upper_left(),
             spatial_partition.lower_right(),
@@ -309,10 +298,13 @@ impl GeoTransform {
         &self,
         grid_bounds: &S,
     ) -> SpatialPartition2D {
-        let ul = self.grid_idx_to_pixel_upper_left_coordinate_2d(grid_bounds.min_index());
-        let lr = self.grid_idx_to_pixel_upper_left_coordinate_2d(grid_bounds.max_index() + 1);
+        let a = self.grid_idx_to_pixel_upper_left_coordinate_2d(grid_bounds.min_index());
+        let b = self.grid_idx_to_pixel_upper_left_coordinate_2d(grid_bounds.max_index() + 1);
 
-        SpatialPartition2D::new_unchecked(ul, lr)
+        SpatialPartition2D::new_unchecked(
+            (a.x.min(b.x), a.y.max(b.y)).into(),
+            (a.x.max(b.x), a.y.min(b.y)).into(),
+        )
     }
 
     pub fn origin_coordinate(&self) -> Coordinate2D {
@@ -589,19 +581,19 @@ mod tests {
 
         let partition = SpatialPartition2D::new((1., 1.).into(), (8., -8.).into()).unwrap();
         assert_eq!(
-            geo_transform.lower_right_pixel_idx(&partition),
+            geo_transform.spatial_to_grid_bounds(&partition).max_index(),
             [7, 7].into()
         );
 
         let partition = SpatialPartition2D::new((1., 1.).into(), (8.5, -8.).into()).unwrap();
         assert_eq!(
-            geo_transform.lower_right_pixel_idx(&partition),
+            geo_transform.spatial_to_grid_bounds(&partition).max_index(),
             [7, 8].into()
         );
 
         let partition = SpatialPartition2D::new((1., 1.).into(), (8., -8.5).into()).unwrap();
         assert_eq!(
-            geo_transform.lower_right_pixel_idx(&partition),
+            geo_transform.spatial_to_grid_bounds(&partition).max_index(),
             [8, 7].into()
         );
     }
@@ -612,7 +604,7 @@ mod tests {
 
         let partition = SpatialPartition2D::new((1., 1.).into(), (7.5, -7.5).into()).unwrap();
         assert_eq!(
-            geo_transform.lower_right_pixel_idx(&partition),
+            geo_transform.spatial_to_grid_bounds(&partition).max_index(),
             [7, 7].into()
         );
     }
@@ -813,20 +805,22 @@ mod tests {
                 "{x_size} {y_size}"
             );
             assert_eq!(
-                geo_transform.upper_left_pixel_idx(&partition),
-                [2, 2].into()
-            );
-            assert_eq!(
-                geo_transform.lower_right_pixel_idx(&partition),
-                [4, 4].into()
+                geo_transform.grid_to_spatial_bounds(&bounds),
+                SpatialPartition2D::new_unchecked((2., -2.).into(), (5., -5.).into()),
+                "{x_size} {y_size}"
             );
 
-            // the bounding box includes its lower right edge
+            // the bounding box intersects the pixels it touches at either edge: pixel 1 where the noise is at the
+            // start of the axis, pixel 5 at the end
             let bounds =
                 geo_transform.bounding_box_2d_to_intersecting_grid_bounds(&partition.as_bbox());
+            let first = |pixel_size_is_positive: bool| if pixel_size_is_positive { 1 } else { 2 };
             assert_eq!(
                 (bounds.min_index(), bounds.max_index()),
-                ([2, 2].into(), [5, 5].into()),
+                (
+                    [first(y_size < 0.), first(x_size > 0.)].into(),
+                    [5, 5].into()
+                ),
                 "{x_size} {y_size}"
             );
         }
