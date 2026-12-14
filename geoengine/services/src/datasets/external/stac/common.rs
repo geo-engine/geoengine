@@ -54,7 +54,8 @@ pub const STAC_ITEM_FIELDS: &str = "stac_version,properties.datetime,properties.
 
 /// The items of a STAC search whose cloud cover is at most `max`, e.g. from
 /// [`geoengine_operators::source::ItemFilter`]. A server filters them with CQL2; the provider
-/// checks them again, in case a server ignores the filter.
+/// checks the items of searches again, in case a server ignores the filter. The counts of an
+/// aggregation cannot be checked, so a server must honour the filter there.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CloudCoverFilter {
     /// The item property with the cloud cover in percent, e.g. `eo:cloud_cover`.

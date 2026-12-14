@@ -79,8 +79,9 @@ fn validate_s3_config(s3_config: Option<&StacProviderS3Config>) -> crate::error:
     Ok(())
 }
 
-/// The cloud cover property is put into a CQL2 expression, so it must be a plain property name
-/// like `eo:cloud_cover`.
+/// The cloud cover property is put into a CQL2 text expression as an identifier and looked up as a
+/// flat key of the item properties, so it must be a plain property name like `eo:cloud_cover`: no
+/// `-` (not part of a CQL2 text identifier) and no `.` (a nested path for the server).
 fn validate_cloud_cover_property(property: Option<&str>) -> crate::error::Result<()> {
     let Some(property) = property else {
         return Ok(());
@@ -88,14 +89,14 @@ fn validate_cloud_cover_property(property: Option<&str>) -> crate::error::Result
     let valid = property.starts_with(|c: char| c.is_ascii_alphabetic())
         && property
             .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | ':' | '.' | '-'));
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | ':'));
     if valid {
         Ok(())
     } else {
         Err(crate::error::Error::InvalidConfig {
             reason: format!(
-                "STAC cloud cover property {property:?} must start with a letter and contain only \
-                 letters, digits, `_`, `:`, `.` and `-`"
+                "STAC cloud cover property {property:?} must start with an ASCII letter and \
+                 contain only ASCII letters, digits, `_` and `:`"
             ),
         })
     }
@@ -192,11 +193,16 @@ pub struct StacDataProviderDefinition {
     /// metadata; omitted values use 8.
     #[serde(default)]
     pub max_concurrent_asset_probes: Option<i32>,
-    /// The item property with the cloud cover in percent, e.g. `eo:cloud_cover`. With it, a
-    /// `MultiBandGdalSource` of the provider can filter items by their maximum cloud cover, which
-    /// is sent to the server as a CQL2 `filter`, so the server needs the filter extension for
-    /// `GET` item searches (and aggregations, with `datetimeFrequencyAggregation`). Omitted, a
-    /// cloud cover filter is an error.
+    /// The item property with the cloud cover in percent, e.g. `eo:cloud_cover`. It must start
+    /// with an ASCII letter and contain only ASCII letters, digits, `_` and `:`. With it, a
+    /// `MultiBandGdalSource` of the provider can filter items by their maximum cloud cover
+    /// (`itemFilter.maxCloudCover`), which is sent to the server as a CQL2 `filter`, so the server
+    /// needs the filter extension for `GET` item searches. Omitted, a cloud cover filter is an
+    /// error.
+    ///
+    /// With `datetimeFrequencyAggregation`, the server must also honour `filter` on `/aggregate`.
+    /// Item searches are checked again by Geo Engine, but aggregations are not: a server that
+    /// ignores the filter there makes the calendar offer days that the source then leaves empty.
     #[serde(default)]
     pub cloud_cover_property: Option<String>,
 }
@@ -1234,7 +1240,17 @@ mod tests {
                 "{property:?}"
             );
         }
-        for property in ["", "eo:cloud_cover<=1 OR 1", "1abc", "a b", "a'b"] {
+        for property in [
+            "",
+            "eo:cloud_cover<=1 OR 1",
+            "1abc",
+            "a b",
+            "a'b",
+            "eo:cloud-cover",
+            "properties.eo:cloud_cover",
+            "_cloud",
+            "wolkenbedeckung_ä",
+        ] {
             assert!(
                 validate_cloud_cover_property(Some(property)).is_err(),
                 "{property:?}"

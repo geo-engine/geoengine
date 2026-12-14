@@ -167,11 +167,16 @@ export interface StacDataProviderDefinition {
      */
     maxConcurrentAssetProbes?: number | null;
     /**
-     * The item property with the cloud cover in percent, e.g. `eo:cloud_cover`. With it, a
+     * The item property with the cloud cover in percent, e.g. `eo:cloud_cover`. It must start
+     * with an ASCII letter and contain only ASCII letters, digits, `_` and `:`. With it, a
      * `MultiBandGdalSource` of the provider can filter items by their maximum cloud cover
      * (`itemFilter.maxCloudCover`), which is sent to the server as a CQL2 `filter`, so the server
-     * needs the filter extension for `GET` item searches (and aggregations, with
-     * `datetimeFrequencyAggregation`). Omitted, a cloud cover filter is an error.
+     * needs the filter extension for `GET` item searches. Omitted, a cloud cover filter is an
+     * error.
+     * 
+     * With `datetimeFrequencyAggregation`, the server must also honour `filter` on `/aggregate`.
+     * Item searches are checked again by Geo Engine, but aggregations are not: a server that
+     * ignores the filter there makes the calendar offer days that the source then leaves empty.
      */
     cloudCoverProperty?: string | null;
 }
