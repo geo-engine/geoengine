@@ -341,15 +341,14 @@ async fn validate_tile(
     dataset_descriptor: &RasterResultDescriptor,
     reader: &GdalPoolReader,
 ) -> Result<(), AddDatasetTilesError> {
+    let absolute_path =
+        validate_tile_file_path(&tile.params.file_path, data_path, data_path_file_path)?;
+
     // external paths are opened through GDAL's virtual file system, which the caller
     // already prefixed, so there is no local file to inspect
     if matches!(data_path, DataPath::External) {
-        validate_tile_file_path(&tile.params.file_path, data_path, data_path_file_path)?;
         return Ok(());
     }
-
-    let absolute_path =
-        validate_tile_file_path(&tile.params.file_path, data_path, data_path_file_path)?;
 
     let mut params: geoengine_operators::source::GdalDatasetParameters = tile.params.clone().into();
     params.file_path = absolute_path;
