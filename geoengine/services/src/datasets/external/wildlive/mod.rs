@@ -157,15 +157,17 @@ impl<D: GeoEngineDb> DataProviderDefinition<D> for WildliveDataConnectorDefiniti
         // So for now, we can omit using a namespace.
         let user = None;
 
+        let wildlive_config = config::get_config_element::<config::Wildlive>()
+            .boxed_context(error::MissingConfiguration)?;
+
         Ok(Box::new(WildliveDataConnector {
             definition: *self,
             user,
             local_oidc_config: config::get_config_element::<config::Oidc>()
                 .boxed_context(error::MissingConfiguration)?,
-            wildlive_config: config::get_config_element::<config::Wildlive>()
-                .boxed_context(error::MissingConfiguration)?,
+            token_cache: WildliveTokenCache::new(&wildlive_config.token_cache),
+            wildlive_config,
             db: Arc::new(db),
-            token_cache: WildliveTokenCache::default(),
         }))
     }
 
@@ -1234,6 +1236,7 @@ mod tests {
         ge_context,
         util::join_base_url_and_path,
     };
+    use geoengine_datatypes::util::test::TestDefault;
     use geoengine_datatypes::{
         collections::VectorDataType,
         dataset::ExternalDataId,
@@ -1412,9 +1415,10 @@ mod tests {
                     client_secret: None,
                     broker_provider: "wildlive-portal".to_string(),
                 },
+                token_cache: config::WildliveTokenCache::test_default(),
             },
             db: Arc::new(ctx.db()),
-            token_cache: WildliveTokenCache::default(),
+            token_cache: WildliveTokenCache::new(&config::WildliveTokenCache::test_default()),
         };
 
         let layer = connector
@@ -1811,9 +1815,10 @@ mod tests {
                     client_secret: None,
                     broker_provider: "wildlive-portal".to_string(),
                 },
+                token_cache: config::WildliveTokenCache::test_default(),
             },
             db: Arc::new(ctx.db()),
-            token_cache: WildliveTokenCache::default(),
+            token_cache: WildliveTokenCache::new(&config::WildliveTokenCache::test_default()),
         });
 
         let root_collection_description = async |local_access_token, session_id| {
@@ -2062,9 +2067,10 @@ mod tests {
                     client_secret: None,
                     broker_provider: "wildlive-portal".to_string(),
                 },
+                token_cache: config::WildliveTokenCache::test_default(),
             },
             db: Arc::new(ctx.db()),
-            token_cache: WildliveTokenCache::default(),
+            token_cache: WildliveTokenCache::new(&config::WildliveTokenCache::test_default()),
         };
 
         let project_id = "wildlive/ef7833589d61b2d2a905";

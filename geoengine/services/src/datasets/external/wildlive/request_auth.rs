@@ -1,4 +1,5 @@
 use super::auth::TokenResponse;
+use crate::config;
 use crate::contexts::SessionId;
 use moka::future::Cache;
 use moka::ops::compute::Op;
@@ -6,17 +7,6 @@ use moka::{Entry, Expiry};
 use oauth2::{AccessToken, RefreshToken};
 use std::future::Future;
 use std::time::{Duration, Instant};
-
-/// How long a failed or missing login is remembered before it is tried again.
-const ANONYMOUS_RETRY_INTERVAL: Duration = Duration::from_mins(1);
-
-/// How long tokens whose refresh token does not expire (offline tokens) are kept without being
-/// refreshed, so that the entries of ended sessions are dropped.
-const NON_EXPIRING_TOKENS_IDLE_TIMEOUT: Duration = Duration::from_hours(24);
-
-/// Access tokens are renewed this long before they expire, so they are still valid when they
-/// reach the API.
-const ACCESS_TOKEN_EXPIRY_MARGIN: Duration = Duration::from_secs(30);
 
 /// How a request queries the `WildLIVE!` API.
 #[derive(Debug, Clone)]
@@ -138,12 +128,23 @@ pub enum TokenCacheKey {
 #[derive(Debug)]
 pub struct WildliveTokenCache {
     entries: Cache<TokenCacheKey, CacheEntry>,
+    /// Access tokens are renewed this long before they expire, so they are still valid when they
+    /// reach the API.
+    access_token_expiry_margin: Duration,
 }
 
-impl Default for WildliveTokenCache {
-    fn default() -> Self {
+impl WildliveTokenCache {
+    pub fn new(config: &config::WildliveTokenCache) -> Self {
         Self {
-            entries: Cache::builder().expire_after(CacheEntryExpiry).build(),
+            entries: Cache::builder()
+                .expire_after(CacheEntryExpiry {
+                    anonymous_retry_interval: Duration::from_secs(config.anonymous_retry_secs),
+                    non_expiring_tokens_idle_timeout: Duration::from_secs(
+                        config.non_expiring_tokens_idle_secs,
+                    ),
+                })
+                .build(),
+            access_token_expiry_margin: Duration::from_secs(config.access_token_expiry_margin_secs),
         }
     }
 }
@@ -200,7 +201,7 @@ impl CacheEntry {
     }
 
     /// Whether requests can use the entry as it is, without asking the identity provider.
-    fn is_usable(&self, now: Instant) -> bool {
+    fn is_usable(&self, now: Instant, access_token_expiry_margin: Duration) -> bool {
         match self {
             Self::Session {
                 access_token_valid_until,
@@ -209,7 +210,7 @@ impl CacheEntry {
             | Self::Connector {
                 access_token_valid_until,
                 ..
-            } => *access_token_valid_until > now + ACCESS_TOKEN_EXPIRY_MARGIN,
+            } => *access_token_valid_until > now + access_token_expiry_margin,
             Self::Anonymous { .. } => true,
         }
     }
@@ -242,7 +243,13 @@ fn access_token_valid_until(tokens: &TokenResponse) -> Instant {
 /// expired, and failed logins once they may be tried again.
 /// Sessions end without notice, so this also drops the entries of ended sessions: tokens whose
 /// refresh token does not expire once they were not refreshed for a while.
-struct CacheEntryExpiry;
+struct CacheEntryExpiry {
+    /// How long a failed or missing login is remembered before it is tried again.
+    anonymous_retry_interval: Duration,
+    /// How long tokens whose refresh token does not expire (offline tokens) are kept without
+    /// being refreshed.
+    non_expiring_tokens_idle_timeout: Duration,
+}
 
 impl Expiry<TokenCacheKey, CacheEntry> for CacheEntryExpiry {
     fn expire_after_create(
@@ -255,12 +262,12 @@ impl Expiry<TokenCacheKey, CacheEntry> for CacheEntryExpiry {
             CacheEntry::Session {
                 refresh_token_lifetime,
                 ..
-            } => refresh_token_lifetime.unwrap_or(NON_EXPIRING_TOKENS_IDLE_TIMEOUT),
+            } => refresh_token_lifetime.unwrap_or(self.non_expiring_tokens_idle_timeout),
             CacheEntry::Connector {
                 access_token_valid_until,
                 ..
             } => access_token_valid_until.saturating_duration_since(Instant::now()),
-            CacheEntry::Anonymous { .. } => ANONYMOUS_RETRY_INTERVAL,
+            CacheEntry::Anonymous { .. } => self.anonymous_retry_interval,
         })
     }
 
@@ -291,12 +298,15 @@ impl WildliveTokenCache {
         Fut: Future<Output = Result<CacheEntry, E>>,
         E: Send + Sync + 'static,
     {
+        let access_token_expiry_margin = self.access_token_expiry_margin;
         let result = self
             .entries
             .entry(key)
             .and_try_compute_with(|entry| async move {
                 match entry.map(Entry::into_value) {
-                    Some(entry) if entry.is_usable(Instant::now()) => Ok(Op::Nop),
+                    Some(entry) if entry.is_usable(Instant::now(), access_token_expiry_margin) => {
+                        Ok(Op::Nop)
+                    }
                     entry => resolve(entry.and_then(CacheEntry::into_refresh_token))
                         .await
                         .map(Op::Put),
@@ -315,6 +325,7 @@ impl WildliveTokenCache {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use geoengine_datatypes::util::test::TestDefault;
     use std::convert::Infallible;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -347,6 +358,10 @@ mod tests {
         assert_eq!(user.access_token().unwrap().secret(), "token");
     }
 
+    fn token_cache() -> WildliveTokenCache {
+        WildliveTokenCache::new(&config::WildliveTokenCache::test_default())
+    }
+
     /// Resolves the key with the given entry and records the refresh token `resolve` got.
     async fn resolve(
         cache: &WildliveTokenCache,
@@ -366,7 +381,7 @@ mod tests {
 
     #[tokio::test]
     async fn it_caches_tokens_per_key() {
-        let cache = WildliveTokenCache::default();
+        let cache = token_cache();
         let session = TokenCacheKey::Session(SessionId::from_u128(1));
         let other_session = TokenCacheKey::Session(SessionId::from_u128(2));
 
@@ -394,7 +409,7 @@ mod tests {
 
     #[tokio::test]
     async fn it_refreshes_tokens_that_expire_soon() {
-        let cache = WildliveTokenCache::default();
+        let cache = token_cache();
         let session = TokenCacheKey::Session(SessionId::from_u128(1));
 
         // expires within the margin
@@ -416,7 +431,7 @@ mod tests {
 
     #[tokio::test]
     async fn it_forgets_expired_refresh_tokens() {
-        let cache = WildliveTokenCache::default();
+        let cache = token_cache();
         let session = TokenCacheKey::Session(SessionId::from_u128(1));
 
         resolve(
@@ -433,7 +448,7 @@ mod tests {
 
     #[tokio::test]
     async fn it_keeps_refresh_tokens_that_do_not_expire() {
-        let cache = WildliveTokenCache::default();
+        let cache = token_cache();
         let session = TokenCacheKey::Session(SessionId::from_u128(1));
 
         // offline tokens
@@ -459,7 +474,7 @@ mod tests {
 
     #[tokio::test]
     async fn it_remembers_failed_logins() {
-        let cache = WildliveTokenCache::default();
+        let cache = token_cache();
         let session = TokenCacheKey::Session(SessionId::from_u128(1));
 
         resolve(
@@ -486,7 +501,7 @@ mod tests {
 
     #[tokio::test]
     async fn it_refreshes_the_connector_with_the_refresh_token_of_the_definition() {
-        let cache = WildliveTokenCache::default();
+        let cache = token_cache();
 
         // expires within the margin
         let (auth, _) = resolve(
@@ -509,7 +524,7 @@ mod tests {
 
     #[tokio::test]
     async fn it_does_not_cache_errors() {
-        let cache = WildliveTokenCache::default();
+        let cache = token_cache();
 
         let result = cache
             .get_or_resolve(TokenCacheKey::Connector, async |_| Err("unreachable"))
@@ -527,7 +542,7 @@ mod tests {
 
     #[tokio::test]
     async fn it_resolves_concurrent_requests_once() {
-        let cache = WildliveTokenCache::default();
+        let cache = token_cache();
         let session = TokenCacheKey::Session(SessionId::from_u128(1));
         let resolutions = AtomicUsize::new(0);
 
