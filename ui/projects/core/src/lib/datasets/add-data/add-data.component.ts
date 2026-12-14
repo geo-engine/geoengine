@@ -1,14 +1,10 @@
 import {Component, ChangeDetectionStrategy, inject, input, inputBinding} from '@angular/core';
 import {MatIcon} from '@angular/material/icon';
 import {MatNavList, MatListItem, MatListItemIcon, MatListItemTitle, MatListItemLine} from '@angular/material/list';
-import {concatMap, first, from, Observable, range, reduce, takeWhile} from 'rxjs';
 import {LayersService} from '@geoengine/common';
-import {LayerCollectionSelectionComponent} from '../../layer-collections/layer-collection-selection.component';
 import {LayoutService, PanelConfig} from '../../layout.service';
 import {PanelHeaderComponent} from '../../panel/panel-header/panel-header.component';
-import {AddProcessingGraphComponent} from '../add-processing-graph/add-processing-graph.component';
-import {DrawFeaturesComponent} from '../draw-features/draw-features.component';
-import {UploadComponent} from '../upload/upload.component';
+import {PANELS} from '../../panel/panels';
 
 export interface AddDataButton {
     name: string;
@@ -45,29 +41,30 @@ export class AddDataComponent {
         this.layoutService.setPanel(panelConfig);
     }
 
-    static createLayerRootCollectionButtons(layersService: LayersService): Observable<Array<AddDataButton>> {
+    /** Buttons for the root collections, which it loads page by page until a page is empty */
+    static async createLayerRootCollectionButtons(layersService: LayersService): Promise<Array<AddDataButton>> {
         const MAX_NUMBER_OF_QUERIES = 10;
         const BATCH_SIZE = 20;
-        return range(0, MAX_NUMBER_OF_QUERIES).pipe(
-            concatMap((i) => {
-                const start = i * BATCH_SIZE;
-                return from(layersService.getRootLayerCollectionItems(start, BATCH_SIZE)).pipe(first());
-            }),
-            takeWhile((collection) => collection.items.length > 0),
-            reduce((acc, collection) => {
-                const buttons: Array<AddDataButton> = collection.items.map((item) => ({
+
+        const buttons: Array<AddDataButton> = [];
+        for (let i = 0; i < MAX_NUMBER_OF_QUERIES; i++) {
+            const collection = await layersService.getRootLayerCollectionItems(i * BATCH_SIZE, BATCH_SIZE);
+            if (collection.items.length === 0) break;
+
+            for (const item of collection.items) {
+                buttons.push({
                     name: item.name,
                     description: item.description,
                     icon: 'layers',
                     panelConfig: {
-                        component: LayerCollectionSelectionComponent,
+                        component: PANELS.layerCollectionSelection,
                         keepParent: true,
                         bindings: [inputBinding('collectionId', () => item.id), inputBinding('collectionName', () => item.name)],
                     },
-                }));
-                return acc.concat(buttons);
-            }, [] as Array<AddDataButton>),
-        );
+                });
+            }
+        }
+        return buttons;
     }
 
     static createUploadButton(): AddDataButton {
@@ -75,7 +72,7 @@ export class AddDataComponent {
             name: 'Upload',
             description: 'Upload data from your local computer',
             icon: 'publish',
-            panelConfig: {component: UploadComponent, keepParent: true},
+            panelConfig: {component: PANELS.upload, keepParent: true},
         };
     }
 
@@ -87,7 +84,7 @@ export class AddDataComponent {
             name: 'Draw Features',
             description: 'Draw features on the map',
             icon: 'create',
-            panelConfig: {component: DrawFeaturesComponent, keepParent: true},
+            panelConfig: {component: PANELS.drawFeatures, keepParent: true},
         };
     }
 
@@ -99,7 +96,7 @@ export class AddDataComponent {
             name: 'Add Processing Graph by Id',
             description: 'Add a processing graph by its id',
             icon: 'build',
-            panelConfig: {component: AddProcessingGraphComponent, keepParent: true},
+            panelConfig: {component: PANELS.addProcessingGraph, keepParent: true},
         };
     }
 }

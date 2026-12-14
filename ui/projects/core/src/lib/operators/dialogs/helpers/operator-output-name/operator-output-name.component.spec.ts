@@ -6,7 +6,7 @@ import {OperatorOutputNameComponent} from './operator-output-name.component';
 
 @Component({
     selector: 'geoengine-test-host',
-    template: `<geoengine-operator-output-name [formField]="nameForm.name" [suggestion]="suggestion()"></geoengine-operator-output-name>`,
+    template: `<geoengine-operator-output-name [formField]="nameForm.name" [suggestion]="suggestion()" />`,
     changeDetection: ChangeDetectionStrategy.OnPush,
     imports: [OperatorOutputNameComponent, FormField],
 })

@@ -1,4 +1,4 @@
-import {ChangeDetectionStrategy, Component, OnInit, input} from '@angular/core';
+import {ChangeDetectionStrategy, Component, OnInit, computed, input} from '@angular/core';
 import {MatIcon} from '@angular/material/icon';
 import {MatDivider} from '@angular/material/list';
 import {
@@ -28,6 +28,12 @@ import {
     FxFlexDirective,
 } from '@geoengine/common';
 
+/** The icon of a vector layer, by the kind of its symbology */
+type DefaultIcon =
+    | {readonly kind: 'point'; readonly style: PointIconStyle}
+    | {readonly kind: 'line'; readonly style: LineIconStyle}
+    | {readonly kind: 'polygon'; readonly style: PolygonIconStyle};
+
 @Component({
     selector: 'geoengine-vector-legend',
     templateUrl: 'vector-legend-component.html',
@@ -49,6 +55,21 @@ export class VectorLegendComponent implements OnInit {
     readonly showDefaultStyle = input(true);
 
     readonly layer = input.required<VectorLayer>();
+
+    /** The icon of the default style, with the icon style of its kind of symbology */
+    readonly defaultIcon = computed((): DefaultIcon | undefined => {
+        const symbology = this.layer().symbology;
+        if (symbology instanceof PointSymbology || symbology instanceof ClusteredPointSymbology) {
+            return {kind: 'point', style: symbology.getIconStyle()};
+        }
+        if (symbology instanceof LineSymbology) {
+            return {kind: 'line', style: symbology.getIconStyle()};
+        }
+        if (symbology instanceof PolygonSymbology) {
+            return {kind: 'polygon', style: symbology.getIconStyle()};
+        }
+        return undefined;
+    });
 
     symbology?: VectorSymbology;
 

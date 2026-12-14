@@ -1,5 +1,6 @@
 import {MatCalendarView, yearsPerPage} from '@angular/material/datepicker';
-import {RasterFootprints, ResponseError, TimeInterval, TimeStepFootprint, TimeStepFootprintStatus} from '@geoengine/api-client';
+import {RasterFootprints, TimeInterval, TimeStepFootprint, TimeStepFootprintStatus} from '@geoengine/api-client';
+import {GeoEngineError} from '@geoengine/common';
 
 /** The calendar's dates are UTC dates in the local fields of a `Date` (see `setCalendarDate` in the layers component). */
 export function calendarCellRange(date: Date, view: MatCalendarView): TimeInterval {
@@ -165,8 +166,7 @@ export async function footprintsOrTooLarge(request: Promise<RasterFootprints>): 
     try {
         return {...(await request), tooLarge: false};
     } catch (error) {
-        const body: unknown = error instanceof ResponseError ? await error.response.json().catch(() => undefined) : undefined;
-        if (typeof body === 'object' && body !== null && 'error' in body && body.error === 'FootprintQueryTooLarge') {
+        if ((await GeoEngineError.from(error)).code === 'FootprintQueryTooLarge') {
             return {spatialReference: '', steps: [], next: null, tooLarge: true};
         }
         throw error;

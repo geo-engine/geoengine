@@ -1,9 +1,6 @@
-import {Injectable, Injector, Signal, inject} from '@angular/core';
-import {toObservable, toSignal} from '@angular/core/rxjs-interop';
-import {Observable, concat, defer, distinctUntilChanged, exhaustMap, map, of, share, switchMap, timer} from 'rxjs';
+import {Injectable, Injector, Signal, computed, effect, inject, signal} from '@angular/core';
 import {ProcessingGraphReadStatus} from '@geoengine/api-client';
-import {UserService} from '@geoengine/common';
-import {UUID} from '../backend/backend.model';
+import {UserService, UUID} from '@geoengine/common';
 import {CoreConfig} from '../config.service';
 
 /**
@@ -22,12 +19,12 @@ export class ReadStatusService {
      * The rate limited processing graphs of the session. All layers share one poll, which only runs
      * while at least one of them waits for it.
      */
-    private readonly statuses$: Observable<ReadonlyArray<ProcessingGraphReadStatus>> = defer(() =>
-        timer(0, this.config.DELAYS.READ_STATUS.POLL_INTERVAL),
-    ).pipe(
-        exhaustMap(() => this.fetchStatuses()),
-        share(),
-    );
+    private readonly statuses = signal<ReadonlyArray<ProcessingGraphReadStatus>>([]);
+    /** The number of layers that wait for the poll */
+    private pollers = 0;
+    private pollTimeout?: ReturnType<typeof setTimeout>;
+    /** Changes when the poll stops, so that a request of the poll before is dropped */
+    private pollGeneration = 0;
 
     /**
      * Whether the reads of the processing graph are rate limited. Asks the backend only once
@@ -39,30 +36,58 @@ export class ReadStatusService {
      * lives as long as that context.
      */
     throttled(loading: Signal<boolean>, processingGraphId: Signal<UUID | undefined>, injector = inject(Injector)): Signal<boolean> {
-        const id$ = toObservable(processingGraphId, {injector});
-        return toSignal(this.throttledStream(toObservable(loading, {injector}), id$), {initialValue: false, injector});
+        const isLoadingLong = signal(false);
+        effect(
+            (onCleanup) => {
+                if (!loading()) return;
+                const timeout = setTimeout(() => isLoadingLong.set(true), this.config.DELAYS.READ_STATUS.AFTER_LOADING);
+                onCleanup(() => {
+                    clearTimeout(timeout);
+                    isLoadingLong.set(false);
+                });
+            },
+            {injector},
+        );
+
+        const waitsFor = computed(() => (isLoadingLong() ? processingGraphId() : undefined));
+        effect(
+            (onCleanup) => {
+                if (waitsFor() !== undefined) {
+                    onCleanup(this.startPolling());
+                }
+            },
+            {injector},
+        );
+
+        return computed(() => {
+            const id = waitsFor();
+            return id !== undefined && this.statuses().some((status) => status.processingGraphId === id);
+        });
     }
 
-    private throttledStream(loading: Observable<boolean>, processingGraphId: Observable<UUID | undefined>): Observable<boolean> {
-        return loading.pipe(
-            distinctUntilChanged(),
-            switchMap((isLoading) =>
-                isLoading
-                    ? concat(
-                          of(false),
-                          timer(this.config.DELAYS.READ_STATUS.AFTER_LOADING).pipe(
-                              switchMap(() => processingGraphId),
-                              switchMap((id) =>
-                                  id === undefined
-                                      ? of(false)
-                                      : this.statuses$.pipe(map((statuses) => statuses.some((status) => status.processingGraphId === id))),
-                              ),
-                          ),
-                      )
-                    : of(false),
-            ),
-            distinctUntilChanged(),
-        );
+    /** Polls while a layer waits for it, and returns a function that ends the wait */
+    private startPolling(): () => void {
+        if (this.pollers++ === 0) {
+            this.schedulePoll(0);
+        }
+        return (): void => {
+            if (--this.pollers > 0) return;
+            clearTimeout(this.pollTimeout);
+            this.pollGeneration++;
+            this.statuses.set([]);
+        };
+    }
+
+    private schedulePoll(delay: number): void {
+        const generation = this.pollGeneration;
+        this.pollTimeout = setTimeout(() => void this.poll(generation), delay);
+    }
+
+    private async poll(generation: number): Promise<void> {
+        const statuses = await this.fetchStatuses();
+        if (generation !== this.pollGeneration) return;
+        this.statuses.set(statuses);
+        this.schedulePoll(this.config.DELAYS.READ_STATUS.POLL_INTERVAL);
     }
 
     /** A failed request only means that there is no hint to show, so it counts as no rate limit. */

@@ -1,13 +1,13 @@
 <geoengine-panel-header>Temporal Raster Mean Plot</geoengine-panel-header>
 
-<form [formGroup]="form" (ngSubmit)="add()">
-    <geoengine-operator-dialog-container>
+<form [formRoot]="form">
+    <geoengine-operator-dialog-container [loading]="form().submitting()">
         <a mat-icon-button operatorInputIcon href="https://docs.geoengine.io/plots/meanrasterpixelvaluesovertime.html" target="_blank">
             <mat-icon>help_center</mat-icon>
         </a>
 
         <ng-container operatorInput>
-            <geoengine-layer-selection [types]="inputTypes" formControlName="layer"></geoengine-layer-selection>
+            <geoengine-layer-selection [types]="inputTypes" [formField]="form.layer" />
         </ng-container>
 
         <a mat-icon-button operatorParametersIcon href="https://docs.geoengine.io/plots/meanrasterpixelvaluesovertime.html" target="_blank">
@@ -16,28 +16,25 @@
 
         <ng-container operatorParameters>
             <mat-form-field>
-                <mat-select placeholder="Time Tick Position" formControlName="timePosition">
-                    @for (timePosition of timePositionOptions; track timePosition) {
+                <mat-select placeholder="Time Tick Position" [formField]="form.timePosition">
+                    @for (timePosition of timePositionOptions; track timePosition.value) {
                         <mat-option [value]="timePosition.value">{{ timePosition.label }}</mat-option>
                     }
                 </mat-select>
             </mat-form-field>
-            <mat-checkbox formControlName="area">Fill area under curve</mat-checkbox>
+            <mat-checkbox [formField]="form.area">Fill area under curve</mat-checkbox>
         </ng-container>
 
         <ng-container layerSpecification>
-            <geoengine-operator-output-name
-                formControlName="name"
-                [suggestion]="'Temporal Raster Mean Plot of ' + (form.controls.layer.valueChanges | async)?.name"
-            >
-                @if (form.controls.name.errors?.required || form.controls.name.errors?.onlyWhitespace) {
+            <geoengine-operator-output-name [formField]="form.name" [suggestion]="nameSuggestion()">
+                @if (form.name().invalid()) {
                     <mat-hint align="end" class="error"> The name must be non-empty. </mat-hint>
                 }
             </geoengine-operator-output-name>
         </ng-container>
 
         <ng-container actions>
-            <button type="submit" mat-flat-button [disabled]="disallowSubmit | async">Create</button>
+            <button type="submit" mat-flat-button [disabled]="form().invalid() || form().submitting()">Create</button>
         </ng-container>
     </geoengine-operator-dialog-container>
 </form>

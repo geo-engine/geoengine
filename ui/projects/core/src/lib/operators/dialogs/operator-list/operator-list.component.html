@@ -1,19 +1,13 @@
 <geoengine-panel-header>Operators</geoengine-panel-header>
-<geoengine-panel-search (searchString)="searchString$.next($event)"></geoengine-panel-search>
+<geoengine-panel-search (searchString)="searchString.set($event)" />
 <mat-nav-list>
-    @for (group of operatorGroups$ | async; track group) {
+    @for (group of operatorGroups(); track group) {
         <h3 matSubheader>{{ group.name }}</h3>
         @for (operator of group.list; track operator) {
             <mat-list-item (click)="load(operator)">
                 <img matListItemIcon [src]="operator.type.ICON_URL" [alt]="operator.type.NAME" />
-                <h4
-                    matListItemTitle
-                    bind-innerHtml="operator.type.NAME | geoengineHighlightPipe: (searchString$ | async) | geoengineSafeHtml"
-                ></h4>
-                <p
-                    matListItemLine
-                    bind-innerHtml="operator.description | geoengineHighlightPipe: (searchString$ | async) | geoengineSafeHtml"
-                ></p>
+                <h4 matListItemTitle bind-innerHtml="operator.type.NAME | geoengineHighlightPipe: searchString() | geoengineSafeHtml"></h4>
+                <p matListItemLine bind-innerHtml="operator.description | geoengineHighlightPipe: searchString() | geoengineSafeHtml"></p>
             </mat-list-item>
         }
     }

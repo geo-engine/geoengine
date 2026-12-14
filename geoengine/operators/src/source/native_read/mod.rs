@@ -673,8 +673,7 @@ mod tests {
     };
     use geoengine_datatypes::primitives::{CacheHint, CacheTtlSeconds, TimeInterval};
     use geoengine_datatypes::raster::{
-        GeoTransform, GridOrEmpty2D, GridShape2D, RasterPropertiesKey, RasterTile2D,
-        TileInformation,
+        GeoTransform, GridOrEmpty2D, RasterPropertiesKey, RasterTile2D, TileInformation, TileSize,
     };
     use geoengine_datatypes::raster::{GridOrEmpty, RasterPropertiesEntryType};
     use geoengine_datatypes::test_data;
@@ -871,7 +870,7 @@ mod tests {
                 let plan = TilePlan {
                     tile: TileInformation::new(
                         [y, x].into(),
-                        GridShape2D::new([256, 256]),
+                        TileSize::new_unchecked(256, 256),
                         GeoTransform::new_unchecked((-10., 80.).into(), size, -size),
                     ),
                     time: TimeInterval::default(),
@@ -1618,7 +1617,7 @@ mod tests {
         let plan = TilePlan {
             tile: TileInformation::new(
                 [0, 0].into(),
-                GridShape2D::new([256, 256]),
+                TileSize::new_unchecked(256, 256),
                 GeoTransform::new_unchecked((-180., 90.).into(), 0.1, -0.1),
             ),
             time: TimeInterval::default(),
@@ -1712,7 +1711,7 @@ mod tests {
             let plan = TilePlan {
                 tile: TileInformation::new(
                     [0, 0].into(),
-                    GridShape2D::new([256, 256]),
+                    TileSize::new_unchecked(256, 256),
                     GeoTransform::new_unchecked(params.geo_transform.origin_coordinate, 0.1, -0.1),
                 ),
                 time: TimeInterval::default(),

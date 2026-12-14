@@ -111,7 +111,7 @@ impl<'a> ReadPath<'a> {
     name = "gdal_assemble_tile",
     level = "trace",
     skip_all,
-    fields(tile = ?plan.tile.global_tile_position, band = plan.band, time = ?plan.time)
+    fields(tile = ?plan.tile.tile_position, band = plan.band, time = ?plan.time)
 )]
 pub async fn assemble_tile<T: Pixel + GdalType + FromPrimitive + SupportedRasterDataType>(
     plan: TilePlan,
@@ -179,7 +179,7 @@ pub async fn assemble_tile<T: Pixel + GdalType + FromPrimitive + SupportedRaster
 
     Ok(RasterTile2D::new_with_properties(
         plan.time,
-        plan.tile.global_tile_position,
+        plan.tile.tile_position,
         plan.band,
         plan.tile.global_geo_transform,
         raster.unbounded(),
@@ -286,7 +286,7 @@ impl FileRead {
                     trace!(
                         file = %params.file_path.display(),
                         "file does not intersect tile {:?}",
-                        tile.global_tile_position,
+                        tile.tile_position,
                     );
                     return None;
                 };
@@ -612,8 +612,8 @@ mod tests {
     };
     use geoengine_datatypes::primitives::CacheTtlSeconds;
     use geoengine_datatypes::raster::{
-        GeoTransform, Grid, GridShape2D, MaskedGrid, RasterPropertiesEntry,
-        RasterPropertiesEntryType, RasterPropertiesKey,
+        GeoTransform, Grid, MaskedGrid, RasterPropertiesEntry, RasterPropertiesEntryType,
+        RasterPropertiesKey, TileIdx, TileSize,
     };
     use geoengine_datatypes::test_data;
     use geoengine_datatypes::util::NonZeroFiniteF64;
@@ -864,8 +864,8 @@ mod tests {
                     for tile_x in 0..4 {
                         let plan = TilePlan {
                             tile: TileInformation::new(
-                                [tile_y as isize, tile_x as isize].into(),
-                                GridShape2D::new([tile_size, tile_size]),
+                                TileIdx::new_y_x(tile_y as isize, tile_x as isize),
+                                TileSize::new_unchecked(tile_size, tile_size),
                                 GeoTransform::new_unchecked(
                                     (0., 256.).into(),
                                     level as f64,
@@ -992,8 +992,8 @@ mod tests {
                 for tile_x in 0..4 {
                     let plan = |file: &GdalDatasetParameters| TilePlan {
                         tile: TileInformation::new(
-                            [tile_y, tile_x].into(),
-                            GridShape2D::new([tile_size, tile_size]),
+                            TileIdx::new_y_x(tile_y, tile_x),
+                            TileSize::new_unchecked(tile_size, tile_size),
                             GeoTransform::new_unchecked(
                                 (0., 256.).into(),
                                 level as f64,
@@ -1051,8 +1051,8 @@ mod tests {
         });
         let plan = TilePlan {
             tile: TileInformation::new(
-                [0, 0].into(),
-                GridShape2D::new([64, 96]),
+                TileIdx::new_y_x(0, 0),
+                TileSize::new_unchecked(64, 96),
                 GeoTransform::new_unchecked((0., 64.).into(), 1., -1.),
             ),
             time: TimeInterval::default(),
@@ -1122,8 +1122,8 @@ mod tests {
         // one path per tile: a tile with a file the block reader does not read goes through GDAL
         let plan = |files| TilePlan {
             tile: TileInformation::new(
-                [0, 0].into(),
-                GridShape2D::new([8, 8]),
+                TileIdx::new_y_x(0, 0),
+                TileSize::new_unchecked(8, 8),
                 GeoTransform::new_unchecked((0., 64.).into(), 1., -1.),
             ),
             time: TimeInterval::default(),
@@ -1216,8 +1216,8 @@ mod tests {
         // the file's own grid: a pixel size computed from bounds is off by rounding and does not
         // align with the file
         let tile_information = TileInformation {
-            tile_size_in_pixels: [8, 8].into(),
-            global_tile_position: [0, 0].into(),
+            tile_size: TileSize::new_unchecked(8, 8),
+            tile_position: TileIdx::new_y_x(0, 0),
             global_geo_transform: GeoTransform::new_unchecked((-180., 90.).into(), 0.1, -0.1),
         };
 
@@ -1380,7 +1380,7 @@ mod tests {
                 let plan = TilePlan {
                     tile: TileInformation::new(
                         position.into(),
-                        GridShape2D::new([32, 32]),
+                        TileSize::new_unchecked(32, 32),
                         GeoTransform::new_unchecked((0., 64.).into(), 1., -1.),
                     ),
                     time: TimeInterval::default(),
@@ -1422,8 +1422,8 @@ mod tests {
 
         let plan = TilePlan {
             tile: TileInformation::new(
-                [0, 0].into(),
-                GridShape2D::new([32, 32]),
+                TileIdx::new_y_x(0, 0),
+                TileSize::new_unchecked(32, 32),
                 GeoTransform::new_unchecked((0., 64.).into(), 1., -1.),
             ),
             time: TimeInterval::default(),
@@ -1460,8 +1460,8 @@ mod tests {
         let read = || {
             let plan = TilePlan {
                 tile: TileInformation::new(
-                    [0, 0].into(),
-                    GridShape2D::new([32, 32]),
+                    TileIdx::new_y_x(0, 0),
+                    TileSize::new_unchecked(32, 32),
                     GeoTransform::new_unchecked((0., 64.).into(), 1., -1.),
                 ),
                 time: TimeInterval::default(),
@@ -1502,8 +1502,8 @@ mod tests {
             let size = 64 / level;
             let plan = TilePlan {
                 tile: TileInformation::new(
-                    [0, 0].into(),
-                    GridShape2D::new([size, size]),
+                    TileIdx::new_y_x(0, 0),
+                    TileSize::new_unchecked(size, size),
                     GeoTransform::new_unchecked((0., 64.).into(), level as f64, -(level as f64)),
                 ),
                 time: TimeInterval::default(),
@@ -1552,8 +1552,8 @@ mod tests {
 
         let plan = TilePlan {
             tile: TileInformation::new(
-                [0, 0].into(),
-                GridShape2D::new([16, 16]),
+                TileIdx::new_y_x(0, 0),
+                TileSize::new_unchecked(16, 16),
                 GeoTransform::new_unchecked((0., 64.).into(), 16., -16.),
             ),
             time: TimeInterval::default(),
@@ -1586,8 +1586,8 @@ mod tests {
 
         let plan = TilePlan {
             tile: TileInformation::new(
-                [0, 0].into(),
-                GridShape2D::new([8, 8]),
+                TileIdx::new_y_x(0, 0),
+                TileSize::new_unchecked(8, 8),
                 GeoTransform::new_unchecked((0., 64.).into(), 8., -8.),
             ),
             time: TimeInterval::default(),
@@ -1632,7 +1632,7 @@ mod tests {
         let plan = |tile_size: usize, position: [isize; 2]| TilePlan {
             tile: TileInformation::new(
                 position.into(),
-                GridShape2D::new([tile_size, tile_size]),
+                TileSize::new_unchecked(tile_size, tile_size),
                 GeoTransform::new_unchecked((0., 64.).into(), 4., -4.),
             ),
             time: TimeInterval::default(),
@@ -1716,7 +1716,7 @@ mod tests {
         let plan = |level: u32, tile_size: usize, position: [isize; 2]| TilePlan {
             tile: TileInformation::new(
                 position.into(),
-                GridShape2D::new([tile_size, tile_size]),
+                TileSize::new_unchecked(tile_size, tile_size),
                 GeoTransform::new_unchecked((0., 64.).into(), f64::from(level), -f64::from(level)),
             ),
             time: TimeInterval::default(),
@@ -1818,8 +1818,8 @@ mod tests {
                     for tile_x in 0..tiles_per_axis {
                         let plan = TilePlan {
                             tile: TileInformation::new(
-                                [tile_y as isize, tile_x as isize].into(),
-                                GridShape2D::new([tile_size, tile_size]),
+                                TileIdx::new_y_x(tile_y as isize, tile_x as isize),
+                                TileSize::new_unchecked(tile_size, tile_size),
                                 GeoTransform::new_unchecked(
                                     (0., 64.).into(),
                                     pixel_size,
@@ -1949,8 +1949,8 @@ mod tests {
                 for tile_x in 0..2 {
                     let plan = TilePlan {
                         tile: TileInformation::new(
-                            [tile_y as isize, tile_x as isize].into(),
-                            GridShape2D::new([tile_size, tile_size]),
+                            TileIdx::new_y_x(tile_y as isize, tile_x as isize),
+                            TileSize::new_unchecked(tile_size, tile_size),
                             GeoTransform::new_unchecked(
                                 (0., 256.).into(),
                                 level as f64,
@@ -2018,8 +2018,8 @@ mod tests {
             for tile_x in 0..3 {
                 let plan = TilePlan {
                     tile: TileInformation::new(
-                        [tile_y, tile_x].into(),
-                        GridShape2D::new([8, 8]),
+                        TileIdx::new_y_x(tile_y, tile_x),
+                        TileSize::new_unchecked(8, 8),
                         GeoTransform::new_unchecked((-3., 67.).into(), 4., -4.),
                     ),
                     time: TimeInterval::default(),
@@ -2086,8 +2086,8 @@ mod tests {
                 for tile_x in 0..tiles_per_axis {
                     let plan = TilePlan {
                         tile: TileInformation::new(
-                            [tile_y as isize, tile_x as isize].into(),
-                            GridShape2D::new([tile_size, tile_size]),
+                            TileIdx::new_y_x(tile_y as isize, tile_x as isize),
+                            TileSize::new_unchecked(tile_size, tile_size),
                             GeoTransform::new_unchecked((0., 64.).into(), pixel_size, -pixel_size),
                         ),
                         time: TimeInterval::default(),

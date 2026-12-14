@@ -1,38 +1,26 @@
 <div class="component_container">
-    <form [formGroup]="form" (ngSubmit)="applyChanges()" fxLayout="column">
-        <div
-            formGroupName="bounds"
-            class="flex-container"
-            fxLayout="row"
-            fxLayoutAlign="space-between center"
-            fxLayout.xs="column"
-            fxLayoutAlign.xs="start"
-        >
+    <form (submit)="$event.preventDefault(); applyChanges()" fxLayout="column">
+        <div class="flex-container" fxLayout="row" fxLayoutAlign="space-between center" fxLayout.xs="column" fxLayoutAlign.xs="start">
             <mat-form-field class="flex-item" fxFlex>
                 <mat-label>Min</mat-label>
-                <input matInput type="number" step="any" placeholder="Min" formControlName="min" />
-                @if (form.controls.bounds.errors?.noFilter) {
-                    <mat-hint [ngClass]="{'mat-error': true, 'mat-hint': false}"> Specify a minimum and a maximum. </mat-hint>
-                }
-                @if (form.controls.bounds.controls.min.errors?.valueNotLarger) {
-                    <mat-hint [ngClass]="{'mat-error': true, 'mat-hint': false}"> Must be positive for logarithmic gradient. </mat-hint>
+                <input matInput type="number" step="any" placeholder="Min" [formField]="form.bounds.min" />
+                @for (error of form.bounds.min().errors(); track error.kind) {
+                    <mat-hint class="mat-error">{{ error.message }}</mat-hint>
                 }
             </mat-form-field>
             <mat-form-field class="flex-item" fxFlex>
                 <mat-label>Max</mat-label>
-                <input matInput type="number" step="any" placeholder="Max" formControlName="max" />
-                @if (form.controls.bounds.errors?.minOverMax) {
-                    <mat-hint [ngClass]="{'mat-error': true, 'mat-hint': false}">
-                        The maximum must be greater or equal to the minimum.
-                    </mat-hint>
+                <input matInput type="number" step="any" placeholder="Max" [formField]="form.bounds.max" />
+                @for (error of form.bounds.max().errors(); track error.kind) {
+                    <mat-hint class="mat-error">{{ error.message }}</mat-hint>
                 }
             </mat-form-field>
         </div>
 
         <mat-form-field>
             <mat-label>Colormap name</mat-label>
-            <mat-select formControlName="colorMap">
-                @for (colorMap of colorMaps | keyvalue; track colorMap) {
+            <mat-select [formField]="form.colorMap">
+                @for (colorMap of colorMaps | keyvalue; track colorMap.key) {
                     <mat-option class="options" [value]="colorMap.value">
                         <div
                             class="colorizer_option_preview"
@@ -44,7 +32,7 @@
             </mat-select>
         </mat-form-field>
 
-        <mat-checkbox formControlName="colorMapReverseColors">Reverse colormap</mat-checkbox>
+        <mat-checkbox [formField]="form.colorMapReverseColors">Reverse colormap</mat-checkbox>
 
         <div>
             <table>
@@ -52,22 +40,21 @@
                     <td><span>Color steps</span></td>
                     <td class="fill_width">
                         <mat-slider [min]="2" [max]="maxColormapSteps()" [step]="1" [discrete]="true">
-                            <input matSliderThumb formControlName="colorMapSteps" />
+                            <input matSliderThumb [formField]="form.colorMapSteps" />
                         </mat-slider>
                     </td>
-                    <td>{{ form.controls.colorMapSteps.value }}</td>
+                    <td>{{ model().colorMapSteps }}</td>
                 </tr>
                 <tr>
                     <td><span>Preview</span></td>
                     <td class="fill_width">
-                        @if (!breakpoints) {
-                            <span> invalid configuration </span>
-                        }
-                        @if (!!breakpoints) {
+                        @if (breakpoints(); as breakpoints) {
                             <div
                                 class="colorizer_preview fill_width"
                                 [style.background]="breakpoints | geoengineColorBreakpointsCssGradient: 90"
                             ></div>
+                        } @else {
+                            <span> invalid configuration </span>
                         }
                     </td>
                 </tr>

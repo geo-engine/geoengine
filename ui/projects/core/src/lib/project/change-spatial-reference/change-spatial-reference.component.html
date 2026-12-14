@@ -4,7 +4,7 @@
     all intermediate steps with as few re-projections as necessary.
 </p>
 <mat-form-field>
-    <mat-select placeholder="Projection" [ngModel]="spatialReference" (ngModelChange)="setSpatialReference($event)">
+    <mat-select placeholder="Projection" [ngModel]="spatialReference()" (ngModelChange)="setSpatialReference($event)">
         <!-- TODO: get available spatial references from server -->
         @for (projection of SpatialReferences; track projection) {
             <mat-option [value]="projection">{{ projection.name }}</mat-option>

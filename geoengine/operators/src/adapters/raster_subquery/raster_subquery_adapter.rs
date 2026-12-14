@@ -253,9 +253,7 @@ fn descriptor_data_bounds(
 ) -> GridBoundingBox2D {
     descriptor
         .spatial_grid_descriptor()
-        .tiling_grid_definition(TilingSpecification::new(
-            tiling_strategy.tile_size_in_pixels,
-        ))
+        .tiling_grid_definition(TilingSpecification::new(tiling_strategy.tile_size))
         .tiling_spatial_grid_definition()
         .grid_bounds()
 }
@@ -776,7 +774,7 @@ where
                 time,
                 tile,
                 band,
-                GridOrEmpty::new_empty_shape(tile.tile_size_in_pixels),
+                GridOrEmpty::new_empty_shape(tile.tile_size.grid_shape()),
                 CacheHint::max_duration(),
             )
         });

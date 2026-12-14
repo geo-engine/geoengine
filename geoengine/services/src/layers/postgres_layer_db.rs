@@ -972,6 +972,7 @@ where
                     stac_request_registry: self.stac_request_registry.clone(),
                     gdal_process_pool: self.gdal_process_pool.clone(),
                     raster_io: self.raster_io.clone(),
+                    oidc_manager: self.oidc_manager.clone(),
                 };
 
                 async move {
@@ -982,7 +983,10 @@ where
             })
             .await?;
 
-        Ok(Box::new(SharedDataConnector(provider)))
+        Ok(provider
+            .clone()
+            .for_session(Arc::new(self.clone()))
+            .unwrap_or_else(|| Box::new(SharedDataConnector(provider))))
     }
 
     async fn get_layer_provider_definition(

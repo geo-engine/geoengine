@@ -15,7 +15,6 @@ import {
 } from '@geoengine/api-client';
 import {
     ConfirmationService,
-    errorToText,
     LayersService,
     RasterSymbology,
     Symbology,
@@ -25,7 +24,10 @@ import {
     createVectorSymbology as createDefaultVectorSymbology,
     WHITE,
     UUID,
-    CommonModule,
+    GeoEngineError,
+    CodeEditorComponent,
+    RasterSymbologyEditorComponent,
+    VectorSymbologyEditorComponent,
 } from '@geoengine/common';
 import {AppConfig} from '../../app-config.service';
 import {PermissionsComponent} from '../../permissions/permissions.component';
@@ -56,13 +58,15 @@ export interface LayerForm {
         MatFormField,
         MatLabel,
         MatInput,
-        CommonModule,
         MatIconButton,
         MatIcon,
         MatButton,
         RasterResultDescriptorComponent,
         VectorResultDescriptorComponent,
         PermissionsComponent,
+        CodeEditorComponent,
+        RasterSymbologyEditorComponent,
+        VectorSymbologyEditorComponent,
     ],
 })
 export class LayerEditorComponent {
@@ -374,7 +378,7 @@ export class LayerEditorComponent {
             // TODO: make changes properly appear in the layer navigation, like for collection.
             this.layerUpdated.emit(undefined);
         } catch (error) {
-            const errorMessage = await errorToText(error, 'Updating layer failed.');
+            const errorMessage = await GeoEngineError.toText(error, 'Updating layer failed.');
             this.snackBar.open(errorMessage, 'Close', {panelClass: ['error-snackbar']});
         }
     }
@@ -395,7 +399,7 @@ export class LayerEditorComponent {
             this.snackBar.open('Layer successfully deleted.', 'Close', {duration: this.config.DEFAULTS.SNACKBAR_DURATION});
             this.layerDeleted.emit(undefined);
         } catch (error) {
-            const errorMessage = await errorToText(error, 'Deleting layer failed.');
+            const errorMessage = await GeoEngineError.toText(error, 'Deleting layer failed.');
             this.snackBar.open(errorMessage, 'Close', {panelClass: ['error-snackbar']});
         }
     }
@@ -412,7 +416,7 @@ export class LayerEditorComponent {
             this.snackBar.open('Layer successfully removed.', 'Close', {duration: this.config.DEFAULTS.SNACKBAR_DURATION});
             this.layerDeleted.emit(undefined);
         } catch (error) {
-            const errorMessage = await errorToText(error, 'Removing layer failed.');
+            const errorMessage = await GeoEngineError.toText(error, 'Removing layer failed.');
             this.snackBar.open(errorMessage, 'Close', {panelClass: ['error-snackbar']});
         }
     }

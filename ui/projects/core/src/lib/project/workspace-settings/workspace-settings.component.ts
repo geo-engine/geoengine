@@ -1,8 +1,6 @@
 import {Component, ChangeDetectionStrategy, inject} from '@angular/core';
-import {toSignal} from '@angular/core/rxjs-interop';
 import {MatIconModule} from '@angular/material/icon';
 import {MatListModule} from '@angular/material/list';
-import {map} from 'rxjs';
 import {LayoutService} from '../../layout.service';
 import {PanelHeaderComponent} from '../../panel/panel-header/panel-header.component';
 import {IfGuestDirective} from '../../util/directives/if-guest.directive';
@@ -25,7 +23,7 @@ export class WorkspaceSettingsComponent {
     protected layoutService = inject(LayoutService);
     private readonly projectService = inject(ProjectService);
 
-    readonly projectName = toSignal(this.projectService.getProjectStream().pipe(map((project) => project.name)));
+    readonly projectName = this.projectService.name;
 
     loadSpatialReferenceDialog(): void {
         this.layoutService.setPanel({component: ChangeSpatialReferenceComponent, keepParent: true});

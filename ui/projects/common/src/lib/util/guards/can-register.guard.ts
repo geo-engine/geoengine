@@ -1,6 +1,5 @@
 import {Injectable, inject} from '@angular/core';
-import {ActivatedRouteSnapshot, RouterStateSnapshot, UrlTree} from '@angular/router';
-import {Observable} from 'rxjs';
+import {ActivatedRouteSnapshot, RouterStateSnapshot} from '@angular/router';
 import {CommonConfig} from '../../config.service';
 
 @Injectable({
@@ -9,10 +8,7 @@ import {CommonConfig} from '../../config.service';
 export class CanRegisterGuard {
     private readonly config = inject(CommonConfig);
 
-    canActivate(
-        _route: ActivatedRouteSnapshot,
-        _state: RouterStateSnapshot,
-    ): Observable<boolean | UrlTree> | Promise<boolean | UrlTree> | boolean | UrlTree {
+    canActivate(_route: ActivatedRouteSnapshot, _state: RouterStateSnapshot): boolean {
         return this.config.USER.REGISTRATION_AVAILABLE;
     }
 }

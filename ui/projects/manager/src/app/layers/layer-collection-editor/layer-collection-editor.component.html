@@ -25,9 +25,9 @@
                 </mat-card-header>
 
                 <mat-card-content>
-                    @for (control of form.controls.properties.controls; track control; let i = $index) {
+                    @for (control of form.controls.properties.controls; track control) {
                         <div formArrayName="properties">
-                            <div [formGroupName]="i">
+                            <div [formGroupName]="$index">
                                 <div class="flex-container">
                                     <mat-form-field appearance="fill">
                                         <mat-label>Property Key</mat-label>
@@ -37,23 +37,23 @@
                                         <mat-label>Property Value</mat-label>
                                         <input matInput type="text" formControlName="1" />
                                     </mat-form-field>
-                                    <button mat-icon-button (click)="removeProperty(i)"><mat-icon>delete</mat-icon></button>
+                                    <button type="button" mat-icon-button (click)="removeProperty($index)">
+                                        <mat-icon>delete</mat-icon>
+                                    </button>
                                 </div>
                             </div>
                         </div>
-                    }
-
-                    @if (form.controls.properties.controls.length === 0) {
+                    } @empty {
                         <div class="empty-placeholder">
                             <i>No properties defined.</i>
                         </div>
                     }
-                    <button class="add-entry" mat-raised-button (click)="addProperty()">Add Property</button>
+                    <button type="button" class="add-entry" mat-raised-button (click)="addProperty()">Add Property</button>
                 </mat-card-content>
             </mat-card>
 
             <div class="actions">
-                <button mat-flat-button [disabled]="form.pristine || !form.valid" (click)="applyChanges()">Apply</button>
+                <button type="submit" mat-flat-button [disabled]="form.pristine || !form.valid" (click)="applyChanges()">Apply</button>
             </div>
         </form>
 
@@ -63,9 +63,7 @@
             </mat-card-header>
 
             <mat-card-content>
-                <geoengine-manager-layer-collection-child-list
-                    [collectionId]="collection.id"
-                ></geoengine-manager-layer-collection-child-list>
+                <geoengine-manager-layer-collection-child-list [collectionId]="collection.id" />
             </mat-card-content>
         </mat-card>
 
@@ -75,16 +73,13 @@
             </mat-card-header>
 
             <mat-card-content>
-                <geoengine-manager-permissions
-                    resourceType="layerCollection"
-                    [resourceId]="collection.id.collectionId"
-                ></geoengine-manager-permissions>
+                <geoengine-manager-permissions resourceType="layerCollection" [resourceId]="collection.id.collectionId" />
             </mat-card-content>
         </mat-card>
 
         <div class="actions">
-            <button mat-raised-button (click)="deleteCollectionFromParent()">Remove Collection from parent</button>
-            <button class="geoengine-error" mat-flat-button (click)="deleteCollection()">Delete Collection</button>
+            <button type="button" mat-raised-button (click)="deleteCollectionFromParent()">Remove Collection from parent</button>
+            <button type="button" class="geoengine-error" mat-flat-button (click)="deleteCollection()">Delete Collection</button>
         </div>
     </div>
 }

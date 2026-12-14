@@ -3,6 +3,6 @@
     <p>{{ data.message }}</p>
 </mat-dialog-content>
 <mat-dialog-actions align="end">
-    <button mat-button [mat-dialog-close]="false" cdkFocusInitial>Cancel</button>
-    <button class="geoengine-error" mat-button [mat-dialog-close]="true">{{ data.confirmLabel }}</button>
+    <button type="button" mat-button [mat-dialog-close]="false" cdkFocusInitial>Cancel</button>
+    <button type="button" class="geoengine-error" mat-button [mat-dialog-close]="true">{{ data.confirmLabel }}</button>
 </mat-dialog-actions>

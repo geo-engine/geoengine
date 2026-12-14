@@ -69,21 +69,24 @@ pub async fn abort_handler(configuration: &configuration::Configuration, id: &st
     }
 }
 
-pub async fn list_handler(configuration: &configuration::Configuration, filter: Option<&str>, offset: i32, limit: i32) -> Result<Vec<models::TaskStatusWithId>, Error<ListHandlerError>> {
+pub async fn list_handler(configuration: &configuration::Configuration, filter: Option<models::TaskFilter>, offset: Option<i32>, limit: Option<i32>) -> Result<Vec<models::TaskStatusWithId>, Error<ListHandlerError>> {
     // add a prefix to parameters to efficiently prevent name collisions
-    let p_path_filter = filter;
-    let p_path_offset = offset;
-    let p_path_limit = limit;
+    let p_query_filter = filter;
+    let p_query_offset = offset;
+    let p_query_limit = limit;
 
-                    let uri_str = format!(
-                        "{}/tasks/list?filter={}&offset={}&limit={}",
-                        configuration.base_path,
-                        p_path_filter.unwrap().to_string(),
-                        p_path_offset,
-                        p_path_limit
-                    );
-                let mut req_builder = configuration.client.request(reqwest::Method::GET, &uri_str);
+    let uri_str = format!("{}/tasks/list", configuration.base_path);
+    let mut req_builder = configuration.client.request(reqwest::Method::GET, &uri_str);
 
+    if let Some(ref param_value) = p_query_filter {
+        req_builder = req_builder.query(&[("filter", &param_value.to_string())]);
+    }
+    if let Some(ref param_value) = p_query_offset {
+        req_builder = req_builder.query(&[("offset", &param_value.to_string())]);
+    }
+    if let Some(ref param_value) = p_query_limit {
+        req_builder = req_builder.query(&[("limit", &param_value.to_string())]);
+    }
     if let Some(ref user_agent) = configuration.user_agent {
         req_builder = req_builder.header(reqwest::header::USER_AGENT, user_agent.clone());
     }
