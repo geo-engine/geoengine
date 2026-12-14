@@ -484,7 +484,7 @@ impl AddDatasetMdTile {
         self.md_times().bounds().into()
     }
 
-    fn md_times(&self) -> geoengine_operators::source::MdFileTimes {
+    pub(crate) fn md_times(&self) -> geoengine_operators::source::MdFileTimes {
         geoengine_operators::source::MdFileTimes {
             descriptor: self.time_descriptor.clone().into(),
             steps: self
