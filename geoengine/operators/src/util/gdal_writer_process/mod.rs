@@ -208,7 +208,7 @@ where
     let query_abort_trigger = query_ctx.abort_trigger()?;
 
     let result_descriptor = processor.raster_result_descriptor();
-    let tile_size = query_ctx.tiling_specification().tile_size_in_pixels;
+    let tile_size = query_ctx.tiling_specification().tile_size;
     let tile_size = [tile_size.axis_size_y(), tile_size.axis_size_x()];
     let tiling_grid_definition =
         result_descriptor.tiling_grid_definition(query_ctx.tiling_specification());
@@ -378,8 +378,8 @@ mod tests {
     use gdal::{Dataset, Metadata};
     use geoengine_datatypes::primitives::{BandSelection, CacheHint, Coordinate2D};
     use geoengine_datatypes::raster::{
-        BoundedGrid, GeoTransform, Grid2D, GridShape2D, MaskedGrid2D, TileInformation,
-        TilingSpecification,
+        BoundedGrid, GeoTransform, Grid2D, GridShape2D, MaskedGrid2D, TileIdx, TileInformation,
+        TileSize, TilingSpecification,
     };
 
     const SIZE: usize = 16; // the smallest block size GTiff accepts
@@ -393,8 +393,8 @@ mod tests {
                     1.,
                     -1.,
                 ),
-                global_tile_position: [0, 0].into(),
-                tile_size_in_pixels: GridShape2D::new_2d(SIZE, SIZE),
+                tile_position: TileIdx::new_y_x(0, 0),
+                tile_size: TileSize::new_unchecked(SIZE, SIZE),
             },
             band,
             grid,
@@ -441,7 +441,9 @@ mod tests {
             .unwrap(),
         };
 
-        let exe_ctx = MockExecutionContext::new_with_tiling_spec(TilingSpecification::new(shape));
+        let exe_ctx = MockExecutionContext::new_with_tiling_spec(TilingSpecification::new(
+            TileSize::new_unchecked(SIZE, SIZE),
+        ));
         let processor = MockRasterSource {
             params: MockRasterSourceParams {
                 data,
