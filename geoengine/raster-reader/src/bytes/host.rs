@@ -54,9 +54,20 @@ pub(super) struct Host {
     pace: Mutex<Pace>,
     /// The requests of a paced host pass it one at a time, in the order they came: each takes the
     /// next turn with the pace of that moment, so a change of the pace reaches the requests that
-    /// wait. A queue, not a lock around data: tokio's mutex is fair and may be held while its
-    /// holder sleeps until its turn.
-    gate: tokio::sync::Mutex<()>,
+    /// wait.
+    turns: TurnQueue,
+}
+
+/// A fair FIFO queue of turns: whoever holds the guard has the turn and may sleep until its time
+/// comes; the next waits. Guards no data: tokio's mutex is fair and may be held across `.await`.
+#[derive(Debug, Default)]
+struct TurnQueue(tokio::sync::Mutex<()>);
+
+impl TurnQueue {
+    /// Waits for the turns of those before, then holds the turn until the guard is dropped.
+    async fn turn(&self) -> tokio::sync::MutexGuard<'_, ()> {
+        self.0.lock().await
+    }
 }
 
 /// How a host is paced. Its methods take the time as an argument and do no I/O.
@@ -169,7 +180,7 @@ impl Host {
             retries,
             rate_limit: watch::Sender::new(None),
             pace: Mutex::default(),
-            gate: tokio::sync::Mutex::new(()),
+            turns: TurnQueue::default(),
         }
     }
 
@@ -199,11 +210,11 @@ impl Host {
         // the host may have been paced while this request waited for the connection; it holds no
         // connection while it waits for its turn
         drop(connection);
-        let gate = match deadline {
-            Some(deadline) => tokio::time::timeout_at(deadline, self.gate.lock())
+        let my_turn = match deadline {
+            Some(deadline) => tokio::time::timeout_at(deadline, self.turns.turn())
                 .await
                 .map_err(|_| NoTurn::Deadline)?,
-            None => self.gate.lock().await,
+            None => self.turns.turn().await,
         };
         loop {
             if !wanted() {
@@ -230,7 +241,7 @@ impl Host {
             None => free.await.ok(),
         };
         self.pace().sent(Instant::now());
-        drop(gate);
+        drop(my_turn);
         Ok(connection)
     }
 
