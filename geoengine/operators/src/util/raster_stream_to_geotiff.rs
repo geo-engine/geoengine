@@ -678,7 +678,7 @@ mod tests {
 
     #[tokio::test]
     async fn geotiff_from_stream_limit() {
-        let tiling_specification = TilingSpecification::new([600, 600].into());
+        let tiling_specification = TilingSpecification::new(TileSize::new_unchecked(600, 600));
         let ecx = MockExecutionContext::new_with_tiling_spec(tiling_specification);
         let ctx = ecx.mock_query_context_test_default();
 
@@ -742,8 +742,9 @@ mod tests {
             tile(time_steps[1], 1, vec![31, 32, 33, 34]),
         ];
 
-        let ecx =
-            MockExecutionContext::new_with_tiling_spec(TilingSpecification::new(TileSize::new_unchecked(2, 2)));
+        let ecx = MockExecutionContext::new_with_tiling_spec(TilingSpecification::new(
+            TileSize::new_unchecked(2, 2),
+        ));
         let ctx = ecx.mock_query_context_test_default();
 
         let mut result_descriptor = RasterResultDescriptor::with_datatype_and_num_bands(
