@@ -1931,7 +1931,13 @@ where
 
         batch_insert_tiles(&tx, dataset, &tiles).await?;
 
-        update_dataset_extents(&tx, dataset, &tiles).await?;
+        update_dataset_extents(
+            &tx,
+            dataset,
+            tiles.iter().map(|t| (t.spatial_partition, t.time.into())),
+            "gdal_multi_band",
+        )
+        .await?;
 
         tx.commit().await?;
 
@@ -1956,7 +1962,15 @@ where
 
         batch_insert_md_tiles(&tx, dataset, &tiles).await?;
 
-        update_md_dataset_extents(&tx, dataset, &tiles).await?;
+        update_dataset_extents(
+            &tx,
+            dataset,
+            tiles
+                .iter()
+                .map(|t| (t.spatial_partition, t.file_time_bounds().into())),
+            "gdal_md_meta_data",
+        )
+        .await?;
 
         tx.commit().await?;
 
@@ -2052,22 +2066,21 @@ async fn batch_insert_md_tiles(
 ) -> Result<()> {
     let tile_entries = tiles
         .iter()
-        .map(|tile| MdTileEntry {
-            id: DatasetMdTileId::new(),
-            dataset_id: dataset,
-            time: tile.file_time_bounds(),
-            bbox: tile.spatial_partition,
-            band: tile.band,
-            z_index: tile.z_index,
-            array_name: tile.array_name.clone(),
-            array_group: tile.array_group.clone(),
-            time_descriptor: tile.time_descriptor.clone().into(),
-            time_steps: tile
-                .time_steps
-                .iter()
-                .map(|t| geoengine_datatypes::primitives::TimeInterval::from(*t))
-                .collect(),
-            gdal_params: tile.params.clone().into(),
+        .map(|tile| {
+            let times = tile.md_times();
+            MdTileEntry {
+                id: DatasetMdTileId::new(),
+                dataset_id: dataset,
+                time: tile.file_time_bounds(),
+                bbox: tile.spatial_partition,
+                band: tile.band,
+                z_index: tile.z_index,
+                array_name: tile.array_name.clone(),
+                array_group: tile.array_group.clone(),
+                time_descriptor: times.descriptor,
+                time_steps: times.steps,
+                gdal_params: tile.params.clone().into(),
+            }
         })
         .collect::<Vec<_>>();
 
@@ -2103,74 +2116,6 @@ fn presented_descriptor(raw: TypedResultDescriptor, wrap: bool) -> TypedResultDe
         }
         other => other,
     }
-}
-
-/// Grows the dataset's spatial and temporal extents to cover the newly added files.
-///
-/// The spatial bounds come from each tile's raw footprint, not from the file's geo transform.
-/// `meta_path` is the meta data composite
-/// attribute whose result descriptor is mirrored, e.g. `gdal_multi_band` or
-/// `gdal_md_meta_data`.
-async fn update_dataset_extents_of(
-    tx: &Transaction<'_>,
-    dataset: DatasetId,
-    extents: impl Iterator<Item = (SpatialPartition2D, TimeInterval)>,
-    meta_path: &str,
-) -> Result<()> {
-    let row = tx
-        .query_one(
-            r#"
-            SELECT
-                (result_descriptor).raster.spatial_grid.spatial_grid,
-                (result_descriptor).raster."time".bounds
-            FROM
-                datasets
-            WHERE
-                id = $1;
-            "#,
-            &[&dataset],
-        )
-        .await?;
-
-    let (mut dataset_grid, mut time_bounds): (SpatialGridDefinition, Option<TimeInterval>) =
-        (row.get(0), row.get(1));
-
-    for (spatial_partition, file_time) in extents {
-        dataset_grid = extend_spatial_bounds(dataset_grid, spatial_partition);
-        time_bounds = Some(extend_time_bounds(time_bounds, file_time));
-    }
-
-    let sql = format!(
-        r#"
-            UPDATE datasets
-            SET
-                result_descriptor.raster.spatial_grid.spatial_grid = $2,
-                result_descriptor.raster."time".bounds = $3,
-                meta_data.{meta_path}.result_descriptor.spatial_grid.spatial_grid = $2,
-                meta_data.{meta_path}.result_descriptor."time".bounds = $3
-            WHERE id = $1;
-            "#
-    );
-    tx.execute(&sql, &[&dataset, &dataset_grid, &time_bounds])
-        .await?;
-
-    Ok(())
-}
-
-async fn update_md_dataset_extents(
-    tx: &Transaction<'_>,
-    dataset: DatasetId,
-    tiles: &[AddDatasetMdTile],
-) -> Result<()> {
-    update_dataset_extents_of(
-        tx,
-        dataset,
-        tiles
-            .iter()
-            .map(|t| (t.spatial_partition, t.file_time_bounds().into())),
-        "gdal_md_meta_data",
-    )
-    .await
 }
 
 async fn validate_time(
@@ -2327,18 +2272,56 @@ fn extend_spatial_bounds(
     )
 }
 
+/// Grows the dataset's spatial and temporal extents to cover the newly added files.
+///
+/// The spatial bounds come from each tile's raw footprint, not from the file's geo transform.
+/// `meta_path` is the meta data composite
+/// attribute whose result descriptor is mirrored, e.g. `gdal_multi_band` or
+/// `gdal_md_meta_data`.
 async fn update_dataset_extents(
     tx: &Transaction<'_>,
     dataset: DatasetId,
-    tiles: &[AddDatasetTile],
+    extents: impl Iterator<Item = (SpatialPartition2D, TimeInterval)>,
+    meta_path: &str,
 ) -> Result<()> {
-    update_dataset_extents_of(
-        tx,
-        dataset,
-        tiles.iter().map(|t| (t.spatial_partition, t.time.into())),
-        "gdal_multi_band",
-    )
-    .await
+    let row = tx
+        .query_one(
+            r#"
+            SELECT
+                (result_descriptor).raster.spatial_grid.spatial_grid,
+                (result_descriptor).raster."time".bounds
+            FROM
+                datasets
+            WHERE
+                id = $1;
+            "#,
+            &[&dataset],
+        )
+        .await?;
+
+    let (mut dataset_grid, mut time_bounds): (SpatialGridDefinition, Option<TimeInterval>) =
+        (row.get(0), row.get(1));
+
+    for (spatial_partition, file_time) in extents {
+        dataset_grid = extend_spatial_bounds(dataset_grid, spatial_partition);
+        time_bounds = Some(extend_time_bounds(time_bounds, file_time));
+    }
+
+    let sql = format!(
+        r#"
+            UPDATE datasets
+            SET
+                result_descriptor.raster.spatial_grid.spatial_grid = $2,
+                result_descriptor.raster."time".bounds = $3,
+                meta_data.{meta_path}.result_descriptor.spatial_grid.spatial_grid = $2,
+                meta_data.{meta_path}.result_descriptor."time".bounds = $3
+            WHERE id = $1;
+            "#
+    );
+    tx.execute(&sql, &[&dataset, &dataset_grid, &time_bounds])
+        .await?;
+
+    Ok(())
 }
 
 #[async_trait]
