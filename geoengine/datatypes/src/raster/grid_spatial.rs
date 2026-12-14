@@ -621,4 +621,20 @@ mod tests {
         assert_eq!(coarse.grid_bounds.x_min(), -8186);
         assert_eq!(coarse.grid_bounds.y_min(), 0);
     }
+
+    #[test]
+    fn it_maps_query_bounds_on_a_grid_without_an_extra_pixel_at_the_upper_left() {
+        // the path of WMS and WCS requests
+        let grid = SpatialGridDefinition::new(
+            GeoTransform::new_with_coordinate_x_y_unchecked(-179.7, 0.1, 89.7, -0.1),
+            GridBoundingBox2D::new([0, 0], [1793, 3593]).unwrap(),
+        );
+        let query = grid.spatial_bounds_to_compatible_spatial_grid(
+            SpatialPartition2D::new((-10., -50.).into(), (0., -60.).into()).unwrap(),
+        );
+        assert_eq!(
+            query.grid_bounds(),
+            GridBoundingBox2D::new([1397, 1697], [1496, 1796]).unwrap()
+        );
+    }
 }

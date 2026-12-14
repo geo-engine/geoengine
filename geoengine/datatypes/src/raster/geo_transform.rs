@@ -831,4 +831,57 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn it_does_not_add_a_pixel_at_the_upper_left_for_float_noise() {
+        // (-10 + 179.7) / 0.1 = 1696.9999999999998 and (-50 - 89.7) / -0.1 = 1396.9999999999998
+        let geo_transform =
+            GeoTransform::new_with_coordinate_x_y_unchecked(-179.7, 0.1, 89.7, -0.1);
+        let partition = SpatialPartition2D::new((-10., -50.).into(), (0., -60.).into()).unwrap();
+        assert_eq!(
+            geo_transform.spatial_to_grid_bounds(&partition),
+            GridBoundingBox2D::new([1397, 1697], [1496, 1796]).unwrap()
+        );
+
+        // a tiling origin of a grid at -179.95 with 0.1° pixels: (-9.95 + 0.049...) / 0.1 = -99.00000000000016
+        let geo_transform = GeoTransform::new_with_coordinate_x_y_unchecked(
+            -0.049_999_999_999_982_95,
+            0.1,
+            0.,
+            -0.1,
+        );
+        let partition = SpatialPartition2D::new((-9.95, 10.).into(), (10.05, 0.).into()).unwrap();
+        assert_eq!(
+            geo_transform.spatial_to_grid_bounds(&partition).x_min(),
+            -99
+        );
+    }
+
+    #[test]
+    fn it_keeps_the_upper_left_pixel_of_exact_edges_and_pixel_interiors() {
+        let geo_transform =
+            GeoTransform::new_with_coordinate_x_y_unchecked(-179.7, 0.1, 89.7, -0.1);
+        // 0.3 pixels into pixel [1396, 1696]
+        let partition =
+            SpatialPartition2D::new((-10.03, -49.97).into(), (0., -60.).into()).unwrap();
+        assert_eq!(
+            geo_transform.spatial_to_grid_bounds(&partition).min_index(),
+            [1396, 1696].into()
+        );
+
+        let geo_transform = GeoTransform::new_with_coordinate_x_y_unchecked(0., 1., 0., -1.);
+        let ul = |x: f64, y: f64| {
+            geo_transform
+                .spatial_to_grid_bounds(
+                    &SpatialPartition2D::new((x, y).into(), (10., -10.).into()).unwrap(),
+                )
+                .min_index()
+        };
+        // exact edges
+        assert_eq!(ul(-3., 2.), [-2, -3].into());
+        // just past an edge, inside the pixel
+        assert_eq!(ul(-3. + 1e-5, 2. - 1e-5), [-2, -3].into());
+        // just before an edge, beyond float noise
+        assert_eq!(ul(-3. - 1e-3, 2. + 1e-3), [-3, -4].into());
+    }
 }
