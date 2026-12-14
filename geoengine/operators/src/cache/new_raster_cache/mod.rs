@@ -830,13 +830,16 @@ pub struct BlockKey {
 
 /// A read of a whole unit of blocks, which concurrent block reads of the unit share. Headers of
 /// one file read by different sources may group its blocks into units of different sizes, so a
-/// read joins only a read of the same window.
+/// read joins only a read of the same window by the same source.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct UnitKey {
     /// the file, level and data type, with the unit's index (in the grid of units) as block
     pub unit: BlockKey,
     /// y then x
     pub unit_size: [usize; 2],
+    /// Whether the native reader reads it, else the GDAL workers. A read that a late refusal
+    /// sent to the workers does not join a native read of the unit still in flight.
+    pub native: bool,
 }
 
 fn cache_key_byte_size(key: &CacheKey) -> usize {

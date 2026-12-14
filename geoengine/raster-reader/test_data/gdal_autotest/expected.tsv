@@ -88,7 +88,7 @@ gcore/data/epsg4326_geotiff1_1.tif	refused	the file: strips is not supported
 gcore/data/epsg4979_geotiff1_1.tif	refused	the file: strips is not supported
 gcore/data/epsg_2853_with_us_feet.tif	refused	the file: strips is not supported
 gcore/data/excessive-memory-TIFFFillStrip.tif	refused	the file is not a TIFF the reader can read: failed to fill whole buffer
-gcore/data/excessive-memory-TIFFFillStrip2.tif	refused	the file: a header of more than 1048576 values, or one that is cut off exceeds a limit
+gcore/data/excessive-memory-TIFFFillStrip2.tif	refused	the file: a header of more than 1048576 values, or one that is cut off is not supported
 gcore/data/excessive-memory-TIFFFillTile.tif	refused	band 0 level 0: the file is not a TIFF the reader can read: General error: Internal error: incorrect shape or data length passed to Array::try_new. Got data length 1024, expected 256
 gcore/data/exif_and_gps.tif	refused	the file: strips is not supported
 gcore/data/f2r23.tif	same	
@@ -157,7 +157,7 @@ gcore/data/gtiff/miniswhite.tif	refused	the file: its sample type is not support
 gcore/data/gtiff/missing_extrasamples.tif	refused	the file: strips is not supported
 gcore/data/gtiff/missing_tilebytecounts_and_offsets.tif	refused	the file is not a TIFF the reader can read: failed to fill whole buffer
 gcore/data/gtiff/non_square_pixels.tif	refused	the file: strips is not supported
-gcore/data/gtiff/ossfuzz_470691578.tif	refused	the file: a header of more than 1048576 values, or one that is cut off exceeds a limit
+gcore/data/gtiff/ossfuzz_470691578.tif	refused	the file: a header of more than 1048576 values, or one that is cut off is not supported
 gcore/data/gtiff/projected_GTCitationGeoKey_with_underscore_and_GeogTOWGS84GeoKey.tif	refused	the file: strips is not supported
 gcore/data/gtiff/projection_from_esri_xml.tif	same	
 gcore/data/gtiff/rgbsmall_DEFLATE.tif	refused	the file: strips is not supported
@@ -245,7 +245,7 @@ gcore/data/irregular_tile_size_jpeg_in_tiff.tif	refused	the file: ModernJPEG com
 gcore/data/leak-ZIPSetupDecode.tif	refused	the file: strips is not supported
 gcore/data/left_vrt_subpixel_offset.tif	refused	the file: strips is not supported
 gcore/data/mandrilmini_12bitjpeg.tif	refused	the file: its sample type is not supported
-gcore/data/many_blocks_truncated.tif	refused	the file: a header of more than 1048576 values, or one that is cut off exceeds a limit
+gcore/data/many_blocks_truncated.tif	refused	the file: a header of more than 1048576 values, or one that is cut off is not supported
 gcore/data/minfloat.tif	refused	the file: strips is not supported
 gcore/data/minimum_tiff_tags_no_warning.tif	refused	the file is invalid: a header the TIFF parser panicked on
 gcore/data/minimum_tiff_tags_with_warning.tif	refused	the file is invalid: a header the TIFF parser panicked on
@@ -396,7 +396,7 @@ gdrivers/data/jpeg2000/int16.jp2	same
 gdrivers/data/jpeg2000/int16_lossless.jp2	same	
 gdrivers/data/jpeg2000/rgb16_ecwsdk.jp2	refused	band 0 level 0: JPEG 2000 with tile-parts that a search does not find, e.g. not in the order of their tiles (the file) is not supported
 gdrivers/data/jpeg2000/rgbwcmyk01_YeGeo_kakadu.jp2	same	
-gdrivers/data/jpeg2000/single_block_32769_16385.jp2	refused	JPEG 2000 tiles of 32769 by 16385 pixels (the file) exceeds a limit
+gdrivers/data/jpeg2000/single_block_32769_16385.jp2	refused	JPEG 2000 tiles of 32769 by 16385 pixels (the file) is not supported
 gdrivers/data/jpeg2000/small_200ppcm.jp2	same	
 gdrivers/data/jpeg2000/small_world_truncated.jp2	refused	band 0 level 0: JPEG 2000 with tile-parts that a search does not find, e.g. not in the order of their tiles (the file) is not supported
 gdrivers/data/jpeg2000/stefan_full_rgba.jp2	same	

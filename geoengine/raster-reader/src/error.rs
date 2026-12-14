@@ -30,6 +30,9 @@ pub enum Error {
     #[snafu(display("{what} is not supported"))]
     Unsupported { what: String },
 
+    /// A read beyond a limit of one read (its bytes or its decoded pixels); the file itself is
+    /// fine. What the reader does not take of a file at all, e.g. too large blocks, is
+    /// [`Error::Unsupported`].
     #[snafu(display("{what} exceeds a limit"))]
     LimitExceeded { what: String },
 

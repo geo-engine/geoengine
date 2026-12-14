@@ -1,12 +1,15 @@
 //! Who reads a file for block reads: the GDAL workers, or the native reader for the files it
-//! reads. The choice is made here, per file and before the read; the sources know nothing of
-//! each other.
+//! reads. The choice is made here, per file, when the header is read: whoever read the header
+//! reads every unit of the file with it ([`HeaderReader`]). The sources know nothing of each
+//! other.
 //!
 //! Without workers, a file the native reader does not read fails with its reason.
 
 use crate::source::gdal_worker_process::GdalDatasetParameters;
 use crate::source::gdal_worker_process::reader::GdalPoolReader;
-use crate::source::level_source::{HeaderCache, LevelRead, LevelReadError, RasterInfo};
+use crate::source::level_source::{
+    HeaderCache, HeaderReader, LevelRead, LevelReadError, ReadHeader,
+};
 use crate::source::native_read::{NativeRasterReader, Target};
 use crate::source::read_status::ReadStatusListener;
 use gdal::raster::GdalType;
@@ -82,11 +85,12 @@ impl LevelSources {
         ))
     }
 
-    /// The file's header; `None` if the file is missing and its dataset counts that as no data.
+    /// The file's header, and who read it, who then reads its units; `None` if the file is
+    /// missing and its dataset counts that as no data.
     pub async fn raster_info(
         &self,
         file: &GdalDatasetParameters,
-    ) -> Result<Option<RasterInfo>, LevelReadError> {
+    ) -> Result<Option<ReadHeader>, LevelReadError> {
         match self.native_for(file) {
             Ok((native, target)) => {
                 let listener = &*self.listener;
@@ -95,36 +99,55 @@ impl LevelSources {
                     Err(LevelReadError::NotRead { file, source }) if self.gdal.has_workers() => {
                         tracing::debug!(file, reason = &*source, "read with the GDAL workers");
                     }
-                    answer => return answer,
+                    answer => {
+                        return answer.map(|info| {
+                            info.map(|info| ReadHeader {
+                                info,
+                                reader: HeaderReader::Native(target),
+                            })
+                        });
+                    }
                 }
             }
             Err(reason) => self.workers_for(file, reason)?,
         }
-        self.gdal.raster_info(file).await
+        self.gdal_raster_info(file).await
+    }
+
+    /// The file's header as the GDAL workers read it, whoever reads the file otherwise.
+    pub async fn gdal_raster_info(
+        &self,
+        file: &GdalDatasetParameters,
+    ) -> Result<Option<ReadHeader>, LevelReadError> {
+        let info = self.gdal.raster_info(file).await?;
+        Ok(info.map(|info| ReadHeader {
+            info,
+            reader: HeaderReader::Gdal,
+        }))
     }
 
     /// The pixels `window` of the level `factor` times coarser than the full resolution, at
-    /// native size and without resampling. `window` is in the level's pixels, in stored row
-    /// order. `None` if the file is missing and its dataset counts that as no data.
+    /// native size and without resampling, read by `reader`, who read the header that planned
+    /// the read. `window` is in the level's pixels, in stored row order. `None` if the file is
+    /// missing and its dataset counts that as no data.
     pub async fn read_level<T: Pixel + GdalType + FromPrimitive>(
         &self,
         file: &GdalDatasetParameters,
+        reader: &HeaderReader,
         factor: NonZeroUsize,
         window: GridBoundingBox2D,
     ) -> Result<LevelRead<T>, LevelReadError> {
-        match self.native_for(file) {
-            Ok((native, target)) => {
-                let listener = &*self.listener;
-                // boxed: the futures of block reads that hold it stay small
-                let read = Box::pin(native.read_level(&target, file, factor, window));
-                match native.reporting_rate_limits(&target, listener, read).await {
-                    Err(LevelReadError::NotRead { file, source }) if self.gdal.has_workers() => {
-                        tracing::debug!(file, reason = &*source, "read with the GDAL workers");
-                    }
-                    answer => return answer,
+        // a header the native reader read, in a cache shared with block reads without it
+        if let (HeaderReader::Native(target), Some(native)) = (reader, self.native.as_deref()) {
+            let listener = &*self.listener;
+            // boxed: the futures of block reads that hold it stay small
+            let read = Box::pin(native.read_level(target, file, factor, window));
+            match native.reporting_rate_limits(target, listener, read).await {
+                Err(LevelReadError::NotRead { file, source }) if self.gdal.has_workers() => {
+                    tracing::debug!(file, reason = &*source, "read with the GDAL workers");
                 }
+                answer => return answer,
             }
-            Err(reason) => self.workers_for(file, reason)?,
         }
         self.gdal.read_level(file, factor, window).await
     }

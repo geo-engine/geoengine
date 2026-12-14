@@ -44,7 +44,7 @@ impl std::fmt::Debug for RasterIo {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::source::level_source::RasterInfo;
+    use crate::source::level_source::{HeaderReader, RasterInfo, ReadHeader};
     use geoengine_datatypes::primitives::CacheHint;
 
     #[test]
@@ -58,7 +58,11 @@ mod tests {
             no_data_value: None,
             levels: vec![],
         };
-        io.headers.put("a".into(), info, CacheHint::seconds(60));
+        let header = ReadHeader {
+            info,
+            reader: HeaderReader::Gdal,
+        };
+        io.headers.put("a".into(), header, CacheHint::seconds(60));
         assert!(io.headers.get("a").is_some());
 
         // a clone shares the caches

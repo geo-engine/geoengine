@@ -157,26 +157,27 @@ impl AssetProber {
         let cached = self
             .headers
             .get(&cache_key)
-            .filter(|info| info.geo_transform.is_some() || self.native.is_none());
+            .filter(|header| header.info.geo_transform.is_some() || self.native.is_none());
         let info = match cached {
-            Some(info) => info,
+            Some(header) => header.info,
             None => {
                 let (native, headers) = (self.native.clone(), self.headers.clone());
                 let sources = LevelSources::new(reader.clone(), native, headers, listener);
-                let mut info = sources.raster_info(&params).await;
+                let mut header = sources.raster_info(&params).await;
                 // the native reader does not read every georeference of JPEG 2000 files, e.g.
-                // none in a GeoJP2 box; the workers read the others
+                // none in a GeoJP2 box; the workers read the others, and then read the file
                 if self.native.is_some()
-                    && matches!(&info, Ok(Some(info)) if info.geo_transform.is_none())
+                    && matches!(&header, Ok(Some(header)) if header.info.geo_transform.is_none())
                 {
-                    info = reader.raster_info(&params).await;
+                    header = sources.gdal_raster_info(&params).await;
                 }
-                let info = info
+                let header = header
                     .context(error::Read { path: &file_path })?
                     .context(error::Missing { path: &file_path })?;
+                let info = header.info.clone();
                 if let Some(ttl) = cache_ttl {
                     self.headers
-                        .put(cache_key, info.clone(), CacheHint::seconds(ttl.seconds()));
+                        .put(cache_key, header, CacheHint::seconds(ttl.seconds()));
                 }
                 info
             }
@@ -207,10 +208,11 @@ impl AssetProber {
         {
             return;
         }
-        if let Some(info) = self.headers.get(&file_id(&probe_params)) {
+        // with who read it, who then reads the tile's file
+        if let Some(header) = self.headers.get(&file_id(&probe_params)) {
             self.headers.put(
                 file_id(tile_params),
-                info,
+                header,
                 CacheHint::seconds(ttl.seconds()),
             );
         }
@@ -347,24 +349,35 @@ mod tests {
             let probe = |prober: AssetProber| {
                 let file_path = file_path.clone();
                 async move {
-                    prober
-                        .probe(file_path, None, None, noop_read_status_listener())
+                    let ttl = Some(CacheTtlSeconds::new(60));
+                    let probe = prober
+                        .probe(file_path.clone(), None, ttl, noop_read_status_listener())
                         .await
-                        .unwrap()
+                        .unwrap();
+                    let key = file_id(&header_params(file_path, None));
+                    let cached = prober.headers().get(&key).unwrap();
+                    (probe, cached.reader.is_native())
                 }
             };
             let pool = match native_workers {
                 0 => gdal_process_pool_without_workers(),
                 workers => gdal_process_pool_with_workers(workers),
             };
-            let natively = probe(AssetProber::new(pool).with_raster_io(
+            let (natively, read_natively) = probe(AssetProber::new(pool).with_raster_io(
                 &geoengine_operators::source::RasterIo {
                     native: native.clone(),
                     ..Default::default()
                 },
             ))
             .await;
-            let with_gdal = probe(AssetProber::new(gdal_process_pool_with_workers(1))).await;
+            // the header is cached with who read it, who then reads the file's tiles
+            assert_eq!(
+                read_natively,
+                native_workers == 0,
+                "{}",
+                file_path.display()
+            );
+            let (with_gdal, _) = probe(AssetProber::new(gdal_process_pool_with_workers(1))).await;
 
             assert_eq!(natively, with_gdal, "{}", file_path.display());
             assert_eq!(

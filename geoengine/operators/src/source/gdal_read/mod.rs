@@ -2141,7 +2141,7 @@ mod tests {
         params: &GdalDatasetParameters,
         gdal_worker: &GdalPoolDispatcher,
         block: usize,
-    ) -> crate::source::level_source::RasterInfo {
+    ) -> crate::source::level_source::ReadHeader {
         let mut info = GdalPoolReader::from(gdal_worker.clone())
             .raster_info(params)
             .await
@@ -2151,7 +2151,10 @@ mod tests {
             level.block_size_x = block;
             level.block_size_y = block;
         }
-        info
+        crate::source::level_source::ReadHeader {
+            info,
+            reader: crate::source::level_source::HeaderReader::Gdal,
+        }
     }
 
     /// Two headers of one file that cut its level into pieces of different sizes, as the native

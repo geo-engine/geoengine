@@ -162,6 +162,17 @@ async fn it_refuses_what_it_does_not_read() {
     Jp2::open(&store(Arc::new(NoDecoder)), &readable)
         .await
         .unwrap();
+    // tiles of more pixels than the limit: GDAL reads the file, it is no limit of one read
+    let small_tiles = RasterStore::new(RasterStoreConfig {
+        limits: HeaderLimits {
+            max_block_pixels: 100,
+            ..HeaderLimits::default()
+        },
+        ..RasterStoreConfig::default()
+    })
+    .with_jp2_decoder(Arc::new(NoDecoder));
+    let error = Jp2::open(&small_tiles, &readable).await.unwrap_err();
+    assert!(matches!(error, Error::Unsupported { .. }), "{error}");
     let without_decoder = RasterStore::new(RasterStoreConfig::default());
     let error = Jp2::open(&without_decoder, &readable).await.unwrap_err();
     assert!(matches!(error, Error::Unsupported { .. }), "{error}");

@@ -33,7 +33,7 @@ use crate::source::gdal_worker_process::reader::{GdalPoolReader, flip_grid_y_if_
 use crate::source::gdal_worker_process::{
     GdalDatasetParameters, GdalPoolDispatcher, GdalProcessReadResult, GridAndProperties, RasterInfo,
 };
-use crate::source::level_source::{HeaderCache, LevelReadError};
+use crate::source::level_source::{HeaderCache, HeaderReader, LevelReadError, ReadHeader};
 use crate::source::native_read::NativeRasterReader;
 use futures::StreamExt;
 use futures::future::{join_all, try_join_all};
@@ -185,29 +185,29 @@ impl BlockIo {
     /// to find the level and map the read onto whole blocks. `None` if the file does not exist
     /// and its dataset counts a missing file as no data.
     ///
-    /// It comes from the pool's header cache if any worker read it before. Otherwise one worker
-    /// reads it (concurrent reads of the same file join that read), and it is cached for as long
-    /// as the file's blocks: the dataset's cache lifetime, but at least `min_ttl`.
+    /// It comes from the server's header cache if a source read it before. Otherwise the native
+    /// reader or a worker reads it, and it is cached for as long as the file's blocks: the
+    /// dataset's cache lifetime, but at least `min_ttl`. Whoever read it reads the file's units.
     async fn header(
         &self,
         params: &GdalDatasetParameters,
         file: &Arc<str>,
         cache_hint: CacheHint,
     ) -> Result<Option<Header>, LevelReadError> {
-        if let Some(info) = self.sources.headers().get(file) {
+        if let Some(header) = self.sources.headers().get(file) {
             return Ok(Some(Header {
-                info,
+                header,
                 newly_cached: false,
             }));
         }
         // A missing file is not cached: every read asks a worker again, as the window read does,
         // so a file that appears later is read at once.
-        let Some(info) = self.sources.raster_info(params).await? else {
+        let Some(header) = self.sources.raster_info(params).await? else {
             return Ok(None);
         };
         let newly_cached = self.sources.headers().put(
             file.clone(),
-            info.clone(),
+            header.clone(),
             block_cache_hint(cache_hint, self.min_ttl),
         );
         let ttl = cache_hint.total_ttl_seconds();
@@ -219,7 +219,10 @@ impl BlockIo {
                 self.min_ttl.seconds(),
             );
         }
-        Ok(Some(Header { info, newly_cached }))
+        Ok(Some(Header {
+            header,
+            newly_cached,
+        }))
     }
 
     /// Reads `read_advise` of the file at the level `factor` times coarser than the full
@@ -253,9 +256,16 @@ impl BlockIo {
         T: Pixel + GdalType + FromPrimitive + SupportedRasterDataType,
     {
         let file = file_id(params);
-        let Some(Header { info, newly_cached }) = self.header(params, &file, cache_hint).await?
+        let Some(Header {
+            header: ReadHeader { info, reader },
+            newly_cached,
+        }) = self.header(params, &file, cache_hint).await?
         else {
             return Ok(GdalProcessReadResult::FileNotFoundAsNoData);
+        };
+        let unit = Unit {
+            file: &file,
+            reader: &reader,
         };
         // A file without the level reads its coarsest finer one, at last the full resolution,
         // and resamples it, as GDAL does. Only a header without any level has none. The levels
@@ -305,7 +315,7 @@ impl BlockIo {
             return self
                 .read_picked::<T>(
                     params,
-                    &file,
+                    unit,
                     &level_window,
                     &picked,
                     read_advise,
@@ -317,7 +327,7 @@ impl BlockIo {
         let blocks = try_join_all(
             level_window
                 .pieces_in(level_window.window)
-                .map(|piece| self.piece::<T>(params, &file, &level_window, piece, cache_hint)),
+                .map(|piece| self.piece::<T>(params, unit, &level_window, piece, cache_hint)),
         )
         .await?;
         let Some(pieces) = blocks.into_iter().collect::<Option<Vec<_>>>() else {
@@ -366,7 +376,7 @@ impl BlockIo {
     async fn read_picked<T>(
         &self,
         params: &GdalDatasetParameters,
-        file: &Arc<str>,
+        unit: Unit<'_>,
         level_window: &LevelWindow,
         picked: &Picked,
         read_advise: GdalReadAdvise,
@@ -381,7 +391,7 @@ impl BlockIo {
             .filter(|&(_, piece)| picked.has_pixels_in(level_window.piece_bounds(piece)))
             .map(|(index, piece)| async move {
                 let unit = self
-                    .piece::<T>(params, file, level_window, piece, cache_hint)
+                    .piece::<T>(params, unit, level_window, piece, cache_hint)
                     .await;
                 (index, piece, unit)
             })
@@ -442,7 +452,7 @@ impl BlockIo {
     async fn piece<T>(
         &self,
         params: &GdalDatasetParameters,
-        file: &Arc<str>,
+        Unit { file, reader }: Unit<'_>,
         level_window: &LevelWindow,
         piece: [usize; 2],
         cache_hint: CacheHint,
@@ -476,13 +486,15 @@ impl BlockIo {
         let unit_key = UnitKey {
             unit: block_key::<T>(file, &level_window, level_window.unit_of(piece)),
             unit_size: level_window.block_size,
+            native: reader.is_native(),
         };
+        let reader = reader.clone();
         let unit = self
             .cache
             .block_reads()
             .read(unit_key, async move {
                 T::map_unit_to_enum(
-                    this.read_unit::<T>(params, file_id, level_window, piece, cache_hint)
+                    this.read_unit::<T>(params, file_id, reader, level_window, piece, cache_hint)
                         .await,
                 )
             })
@@ -497,6 +509,7 @@ impl BlockIo {
         self,
         params: GdalDatasetParameters,
         file: Arc<str>,
+        reader: HeaderReader,
         level_window: LevelWindow,
         piece: [usize; 2],
         cache_hint: CacheHint,
@@ -507,7 +520,7 @@ impl BlockIo {
         let unit_bounds = level_window.unit_bounds(piece);
         let Some(data) = self
             .sources
-            .read_level::<T>(&params, level_window.factor, unit_bounds)
+            .read_level::<T>(&params, &reader, level_window.factor, unit_bounds)
             .await?
         else {
             return Ok(None);
@@ -599,9 +612,16 @@ fn compose<T: Pixel>(
     grid
 }
 
+/// The file and who reads its units, see [`HeaderReader`].
+#[derive(Clone, Copy)]
+struct Unit<'a> {
+    file: &'a Arc<str>,
+    reader: &'a HeaderReader,
+}
+
 /// The file's header, see [`BlockIo::header`].
 struct Header {
-    info: RasterInfo,
+    header: ReadHeader,
     /// Whether this call put the header into the cache: once per file and cache lifetime, so
     /// that what the header tells, such as a missing level, is logged once and not per tile.
     newly_cached: bool,

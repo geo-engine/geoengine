@@ -33,7 +33,7 @@ use crate::source::gdal_worker_process::{
 };
 use crate::source::grid_and_properties::GridAndProperties;
 use crate::source::level_source::{
-    DeniedSnafu, LevelRead, LevelReadError, MissingLevelSnafu, NotFoundSnafu, RasterInfo,
+    DeniedSnafu, LevelRead, LevelReadError, NotFoundSnafu, RasterInfo,
 };
 use crate::source::read_status::{
     ObservedThrottle, ReadId, ReadStatusListener, ReportedThrottles, ThrottleEvent,
@@ -315,8 +315,8 @@ impl NativeRasterReader {
             shared_chunks = Empty,
         );
         async {
+            // the files next to it were checked when the header was read
             let location = target.location.clone();
-            without_sidecars(params, &location).await?;
             let request = ReadRequest {
                 factor,
                 window,
@@ -412,10 +412,6 @@ impl NativeRasterReader {
             let (block, stats) = match read.await {
                 Ok(read) => read,
                 Err(ReaderError::Changed { .. }) => continue,
-                // too much for this read, not for the file: GDAL reads this one, the reader the next
-                Err(error @ ReaderError::LimitExceeded { .. }) => {
-                    return Err(LevelReadError::not_read(file_name(params), error));
-                }
                 Err(error) => {
                     return self
                         .missing_or_error(error, params, &location)
@@ -518,12 +514,12 @@ fn plan(
             "its sample type is not the dataset's, which needs a conversion",
         ));
     }
+    // the native reader read the header that planned the read, which lists only its levels
     let Some(level) = raster_info(header).level_of_factor(request.factor) else {
-        return MissingLevelSnafu {
-            file: file_name(params),
-            factor: request.factor,
-        }
-        .fail();
+        return Err(LevelReadError::failed(
+            file_name(params),
+            format!("no level {} in its own header", request.factor),
+        ));
     };
     let level_info = header.levels[level];
     let [y0, x0]: [u64; 2] = request
@@ -613,7 +609,6 @@ impl NativeRasterReader {
             ReaderError::Denied { .. } => DeniedSnafu { file }.fail(),
             // what the reader cannot read, another source may
             ReaderError::Unsupported { .. }
-            | ReaderError::LimitExceeded { .. }
             | ReaderError::Invalid { .. }
             | ReaderError::Tiff { .. }
             | ReaderError::InvalidLocation { .. }
@@ -623,7 +618,9 @@ impl NativeRasterReader {
                 self.turn_down(location.clone(), &error).await;
                 Err(LevelReadError::not_read(file, error))
             }
+            // a limit of one read (`max_read_mb`, `max_decoded_mb_per_read`), not of the file
             ReaderError::Changed { .. }
+            | ReaderError::LimitExceeded { .. }
             | ReaderError::Store { .. }
             | ReaderError::Transient { .. } => Err(LevelReadError::failed(file, error)),
         }
@@ -1233,11 +1230,8 @@ mod tests {
         let mut with_sidecar = alone.clone();
         with_sidecar.gdal_config_options =
             Some(vec![(READDIR_ON_OPEN.to_string(), "FALSE".to_string())]);
-        let window = GridBoundingBox2D::new([0, 0], [255, 255]).unwrap();
         let target = local.target(&with_sidecar).unwrap();
-        let read = local
-            .read_level::<u8>(&target, &with_sidecar, NonZeroUsize::MIN, window)
-            .await;
+        let read = local.raster_info(&target, &with_sidecar).await;
         assert!(
             matches!(read, Err(LevelReadError::NotRead { .. })),
             "{:?}",
@@ -1796,9 +1790,10 @@ mod tests {
         );
     }
 
-    /// A read beyond a limit per read is left to GDAL, but the reader keeps reading the file.
+    /// A read beyond the decoded limit of a read fails: GDAL would decode as much. The reader
+    /// keeps reading the file.
     #[tokio::test]
-    async fn it_leaves_only_the_read_beyond_a_limit_to_gdal() {
+    async fn it_fails_a_read_over_the_decoded_limit() {
         let server = RangeServer::start(test_data!("raster").into(), Duration::ZERO);
         let params = remote(
             &server,
@@ -1817,12 +1812,180 @@ mod tests {
 
         let large = read(600).await;
         assert!(
-            matches!(large, Err(LevelReadError::NotRead { .. })),
+            matches!(large, Err(LevelReadError::Failed { .. })),
             "{:?}",
             large.err()
         );
         assert!(native.target(&params).is_ok(), "not turned down");
         assert!(read(100).await.unwrap().is_some(), "a small read");
+    }
+
+    /// Block reads with `native` and the GDAL reads of `gdal_worker`, with a cache of their own.
+    fn block_io(
+        gdal_worker: &GdalPoolDispatcher,
+        native: Option<Arc<NativeRasterReader>>,
+    ) -> BlockIo {
+        let cache = Arc::new(NewRasterCacheEnum::new_lru(100_000_000));
+        BlockIo::new(cache, gdal_worker.clone(), CacheTtlSeconds::new(60))
+            .with_native_reader(native)
+    }
+
+    /// The full-resolution tile at `at`, 256 pixels a side, of the file of `params` through
+    /// `blocks`.
+    async fn tile_at<T>(
+        params: &GdalDatasetParameters,
+        at: [isize; 2],
+        gdal_worker: &GdalPoolDispatcher,
+        blocks: &BlockIo,
+    ) -> Result<RasterTile2D<T>, LevelReadError>
+    where
+        T: Pixel + GdalType + FromPrimitive + SupportedRasterDataType,
+    {
+        let plan = TilePlan {
+            tile: TileInformation::new(
+                at.into(),
+                TileSize::new_unchecked(256, 256),
+                GeoTransform::new_unchecked(params.geo_transform.origin_coordinate, 0.1, -0.1),
+            ),
+            time: TimeInterval::default(),
+            band: 0,
+            files: vec![params.clone()],
+            cache_hint: CacheHint::max_duration(),
+        };
+        let mode = GdalReaderMode::OriginalResolution(ReaderState {
+            dataset_spatial_grid: params.spatial_grid_definition(),
+        });
+        assemble_tile::<T>(plan, mode, gdal_worker, Some(blocks)).await
+    }
+
+    /// Whoever read a file's header reads all its units: with the native reader's header no
+    /// worker reads, and with the workers' header (e.g. one the STAC asset probe cached) the
+    /// workers read every unit, also of a file the native reader reads.
+    #[tokio::test]
+    async fn it_reads_every_unit_with_the_reader_of_the_header() {
+        use crate::source::gdal_read::file_id;
+        use crate::source::gdal_worker_process::GdalPoolReader;
+        use crate::source::level_source::{HeaderReader, ReadHeader};
+        let server = RangeServer::start(test_data!("raster").into(), Duration::ZERO);
+        let file = "cloud_optimized_geotiff_from_stream_compressed.tiff";
+        let params = remote(&server, file, (600, 600));
+        // the tiles of the units [0, 0] and [1, 1]
+        let corners = [[0, 0], [2, 2]];
+
+        let natively_pool = pool();
+        let gdal_worker = natively_pool.get_gdal_worker();
+        let blocks = block_io(&gdal_worker, Some(native()));
+        for at in corners {
+            tile_at::<u8>(&params, at, &gdal_worker, &blocks)
+                .await
+                .unwrap();
+        }
+        let stats = natively_pool.request_stats();
+        assert_eq!((stats.headers, stats.reads), (0, 0), "a worker read");
+
+        let gdal_pool = pool();
+        let gdal_worker = gdal_pool.get_gdal_worker();
+        let blocks = block_io(&gdal_worker, Some(native()));
+        let info = GdalPoolReader::from(gdal_worker.clone())
+            .raster_info(&params)
+            .await
+            .unwrap()
+            .unwrap();
+        let header = ReadHeader {
+            info,
+            reader: HeaderReader::Gdal,
+        };
+        blocks
+            .headers()
+            .put(file_id(&params), header, CacheHint::max_duration());
+        for at in corners {
+            tile_at::<u8>(&params, at, &gdal_worker, &blocks)
+                .await
+                .unwrap();
+        }
+        let stats = gdal_pool.request_stats();
+        assert_eq!(
+            stats.reads + stats.reads_joined,
+            2,
+            "the workers read both units"
+        );
+    }
+
+    /// A read beyond the download limit of a read fails, and is not read by the workers instead:
+    /// it is too large, not a file the reader leaves to GDAL.
+    #[tokio::test]
+    async fn it_fails_a_read_over_the_limit_instead_of_handing_it_to_gdal() {
+        let dir = tempfile::tempdir().unwrap();
+        // noise, uncompressed: a unit of four blocks is 256 KiB
+        let noise = |i: usize| (i.wrapping_mul(2_654_435_761) >> 7) as u8;
+        write_tiff(
+            &dir.path().join("a.tif"),
+            None,
+            (0..600 * 600).map(noise).collect(),
+        );
+        let server = RangeServer::start(dir.path().into(), Duration::ZERO);
+        let mut params = remote(&server, "a.tif", (600, 600));
+        params.properties_mapping = None;
+        let mut config = config();
+        // more than opening the file fetches, less than a unit
+        config.store.bytes.max_bytes_per_read = 100 * 1024;
+        let native = Arc::new(NativeRasterReader::new(
+            &config,
+            workers().iter().map(|(k, v)| (k, v)),
+        ));
+        let pool = pool();
+        let gdal_worker = pool.get_gdal_worker();
+        let blocks = block_io(&gdal_worker, Some(native.clone()));
+
+        let read = tile_at::<u8>(&params, [0, 0], &gdal_worker, &blocks).await;
+        assert!(
+            matches!(read, Err(LevelReadError::Failed { .. })),
+            "{:?}",
+            read.err()
+        );
+        assert_eq!(pool.request_stats().reads, 0, "a worker read");
+        assert!(native.target(&params).is_ok(), "not turned down");
+    }
+
+    /// The files next to a local file are looked for when its header is read, not on each read:
+    /// a file next to it that turns up while its header is cached is not seen.
+    #[tokio::test]
+    async fn it_checks_the_sidecars_of_a_local_file_once_per_header() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.tiff");
+        std::fs::copy(
+            test_data!("raster/geotiff_with_mask_from_stream_compressed.tiff"),
+            &path,
+        )
+        .unwrap();
+        let mut params = at(path.to_str().unwrap(), (600, 600));
+        // where GDAL looks for files next to it
+        params.gdal_config_options = Some(vec![(READDIR_ON_OPEN.to_string(), "FALSE".to_string())]);
+        let local = Arc::new(NativeRasterReader::new(
+            &NativeReaderConfig {
+                local_files: true,
+                ..config()
+            },
+            workers().iter().map(|(k, v)| (k, v)),
+        ));
+        let pool = pool();
+        let gdal_worker = pool.get_gdal_worker();
+        let blocks = block_io(&gdal_worker, Some(local));
+
+        tile_at::<u8>(&params, [0, 0], &gdal_worker, &blocks)
+            .await
+            .unwrap();
+        std::fs::write(
+            dir.path().join("a.tiff.aux.xml"),
+            "<PAMDataset><PAMRasterBand band=\"1\"><NoDataValue>1</NoDataValue></PAMRasterBand></PAMDataset>",
+        )
+        .unwrap();
+        // another unit
+        tile_at::<u8>(&params, [2, 2], &gdal_worker, &blocks)
+            .await
+            .unwrap();
+        let stats = pool.request_stats();
+        assert_eq!((stats.headers, stats.reads), (0, 0), "a worker read");
     }
 
     #[tokio::test]
