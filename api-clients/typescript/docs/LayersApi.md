@@ -783,7 +783,7 @@ async function example() {
     provider: 38400000-8cf0-11bd-b23e-10b96e4ef00d,
     // string | Layer id
     layer: layer_example,
-    // number | The maximum cloud cover in percent (0 to 100, decimals allowed) of the items that the declared sources read (`bind.maxCloudCover`). 100 reads all items, like no value. (optional)
+    // number | The maximum cloud cover in percent (0 to 100, decimals allowed) of the items that the declared sources read (`bind.maxCloudCover`). It replaces a cloud cover filter that is stored in the processing graph of the layer. 100 means no cloud cover filter. (optional)
     maxCloudCover: 20,
   } satisfies LayerToProcessingGraphIdHandlerRequest;
 
@@ -806,7 +806,7 @@ example().catch(console.error);
 |------------- | ------------- | ------------- | -------------|
 | **provider** | `string` | Data provider id | [Defaults to `undefined`] |
 | **layer** | `string` | Layer id | [Defaults to `undefined`] |
-| **maxCloudCover** | `number` | The maximum cloud cover in percent (0 to 100, decimals allowed) of the items that the declared sources read (&#x60;bind.maxCloudCover&#x60;). 100 reads all items, like no value. | [Optional] [Defaults to `undefined`] |
+| **maxCloudCover** | `number` | The maximum cloud cover in percent (0 to 100, decimals allowed) of the items that the declared sources read (&#x60;bind.maxCloudCover&#x60;). It replaces a cloud cover filter that is stored in the processing graph of the layer. 100 means no cloud cover filter. | [Optional] [Defaults to `undefined`] |
 
 ### Return type
 

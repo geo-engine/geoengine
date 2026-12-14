@@ -726,7 +726,8 @@ async fn layer_handler<C: ApplicationContext>(
 #[into_params(parameter_in = Query)]
 pub struct LayerParameters {
     /// The maximum cloud cover in percent (0 to 100, decimals allowed) of the items that the
-    /// declared sources read (`bind.maxCloudCover`). 100 reads all items, like no value.
+    /// declared sources read (`bind.maxCloudCover`). It replaces a cloud cover filter that is
+    /// stored in the processing graph of the layer. 100 means no cloud cover filter.
     #[param(value_type = Option<f64>, minimum = 0, maximum = 100, example = 20)]
     pub max_cloud_cover: Option<Percent>,
 }

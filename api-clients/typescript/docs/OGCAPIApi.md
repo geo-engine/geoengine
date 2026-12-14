@@ -603,7 +603,7 @@ async function example() {
     properties: red,green,blue,
     // string | Comma-separated list of the fields (bands) not to return. An empty value returns all fields. Must not be combined with `properties`. (optional)
     excludeProperties: alpha,
-    // number | The maximum cloud cover in percent (0 to 100, decimals allowed) of the items that the declared sources read (`bind.maxCloudCover`). 100 reads all items, like no value. (optional)
+    // number | The maximum cloud cover in percent (0 to 100, decimals allowed) of the items that the declared sources read (`bind.maxCloudCover`). It replaces a cloud cover filter that is stored in the processing graph of the layer. 100 means no cloud cover filter. (optional)
     maxCloudCover: 20,
   } satisfies CoverageTileRequest;
 
@@ -633,7 +633,7 @@ example().catch(console.error);
 | **datetime** | `string` | Either a date-time or an interval, half-bounded or bounded. Date and time expressions adhere to RFC 3339. Half-bounded intervals use double dots (&#x60;..&#x60;). | [Optional] [Defaults to `undefined`] |
 | **properties** | `string` | Comma-separated list of the fields (bands) to return, in this order. If omitted, all fields are returned. Must not be combined with &#x60;exclude-properties&#x60;. | [Optional] [Defaults to `undefined`] |
 | **excludeProperties** | `string` | Comma-separated list of the fields (bands) not to return. An empty value returns all fields. Must not be combined with &#x60;properties&#x60;. | [Optional] [Defaults to `undefined`] |
-| **maxCloudCover** | `number` | The maximum cloud cover in percent (0 to 100, decimals allowed) of the items that the declared sources read (&#x60;bind.maxCloudCover&#x60;). 100 reads all items, like no value. | [Optional] [Defaults to `undefined`] |
+| **maxCloudCover** | `number` | The maximum cloud cover in percent (0 to 100, decimals allowed) of the items that the declared sources read (&#x60;bind.maxCloudCover&#x60;). It replaces a cloud cover filter that is stored in the processing graph of the layer. 100 means no cloud cover filter. | [Optional] [Defaults to `undefined`] |
 
 ### Return type
 
@@ -773,7 +773,7 @@ async function example() {
     tileCol: 789,
     // string | Either a date-time or an interval, half-bounded or bounded. Date and time expressions adhere to RFC 3339. Half-bounded intervals use double dots (`..`). (optional)
     datetime: 2018-02-12T23:20:50Z,
-    // number | The maximum cloud cover in percent (0 to 100, decimals allowed) of the items that the declared sources read (`bind.maxCloudCover`). 100 reads all items, like no value. (optional)
+    // number | The maximum cloud cover in percent (0 to 100, decimals allowed) of the items that the declared sources read (`bind.maxCloudCover`). It replaces a cloud cover filter that is stored in the processing graph of the layer. 100 means no cloud cover filter. (optional)
     maxCloudCover: 20,
   } satisfies TileRequest;
 
@@ -801,7 +801,7 @@ example().catch(console.error);
 | **tileRow** | `number` | Tile row | [Defaults to `undefined`] |
 | **tileCol** | `number` | Tile column | [Defaults to `undefined`] |
 | **datetime** | `string` | Either a date-time or an interval, half-bounded or bounded. Date and time expressions adhere to RFC 3339. Half-bounded intervals use double dots (&#x60;..&#x60;). | [Optional] [Defaults to `undefined`] |
-| **maxCloudCover** | `number` | The maximum cloud cover in percent (0 to 100, decimals allowed) of the items that the declared sources read (&#x60;bind.maxCloudCover&#x60;). 100 reads all items, like no value. | [Optional] [Defaults to `undefined`] |
+| **maxCloudCover** | `number` | The maximum cloud cover in percent (0 to 100, decimals allowed) of the items that the declared sources read (&#x60;bind.maxCloudCover&#x60;). It replaces a cloud cover filter that is stored in the processing graph of the layer. 100 means no cloud cover filter. | [Optional] [Defaults to `undefined`] |
 
 ### Return type
 

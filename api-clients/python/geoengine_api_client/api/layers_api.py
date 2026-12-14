@@ -2834,7 +2834,7 @@ class LayersApi:
         self,
         provider: Annotated[UUID, Field(description="Data provider id")],
         layer: Annotated[StrictStr, Field(description="Layer id")],
-        max_cloud_cover: Annotated[Optional[Union[Annotated[float, Field(le=100, strict=True, ge=0)], Annotated[int, Field(le=100, strict=True, ge=0)]]], Field(description="The maximum cloud cover in percent (0 to 100, decimals allowed) of the items that the declared sources read (`bind.maxCloudCover`). 100 reads all items, like no value.")] = None,
+        max_cloud_cover: Annotated[Optional[Union[Annotated[float, Field(le=100, strict=True, ge=0)], Annotated[int, Field(le=100, strict=True, ge=0)]]], Field(description="The maximum cloud cover in percent (0 to 100, decimals allowed) of the items that the declared sources read (`bind.maxCloudCover`). It replaces a cloud cover filter that is stored in the processing graph of the layer. 100 means no cloud cover filter.")] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -2856,7 +2856,7 @@ class LayersApi:
         :type provider: UUID
         :param layer: Layer id (required)
         :type layer: str
-        :param max_cloud_cover: The maximum cloud cover in percent (0 to 100, decimals allowed) of the items that the declared sources read (`bind.maxCloudCover`). 100 reads all items, like no value.
+        :param max_cloud_cover: The maximum cloud cover in percent (0 to 100, decimals allowed) of the items that the declared sources read (`bind.maxCloudCover`). It replaces a cloud cover filter that is stored in the processing graph of the layer. 100 means no cloud cover filter.
         :type max_cloud_cover: float
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
@@ -2909,7 +2909,7 @@ class LayersApi:
         self,
         provider: Annotated[UUID, Field(description="Data provider id")],
         layer: Annotated[StrictStr, Field(description="Layer id")],
-        max_cloud_cover: Annotated[Optional[Union[Annotated[float, Field(le=100, strict=True, ge=0)], Annotated[int, Field(le=100, strict=True, ge=0)]]], Field(description="The maximum cloud cover in percent (0 to 100, decimals allowed) of the items that the declared sources read (`bind.maxCloudCover`). 100 reads all items, like no value.")] = None,
+        max_cloud_cover: Annotated[Optional[Union[Annotated[float, Field(le=100, strict=True, ge=0)], Annotated[int, Field(le=100, strict=True, ge=0)]]], Field(description="The maximum cloud cover in percent (0 to 100, decimals allowed) of the items that the declared sources read (`bind.maxCloudCover`). It replaces a cloud cover filter that is stored in the processing graph of the layer. 100 means no cloud cover filter.")] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -2931,7 +2931,7 @@ class LayersApi:
         :type provider: UUID
         :param layer: Layer id (required)
         :type layer: str
-        :param max_cloud_cover: The maximum cloud cover in percent (0 to 100, decimals allowed) of the items that the declared sources read (`bind.maxCloudCover`). 100 reads all items, like no value.
+        :param max_cloud_cover: The maximum cloud cover in percent (0 to 100, decimals allowed) of the items that the declared sources read (`bind.maxCloudCover`). It replaces a cloud cover filter that is stored in the processing graph of the layer. 100 means no cloud cover filter.
         :type max_cloud_cover: float
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
@@ -2984,7 +2984,7 @@ class LayersApi:
         self,
         provider: Annotated[UUID, Field(description="Data provider id")],
         layer: Annotated[StrictStr, Field(description="Layer id")],
-        max_cloud_cover: Annotated[Optional[Union[Annotated[float, Field(le=100, strict=True, ge=0)], Annotated[int, Field(le=100, strict=True, ge=0)]]], Field(description="The maximum cloud cover in percent (0 to 100, decimals allowed) of the items that the declared sources read (`bind.maxCloudCover`). 100 reads all items, like no value.")] = None,
+        max_cloud_cover: Annotated[Optional[Union[Annotated[float, Field(le=100, strict=True, ge=0)], Annotated[int, Field(le=100, strict=True, ge=0)]]], Field(description="The maximum cloud cover in percent (0 to 100, decimals allowed) of the items that the declared sources read (`bind.maxCloudCover`). It replaces a cloud cover filter that is stored in the processing graph of the layer. 100 means no cloud cover filter.")] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -3006,7 +3006,7 @@ class LayersApi:
         :type provider: UUID
         :param layer: Layer id (required)
         :type layer: str
-        :param max_cloud_cover: The maximum cloud cover in percent (0 to 100, decimals allowed) of the items that the declared sources read (`bind.maxCloudCover`). 100 reads all items, like no value.
+        :param max_cloud_cover: The maximum cloud cover in percent (0 to 100, decimals allowed) of the items that the declared sources read (`bind.maxCloudCover`). It replaces a cloud cover filter that is stored in the processing graph of the layer. 100 means no cloud cover filter.
         :type max_cloud_cover: float
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
