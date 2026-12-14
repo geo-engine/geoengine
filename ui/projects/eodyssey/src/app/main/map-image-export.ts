@@ -26,16 +26,28 @@ function wrapText(context: CanvasRenderingContext2D, text: string, maxWidth: num
     return lines;
 }
 
-/** Adds a citation to the given map image. */
-export async function addCitationToMapImage(mapImage: string, citation: string): Promise<string> {
-    if (!citation) return mapImage;
-
-    const image = await new Promise<HTMLImageElement>((resolve, reject) => {
+/** Loads the image at the given URL. */
+function loadImage(src: string): Promise<HTMLImageElement> {
+    return new Promise<HTMLImageElement>((resolve, reject) => {
         const img = new Image();
         img.onload = (): void => resolve(img);
-        img.onerror = (): void => reject(new Error('Failed to load map image for export.'));
-        img.src = mapImage;
+        img.onerror = (): void => reject(new Error(`Failed to load image ${src} for the map export.`));
+        img.src = src;
     });
+}
+
+/**
+ * Adds a citation and the logo of the app (if given) to the given map image.
+ * A logo that fails to load is left out, so that it never breaks the download.
+ */
+export async function addCitationToMapImage(mapImage: string, citation: string, logoUrl?: string): Promise<string> {
+    if (!citation && !logoUrl) return mapImage;
+
+    const [image, logo] = await Promise.all([
+        loadImage(mapImage),
+        logoUrl ? loadImage(logoUrl).catch(() => undefined) : Promise.resolve(undefined),
+    ]);
+    if (!citation && !logo) return mapImage;
 
     const width = image.naturalWidth || image.width;
     const height = image.naturalHeight || image.height;
@@ -56,21 +68,32 @@ export async function addCitationToMapImage(mapImage: string, citation: string):
     const BACKGROUND_COLOR = 'rgba(0, 0, 0, 0.55)';
     const PADDING_PER_FONT_SIZE = 0.4;
     const CORNER_RADIUS_PER_FONT_SIZE = 0.3;
+    const LOGO_HEIGHT_PER_LINE_HEIGHT = 2;
 
     const fontSize = Math.max(MIN_FONT_SIZE, Math.round(Math.min(width, height) / FONT_SCALE_DIVISOR));
     const lineHeight = fontSize * 1.2;
     const padding = fontSize * PADDING_PER_FONT_SIZE;
-    const [maxTextWidth] = goldenRatioSides(width);
+
+    const logoHeight = logo ? lineHeight * LOGO_HEIGHT_PER_LINE_HEIGHT : 0;
+    const logoWidth = logo ? logoHeight * ((logo.naturalWidth || logo.width) / (logo.naturalHeight || logo.height)) : 0;
+    // the gap between logo and text, only if there are both
+    const logoGap = logo && citation ? padding : 0;
+
+    // the box keeps its maximum width, the text wraps next to the logo
+    const [maxBoxContentWidth] = goldenRatioSides(width);
+    const maxTextWidth = Math.max(0, maxBoxContentWidth - logoWidth - logoGap);
 
     context.drawImage(image, 0, 0, width, height);
     context.font = `${FONT_WEIGHT} ${fontSize}px ${FONT_FAMILY}`;
     context.textBaseline = 'middle';
 
-    const lines = wrapText(context, citation, maxTextWidth);
+    const lines = citation ? wrapText(context, citation, maxTextWidth) : [];
 
-    const textWidth = Math.min(maxTextWidth, Math.max(...lines.map((line) => context.measureText(line).width)));
-    const boxWidth = textWidth + 2 * padding;
-    const boxHeight = lines.length * lineHeight + 2 * padding;
+    const textWidth = Math.min(maxTextWidth, Math.max(0, ...lines.map((line) => context.measureText(line).width)));
+    const textHeight = lines.length * lineHeight;
+    const contentHeight = Math.max(logoHeight, textHeight);
+    const boxWidth = logoWidth + logoGap + textWidth + 2 * padding;
+    const boxHeight = contentHeight + 2 * padding;
     const boxX = width - boxWidth;
     const boxY = height - boxHeight;
 
@@ -80,10 +103,15 @@ export async function addCitationToMapImage(mapImage: string, citation: string):
     context.roundRect(boxX, boxY, boxWidth, boxHeight, [fontSize * CORNER_RADIUS_PER_FONT_SIZE, 0, 0, 0]);
     context.fill();
 
+    if (logo) {
+        context.drawImage(logo, boxX + padding, boxY + padding + (contentHeight - logoHeight) / 2, logoWidth, logoHeight);
+    }
+
+    const textX = boxX + padding + logoWidth + logoGap;
+    const textY = boxY + padding + (contentHeight - textHeight) / 2;
     context.fillStyle = TEXT_COLOR;
     lines.forEach((line, index) => {
-        const lineY = boxY + padding + lineHeight * (index + 0.5);
-        context.fillText(line, boxX + padding, lineY, maxTextWidth);
+        context.fillText(line, textX, textY + lineHeight * (index + 0.5), maxTextWidth);
     });
 
     return canvas.toDataURL('image/png');
