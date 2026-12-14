@@ -364,8 +364,9 @@ impl GeoTransform {
     /// Whether `other` has the same pixel sizes, within float noise, and its origin on a pixel edge of this grid and
     /// vice versa. Pixel sizes derived from coordinate vectors differ in more than the last bits.
     pub fn is_compatible_grid(&self, other: GeoTransform) -> bool {
-        // 4500 ulps are a relative difference of about 1e-12: over a million pixels, the edges drift apart by about
-        // `PIXEL_EDGE_TOLERANCE` pixels; the epsilon keeps the absolute comparison for tiny pixel sizes
+        // an ulp is 2^-53 to 2^-52 of the value, so 4500 ulps are a relative difference of at most 1e-12, for any
+        // pixel size: the edges drift apart by at most 1e-12 pixels per pixel, i.e. `PIXEL_EDGE_TOLERANCE` pixels a
+        // million pixels from the common origin; the epsilon keeps the absolute comparison for tiny pixel sizes
         let same_size = |a: f64, b: f64| approx_eq!(f64, a, b, epsilon = f64::EPSILON, ulps = 4500);
         // both ways, since the edge tolerance is measured in the pixels of the grid that is checked
         self.is_valid_pixel_edge(other.origin_coordinate)
