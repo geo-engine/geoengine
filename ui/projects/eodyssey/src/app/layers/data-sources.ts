@@ -1,4 +1,4 @@
-import type {TimeStepDuration} from '@geoengine/common';
+import type {LayerParameters, TimeStepDuration} from '@geoengine/common';
 import type {GeographicCoverage} from './coverage';
 
 export interface VisualizationPreset {
@@ -35,6 +35,8 @@ export interface DataSourceDefinition {
 export interface DataSourceLayer {
     dataConnectorId: string;
     layerId: string;
+    /** The parameters to request the layer with, e.g. a maximum cloud cover; empty for its stored graph. */
+    parameters: LayerParameters;
 }
 
 export interface MapExtent {

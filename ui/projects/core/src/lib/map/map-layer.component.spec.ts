@@ -791,6 +791,27 @@ describe('OGC map tile projection switching', () => {
         expect(restoredSource).not.toBe(nativeSource);
         expect(restoredSource.getProjection()?.getCode()).toContain('3857');
     });
+
+    it('requests the tiles with the query parameters of the layer, and loads them anew when these change', async () => {
+        const plainSource = await readySource();
+        const tileUrl = (source: typeof plainSource): string | undefined =>
+            source.getTileUrlFunction()([0, 0, 0], 1, source.getProjection()!);
+        expect(tileUrl(plainSource)).toMatch(/\?datetime=[^&]*$/);
+
+        fixture.componentRef.setInput('queryParameters', {maxCloudCover: 20.5});
+        const filteredSource = await readySource();
+        expect(filteredSource).not.toBe(plainSource);
+        expect(tileUrl(filteredSource)).toMatch(/\?datetime=[^&]*&maxCloudCover=20\.5$/);
+        // the metadata of the tile matrix set does not depend on the parameters
+        const metadataUrls = fetchMock.mock.calls.map(([url]) => url as string).filter((url) => !url.includes('datetime'));
+        expect(metadataUrls.some((url) => url.includes('maxCloudCover'))).toBe(false);
+
+        // equal parameters keep the source
+        fixture.componentRef.setInput('queryParameters', {maxCloudCover: 20.5});
+        fixture.detectChanges();
+        await fixture.whenStable();
+        expect(fixture.componentInstance.tileSource.value()).toBe(filteredSource);
+    });
 });
 
 describe('vector layer data', () => {

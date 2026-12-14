@@ -23,7 +23,7 @@ import {
 } from '@geoengine/core';
 import {AppConfig} from '../app-config.service';
 import {parseCoverage} from '../layers/coverage';
-import type {DataSourceVariant} from '../layers/data-sources';
+import type {DataSourceLayer, DataSourceVariant} from '../layers/data-sources';
 import {EOdysseyLayerService} from '../layers/layers.service';
 import {MapStateService} from '../map-state.service';
 import {MainComponent} from './main.component';
@@ -118,7 +118,10 @@ describe('EOdyssey debug reprojection', () => {
                 {
                     provide: EOdysseyLayerService,
                     useValue: {
-                        mapTileLayer: vi.fn().mockReturnValue({dataConnectorId: 'data', layerId: 'layer'}),
+                        mapTileLayer: vi.fn().mockReturnValue({dataConnectorId: 'data', layerId: 'layer', parameters: {}}),
+                        selectedLayer: signal(undefined),
+                        maxCloudCover: signal(100),
+                        setMaxCloudCover: vi.fn(),
                         catalogueLoading: vi.fn().mockReturnValue(false),
                         appliedMaxMapExtent: signal({width: 1000000, height: 1400000}),
                         selectedMaxMapExtent: signal({width: 500000, height: 700000}),
@@ -318,10 +321,13 @@ describe('EOdyssey debug reprojection', () => {
     });
 
     it('tells nothing about zooming while the presets of a newly selected region load', () => {
-        const layers = TestBed.inject(EOdysseyLayerService) as unknown as {mapTileLayer: Mock; selectedPreset: Mock};
+        const layers = TestBed.inject(EOdysseyLayerService) as unknown as {
+            mapTileLayer: Mock;
+            selectedLayer: WritableSignal<DataSourceLayer | undefined>;
+        };
         layers.mapTileLayer.mockReturnValue(undefined);
         // no preset yet, so no layer to load the availability of
-        layers.selectedPreset.mockReturnValue(undefined);
+        layers.selectedLayer.set(undefined);
         const footprints = TestBed.inject(FootprintsService);
         footprints.overlayVisible.set(true);
         fixture.detectChanges();
@@ -369,9 +375,12 @@ describe('EOdyssey debug reprojection', () => {
     });
 
     it('keeps the selected layer hidden while it is not shown and asks for no coverage where its tiles would not load', () => {
-        const layers = TestBed.inject(EOdysseyLayerService) as unknown as {mapTileLayer: Mock; selectedPreset: Mock};
+        const layers = TestBed.inject(EOdysseyLayerService) as unknown as {
+            mapTileLayer: Mock;
+            selectedLayer: WritableSignal<DataSourceLayer | undefined>;
+        };
         layers.mapTileLayer.mockReturnValue(undefined);
-        layers.selectedPreset.mockReturnValue({connectorId: 'selected', layerId: 'preset'});
+        layers.selectedLayer.set({dataConnectorId: 'selected', layerId: 'preset', parameters: {}});
         fixture.detectChanges();
         const tileLayer = fixture.debugElement.query(By.css('geoengine-ol-ogc-api-map-tile-layer'));
         expect(tileLayer.properties['layerId']).toBe('preset');
@@ -429,6 +438,36 @@ describe('EOdyssey debug reprojection', () => {
         layers.selectedDataSource.mockReturnValue({key: 'new'});
         fixture.detectChanges();
         expect(TestBed.inject(FootprintsService).layer()).toBeUndefined();
+    });
+
+    it('gives the dates the layer with its maximum cloud cover, under a key of its own', async () => {
+        const selectedLayer = (
+            TestBed.inject(EOdysseyLayerService) as unknown as {selectedLayer: WritableSignal<DataSourceLayer | undefined>}
+        ).selectedLayer;
+        const register = (TestBed.inject(LayersService) as unknown as {registerAndGetLayerProcessingGraphId: Mock})
+            .registerAndGetLayerProcessingGraphId;
+        const footprints = TestBed.inject(FootprintsService);
+        selectedLayer.set({dataConnectorId: 'data', layerId: 'layer', parameters: {}});
+        fixture.detectChanges();
+        const unfiltered = footprints.layer()!;
+        await unfiltered.processingGraphId();
+        expect(register).toHaveBeenLastCalledWith('data', 'layer', {});
+
+        // the footprints keep the graph of a key, so the filtered layer must have another one
+        selectedLayer.set({dataConnectorId: 'data', layerId: 'layer', parameters: {maxCloudCover: 20}});
+        fixture.detectChanges();
+        const filtered = footprints.layer()!;
+        expect(filtered.key).not.toBe(unfiltered.key);
+        await filtered.processingGraphId();
+        expect(register).toHaveBeenLastCalledWith('data', 'layer', {maxCloudCover: 20});
+    });
+
+    it('requests the tiles of the layer on the map with its parameters', () => {
+        const layers = TestBed.inject(EOdysseyLayerService) as unknown as {mapTileLayer: Mock};
+        layers.mapTileLayer.mockReturnValue({dataConnectorId: 'data', layerId: 'layer', parameters: {maxCloudCover: 20}});
+        fixture.detectChanges();
+        const tileLayer = fixture.debugElement.query(By.css('geoengine-ol-ogc-api-map-tile-layer'));
+        expect(tileLayer.properties['queryParameters']).toEqual({maxCloudCover: 20});
     });
 
     it('asks to zoom in on the map when the boxes of the coverage need too many catalog searches', () => {
@@ -598,7 +637,7 @@ describe('EOdyssey debug reprojection', () => {
             fixture.detectChanges();
 
             expect(spy).toHaveBeenCalledWith([], {
-                queryParams: {date: '2026-04-01', source: 'clms', preset: 'ndvi'},
+                queryParams: {date: '2026-04-01', source: 'clms', preset: 'ndvi', cloudCover: null},
                 queryParamsHandling: 'merge',
                 replaceUrl: true,
             });
@@ -612,7 +651,7 @@ describe('EOdyssey debug reprojection', () => {
 
             expect(spy).toHaveBeenCalledWith(
                 [],
-                expect.objectContaining({queryParams: {date: '2026-04-01', source: 'clms', preset: null}}),
+                expect.objectContaining({queryParams: {date: '2026-04-01', source: 'clms', preset: null, cloudCover: null}}),
             );
         });
 
@@ -622,6 +661,40 @@ describe('EOdyssey debug reprojection', () => {
             fixture.detectChanges();
 
             expect(spy).not.toHaveBeenCalled();
+        });
+
+        it('sets the maximum cloud cover of the URL at the start, and ignores one outside of 0 to 100 %', () => {
+            fixture.componentRef.setInput('cloudCover', '20.5');
+            fixture.detectChanges();
+            expect((layers() as unknown as {setMaxCloudCover: Mock}).setMaxCloudCover).toHaveBeenCalledExactlyOnceWith(20.5, {
+                immediate: true,
+            });
+
+            fixture.destroy();
+            (layers() as unknown as {setMaxCloudCover: Mock}).setMaxCloudCover.mockClear();
+            fixture = TestBed.createComponent(MainComponent);
+            vi.spyOn(fixture.componentInstance, 'mapComponent').mockReturnValue({
+                dataOverlayLayer: signal(undefined),
+                getMap: (): OlMap => map,
+            } as unknown as MapContainerComponent);
+            fixture.componentRef.setInput('cloudCover', '120');
+            fixture.detectChanges();
+            expect((layers() as unknown as {setMaxCloudCover: Mock}).setMaxCloudCover).not.toHaveBeenCalled();
+        });
+
+        it('keeps the maximum cloud cover in the URL, and none at 100 %', async () => {
+            const spy = navigate();
+            const maxCloudCover = (layers() as unknown as {maxCloudCover: WritableSignal<number>}).maxCloudCover;
+            const urlCloudCover = (): unknown =>
+                (spy.mock.lastCall?.[1] as {queryParams: Record<string, unknown>} | undefined)?.queryParams['cloudCover'];
+            maxCloudCover.set(20.5);
+            fixture.detectChanges();
+            expect(urlCloudCover()).toBe('20.5');
+
+            await TestBed.inject(Router).navigateByUrl('/?date=2026-04-01&cloudCover=20.5');
+            maxCloudCover.set(100);
+            fixture.detectChanges();
+            expect(urlCloudCover()).toBeNull();
         });
 
         it('waits for a running navigation of the app, e.g. to sign in, instead of cancelling it', () => {

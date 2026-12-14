@@ -1,6 +1,6 @@
 import {describe, expect, it} from 'vitest';
 import {RasterSymbology} from '@geoengine/common';
-import {tileVersion} from './map-layer.component';
+import {tileQueryParameters, tileVersion} from './map-layer.component';
 
 describe('tileVersion', () => {
     const symbology = (opacity: number): RasterSymbology =>
@@ -36,5 +36,17 @@ describe('tileVersion', () => {
 
     it('changes with the processing graph', () => {
         expect(tileVersion(otherGraph, symbology(1))).not.toBe(tileVersion(graph, symbology(1)));
+    });
+});
+
+describe('tileQueryParameters', () => {
+    it('appends nothing without parameters, as for the apps that do not use them', () => {
+        expect(tileQueryParameters({})).toBe('');
+        expect(tileQueryParameters({maxCloudCover: undefined})).toBe('');
+    });
+
+    it('appends the parameters sorted by name, so that equal parameters give equal tile URLs', () => {
+        expect(tileQueryParameters({maxCloudCover: 20.5})).toBe('&maxCloudCover=20.5');
+        expect(tileQueryParameters({b: 'x y', a: 1})).toBe('&a=1&b=x%20y');
     });
 });
