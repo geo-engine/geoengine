@@ -16,7 +16,7 @@ from typing import Any, Dict, List, Optional, Tuple, Union
 from typing_extensions import Annotated
 
 from pydantic import Field, StrictStr
-from typing import List
+from typing import List, Optional, Union
 from typing_extensions import Annotated
 from uuid import UUID
 from geoengine_api_client.models.add_layer import AddLayer
@@ -2834,6 +2834,7 @@ class LayersApi:
         self,
         provider: Annotated[UUID, Field(description="Data provider id")],
         layer: Annotated[StrictStr, Field(description="Layer id")],
+        max_cloud_cover: Annotated[Optional[Union[Annotated[float, Field(le=100, strict=True, ge=0)], Annotated[int, Field(le=100, strict=True, ge=0)]]], Field(description="The maximum cloud cover in percent (0 to 100, decimals allowed) of the items that the declared sources read (`bind.maxCloudCover`). 100 reads all items, like no value.")] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -2849,11 +2850,14 @@ class LayersApi:
     ) -> IdResponse:
         """Registers a layer from a provider as a processing graph and returns the processing graph id
 
+        The values of the parameters that the layer declares are bound into the processing graph before it is registered, so different values give different processing graph ids.
 
         :param provider: Data provider id (required)
         :type provider: UUID
         :param layer: Layer id (required)
         :type layer: str
+        :param max_cloud_cover: The maximum cloud cover in percent (0 to 100, decimals allowed) of the items that the declared sources read (`bind.maxCloudCover`). 100 reads all items, like no value.
+        :type max_cloud_cover: float
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
                                  timeout. It can also be a pair (tuple) of
@@ -2879,6 +2883,7 @@ class LayersApi:
         _param = self._layer_to_processing_graph_id_handler_serialize(
             provider=provider,
             layer=layer,
+            max_cloud_cover=max_cloud_cover,
             _request_auth=_request_auth,
             _content_type=_content_type,
             _headers=_headers,
@@ -2904,6 +2909,7 @@ class LayersApi:
         self,
         provider: Annotated[UUID, Field(description="Data provider id")],
         layer: Annotated[StrictStr, Field(description="Layer id")],
+        max_cloud_cover: Annotated[Optional[Union[Annotated[float, Field(le=100, strict=True, ge=0)], Annotated[int, Field(le=100, strict=True, ge=0)]]], Field(description="The maximum cloud cover in percent (0 to 100, decimals allowed) of the items that the declared sources read (`bind.maxCloudCover`). 100 reads all items, like no value.")] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -2919,11 +2925,14 @@ class LayersApi:
     ) -> ApiResponse[IdResponse]:
         """Registers a layer from a provider as a processing graph and returns the processing graph id
 
+        The values of the parameters that the layer declares are bound into the processing graph before it is registered, so different values give different processing graph ids.
 
         :param provider: Data provider id (required)
         :type provider: UUID
         :param layer: Layer id (required)
         :type layer: str
+        :param max_cloud_cover: The maximum cloud cover in percent (0 to 100, decimals allowed) of the items that the declared sources read (`bind.maxCloudCover`). 100 reads all items, like no value.
+        :type max_cloud_cover: float
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
                                  timeout. It can also be a pair (tuple) of
@@ -2949,6 +2958,7 @@ class LayersApi:
         _param = self._layer_to_processing_graph_id_handler_serialize(
             provider=provider,
             layer=layer,
+            max_cloud_cover=max_cloud_cover,
             _request_auth=_request_auth,
             _content_type=_content_type,
             _headers=_headers,
@@ -2974,6 +2984,7 @@ class LayersApi:
         self,
         provider: Annotated[UUID, Field(description="Data provider id")],
         layer: Annotated[StrictStr, Field(description="Layer id")],
+        max_cloud_cover: Annotated[Optional[Union[Annotated[float, Field(le=100, strict=True, ge=0)], Annotated[int, Field(le=100, strict=True, ge=0)]]], Field(description="The maximum cloud cover in percent (0 to 100, decimals allowed) of the items that the declared sources read (`bind.maxCloudCover`). 100 reads all items, like no value.")] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -2989,11 +3000,14 @@ class LayersApi:
     ) -> RESTResponseType:
         """Registers a layer from a provider as a processing graph and returns the processing graph id
 
+        The values of the parameters that the layer declares are bound into the processing graph before it is registered, so different values give different processing graph ids.
 
         :param provider: Data provider id (required)
         :type provider: UUID
         :param layer: Layer id (required)
         :type layer: str
+        :param max_cloud_cover: The maximum cloud cover in percent (0 to 100, decimals allowed) of the items that the declared sources read (`bind.maxCloudCover`). 100 reads all items, like no value.
+        :type max_cloud_cover: float
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
                                  timeout. It can also be a pair (tuple) of
@@ -3019,6 +3033,7 @@ class LayersApi:
         _param = self._layer_to_processing_graph_id_handler_serialize(
             provider=provider,
             layer=layer,
+            max_cloud_cover=max_cloud_cover,
             _request_auth=_request_auth,
             _content_type=_content_type,
             _headers=_headers,
@@ -3039,6 +3054,7 @@ class LayersApi:
         self,
         provider,
         layer,
+        max_cloud_cover,
         _request_auth,
         _content_type,
         _headers,
@@ -3065,6 +3081,10 @@ class LayersApi:
         if layer is not None:
             _path_params['layer'] = layer
         # process the query parameters
+        if max_cloud_cover is not None:
+            
+            _query_params.append(('maxCloudCover', max_cloud_cover))
+            
         # process the header parameters
         # process the form parameters
         # process the body parameter

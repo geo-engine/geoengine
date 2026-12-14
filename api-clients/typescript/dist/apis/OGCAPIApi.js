@@ -452,6 +452,9 @@ class OGCAPIApi extends runtime.BaseAPI {
             if (requestParameters['excludeProperties'] != null) {
                 queryParameters['exclude-properties'] = requestParameters['excludeProperties'];
             }
+            if (requestParameters['maxCloudCover'] != null) {
+                queryParameters['maxCloudCover'] = requestParameters['maxCloudCover'];
+            }
             const headerParameters = {};
             if (this.configuration && this.configuration.accessToken) {
                 const token = this.configuration.accessToken;
@@ -574,6 +577,9 @@ class OGCAPIApi extends runtime.BaseAPI {
             const queryParameters = {};
             if (requestParameters['datetime'] != null) {
                 queryParameters['datetime'] = requestParameters['datetime'];
+            }
+            if (requestParameters['maxCloudCover'] != null) {
+                queryParameters['maxCloudCover'] = requestParameters['maxCloudCover'];
             }
             const headerParameters = {};
             if (this.configuration && this.configuration.accessToken) {

@@ -32,6 +32,29 @@ In the API, this source id is called `provider`.
 
 To use a layer in a computation, get its processing graph with `GET /layers/{provider}/{layer}` or register it directly with `POST /layers/{provider}/{layer}/processingGraphId`.
 
+## Layer parameters
+
+A layer can declare parameters, whose values a client passes as query parameters to the requests that are keyed by the layer: `POST /layers/{provider}/{layer}/processingGraphId` and the map and coverage tiles of the [OGC API](/docs/api/ogc).
+Geo Engine binds the values into the layer's processing graph and uses the bound graph.
+It is an ordinary processing graph with its own id, so the same values give the same id and different values give different ids.
+
+A layer declares a parameter `name` with the metadata entry `bind.{name}`.
+Its value is a JSON array of the names of the data whose sources take the parameter's value, e.g.:
+
+```json
+{
+    "bind.maxCloudCover": "[\"_:<provider id>:`dataset/epsg32632_u16_10`\"]"
+}
+```
+
+Only the sources of the named data are bound, other sources of the graph are left alone.
+A request with a parameter that the layer does not declare fails with status 400.
+A declaration that is not a non-empty JSON array of data names, or that names data that no source of the graph reads, fails with status 500.
+
+| Parameter       | Value                                    | Binds                                                                                                                                                                  |
+| --------------- | ---------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `maxCloudCover` | a number from 0 to 100, decimals allowed | `itemFilter.maxCloudCover` of the [`MultiBandGdalSource`](/docs/operators/multibandgdalsource) operators. 100 reads all items, so it gives the same graph as no value. |
+
 ## Browsing
 
 Inside Geo Engine's web interface, you can browse the available layers and layer collections when adding data.

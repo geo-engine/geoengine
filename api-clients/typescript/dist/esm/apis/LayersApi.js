@@ -559,6 +559,9 @@ export class LayersApi extends runtime.BaseAPI {
                 throw new runtime.RequiredError('layer', 'Required parameter "layer" was null or undefined when calling layerToProcessingGraphIdHandler().');
             }
             const queryParameters = {};
+            if (requestParameters['maxCloudCover'] != null) {
+                queryParameters['maxCloudCover'] = requestParameters['maxCloudCover'];
+            }
             const headerParameters = {};
             if (this.configuration && this.configuration.accessToken) {
                 const token = this.configuration.accessToken;
@@ -579,6 +582,7 @@ export class LayersApi extends runtime.BaseAPI {
         });
     }
     /**
+     * The values of the parameters that the layer declares are bound into the processing graph before it is registered, so different values give different processing graph ids.
      * Registers a layer from a provider as a processing graph and returns the processing graph id
      */
     layerToProcessingGraphIdHandlerRaw(requestParameters, initOverrides) {
@@ -589,6 +593,7 @@ export class LayersApi extends runtime.BaseAPI {
         });
     }
     /**
+     * The values of the parameters that the layer declares are bound into the processing graph before it is registered, so different values give different processing graph ids.
      * Registers a layer from a provider as a processing graph and returns the processing graph id
      */
     layerToProcessingGraphIdHandler(requestParameters, initOverrides) {

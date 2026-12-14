@@ -66,6 +66,9 @@ export interface Layer {
     properties?: Array<Array<string>>;
     /**
      * metadata used for loading the data
+     * 
+     * The key `bind.{name}` declares the layer parameter `name`, e.g. `bind.maxCloudCover`.
+     * Its value is a JSON array of the names of the data whose sources take the parameter's value.
      */
     metadata?: { [key: string]: string; };
 }

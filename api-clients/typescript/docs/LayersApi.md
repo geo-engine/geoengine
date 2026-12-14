@@ -755,9 +755,11 @@ example().catch(console.error);
 
 ## layerToProcessingGraphIdHandler
 
-> IdResponse layerToProcessingGraphIdHandler(provider, layer)
+> IdResponse layerToProcessingGraphIdHandler(provider, layer, maxCloudCover)
 
 Registers a layer from a provider as a processing graph and returns the processing graph id
+
+The values of the parameters that the layer declares are bound into the processing graph before it is registered, so different values give different processing graph ids.
 
 ### Example
 
@@ -781,6 +783,8 @@ async function example() {
     provider: 38400000-8cf0-11bd-b23e-10b96e4ef00d,
     // string | Layer id
     layer: layer_example,
+    // number | The maximum cloud cover in percent (0 to 100, decimals allowed) of the items that the declared sources read (`bind.maxCloudCover`). 100 reads all items, like no value. (optional)
+    maxCloudCover: 20,
   } satisfies LayerToProcessingGraphIdHandlerRequest;
 
   try {
@@ -802,6 +806,7 @@ example().catch(console.error);
 |------------- | ------------- | ------------- | -------------|
 | **provider** | `string` | Data provider id | [Defaults to `undefined`] |
 | **layer** | `string` | Layer id | [Defaults to `undefined`] |
+| **maxCloudCover** | `number` | The maximum cloud cover in percent (0 to 100, decimals allowed) of the items that the declared sources read (&#x60;bind.maxCloudCover&#x60;). 100 reads all items, like no value. | [Optional] [Defaults to `undefined`] |
 
 ### Return type
 

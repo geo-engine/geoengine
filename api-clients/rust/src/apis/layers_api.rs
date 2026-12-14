@@ -551,14 +551,19 @@ pub async fn layer_to_dataset(configuration: &configuration::Configuration, prov
     }
 }
 
-pub async fn layer_to_processing_graph_id_handler(configuration: &configuration::Configuration, provider: &str, layer: &str) -> Result<models::IdResponse, Error<LayerToProcessingGraphIdHandlerError>> {
+/// The values of the parameters that the layer declares are bound into the processing graph before it is registered, so different values give different processing graph ids.
+pub async fn layer_to_processing_graph_id_handler(configuration: &configuration::Configuration, provider: &str, layer: &str, max_cloud_cover: Option<f64>) -> Result<models::IdResponse, Error<LayerToProcessingGraphIdHandlerError>> {
     // add a prefix to parameters to efficiently prevent name collisions
     let p_path_provider = provider;
     let p_path_layer = layer;
+    let p_query_max_cloud_cover = max_cloud_cover;
 
     let uri_str = format!("{}/layers/{provider}/{layer}/processingGraphId", configuration.base_path, provider=crate::apis::urlencode(p_path_provider), layer=crate::apis::urlencode(p_path_layer));
     let mut req_builder = configuration.client.request(reqwest::Method::POST, &uri_str);
 
+    if let Some(ref param_value) = p_query_max_cloud_cover {
+        req_builder = req_builder.query(&[("maxCloudCover", &param_value.to_string())]);
+    }
     if let Some(ref user_agent) = configuration.user_agent {
         req_builder = req_builder.header(reqwest::header::USER_AGENT, user_agent.clone());
     }

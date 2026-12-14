@@ -196,6 +196,11 @@ export interface LayerToProcessingGraphIdHandlerRequest {
      * Layer id
      */
     layer: string;
+    /**
+     * The maximum cloud cover in percent (0 to 100, decimals allowed) of the items that the
+     * declared sources read (`bind.maxCloudCover`). 100 reads all items, like no value.
+     */
+    maxCloudCover?: number;
 }
 
 export interface ListCollectionHandlerRequest {
@@ -1000,6 +1005,10 @@ export class LayersApi extends runtime.BaseAPI {
 
         const queryParameters: any = {};
 
+        if (requestParameters['maxCloudCover'] != null) {
+            queryParameters['maxCloudCover'] = requestParameters['maxCloudCover'];
+        }
+
         const headerParameters: runtime.HTTPHeaders = {};
 
         if (this.configuration && this.configuration.accessToken) {
@@ -1024,6 +1033,7 @@ export class LayersApi extends runtime.BaseAPI {
     }
 
     /**
+     * The values of the parameters that the layer declares are bound into the processing graph before it is registered, so different values give different processing graph ids.
      * Registers a layer from a provider as a processing graph and returns the processing graph id
      */
     async layerToProcessingGraphIdHandlerRaw(requestParameters: LayerToProcessingGraphIdHandlerRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<IdResponse>> {
@@ -1034,6 +1044,7 @@ export class LayersApi extends runtime.BaseAPI {
     }
 
     /**
+     * The values of the parameters that the layer declares are bound into the processing graph before it is registered, so different values give different processing graph ids.
      * Registers a layer from a provider as a processing graph and returns the processing graph id
      */
     async layerToProcessingGraphIdHandler(requestParameters: LayerToProcessingGraphIdHandlerRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<IdResponse> {
