@@ -49,6 +49,7 @@ Name | Type
 `timeBounds` | [TimeInterval](TimeInterval.md)
 `itemTime` | [StacItemTime](StacItemTime.md)
 `maxConcurrentAssetProbes` | number
+`cloudCoverProperty` | string
 `user` | string
 `refreshToken` | string
 `expiryDate` | Date
@@ -103,6 +104,7 @@ const example = {
   "timeBounds": null,
   "itemTime": null,
   "maxConcurrentAssetProbes": null,
+  "cloudCoverProperty": null,
   "user": null,
   "refreshToken": null,
   "expiryDate": null,

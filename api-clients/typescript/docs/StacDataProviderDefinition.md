@@ -26,6 +26,7 @@ Name | Type
 `timeBounds` | [TimeInterval](TimeInterval.md)
 `itemTime` | [StacItemTime](StacItemTime.md)
 `maxConcurrentAssetProbes` | number
+`cloudCoverProperty` | string
 
 ## Example
 
@@ -54,6 +55,7 @@ const example = {
   "timeBounds": null,
   "itemTime": null,
   "maxConcurrentAssetProbes": null,
+  "cloudCoverProperty": null,
 } satisfies StacDataProviderDefinition
 
 console.log(example)

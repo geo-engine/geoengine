@@ -10,7 +10,7 @@
  * https://openapi-generator.tech
  * Do not edit the class manually.
  */
-import { GdalSourceParametersFromJSON, GdalSourceParametersToJSON, } from './GdalSourceParameters';
+import { MultiBandGdalSourceParametersFromJSON, MultiBandGdalSourceParametersToJSON, } from './MultiBandGdalSourceParameters';
 /**
  * @export
  */
@@ -38,7 +38,7 @@ export function MultiBandGdalSourceFromJSONTyped(json, ignoreDiscriminator) {
     }
     return {
         'type': json['type'],
-        'params': GdalSourceParametersFromJSON(json['params']),
+        'params': MultiBandGdalSourceParametersFromJSON(json['params']),
     };
 }
 export function MultiBandGdalSourceToJSON(json) {
@@ -50,6 +50,6 @@ export function MultiBandGdalSourceToJSONTyped(value, ignoreDiscriminator = fals
     }
     return {
         'type': value['type'],
-        'params': GdalSourceParametersToJSON(value['params']),
+        'params': MultiBandGdalSourceParametersToJSON(value['params']),
     };
 }

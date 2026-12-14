@@ -17,7 +17,8 @@ use crate::source::gdal_worker_process::{
     DEFAULT_HEADER_CACHE_ENTRIES, GdalProcessPool, GdalProcessPoolAccess, WorkerConfig,
 };
 use crate::source::{
-    GdalLoadingInfo, MultiBandGdalMetaData, MultiBandGdalMetaDataProvider, OgrSourceDataset,
+    GdalLoadingInfo, ItemFilter, MultiBandGdalMetaData, MultiBandGdalMetaDataProvider,
+    OgrSourceDataset,
 };
 use crate::util::test::{test_expression_environment, test_ort_environment};
 use crate::util::{Result, create_rayon_thread_pool};
@@ -443,7 +444,15 @@ impl MultiBandGdalMetaDataProvider for MockExecutionContext {
     async fn multi_band_gdal_meta_data(
         &self,
         id: &DataId,
+        item_filter: ItemFilter,
     ) -> Result<Box<dyn MultiBandGdalMetaData>> {
+        // the mock meta data is a fixed list of files without items
+        if item_filter.filters() {
+            return Err(Error::ItemFilterNotSupported {
+                data: id.clone(),
+                reason: "mock meta data has no items".to_owned(),
+            });
+        }
         let meta_data = self
             .meta_data
             .get(id)
@@ -698,8 +707,9 @@ impl MultiBandGdalMetaDataProvider for StatisticsWrappingMockExecutionContext {
     async fn multi_band_gdal_meta_data(
         &self,
         id: &DataId,
+        item_filter: ItemFilter,
     ) -> Result<Box<dyn MultiBandGdalMetaData>> {
-        self.inner.multi_band_gdal_meta_data(id).await
+        self.inner.multi_band_gdal_meta_data(id, item_filter).await
     }
 }
 

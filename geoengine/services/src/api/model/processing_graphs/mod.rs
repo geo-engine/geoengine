@@ -50,8 +50,9 @@ pub use crate::api::model::processing_graphs::{
         WarpParameters, WarpUpsamplingMethod,
     },
     source::{
-        AttributeFilter, GdalSource, GdalSourceParameters, MockPointSource,
-        MockPointSourceParameters, MultiBandGdalSource, OgrSource, OgrSourceParameters,
+        AttributeFilter, GdalSource, GdalSourceParameters, ItemFilter, MockPointSource,
+        MockPointSourceParameters, MultiBandGdalSource, MultiBandGdalSourceParameters, OgrSource,
+        OgrSourceParameters,
     },
     source_parameters::{
         MultipleRasterSources, SingleRasterOrVectorOperator, SingleRasterOrVectorSource,
@@ -311,6 +312,8 @@ impl TryFrom<TypedOperator> for OperatorsTypedOperator {
     MockPointSource,
     MockPointSourceParameters,
     MultiBandGdalSource,
+    MultiBandGdalSourceParameters,
+    ItemFilter,
     OgrSource,
     OgrSourceParameters,
     AttributeFilter,

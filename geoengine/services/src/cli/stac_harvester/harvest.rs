@@ -1764,6 +1764,7 @@ mod tests {
             time_bounds: None,
             item_time: None,
             max_concurrent_asset_probes: None,
+            cloud_cover_property: None,
         };
 
         let items: stac::ItemCollection = serde_json::from_str(include_str!(

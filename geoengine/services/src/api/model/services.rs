@@ -1198,6 +1198,14 @@ pub struct StacDataProviderDefinition {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(value_type = Option<u16>, minimum = 1, maximum = 65_535)]
     pub max_concurrent_asset_probes: Option<std::num::NonZeroU16>,
+    /// The item property with the cloud cover in percent, e.g. `eo:cloud_cover`. With it, a
+    /// `MultiBandGdalSource` of the provider can filter items by their maximum cloud cover
+    /// (`itemFilter.maxCloudCover`), which is sent to the server as a CQL2 `filter`, so the server
+    /// needs the filter extension for `GET` item searches (and aggregations, with
+    /// `datetimeFrequencyAggregation`). Omitted, a cloud cover filter is an error.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(examples("eo:cloud_cover"))]
+    pub cloud_cover_property: Option<String>,
 }
 
 /// Which time of a STAC item decides the layer time steps it belongs to.
@@ -1272,6 +1280,7 @@ impl From<StacDataProviderDefinition>
             max_concurrent_asset_probes: value
                 .max_concurrent_asset_probes
                 .map(|limit| i32::from(limit.get())),
+            cloud_cover_property: value.cloud_cover_property,
         }
     }
 }
@@ -1305,6 +1314,7 @@ impl From<crate::datasets::external::stac::StacDataProviderDefinition>
                 .max_concurrent_asset_probes
                 .and_then(|limit| u16::try_from(limit).ok())
                 .and_then(std::num::NonZeroU16::new),
+            cloud_cover_property: value.cloud_cover_property,
         }
     }
 }

@@ -60,6 +60,9 @@ pub struct StacDataProviderDefinition {
     /// Asset file headers one STAC search reads in parallel to complete grid metadata the STAC items lack, as for `NetCDF` assets; omitted values use 8.
     #[serde(rename = "maxConcurrentAssetProbes", default, with = "::serde_with::rust::double_option", skip_serializing_if = "Option::is_none")]
     pub max_concurrent_asset_probes: Option<Option<i32>>,
+    /// The item property with the cloud cover in percent, e.g. `eo:cloud_cover`. With it, a `MultiBandGdalSource` of the provider can filter items by their maximum cloud cover (`itemFilter.maxCloudCover`), which is sent to the server as a CQL2 `filter`, so the server needs the filter extension for `GET` item searches (and aggregations, with `datetimeFrequencyAggregation`). Omitted, a cloud cover filter is an error.
+    #[serde(rename = "cloudCoverProperty", default, with = "::serde_with::rust::double_option", skip_serializing_if = "Option::is_none")]
+    pub cloud_cover_property: Option<Option<String>>,
 }
 
 impl StacDataProviderDefinition {
@@ -85,6 +88,7 @@ impl StacDataProviderDefinition {
             time_bounds: None,
             item_time: None,
             max_concurrent_asset_probes: None,
+            cloud_cover_property: None,
         }
     }
 }

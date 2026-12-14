@@ -451,6 +451,7 @@ pub(super) fn provider(
         time_bounds: None,
         item_time: None,
         max_concurrent_asset_probes: None,
+        cloud_cover_property: None,
     };
     // a pool without workers: the synthetic assets have grid metadata, so the provider reads no
     // headers

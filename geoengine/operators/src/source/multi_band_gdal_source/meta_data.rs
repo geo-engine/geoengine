@@ -1,4 +1,4 @@
-use super::{MultiBandGdalLoadingInfo, MultiBandGdalLoadingInfoQueryRectangle};
+use super::{ItemFilter, MultiBandGdalLoadingInfo, MultiBandGdalLoadingInfoQueryRectangle};
 use crate::engine::{FootprintDetail, RasterResultDescriptor};
 use crate::error::Error;
 use crate::util::Result;
@@ -67,10 +67,15 @@ pub struct StepFootprint {
 /// implements it with the default.
 #[async_trait]
 pub trait MultiBandGdalMetaDataProvider {
-    /// The meta data of the dataset `id`. By default [`Error::NotImplemented`].
+    /// The meta data of the dataset `id`, restricted to the items that pass `item_filter`. By
+    /// default [`Error::NotImplemented`].
+    ///
+    /// A provider that cannot apply a filter that drops items (see [`ItemFilter::filters`])
+    /// answers [`Error::ItemFilterNotSupported`] instead of ignoring it.
     async fn multi_band_gdal_meta_data(
         &self,
         _id: &DataId,
+        _item_filter: ItemFilter,
     ) -> Result<Box<dyn MultiBandGdalMetaData>> {
         Err(Error::NotImplemented)
     }

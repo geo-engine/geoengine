@@ -13,6 +13,7 @@ use geoengine_datatypes::{
     raster::{GdalGeoTransform, GeoTransform, RasterDataType},
     spatial_reference::SpatialReference,
 };
+use geoengine_operators::source::Percent;
 use serde::Deserialize;
 
 use super::StacProviderS3Config;
@@ -50,6 +51,62 @@ pub fn closed_end(interval: TimeInterval) -> Option<String> {
 /// item-level projection fields, and `assets.*.proj:epsg`) so that items of either version
 /// survive the field filter.
 pub const STAC_ITEM_FIELDS: &str = "stac_version,properties.datetime,properties.start_datetime,properties.end_datetime,properties.updated,properties.gsd,properties.proj:code,properties.proj:epsg,properties.proj:shape,properties.proj:transform,assets.*.title,assets.*.href,assets.*.type,assets.*.data_type,assets.*.nodata,assets.*.bands,assets.*.raster:bands,assets.*.proj:code,assets.*.proj:epsg,assets.*.proj:shape,assets.*.proj:transform";
+
+/// The items of a STAC search whose cloud cover is at most `max`, e.g. from
+/// [`geoengine_operators::source::ItemFilter`]. A server filters them with CQL2; the provider
+/// checks them again, in case a server ignores the filter.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CloudCoverFilter {
+    /// The item property with the cloud cover in percent, e.g. `eo:cloud_cover`.
+    pub property: String,
+    /// Below 100, which would filter nothing.
+    pub max: Percent,
+}
+
+impl CloudCoverFilter {
+    /// The filter of `max` on `property`, or none for no maximum and for 100 %, which filters
+    /// nothing. Then no `filter` is sent at all, as if there were no maximum.
+    pub fn new(property: &str, max: Option<Percent>) -> Option<Self> {
+        let max = max.filter(|max| *max < Percent::MAX)?;
+        Some(Self {
+            property: property.to_owned(),
+            max,
+        })
+    }
+
+    /// The query parameters of the filter for `GET` item searches and aggregations: `query` is
+    /// ignored by the aggregation of stac-fastapi, `filter` is not.
+    pub fn query_params(filter: Option<&Self>) -> Vec<(String, String)> {
+        filter.map_or_else(Vec::new, |filter| {
+            vec![
+                (
+                    "filter".to_owned(),
+                    format!("{}<={}", filter.property, filter.max),
+                ),
+                ("filter-lang".to_owned(), "cql2-text".to_owned()),
+            ]
+        })
+    }
+
+    /// The `fields` of a search, [`STAC_ITEM_FIELDS`] and the cloud cover for the check of
+    /// [`Self::admits`].
+    pub fn item_fields(filter: Option<&Self>) -> String {
+        match filter {
+            Some(filter) => format!("{STAC_ITEM_FIELDS},properties.{}", filter.property),
+            None => STAC_ITEM_FIELDS.to_owned(),
+        }
+    }
+
+    /// Whether `item` has a cloud cover of at most the maximum. An item without one does not
+    /// pass.
+    pub fn admits(&self, item: &stac::Item) -> bool {
+        item.properties
+            .additional_fields
+            .get(&self.property)
+            .and_then(serde_json::Value::as_f64)
+            .is_some_and(|cloud_cover| cloud_cover <= self.max.value())
+    }
+}
 
 // ---------------------------------------------------------------------------
 // STAC extension version types

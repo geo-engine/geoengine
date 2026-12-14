@@ -66,6 +66,9 @@ impl StacClient {
     /// `datetime_frequency` aggregation, or `None` if the server cannot tell. A step that overlaps
     /// none of them has no item in `bbox`. Footprint requests use it to skip searches.
     ///
+    /// `filter_params` are the query parameters of the item filter of the searches, see
+    /// [`super::super::common::CloudCoverFilter::query_params`], so that the aggregation counts the same items.
+    ///
     /// Anything unexpected gives `None`, because a wrongly empty step would hide data.
     pub(crate) async fn datetime_frequency(
         &self,
@@ -73,6 +76,7 @@ impl StacClient {
         bbox: BoundingBox2D,
         range: TimeInterval,
         step: TimeStep,
+        filter_params: Vec<(String, String)>,
     ) -> Option<Vec<TimeInterval>> {
         let (bucket, bucket_name) = bucket_of(step)?;
         let datetime = format!(
@@ -83,12 +87,15 @@ impl StacClient {
                 .to_datetime_string_with_millis(),
             closed_end(range)?,
         );
-        let request = self.get(aggregate_url).query(&[
-            ("bbox", format_stac_wgs84_bbox(bbox)),
-            ("datetime", datetime),
-            ("aggregations", "datetime_frequency".to_owned()),
-            ("datetime_frequency_interval", bucket_name.to_owned()),
-        ]);
+        let request = self
+            .get(aggregate_url)
+            .query(&[
+                ("bbox", format_stac_wgs84_bbox(bbox)),
+                ("datetime", datetime),
+                ("aggregations", "datetime_frequency".to_owned()),
+                ("datetime_frequency_interval", bucket_name.to_owned()),
+            ])
+            .query(&filter_params);
 
         let response = self
             .execute_json::<Response>(

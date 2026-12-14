@@ -12,16 +12,29 @@
  */
 
 import { mapValues } from '../runtime';
-import type { GdalSourceParameters } from './GdalSourceParameters';
+import type { MultiBandGdalSourceParameters } from './MultiBandGdalSourceParameters';
 import {
-    GdalSourceParametersFromJSON,
-    GdalSourceParametersFromJSONTyped,
-    GdalSourceParametersToJSON,
-    GdalSourceParametersToJSONTyped,
-} from './GdalSourceParameters';
+    MultiBandGdalSourceParametersFromJSON,
+    MultiBandGdalSourceParametersFromJSONTyped,
+    MultiBandGdalSourceParametersToJSON,
+    MultiBandGdalSourceParametersToJSONTyped,
+} from './MultiBandGdalSourceParameters';
 
 /**
  * The [`MultiBandGdalSource`] is a source operator that reads multi-band raster data using GDAL.
+ * 
+ * ## Item filter
+ * 
+ * Data that consists of items, like the scenes of a STAC collection, can be restricted to the
+ * items that pass `itemFilter`. With `maxCloudCover`, only items whose cloud cover in percent is
+ * at most this value are read; items without a cloud cover are left out. A value of 100 reads all
+ * items, as if no filter were given.
+ * 
+ * ## Errors
+ * 
+ * If the given dataset does not exist or is not readable, an error is thrown.
+ * If an item filter that leaves out items is given for data that cannot filter its items, like
+ * internal datasets or a STAC provider without a `cloudCoverProperty`, an error is thrown.
  * @export
  * @interface MultiBandGdalSource
  */
@@ -33,7 +46,7 @@ export interface MultiBandGdalSource {
     /**
      * 
      */
-    params: GdalSourceParameters;
+    params: MultiBandGdalSourceParameters;
 }
 
 
@@ -68,7 +81,7 @@ export function MultiBandGdalSourceFromJSONTyped(json: any, ignoreDiscriminator:
     return {
         
         'type': json['type'],
-        'params': GdalSourceParametersFromJSON(json['params']),
+        'params': MultiBandGdalSourceParametersFromJSON(json['params']),
     };
 }
 
@@ -84,7 +97,7 @@ export function MultiBandGdalSourceToJSONTyped(value?: MultiBandGdalSource | nul
     return {
         
         'type': value['type'],
-        'params': GdalSourceParametersToJSON(value['params']),
+        'params': MultiBandGdalSourceParametersToJSON(value['params']),
     };
 }
 

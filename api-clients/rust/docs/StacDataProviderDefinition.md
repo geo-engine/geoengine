@@ -24,6 +24,7 @@ Name | Type | Description | Notes
 **time_bounds** | Option<[**models::TimeInterval**](TimeInterval.md)> | The time of the datasets. Omitted values come from the temporal extent of the collection, so this is only needed where that is missing or wrong. Apps use it to ask no dates before the data starts. | [optional]
 **item_time** | Option<[**models::StacItemTime**](StacItemTime.md)> | Which item time decides the layer time steps an item belongs to; omitted values use `datetime`. | [optional]
 **max_concurrent_asset_probes** | Option<**i32**> | Asset file headers one STAC search reads in parallel to complete grid metadata the STAC items lack, as for `NetCDF` assets; omitted values use 8. | [optional]
+**cloud_cover_property** | Option<**String**> | The item property with the cloud cover in percent, e.g. `eo:cloud_cover`. With it, a `MultiBandGdalSource` of the provider can filter items by their maximum cloud cover (`itemFilter.maxCloudCover`), which is sent to the server as a CQL2 `filter`, so the server needs the filter extension for `GET` item searches (and aggregations, with `datetimeFrequencyAggregation`). Omitted, a cloud cover filter is an error. | [optional]
 
 [[Back to Model list]](../README.md#documentation-for-models) [[Back to API list]](../README.md#documentation-for-api-endpoints) [[Back to README]](../README.md)
 

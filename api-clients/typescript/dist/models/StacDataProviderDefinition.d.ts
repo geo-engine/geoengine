@@ -119,6 +119,14 @@ export interface StacDataProviderDefinition {
      * items lack, as for `NetCDF` assets; omitted values use 8.
      */
     maxConcurrentAssetProbes?: number | null;
+    /**
+     * The item property with the cloud cover in percent, e.g. `eo:cloud_cover`. With it, a
+     * `MultiBandGdalSource` of the provider can filter items by their maximum cloud cover
+     * (`itemFilter.maxCloudCover`), which is sent to the server as a CQL2 `filter`, so the server
+     * needs the filter extension for `GET` item searches (and aggregations, with
+     * `datetimeFrequencyAggregation`). Omitted, a cloud cover filter is an error.
+     */
+    cloudCoverProperty?: string | null;
 }
 /**
  * @export

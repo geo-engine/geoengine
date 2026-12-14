@@ -19,17 +19,17 @@ import json
 
 from pydantic import BaseModel, ConfigDict, StrictStr, field_validator
 from typing import Any, ClassVar, Dict, List
-from geoengine_api_client.models.gdal_source_parameters import GdalSourceParameters
+from geoengine_api_client.models.multi_band_gdal_source_parameters import MultiBandGdalSourceParameters
 from typing import Optional, Set
 from typing_extensions import Self
 from pydantic_core import to_jsonable_python
 
 class MultiBandGdalSource(BaseModel):
     """
-    The [`MultiBandGdalSource`] is a source operator that reads multi-band raster data using GDAL.
+    The [`MultiBandGdalSource`] is a source operator that reads multi-band raster data using GDAL.  ## Item filter  Data that consists of items, like the scenes of a STAC collection, can be restricted to the items that pass `itemFilter`. With `maxCloudCover`, only items whose cloud cover in percent is at most this value are read; items without a cloud cover are left out. A value of 100 reads all items, as if no filter were given.  ## Errors  If the given dataset does not exist or is not readable, an error is thrown. If an item filter that leaves out items is given for data that cannot filter its items, like internal datasets or a STAC provider without a `cloudCoverProperty`, an error is thrown.
     """ # noqa: E501
     type: StrictStr
-    params: GdalSourceParameters
+    params: MultiBandGdalSourceParameters
     __properties: ClassVar[List[str]] = ["type", "params"]
 
     @field_validator('type')
@@ -94,7 +94,7 @@ class MultiBandGdalSource(BaseModel):
 
         _obj = cls.model_validate({
             "type": obj.get("type"),
-            "params": GdalSourceParameters.from_dict(obj["params"]) if obj.get("params") is not None else None
+            "params": MultiBandGdalSourceParameters.from_dict(obj["params"]) if obj.get("params") is not None else None
         })
         return _obj
 

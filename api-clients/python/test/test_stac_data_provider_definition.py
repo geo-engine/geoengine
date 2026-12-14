@@ -100,7 +100,8 @@ class TestStacDataProviderDefinition(unittest.TestCase):
                     start = 56, 
                     end = 56, ),
                 item_time = 'datetime',
-                max_concurrent_asset_probes = 1
+                max_concurrent_asset_probes = 1,
+                cloud_cover_property = ''
             )
         else:
             return StacDataProviderDefinition(

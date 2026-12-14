@@ -244,6 +244,7 @@ async fn add_dataset_to_collection(
                             name: dataset_name.to_string(),
                         },
                         overview_level: None,
+                        item_filter: None,
                     },
                 }
                 .typed(),
