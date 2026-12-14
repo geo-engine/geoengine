@@ -621,7 +621,7 @@ where
             SELECT
                 access_token,
                 access_token_encryption_nonce,
-                CURRENT_TIMESTAMP < access_token_valid_until
+                clock_timestamp() < access_token_valid_until
             FROM
                 oidc_session_tokens
             WHERE session_id = $1;",
@@ -629,9 +629,30 @@ where
         )
         .await?;
 
-    let Some(row) = row else {
+    let Some(mut row) = row else {
         return Ok(None);
     };
+
+    if !row.get::<_, bool>(2) {
+        // Locks the tokens, so that concurrent requests of the session wait for one of them to
+        // refresh them instead of all refreshing the same refresh token, and then use the
+        // refreshed access token.
+        row = tx
+            .query_opt(
+                "
+                SELECT
+                    access_token,
+                    access_token_encryption_nonce,
+                    clock_timestamp() < access_token_valid_until
+                FROM
+                    oidc_session_tokens
+                WHERE session_id = $1
+                FOR UPDATE;",
+                &[&session],
+            )
+            .await?
+            .ok_or(Error::InvalidSession)?;
+    }
 
     let access_token = if row.get::<_, bool>(2) {
         oidc_manager.maybe_decrypt_access_token(MaybeEncryptedBytes {

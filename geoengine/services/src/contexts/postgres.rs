@@ -5428,6 +5428,37 @@ mod tests {
         it_handles_oidc_tokens(app_ctx).await;
     }
 
+    #[ge_context::test(oidc_db = "oidc_only_refresh")]
+    async fn it_refreshes_oidc_tokens_of_concurrent_requests_once(app_ctx: PostgresContext<NoTls>) {
+        let external_user_claims = UserClaims {
+            external_id: SubjectIdentifier::new("Foo bar Id".into()),
+            email: "foo@bar.de".into(),
+            real_name: "Foo Bar".into(),
+        };
+        let tokens = OidcTokens {
+            access: AccessToken::new("FIRST_ACCESS_TOKEN".into()),
+            refresh: Some(RefreshToken::new("FIRST_REFRESH_TOKEN".into())),
+            expires_in: Duration::seconds(1),
+        };
+
+        let session_id = app_ctx
+            .login_external(external_user_claims, tokens)
+            .await
+            .unwrap()
+            .id;
+
+        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+
+        // the mock identity provider answers only one refresh
+        let (first, second) = tokio::join!(
+            app_ctx.get_access_token(session_id),
+            app_ctx.get_access_token(session_id)
+        );
+
+        assert_eq!(first.unwrap().secret(), "SECOND_ACCESS_TOKEN");
+        assert_eq!(second.unwrap().secret(), "SECOND_ACCESS_TOKEN");
+    }
+
     pub fn oidc_only_refresh_with_encryption() -> (Server, impl Fn() -> OidcManager) {
         let mock_refresh_server_config = MockRefreshServerConfig {
             expected_discoveries: 1,
