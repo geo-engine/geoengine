@@ -8,7 +8,7 @@ use crate::{
     users::{
         SessionTokenStore, StoredOidcTokens, User, UserCredentials, UserDb, UserId, UserInfo,
         UserRegistration, UserSession,
-        oidc::{FlatMaybeEncryptedOidcTokens, OidcTokens, UserClaims},
+        oidc::{FlatMaybeEncryptedOidcTokens, OidcManager, OidcTokens, UserClaims},
         userdb::{
             Bb8RoleDbError, CannotRevokeRoleThatIsNotAssignedRoleDbError, PermissionDbRoleDbError,
             PostgresRoleDbError, RoleDb, RoleDbError, RoleIdDoesNotExistRoleDbError, UserAuth,
@@ -18,7 +18,8 @@ use crate::{
 };
 use async_trait::async_trait;
 use bb8_postgres::{
-    tokio_postgres::Socket, tokio_postgres::tls::MakeTlsConnect, tokio_postgres::tls::TlsConnect,
+    PostgresConnectionManager, bb8::Pool, tokio_postgres::Socket,
+    tokio_postgres::tls::MakeTlsConnect, tokio_postgres::tls::TlsConnect,
 };
 use geoengine_operators::meta::quota::ComputationUnit;
 use oauth2::AccessToken;
@@ -520,113 +521,171 @@ where
         use_margin: bool,
         rejected: Option<&AccessToken>,
     ) -> Result<(AccessToken, geoengine_datatypes::primitives::DateTime)> {
-        let context = self.clone();
-        let rejected = rejected.cloned();
-        // Once the issuer rotates a refresh token, persist it even if the request
-        // that needed credentials was cancelled while waiting for the response.
-        tokio::spawn(async move {
-            let mut conn = context.pool.get().await?;
-            let tx = conn.transaction().await?;
-            let result = context
-                .resolve_oidc_session_token(session, &tx, use_margin, rejected.as_ref())
-                .await?;
-            tx.commit().await?;
-            Ok(result)
-        })
+        resolve_session_token(
+            &self.pool,
+            self.oidc_manager(),
+            session,
+            use_margin,
+            rejected,
+        )
         .await
-        .map_err(|_| Error::InvalidSession)?
     }
+}
 
-    async fn resolve_oidc_session_token(
-        &self,
-        session: SessionId,
-        tx: &Transaction<'_>,
-        use_margin: bool,
-        rejected: Option<&AccessToken>,
-    ) -> Result<(AccessToken, geoengine_datatypes::primitives::DateTime)> {
-        // Lock in the same order as cascading session deletion. While waiting,
-        // another replica may already have renewed this token.
-        tx.query_opt(
-            "SELECT id FROM sessions WHERE id = $1 FOR UPDATE",
+/// Returns the identity provider's access token of the session and when it expires, refreshing
+/// it if necessary and extending the session accordingly.
+async fn resolve_session_token<Tls>(
+    pool: &Pool<PostgresConnectionManager<Tls>>,
+    oidc_manager: &OidcManager,
+    session: SessionId,
+    use_margin: bool,
+    rejected: Option<&AccessToken>,
+) -> Result<(AccessToken, geoengine_datatypes::primitives::DateTime)>
+where
+    Tls: MakeTlsConnect<Socket> + Clone + Send + Sync + 'static + std::fmt::Debug,
+    <Tls as MakeTlsConnect<Socket>>::Stream: Send + Sync,
+    <Tls as MakeTlsConnect<Socket>>::TlsConnect: Send,
+    <<Tls as MakeTlsConnect<Socket>>::TlsConnect as TlsConnect<Socket>>::Future: Send,
+{
+    let pool = pool.clone();
+    let manager = oidc_manager.clone();
+    let rejected = rejected.cloned();
+    // Once the issuer rotates a refresh token, persist it even if the request
+    // that needed credentials was cancelled while waiting for the response.
+    tokio::spawn(async move {
+        let mut conn = pool.get().await?;
+        let tx = conn.transaction().await?;
+        let result =
+            resolve_oidc_session_token(&manager, session, &tx, use_margin, rejected.as_ref())
+                .await?;
+        tx.commit().await?;
+        Ok(result)
+    })
+    .await
+    .map_err(|_| Error::InvalidSession)?
+}
+
+async fn resolve_oidc_session_token(
+    manager: &OidcManager,
+    session: SessionId,
+    tx: &Transaction<'_>,
+    use_margin: bool,
+    rejected: Option<&AccessToken>,
+) -> Result<(AccessToken, geoengine_datatypes::primitives::DateTime)> {
+    // Lock in the same order as cascading session deletion. While waiting,
+    // another replica may already have renewed this token.
+    tx.query_opt(
+        "SELECT id FROM sessions WHERE id = $1 FOR UPDATE",
+        &[&session],
+    )
+    .await?
+    .ok_or(Error::InvalidSession)?;
+    let row = tx
+        .query_opt(
+            "
+        SELECT access_token, access_token_encryption_nonce, access_token_valid_until,
+               refresh_token, refresh_token_encryption_nonce, issuer,
+               clock_timestamp() < access_token_valid_until,
+               clock_timestamp() < COALESCE(access_token_refresh_after, access_token_valid_until)
+        FROM oidc_session_tokens
+        WHERE session_id = $1
+        ",
             &[&session],
         )
         .await?
         .ok_or(Error::InvalidSession)?;
-        let row = tx
-            .query_opt(
-                "
-            SELECT access_token, access_token_encryption_nonce, access_token_valid_until,
-                   refresh_token, refresh_token_encryption_nonce, issuer,
-                   clock_timestamp() < access_token_valid_until,
-                   clock_timestamp() < COALESCE(access_token_refresh_after, access_token_valid_until)
-            FROM oidc_session_tokens
-            WHERE session_id = $1
-            ",
-                &[&session],
-            )
-            .await?
-            .ok_or(Error::InvalidSession)?;
 
-        let manager = self.oidc_manager();
-        let issuer: Option<&str> = row.get(5);
-        if issuer.is_some() && issuer != manager.issuer().map(url::Url::as_str) {
-            return Err(Error::InvalidSession);
-        }
-        let access = manager.maybe_decrypt_access_token(MaybeEncryptedBytes {
-            value: row.get(0),
-            nonce: row.get(1),
-        })?;
-        let refresh: Option<Vec<u8>> = row.get(3);
-        let valid: bool = row.get(6);
-        let valid_with_margin: bool = row.get(7);
-        let was_rejected = rejected.is_some_and(|token| token.secret() == access.secret());
-
-        if valid && !was_rejected && (!use_margin || valid_with_margin || refresh.is_none()) {
-            return Ok((access, row.get(2)));
-        }
-
-        let refresh_token = manager.maybe_decrypt_refresh_token(MaybeEncryptedBytes {
-            value: refresh.ok_or(Error::InvalidSession)?,
-            nonce: row.get(4),
-        })?;
-        let oidc_tokens = manager
-            .get_client()
-            .await?
-            .refresh_access_token(refresh_token)
-            .await?;
-        let flat: FlatMaybeEncryptedOidcTokens = manager.maybe_encrypt_tokens(&oidc_tokens)?.into();
-        let expiration = tx
-            .query_one(
-                "
-            UPDATE oidc_session_tokens
-            SET access_token = $2,
-                access_token_encryption_nonce = $3,
-                access_token_valid_until = clock_timestamp() + make_interval(secs := $4),
-                access_token_refresh_after = clock_timestamp() + make_interval(secs := $4 - LEAST(5, $4 * 0.1)),
-                refresh_token = COALESCE($5, refresh_token),
-                refresh_token_encryption_nonce = CASE
-                    WHEN $5 IS NULL THEN refresh_token_encryption_nonce ELSE $6 END
-            WHERE session_id = $1
-            RETURNING access_token_valid_until
-            ",
-                &[
-                    &session,
-                    &flat.access_token_value,
-                    &flat.access_token_nonce,
-                    &(oidc_tokens.expires_in.num_milliseconds() as f64 / 1000.),
-                    &flat.refresh_token_value,
-                    &flat.refresh_token_nonce,
-                ],
-            )
-            .await?
-            .get::<_, geoengine_datatypes::primitives::DateTime>(0);
-        tx.execute(
-            "UPDATE sessions SET valid_until = $2 WHERE id = $1",
-            &[&session, &expiration],
-        )
-        .await?;
-        Ok((oidc_tokens.access, expiration))
+    let issuer: Option<&str> = row.get(5);
+    if issuer.is_some() && issuer != manager.issuer().map(url::Url::as_str) {
+        return Err(Error::InvalidSession);
     }
+    let access = manager.maybe_decrypt_access_token(MaybeEncryptedBytes {
+        value: row.get(0),
+        nonce: row.get(1),
+    })?;
+    let refresh: Option<Vec<u8>> = row.get(3);
+    let valid: bool = row.get(6);
+    let valid_with_margin: bool = row.get(7);
+    let was_rejected = rejected.is_some_and(|token| token.secret() == access.secret());
+
+    if valid && !was_rejected && (!use_margin || valid_with_margin || refresh.is_none()) {
+        return Ok((access, row.get(2)));
+    }
+
+    let refresh_token = manager.maybe_decrypt_refresh_token(MaybeEncryptedBytes {
+        value: refresh.ok_or(Error::InvalidSession)?,
+        nonce: row.get(4),
+    })?;
+    let oidc_tokens = manager
+        .get_client()
+        .await?
+        .refresh_access_token(refresh_token)
+        .await?;
+    let flat: FlatMaybeEncryptedOidcTokens = manager.maybe_encrypt_tokens(&oidc_tokens)?.into();
+    let expiration = tx
+        .query_one(
+            "
+        UPDATE oidc_session_tokens
+        SET access_token = $2,
+            access_token_encryption_nonce = $3,
+            access_token_valid_until = clock_timestamp() + make_interval(secs := $4),
+            access_token_refresh_after = clock_timestamp() + make_interval(secs := $4 - LEAST(5, $4 * 0.1)),
+            refresh_token = COALESCE($5, refresh_token),
+            refresh_token_encryption_nonce = CASE
+                WHEN $5 IS NULL THEN refresh_token_encryption_nonce ELSE $6 END
+        WHERE session_id = $1
+        RETURNING access_token_valid_until
+        ",
+            &[
+                &session,
+                &flat.access_token_value,
+                &flat.access_token_nonce,
+                &(oidc_tokens.expires_in.num_milliseconds() as f64 / 1000.),
+                &flat.refresh_token_value,
+                &flat.refresh_token_nonce,
+            ],
+        )
+        .await?
+        .get::<_, geoengine_datatypes::primitives::DateTime>(0);
+    tx.execute(
+        "UPDATE sessions SET valid_until = $2 WHERE id = $1",
+        &[&session, &expiration],
+    )
+    .await?;
+    Ok((oidc_tokens.access, expiration))
+}
+
+/// Returns the identity provider's access token of the session, refreshing it if it expired.
+///
+/// Returns `None` if the session was not created by an OIDC login, e.g. anonymous sessions.
+pub(crate) async fn oidc_access_token_of_session<Tls>(
+    pool: &Pool<PostgresConnectionManager<Tls>>,
+    oidc_manager: &OidcManager,
+    session: SessionId,
+) -> Result<Option<AccessToken>>
+where
+    Tls: MakeTlsConnect<Socket> + Clone + Send + Sync + 'static + std::fmt::Debug,
+    <Tls as MakeTlsConnect<Socket>>::Stream: Send + Sync,
+    <Tls as MakeTlsConnect<Socket>>::TlsConnect: Send,
+    <<Tls as MakeTlsConnect<Socket>>::TlsConnect as TlsConnect<Socket>>::Future: Send,
+{
+    let has_tokens = pool
+        .get()
+        .await?
+        .query_opt(
+            "SELECT 1 FROM oidc_session_tokens WHERE session_id = $1",
+            &[&session],
+        )
+        .await?
+        .is_some();
+
+    if !has_tokens {
+        return Ok(None);
+    }
+
+    resolve_session_token(pool, oidc_manager, session, false, None)
+        .await
+        .map(|(access_token, _)| Some(access_token))
 }
 
 #[async_trait]

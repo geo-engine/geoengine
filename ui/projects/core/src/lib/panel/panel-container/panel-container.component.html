@@ -1,0 +1,26 @@
+<header class="header">
+    @if (backPanel()) {
+        <button type="button" mat-icon-button aria-label="Back" matTooltip="Back" (click)="back()">
+            <mat-icon>arrow_back</mat-icon>
+        </button>
+    }
+    <h2>{{ panelRef.title() }}</h2>
+    <button type="button" mat-icon-button aria-label="Close" matTooltip="Close" (click)="close()">
+        <mat-icon>close</mat-icon>
+    </button>
+</header>
+@if (panelRef.search()) {
+    <mat-toolbar>
+        <mat-form-field class="search-form" subscriptSizing="dynamic">
+            <mat-icon matPrefix>search</mat-icon>
+            <mat-label>Search</mat-label>
+            <input matInput type="text" [(ngModel)]="searchTerm" (ngModelChange)="panelRef.searchTerm($event)" />
+        </mat-form-field>
+    </mat-toolbar>
+}
+@if (portal.isLoading()) {
+    <mat-progress-bar mode="indeterminate" />
+}
+<div class="content">
+    <ng-template [cdkPortalOutlet]="portal.value() ?? null" />
+</div>

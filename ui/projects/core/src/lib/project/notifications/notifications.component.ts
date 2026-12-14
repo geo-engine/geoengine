@@ -4,7 +4,7 @@ import {MatCard} from '@angular/material/card';
 import {MatIcon} from '@angular/material/icon';
 import {MatList, MatListItem, MatListItemIcon, MatListItemMeta, MatDivider} from '@angular/material/list';
 import {NotificationService, Notification} from '@geoengine/common';
-import {SidenavHeaderComponent} from '../../sidenav/sidenav-header/sidenav-header.component';
+import {PanelHeaderComponent} from '../../panel/panel-header/panel-header.component';
 
 @Component({
     selector: 'geoengine-notifications',
@@ -12,7 +12,7 @@ import {SidenavHeaderComponent} from '../../sidenav/sidenav-header/sidenav-heade
     styleUrls: ['./notifications.component.scss'],
     changeDetection: ChangeDetectionStrategy.OnPush,
     imports: [
-        SidenavHeaderComponent,
+        PanelHeaderComponent,
         MatCard,
         MatList,
         MatListItem,

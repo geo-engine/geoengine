@@ -1093,9 +1093,9 @@ CREATE TABLE wildlive_projects (
     name text NOT NULL,
     description text NOT NULL,
     geom public.GEOMETRY (POLYGON) NOT NULL,
+    auth_scope text NOT NULL,
 
-    -- TODO: check if we need it
-    PRIMARY KEY (provider_id, cache_date, project_id) DEFERRABLE
+    PRIMARY KEY (provider_id, auth_scope, cache_date, project_id) DEFERRABLE
 );
 
 CREATE TABLE wildlive_stations (
@@ -1107,9 +1107,11 @@ CREATE TABLE wildlive_stations (
     description text NOT NULL,
     location text NOT NULL,
     geom public.GEOMETRY (POINT) NOT NULL,
+    auth_scope text NOT NULL,
 
-    -- TODO: check if we need it
-    PRIMARY KEY (provider_id, cache_date, project_id, station_id) DEFERRABLE
+    PRIMARY KEY (
+        provider_id, auth_scope, cache_date, project_id, station_id
+    ) DEFERRABLE
 );
 
 CREATE TABLE wildlive_captures (
@@ -1124,10 +1126,10 @@ CREATE TABLE wildlive_captures (
     scientific_name text,
     content_url text NOT NULL,
     geom public.GEOMETRY (POINT) NOT NULL,
+    auth_scope text NOT NULL,
 
-    -- TODO: check if we need it
     PRIMARY KEY (
-        provider_id, cache_date, project_id, image_object_id
+        provider_id, auth_scope, cache_date, project_id, image_object_id
     ) DEFERRABLE
 );
 

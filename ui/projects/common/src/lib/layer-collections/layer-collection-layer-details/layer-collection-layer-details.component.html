@@ -41,9 +41,7 @@
 
     @if (rasterLayerMetadata) {
         <span class="details-row" fxLayout="row" fxLayoutAlign="start center">
-            <mat-icon class="details-row-icon"
-                ><geoengine-raster-icon [xCells]="4" [yCells]="4" [colorizer]="rasterColorizer"></geoengine-raster-icon
-            ></mat-icon>
+            <mat-icon class="details-row-icon"><geoengine-raster-icon [xCells]="4" [yCells]="4" [colorizer]="rasterColorizer" /></mat-icon>
             <span class="details-row-text" fxLayout="column" fxLayoutAlign="center start">
                 <p class="details-row-text-line">Raster type</p>
                 <p class="details-row-text-line">{{ rasterLayerMetadata.dataType.toString() }}</p>
@@ -58,7 +56,7 @@
         </span>
         <span class="details-row" fxLayout="row" fxLayoutAlign="start center">
             <mat-icon class="details-row-icon">
-                <geoengine-raster-icon [xCells]="4" [yCells]="4" [colorizer]="rasterColorizer"></geoengine-raster-icon>
+                <geoengine-raster-icon [xCells]="4" [yCells]="4" [colorizer]="rasterColorizer" />
             </mat-icon>
             <span class="details-row-text" fxLayout="column" fxLayoutAlign="center start">
                 <p class="details-row-text-line">Grid shape</p>
@@ -67,9 +65,7 @@
             </span>
         </span>
         <span class="details-row" fxLayout="row" fxLayoutAlign="start center">
-            <mat-icon class="details-row-icon"
-                ><geoengine-raster-icon [xCells]="4" [yCells]="4" [colorizer]="rasterColorizer"></geoengine-raster-icon
-            ></mat-icon>
+            <mat-icon class="details-row-icon"><geoengine-raster-icon [xCells]="4" [yCells]="4" [colorizer]="rasterColorizer" /></mat-icon>
             <span class="details-row-text" fxLayout="column" fxLayoutAlign="center start">
                 <p class="details-row-text-line">Pixel size</p>
                 <p class="details-row-text-line">→ {{ rasterLayerMetadata.pixelSizeX }} unit</p>
@@ -82,13 +78,13 @@
         <span class="details-row" fxLayout="row" fxLayoutAlign="start center">
             @switch (vectorLayerMetadata.dataType) {
                 @case (VectorDataTypes.MultiPoint) {
-                    <mat-icon class="details-row-icon"><geoengine-point-icon></geoengine-point-icon></mat-icon>
+                    <mat-icon class="details-row-icon"><geoengine-point-icon /></mat-icon>
                 }
                 @case (VectorDataTypes.MultiLineString) {
-                    <mat-icon class="details-row-icon"><geoengine-line-icon></geoengine-line-icon></mat-icon>
+                    <mat-icon class="details-row-icon"><geoengine-line-icon /></mat-icon>
                 }
                 @case (VectorDataTypes.MultiPolygon) {
-                    <mat-icon class="details-row-icon"><geoengine-polygon-icon></geoengine-polygon-icon></mat-icon>
+                    <mat-icon class="details-row-icon"><geoengine-polygon-icon /></mat-icon>
                 }
             }
             <span class="details-row-text" fxLayout="column" fxLayoutAlign="center start">

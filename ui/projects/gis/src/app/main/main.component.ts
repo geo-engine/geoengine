@@ -1,279 +1,137 @@
-import {AsyncPipe} from '@angular/common';
 import {
-    AfterViewInit,
     ChangeDetectionStrategy,
-    ChangeDetectorRef,
     Component,
+    DestroyRef,
     ElementRef,
-    HostListener,
-    Injector,
     OnInit,
-    ViewContainerRef,
+    afterNextRender,
+    computed,
     inject,
-    runInInjectionContext,
+    signal,
     viewChild,
 } from '@angular/core';
-import {MatButton} from '@angular/material/button';
-import {MatIcon} from '@angular/material/icon';
-import {MatDrawerToggleResult, MatSidenav, MatSidenavContainer} from '@angular/material/sidenav';
-import {MatTabGroup} from '@angular/material/tabs';
-import {MatToolbar} from '@angular/material/toolbar';
-import {MatTooltip} from '@angular/material/tooltip';
-import {Observable, BehaviorSubject, of, concat} from 'rxjs';
-import {ReplaySubject} from 'rxjs';
-import {map, mergeMap, tap} from 'rxjs/operators';
-import {Layer, LayersService, UserService, AsyncNumberSanitizer, AsyncValueDefault} from '@geoengine/common';
+import {RasterLayer, UserService, VectorData, VectorLayer} from '@geoengine/common';
 import {
-    AddDataComponent,
-    AddDataButton,
-    SidenavContainerComponent,
     LayoutService,
-    ProjectService,
-    NavigationButton,
-    NavigationComponent,
-    MapService,
     MapContainerComponent,
-    WorkspaceSettingsComponent,
-    OperatorListComponent,
-    OperatorListButtonGroups,
-    TimeConfigComponent,
-    PlotListComponent,
-    SidenavConfig,
-    TaskListComponent,
-    CoreModule,
+    MapOverlayComponent,
+    MapService,
+    ProjectService,
+    SheetBarComponent,
+    SheetService,
+    panelMotionStyles,
+    MapInfoComponent,
+    OlOgcApiMapTileLayerComponent,
+    OlVectorLayerComponent,
+    PanelContainerComponent,
+    SheetComponent,
 } from '@geoengine/core';
 import {AppConfig} from '../app-config.service';
 import {APP_FLAVOR} from '../flavor';
+import {gisNavigation} from './gis-navigation';
+import {LayerPanelComponent} from './layer-panel/layer-panel.component';
+import {openPlotListOnNewPlot, showDatatableOfSelectedFeature, showProjectNameInPageTitle} from './main-reactions';
+import {MapControlsComponent} from './map-controls/map-controls.component';
+import {GisTopbarComponent} from './topbar/gis-topbar.component';
 
+/** The GIS: the top bar, and the map with the layers, the panels and the sheet over it */
 @Component({
     selector: 'geoengine-main',
     templateUrl: './main.component.html',
     styleUrls: ['./main.component.scss'],
     changeDetection: ChangeDetectionStrategy.OnPush,
     imports: [
-        MatToolbar,
-        CoreModule,
-        MatButton,
-        MatIcon,
-        MatTooltip,
-        MatSidenavContainer,
-        MatSidenav,
+        GisTopbarComponent,
+        LayerPanelComponent,
         MapContainerComponent,
-        AsyncPipe,
-        AsyncNumberSanitizer,
-        AsyncValueDefault,
+        MapControlsComponent,
+        MapOverlayComponent,
+        SheetBarComponent,
+        MapInfoComponent,
+        OlOgcApiMapTileLayerComponent,
+        OlVectorLayerComponent,
+        PanelContainerComponent,
+        SheetComponent,
     ],
+    host: {
+        // eslint-disable-next-line @typescript-eslint/naming-convention
+        '[style]': 'panelMotionStyles',
+        // eslint-disable-next-line @typescript-eslint/naming-convention
+        '(document:keydown.escape)': 'exitMapModeOnEscape($event)',
+    },
 })
-export class MainComponent implements OnInit, AfterViewInit {
+export class MainComponent implements OnInit {
     readonly config = inject(AppConfig);
     readonly layoutService = inject(LayoutService);
     readonly projectService = inject(ProjectService);
-    readonly vcRef = inject(ViewContainerRef);
-    readonly userService = inject(UserService);
-    private readonly layerService = inject(LayersService);
-    private readonly changeDetectorRef = inject(ChangeDetectorRef);
+    protected readonly sheetService = inject(SheetService);
     private readonly mapService = inject(MapService);
-    private readonly injector = inject(Injector);
+
+    protected readonly panelMotionStyles = panelMotionStyles(this.config.DELAYS);
+
+    protected readonly navigation = gisNavigation();
 
     readonly mapComponent = viewChild.required(MapContainerComponent);
-    readonly bottomTabs = viewChild.required(MatTabGroup);
+    private readonly mapArea = viewChild.required<ElementRef<HTMLElement>>('mapArea');
 
-    readonly rightSidenav = viewChild.required(MatSidenav);
-    readonly sidenavContainerElement = viewChild.required<MatSidenavContainer, ElementRef<HTMLElement>>(MatSidenavContainer, {
-        read: ElementRef,
-    });
-    readonly rightSidenavContainer = viewChild.required(SidenavContainerComponent);
+    protected readonly sessionToken = inject(UserService).sessionToken;
+    protected readonly isGrid = this.mapService.isGrid;
 
-    readonly layersReverse$: Observable<Array<Layer>>;
-    readonly layerListVisible$: Observable<boolean>;
-    readonly layerDetailViewVisible$: Observable<boolean>;
+    /** The layers from the bottom to the top of the map, typed by their kind, so that the template narrows them by `layerType` */
+    protected readonly layersReverse = computed(() =>
+        this.projectService
+            .layers()
+            .filter((layer): layer is VectorLayer | RasterLayer => layer instanceof VectorLayer || layer instanceof RasterLayer)
+            .reverse(),
+    );
+    protected readonly panelOpen = computed(() => this.layoutService.panel() !== undefined);
 
-    readonly addDataConfig = new BehaviorSubject<SidenavConfig | undefined>(undefined);
-    readonly navigationButtons = new ReplaySubject<Array<NavigationButton>>(1);
-    readonly AddDataComponent = AddDataComponent;
-
-    middleContainerHeight$: Observable<number>;
-    bottomContainerHeight$: Observable<number>;
-    layerListHeight$: Observable<number>;
-    mapIsGrid$: Observable<boolean>;
-
-    private windowHeight$ = new BehaviorSubject<number>(window.innerHeight);
+    /** The height of the map, for the height of the layer detail view */
+    protected readonly mapHeight = signal(window.innerHeight);
+    protected readonly layerDetailViewHeight = computed(() =>
+        LayoutService.calculateLayerDetailViewHeight(this.layoutService.layerDetailViewHeightPercentage(), this.mapHeight()),
+    );
 
     constructor() {
-        const config = this.config;
-        const vcRef = this.vcRef;
-
-        vcRef.length; // eslint-disable-line @typescript-eslint/no-unused-expressions
-
-        this.layersReverse$ = this.projectService.getLayerStream().pipe(map((layers) => layers.slice(0).reverse()));
-
-        this.layerListVisible$ = this.layoutService.getLayerListVisibilityStream();
-        this.layerDetailViewVisible$ = this.layoutService.getLayerDetailViewVisibilityStream();
-
-        this.mapIsGrid$ = this.mapService.isGrid$;
-
-        const totalHeight$ = this.windowHeight$.pipe(map((_height) => this.sidenavContainerElement().nativeElement.offsetHeight));
-
-        this.middleContainerHeight$ = this.layoutService.getMapHeightStream(totalHeight$).pipe(tap(() => this.mapComponent().resize()));
-        this.layerListHeight$ = config.COMPONENTS.MAP_RESOLUTION_EXTENT_OVERLAY.AVAILABLE
-            ? this.middleContainerHeight$.pipe(map((height) => height - 62))
-            : this.middleContainerHeight$;
-        this.bottomContainerHeight$ = this.layoutService.getLayerDetailViewStream(totalHeight$);
-
-        this.createAddDataConfigStream().subscribe((addDataConfig) => this.addDataConfig.next(addDataConfig));
-        this.createNavigationButtonStream().subscribe((navigationButtons) => {
-            this.navigationButtons.next(navigationButtons);
-            // loading spinners somewhat don't show up without this
-            setTimeout(() => this.changeDetectorRef.detectChanges());
-        });
-    }
-
-    ngOnInit(): void {
-        this.mapService.registerMapComponent(this.mapComponent());
+        const destroyRef = inject(DestroyRef);
 
         this.layoutService.setLayerDetailViewVisibility(false);
+
+        afterNextRender(() => this.followMapHeight(destroyRef));
+
+        showProjectNameInPageTitle();
+        openPlotListOnNewPlot();
+        showDatatableOfSelectedFeature();
+
+        APP_FLAVOR.initialize?.(this.config.FLAVOR);
     }
 
-    ngAfterViewInit(): void {
-        this.layoutService.getSidenavContentComponentStream().subscribe((sidenavConfig) => {
-            this.rightSidenavContainer().load(sidenavConfig);
-
-            let openClosePromise: Promise<MatDrawerToggleResult>;
-            if (sidenavConfig) {
-                openClosePromise = this.rightSidenav().open();
-            } else {
-                openClosePromise = this.rightSidenav().close();
-            }
-
-            void openClosePromise.then(() => this.mapComponent().resize());
-        });
-        this.projectService
-            .getNewPlotStream()
-            .subscribe(() => this.layoutService.setSidenavContentComponent({component: PlotListComponent}));
-
-        // emit window height once to resize components if necessary
-        this.windowHeight();
-
-        runInInjectionContext(this.injector, () => APP_FLAVOR.initialize?.(this.config.FLAVOR));
-
-        // set the stored tab index
-        // this.layoutService.getLayerDetailViewTabIndexStream().subscribe(tabIndex => {
-        //     if (this.bottomTabs.selectedIndex !== tabIndex) {
-        //         this.bottomTabs.selectedIndex = tabIndex;
-        //         setTimeout(() => this.changeDetectorRef.markForCheck());
-        //     }
-        // });
-
-        // this.debugCallDialog();
+    /** The children over the map, e.g., the map info with its scale line, use the map already in their first change detection */
+    ngOnInit(): void {
+        this.mapService.registerMapComponent(this.mapComponent());
     }
 
-    setTabIndex(index: number): void {
-        this.layoutService.setLayerDetailViewTabIndex(index);
-        this.layoutService.setLayerDetailViewVisibility(true);
+    /** The features of a vector layer of the project, `undefined` while they load */
+    protected vectorData(layerId: string): VectorData | undefined {
+        const data = this.projectService.layerState(layerId)?.data();
+        return data instanceof VectorData ? data : undefined;
     }
 
-    idFromLayer(index: number, layer: Layer): string {
-        return layer.id;
+    /** `Esc` ends the map mode, unless another element, e.g., a dialog, handled it */
+    protected exitMapModeOnEscape(event: Event): void {
+        if (!event.defaultPrevented && this.layoutService.mapMode()) {
+            this.layoutService.exitMapMode();
+        }
     }
 
-    private createNavigationButtonStream(): Observable<Array<NavigationButton>> {
-        return this.addDataConfig.pipe(
-            map((addDataConfig) => [
-                NavigationComponent.createLoginButton(this.userService, this.layoutService, this.config),
-                addDataConfig
-                    ? NavigationComponent.createAddDataButton(addDataConfig)
-                    : NavigationComponent.createLoadingButton('add data'),
-                {
-                    sidenavConfig: {component: OperatorListComponent, config: {operators: MainComponent.createOperatorListButtons()}},
-                    icon: {
-                        type: 'svg',
-                        name: 'cogs',
-                    },
-                    tooltip: 'Operators',
-                },
-                {
-                    sidenavConfig: {component: PlotListComponent},
-                    icon: {
-                        type: 'icon',
-                        name: 'equalizer',
-                    },
-                    tooltip: 'Plots',
-                },
-                ...(this.config.COMPONENTS.TASKS.AVAILABLE
-                    ? [
-                          {
-                              sidenavConfig: {component: TaskListComponent},
-                              icon: {
-                                  type: 'icon',
-                                  name: 'assignment',
-                              },
-                              tooltip: 'Tasks',
-                          } satisfies NavigationButton,
-                      ]
-                    : []),
-                {
-                    sidenavConfig: {component: TimeConfigComponent},
-                    icon: {
-                        type: 'icon',
-                        name: 'access_time',
-                    },
-                    tooltip: 'Time',
-                },
-                {
-                    sidenavConfig: {component: WorkspaceSettingsComponent},
-                    icon: {
-                        type: 'icon',
-                        name: 'settings',
-                    },
-                    tooltip: 'Workspace',
-                },
-                ...APP_FLAVOR.additionalNavigationButtons,
-            ]),
-        );
+    /** The map itself never changes its size when panels open or close, only with the window */
+    private followMapHeight(destroyRef: DestroyRef): void {
+        if (typeof ResizeObserver === 'undefined') return;
+
+        const mapArea = this.mapArea().nativeElement;
+        const resizeObserver = new ResizeObserver(() => this.mapHeight.set(mapArea.offsetHeight));
+        resizeObserver.observe(mapArea);
+
+        destroyRef.onDestroy(() => resizeObserver.disconnect());
     }
-
-    private createAddDataConfigStream(): Observable<SidenavConfig | undefined> {
-        return this.userService.getSessionStream().pipe(
-            mergeMap(() =>
-                concat(
-                    of(undefined), // first emit undefined to show loading indicator
-                    this.createAddDataListButtons(),
-                ),
-            ),
-            map((buttons) => (buttons ? {component: AddDataComponent, config: {buttons}} : undefined)),
-        );
-    }
-
-    private createAddDataListButtons(): Observable<Array<AddDataButton>> {
-        return AddDataComponent.createLayerRootCollectionButtons(this.layerService).pipe(
-            map((buttons) => [
-                ...buttons,
-                AddDataComponent.createUploadButton(),
-                AddDataComponent.createDrawFeaturesButton(),
-                AddDataComponent.createAddWorkflowByIdButton(),
-            ]),
-        );
-    }
-
-    private static createOperatorListButtons(): OperatorListButtonGroups {
-        return [
-            {name: 'Mixed', list: OperatorListComponent.DEFAULT_MIXED_OPERATOR_DIALOGS},
-            {name: 'Plots', list: OperatorListComponent.DEFAULT_PLOT_OPERATOR_DIALOGS},
-            {name: 'Raster', list: OperatorListComponent.DEFAULT_RASTER_OPERATOR_DIALOGS},
-            {name: 'Vector', list: OperatorListComponent.DEFAULT_VECTOR_OPERATOR_DIALOGS},
-        ];
-    }
-
-    @HostListener('window:resize')
-    windowHeight(): void {
-        this.windowHeight$.next(window.innerHeight);
-    }
-
-    // private async debugCallDialog(): Promise<void> {
-    //     const core = await import('@geoengine/core');
-
-    //     this.layoutService.setSidenavContentComponent({
-    //         component: core.ClassHistogramOperatorComponent,
-    //     });
-    // }
 }

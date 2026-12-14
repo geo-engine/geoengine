@@ -5,8 +5,6 @@ import {
     RasterBandDescriptor,
     TypedResultDescriptor,
 } from '@geoengine/api-client';
-import {HasLayerType, LayerType} from './layer.model';
-import {Measurement} from './measurement';
 import {
     RasterDataType,
     RasterDataTypes,
@@ -20,6 +18,8 @@ import {BoundingBox2D} from '../spatial-bounds/bounding-box';
 import {SpatialGridDescriptor} from '../spatial-grid/spatial-grid-descriptor.model';
 import {SpatialReference} from '../spatial-references/spatial-reference.model';
 import {Time} from '../time/time.model';
+import {HasLayerType, LayerType} from './layer.model';
+import {Measurement} from './measurement';
 
 export abstract class LayerMetadata implements HasLayerType {
     abstract readonly layerType: LayerType;

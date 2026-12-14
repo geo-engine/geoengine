@@ -968,6 +968,7 @@ where
                     provider_registry: self.provider_registry.clone(),
                     stac_request_registry: self.stac_request_registry.clone(),
                     gdal_process_pool: self.gdal_process_pool.clone(),
+                    oidc_manager: self.oidc_manager.clone(),
                 };
 
                 async move {
@@ -997,7 +998,10 @@ where
                 stac.bind_session(self.stac_session_access.clone()).await?,
             ));
         }
-        Ok(Box::new(SharedDataConnector(provider)))
+        Ok(provider
+            .clone()
+            .for_session(Arc::new(self.clone()))
+            .unwrap_or_else(|| Box::new(SharedDataConnector(provider))))
     }
 
     async fn get_layer_provider_definition(

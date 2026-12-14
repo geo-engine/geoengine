@@ -1,21 +1,17 @@
-import {Component, ChangeDetectionStrategy, inject, input} from '@angular/core';
+import {Component, ChangeDetectionStrategy, inject, input, inputBinding} from '@angular/core';
 import {MatIcon} from '@angular/material/icon';
 import {MatNavList, MatListItem, MatListItemIcon, MatListItemTitle, MatListItemLine} from '@angular/material/list';
-import {concatMap, first, from, Observable, range, reduce, takeWhile} from 'rxjs';
 import {LayersService} from '@geoengine/common';
-import {LayerCollectionSelectionComponent} from '../../layer-collections/layer-collection-selection.component';
-import {LayoutService, SidenavConfig} from '../../layout.service';
-import {SidenavHeaderComponent} from '../../sidenav/sidenav-header/sidenav-header.component';
-import {AddProcessingGraphComponent} from '../add-processing-graph/add-processing-graph.component';
-import {DrawFeaturesComponent} from '../draw-features/draw-features.component';
-import {UploadComponent} from '../upload/upload.component';
+import {LayoutService, PanelConfig} from '../../layout.service';
+import {PanelHeaderComponent} from '../../panel/panel-header/panel-header.component';
+import {PANELS} from '../../panel/panels';
 
 export interface AddDataButton {
     name: string;
     description: string;
     icon?: string;
     iconSrc?: string;
-    sidenavConfig: SidenavConfig | undefined;
+    panelConfig: PanelConfig | undefined;
     // TODO: restrict registered/anonymous? Tie to role/groups?
 }
 
@@ -24,7 +20,7 @@ export interface AddDataButton {
     templateUrl: './add-data.component.html',
     styleUrls: ['./add-data.component.scss'],
     changeDetection: ChangeDetectionStrategy.OnPush,
-    imports: [SidenavHeaderComponent, MatNavList, MatListItem, MatListItemIcon, MatIcon, MatListItemTitle, MatListItemLine],
+    imports: [PanelHeaderComponent, MatNavList, MatListItem, MatListItemIcon, MatIcon, MatListItemTitle, MatListItemLine],
 })
 export class AddDataComponent {
     protected readonly layoutService = inject(LayoutService);
@@ -35,39 +31,40 @@ export class AddDataComponent {
     readonly buttons = input.required<Array<AddDataButton>>();
 
     /**
-     * Load a selected component into the sidenav
+     * Load a selected component into the panel
      */
-    setComponent(sidenavConfig: SidenavConfig | undefined): void {
-        if (!sidenavConfig) {
+    setComponent(panelConfig: PanelConfig | undefined): void {
+        if (!panelConfig) {
             return;
         }
 
-        this.layoutService.setSidenavContentComponent(sidenavConfig);
+        this.layoutService.setPanel(panelConfig);
     }
 
-    static createLayerRootCollectionButtons(layersService: LayersService): Observable<Array<AddDataButton>> {
+    /** Buttons for the root collections, which it loads page by page until a page is empty */
+    static async createLayerRootCollectionButtons(layersService: LayersService): Promise<Array<AddDataButton>> {
         const MAX_NUMBER_OF_QUERIES = 10;
         const BATCH_SIZE = 20;
-        return range(0, MAX_NUMBER_OF_QUERIES).pipe(
-            concatMap((i) => {
-                const start = i * BATCH_SIZE;
-                return from(layersService.getRootLayerCollectionItems(start, BATCH_SIZE)).pipe(first());
-            }),
-            takeWhile((collection) => collection.items.length > 0),
-            reduce((acc, collection) => {
-                const buttons: Array<AddDataButton> = collection.items.map((item) => ({
+
+        const buttons: Array<AddDataButton> = [];
+        for (let i = 0; i < MAX_NUMBER_OF_QUERIES; i++) {
+            const collection = await layersService.getRootLayerCollectionItems(i * BATCH_SIZE, BATCH_SIZE);
+            if (collection.items.length === 0) break;
+
+            for (const item of collection.items) {
+                buttons.push({
                     name: item.name,
                     description: item.description,
                     icon: 'layers',
-                    sidenavConfig: {
-                        component: LayerCollectionSelectionComponent,
+                    panelConfig: {
+                        component: PANELS.layerCollectionSelection,
                         keepParent: true,
-                        config: {collectionId: item.id, collectionName: item.name},
+                        bindings: [inputBinding('collectionId', () => item.id), inputBinding('collectionName', () => item.name)],
                     },
-                }));
-                return acc.concat(buttons);
-            }, [] as Array<AddDataButton>),
-        );
+                });
+            }
+        }
+        return buttons;
     }
 
     static createUploadButton(): AddDataButton {
@@ -75,7 +72,7 @@ export class AddDataComponent {
             name: 'Upload',
             description: 'Upload data from your local computer',
             icon: 'publish',
-            sidenavConfig: {component: UploadComponent, keepParent: true},
+            panelConfig: {component: PANELS.upload, keepParent: true},
         };
     }
 
@@ -87,7 +84,7 @@ export class AddDataComponent {
             name: 'Draw Features',
             description: 'Draw features on the map',
             icon: 'create',
-            sidenavConfig: {component: DrawFeaturesComponent, keepParent: true},
+            panelConfig: {component: PANELS.drawFeatures, keepParent: true},
         };
     }
 
@@ -99,7 +96,7 @@ export class AddDataComponent {
             name: 'Add Processing Graph by Id',
             description: 'Add a processing graph by its id',
             icon: 'build',
-            sidenavConfig: {component: AddProcessingGraphComponent, keepParent: true},
+            panelConfig: {component: PANELS.addProcessingGraph, keepParent: true},
         };
     }
 }

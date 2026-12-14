@@ -18,7 +18,7 @@ mat-spinner {
 }
 
 .error {
-    color: var(--geoengine-warn-color, red);
+    color: var(--mat-sys-error, red);
 }
 
 .container {
@@ -35,6 +35,6 @@ button {
 }
 
 .label {
-    color: var(--geoengine-foreground-secondary-text-color, grey);
+    color: var(--mat-sys-on-surface-variant, grey);
     margin-right: 1rem;
 }

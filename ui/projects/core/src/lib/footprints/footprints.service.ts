@@ -1,5 +1,4 @@
 import {computed, effect, inject, linkedSignal, resource, Service, signal, untracked} from '@angular/core';
-import {toSignal} from '@angular/core/rxjs-interop';
 import {MatCalendarCellClassFunction, MatCalendarView} from '@angular/material/datepicker';
 import {containsExtent} from 'ol/extent';
 import OlFeature from 'ol/Feature';
@@ -7,7 +6,6 @@ import OlGeometry from 'ol/geom/Geometry';
 import OlLayerVector from 'ol/layer/Vector';
 import OlSourceVector from 'ol/source/Vector';
 import {Style} from 'ol/style';
-import {connect, debounce, distinctUntilChanged, firstValueFrom, merge, of, skip, take, timer} from 'rxjs';
 import {TimeInterval, TimeStepFootprint, TimeStepFootprintStatus} from '@geoengine/api-client';
 import {
     LayersService,
@@ -19,6 +17,9 @@ import {
     timeStepDurationToDurationInputArg2,
     UUID,
 } from '@geoengine/common';
+import {MapState} from '../map/map-state';
+import {MapService, ViewportSize} from '../map/map.service';
+import {SpatialReferenceService} from '../spatial-references/spatial-reference.service';
 import {boxFeatures, overlayStyle, viewCoverage, ViewCoverage} from './footprint-overlay';
 import {
     calendarCellRange,
@@ -37,9 +38,6 @@ import {
     visiblePeriod,
     windowSteps,
 } from './footprints';
-import {MapService, ViewportSize} from '../map/map.service';
-import {ProjectService} from '../project/project.service';
-import {SpatialReferenceService} from '../spatial-references/spatial-reference.service';
 
 /** One request covers at most this many time steps of the dataset; a window has fewer of long steps, see `windowSteps`. */
 const MAX_REQUEST_TIME_STEPS = 100;
@@ -116,42 +114,27 @@ export interface FootprintLayer {
 export class FootprintsService {
     private readonly layerService = inject(LayersService);
     private readonly processingGraphsService = inject(ProcessingGraphsService);
-    private readonly projectService = inject(ProjectService);
+    private readonly mapState = inject(MapState);
     private readonly mapService = inject(MapService);
     private readonly spatialReferenceService = inject(SpatialReferenceService);
 
-    private readonly mapSpatialReference = toSignal(this.projectService.getSpatialReferenceStream());
+    private readonly mapSpatialReference = this.mapState.spatialReference;
     /** The time the footprints are for. */
-    readonly time = toSignal(this.projectService.getTimeStream());
+    readonly time = this.mapState.time;
     /**
      * The selected time for the boxes of the overlay and the imagery of an app: a new date waits until the selection has
      * rested for `MapService.requestDebounceMs`, so stepping through dates does not load each of them. The first time is
      * at once. The calendar, the dates around the time and the dates with data follow `time` at once.
      */
-    readonly requestTime = toSignal(
-        this.projectService.getTimeStream().pipe(
-            distinctUntilChanged((a, b) => a.isSame(b)),
-            connect((time$) =>
-                merge(
-                    time$.pipe(take(1)),
-                    time$.pipe(
-                        skip(1),
-                        debounce(() => {
-                            const delay = this.mapService.requestDebounceMs();
-                            return delay > 0 ? timer(delay) : of(0);
-                        }),
-                    ),
-                ),
-            ),
-        ),
-    );
+    private readonly _requestTime = signal<Time | undefined>(undefined, {equal: (a, b) => !!a && !!b && a.isSame(b)});
+    readonly requestTime = this._requestTime.asReadonly();
     /** A date is picked whose requests wait, see `requestTime`. */
     readonly requestTimePending = computed(() => {
         const time = this.time();
         const requestTime = this.requestTime();
         return !!time && !(requestTime && time.isSame(requestTime));
     });
-    private readonly projectTimeStep = toSignal(this.projectService.getTimeStepDurationStream());
+    private readonly projectTimeStep = this.mapState.timeStepDuration;
     /** The layer to show the footprints of. Set by the app. */
     readonly layer = signal<FootprintLayer | undefined>(undefined, {
         // an app sets a new object for the layer it has set already, which must not ask again
@@ -166,7 +149,7 @@ export class FootprintsService {
     /** The calendar view that has one cell per time step. */
     readonly calendarStartView = computed(() => calendarStartView(this.timeStep()?.durationUnit));
     /** Requests wait until the view rests, so panning and zooming do not start catalog searches for every view in between. */
-    private readonly viewport = toSignal(this.mapService.getSettledViewportStream());
+    private readonly viewport = this.mapService.settledViewport;
     /** The view the dates are asked for: the view and its buffer, kept while the view stays inside it at the same zoom. */
     private readonly datesViewport = linkedSignal<ViewportSize | undefined, ViewportSize | undefined>({
         source: () => this.viewport(),
@@ -529,6 +512,19 @@ export class FootprintsService {
     private overlayShows?: string;
 
     constructor() {
+        // the first time at once, each later one once the selection rests, see `requestTime`
+        effect((onCleanup) => {
+            const time = this.time();
+            if (!time) return;
+            const delay = untracked(this.mapService.requestDebounceMs);
+            if (untracked(this._requestTime) === undefined || delay <= 0) {
+                this._requestTime.set(time);
+                return;
+            }
+            const timeout = setTimeout(() => this._requestTime.set(time), delay);
+            onCleanup(() => clearTimeout(timeout));
+        });
+
         // A resource becoming idle discards its result but does not abort the ongoing request.
         effect(() => {
             if (!this.overlayRequest()) this.overlayAbortController?.abort();
@@ -641,7 +637,7 @@ export class FootprintsService {
         if (!metadata) return undefined;
 
         // makes the layer's spatial reference known to OpenLayers
-        await firstValueFrom(this.spatialReferenceService.getSpatialReferenceSpecification(metadata.spatialReference.srsString));
+        await this.spatialReferenceService.getSpatialReferenceSpecification(metadata.spatialReference.srsString);
 
         const extent = viewport.extent;
         const spatialBounds = this.spatialReferenceService.reprojectExtent(

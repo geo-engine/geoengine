@@ -1,4 +1,4 @@
-import {Component, ChangeDetectionStrategy, AfterViewInit, ElementRef, input, signal, viewChild, computed, effect} from '@angular/core';
+import {Component, ChangeDetectionStrategy, afterNextRender, ElementRef, input, signal, viewChild, computed, effect} from '@angular/core';
 import {NG_VALUE_ACCESSOR, ControlValueAccessor} from '@angular/forms';
 import {acceptCompletion, autocompletion, Completion, completeFromList} from '@codemirror/autocomplete';
 import {indentWithTab} from '@codemirror/commands';
@@ -37,7 +37,7 @@ type Language = 'Rust' | 'JSON';
     ],
     changeDetection: ChangeDetectionStrategy.OnPush,
 })
-export class CodeEditorComponent implements ControlValueAccessor, AfterViewInit {
+export class CodeEditorComponent implements ControlValueAccessor {
     private readonly editorRef = viewChild.required<ElementRef<HTMLDivElement>>('editor');
 
     readonly language = input.required<Language>();
@@ -112,9 +112,12 @@ export class CodeEditorComponent implements ControlValueAccessor, AfterViewInit 
             const completions = this.completions();
             this.editor?.dispatch({effects: this.completionCompartment.reconfigure(completionExtension(completions))});
         });
+
+        afterNextRender(() => this.createEditor());
     }
 
-    ngAfterViewInit(): void {
+    /** The editor needs its parent element, which exists after the first render */
+    private createEditor(): void {
         const minHeightEditor = EditorView.theme({
             // eslint-disable-next-line @typescript-eslint/naming-convention
             '.cm-content, .cm-gutter': {minHeight: '6rem'},

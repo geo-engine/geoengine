@@ -17,7 +17,6 @@ def file_modifications() -> Generator[tuple[Path, FileModifier], None, None]:
     """Return a generator of file paths and their corresponding modification functions."""
 
     yield Path("Cargo.toml"), cargo_toml
-    yield Path("src/apis/tasks_api.rs"), tasks_api_rs
     yield Path("src/models/default.rs"), default_rs
     yield Path("src/models/geospatial_data_data_type.rs"), data_type_rs
     yield Path("src/models/tile_set_data_type.rs"), data_type_rs
@@ -87,28 +86,6 @@ def uploads_api_rs(file_contents: list[str]) -> Generator[str, None, None]:
                 2 * INDENT,
             )
             line += indent("}\n", INDENT)
-
-        yield line
-
-
-def tasks_api_rs(file_contents: list[str]) -> Generator[str, None, None]:
-    """Modify the tasks_api.rs file."""
-    for line in file_contents:
-        dedented_line = dedent(line)
-
-        if dedented_line.startswith('let uri_str = format!("{}/tasks/list"'):
-            line = indent(
-                """\
-                let uri_str = format!(
-                    "{}/tasks/list?filter={}&offset={}&limit={}",
-                    configuration.base_path,
-                    p_path_filter.unwrap().to_string(),
-                    p_path_offset,
-                    p_path_limit
-                );
-            """,
-                INDENT,
-            )
 
         yield line
 

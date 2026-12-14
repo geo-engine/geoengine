@@ -1,19 +1,7 @@
-import {
-    Component,
-    ChangeDetectionStrategy,
-    ChangeDetectorRef,
-    forwardRef,
-    OnChanges,
-    SimpleChanges,
-    OnDestroy,
-    inject,
-    input,
-} from '@angular/core';
+import {Component, ChangeDetectionStrategy, DestroyRef, forwardRef, inject, input} from '@angular/core';
 import {ControlValueAccessor, NG_VALUE_ACCESSOR, FormsModule} from '@angular/forms';
 import {MatFormField, MatInput} from '@angular/material/input';
 import {ColorPickerDirective} from 'ngx-color-picker';
-import {Subject, Subscription} from 'rxjs';
-import {debounceTime} from 'rxjs/operators';
 import {CommonConfig} from '../../config.service';
 import {
     FxLayoutDirective,
@@ -41,8 +29,7 @@ import {ColorBreakpoint} from '../color-breakpoint.model';
         ColorPickerDirective,
     ],
 })
-export class ColorBreakpointInputComponent implements ControlValueAccessor, OnChanges, OnDestroy {
-    private changeDetectorRef = inject(ChangeDetectorRef);
+export class ColorBreakpointInputComponent implements ControlValueAccessor {
     private readonly config = inject(CommonConfig);
 
     readonly readonlyAttribute = input(false);
@@ -51,13 +38,11 @@ export class ColorBreakpointInputComponent implements ControlValueAccessor, OnCh
     readonly colorPlaceholder = input('color');
 
     private input: ColorBreakpoint = new ColorBreakpoint(0, TRANSPARENT);
-    private changedValue = new Subject<ColorBreakpoint>();
-    private onChangePropagationSubscription: Subscription;
+    /** Defers emitting values while the user is typing */
+    private changeTimeout?: ReturnType<typeof setTimeout>;
 
     constructor() {
-        this.onChangePropagationSubscription = this.changedValue
-            .pipe(debounceTime(this.config.DELAYS.DEBOUNCE)) // defer emitting values while the user is typing
-            .subscribe((colorBreakpoint) => this.onChange(colorBreakpoint.clone()));
+        inject(DestroyRef).onDestroy(() => clearTimeout(this.changeTimeout));
     }
 
     onTouched = (): void => {
@@ -66,10 +51,6 @@ export class ColorBreakpointInputComponent implements ControlValueAccessor, OnCh
     onChange = (_: ColorBreakpoint): void => {
         // do nothing
     };
-
-    ngOnDestroy(): void {
-        this.onChangePropagationSubscription.unsubscribe();
-    }
 
     get colorBreakpoint(): ColorBreakpoint {
         return this.input;
@@ -109,12 +90,6 @@ export class ColorBreakpointInputComponent implements ControlValueAccessor, OnCh
         this.propagateChange();
     }
 
-    ngOnChanges(changes: SimpleChanges): void {
-        if (changes.inputType || changes.attributePlaceholder || changes.colorPlaceholder) {
-            this.changeDetectorRef.markForCheck();
-        }
-    }
-
     // Set touched on blur
     onBlur(): void {
         this.onTouched();
@@ -138,7 +113,9 @@ export class ColorBreakpointInputComponent implements ControlValueAccessor, OnCh
 
     propagateChange(): void {
         if (this.colorBreakpoint) {
-            this.changedValue.next(this.colorBreakpoint);
+            const colorBreakpoint = this.colorBreakpoint;
+            clearTimeout(this.changeTimeout);
+            this.changeTimeout = setTimeout(() => this.onChange(colorBreakpoint.clone()), this.config.DELAYS.DEBOUNCE);
         }
     }
 }
