@@ -16,9 +16,10 @@ from typing import Any, Dict, List, Optional, Tuple, Union
 from typing_extensions import Annotated
 
 from pydantic import Field, StrictBool
-from typing import Any, List, Optional
+from typing import List, Optional
 from typing_extensions import Annotated
 from uuid import UUID
+from geoengine_api_client.models.task_filter import TaskFilter
 from geoengine_api_client.models.task_status import TaskStatus
 from geoengine_api_client.models.task_status_with_id import TaskStatusWithId
 
@@ -318,9 +319,9 @@ class TasksApi:
     @validate_call
     def list_handler(
         self,
-        filter: Optional[Any],
-        offset: Annotated[int, Field(strict=True, ge=0)],
-        limit: Annotated[int, Field(strict=True, ge=0)],
+        filter: Optional[TaskFilter] = None,
+        offset: Optional[Annotated[int, Field(strict=True, ge=0)]] = None,
+        limit: Optional[Annotated[int, Field(strict=True, ge=0)]] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -337,11 +338,11 @@ class TasksApi:
         """Retrieve the status of all tasks.
 
 
-        :param filter: (required)
+        :param filter:
         :type filter: TaskFilter
-        :param offset: (required)
+        :param offset:
         :type offset: int
-        :param limit: (required)
+        :param limit:
         :type limit: int
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
@@ -392,9 +393,9 @@ class TasksApi:
     @validate_call
     def list_handler_with_http_info(
         self,
-        filter: Optional[Any],
-        offset: Annotated[int, Field(strict=True, ge=0)],
-        limit: Annotated[int, Field(strict=True, ge=0)],
+        filter: Optional[TaskFilter] = None,
+        offset: Optional[Annotated[int, Field(strict=True, ge=0)]] = None,
+        limit: Optional[Annotated[int, Field(strict=True, ge=0)]] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -411,11 +412,11 @@ class TasksApi:
         """Retrieve the status of all tasks.
 
 
-        :param filter: (required)
+        :param filter:
         :type filter: TaskFilter
-        :param offset: (required)
+        :param offset:
         :type offset: int
-        :param limit: (required)
+        :param limit:
         :type limit: int
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
@@ -466,9 +467,9 @@ class TasksApi:
     @validate_call
     def list_handler_without_preload_content(
         self,
-        filter: Optional[Any],
-        offset: Annotated[int, Field(strict=True, ge=0)],
-        limit: Annotated[int, Field(strict=True, ge=0)],
+        filter: Optional[TaskFilter] = None,
+        offset: Optional[Annotated[int, Field(strict=True, ge=0)]] = None,
+        limit: Optional[Annotated[int, Field(strict=True, ge=0)]] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -485,11 +486,11 @@ class TasksApi:
         """Retrieve the status of all tasks.
 
 
-        :param filter: (required)
+        :param filter:
         :type filter: TaskFilter
-        :param offset: (required)
+        :param offset:
         :type offset: int
-        :param limit: (required)
+        :param limit:
         :type limit: int
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
@@ -559,13 +560,19 @@ class TasksApi:
         _body_params: Optional[bytes] = None
 
         # process the path parameters
-        if filter is not None:
-            _path_params['filter'] = filter.value
-        if offset is not None:
-            _path_params['offset'] = offset
-        if limit is not None:
-            _path_params['limit'] = limit
         # process the query parameters
+        if filter is not None:
+            
+            _query_params.append(('filter', filter.value))
+            
+        if offset is not None:
+            
+            _query_params.append(('offset', offset))
+            
+        if limit is not None:
+            
+            _query_params.append(('limit', limit))
+            
         # process the header parameters
         # process the form parameters
         # process the body parameter

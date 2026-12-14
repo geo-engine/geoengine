@@ -17,7 +17,7 @@
                         <textarea matInput formControlName="description"></textarea>
                     </mat-form-field>
 
-                    <geoengine-code-editor [formControl]="form.controls['workflow']" language="JSON"></geoengine-code-editor>
+                    <geoengine-code-editor [formControl]="form.controls['workflow']" language="JSON" />
                 </mat-card-content>
             </mat-card>
 
@@ -27,9 +27,9 @@
                 </mat-card-header>
 
                 <mat-card-content>
-                    @for (control of form.controls.properties.controls; track control; let i = $index) {
+                    @for (control of form.controls.properties.controls; track control) {
                         <div formArrayName="properties">
-                            <div [formGroupName]="i">
+                            <div [formGroupName]="$index">
                                 <div class="flex-container">
                                     <mat-form-field appearance="fill">
                                         <mat-label>Property Key</mat-label>
@@ -39,18 +39,18 @@
                                         <mat-label>Property Value</mat-label>
                                         <input matInput type="text" formControlName="1" />
                                     </mat-form-field>
-                                    <button mat-icon-button (click)="removeProperty(i)"><mat-icon>delete</mat-icon></button>
+                                    <button type="button" mat-icon-button (click)="removeProperty($index)">
+                                        <mat-icon>delete</mat-icon>
+                                    </button>
                                 </div>
                             </div>
                         </div>
-                    }
-
-                    @if (form.controls.properties.controls.length === 0) {
+                    } @empty {
                         <div class="empty-placeholder">
                             <i>No properties defined.</i>
                         </div>
                     }
-                    <button class="add-entry" mat-raised-button (click)="addProperty()">Add Property</button>
+                    <button type="button" class="add-entry" mat-raised-button (click)="addProperty()">Add Property</button>
                 </mat-card-content>
             </mat-card>
 
@@ -60,9 +60,9 @@
                 </mat-card-header>
 
                 <mat-card-content>
-                    @for (control of form.controls.metadata.controls; track control; let i = $index) {
+                    @for (control of form.controls.metadata.controls; track control) {
                         <div formArrayName="metadata">
-                            <div [formGroupName]="i">
+                            <div [formGroupName]="$index">
                                 <div class="flex-container">
                                     <mat-form-field appearance="fill">
                                         <mat-label>Property Key</mat-label>
@@ -72,7 +72,9 @@
                                         <mat-label>Property Value</mat-label>
                                         <input matInput type="text" formControlName="1" />
                                     </mat-form-field>
-                                    <button mat-icon-button (click)="removeMetadata(i)"><mat-icon>delete</mat-icon></button>
+                                    <button type="button" mat-icon-button (click)="removeMetadata($index)">
+                                        <mat-icon>delete</mat-icon>
+                                    </button>
                                 </div>
                             </div>
                         </div>
@@ -83,7 +85,7 @@
                             <i>No metadata defined.</i>
                         </div>
                     }
-                    <button class="add-entry" mat-raised-button (click)="addMetadata()">Add Metadata</button>
+                    <button type="button" class="add-entry" mat-raised-button (click)="addMetadata()">Add Metadata</button>
                 </mat-card-content>
             </mat-card>
 
@@ -97,25 +99,27 @@
                         <geoengine-raster-symbology-editor
                             [symbologyWorkflow]="rasterSymbologyWorkflow"
                             (changedSymbology)="changeRasterSymbology($event)"
-                        ></geoengine-raster-symbology-editor>
+                        />
                     }
 
                     @if (vectorSymbologyWorkflow(); as vectorSymbologyWorkflow) {
                         <geoengine-vector-symbology-editor
                             [symbologyWorkflow]="vectorSymbologyWorkflow"
                             (changedSymbology)="changeVectorSymbology($event)"
-                        ></geoengine-vector-symbology-editor>
+                        />
                     }
 
                     @if (!rasterSymbologyWorkflow() && !vectorSymbologyWorkflow()) {
                         <div>This layer has no symbology yet and uses the default symbology.</div>
-                        <button mat-stroked-button class="symbologyButton" (click)="createSymbology(layer)">Create custom symbology</button>
+                        <button type="button" mat-stroked-button class="symbologyButton" (click)="createSymbology(layer)">
+                            Create custom symbology
+                        </button>
                     }
                 </mat-card-content>
             </mat-card>
 
             <div class="actions">
-                <button mat-flat-button [disabled]="form.pristine || !form.valid" (click)="applyChanges()">Apply</button>
+                <button type="submit" mat-flat-button [disabled]="form.pristine || !form.valid" (click)="applyChanges()">Apply</button>
             </div>
         </form>
 
@@ -127,15 +131,11 @@
             <mat-card-content>
                 @if (resultDescriptor(); as resultDescriptor) {
                     @if (resultDescriptor.type === 'raster') {
-                        <geoengine-manager-raster-result-descriptor
-                            [resultDescriptor]="resultDescriptor"
-                        ></geoengine-manager-raster-result-descriptor>
+                        <geoengine-manager-raster-result-descriptor [resultDescriptor]="resultDescriptor" />
                     }
 
                     @if (resultDescriptor.type === 'vector') {
-                        <geoengine-manager-vector-result-descriptor
-                            [resultDescriptor]="resultDescriptor"
-                        ></geoengine-manager-vector-result-descriptor>
+                        <geoengine-manager-vector-result-descriptor [resultDescriptor]="resultDescriptor" />
                     }
                 }
             </mat-card-content>
@@ -147,13 +147,13 @@
             </mat-card-header>
 
             <mat-card-content>
-                <geoengine-manager-permissions resourceType="layer" [resourceId]="layer.id.layerId"></geoengine-manager-permissions>
+                <geoengine-manager-permissions resourceType="layer" [resourceId]="layer.id.layerId" />
             </mat-card-content>
         </mat-card>
 
         <div class="actions">
-            <button mat-raised-button (click)="deleteLayerFromParent()">Remove layer from parent</button>
-            <button class="geoengine-error" mat-flat-button (click)="deleteLayer()">Delete layer</button>
+            <button type="button" mat-raised-button (click)="deleteLayerFromParent()">Remove layer from parent</button>
+            <button type="button" class="geoengine-error" mat-flat-button (click)="deleteLayer()">Delete layer</button>
         </div>
     </div>
 }

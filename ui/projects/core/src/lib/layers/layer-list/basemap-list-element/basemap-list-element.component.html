@@ -1,9 +1,9 @@
 <mat-menu #basemapMenu="matMenu">
-    <button mat-menu-item (click)="changeBasemap()">
+    <button type="button" mat-menu-item (click)="changeBasemap()">
         <mat-icon>swap_horiz</mat-icon>
         <span class="mat-body-medium">Change Basemap</span>
     </button>
-    <button mat-menu-item (click)="showAttribution()">
+    <button type="button" mat-menu-item (click)="showAttribution()">
         <mat-icon>copyright</mat-icon>
         <span class="mat-body-medium">Attribution</span>
     </button>
@@ -23,6 +23,7 @@
     <div class="attribution">{{ basemap().basemap.ATTRIBUTION }}</div>
 </div>
 <button
+    type="button"
     mat-icon-button
     [matMenuTriggerFor]="basemapMenu"
     [attr.aria-label]="'Actions for basemap ' + basemap().name"

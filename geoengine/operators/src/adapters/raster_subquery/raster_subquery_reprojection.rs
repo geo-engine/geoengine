@@ -8,7 +8,7 @@ use crate::util::Result;
 use async_trait::async_trait;
 use futures::future::BoxFuture;
 use futures::{FutureExt, TryFuture};
-use geoengine_datatypes::operations::reproject::Reproject;
+use geoengine_datatypes::operations::reproject::{PoleBounds, Reproject, ReprojectClipped};
 use geoengine_datatypes::primitives::{
     AxisAlignedRectangle, BoundingBox2D, CacheHint, RasterQueryRectangle, SpatialPartition2D,
 };
@@ -18,7 +18,7 @@ use geoengine_datatypes::raster::{
 };
 use geoengine_datatypes::{
     primitives::Coordinate2D,
-    raster::{GridIdx2D, Pixel, RasterTile2D, TileInformation},
+    raster::{Pixel, RasterTile2D, TileIdx, TileInformation},
 };
 use geoengine_datatypes::{
     primitives::TimeInterval, raster::EmptyGrid, spatial_reference::CoordinateProjection,
@@ -36,6 +36,7 @@ use super::{ApproxProjection, FoldTileAccu, FoldTileAccuMut, SubQueryTileAggrega
 pub struct TileReprojectionSubqueryGridInfo {
     pub in_spatial_grid: SpatialGridDefinition,
     pub out_spatial_grid: SpatialGridDefinition,
+    pub poles: PoleBounds,
 }
 
 #[derive(Debug)]
@@ -80,10 +81,10 @@ where
                 query_rect.time_interval(),
                 tile_info,
                 0,
-                EmptyGrid::new(tile_info.tile_size_in_pixels).into(),
+                EmptyGrid::new(tile_info.tile_size.grid_shape()).into(),
                 CacheHint::max_duration(),
             ),
-            indices: self.index_cache.get(tile_info.global_tile_position),
+            indices: self.index_cache.get(tile_info.tile_position),
             spec: InputPixelIndicesSpec {
                 tile_info,
                 out_srs: self.out_srs,
@@ -124,33 +125,57 @@ where
                 .grid_to_spatial_bounds(&pb)
         });
 
-        if let Some(bounds) = valid_spatial_bounds {
-            let projected_bounds =
-                with_projector(self.out_srs, self.in_srs, |proj| bounds.reproject(proj))?;
-
-            match projected_bounds {
-                Ok(pb) => Ok(Some(RasterQueryRectangle::new(
-                    self.state
-                        .in_spatial_grid
-                        .geo_transform()
-                        .spatial_to_grid_bounds(&pb),
-                    time,
-                    band_idx.into(),
-                ))),
-                // In some strange cases the reprojection can return an empty box.
-                // We ignore it since it contains no pixels.
-                Err(geoengine_datatypes::error::Error::OutputBboxEmpty { bbox: _ }) => Ok(None),
-                Err(e) => Err(e.into()),
-            }
-        } else {
+        let Some(bounds) = valid_spatial_bounds else {
             // output query rectangle is not valid in source projection => produce empty tile
-            Ok(None)
-        }
+            return Ok(None);
+        };
+        Ok(
+            reproject_tile_bounds(bounds, self.out_srs, self.in_srs, &self.state.poles)?.map(
+                |pb| {
+                    RasterQueryRectangle::new(
+                        self.state
+                            .in_spatial_grid
+                            .geo_transform()
+                            .spatial_to_grid_bounds(&pb),
+                        time,
+                        band_idx.into(),
+                    )
+                },
+            ),
+        )
     }
 
     fn fold_method(&self) -> Self::FoldMethod {
         self.fold_fn.clone()
     }
+}
+
+/// The bounds in `in_srs` of the output `bounds` in `out_srs`, or `None` if they contain no pixels.
+///
+/// The bounds of the projected outline miss a pole inside `bounds`, so `poles` (of the same spatial
+/// references) adds it.
+pub fn reproject_tile_bounds(
+    bounds: SpatialPartition2D,
+    out_srs: SpatialReference,
+    in_srs: SpatialReference,
+    poles: &PoleBounds,
+) -> Result<Option<SpatialPartition2D>> {
+    let projected = with_projector(out_srs, in_srs, |proj| match bounds.reproject(proj) {
+        Ok(projected) => Ok(Some(projected)),
+        // In some strange cases the reprojection can return an empty box.
+        // We ignore it since it contains no pixels.
+        Err(geoengine_datatypes::error::Error::OutputBboxEmpty { bbox: _ }) => Ok(None),
+        // a tile at the edge of the world, e.g. below -90° in a grid that reaches the South Pole:
+        // only its part within the areas of use has pixels, as GDAL ignores the failed points
+        Err(_) => match bounds.reproject_clipped(proj) {
+            Err(geoengine_datatypes::error::Error::OutputBboxEmpty { bbox: _ }) => Ok(None),
+            clipped => clipped,
+        },
+    })??;
+    projected
+        .map(|projected| poles.extend(&bounds, projected))
+        .transpose()
+        .map_err(Into::into)
 }
 
 /// Runs `f` with this thread's projector from `from` to `to`, which is only created when the
@@ -254,14 +279,14 @@ pub struct InputPixelIndicesSpec {
 /// The [`InputPixelIndices`] of the last few tiles of one query, so that further bands and time
 /// steps of a tile reuse them. Concurrent sub-queries of a tile wait for the first one to compute them.
 #[derive(Debug, Default)]
-pub struct InputPixelIndicesCache(Mutex<VecDeque<(GridIdx2D, Arc<OnceCell<InputPixelIndices>>)>>);
+pub struct InputPixelIndicesCache(Mutex<VecDeque<(TileIdx, Arc<OnceCell<InputPixelIndices>>)>>);
 
 impl InputPixelIndicesCache {
     /// Concurrent sub-queries are consecutive in (time, tile, band) order, so a few entries suffice.
     // shortcut: a fixed capacity misses across time steps of multi-tile queries, size it by the tiles per time slice if that shows in benchmarks
     const CAPACITY: usize = 4;
 
-    fn get(&self, tile_position: GridIdx2D) -> Arc<OnceCell<InputPixelIndices>> {
+    fn get(&self, tile_position: TileIdx) -> Arc<OnceCell<InputPixelIndices>> {
         // The lock is held only to look up at most `CAPACITY` entries, never across an `await` or
         // the computation of the indices, so it cannot deadlock and is barely contended.
         // The entries stay valid if another thread panicked while holding the lock.
@@ -290,7 +315,7 @@ fn input_pixel_indices_parallel(
     const MIN_ELEMENTS_IN_PAR_CHUNK: usize = 64 * 512; // this must never be smaller than 1
 
     let tile_info = spec.tile_info;
-    let width = tile_info.tile_size_in_pixels.axis_size_x();
+    let width = tile_info.tile_size.axis_size_x();
     let min_rows_in_par_chunk = num::integer::div_ceil(MIN_ELEMENTS_IN_PAR_CHUNK, width).max(1);
 
     // the name of the stage this replaces, so that `map_tile` compares with the WP0 baseline
@@ -298,9 +323,8 @@ fn input_pixel_indices_parallel(
     let start = std::time::Instant::now();
 
     let parallelism = pool.current_num_threads();
-    let par_chunk_split =
-        num::integer::div_ceil(tile_info.tile_size_in_pixels.axis_size_y(), parallelism)
-            .max(min_rows_in_par_chunk); // don't go below MIN_ROWS_IN_PAR_CHUNK lines per chunk.
+    let par_chunk_split = num::integer::div_ceil(tile_info.tile_size.axis_size_y(), parallelism)
+        .max(min_rows_in_par_chunk); // don't go below MIN_ROWS_IN_PAR_CHUNK lines per chunk.
     let par_chunk_size = width * par_chunk_split;
 
     let out_geo_transform = tile_info.global_geo_transform;
@@ -309,7 +333,7 @@ fn input_pixel_indices_parallel(
 
     let to_index = |c: Coordinate2D| input_pixel_index(&spec.in_geo_transform, c);
 
-    let mut indices = vec![NO_PIXEL; tile_info.tile_size_in_pixels.number_of_elements()];
+    let mut indices = vec![NO_PIXEL; tile_info.tile_size.number_of_elements()];
 
     pool.install(|| {
         indices
@@ -372,7 +396,7 @@ fn input_pixel_indices_parallel(
 
     tracing::trace!(
         "input_pixel_indices_parallel {:?}, parallelism: threads={} par_chunk_split={} par_chunk_size={} took {} (ns) ",
-        &tile_info.global_tile_position,
+        &tile_info.tile_position,
         pool.current_num_threads(),
         par_chunk_split,
         par_chunk_size,
@@ -539,11 +563,12 @@ impl<T: Pixel> FoldTileAccuMut for TileWithProjectionCoordinates<T> {
 #[cfg(test)]
 mod tests {
     use futures::StreamExt;
+    use geoengine_datatypes::raster::{TileIdx, TileSize};
     use geoengine_datatypes::{
         primitives::{BandSelection, TimeStep},
         raster::{
-            BoundedGrid, GeoTransform, Grid, GridBoundingBox2D, GridShape, GridShape2D,
-            RasterDataType, SpatialGridDefinition, TilingSpecification, TilingStrategy,
+            BoundedGrid, GeoTransform, Grid, GridBoundingBox2D, GridShape, RasterDataType,
+            SpatialGridDefinition, TilingSpecification, TilingStrategy,
         },
         util::test::{TestDefault, assert_eq_two_list_of_tiles_u8},
     };
@@ -568,7 +593,7 @@ mod tests {
         let data = vec![
             RasterTile2D {
                 time: TimeInterval::new_unchecked(0, 5),
-                tile_position: [-1, 0].into(),
+                tile_position: TileIdx::new_y_x(-1, 0),
                 band: 0,
                 global_geo_transform: TestDefault::test_default(),
                 grid_array: Grid::new([2, 2].into(), vec![1_u8, 2, 3, 4])
@@ -579,7 +604,7 @@ mod tests {
             },
             RasterTile2D {
                 time: TimeInterval::new_unchecked(0, 5),
-                tile_position: [-1, 1].into(),
+                tile_position: TileIdx::new_y_x(-1, 1),
                 band: 0,
                 global_geo_transform: TestDefault::test_default(),
                 grid_array: Grid::new([2, 2].into(), vec![7, 8, 9, 10]).unwrap().into(),
@@ -588,7 +613,7 @@ mod tests {
             },
             RasterTile2D {
                 time: TimeInterval::new_unchecked(5, 10),
-                tile_position: [-1, 0].into(),
+                tile_position: TileIdx::new_y_x(-1, 0),
                 band: 0,
                 global_geo_transform: TestDefault::test_default(),
                 grid_array: Grid::new([2, 2].into(), vec![13, 14, 15, 16])
@@ -599,7 +624,7 @@ mod tests {
             },
             RasterTile2D {
                 time: TimeInterval::new_unchecked(5, 10),
-                tile_position: [-1, 1].into(),
+                tile_position: TileIdx::new_y_x(-1, 1),
                 band: 0,
                 global_geo_transform: TestDefault::test_default(),
                 grid_array: Grid::new([2, 2].into(), vec![19, 20, 21, 22])
@@ -621,7 +646,7 @@ mod tests {
             bands: RasterBandDescriptors::new_single_band(),
         };
 
-        let tiling_spec = TilingSpecification::new(GridShape2D::new([2, 2]));
+        let tiling_spec = TilingSpecification::new(TileSize::new_unchecked(2, 2));
 
         let tiling_grid = result_descriptor.tiling_grid_definition(tiling_spec);
         let tiling_strat = tiling_grid.generate_data_tiling_strategy();
@@ -663,6 +688,7 @@ mod tests {
             state: TileReprojectionSubqueryGridInfo {
                 in_spatial_grid: tiling_grid.tiling_spatial_grid_definition(),
                 out_spatial_grid: tiling_grid.tiling_spatial_grid_definition(),
+                poles: PoleBounds::none(),
             },
             _phantom_data: PhantomData,
         };
@@ -691,7 +717,7 @@ mod tests {
 
         let tile = |x: isize, values: Vec<u8>| RasterTile2D {
             time: TimeInterval::new_unchecked(0, 5),
-            tile_position: [-1, x].into(),
+            tile_position: TileIdx::new_y_x(-1, x),
             band: 0,
             global_geo_transform: TestDefault::test_default(),
             grid_array: Grid::new([2, 2].into(), values).unwrap().into(),
@@ -717,7 +743,7 @@ mod tests {
             bands: RasterBandDescriptors::new_single_band(),
         };
 
-        let tiling_spec = TilingSpecification::new(GridShape2D::new([2, 2]));
+        let tiling_spec = TilingSpecification::new(TileSize::new_unchecked(2, 2));
         let tiling_grid = result_descriptor.tiling_grid_definition(tiling_spec);
         let tiling_strat = tiling_grid.generate_data_tiling_strategy();
         let in_spatial_grid = tiling_grid.tiling_spatial_grid_definition();
@@ -762,6 +788,7 @@ mod tests {
             state: TileReprojectionSubqueryGridInfo {
                 in_spatial_grid,
                 out_spatial_grid,
+                poles: PoleBounds::none(),
             },
             _phantom_data: PhantomData,
         };
@@ -806,7 +833,7 @@ mod tests {
     async fn it_reprojects_several_bands() {
         let tile = |x: isize, band: u32, values: Vec<u8>| RasterTile2D {
             time: TimeInterval::new_unchecked(0, 5),
-            tile_position: [-1, x].into(),
+            tile_position: TileIdx::new_y_x(-1, x),
             band,
             global_geo_transform: TestDefault::test_default(),
             grid_array: Grid::new([2, 2].into(), values).unwrap().into(),
@@ -835,7 +862,7 @@ mod tests {
             .unwrap(),
         };
 
-        let tiling_spec = TilingSpecification::new(GridShape2D::new([2, 2]));
+        let tiling_spec = TilingSpecification::new(TileSize::new_unchecked(2, 2));
         let tiling_grid = result_descriptor.tiling_grid_definition(tiling_spec);
         let tiling_strat = tiling_grid.generate_data_tiling_strategy();
 
@@ -874,6 +901,7 @@ mod tests {
             state: TileReprojectionSubqueryGridInfo {
                 in_spatial_grid: tiling_grid.tiling_spatial_grid_definition(),
                 out_spatial_grid: tiling_grid.tiling_spatial_grid_definition(),
+                poles: PoleBounds::none(),
             },
             _phantom_data: PhantomData,
         };
@@ -923,7 +951,7 @@ mod tests {
     async fn it_computes_whole_tiles_for_partial_queries() {
         let tile = |x: isize, values: Vec<u8>| RasterTile2D {
             time: TimeInterval::new_unchecked(0, 5),
-            tile_position: [-1, x].into(),
+            tile_position: TileIdx::new_y_x(-1, x),
             band: 0,
             global_geo_transform: TestDefault::test_default(),
             grid_array: Grid::new([2, 2].into(), values).unwrap().into(),
@@ -943,7 +971,7 @@ mod tests {
             bands: RasterBandDescriptors::new_single_band(),
         };
 
-        let tiling_spec = TilingSpecification::new(GridShape2D::new([2, 2]));
+        let tiling_spec = TilingSpecification::new(TileSize::new_unchecked(2, 2));
         let tiling_grid = result_descriptor.tiling_grid_definition(tiling_spec);
 
         // the output grid is shifted by one pixel, so output column c reads input column c + 1
@@ -952,8 +980,7 @@ mod tests {
             out_geo_transform,
             GridBoundingBox2D::new([-2, 0], [-1, 2]).unwrap(),
         );
-        let out_tiling_strat =
-            TilingStrategy::new(tiling_spec.tile_size_in_pixels, out_geo_transform);
+        let out_tiling_strat = TilingStrategy::new(tiling_spec.tile_size, out_geo_transform);
 
         let exe_ctx = MockExecutionContext::new_with_tiling_spec(tiling_spec);
         let query_ctx = exe_ctx.mock_query_context(TestDefault::test_default());
@@ -991,6 +1018,7 @@ mod tests {
             state: TileReprojectionSubqueryGridInfo {
                 in_spatial_grid: tiling_grid.tiling_spatial_grid_definition(),
                 out_spatial_grid,
+                poles: PoleBounds::none(),
             },
             _phantom_data: PhantomData,
         };
@@ -1014,7 +1042,7 @@ mod tests {
 
         let expected = RasterTile2D {
             time: TimeInterval::new_unchecked(0, 5),
-            tile_position: [-1, 0].into(),
+            tile_position: TileIdx::new_y_x(-1, 0),
             band: 0,
             global_geo_transform: out_geo_transform,
             grid_array: Grid::new([2, 2].into(), vec![2, 5, 4, 7]).unwrap().into(),

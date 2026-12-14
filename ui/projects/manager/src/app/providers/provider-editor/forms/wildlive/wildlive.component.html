@@ -29,7 +29,7 @@
         } @else {
             <p [class]="{disabled: form.disabled}">No authentication set.</p>
         }
-        <button mat-raised-button (click)="connectToWildlivePortal()" [disabled]="form.disabled">
+        <button type="button" mat-raised-button (click)="connectToWildlivePortal()" [disabled]="form.disabled">
             @if (form.get('auth')) {
                 Refresh Wildlive Portal Login
             } @else {

@@ -1,13 +1,13 @@
 <geoengine-panel-header>Rasterization</geoengine-panel-header>
 
-<form [formGroup]="form" (ngSubmit)="$event.preventDefault(); add()">
-    <geoengine-operator-dialog-container [loading]="loading$ | async | valueDefault: false">
+<form [formRoot]="form">
+    <geoengine-operator-dialog-container [loading]="form().submitting()">
         <a mat-icon-button operatorInputIcon href="https://docs.geoengine.io/operators/rasterization.html" target="_blank">
             <mat-icon>help_center</mat-icon>
         </a>
 
         <ng-container operatorInput>
-            <geoengine-layer-selection [types]="inputTypes" formControlName="layer"></geoengine-layer-selection>
+            <geoengine-layer-selection [types]="inputTypes" [formField]="form.layer" />
         </ng-container>
 
         <a mat-icon-button operatorParametersIcon href="https://docs.geoengine.io/operators/rasterization.html" target="_blank">
@@ -15,86 +15,74 @@
         </a>
 
         <ng-container operatorParameters>
-            <div formGroupName="rasterization">
-                <mat-tab-group disablePagination [selectedIndex]="selected.value" (selectedIndexChange)="selected.setValue($event)">
-                    <mat-tab label="Grid">
-                        <ng-container *ngTemplateOutlet="gridTemplate"></ng-container>
-                    </mat-tab>
-                    <mat-tab label="Density">
-                        <ng-container *ngTemplateOutlet="densityTemplate"></ng-container>
-                    </mat-tab>
-                </mat-tab-group>
-
-                <ng-template #gridTemplate>
+            <mat-tab-group
+                disablePagination
+                [selectedIndex]="rasterizations.indexOf(model().rasterization)"
+                (selectedIndexChange)="selectRasterization($event)"
+            >
+                <mat-tab label="Grid">
                     <label id="radio-group-label" class="labelRadioGroup">Size mode:</label>
-                    <mat-radio-group formControlName="gridSizeMode" aria-labelledby="radio-group-label">
+                    <mat-radio-group [formField]="form.grid.gridSizeMode" aria-labelledby="radio-group-label">
                         <mat-radio-button value="fixed">Fixed</mat-radio-button>
                         <mat-radio-button value="relative">Relative</mat-radio-button>
                     </mat-radio-group>
-                    <div formGroupName="resolution" class="groupInRow">
+                    <div class="groupInRow">
                         <mat-form-field appearance="fill">
                             <mat-label>Resolution (x)</mat-label>
-                            <input matInput type="number" formControlName="resX" />
-                            @if (form.getError('valueNotLarger', 'rasterization.resolution.resX'); as error) {
+                            <input matInput type="number" [formField]="form.grid.resX" />
+                            @if (form.grid.resX().invalid()) {
                                 <mat-hint class="error"> The value must be greater than zero. </mat-hint>
                             }
                         </mat-form-field>
                         <mat-form-field appearance="fill">
                             <mat-label>Resolution (y)</mat-label>
-                            <input matInput type="number" formControlName="resY" />
-                            @if (form.getError('valueNotLarger', 'rasterization.resolution.resY'); as error) {
+                            <input matInput type="number" [formField]="form.grid.resY" />
+                            @if (form.grid.resY().invalid()) {
                                 <mat-hint class="error"> The value must be greater than zero. </mat-hint>
                             }
                         </mat-form-field>
                     </div>
-                    <div formGroupName="origin" class="groupInRow">
+                    <div class="groupInRow">
                         <mat-form-field appearance="fill">
                             <mat-label>Origin (x)</mat-label>
-                            <input matInput type="number" formControlName="originX" />
+                            <input matInput type="number" [formField]="form.grid.originX" />
                         </mat-form-field>
                         <mat-form-field appearance="fill">
                             <mat-label>Origin (y)</mat-label>
-                            <input matInput type="number" formControlName="originY" />
+                            <input matInput type="number" [formField]="form.grid.originY" />
                         </mat-form-field>
                     </div>
-                </ng-template>
-                <ng-template #densityTemplate>
-                    @if (selected.value === 1) {
-                        <div class="groupInRow">
-                            <mat-form-field appearance="fill" class="densityContainer">
-                                <mat-label>Cutoff</mat-label>
-                                <input matInput type="number" formControlName="cutoff" />
-                                @if (form.getError('valueNotInRange', 'rasterization.cutoff'); as error) {
-                                    <mat-hint class="error"> The value must be in [0, 1). </mat-hint>
-                                }
-                            </mat-form-field>
-                            <mat-form-field appearance="fill" class="densityContainer">
-                                <mat-label>Stddev</mat-label>
-                                <input matInput type="number" formControlName="stddev" />
-                                @if (form.getError('valueNotLarger', 'rasterization.stddev'); as error) {
-                                    <mat-hint class="error"> The value must be greater than zero. </mat-hint>
-                                }
-                            </mat-form-field>
-                        </div>
-                    }
-                </ng-template>
-            </div>
+                </mat-tab>
+                <mat-tab label="Density">
+                    <div class="groupInRow">
+                        <mat-form-field appearance="fill" class="densityContainer">
+                            <mat-label>Cutoff</mat-label>
+                            <input matInput type="number" [formField]="form.density.cutoff" />
+                            @if (form.density.cutoff().invalid()) {
+                                <mat-hint class="error"> The value must be in [0, 1). </mat-hint>
+                            }
+                        </mat-form-field>
+                        <mat-form-field appearance="fill" class="densityContainer">
+                            <mat-label>Stddev</mat-label>
+                            <input matInput type="number" [formField]="form.density.stddev" />
+                            @if (form.density.stddev().invalid()) {
+                                <mat-hint class="error"> The value must be greater than zero. </mat-hint>
+                            }
+                        </mat-form-field>
+                    </div>
+                </mat-tab>
+            </mat-tab-group>
         </ng-container>
         <ng-container layerSpecification>
-            <geoengine-operator-output-name formControlName="name">
-                @if (form.controls.name.errors?.required || form.controls.name.errors?.onlyWhitespace) {
+            <geoengine-operator-output-name [formField]="form.name">
+                @if (form.name().invalid()) {
                     <mat-hint align="end" class="error"> The name must be non-empty. </mat-hint>
                 }
             </geoengine-operator-output-name>
-            <geoengine-symbology-creator
-                #symbologyCreator
-                [enableCopyInputSymbology]="false"
-                [opacity]="0.8"
-                [colorMapName]="'inferno'"
-            ></geoengine-symbology-creator>
+            <geoengine-symbology-creator #symbologyCreator [enableCopyInputSymbology]="false" [opacity]="0.8" [colorMapName]="'inferno'" />
         </ng-container>
         <ng-container actions>
-            <button type="submit" mat-flat-button [disabled]="form.invalid || symbologyCreator.form.invalid || (loading$ | async)">
+            <button type="submit" mat-flat-button [disabled]="form().invalid() || symbologyCreator.invalid() || form().submitting()">
                 Create
             </button>
         </ng-container>

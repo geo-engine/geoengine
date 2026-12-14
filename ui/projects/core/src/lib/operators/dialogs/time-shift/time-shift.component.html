@@ -1,13 +1,13 @@
 <geoengine-panel-header>Time Shift</geoengine-panel-header>
 
-<form [formGroup]="form" (ngSubmit)="add()">
-    <geoengine-operator-dialog-container [loading]="loading$ | async | valueDefault: false">
+<form [formRoot]="form">
+    <geoengine-operator-dialog-container [loading]="form().submitting()">
         <a mat-icon-button operatorInputIcon href="https://docs.geoengine.io/operators/timeshift.html" target="_blank">
             <mat-icon>help_center</mat-icon>
         </a>
 
         <ng-container operatorInput>
-            <geoengine-layer-selection [types]="inputTypes" formControlName="source"></geoengine-layer-selection>
+            <geoengine-layer-selection [types]="inputTypes" [formField]="form.source" />
         </ng-container>
 
         <a mat-icon-button operatorParametersIcon href="https://docs.geoengine.io/operators/timeshift.html" target="_blank">
@@ -17,16 +17,16 @@
         <ng-container operatorParameters>
             <mat-form-field>
                 <mat-label>Time Shift Type</mat-label>
-                <mat-select formControlName="type" (valueChange)="changeShiftType($event)">
+                <mat-select [formField]="form.type">
                     <mat-option [value]="'relative'">Relative</mat-option>
                     <mat-option [value]="'absolute'">Absolute</mat-option>
                 </mat-select>
             </mat-form-field>
 
-            @if (form.controls.type.value === 'relative') {
+            @if (!form.value().hidden()) {
                 <mat-form-field>
                     <mat-label>Time Granularity</mat-label>
-                    <mat-select formControlName="granularity">
+                    <mat-select [formField]="form.granularity">
                         @for (granularity of timeGranularityOptions; track granularity) {
                             <mat-option [value]="granularity">{{ granularity }}</mat-option>
                         }
@@ -34,24 +34,21 @@
                 </mat-form-field>
                 <mat-form-field>
                     <mat-label>Step Size</mat-label>
-                    <input matInput type="number" step="1" formControlName="value" />
-                    @if (form.controls.value.errors?.valueIsZero) {
-                        <mat-hint align="end" class="error"> The step size must not be zero. </mat-hint>
-                    }
-                    @if (form.controls.value.errors?.pattern) {
-                        <mat-hint align="end" class="error"> The step size must be an integer. </mat-hint>
+                    <input matInput type="number" step="1" [formField]="form.value" />
+                    @for (error of form.value().errors(); track error.kind) {
+                        <mat-hint align="end" class="error">{{ error.message }}</mat-hint>
                     }
                 </mat-form-field>
             }
 
-            @if (form.controls.type.value === 'absolute') {
-                <ng-container formGroupName="timeInterval">
+            @if (!form.timeInterval().hidden()) {
+                <ng-container>
                     <h5>Start</h5>
-                    <geoengine-time-input formControlName="start"></geoengine-time-input>
+                    <geoengine-time-input [formField]="form.timeInterval.start" />
                     <h5>End</h5>
-                    <mat-slide-toggle #timeAsPoint formControlName="timeAsPoint">same as start</mat-slide-toggle>
-                    <geoengine-time-input [isDisabled]="timeAsPoint.checked" formControlName="end"></geoengine-time-input>
-                    @if (form.controls.timeInterval.errors?.valid) {
+                    <mat-slide-toggle [formField]="form.timeInterval.timeAsPoint">same as start</mat-slide-toggle>
+                    <geoengine-time-input [isDisabled]="model().timeInterval.timeAsPoint" [formField]="form.timeInterval.end" />
+                    @if (form.timeInterval().invalid()) {
                         <mat-hint align="end" class="error"> The start must be before the end. </mat-hint>
                     }
                 </ng-container>
@@ -59,18 +56,15 @@
         </ng-container>
 
         <ng-container layerSpecification>
-            <geoengine-operator-output-name
-                formControlName="name"
-                [suggestion]="'Time Shift of ' + (form.controls.source.valueChanges | async)?.name"
-            >
-                @if (form.controls.name.errors?.required || form.controls.name.errors?.onlyWhitespace) {
+            <geoengine-operator-output-name [formField]="form.name" [suggestion]="nameSuggestion()">
+                @if (form.name().invalid()) {
                     <mat-hint align="end" class="error"> The name must be non-empty. </mat-hint>
                 }
             </geoengine-operator-output-name>
         </ng-container>
 
         <ng-container actions>
-            <button type="submit" mat-flat-button [disabled]="(disallowSubmit | async) || (loading$ | async)">Create</button>
+            <button type="submit" mat-flat-button [disabled]="form().invalid() || form().submitting()">Create</button>
         </ng-container>
     </geoengine-operator-dialog-container>
 </form>

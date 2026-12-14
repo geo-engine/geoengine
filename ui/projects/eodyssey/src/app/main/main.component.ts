@@ -2,13 +2,13 @@ import {A11yModule} from '@angular/cdk/a11y';
 import {
     ChangeDetectionStrategy,
     Component,
-    ElementRef,
     DestroyRef,
     afterRenderEffect,
     afterNextRender,
     booleanAttribute,
     computed,
     effect,
+    untracked,
     inject,
     Injector,
     input,
@@ -16,36 +16,42 @@ import {
     signal,
     viewChild,
 } from '@angular/core';
-import {toSignal} from '@angular/core/rxjs-interop';
 import {MatButtonModule} from '@angular/material/button';
 import {MatButtonToggleModule} from '@angular/material/button-toggle';
 import {MatIconModule} from '@angular/material/icon';
+import {MatListModule} from '@angular/material/list';
+import {MatMenuModule} from '@angular/material/menu';
+import {MatProgressBarModule} from '@angular/material/progress-bar';
 import {MatRadioModule} from '@angular/material/radio';
-import {MatSidenavModule} from '@angular/material/sidenav';
-import {MatToolbar, MatToolbarModule} from '@angular/material/toolbar';
+import {MatToolbarModule} from '@angular/material/toolbar';
 import {MatTooltipModule} from '@angular/material/tooltip';
 import {isActive, Router, RouterModule} from '@angular/router';
 import {unByKey} from 'ol/Observable';
 import {Layer, LayersService, Time, UserService, UUID} from '@geoengine/common';
 import {
     FootprintsService,
-    ProjectService,
     MapService,
     MapContainerComponent,
-    CoreModule,
+    OidcComponent,
+    OlOgcApiMapTileLayerComponent,
     ReadStatusService,
     SpatialReferenceService,
     TMSId,
     WGS_84,
+    mapImageDownload,
+    mapImageFilename,
+    whenDefined,
 } from '@geoengine/core';
 import {AppConfig} from '../app-config.service';
 import {viewportOutsideCoverage} from '../layers/coverage';
 import type {MapViewport} from '../layers/coverage';
 import {formatDate} from '../layers/format-date';
 import {EOdysseyLayerService} from '../layers/layers.service';
+import {MapStateService} from '../map-state.service';
 import {mapExtentMaxResolution, zoomBelowResolution} from './map-extent';
 import {addCitationToMapImage} from './map-image-export';
 import {MeasureDirective, MeasurementType} from './measure.directive';
+import {formatUrlDate, parseUrlDate} from './url-date';
 
 @Component({
     selector: 'geoengine-main',
@@ -54,28 +60,27 @@ import {MeasureDirective, MeasurementType} from './measure.directive';
     changeDetection: ChangeDetectionStrategy.OnPush,
     imports: [
         A11yModule,
-        CoreModule,
         MapContainerComponent,
         MatButtonModule,
         MatButtonToggleModule,
         MatIconModule,
+        MatListModule,
+        MatMenuModule,
+        MatProgressBarModule,
         MatRadioModule,
-        MatSidenavModule,
         MatToolbarModule,
         MatTooltipModule,
         MeasureDirective,
+        OidcComponent,
+        OlOgcApiMapTileLayerComponent,
         RouterModule,
     ],
-    host: {
-        // eslint-disable-next-line @typescript-eslint/naming-convention
-        '(window:resize)': 'onResize()',
-    },
 })
 export class MainComponent {
     readonly config = inject(AppConfig);
     private readonly injector = inject(Injector);
     private readonly footprintsService = inject(FootprintsService);
-    readonly projectService = inject(ProjectService);
+    readonly mapState = inject(MapStateService);
     readonly userService = inject(UserService);
     private readonly mapService = inject(MapService);
     private readonly router = inject(Router);
@@ -84,24 +89,26 @@ export class MainComponent {
 
     private readonly spatialReferenceService = inject(SpatialReferenceService);
 
-    readonly topToolbar = viewChild.required<MatToolbar, ElementRef<HTMLElement>>('topToolbar', {read: ElementRef});
     readonly mapComponent = viewChild.required(MapContainerComponent);
 
     readonly layersReverse = signal<Array<Layer>>([]);
 
-    readonly totalHeight = signal(window.innerHeight);
-    readonly topToolbarHeight = signal(64);
-    readonly middleContainerHeight = computed(() => this.totalHeight() - this.topToolbarHeight());
+    readonly sessionToken = this.userService.sessionToken;
+    readonly isGuestUser = this.userService.isGuestUser;
 
-    readonly sessionToken = toSignal(this.userService.getSessionTokenStream());
-    readonly isGuestUser = toSignal(this.userService.isGuestUserStream(), {initialValue: true});
-
-    readonly spatialReference = toSignal(this.projectService.getSpatialReferenceStream());
-    readonly currentTime = toSignal(this.projectService.getTimeStream());
+    readonly spatialReference = this.mapState.spatialReference;
+    readonly currentTime = this.mapState.time;
     /** The date of the imagery, which waits until picking dates has rested, see `FootprintsService.requestTime`. */
     readonly imageryTime = this.footprintsService.requestTime;
     /** A date is picked whose imagery waits: no tiles of the date before load meanwhile, see `imageryTime`. */
     readonly imageryTimePending = this.footprintsService.requestTimePending;
+
+    /** The day of the router's `date` query parameter, e.g. `2026-04-08`, which the URL keeps in step with the selected date */
+    readonly date = input<string>();
+    /** The data source of the router's `source` query parameter, selected at the start and kept in step like `date` */
+    readonly source = input<string>();
+    /** The visualization preset of the router's `preset` query parameter, selected at the start and kept in step like `date` */
+    readonly preset = input<string>();
 
     // Temporary comparison controls, enabled by the router's `debug` query parameter.
     readonly debug = input(false, {transform: booleanAttribute});
@@ -174,7 +181,7 @@ export class MainComponent {
                 // the date of the previous source, whose time step may differ: as a day, with its time if it has one
                 action: {
                     label: `Back to ${formatDate(moved.from.start.valueOf(), moved.from.start.valueOf() % 86_400_000 ? 'minute' : undefined)}`,
-                    run: (): void => void this.moveBack(),
+                    run: (): void => this.moveBack(),
                 },
                 close: (): void => this.eodysseyLayerService.dateMoved.set(undefined),
             };
@@ -205,7 +212,7 @@ export class MainComponent {
                 icon: 'event_busy',
                 title: `${source} has no data ${outside.direction === 1 ? 'after' : 'before'} ${date}`,
                 detail: 'Not here, and nowhere else on this date.',
-                action: {label: `Show ${date}`, run: (): void => void this.projectService.setTime(new Time(outside.step.time.start))},
+                action: {label: `Show ${date}`, run: (): void => this.mapState.setTime(new Time(outside.step.time.start))},
             };
         }
         // the dates of this view already tell, so zooming in would show nothing
@@ -218,7 +225,7 @@ export class MainComponent {
                 detail: 'Moving the map may show scenes of this date.',
                 action: nearest && {
                     label: `Nearest date: ${formatDate(nearest.start.valueOf(), unit)}`,
-                    run: (): void => void this.projectService.setTime(nearest),
+                    run: (): void => this.mapState.setTime(nearest),
                 },
             };
         }
@@ -274,9 +281,10 @@ export class MainComponent {
 
     readonly MeasurementType = MeasurementType;
 
-    readonly mapImageLoading = signal(false);
+    readonly mapImage = mapImageDownload();
 
     constructor() {
+        this.syncWithUrl();
         // imagery and footprints wait until panning, zooming and picking a date have rested; the other apps load at once
         this.mapService.requestDebounceMs.set(this.config.DELAYS.MAP_REQUEST_DEBOUNCE);
         this.destroyRef.onDestroy(() => this.mapService.requestDebounceMs.set(0));
@@ -353,11 +361,6 @@ export class MainComponent {
                 );
 
                 this.zoomToGermany();
-
-                this.onToolbarResize();
-                const topToolbarObserver = new ResizeObserver(() => this.onToolbarResize());
-                topToolbarObserver.observe(this.topToolbar().nativeElement);
-                this.destroyRef.onDestroy(() => topToolbarObserver.disconnect());
             },
         });
     }
@@ -368,26 +371,18 @@ export class MainComponent {
      * reprojected into the map's projection before fitting the view.
      */
     private zoomToGermany(): void {
-        this.projectService.getSpatialReferenceOnce().subscribe((projection) => {
-            const extent = this.spatialReferenceService.reprojectExtent(
-                this.config.DEFAULTS.FOCUS_EXTENT,
-                WGS_84.spatialReference,
-                projection,
-            );
-            this.mapService.zoomTo(extent);
-        });
+        whenDefined(
+            this.spatialReference,
+            (projection) =>
+                this.mapService.zoomTo(
+                    this.spatialReferenceService.reprojectExtent(this.config.DEFAULTS.FOCUS_EXTENT, WGS_84.spatialReference, projection),
+                ),
+            {injector: this.injector},
+        );
     }
 
     onTileLoading(loading: boolean): void {
         this.tileLoading.set(loading);
-    }
-
-    onResize(): void {
-        this.totalHeight.set(window.innerHeight);
-    }
-
-    onToolbarResize(): void {
-        this.topToolbarHeight.set(this.topToolbar().nativeElement.offsetHeight);
     }
 
     idFromLayer(index: number, layer: Layer): string {
@@ -398,29 +393,14 @@ export class MainComponent {
      * Downloads the current map view as an image.
      */
     async downloadMapImage(): Promise<void> {
-        if (this.mapImageLoading()) return;
-
         // the date of the imagery on the map, which waits for a picked date, see `imageryTime`
-        const [currentDate] = (this.imageryTime()?.toString() ?? new Date().toISOString()).split('T');
-        const currentLayer = this.layersReverse().at(-1)?.name ?? 'eodyssey-map';
-        const citation = replaceCitationPlaceholders(
-            this.eodysseyLayerService.appliedDataSource()?.citation ?? '',
-            this.imageryTime() ?? new Date(),
+        const time = this.imageryTime();
+        const citation = replaceCitationPlaceholders(this.eodysseyLayerService.appliedDataSource()?.citation ?? '', time ?? new Date());
+        const filename = mapImageFilename(time?.toString(), this.layersReverse().at(-1)?.name, 'eodyssey-map');
+
+        await this.mapImage.download(this.mapComponent(), filename, (mapImage) =>
+            addCitationToMapImage(mapImage, citation, this.config.BRANDING.LOGO_ALT_URL),
         );
-
-        this.mapImageLoading.set(true);
-
-        try {
-            const mapImage = await this.mapComponent().mapAsImage();
-            const mapImageWithCitation = await addCitationToMapImage(mapImage, citation);
-            const link = document.createElement('a');
-            link.href = mapImageWithCitation;
-            link.download = `${currentDate}_${currentLayer.replace(/[^\p{L}\p{N}._-]+/gu, '_')}.png`;
-            link.click();
-            link.remove();
-        } finally {
-            this.mapImageLoading.set(false);
-        }
     }
 
     /** The loaded date with scenes nearest to the selected one, the later one of two as near. */
@@ -443,12 +423,59 @@ export class MainComponent {
         else this.mapComponent().zoomIn();
     }
 
+    /**
+     * Selects the day, data source and preset of the URL at the start, and keeps the URL at what the map shows (without new
+     * history entries), so that a reload or a shared link shows the same.
+     *
+     * The app reads the URL only at the start: afterwards the URL follows the selection, and a change of the URL from
+     * outside the app (e.g. typed in the address bar) loads the app anew.
+     */
+    private syncWithUrl(): void {
+        const startSelection = effect(() => {
+            const time = parseUrlDate(this.date());
+            const selection = {source: this.source(), preset: this.preset()};
+            untracked(() => {
+                if (time) this.mapState.setTime(time);
+                this.eodysseyLayerService.requestStartSelection(selection);
+            });
+            startSelection.destroy();
+        });
+        // one navigation for all parameters, since a navigation cancels the one still running before it
+        effect(() => {
+            // a navigation of the app, e.g. to sign in, must not be cancelled; this effect runs again once it ends
+            if (this.router.currentNavigation()) return;
+            const queryParams = {date: formatUrlDate(this.mapState.time()), ...this.visualizationQueryParams()};
+            untracked(() => {
+                // the URL itself, since the inputs of the router only follow it
+                const current = this.router.parseUrl(this.router.url).queryParamMap;
+                const changed = Object.entries(queryParams).some(([key, value]) => value !== undefined && value !== current.get(key));
+                if (!changed) return;
+                void this.router.navigate([], {queryParams, queryParamsHandling: 'merge', replaceUrl: true});
+            });
+        });
+    }
+
+    /**
+     * The `source` and `preset` query parameters of what the map shows: `null` removes the preset of a hidden visualization.
+     * Both are left out (`undefined`) while the visualization loads, so that the start selection of the URL stays in it.
+     */
+    private visualizationQueryParams(): {source?: string; preset?: string | null} {
+        const layers = this.eodysseyLayerService;
+        if (layers.shown() === 'none') {
+            const source = layers.selectedDataSource()?.key;
+            return source ? {source, preset: null} : {};
+        }
+        const source = layers.appliedDataSource()?.key;
+        const preset = layers.appliedPresetKey();
+        return source && preset ? {source, preset} : {};
+    }
+
     /** Selects the date again that a newly selected data source moved, see `mapNotice`. */
-    private async moveBack(): Promise<void> {
+    private moveBack(): void {
         const moved = this.eodysseyLayerService.dateMoved();
         if (!moved) return;
         this.eodysseyLayerService.dateMoved.set(undefined);
-        await this.projectService.setTime(moved.from);
+        this.mapState.setTime(moved.from);
     }
 }
 

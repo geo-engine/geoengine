@@ -2,10 +2,10 @@
 
 <cdk-virtual-scroll-viewport [itemSize]="itemSizePx" (scrolledIndexChange)="onScrolledIndexChange($event)">
     <mat-nav-list>
-        <geoengine-dataset *cdkVirtualFor="let dataset of datasetSource; trackBy: trackById" [dataset]="dataset"></geoengine-dataset>
+        <geoengine-dataset *cdkVirtualFor="let dataset of datasets.items(); trackBy: trackById" [dataset]="dataset" />
     </mat-nav-list>
 
-    @if (datasetSource?.loading$ | async) {
-        <mat-spinner [diameter]="loadingSpinnerDiameterPx"></mat-spinner>
+    @if (datasets.isLoading()) {
+        <mat-spinner [diameter]="loadingSpinnerDiameterPx" />
     }
 </cdk-virtual-scroll-viewport>

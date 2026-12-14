@@ -106,7 +106,7 @@ pub(crate) async fn add_ml_model<C: ApplicationContext>(
     // Check that the in/out shapes are ok
     check_model_shape(
         &ml_model_metadata.metadata,
-        exe_context.tiling_specification().tile_size_in_pixels,
+        exe_context.tiling_specification().tile_size.grid_shape(),
     )?;
     // pushes the model to the inference worker, which checks that it can run it,
     // and checks the model's inputs and outputs against the metadata

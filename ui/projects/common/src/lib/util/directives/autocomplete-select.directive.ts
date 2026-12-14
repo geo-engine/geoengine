@@ -1,54 +1,25 @@
-import {Directive, OnChanges, OnDestroy, SimpleChanges, input} from '@angular/core';
-import {FormControl} from '@angular/forms';
-import {Observable, ReplaySubject, Subscription} from 'rxjs';
+import {Directive, computed, input, signal} from '@angular/core';
 
 @Directive({
     selector: '[geoengineAutocompleteSelect]',
     exportAs: 'geoengineAutocompleteSelect',
 })
-export class AutocompleteSelectDirective<T> implements OnChanges, OnDestroy {
+export class AutocompleteSelectDirective<T> {
     readonly allValues = input<Array<T>>([], {alias: 'geoengineAutocompleteSelectAllValues'});
     readonly searchPredicate = input<AutocompleteSelectPredicateFunction<T>>(DEFAULT_PREDICATE_FN, {
         alias: 'geoengineAutocompleteSelectSearchPredicate',
     });
 
-    readonly filterFormControl = new FormControl<string>('', {nonNullable: true});
-    readonly _filteredValues = new ReplaySubject<Array<T>>();
+    /** The search term */
+    readonly filter = signal('');
 
-    private filterFormSubscription: Subscription;
-
-    constructor() {
-        this.filterFormSubscription = this.filterFormControl.valueChanges.subscribe((_value: string) => {
-            this.applyFilter();
-        });
-    }
-
-    ngOnChanges(changes: SimpleChanges): void {
-        if (changes.allValues || changes.compareWith || changes.searchPredicate) {
-            this.applyFilter();
-        }
-    }
-
-    ngOnDestroy(): void {
-        this.filterFormSubscription?.unsubscribe();
-    }
-
-    get filteredValues(): Observable<Array<T>> {
-        return this._filteredValues;
-    }
-
-    protected applyFilter(): void {
-        let searchTerm = this.filterFormControl.value;
-
-        let filteredValues = this.allValues();
-
-        if (searchTerm) {
-            searchTerm = searchTerm.toLowerCase();
-            filteredValues = filteredValues.filter((value: T) => this.searchPredicate()(searchTerm, value));
-        }
-
-        this._filteredValues.next(filteredValues);
-    }
+    readonly filteredValues = computed(() => {
+        const searchTerm = this.filter().toLowerCase();
+        const allValues = this.allValues();
+        if (!searchTerm) return allValues;
+        const searchPredicate = this.searchPredicate();
+        return allValues.filter((value: T) => searchPredicate(searchTerm, value));
+    });
 }
 
 export type AutocompleteSelectPredicateFunction<T> = (filter: string, element: T) => boolean;

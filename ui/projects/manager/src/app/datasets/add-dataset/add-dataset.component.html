@@ -47,7 +47,7 @@
                         <mat-form-field appearance="fill">
                             <mat-label>Volume</mat-label>
                             <mat-select formControlName="volumeName">
-                                @for (volume of volumes$ | async; track volume) {
+                                @for (volume of volumes(); track volume) {
                                     <mat-option [value]="volume.name">
                                         {{ volume.name }}
                                     </mat-option>
@@ -72,20 +72,17 @@
 
                 @switch (form.controls.dataType.value) {
                     @case (DataTypes.Raster) {
-                        <geoengine-manager-gdal-metadata-list [dataPath]="dataPath()"></geoengine-manager-gdal-metadata-list>
+                        <geoengine-manager-gdal-metadata-list [dataPath]="dataPath()" />
                     }
                     @case (DataTypes.Vector) {
-                        <geoengine-ogr-dataset
-                            [uploadId]="form.controls.uploadId.value"
-                            [volumeName]="form.controls.volumeName.value"
-                        ></geoengine-ogr-dataset>
+                        <geoengine-ogr-dataset [uploadId]="form.controls.uploadId.value" [volumeName]="form.controls.volumeName.value" />
                     }
                 }
             </mat-card-content>
         </mat-card>
 
         <div class="actions">
-            <button mat-flat-button [disabled]="isCreateDisabled()" (click)="createDataset()">Create dataset</button>
+            <button type="submit" mat-flat-button [disabled]="isCreateDisabled()" (click)="createDataset()">Create dataset</button>
         </div>
     </form>
 </div>
