@@ -252,10 +252,11 @@ impl Host {
     }
 
     /// Sends `request`, which holds `connection`, and sends it again in its turn as long as the
-    /// host rate limits it and the retries allow.
+    /// host rate limits it, the retries allow and `wanted` says that somebody waits for it.
     pub async fn send<T, F>(
         &self,
         mut connection: Option<OwnedSemaphorePermit>,
+        wanted: impl Fn() -> bool,
         mut request: impl FnMut() -> F,
     ) -> Result<T>
     where
@@ -288,9 +289,9 @@ impl Host {
                 at: std::time::Instant::now(),
                 retry_in,
             }));
-            match self.connection(|| true, Some(deadline)).await {
+            match self.connection(&wanted, Some(deadline)).await {
                 Ok(again) => connection = again,
-                // its turn would come too late
+                // its turn would come too late, or nobody waits for it any more
                 Err(_) => return result,
             }
         }
@@ -423,14 +424,18 @@ mod tests {
         let mut sent = 0;
         let started = Instant::now();
         let result: Result<()> = host
-            .send(None, || {
-                sent += 1;
-                // without pacing the requests come back at once and time never passes
-                assert!(sent <= 50, "resent without a pause");
-                // as `ToldClient` does with `Retry-After: 0`
-                host.told_to_wait(Duration::ZERO);
-                async { rate_limited() }
-            })
+            .send(
+                None,
+                || true,
+                || {
+                    sent += 1;
+                    // without pacing the requests come back at once and time never passes
+                    assert!(sent <= 50, "resent without a pause");
+                    // as `ToldClient` does with `Retry-After: 0`
+                    host.told_to_wait(Duration::ZERO);
+                    async { rate_limited() }
+                },
+            )
             .await;
         assert!(result.is_err());
         // 100 ms doubling up to 1.6 s: 1 + 5 + 36 requests in 60 s, and none resent at once

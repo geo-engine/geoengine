@@ -772,6 +772,48 @@ async fn it_sends_a_read_before_the_downloads_of_dropped_reads() {
     );
 }
 
+/// A download that was rate limited and whose read was then dropped takes no turn for its retry:
+/// a read after it is sent at that turn, and the dropped download sends nothing more.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn it_takes_no_turn_for_a_download_nobody_waits_for_after_a_rate_limit() {
+    use crate::test_server::RateLimit;
+    use std::num::NonZeroU32;
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("a.bin"), content(64 * 1024, 0)).unwrap();
+    // one request at once, the next one 50 ms later: the open takes it, the first read is limited
+    let limit = RateLimit {
+        requests: NonZeroU32::new(20).unwrap(),
+        per: Duration::from_secs(1),
+        burst: NonZeroU32::MIN,
+    };
+    let server = RangeServer::start_rate_limited(dir.path().into(), Duration::ZERO, limit);
+    let mut config = config();
+    config.retries.max = 0;
+    config.retries.rate_limit_pause = Duration::from_millis(300);
+    let source = Arc::new(ByteSource::new(config));
+    let location = location(&server, "a.bin");
+    let mut rate_limits = source.rate_limits(&location);
+    let file = source.open(&location, FETCH).await.unwrap();
+
+    let dropped = {
+        let (source, file) = (source.clone(), file.clone());
+        tokio::spawn(async move { source.read(&file, &[2 * KIB..3 * KIB]).await.map(|_| ()) })
+    };
+    // the read was limited, and waits for its next turn
+    rate_limits.changed().await.unwrap();
+    assert_eq!(server.requests_answered_with_429(), 1);
+    dropped.abort();
+    let sent = || server.gets() + server.requests_answered_with_429();
+    let before = sent();
+    let started = Instant::now();
+    source.read(&file, &[40 * KIB..41 * KIB]).await.unwrap();
+    let took = started.elapsed();
+    // its turn comes 300 ms after the rate limit, the dropped download's turn would take one more
+    assert!(took < Duration::from_millis(450), "{took:?}");
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert_eq!(sent() - before, 1, "only the live read's request");
+}
+
 /// A request that stays rate limited fails once its time is over, as a rate limit. This also
 /// pins the text of `object_store`'s errors that [`Error::rate_limit_status`] reads.
 #[tokio::test]

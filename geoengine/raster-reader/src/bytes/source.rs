@@ -752,7 +752,7 @@ impl FirstRequest {
                 drop(budget);
                 Ok::<_, Error>((version, bytes))
             };
-            self.host.send(connection, request).await
+            self.host.send(connection, || true, request).await
         }
         .instrument(span)
         .await?;

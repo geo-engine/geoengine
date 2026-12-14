@@ -123,14 +123,18 @@ impl DownloadJob {
         };
         let store = self.store?;
         let waiting = Instant::now();
-        // a read may still join it while it waits; no turn once no read waits for it
+        // a read may still join it while it waits; no turn once no read waits for it. Once sent,
+        // it is held among the sent downloads: a retry after a rate limit is wanted while a read
+        // holds it besides that
         let wanted = || {
             self.in_flight.get(&self.file).is_some_and(|downloads| {
                 let waiting = downloads.waiting.get(&self.id);
+                let sent = downloads.sent.get(&self.id);
                 waiting.is_some_and(|waiting| waiting.download.upgrade().is_some())
+                    || sent.is_some_and(|sent| sent.strong_count().is_some_and(|n| n > 1))
             })
         };
-        let connection = self.host.connection(wanted, None).await;
+        let connection = self.host.connection(&wanted, None).await;
         // with the connection, the request is fixed: it leaves the waiting downloads
         let claimed = connection.as_ref().ok().and_then(|_| {
             self.in_flight
@@ -185,7 +189,7 @@ impl DownloadJob {
                 Ok((budget, bytes))
             }
         };
-        let (_budget, bytes) = self.host.send(connection, request).await?;
+        let (_budget, bytes) = self.host.send(connection, &wanted, request).await?;
 
         for index in keys {
             let from = to_usize(index * self.chunk_size - range.start).min(bytes.len());
