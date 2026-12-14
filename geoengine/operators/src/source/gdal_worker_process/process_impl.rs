@@ -108,15 +108,13 @@ pub struct ChildProcessGuard {
     child: std::process::Child,
 }
 
-#[cfg(test)]
 impl ChildProcessGuard {
     /// Wraps an already-running child in a guard. For unit tests only.
+    #[cfg(test)]
     pub(crate) fn from_child(child: std::process::Child) -> Self {
         Self { child }
     }
-}
 
-impl ChildProcessGuard {
     /// Waits up to `timeout` for the child to exit on its own, so the guard only kills a stuck child.
     /// Blocks the calling thread.
     pub fn wait_for_exit(&mut self, timeout: Duration) {
