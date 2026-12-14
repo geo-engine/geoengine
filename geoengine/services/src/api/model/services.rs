@@ -1685,6 +1685,9 @@ pub struct Layer {
     #[serde(default)]
     pub properties: Vec<Property>,
     /// metadata used for loading the data
+    ///
+    /// The key `bind.{name}` declares the layer parameter `name`, e.g. `bind.maxCloudCover`.
+    /// Its value is a JSON array of the names of the data whose sources take the parameter's value.
     #[serde(default)]
     pub metadata: HashMap<String, String>,
 }

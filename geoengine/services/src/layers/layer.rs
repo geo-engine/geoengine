@@ -1,10 +1,14 @@
 use super::listing::LayerCollectionId;
 use crate::config::{LayerService, get_config_element};
+use crate::processing_graphs::bind::{
+    BindError, Binding, InvalidParameterDeclarationSnafu, UndeclaredParameterSnafu, bind,
+};
 use crate::processing_graphs::processing_graph::ProcessingGraph;
 use crate::projects::Symbology;
-use geoengine_datatypes::dataset::{DataProviderId, LayerId};
+use geoengine_datatypes::dataset::{DataProviderId, LayerId, NamedData};
 use geoengine_macros::type_tag;
 use serde::{Deserialize, Serialize};
+use snafu::OptionExt;
 use std::borrow::Cow;
 use std::collections::HashMap;
 use utoipa::openapi::ArrayBuilder;
@@ -42,6 +46,81 @@ pub struct Layer {
     /// metadata used for loading the data
     #[serde(default)]
     pub metadata: HashMap<String, String>,
+}
+
+/// The prefix of the metadata keys with which a layer declares a parameter, e.g.,
+/// `bind.maxCloudCover` for the parameter `maxCloudCover`.
+///
+/// The value is a JSON array of the names of the data whose sources take the parameter's value,
+/// e.g., ``["_:<provider id>:`dataset/epsg32632_u16_10`"]``.
+pub const PARAMETER_DECLARATION_PREFIX: &str = "bind.";
+
+impl Layer {
+    /// The data of the sources that take the value of the parameter `name`, as declared by the
+    /// metadata entry `bind.{name}` (see [`PARAMETER_DECLARATION_PREFIX`]).
+    ///
+    /// # Errors
+    ///
+    /// If the layer does not declare the parameter, or its declaration is not a non-empty JSON
+    /// array of data names.
+    pub fn parameter_declaration(&self, name: &str) -> Result<Vec<NamedData>, BindError> {
+        let key = format!("{PARAMETER_DECLARATION_PREFIX}{name}");
+        let declaration = self
+            .metadata
+            .get(&key)
+            .context(UndeclaredParameterSnafu { name })?;
+
+        let data: Vec<NamedData> = serde_json::from_str(declaration).map_err(|error| {
+            BindError::InvalidParameterDeclaration {
+                key: key.clone(),
+                reason: error.to_string(),
+            }
+        })?;
+
+        snafu::ensure!(
+            !data.is_empty(),
+            InvalidParameterDeclarationSnafu {
+                key,
+                reason: "it names no data",
+            }
+        );
+
+        Ok(data)
+    }
+
+    /// The layer with the values of `parameters` (name and value) bound into its processing graph,
+    /// see [`bind`]. Every parameter must be declared by the layer
+    /// (see [`Self::parameter_declaration`]).
+    ///
+    /// Without parameters, the layer is returned unchanged.
+    ///
+    /// # Errors
+    ///
+    /// If a parameter is not declared, its declaration or value is invalid, or the declaration
+    /// names data that is not in the graph.
+    pub fn bind_parameters(
+        mut self,
+        parameters: &[(&str, serde_json::Value)],
+    ) -> Result<Self, BindError> {
+        if parameters.is_empty() {
+            return Ok(self);
+        }
+
+        let bindings = parameters
+            .iter()
+            .map(|(name, value)| {
+                Ok(Binding {
+                    name: (*name).to_string(),
+                    value: value.clone(),
+                    data: self.parameter_declaration(name)?,
+                })
+            })
+            .collect::<Result<Vec<_>, BindError>>()?;
+
+        self.processing_graph = bind(self.processing_graph, &bindings)?;
+
+        Ok(self)
+    }
 }
 
 #[type_tag(value = "layer")]

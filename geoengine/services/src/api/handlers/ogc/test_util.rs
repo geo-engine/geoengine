@@ -186,12 +186,21 @@ pub fn calculate_number_of_tiles(
 }
 
 /// Returns a session id, data connector id and layer id for an NDVI dataset loaded via [`MultiBandGdalSource`].
+pub async fn session_and_ndvi_multi_band_layer_id(
+    app_ctx: &PostgresContext<NoTls>,
+) -> (SessionId, DataProviderId, LayerId) {
+    session_and_ndvi_multi_band_layer_id_with_metadata(app_ctx, |_| Default::default()).await
+}
+
+/// Like [`session_and_ndvi_multi_band_layer_id`], with the layer metadata that `metadata` gives
+/// for the name of the dataset, e.g. to declare a layer parameter.
 #[allow(
     clippy::too_many_lines,
     reason = "Test utility function, not production code"
 )]
-pub async fn session_and_ndvi_multi_band_layer_id(
+pub async fn session_and_ndvi_multi_band_layer_id_with_metadata(
     app_ctx: &PostgresContext<NoTls>,
+    metadata: impl FnOnce(&str) -> std::collections::HashMap<String, String>,
 ) -> (SessionId, DataProviderId, LayerId) {
     let session = admin_login(app_ctx).await;
     let ctx = app_ctx.session_context(session.clone());
@@ -308,11 +317,14 @@ pub async fn session_and_ndvi_multi_band_layer_id(
 
     let root_collection_id = db.get_root_layer_collection_id().await.unwrap();
 
+    let data_name = crate::api::model::datatypes::NamedData::from(dataset.name.clone());
+    let metadata = metadata(serde_json::to_value(&data_name).unwrap().as_str().unwrap());
+
     let operator =
         TypedOperator::Raster(RasterOperator::MultiBandGdalSource(MultiBandGdalSource {
             r#type: Default::default(),
             params: MultiBandGdalSourceParameters {
-                data: dataset.name.into(),
+                data: data_name,
                 item_filter: None,
             },
         }));
@@ -327,7 +339,7 @@ pub async fn session_and_ndvi_multi_band_layer_id(
             },
             symbology: Some(ndvi_255_symbology()),
             properties: vec![],
-            metadata: Default::default(),
+            metadata,
         },
         &root_collection_id,
     )

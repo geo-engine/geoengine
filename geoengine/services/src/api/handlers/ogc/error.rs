@@ -25,6 +25,11 @@ pub enum OgcApiError {
         source: crate::error::Error,
     },
 
+    #[snafu(display("{source}"), context(false))]
+    LayerParameter {
+        source: crate::processing_graphs::bind::BindError,
+    },
+
     #[snafu(display("Collection `{collection_id}` does not exist"))]
     CollectionNotFound { collection_id: LayerId },
 
@@ -102,6 +107,14 @@ impl OgcApiError {
             | Self::LayerNotFound { .. }
             | Self::TileMatrixSetNotFound { .. }
             | Self::TileMatrixNotFound { .. } => StatusCode::NOT_FOUND,
+            Self::LayerParameter { source } => {
+                if source.is_client_error() {
+                    StatusCode::BAD_REQUEST
+                } else {
+                    // the layer's declaration of the parameter is wrong, not the request
+                    StatusCode::INTERNAL_SERVER_ERROR
+                }
+            }
             Self::ExpectedRaster { .. }
             | Self::InvalidBoundingBox { .. }
             | Self::InvalidTileCoordinates { .. }
@@ -140,6 +153,7 @@ impl OgcApiError {
             }
             Self::TileCoordinatesOutOfBounds { .. } => "Tile coordinates out of bounds",
             Self::LayerNotFound { .. } => "Layer not found",
+            Self::LayerParameter { .. } => "Invalid layer parameter",
             Self::MissingSpatialReference => "Missing spatial reference",
             Self::MissingTime => "Missing time",
             Self::TileMatrixNotFound { .. } => "Tile matrix not found",

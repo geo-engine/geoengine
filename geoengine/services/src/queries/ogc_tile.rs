@@ -2,6 +2,7 @@
 
 use crate::config::{self, get_config_element};
 use crate::{
+    api::handlers::layers::LayerParameters,
     api::handlers::ogc::{
         OgcApiResult, error,
         error::OgcApiError,
@@ -45,6 +46,8 @@ use tracing::{Instrument, debug_span};
 pub struct TileQuery {
     pub data_connector_id: DataProviderId,
     pub layer_id: LayerId,
+    /// values that are bound into the processing graph of the layer
+    pub layer_parameters: LayerParameters,
 
     pub time_interval: TimeInterval,
 
@@ -168,7 +171,10 @@ impl FieldSelection {
     }
 }
 
-/// Loads the layer of `query`.
+/// Loads the layer of `query`, with the layer parameters of `query` bound into its processing graph.
+///
+/// The tile is rendered from, and its `ETag` derived from, this bound graph, so tiles with
+/// different parameter values never share a cache entry.
 ///
 /// This is cheap and checks the permissions, so it can be done before rendering, e.g. to compute
 /// an `ETag` with [`tile_etag`].
@@ -176,9 +182,11 @@ pub async fn load_tile_layer<C: ApplicationContext>(
     ctx: &C::SessionContext,
     query: &TileQuery,
 ) -> OgcApiResult<Layer> {
-    load_layer::<C>(ctx, query.data_connector_id, query.layer_id.clone())
+    let layer = load_layer::<C>(ctx, query.data_connector_id, query.layer_id.clone())
         .instrument(debug_span!("load_processing_graph"))
-        .await
+        .await?;
+
+    Ok(query.layer_parameters.bind(layer)?)
 }
 
 /// The entity tag of the tile of `query` for `layer`.
@@ -239,9 +247,9 @@ pub async fn render_tile<C: ApplicationContext>(
         .symbology
         .and_then(Symbology::into_raster_symbology)
         .map(|symbology| symbology.raster_colorizer);
-    // the user knows the layer's processing graph, not the one around it that the tile is read
-    // with; its id is the hash of the graph, as `/layers/{provider}/{layer}/processingGraphId`
-    // registers it, so that no tile writes to the database for it
+    // the user knows the layer's (bound) processing graph, not the one around it that the tile is
+    // read with; its id is the hash of the graph, as `/layers/{provider}/{layer}/processingGraphId`
+    // registers it with the same parameters, so that no tile writes to the database for it
     let layer_processing_graph = ProcessingGraphId::from_hash(&layer.processing_graph);
     let tile = tile_on_grid(
         layer.processing_graph,
@@ -406,9 +414,9 @@ pub async fn render_coverage_tile<C: ApplicationContext>(
 
     let layer = load_tile_layer::<C>(&ctx, &query).await?;
 
-    // the user knows the layer's processing graph, not the one around it that the tile is read
-    // with; its id is the hash of the graph, as `/layers/{provider}/{layer}/processingGraphId`
-    // registers it, so that no tile writes to the database for it
+    // the user knows the layer's (bound) processing graph, not the one around it that the tile is
+    // read with; its id is the hash of the graph, as `/layers/{provider}/{layer}/processingGraphId`
+    // registers it with the same parameters, so that no tile writes to the database for it
     let layer_processing_graph = ProcessingGraphId::from_hash(&layer.processing_graph);
     // nearest neighbour, so that the values are values of the data
     let tile = tile_on_grid(layer.processing_graph, &execution_context, &query, |_| {
@@ -567,6 +575,7 @@ mod tests {
             let query = TileQuery {
                 data_connector_id: DataProviderId::from_u128(0),
                 layer_id: LayerId("ndvi".to_owned()),
+                layer_parameters: LayerParameters::default(),
                 time_interval: TimeInterval::new_instant(DateTime::new_utc(2014, 4, 1, 0, 0, 0))
                     .unwrap(),
                 tile_matrix_set_id,
