@@ -16,7 +16,7 @@ use reqwest::{
     StatusCode,
     header::{HeaderName, HeaderValue},
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use snafu::{OptionExt, ResultExt};
 use std::{
@@ -45,7 +45,7 @@ pub struct InferenceConfig {
     pub request_timeout: Duration,
     /// The timeout of pushing a model to the worker, which uploads the file and builds its first session
     pub load_timeout: Duration,
-    /// The pause before a busy worker is asked again
+    /// The first pause before a busy worker is asked again; it doubles with each retry
     pub busy_retry_delay: Duration,
     /// How many models the server remembers as pushed to the worker
     pub max_known_models: u64,
@@ -216,12 +216,12 @@ impl InferenceEnvironment {
 
     /// Sends the model file to the worker.
     async fn push(&self, name: &str, bytes: &[u8]) -> Result<(), MachineLearningError> {
-        let body = serde_json::json!({
-            "parameters": {
-                "config": serde_json::json!({ "backend": "onnxruntime" }).to_string(),
-                "file:1/model.onnx": base64::engine::general_purpose::STANDARD.encode(bytes),
-            }
-        });
+        let body = LoadRequest {
+            parameters: LoadParameters {
+                config: r#"{"backend":"onnxruntime"}"#,
+                model: base64::engine::general_purpose::STANDARD.encode(bytes),
+            },
+        };
 
         async {
             checked(
@@ -256,27 +256,27 @@ impl InferenceEnvironment {
         shape: &[i64],
         input: Vec<TIn>,
     ) -> Result<Vec<TOut>, MachineLearningError> {
+        // header and data are sent as two chunks, so the data is never copied; cloning them for a retry is free
+        let data = Bytes::from_owner(PodBytes(input));
         let span = tracing::debug_span!(
             "inference_worker_infer",
             model = model.name,
-            input_bytes = size_of_val(input.as_slice()),
+            input_bytes = data.len(),
             output_bytes = tracing::field::Empty,
             requests = tracing::field::Empty,
         );
-        self.infer_in_span(model, loading_info, shape, input)
+        self.infer_in_span(model, loading_info, shape, data)
             .instrument(span)
             .await
     }
 
-    async fn infer_in_span<TIn: bytemuck::Pod + Send, TOut: bytemuck::Pod>(
+    async fn infer_in_span<TOut: bytemuck::Pod>(
         &self,
         model: &RemoteModel,
         loading_info: &MlModelLoadingInfo,
         shape: &[i64],
-        input: Vec<TIn>,
+        data: Bytes,
     ) -> Result<Vec<TOut>, MachineLearningError> {
-        // header and data are sent as two chunks, so the data is never copied; cloning them for a retry is free
-        let data = Bytes::from_owner(PodBytes(input));
         let mut header = serde_json::json!({
             "inputs": [{
                 "name": model.input_name,
@@ -285,6 +285,8 @@ impl InferenceEnvironment {
                 "parameters": { "binary_data_size": data.len() },
             }],
             "outputs": [{ "name": model.output_name, "parameters": { "binary_data": true } }],
+            // in microseconds, as Triton's; the worker ends the inference when this request times out
+            "parameters": { "timeout": u64::try_from(self.request_timeout.as_micros()).unwrap_or(u64::MAX) },
         })
         .to_string()
         .into_bytes();
@@ -295,7 +297,8 @@ impl InferenceEnvironment {
         let deadline = Instant::now() + self.request_timeout;
         let mut pushed_again = false;
         let mut requests = 0_u32;
-        let mut response = loop {
+        let mut busy_delay = self.busy_retry_delay;
+        let response = loop {
             requests += 1;
             let response = self
                 .request(
@@ -322,70 +325,105 @@ impl InferenceEnvironment {
                     self.model(loading_info).await?;
                 }
                 StatusCode::SERVICE_UNAVAILABLE if Instant::now() < deadline => {
-                    tokio::time::sleep(self.busy_retry_delay).await;
+                    // doubling, up to the pause the worker asks for (1 s from ours)
+                    let longest = response
+                        .headers()
+                        .get(reqwest::header::RETRY_AFTER)
+                        .and_then(|value| value.to_str().ok()?.parse().ok())
+                        .map_or(Duration::from_secs(1), Duration::from_secs);
+                    let delay = busy_delay
+                        .min(longest)
+                        .min(deadline.saturating_duration_since(Instant::now()));
+                    tokio::time::sleep(delay).await;
+                    busy_delay = busy_delay.saturating_mul(2);
                 }
                 _ => break checked(response).await?,
             }
         };
 
-        let header_length: usize = response
-            .headers()
-            .get(INFERENCE_HEADER_CONTENT_LENGTH)
-            .and_then(|value| value.to_str().ok()?.parse().ok())
-            .context(error::InvalidWorkerAnswer {
-                reason: "it is not in the binary tensor format",
-            })?;
-
-        // the data is copied from the chunks of the answer into the output, without collecting the answer first
-        let data_bytes = response
-            .content_length()
-            .and_then(|length| usize::try_from(length).ok()?.checked_sub(header_length))
-            .unwrap_or(0);
-        let mut answer = Vec::with_capacity(header_length);
-        let mut values = vec![TOut::zeroed(); data_bytes / size_of::<TOut>()];
-        let mut filled = 0;
-        while let Some(mut chunk) = response.chunk().await.context(error::WorkerRequest)? {
-            let header_part = chunk.split_to(chunk.len().min(header_length - answer.len()));
-            answer.extend_from_slice(&header_part);
-
-            let end = filled + chunk.len();
-            if end > size_of_val(values.as_slice()) {
-                values.resize(end.div_ceil(size_of::<TOut>()), TOut::zeroed());
-            }
-            bytemuck::cast_slice_mut::<TOut, u8>(&mut values)[filled..end].copy_from_slice(&chunk);
-            filled = end;
-        }
-        snafu::ensure!(
-            answer.len() == header_length,
-            error::InvalidWorkerAnswer {
-                reason: "it is shorter than its header",
-            }
-        );
-        let answer: InferResponse =
-            serde_json::from_slice(&answer)
-                .ok()
-                .context(error::InvalidWorkerAnswer {
-                    reason: "its header is no valid JSON",
-                })?;
-
-        let output_datatype = datatype(loading_info.metadata.output_type);
-        snafu::ensure!(
-            answer
-                .outputs
-                .first()
-                .is_some_and(|output| output.datatype == output_datatype)
-                && filled == size_of_val(values.as_slice()),
-            error::InvalidWorkerAnswer {
-                reason: format!("it has no output of {output_datatype}"),
-            }
-        );
+        let values: Vec<TOut> = read_answer(response, loading_info.metadata.output_type).await?;
 
         let span = tracing::Span::current();
-        span.record("output_bytes", filled);
+        span.record("output_bytes", size_of_val(values.as_slice()));
         span.record("requests", requests);
 
         Ok(values)
     }
+}
+
+/// Reads an answer in the binary tensor format into the values of its output.
+async fn read_answer<TOut: bytemuck::Pod>(
+    mut response: reqwest::Response,
+    output_type: RasterDataType,
+) -> Result<Vec<TOut>, MachineLearningError> {
+    let header_length: usize = response
+        .headers()
+        .get(INFERENCE_HEADER_CONTENT_LENGTH)
+        .and_then(|value| value.to_str().ok()?.parse().ok())
+        .context(error::InvalidWorkerAnswer {
+            reason: "it is not in the binary tensor format",
+        })?;
+
+    // the data is copied from the chunks of the answer into the output, without collecting the answer first
+    let data_bytes = response
+        .content_length()
+        .and_then(|length| usize::try_from(length).ok()?.checked_sub(header_length))
+        .unwrap_or(0);
+    let mut answer = Vec::with_capacity(header_length);
+    let mut values = vec![TOut::zeroed(); data_bytes / size_of::<TOut>()];
+    let mut filled = 0;
+    while let Some(mut chunk) = response.chunk().await.context(error::WorkerRequest)? {
+        let header_part = chunk.split_to(chunk.len().min(header_length - answer.len()));
+        answer.extend_from_slice(&header_part);
+
+        let end = filled + chunk.len();
+        if end > size_of_val(values.as_slice()) {
+            values.resize(end.div_ceil(size_of::<TOut>()), TOut::zeroed());
+        }
+        bytemuck::cast_slice_mut::<TOut, u8>(&mut values)[filled..end].copy_from_slice(&chunk);
+        filled = end;
+    }
+    snafu::ensure!(
+        answer.len() == header_length,
+        error::InvalidWorkerAnswer {
+            reason: "it is shorter than its header",
+        }
+    );
+    let answer: InferResponse =
+        serde_json::from_slice(&answer)
+            .ok()
+            .context(error::InvalidWorkerAnswer {
+                reason: "its header is no valid JSON",
+            })?;
+
+    let output_datatype = datatype(output_type);
+    snafu::ensure!(
+        answer
+            .outputs
+            .first()
+            .is_some_and(|output| output.datatype == output_datatype)
+            && filled == size_of_val(values.as_slice()),
+        error::InvalidWorkerAnswer {
+            reason: format!("it has no output of {output_datatype}"),
+        }
+    );
+
+    Ok(values)
+}
+
+/// The body of `POST /v2/repository/models/{name}/load`, as the worker reads it.
+#[derive(Serialize)]
+struct LoadRequest {
+    parameters: LoadParameters,
+}
+
+#[derive(Serialize)]
+struct LoadParameters {
+    /// The model configuration as JSON, as `KServe` servers like Triton expect it
+    config: &'static str,
+    /// The model file in base64
+    #[serde(rename = "file:1/model.onnx")]
+    model: String,
 }
 
 /// The values as bytes, for a request body that borrows them.
@@ -545,5 +583,51 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(labels, [33, 33, 42, 42]);
+    }
+
+    #[tokio::test]
+    async fn it_backs_off_while_the_worker_is_busy() {
+        use httptest::{Expectation, Server, matchers::request, responders::status_code};
+
+        // pauses of 50, 100, 200 and 400 ms, then the rest of the second: about 6 requests, 20 without backoff
+        let server = Server::run();
+        server.expect(
+            Expectation::matching(request::method_path("POST", "/v2/models/m/infer"))
+                .times(4..=8)
+                .respond_with(
+                    status_code(503)
+                        .insert_header("Retry-After", "1")
+                        .body(r#"{"error": "all slots are busy, retry later"}"#),
+                ),
+        );
+        let environment = InferenceEnvironment::new(InferenceConfig {
+            request_timeout: Duration::from_secs(1),
+            ..crate::util::test::test_inference_config(&format!("http://{}", server.addr()), None)
+        })
+        .unwrap();
+        let loading_info = MlModelLoadingInfo {
+            storage_path: PathBuf::new(),
+            metadata: MlModelMetadata {
+                input_type: RasterDataType::F32,
+                input_shape: MlTensorShape3D::new_single_pixel_bands(2),
+                output_shape: MlTensorShape3D::new_single_pixel_single_band(),
+                output_type: RasterDataType::I64,
+                input_no_data_handling: MlModelInputNoDataHandling::SkipIfNoData,
+                output_no_data_handling: MlModelOutputNoDataHandling::NanIsNoData,
+            },
+        };
+        let model = RemoteModel {
+            name: "m".to_string(),
+            input_name: "x".to_string(),
+            output_name: "y".to_string(),
+        };
+
+        let result = environment
+            .infer::<f32, i64>(&model, &loading_info, &[1, 2], vec![0.1, 0.2])
+            .await;
+        assert!(
+            matches!(result, Err(MachineLearningError::WorkerAnswer { status, .. }) if status == StatusCode::SERVICE_UNAVAILABLE),
+            "{result:?}"
+        );
     }
 }
