@@ -22,10 +22,7 @@ use geoengine_datatypes::{
     primitives::{
         AxisAlignedRectangle, BandSelection, CacheTtlSeconds, RasterQueryRectangle, TimeInterval,
     },
-    raster::{
-        ChangeGridBounds, EmptyGrid, GridOrEmpty, Pixel, RasterProperties, RasterTile2D,
-        SpatialGridDefinition, TileInformation, TilingSpecification,
-    },
+    raster::{Pixel, RasterTile2D, SpatialGridDefinition, TilingSpecification},
 };
 use num::FromPrimitive;
 use serde::{Deserialize, Serialize};
@@ -184,24 +181,24 @@ where
             spatial_tiles.len(),
         );
 
-        let mut requests: Vec<(usize, MdRequest)> = Vec::new();
+        // a z slice that no file of a band covers has no reads and becomes an empty tile
+        let mut requests: Vec<(usize, u32, Vec<MdTileRequest>)> = Vec::new();
         for sel_band in band_groups {
-            let (slices, missing) = loading_info.z_slices(&global_z, sel_band);
             requests.extend(
-                slices
+                loading_info
+                    .z_slices(&global_z, sel_band)
                     .into_iter()
-                    .map(|(gz, reads)| (gz, MdRequest::Read(reads))),
+                    .map(|(gz, reads)| (gz, sel_band, reads)),
             );
-            requests.extend(missing.into_iter().map(|gz| (gz, MdRequest::Gap(sel_band))));
         }
         // a stable sort of the bands' requests by global z keeps band order within a z, which
         // is the fastest axis of the output
-        requests.sort_by_key(|(z, _)| *z);
+        requests.sort_by_key(|(z, _, _)| *z);
 
         // Canonical output order: `band` fastest, `space` (row by row) next, `time` slowest.
         // Groups are one z slice each, and within a group the tiles come before the requests,
         // so the order is (space, band) per time step.
-        let groups: Vec<Vec<(usize, MdRequest)>> = requests
+        let groups: Vec<Vec<(usize, u32, Vec<MdTileRequest>)>> = requests
             .chunk_by(|a, b| a.0 == b.0)
             .map(<[_]>::to_vec)
             .collect();
@@ -215,42 +212,31 @@ where
                     stream::iter(group.clone()).map(move |request| (request, tile_info))
                 })
             })
-            .map(move |((global_z, request), tile_info)| {
+            .map(move |((global_z, output_band, reads), tile_info)| {
                 let gdal_worker = gdal_worker.clone();
                 let blocks = blocks.clone();
                 let loading_info = Arc::clone(&loading_info);
                 async move {
-                    match request {
-                        MdRequest::Read(reads) => load_md_tile_from_files_async::<P>(
-                            &loading_info,
-                            &reads,
-                            global_z,
-                            reader_mode,
-                            level_factor,
-                            tile_info,
-                            &gdal_worker,
-                            blocks.as_ref(),
-                            default_cache_ttl,
-                        )
-                        .await
-                        .map_err(Error::from),
-                        MdRequest::Gap(output_band) => Ok(Some(empty_tile(
-                            &loading_info,
-                            global_z,
-                            output_band,
-                            tile_info,
-                            default_cache_ttl,
-                        ))),
-                    }
+                    load_md_tile_from_files_async::<P>(
+                        &loading_info,
+                        &reads,
+                        global_z,
+                        output_band,
+                        reader_mode,
+                        level_factor,
+                        tile_info,
+                        &gdal_worker,
+                        blocks.as_ref(),
+                        default_cache_ttl,
+                    )
+                    .await
+                    .map_err(Error::from)
                 }
             })
             // Concurrency, not buffering: at most this many tiles are in flight, and each one
             // is a single z slice. Deliberately *not* `slices x tiles`, which is what a reorder
             // buffer would have needed and what makes long spatial rows untenable.
             .buffered(read_ahead)
-            .filter_map(|res: Result<Option<RasterTile2D<P>>>| {
-                futures::future::ready(res.transpose())
-            })
             .boxed();
 
         Ok(stream)
@@ -259,36 +245,6 @@ where
     fn result_descriptor(&self) -> &RasterResultDescriptor {
         &self.produced_result_descriptor
     }
-}
-
-/// One unit of work in the query stream: either a real read or a z slice that no file
-/// covers and therefore becomes an empty tile.
-#[derive(Debug, Clone)]
-enum MdRequest {
-    /// every file holding the z slice; they are mosaicked into one tile
-    Read(Vec<MdTileRequest>),
-    /// the output band of a z slice that no file covers; it still needs a tile so that the
-    /// temporal axis is gap-free
-    Gap(u32),
-}
-
-/// The empty tile of `output_band` at `global_z`, an index of `MdLoadingInfo::z_indices_in_time`.
-fn empty_tile<P: Pixel>(
-    loading_info: &MdLoadingInfo,
-    global_z: usize,
-    output_band: u32,
-    tile_info: TileInformation,
-    default_cache_ttl: CacheTtlSeconds,
-) -> RasterTile2D<P> {
-    RasterTile2D::new_with_properties(
-        loading_info.time_steps()[global_z],
-        tile_info.tile_position,
-        output_band,
-        tile_info.global_geo_transform,
-        GridOrEmpty::from(EmptyGrid::new(tile_info.global_pixel_bounds())).unbounded(),
-        RasterProperties::default(),
-        loading_info.cache_hint(default_cache_ttl),
-    )
 }
 
 #[async_trait]

@@ -7333,9 +7333,9 @@ mod tests {
         );
 
         // band 2 must be read from its own row, not come back as a gap
-        let (slices, missing) = loading_info.z_slices(&[0], 2);
-        assert!(missing.is_empty(), "band 2 must be read, not a gap");
+        let slices = loading_info.z_slices(&[0], 2);
         assert_eq!(slices.len(), 1);
+        assert!(!slices[0].1.is_empty(), "band 2 must be read, not a gap");
 
         Ok(())
     }

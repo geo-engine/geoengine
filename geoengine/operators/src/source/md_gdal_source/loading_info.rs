@@ -319,8 +319,8 @@ impl MdLoadingInfo {
             let band_files: Vec<&MdDatasetFile> =
                 files.iter().filter(|f| f.output_band == band).collect();
             // ordered by z_start, possibly overlapping (spatial mosaic), and *not* contiguous:
-            // a z index that no file covers is a gap-filling step that `z_slices` reports as
-            // missing, and the operator turns into an empty tile
+            // a z index that no file covers is a gap-filling step that `z_slices` reports with
+            // no files, and the reader turns into an empty tile
             debug_assert!(
                 band_files.windows(2).all(|w| w[0].z_start <= w[1].z_start),
                 "files of a band must be ordered by z_start"
@@ -394,7 +394,7 @@ impl MdLoadingInfo {
     }
 
     /// Maps each ascending global z index to every file of `output_band` that holds it, with
-    /// the file-local z index in each, and returns the z indices that no file covers.
+    /// the file-local z index in each; a z index that no file covers maps to no files.
     /// Several files hold one z index when they are spatial pieces of the same time step;
     /// the reader blits them into one tile.
     #[must_use]
@@ -402,10 +402,7 @@ impl MdLoadingInfo {
         &self,
         global_z: &[usize],
         output_band: u32,
-    ) -> (Vec<(usize, Vec<MdTileRequest>)>, Vec<usize>) {
-        let mut slices = Vec::new();
-        let mut missing = Vec::new();
-
+    ) -> Vec<(usize, Vec<MdTileRequest>)> {
         // candidate files of the requested band, sorted by z_start.
         // `z_start == z_end` marks a file with no slice in the query window; such rows carry
         // a placeholder `z_start = 0` that would break the ascending order the search needs.
@@ -423,29 +420,25 @@ impl MdLoadingInfo {
             .max()
             .unwrap_or(0);
 
-        for &gz in global_z {
-            let first = candidates.partition_point(|&i| self.files[i].z_start + longest <= gz);
-            let last = candidates.partition_point(|&i| self.files[i].z_start <= gz);
-            let covering: Vec<MdTileRequest> = candidates[first..last]
-                .iter()
-                .filter(|&&i| gz < self.files[i].z_end)
-                .map(|&file_idx| {
-                    let file = &self.files[file_idx];
-                    MdTileRequest {
-                        file_idx,
-                        local_z: gz - file.z_start + file.local_offset,
-                    }
-                })
-                .collect();
-
-            if covering.is_empty() {
-                missing.push(gz);
-            } else {
-                slices.push((gz, covering));
-            }
-        }
-
-        (slices, missing)
+        global_z
+            .iter()
+            .map(|&gz| {
+                let first = candidates.partition_point(|&i| self.files[i].z_start + longest <= gz);
+                let last = candidates.partition_point(|&i| self.files[i].z_start <= gz);
+                let covering = candidates[first..last]
+                    .iter()
+                    .filter(|&&i| gz < self.files[i].z_end)
+                    .map(|&file_idx| {
+                        let file = &self.files[file_idx];
+                        MdTileRequest {
+                            file_idx,
+                            local_z: gz - file.z_start + file.local_offset,
+                        }
+                    })
+                    .collect();
+                (gz, covering)
+            })
+            .collect()
     }
 }
 
@@ -582,8 +575,7 @@ mod tests {
         );
         let all_z = (0..8).collect::<Vec<_>>();
 
-        let (slices, missing) = loading_info.z_slices(&all_z, 0);
-        assert_eq!(missing, Vec::<usize>::new());
+        let slices = loading_info.z_slices(&all_z, 0);
         assert_eq!(slices.len(), 8);
         assert_eq!(
             slices[0],
@@ -606,8 +598,7 @@ mod tests {
             )
         );
 
-        let (slices, missing) = loading_info.z_slices(&all_z, 1);
-        assert_eq!(missing, Vec::<usize>::new());
+        let slices = loading_info.z_slices(&all_z, 1);
         assert_eq!(
             slices[7],
             (
@@ -626,9 +617,8 @@ mod tests {
         let files = vec![file(0, 0, 4, 4), file(0, 0, 4, 4), file(0, 4, 8, 4)];
         let loading_info = loading_info(files, vec![time_variable("temperature")]);
 
-        let (slices, missing) = loading_info.z_slices(&(0..8).collect::<Vec<_>>(), 0);
+        let slices = loading_info.z_slices(&(0..8).collect::<Vec<_>>(), 0);
 
-        assert_eq!(missing, Vec::<usize>::new());
         assert_eq!(
             slices[1],
             (
@@ -657,10 +647,11 @@ mod tests {
             vec![time_variable("temperature"), time_variable("precipitation")],
         );
 
-        let (slices, missing) = loading_info.z_slices(&(0..8).collect::<Vec<_>>(), 0);
+        let slices = loading_info.z_slices(&(0..8).collect::<Vec<_>>(), 0);
 
-        assert_eq!(slices.len(), 4);
-        assert_eq!(missing, vec![4, 5, 6, 7]);
+        assert_eq!(slices.len(), 8);
+        assert!(slices[..4].iter().all(|(_, reads)| reads.len() == 1));
+        assert!(slices[4..].iter().all(|(_, reads)| reads.is_empty()));
     }
 
     /// A variable on a fixed (non-time) z dimension, e.g. one index of a band axis.

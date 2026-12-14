@@ -2,7 +2,7 @@ use futures::StreamExt;
 use futures::stream::FuturesOrdered;
 use gdal::raster::GdalType;
 use geoengine_datatypes::{
-    primitives::{CacheHint, CacheTtlSeconds, TimeInterval},
+    primitives::{CacheHint, CacheTtlSeconds},
     raster::{
         ChangeGridBounds, EmptyGrid, GeoTransform, GridBoundingBox2D, GridBounds, GridOrEmpty,
         GridShapeAccess, Pixel, RasterProperties, RasterTile2D, SpatialGridDefinition,
@@ -37,8 +37,8 @@ pub struct MdTileRequest {
 
 /// Reads the z slice `global_z` for one query tile: every file in `requests` that holds that
 /// slice is blitted into the same tile, the way the spatial pieces of one time step are mosaicked.
-/// A tile no file intersects comes back empty, never dropped: the stream must stay gap-free.
-/// Returns `None` only for empty `requests`, which `MdLoadingInfo::z_slices` never produces.
+/// A tile no file intersects, or a slice with no `requests` (a gap), comes back as an empty tile
+/// of `output_band`, never dropped: the stream must stay gap-free.
 /// Reads go through `blocks` if given and the cache hint allows it, like the reads of a
 /// `MultiBandGdalSource`.
 ///
@@ -51,18 +51,16 @@ pub async fn load_md_tile_from_files_async<
     loading_info: &MdLoadingInfo,
     requests: &[MdTileRequest],
     global_z: usize,
+    output_band: u32,
     reader_mode: GdalReaderMode,
     level_factor: NonZeroUsize,
     tile_information: TileInformation,
     gdal_worker: &GdalPoolDispatcher,
     blocks: Option<&BlockIo>,
     default_cache_ttl: CacheTtlSeconds,
-) -> Result<Option<RasterTile2D<T>>, MdGdalSourceError> {
+) -> Result<RasterTile2D<T>, MdGdalSourceError> {
     let cache_hint = loading_info.cache_hint(default_cache_ttl);
     let blocks = blocks.filter(|blocks| blocks.caches(cache_hint));
-    let Some(first) = requests.first() else {
-        return Ok(None);
-    };
     let mut frame: GridOrEmpty<GridBoundingBox2D, T> =
         GridOrEmpty::from(EmptyGrid::new(tile_information.global_pixel_bounds()));
     let mut properties = RasterProperties::default();
@@ -96,15 +94,15 @@ pub async fn load_md_tile_from_files_async<
         }
     }
 
-    Ok(Some(raster_tile_from_frame(
-        &loading_info.files()[first.file_idx],
-        tile_information,
-        global_z,
-        frame,
+    Ok(RasterTile2D::new_with_properties(
+        loading_info.time_steps()[global_z],
+        tile_information.tile_position,
+        output_band,
+        tile_information.global_geo_transform,
+        frame.unbounded(),
         properties,
         cache_hint,
-        loading_info.time_steps(),
-    )))
+    ))
 }
 
 /// The reads of one file's windows for one z slice, none if the file does not intersect the
@@ -301,25 +299,4 @@ impl LevelPick {
             },
         })
     }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn raster_tile_from_frame<T: Pixel>(
-    file: &MdDatasetFile,
-    tile_information: TileInformation,
-    global_z: usize,
-    frame: GridOrEmpty<GridBoundingBox2D, T>,
-    properties: RasterProperties,
-    cache_hint: CacheHint,
-    time_steps: &[TimeInterval],
-) -> RasterTile2D<T> {
-    RasterTile2D::new_with_properties(
-        time_steps[global_z],
-        tile_information.tile_position,
-        file.output_band,
-        tile_information.global_geo_transform,
-        frame.unbounded(),
-        properties,
-        cache_hint,
-    )
 }
