@@ -776,7 +776,13 @@ mod tests {
         // the origin of `b` is within the edge tolerance in pixels of `a`, but `a`'s origin is not in pixels of `b`
         let a = GeoTransform::new_unchecked((0., 0.).into(), 1., -1.);
         let b = GeoTransform::new_unchecked((1e6 - 0.99e-6, 0.).into(), 1. + 0.9e-12, -1.);
-        assert_eq!(a.is_compatible_grid(b), b.is_compatible_grid(a));
+        assert!(!a.is_compatible_grid(b));
+        assert!(!b.is_compatible_grid(a));
+
+        // within the edge tolerance of both grids
+        let b = GeoTransform::new_unchecked((1e6 - 0.5e-6, 0.).into(), 1. + 0.4e-12, -1.);
+        assert!(a.is_compatible_grid(b));
+        assert!(b.is_compatible_grid(a));
     }
 
     #[test]
