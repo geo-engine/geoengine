@@ -194,10 +194,12 @@ pub enum AddDatasetMdTilesError {
         source: AddDatasetTilesError,
         file_path: String,
     },
-    #[snafu(display("MD tile '{file_path}' cannot be opened: {source}"))]
+    #[snafu(display("MD array '{array}' of '{file_path}' cannot be opened: {source}"))]
     CannotOpenMdTileFile {
-        source: geoengine_operators::error::Error,
+        source: geoengine_operators::source::GdalProcessPoolError,
         file_path: String,
+        /// `group/name`, or just `name` for an array in the root group
+        array: String,
     },
     #[snafu(display(
         "MD tile '{file_path}' declares band {found}, but the dataset has {band_count} bands"
