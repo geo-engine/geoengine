@@ -671,8 +671,9 @@ mod tests {
         } = spec;
 
         // the global axis, from which each file's own slices are carved
+        let z_steps = 0..files.iter().map(|f| f.z_start + f.slices).max().unwrap();
         let time_steps: Vec<TimeInterval> = match time {
-            Some((origin, step)) => (0..files.iter().map(|f| f.z_start + f.slices).max().unwrap())
+            Some((origin, step)) => z_steps
                 .map(|i| {
                     TimeInterval::new_unchecked(
                         origin + i as i64 * step,
@@ -681,7 +682,7 @@ mod tests {
                 })
                 .collect(),
             // no time axis: each slice gets the unit interval `[k, k+1)`
-            None => (0..files.iter().map(|f| f.z_start + f.slices).max().unwrap())
+            None => z_steps
                 .map(|i| TimeInterval::new(i as i64, i as i64 + 1).unwrap())
                 .collect(),
         };
@@ -697,21 +698,18 @@ mod tests {
             }
         }
 
+        let geo_transform = crate::source::gdal_worker_process::GdalDatasetGeoTransform {
+            origin_coordinate: (grid.0, grid.1).into(),
+            x_pixel_size: geoengine_datatypes::util::NonZeroFiniteF64::new_unchecked(grid.2),
+            y_pixel_size: geoengine_datatypes::util::NonZeroFiniteF64::new_unchecked(grid.3),
+        };
         let md_files = files
             .iter()
             .map(|f| MdDatasetFile {
                 params: crate::source::gdal_worker_process::GdalDatasetParameters {
                     file_path: test_data!(f.path).to_path_buf(),
                     rasterband_channel: 1,
-                    geo_transform: crate::source::gdal_worker_process::GdalDatasetGeoTransform {
-                        origin_coordinate: (grid.0, grid.1).into(),
-                        x_pixel_size: geoengine_datatypes::util::NonZeroFiniteF64::new_unchecked(
-                            grid.2,
-                        ),
-                        y_pixel_size: geoengine_datatypes::util::NonZeroFiniteF64::new_unchecked(
-                            grid.3,
-                        ),
-                    },
+                    geo_transform,
                     width,
                     height,
                     file_not_found_handling:
@@ -735,14 +733,8 @@ mod tests {
             })
             .collect::<Vec<_>>();
 
-        let presented = MdPresentation::from_wrap(wrap).presented_geo_transform(
-            crate::source::gdal_worker_process::GdalDatasetGeoTransform {
-                origin_coordinate: (grid.0, grid.1).into(),
-                x_pixel_size: geoengine_datatypes::util::NonZeroFiniteF64::new_unchecked(grid.2),
-                y_pixel_size: geoengine_datatypes::util::NonZeroFiniteF64::new_unchecked(grid.3),
-            },
-            height,
-        );
+        let presented =
+            MdPresentation::from_wrap(wrap).presented_geo_transform(geo_transform, height);
         let result_descriptor = RasterResultDescriptor::new(
             geoengine_datatypes::raster::RasterDataType::F32,
             geoengine_datatypes::spatial_reference::SpatialReference::epsg_4326().into(),
@@ -1501,10 +1493,10 @@ mod tests {
         .await;
 
         // value = row * 10 + col; both halves are present, so no nodata (-9999) is left
-        assert_eq!(value_at(&tiles, 0, 0), 0.0);
-        assert_eq!(value_at(&tiles, 3, 3), 33.0);
-        assert_eq!(value_at(&tiles, 3, 4), 34.0);
-        assert_eq!(value_at(&tiles, 7, 7), 77.0);
+        assert_eq!(pixel_at(&tiles, 0, 0), Some(0.0));
+        assert_eq!(pixel_at(&tiles, 3, 3), Some(33.0));
+        assert_eq!(pixel_at(&tiles, 3, 4), Some(34.0));
+        assert_eq!(pixel_at(&tiles, 7, 7), Some(77.0));
     }
 
     /// The 8x16 global grid (lat 48..-48, lon -180..180 presented) in global pixel
@@ -1512,24 +1504,6 @@ mod tests {
     /// straddles the tile lattice, so it is split over four tiles.
     fn pressure_level_grid_bounds() -> GridBoundingBox2D {
         GridBoundingBox2D::new_unchecked([-4, -8], [3, 7])
-    }
-
-    /// The value at global pixel `(row, col)`, looked up in whichever tile covers it.
-    fn value_at(tiles: &[RasterTile2D<f32>], row: isize, col: isize) -> f32 {
-        tiles
-            .iter()
-            .find_map(|tile| {
-                let GridOrEmpty::Grid(grid) = &tile.grid_array else {
-                    return None;
-                };
-                let origin = tile.tile_information().global_pixel_bounds().min_index();
-                let (r, c) = (row - origin.y(), col - origin.x());
-                let shape = grid.inner_grid.shape;
-                let covered =
-                    (0..shape.y() as isize).contains(&r) && (0..shape.x() as isize).contains(&c);
-                covered.then(|| grid_value(tile, r as usize, c as usize))
-            })
-            .expect("pixel is not covered by any tile")
     }
 
     /// ERA5-shaped: one variable per pressure level (1000, 850, 500 hPa), each a `Fixed`
@@ -1591,8 +1565,16 @@ mod tests {
         // stored (0, 8)
         for (band, base) in [(0, 20_000.0), (1, 21_000.0), (2, 22_000.0), (3, 2_000.0)] {
             let band_tiles: Vec<_> = tiles.iter().filter(|t| t.band == band).cloned().collect();
-            assert_eq!(value_at(&band_tiles, -4, -8), base + 8.0, "band {band}");
-            assert_eq!(value_at(&band_tiles, 3, 7), base + 77.0, "band {band}");
+            assert_eq!(
+                pixel_at(&band_tiles, -4, -8),
+                Some(base + 8.0),
+                "band {band}"
+            );
+            assert_eq!(
+                pixel_at(&band_tiles, 3, 7),
+                Some(base + 77.0),
+                "band {band}"
+            );
         }
     }
 
