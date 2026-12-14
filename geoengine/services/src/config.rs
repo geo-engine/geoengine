@@ -809,6 +809,7 @@ impl ConfigElement for MachineLearning {
 
 /// The inference worker that runs and checks all ONNX models.
 /// No `Debug`, so that the key is never logged.
+#[serde_with::serde_as]
 #[derive(Deserialize)]
 pub struct InferenceWorker {
     pub endpoint: String,
@@ -818,14 +819,35 @@ pub struct InferenceWorker {
     pub auth_value: String,
     /// Tiles of one query at the worker at the same time
     pub requests_per_query: NonZeroUsize,
-    /// Timeout of one request in seconds, and how long a busy worker is asked again
-    pub request_timeout_seconds: u64,
-    /// Timeout of pushing a model to the worker in seconds
-    pub load_timeout_seconds: u64,
-    /// Milliseconds before a busy worker is asked again
-    pub busy_retry_delay_ms: u64,
+    /// Timeout of one request, and how long a busy worker is asked again
+    #[serde(rename = "request_timeout_seconds")]
+    #[serde_as(as = "serde_with::DurationSeconds<u64>")]
+    pub request_timeout: Duration,
+    /// Timeout of pushing a model to the worker
+    #[serde(rename = "load_timeout_seconds")]
+    #[serde_as(as = "serde_with::DurationSeconds<u64>")]
+    pub load_timeout: Duration,
+    /// The first pause before a busy worker is asked again
+    #[serde(rename = "busy_retry_delay_ms")]
+    #[serde_as(as = "serde_with::DurationMilliSeconds<u64>")]
+    pub busy_retry_delay: Duration,
     /// Models the server remembers as pushed to the worker
-    pub max_known_models: u64,
+    pub max_known_models: NonZeroU64,
+}
+
+impl InferenceWorker {
+    /// Rejects durations of 0: no request could finish, or a busy worker would be asked again without a pause.
+    pub fn validate(&self) -> Result<()> {
+        if self.request_timeout.is_zero()
+            || self.load_timeout.is_zero()
+            || self.busy_retry_delay.is_zero()
+        {
+            return Err(crate::error::Error::InvalidConfig {
+                reason: "inference_worker durations must be greater than 0: request_timeout_seconds, load_timeout_seconds, busy_retry_delay_ms".to_string(),
+            });
+        }
+        Ok(())
+    }
 }
 
 impl From<InferenceWorker> for InferenceConfig {
@@ -835,10 +857,10 @@ impl From<InferenceWorker> for InferenceConfig {
             authorization: (!config.auth_value.is_empty())
                 .then_some((config.auth_header, config.auth_value)),
             requests_per_query: config.requests_per_query,
-            request_timeout: Duration::from_secs(config.request_timeout_seconds),
-            load_timeout: Duration::from_secs(config.load_timeout_seconds),
-            busy_retry_delay: Duration::from_millis(config.busy_retry_delay_ms),
-            max_known_models: config.max_known_models,
+            request_timeout: config.request_timeout,
+            load_timeout: config.load_timeout,
+            busy_retry_delay: config.busy_retry_delay,
+            max_known_models: config.max_known_models.get(),
         }
     }
 }
@@ -1109,6 +1131,25 @@ mod tests {
             )))
             .build()
             .unwrap()
+    }
+
+    #[test]
+    fn it_rejects_inference_worker_durations_of_zero() {
+        let worker = |busy_retry_delay_ms| {
+            config::Config::builder()
+                .add_source(config::File::from_str(
+                    include_str!("../../Settings-default.toml"),
+                    config::FileFormat::Toml,
+                ))
+                .set_override("inference_worker.busy_retry_delay_ms", busy_retry_delay_ms)
+                .unwrap()
+                .build()
+                .unwrap()
+                .get::<InferenceWorker>(InferenceWorker::KEY)
+                .unwrap()
+        };
+        assert!(worker(50).validate().is_ok());
+        assert!(worker(0).validate().is_err());
     }
 
     #[test]

@@ -213,12 +213,14 @@ async fn start_postgres(
             .await
             .expect("successful compilation process is necessary for expression operators to work");
 
-        let inference_environment = InferenceEnvironment::new(
-            config::get_config_element::<config::InferenceWorker>()?.into(),
-        )
-        .map_err(|error| Error::MachineLearning {
-            source: Box::new(error),
-        })?;
+        let inference_worker = config::get_config_element::<config::InferenceWorker>()?;
+        inference_worker.validate()?;
+        let inference_environment =
+            InferenceEnvironment::new(inference_worker.into()).map_err(|error| {
+                Error::MachineLearning {
+                    source: Box::new(error),
+                }
+            })?;
 
         let ctx = PostgresContext::new_with_data(
             db_config.pg_config(),
