@@ -1504,6 +1504,46 @@ mod tests {
                 );
             }
         }
+
+        // a rejected value is the client's error
+        let [map_tile, _] = multi_band_tile_uris(data_connector_id, &layer_id, "&maxCloudCover=20");
+        let res = get_with_session_id(&app_ctx, session_id, &map_tile, None).await;
+        let body: serde_json::Value = actix_web::test::read_body_json(res).await;
+        assert_eq!(body["title"], "Invalid layer parameter", "{body}");
+    }
+
+    /// A malformed or stale declaration is a fault of the layer, not of the request
+    #[ge_context::test]
+    async fn it_fails_for_invalid_and_stale_declarations_of_layer_parameters_of_tiles(
+        app_ctx: PostgresContext<NoTls>,
+    ) {
+        for (declaration, message) in [
+            ("20".to_owned(), "must be a non-empty JSON array"),
+            (
+                serde_json::json!(["_:5a0a3b8c-0000-4000-8000-000000000001:`other`"]).to_string(),
+                "names data that no source of the processing graph reads",
+            ),
+        ] {
+            let (session_id, data_connector_id, layer_id) =
+                session_and_ndvi_multi_band_layer_id_with_metadata(&app_ctx, |_| {
+                    [("bind.maxCloudCover".to_owned(), declaration.clone())].into()
+                })
+                .await;
+
+            for uri in multi_band_tile_uris(data_connector_id, &layer_id, "&maxCloudCover=20") {
+                let res = get_with_session_id(&app_ctx, session_id, &uri, None).await;
+                assert_eq!(res.status(), 500, "{uri}");
+                let body: serde_json::Value = actix_web::test::read_body_json(res).await;
+                assert_eq!(
+                    body["title"], "Invalid layer parameter declaration",
+                    "{uri}: {body}"
+                );
+                assert!(
+                    body["detail"].as_str().unwrap().contains(message),
+                    "{uri}: {body}"
+                );
+            }
+        }
     }
 
     /// Serving a layer in a foreign CRS (here EPSG 4326 with bounds reaching latitude 90

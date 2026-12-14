@@ -153,7 +153,13 @@ impl OgcApiError {
             }
             Self::TileCoordinatesOutOfBounds { .. } => "Tile coordinates out of bounds",
             Self::LayerNotFound { .. } => "Layer not found",
-            Self::LayerParameter { .. } => "Invalid layer parameter",
+            Self::LayerParameter { source } => {
+                if source.is_client_error() {
+                    "Invalid layer parameter"
+                } else {
+                    "Invalid layer parameter declaration"
+                }
+            }
             Self::MissingSpatialReference => "Missing spatial reference",
             Self::MissingTime => "Missing time",
             Self::TileMatrixNotFound { .. } => "Tile matrix not found",
