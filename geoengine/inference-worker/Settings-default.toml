@@ -7,27 +7,35 @@ bind_address = "127.0.0.1:8000"
 # Clients send it as `Authorization: Bearer <api_key>`. Required: the worker does not start without one.
 # Set it outside of files, with INFERENCE_WORKER__WEB__API_KEY.
 api_key = ""
-# HTTP worker threads, 0 for one per core
+# HTTP worker threads, 0 for one per CPU that the worker may use (e.g. the CPU limit of its container)
 http_workers = 0
-# inference requests in progress at the same time, each holding its input and output; at least 1
+# Inference requests in progress at the same time, each holding its input and output; at least 1.
+# A request counts from before its body is read, so this times `max_infer_mb` bounds the memory of the inputs.
 max_in_flight = 64
 # how long a request waits for a free slot before it gets 503
 queue_timeout_ms = 30_000
 # largest model file, base64-encoded
 max_model_mb = 512
-# Largest input of one inference. A request reads its body before it waits for a slot, so memory is bounded
-# by the number of open requests times this, not by `max_in_flight`.
+# Largest input of one inference.
 # A tile of the server is width × height × bands × the size of the input type, e.g. 512 × 512 × 128 × 8 bytes
 # (F64) = 256 MB.
 max_infer_mb = 256
 
 [onnx]
-# threads of the one ONNX Runtime thread pool of all models, 0 lets ONNX Runtime choose
+# threads of the one ONNX Runtime thread pool of all models, 0 for one per CPU that the worker may use
 intra_threads = 0
 # inferences of one model running at the same time, each in a session of its own; at least 1
 sessions_per_model = 4
-# models kept loaded
-max_models = 16
+# The most rows of one run, for models whose first input dimension is dynamic, e.g. the pixels of a model that
+# predicts each pixel on its own: a larger request runs in blocks, each on a session of its own. ONNX Runtime runs a
+# tree ensemble on few cores; the blocks of a 512×512 tile in 16384 rows ran in a third of the time, and the
+# throughput rose by a quarter.
+rows_per_run = 16_384
+# memory of the loaded models in MiB, each counted as its file times (`sessions_per_model` + 1): the worker keeps
+# the file to create sessions, and each session has a copy of the weights; a larger model is not loaded
+max_models_mb = 4096
+# models loaded at the same time, each holding its base64 body (up to `web.max_model_mb`) and the decoded file
+parallel_loads = 1
 
 [logging]
 # Parsed by `tracing_subscriber::EnvFilter`, as in the server, e.g. `info,geoengine_inference_worker=debug`.

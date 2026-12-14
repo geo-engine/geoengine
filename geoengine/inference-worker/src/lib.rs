@@ -6,6 +6,9 @@
 //! - `POST /v2/repository/models/{name}/unload`
 //! - `GET /v2/models/{name}` and `GET /v2/models/{name}/ready`
 //! - `POST /v2/models/{name}/infer` with the binary tensor extension (JSON header, then raw little-endian bytes)
+//!   and, optionally, Triton's request parameter `timeout` in microseconds, after which the inference ends
+//!
+//! A busy worker answers `503` with `Retry-After`.
 //!
 //! Every other route requires `Authorization: Bearer <web.api_key>`.
 
@@ -20,16 +23,20 @@ use actix_web::{
     web,
 };
 use base64::Engine;
-use crossbeam_queue::ArrayQueue;
 use moka::future::Cache;
 use ort::{
     environment::{Environment, GlobalThreadPoolOptions},
-    session::Session,
+    session::{RunOptions, Session, builder::PrepackedWeights},
     value::{DynValue, PrimitiveTensorElementType, TensorElementType, TensorRef},
 };
 use serde::{Deserialize, Serialize};
 use std::{
-    borrow::Cow, collections::HashMap, fmt::Debug, net::SocketAddr, sync::Arc, time::Duration,
+    borrow::Cow,
+    fmt::Debug,
+    net::SocketAddr,
+    ops::Range,
+    sync::{Arc, Mutex},
+    time::Duration,
 };
 use subtle::ConstantTimeEq;
 use tokio::{
@@ -45,12 +52,16 @@ pub const INFERENCE_HEADER_CONTENT_LENGTH: &str = "Inference-Header-Content-Leng
 pub struct Config {
     /// Clients send it as `Authorization: Bearer <api_key>`
     pub api_key: String,
-    /// Threads of the one ONNX Runtime thread pool of all models, 0 lets ONNX Runtime choose
+    /// Threads of the one ONNX Runtime thread pool of all models
     pub intra_threads: usize,
     /// Inferences of one model running at the same time, each in a session of its own
     pub sessions_per_model: usize,
-    /// Models kept loaded
-    pub max_models: u64,
+    /// The most rows of one run, for models whose first input dimension is dynamic
+    pub rows_per_run: usize,
+    /// Memory of the loaded models in MiB, each counted as its file times (`sessions_per_model` + 1)
+    pub max_models_mb: u64,
+    /// Models loaded at the same time, each holding its base64 body and its decoded file
+    pub parallel_loads: usize,
     /// Inference requests in progress at the same time, each holding its input and output
     pub max_in_flight: usize,
     /// How long a request waits for a free slot before it gets `503`
@@ -60,7 +71,7 @@ pub struct Config {
     /// Largest input of one inference. A request reads its body before it waits for a slot, so memory is bounded
     /// by the number of open requests times this, not by `max_in_flight`.
     pub max_infer_bytes: usize,
-    /// HTTP worker threads, 0 for one per core
+    /// HTTP worker threads
     pub http_workers: usize,
 }
 
@@ -79,6 +90,7 @@ pub struct State {
     environment: Environment,
     models: Cache<String, Arc<Model>>,
     in_flight: Arc<Semaphore>,
+    loads: Arc<Semaphore>,
     /// the expected `Authorization` header
     authorization: Vec<u8>,
     config: Config,
@@ -89,8 +101,12 @@ impl State {
     pub fn new(config: Config, environment: Environment) -> Self {
         Self {
             environment,
-            models: Cache::builder().max_capacity(config.max_models).build(),
+            models: Cache::builder()
+                .max_capacity(config.max_models_mb)
+                .weigher(|_, model: &Arc<Model>| model.weight_mb)
+                .build(),
             in_flight: Arc::new(Semaphore::new(config.max_in_flight)),
+            loads: Arc::new(Semaphore::new(config.parallel_loads)),
             authorization: format!("Bearer {}", config.api_key).into_bytes(),
             config,
         }
@@ -100,22 +116,12 @@ impl State {
 /// Starts the HTTP server, which accepts HTTP/1.1 and HTTP/2 without TLS (h2c, detected by `bind`).
 pub fn serve(state: State, address: &str) -> std::io::Result<(Server, Vec<SocketAddr>)> {
     let http_workers = state.config.http_workers;
-    let max_model_bytes = state.config.max_model_bytes;
-    let max_infer_bytes = state.config.max_infer_bytes;
     let state = web::Data::new(state);
 
-    let mut server = HttpServer::new(move || {
-        App::new()
-            .app_data(state.clone())
-            // `infer` reads raw bytes, `load` reads JSON
-            .app_data(web::PayloadConfig::new(max_infer_bytes))
-            .app_data(web::JsonConfig::default().limit(max_model_bytes))
-            .configure(routes)
-    });
-    if http_workers > 0 {
-        server = server.workers(http_workers);
-    }
-    let server = server.bind(address)?;
+    // the handlers read the bodies themselves, with the limits of the `Config`
+    let server = HttpServer::new(move || App::new().app_data(state.clone()).configure(routes))
+        .workers(http_workers)
+        .bind(address)?;
     let addresses = server.addrs();
 
     Ok((server.run(), addresses))
@@ -145,7 +151,7 @@ pub fn spawn(config: Config, environment: Environment) -> std::io::Result<Socket
         .map_err(|_| std::io::Error::other("the worker thread ended before it listened"))?
 }
 
-/// The API key of [`test_worker`].
+/// The API key of [`test_worker`], from `Settings-test.toml`.
 #[cfg(feature = "test-util")]
 pub const TEST_API_KEY: &str = "test-key";
 
@@ -160,17 +166,9 @@ pub fn test_worker() -> SocketAddr {
     static ADDRESS: std::sync::OnceLock<SocketAddr> = std::sync::OnceLock::new();
 
     *ADDRESS.get_or_init(|| {
-        let config = Config {
-            api_key: TEST_API_KEY.to_string(),
-            intra_threads: 2,
-            sessions_per_model: 2,
-            max_models: 8,
-            max_in_flight: 16,
-            queue_timeout: Duration::from_secs(10),
-            max_model_bytes: 64 * 1024 * 1024,
-            max_infer_bytes: 64 * 1024 * 1024,
-            http_workers: 2,
-        };
+        let config = settings::Settings::test()
+            .config()
+            .expect("the test settings should be valid");
         let environment =
             create_environment(config.intra_threads).expect("ONNX Runtime should start in tests");
         spawn(config, environment).expect("the test worker should start")
@@ -265,7 +263,12 @@ impl ResponseError for ApiError {
     }
 
     fn error_response(&self) -> HttpResponse {
-        HttpResponse::build(self.status).json(serde_json::json!({ "error": self.message }))
+        let mut response = HttpResponse::build(self.status);
+        if self.status == StatusCode::SERVICE_UNAVAILABLE {
+            // the longest pause a client should make; a slot may free up any moment
+            response.insert_header((actix_web::http::header::RETRY_AFTER, 1));
+        }
+        response.json(serde_json::json!({ "error": self.message }))
     }
 }
 
@@ -273,11 +276,21 @@ impl ResponseError for ApiError {
 struct Model {
     bytes: Arc<[u8]>,
     /// Idle sessions. `Session::run` takes `&mut self`, so each concurrent inference needs a session of its own.
-    sessions: ArrayQueue<Session>,
+    /// Locked only to take or return one, never during an inference.
+    sessions: Mutex<Vec<Session>>,
+    /// The weights that ONNX Runtime prepacks for its kernels (e.g. of `MatMul` and `Conv`), shared by the sessions
+    weights: PrepackedWeights,
     /// One permit per session, so at most `sessions_per_model` sessions exist
     permits: Arc<Semaphore>,
     inputs: Vec<TensorMetadata>,
     outputs: Vec<TensorMetadata>,
+    /// The weight in the model cache, see [`model_weight_mb`]
+    weight_mb: u32,
+}
+
+/// The memory of a model in MiB: its file, kept to create sessions, and a copy of its weights in each session.
+fn model_weight_mb(file_bytes: usize, sessions_per_model: usize) -> u64 {
+    (file_bytes.div_ceil(1024 * 1024) as u64).saturating_mul(sessions_per_model as u64 + 1)
 }
 
 /// A tensor of a model, in the names of the `KServe` protocol: `datatype` is e.g. `FP32`, `-1` in `shape` is a
@@ -296,7 +309,8 @@ impl Model {
         bytes: Vec<u8>,
         sessions_per_model: usize,
     ) -> Result<Self, ApiError> {
-        let session = create_session(environment, &bytes)?;
+        let weights = PrepackedWeights::new();
+        let session = create_session(environment, &bytes, &weights)?;
         let tensor = |outlet: &ort::value::Outlet| {
             Some(TensorMetadata {
                 name: outlet.name().to_string(),
@@ -320,15 +334,14 @@ impl Model {
         // only tensors, e.g. classifiers from `skl2onnx` also return a sequence of maps
         let outputs = session.outputs().iter().filter_map(tensor).collect();
 
-        let sessions = ArrayQueue::new(sessions_per_model.max(1));
-        // cannot be full: it is new
-        let _ = sessions.push(session);
-
         Ok(Self {
             inputs,
             outputs,
+            weight_mb: u32::try_from(model_weight_mb(bytes.len(), sessions_per_model))
+                .unwrap_or(u32::MAX),
             bytes: bytes.into(),
-            sessions,
+            sessions: Mutex::new(vec![session]),
+            weights,
             permits: Arc::new(Semaphore::new(sessions_per_model)),
         })
     }
@@ -338,26 +351,38 @@ impl Model {
     fn run(
         &self,
         environment: &Environment,
-        model_name: &str,
+        run_options: &RunOptions,
         input: &InferInput,
         data: &[u8],
         output_name: &str,
-    ) -> Result<InferOutput, ApiError> {
-        let mut session = match self.sessions.pop() {
+    ) -> Result<RunOutput, ApiError> {
+        let idle = self.sessions.lock().expect("no panic while locked").pop();
+        let mut session = match idle {
             Some(session) => session,
-            None => create_session(environment, &self.bytes)?,
+            None => create_session(environment, &self.bytes, &self.weights)?,
         };
 
-        let result = run_session(&mut session, model_name, input, data, output_name);
+        let result = run_session(&mut session, run_options, input, data, output_name);
 
-        // cannot be full: each session outside the queue holds one of the `permits`
-        let _ = self.sessions.push(session);
+        self.sessions
+            .lock()
+            .expect("no panic while locked")
+            .push(session);
         result
     }
 }
 
-fn create_session(environment: &Environment, bytes: &[u8]) -> Result<Session, ApiError> {
+fn create_session(
+    environment: &Environment,
+    bytes: &[u8],
+    weights: &PrepackedWeights,
+) -> Result<Session, ApiError> {
     Session::builder(environment)
+        .and_then(|builder| {
+            builder
+                .with_prepacked_weights(weights)
+                .map_err(ort::Error::from)
+        })
         .and_then(|mut builder| builder.commit_from_memory(bytes))
         .map_err(|error| ApiError::onnx(&error))
 }
@@ -411,14 +436,14 @@ fn datatype_size(datatype: &str) -> Result<usize, ApiError> {
 // little-endian hosts (x86, ARM); swap bytes when a big-endian host is needed.
 fn run_session(
     session: &mut Session,
-    model_name: &str,
+    run_options: &RunOptions,
     input: &InferInput,
     data: &[u8],
     output_name: &str,
-) -> Result<InferOutput, ApiError> {
+) -> Result<RunOutput, ApiError> {
     with_datatype!(
         input.datatype.as_str(),
-        run_typed(session, model_name, input, data, output_name)
+        run_typed(session, run_options, input, data, output_name)
     )
 }
 
@@ -431,11 +456,11 @@ fn pod_vec<T: bytemuck::Pod>(data: &[u8]) -> Vec<T> {
 
 fn run_typed<T: PrimitiveTensorElementType + bytemuck::Pod + Debug>(
     session: &mut Session,
-    model_name: &str,
+    run_options: &RunOptions,
     input: &InferInput,
     data: &[u8],
     output_name: &str,
-) -> Result<InferOutput, ApiError> {
+) -> Result<RunOutput, ApiError> {
     // ONNX Runtime reads the request body in place; it is copied only if it lies unaligned in memory
     let values: Cow<[T]> = match bytemuck::try_cast_slice(data) {
         Ok(values) => Cow::Borrowed(values),
@@ -445,7 +470,7 @@ fn run_typed<T: PrimitiveTensorElementType + bytemuck::Pod + Debug>(
         .map_err(|error| ApiError::onnx(&error))?;
 
     let outputs = session
-        .run(ort::inputs![input.name.as_str() => tensor])
+        .run_with_options(ort::inputs![input.name.as_str() => tensor], run_options)
         .map_err(|error| ApiError::onnx(&error))?;
     let output = outputs
         .get(output_name)
@@ -456,37 +481,70 @@ fn run_typed<T: PrimitiveTensorElementType + bytemuck::Pod + Debug>(
         .and_then(datatype_name)
         .ok_or_else(|| ApiError::bad_request(format!("output `{output_name}` is no tensor")))?;
 
-    with_datatype!(
-        datatype,
-        infer_output(model_name, output_name, datatype, output)
-    )
+    with_datatype!(datatype, run_output(datatype, output))
 }
 
-/// Writes the answer's body: the JSON header, then the output's bytes, which are copied once.
-fn infer_output<T: PrimitiveTensorElementType + bytemuck::Pod>(
-    model_name: &str,
-    output_name: &str,
-    datatype: &str,
+/// The output of one run, copied out of ONNX Runtime.
+fn run_output<T: PrimitiveTensorElementType + bytemuck::Pod>(
+    datatype: &'static str,
     value: &DynValue,
-) -> Result<InferOutput, ApiError> {
+) -> Result<RunOutput, ApiError> {
     let (shape, data) = value
         .try_extract_tensor::<T>()
         .map_err(|error| ApiError::onnx(&error))?;
-    let data: &[u8] = bytemuck::cast_slice(data);
+    Ok(RunOutput {
+        datatype,
+        shape: shape.to_vec(),
+        data: bytemuck::cast_slice(data).to_vec(),
+    })
+}
+
+/// The output of one run of a model.
+struct RunOutput {
+    datatype: &'static str,
+    shape: Vec<i64>,
+    data: Vec<u8>,
+}
+
+/// Writes the answer's body: the JSON header, then the outputs of the blocks of rows one after another.
+fn answer_body(
+    model_name: &str,
+    output_name: &str,
+    outputs: &[RunOutput],
+) -> Result<InferOutput, ApiError> {
+    let [first, rest @ ..] = outputs else {
+        return Err(ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "no run"));
+    };
+    let mut shape = first.shape.clone();
+    for output in rest {
+        // a model whose first input dimension is dynamic keeps it in its output, e.g. one label per pixel
+        let fits = output.datatype == first.datatype
+            && output.shape.get(1..) == first.shape.get(1..)
+            && !shape.is_empty();
+        if !fits {
+            return Err(ApiError::bad_request(
+                "the outputs of the blocks of rows do not fit together, set `onnx.rows_per_run` above the rows",
+            ));
+        }
+        shape[0] += output.shape[0];
+    }
+    let data_length: usize = outputs.iter().map(|output| output.data.len()).sum();
 
     let mut body = serde_json::to_vec(&serde_json::json!({
         "model_name": model_name,
         "outputs": [{
             "name": output_name,
-            "datatype": datatype,
-            "shape": shape.to_vec(),
-            "parameters": { "binary_data_size": data.len() },
+            "datatype": first.datatype,
+            "shape": shape,
+            "parameters": { "binary_data_size": data_length },
         }],
     }))
     .map_err(|error| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
     let header_length = body.len();
-    body.reserve_exact(data.len());
-    body.extend_from_slice(data);
+    body.reserve_exact(data_length);
+    for output in outputs {
+        body.extend_from_slice(&output.data);
+    }
 
     Ok(InferOutput {
         header_length,
@@ -494,10 +552,35 @@ fn infer_output<T: PrimitiveTensorElementType + bytemuck::Pod>(
     })
 }
 
+/// The rows of each run if the request is split along its first dimension: in blocks of `rows_per_run`, if the
+/// model declares that dimension dynamic (a batch, e.g. the pixels of a pixel model). ONNX Runtime runs one large
+/// batch of a tree ensemble on few cores, but the blocks of it on many.
+fn row_blocks(
+    model_shape: &[i64],
+    shape: &[i64],
+    rows_per_run: usize,
+) -> Option<Vec<Range<usize>>> {
+    let rows = usize::try_from(*shape.first()?).ok()?;
+    (model_shape.first() == Some(&-1) && rows > rows_per_run).then(|| {
+        (0..rows)
+            .step_by(rows_per_run)
+            .map(|start| start..(start + rows_per_run).min(rows))
+            .collect()
+    })
+}
+
+/// The parts of a load request the worker reads; it ignores e.g. `config`.
 #[derive(Debug, Deserialize)]
-struct LoadRequest {
-    #[serde(default)]
-    parameters: HashMap<String, serde_json::Value>,
+struct LoadRequest<'a> {
+    #[serde(borrow, default)]
+    parameters: LoadParameters<'a>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct LoadParameters<'a> {
+    /// The model file in base64, borrowed from the body
+    #[serde(borrow, rename = "file:1/model.onnx")]
+    model: Option<Cow<'a, str>>,
 }
 
 fn validate_name(name: &str) -> Result<(), ApiError> {
@@ -518,7 +601,7 @@ fn validate_name(name: &str) -> Result<(), ApiError> {
 async fn load(
     state: web::Data<State>,
     name: web::Path<String>,
-    request: web::Json<LoadRequest>,
+    payload: web::Payload,
 ) -> Result<HttpResponse, ApiError> {
     let name = name.into_inner();
     validate_name(&name)?;
@@ -526,25 +609,37 @@ async fn load(
     if state.models.contains_key(&name) {
         return Ok(HttpResponse::Ok().finish());
     }
+    // before the body is read, so that `parallel_loads` bounds the memory of the bodies
+    let _loading = acquire(&state.loads, Instant::now() + state.config.queue_timeout).await?;
+    if state.models.contains_key(&name) {
+        return Ok(HttpResponse::Ok().finish());
+    }
 
-    let file = request
-        .parameters
-        .iter()
-        .find(|(key, _)| {
-            key.starts_with("file:")
-                && std::path::Path::new(key)
-                    .extension()
-                    .is_some_and(|extension| extension.eq_ignore_ascii_case("onnx"))
-        })
-        .and_then(|(_, value)| value.as_str())
-        .ok_or_else(|| {
+    let bytes = {
+        let body = read_body(payload, state.config.max_model_bytes).await?;
+        let request: LoadRequest = serde_json::from_slice(&body)
+            .map_err(|error| ApiError::bad_request(format!("invalid load request: {error}")))?;
+        let file = request.parameters.model.ok_or_else(|| {
             ApiError::bad_request(
                 "the worker has no model repository, send the model as `file:1/model.onnx`",
             )
         })?;
-    let bytes = base64::engine::general_purpose::STANDARD
-        .decode(file)
-        .map_err(|error| ApiError::bad_request(format!("the model file is no base64: {error}")))?;
+        base64::engine::general_purpose::STANDARD
+            .decode(file.as_bytes())
+            .map_err(|error| {
+                ApiError::bad_request(format!("the model file is no base64: {error}"))
+            })?
+    };
+    let weight_mb = model_weight_mb(bytes.len(), state.config.sessions_per_model);
+    if weight_mb > state.config.max_models_mb {
+        return Err(ApiError::new(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            format!(
+                "the model needs {weight_mb} MiB with its sessions, more than `onnx.max_models_mb` ({})",
+                state.config.max_models_mb
+            ),
+        ));
+    }
 
     let span = tracing::info_span!("load_model", model = %name, model_bytes = bytes.len());
     let loader_state = state.clone();
@@ -602,9 +697,17 @@ struct InferRequest {
     inputs: Vec<InferInput>,
     #[serde(default)]
     outputs: Vec<RequestedOutput>,
+    #[serde(default)]
+    parameters: InferParameters,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Default, Deserialize)]
+struct InferParameters {
+    /// How long the client waits for the answer, in microseconds, as Triton's `timeout` parameter
+    timeout: Option<u64>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
 struct InferInput {
     name: String,
     shape: Vec<i64>,
@@ -613,7 +716,7 @@ struct InferInput {
     parameters: BinaryDataParameters,
 }
 
-#[derive(Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize)]
 struct BinaryDataParameters {
     binary_data_size: Option<usize>,
 }
@@ -640,27 +743,36 @@ async fn acquire(
         .map_err(|_| ApiError::busy())
 }
 
-async fn infer(
-    state: web::Data<State>,
-    name: web::Path<String>,
-    request: HttpRequest,
-    body: web::Bytes,
-) -> Result<HttpResponse, ApiError> {
-    let model = state
-        .models
-        .get(name.as_str())
-        .await
-        .ok_or_else(|| ApiError::not_found(&name))?;
+/// Ends the inference of a request that ended early; a finished inference ignores it.
+struct TerminateOnDrop(Arc<RunOptions>);
 
-    let header_length: usize = request
-        .headers()
-        .get(INFERENCE_HEADER_CONTENT_LENGTH)
-        .and_then(|value| value.to_str().ok()?.parse().ok())
-        .ok_or_else(|| {
-            ApiError::bad_request(format!(
-                "only the binary tensor extension is supported, `{INFERENCE_HEADER_CONTENT_LENGTH}` is missing"
-            ))
-        })?;
+impl Drop for TerminateOnDrop {
+    fn drop(&mut self) {
+        if let Err(error) = self.0.terminate() {
+            tracing::warn!("Failed to end an inference: {error}");
+        }
+    }
+}
+
+async fn read_body(payload: web::Payload, limit: usize) -> Result<web::Bytes, ApiError> {
+    payload
+        .to_bytes_limited(limit)
+        .await
+        .map_err(|_| {
+            ApiError::new(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                format!("the body is larger than {limit} bytes"),
+            )
+        })?
+        .map_err(|error| ApiError::bad_request(format!("the body cannot be read: {error}")))
+}
+
+/// The input of an inference request, its data, the requested output and the parameters, checked against the model.
+fn parse_infer_request(
+    model: &Model,
+    header_length: usize,
+    body: &web::Bytes,
+) -> Result<(InferInput, web::Bytes, String, InferParameters), ApiError> {
     if header_length > body.len() {
         return Err(ApiError::bad_request("the body is shorter than its header"));
     }
@@ -705,36 +817,108 @@ async fn infer(
             .clone(),
     };
 
+    Ok((input, data, output_name, infer_request.parameters))
+}
+
+async fn infer(
+    state: web::Data<State>,
+    name: web::Path<String>,
+    request: HttpRequest,
+    payload: web::Payload,
+) -> Result<HttpResponse, ApiError> {
+    let model = state
+        .models
+        .get(name.as_str())
+        .await
+        .ok_or_else(|| ApiError::not_found(&name))?;
+
+    let header_length: usize = request
+        .headers()
+        .get(INFERENCE_HEADER_CONTENT_LENGTH)
+        .and_then(|value| value.to_str().ok()?.parse().ok())
+        .ok_or_else(|| {
+            ApiError::bad_request(format!(
+                "only the binary tensor extension is supported, `{INFERENCE_HEADER_CONTENT_LENGTH}` is missing"
+            ))
+        })?;
+
     let queued = Instant::now();
-    let deadline = queued + state.config.queue_timeout;
-    let in_flight = acquire(&state.in_flight, deadline).await?;
-    let session_permit = acquire(&model.permits, deadline).await?;
+    let queue_deadline = queued + state.config.queue_timeout;
+    // before the body is read, so that `max_in_flight` bounds the memory of the bodies
+    let in_flight = acquire(&state.in_flight, queue_deadline).await?;
+    let body = read_body(payload, state.config.max_infer_bytes).await?;
+
+    let (input, data, output_name, parameters) = parse_infer_request(&model, header_length, &body)?;
+
+    // after it, nobody waits for the answer
+    let deadline = parameters
+        .timeout
+        .map(|timeout| queued + Duration::from_micros(timeout));
+    let session_deadline = deadline.map_or(queue_deadline, |deadline| deadline.min(queue_deadline));
+
+    let runs = match row_blocks(
+        &model.inputs[0].shape,
+        &input.shape,
+        state.config.rows_per_run,
+    ) {
+        Some(blocks) => {
+            let row_bytes = data.len() / blocks.last().map_or(1, |rows| rows.end);
+            blocks
+                .into_iter()
+                .map(|rows| {
+                    let mut block = input.clone();
+                    block.shape[0] = (rows.end - rows.start) as i64;
+                    (
+                        block,
+                        data.slice(rows.start * row_bytes..rows.end * row_bytes),
+                    )
+                })
+                .collect()
+        }
+        None => vec![(input, data)],
+    };
 
     let span = tracing::debug_span!(
         "inference",
         model = %name,
-        input_bytes = data.len(),
+        input_bytes = body.len() - header_length,
+        runs = runs.len(),
         output_bytes = tracing::field::Empty,
-        // how long the request waited for a free slot
-        queue_ms = u64::try_from(queued.elapsed().as_millis()).unwrap_or(u64::MAX),
     );
-    let blocking_state = state.clone();
-    let output = web::block(move || {
-        // held until the inference is done, even if the request gets cancelled
-        let _permits = (in_flight, session_permit);
-        let _entered = span.enter();
-        let output = model.run(
-            &blocking_state.environment,
-            &name,
-            &input,
-            &data,
-            &output_name,
-        )?;
-        span.record("output_bytes", output.body.len() - output.header_length);
-        Ok::<_, ApiError>(output)
-    })
-    .await
-    .map_err(|error| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))??;
+    let run_options = Arc::new(RunOptions::new().map_err(|error| ApiError::onnx(&error))?);
+    // stops the inference if this request ends before it: at its deadline, or if actix drops it
+    let _terminate = TerminateOnDrop(run_options.clone());
+    // held until all runs are done, even if the request gets cancelled
+    let in_flight = Arc::new(in_flight);
+    // each run of the request waits for a session of its own, as a request does
+    let runs = futures::future::try_join_all(runs.into_iter().map(|(input, data)| {
+        let (state, model, run_options) = (state.clone(), model.clone(), run_options.clone());
+        let (in_flight, output_name, span) = (in_flight.clone(), output_name.clone(), span.clone());
+        async move {
+            let session_permit = acquire(&model.permits, session_deadline).await?;
+            web::block(move || {
+                let _permits = (in_flight, session_permit);
+                let _entered = span.enter();
+                model.run(
+                    &state.environment,
+                    &run_options,
+                    &input,
+                    &data,
+                    &output_name,
+                )
+            })
+            .await
+            .map_err(|error| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?
+        }
+    }));
+    let outputs = match deadline {
+        Some(deadline) => tokio::time::timeout_at(deadline, runs)
+            .await
+            .map_err(|_| ApiError::new(StatusCode::GATEWAY_TIMEOUT, "the request timed out"))?,
+        None => runs.await,
+    }?;
+    let output = answer_body(&name, &output_name, &outputs)?;
+    span.record("output_bytes", output.body.len() - output.header_length);
 
     Ok(HttpResponse::Ok()
         .content_type("application/octet-stream")
@@ -749,22 +933,16 @@ mod tests {
     use ort::value::Tensor;
     use std::sync::LazyLock;
 
-    const KEY: &str = "test-key";
+    const KEY: &str = "test-key"; // from `Settings-test.toml`
 
     static ENVIRONMENT: LazyLock<Environment> =
         LazyLock::new(|| create_environment(2).expect("ONNX Runtime should start in tests"));
 
     fn config() -> Config {
         Config {
-            api_key: KEY.to_string(),
-            intra_threads: 2,
-            sessions_per_model: 2,
-            max_models: 4,
-            max_in_flight: 8,
+            // the tests of a busy worker wait this long
             queue_timeout: Duration::from_millis(200),
-            max_model_bytes: 64 * 1024 * 1024,
-            max_infer_bytes: 64 * 1024 * 1024,
-            http_workers: 1,
+            ..settings::Settings::test().config().unwrap()
         }
     }
 
@@ -1038,6 +1216,13 @@ mod tests {
         )
         .await;
         assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(
+            response
+                .headers()
+                .get(actix_web::http::header::RETRY_AFTER)
+                .unwrap(),
+            "1"
+        );
 
         drop(busy_session);
         let response = test::call_service(
@@ -1046,5 +1231,106 @@ mod tests {
         )
         .await;
         assert_eq!(response.status(), StatusCode::OK);
+    }
+
+    #[actix_web::test]
+    async fn it_admits_requests_before_it_reads_their_bodies() {
+        let state = web::Data::new(State::new(config(), ENVIRONMENT.clone()));
+        let app = app(state.clone()).await;
+        test::call_service(
+            &app,
+            load_request("classification", &model_file("test_classification.onnx")).to_request(),
+        )
+        .await;
+        let input_name = input_name(&app, "classification").await;
+
+        let all_slots = state
+            .in_flight
+            .clone()
+            .acquire_many_owned(state.config.max_in_flight as u32)
+            .await
+            .unwrap();
+        let response = test::call_service(
+            &app,
+            infer_request("classification", &input_name, &[0.1, 0.2], 2).to_request(),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+
+        let all_loads = state.loads.clone().acquire_owned().await.unwrap();
+        let response = test::call_service(
+            &app,
+            load_request("regression", &model_file("test_regression.onnx")).to_request(),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+
+        drop((all_slots, all_loads));
+        let response = test::call_service(
+            &app,
+            infer_request("classification", &input_name, &[0.1, 0.2], 2).to_request(),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::OK);
+    }
+
+    #[actix_web::test]
+    async fn it_rejects_models_beyond_its_memory() {
+        // the file is less than 1 MiB, so the model weighs 1 MiB times (2 sessions + 1)
+        let state = web::Data::new(State::new(
+            Config {
+                max_models_mb: 2,
+                ..config()
+            },
+            ENVIRONMENT.clone(),
+        ));
+        let app = app(state).await;
+        let response = test::call_service(
+            &app,
+            load_request("classification", &model_file("test_classification.onnx")).to_request(),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::PAYLOAD_TOO_LARGE);
+    }
+
+    // `test` is actix's here
+    #[::core::prelude::v1::test]
+    fn it_splits_only_dynamic_first_dimensions() {
+        assert_eq!(
+            row_blocks(&[-1, 4], &[7, 4], 3),
+            Some(vec![0..3, 3..6, 6..7])
+        );
+        assert_eq!(row_blocks(&[-1, 4], &[3, 4], 3), None);
+        assert_eq!(row_blocks(&[7, 4], &[7, 4], 3), None);
+        assert_eq!(row_blocks(&[1, -1, -1, 4], &[1, 512, 512, 4], 3), None);
+    }
+
+    #[actix_web::test]
+    async fn it_ends_inferences_that_were_terminated() {
+        let model = Model::new(&ENVIRONMENT, model_file("test_classification.onnx"), 1).unwrap();
+        let input = InferInput {
+            name: model.inputs[0].name.clone(),
+            shape: vec![1, 2],
+            datatype: "FP32".to_string(),
+            parameters: BinaryDataParameters::default(),
+        };
+        let data: &[u8] = bytemuck::cast_slice(&[0.1f32, 0.2]);
+        let output_name = model.outputs[0].name.clone();
+
+        let terminated = RunOptions::new().unwrap();
+        terminated.terminate().unwrap();
+        assert!(
+            model
+                .run(&ENVIRONMENT, &terminated, &input, data, &output_name)
+                .is_err()
+        );
+        // the session is back and runs the next inference
+        let run_options = RunOptions::new().unwrap();
+        assert!(
+            model
+                .run(&ENVIRONMENT, &run_options, &input, data, &output_name)
+                .is_ok()
+        );
+        assert_eq!(model.sessions.lock().unwrap().len(), 1);
     }
 }
