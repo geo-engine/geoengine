@@ -6,13 +6,14 @@ use actix_web::{
     http::header::{HeaderName, HeaderValue},
 };
 use futures_util::future::LocalBoxFuture;
-use tracing::{Level, event_enabled};
 use tracing_actix_web::RequestId;
 
 const REQUEST_ID_HEADER: &str = "x-request-id";
 
-/// Middleware that sends the request id in the `x-request-id` header on failed requests.
-/// The header is skipped if actix tracing is deactivated.
+/// Middleware that sends the request id in the `x-request-id` header on every failed
+/// (non-success) response, independent of the log levels.
+/// A matching "Request failed" log line exists only if the response carries an error and its
+/// log level is enabled.
 pub struct OutputRequestId;
 
 impl<S, B> Transform<S, ServiceRequest> for OutputRequestId
@@ -28,19 +29,12 @@ where
     type Future = Ready<Result<Self::Transform, Self::InitError>>;
 
     fn new_transform(&self, service: S) -> Self::Future {
-        ready(Ok(OutputRequestIdMiddleware {
-            service,
-            // Only send header if request_id gets logged, because
-            // otherwise correlation is impossible anyway.
-            enabled: event_enabled!(target: "tracing_actix_web::middleware", Level::WARN, request_id)
-                || cfg!(test),
-        }))
+        ready(Ok(OutputRequestIdMiddleware { service }))
     }
 }
 
 pub struct OutputRequestIdMiddleware<S> {
     service: S,
-    enabled: bool,
 }
 
 impl<S, B> Service<ServiceRequest> for OutputRequestIdMiddleware<S>
@@ -63,10 +57,6 @@ where
             .expect("`RequestId` was attached by `TracingLogger`");
 
         let fut = self.service.call(req);
-
-        if !self.enabled {
-            return Box::pin(fut);
-        }
 
         Box::pin(async move {
             let mut res = fut.await?;
