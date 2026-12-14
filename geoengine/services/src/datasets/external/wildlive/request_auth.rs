@@ -151,14 +151,23 @@ impl Default for WildliveTokenCache {
 /// What a request resolves to, kept until it is of no use anymore.
 #[derive(Debug, Clone)]
 pub enum CacheEntry {
-    Tokens {
+    /// The tokens of the user of a session.
+    Session {
         access_token: AccessToken,
         access_token_valid_until: Instant,
         refresh_token: RefreshToken,
         /// `None` if the refresh token does not expire.
         refresh_token_lifetime: Option<Duration>,
         user: String,
-        is_connector: bool,
+    },
+    /// The access token of the refresh token in the connector definition.
+    ///
+    /// The refresh token that comes with it is not kept: the next refresh uses the one of the
+    /// definition again, which is the one that is still there after a restart.
+    Connector {
+        access_token: AccessToken,
+        access_token_valid_until: Instant,
+        user: String,
     },
     Anonymous {
         reason: Option<AnonymousReason>,
@@ -167,23 +176,22 @@ pub enum CacheEntry {
 
 impl CacheEntry {
     pub fn session_tokens(tokens: &TokenResponse, user: String) -> Self {
-        Self::tokens(tokens, user, false)
-    }
-
-    pub fn connector_tokens(tokens: &TokenResponse, user: String) -> Self {
-        Self::tokens(tokens, user, true)
-    }
-
-    fn tokens(tokens: &TokenResponse, user: String, is_connector: bool) -> Self {
-        Self::Tokens {
+        Self::Session {
             access_token: tokens.access_token.clone(),
-            access_token_valid_until: Instant::now() + Duration::from_secs(tokens.expires_in),
+            access_token_valid_until: access_token_valid_until(tokens),
             refresh_token: tokens.refresh_token.clone(),
             // the identity provider answers offline tokens, which do not expire, with 0
             refresh_token_lifetime: (tokens.refresh_expires_in > 0)
                 .then(|| Duration::from_secs(tokens.refresh_expires_in)),
             user,
-            is_connector,
+        }
+    }
+
+    pub fn connector_tokens(tokens: &TokenResponse, user: String) -> Self {
+        Self::Connector {
+            access_token: tokens.access_token.clone(),
+            access_token_valid_until: access_token_valid_until(tokens),
+            user,
         }
     }
 
@@ -194,7 +202,11 @@ impl CacheEntry {
     /// Whether requests can use the entry as it is, without asking the identity provider.
     fn is_usable(&self, now: Instant) -> bool {
         match self {
-            Self::Tokens {
+            Self::Session {
+                access_token_valid_until,
+                ..
+            }
+            | Self::Connector {
                 access_token_valid_until,
                 ..
             } => *access_token_valid_until > now + ACCESS_TOKEN_EXPIRY_MARGIN,
@@ -204,31 +216,30 @@ impl CacheEntry {
 
     fn into_refresh_token(self) -> Option<RefreshToken> {
         match self {
-            Self::Tokens { refresh_token, .. } => Some(refresh_token),
-            Self::Anonymous { .. } => None,
+            Self::Session { refresh_token, .. } => Some(refresh_token),
+            Self::Connector { .. } | Self::Anonymous { .. } => None,
         }
     }
 
     fn request_auth(self) -> WildliveRequestAuth {
         match self {
-            Self::Tokens {
-                access_token,
-                user,
-                is_connector: true,
-                ..
-            } => WildliveRequestAuth::Connector { access_token, user },
-            Self::Tokens {
-                access_token,
-                user,
-                is_connector: false,
-                ..
+            Self::Session {
+                access_token, user, ..
             } => WildliveRequestAuth::User { access_token, user },
+            Self::Connector {
+                access_token, user, ..
+            } => WildliveRequestAuth::Connector { access_token, user },
             Self::Anonymous { reason } => WildliveRequestAuth::Anonymous { reason },
         }
     }
 }
 
-/// Drops tokens once their refresh token expired and failed logins once they may be tried again.
+fn access_token_valid_until(tokens: &TokenResponse) -> Instant {
+    Instant::now() + Duration::from_secs(tokens.expires_in)
+}
+
+/// Drops tokens once their refresh token expired, the access token of the connector once it
+/// expired, and failed logins once they may be tried again.
 /// Sessions end without notice, so this also drops the entries of ended sessions: tokens whose
 /// refresh token does not expire once they were not refreshed for a while.
 struct CacheEntryExpiry;
@@ -241,10 +252,14 @@ impl Expiry<TokenCacheKey, CacheEntry> for CacheEntryExpiry {
         _created_at: Instant,
     ) -> Option<Duration> {
         Some(match value {
-            CacheEntry::Tokens {
+            CacheEntry::Session {
                 refresh_token_lifetime,
                 ..
             } => refresh_token_lifetime.unwrap_or(NON_EXPIRING_TOKENS_IDLE_TIMEOUT),
+            CacheEntry::Connector {
+                access_token_valid_until,
+                ..
+            } => access_token_valid_until.saturating_duration_since(Instant::now()),
             CacheEntry::Anonymous { .. } => ANONYMOUS_RETRY_INTERVAL,
         })
     }
@@ -467,6 +482,29 @@ mod tests {
             }
         ));
         assert_eq!(resolved, None);
+    }
+
+    #[tokio::test]
+    async fn it_refreshes_the_connector_with_the_refresh_token_of_the_definition() {
+        let cache = WildliveTokenCache::default();
+
+        // expires within the margin
+        let (auth, _) = resolve(
+            &cache,
+            TokenCacheKey::Connector,
+            CacheEntry::connector_tokens(&tokens(10, 1800), "alice".to_string()),
+        )
+        .await;
+        assert!(matches!(auth, WildliveRequestAuth::Connector { user, .. } if user == "alice"));
+
+        // no cached refresh token, so the one of the definition is used
+        let (_, resolved) = resolve(
+            &cache,
+            TokenCacheKey::Connector,
+            CacheEntry::connector_tokens(&tokens(300, 1800), "alice".to_string()),
+        )
+        .await;
+        assert_eq!(resolved, Some(None));
     }
 
     #[tokio::test]
