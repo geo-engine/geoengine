@@ -48,6 +48,36 @@ describe('LayerCollectionListComponent', () => {
         await vi.waitFor(() => expect(shownDescription(fixture)).toEqual('Access to the WildLIVE! portal as alice.'));
     });
 
+    it('expands and collapses a long description', async () => {
+        const fixture = createList(true);
+        await vi.waitFor(() => expect(shownDescription(fixture)).toContain('alice'));
+
+        const element = fixture.nativeElement as HTMLElement;
+        expect(element.querySelector('.toggle')).toBeNull();
+
+        // jsdom does not lay out the text, so tell the list what the browser measures for a long one
+        fixture.componentInstance.descriptionOverflows.set(true);
+        fixture.detectChanges();
+
+        const toggle = (): HTMLButtonElement => element.querySelector<HTMLButtonElement>('.toggle')!;
+        expect(toggle().textContent?.trim()).toEqual('More');
+        expect(toggle().getAttribute('aria-expanded')).toEqual('false');
+        expect(element.querySelector('.collection-description')?.classList).toContain('overflows');
+
+        toggle().click();
+        fixture.detectChanges();
+
+        expect(toggle().textContent?.trim()).toEqual('Less');
+        expect(toggle().getAttribute('aria-expanded')).toEqual('true');
+        expect(element.querySelector('.collection-description')?.classList).toContain('expanded');
+        expect(element.querySelector('.collection-description')?.classList).not.toContain('overflows');
+
+        toggle().click();
+        fixture.detectChanges();
+
+        expect(toggle().textContent?.trim()).toEqual('More');
+    });
+
     it('hides the description unless asked to show it', async () => {
         const fixture = createList(false);
 
