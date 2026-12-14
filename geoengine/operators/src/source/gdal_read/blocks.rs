@@ -47,7 +47,7 @@ use geoengine_datatypes::primitives::{CacheHint, CacheTtlSeconds, TimeInterval};
 use geoengine_datatypes::raster::{
     ChangeGridBounds, EmptyGrid, GeoTransform, Grid, GridBlit, GridBoundingBox2D, GridBounds,
     GridIdx2D, GridOrEmpty, GridShape2D, GridShapeAccess, GridSize, MaskedGrid, Pixel,
-    RasterProperties, RasterTile2D, TileIdx,
+    RasterTile2D, TileIdx,
 };
 use num::FromPrimitive;
 use std::num::NonZeroUsize;
@@ -489,16 +489,31 @@ impl BlockIo {
             }
         }
 
-        let properties = properties.map(|(_, properties)| properties);
-        picked_grid(
-            params,
-            picked,
-            data,
-            valid,
-            any_valid,
-            properties.unwrap_or_default(),
-            read_advise,
+        let bounds = GridBoundingBox2D::new_min_max(
+            0,
+            picked.rows.len() as isize - 1,
+            0,
+            picked.columns.len() as isize - 1,
         )
+        .map_err(|source| grid_error(params, source))?;
+        // as for window reads, a read without valid pixels is empty
+        let grid: GridOrEmpty<GridBoundingBox2D, T> = if any_valid {
+            Grid::new(bounds, data)
+                .and_then(|data| MaskedGrid::new(data, Grid::new(bounds, valid)?))
+                .map_err(|source| grid_error(params, source))?
+                .into()
+        } else {
+            EmptyGrid::new(bounds).into()
+        };
+        // the pixels are in the file's row order, south-up files are flipped afterwards
+        let grid = flip_grid_y_if_needed(grid, read_advise.flip_y)
+            .set_grid_bounds(read_advise.read_window_bounds)
+            .map_err(|source| grid_error(params, source))?;
+
+        Ok(GdalProcessReadResult::Grid(Box::new(GridAndProperties {
+            grid,
+            properties: properties.map_or_default(|(_, properties)| properties),
+        })))
     }
 
     /// One piece from the cache, or else the whole unit it is in. `None` if the file is missing
@@ -626,44 +641,6 @@ impl BlockIo {
 
         Ok(Some(unit))
     }
-}
-
-/// The read of the `picked` pixels, given their values and validity in row order: empty if none
-/// is valid, flipped for a south-up file and placed at the bounds of `read_advise`.
-fn picked_grid<T: Pixel>(
-    params: &GdalDatasetParameters,
-    picked: &Picked,
-    data: Vec<T>,
-    valid: Vec<bool>,
-    any_valid: bool,
-    properties: RasterProperties,
-    read_advise: GdalReadAdvise,
-) -> Result<GdalProcessReadResult<T>, GdalProcessPoolError> {
-    let bounds = GridBoundingBox2D::new_min_max(
-        0,
-        picked.rows.len() as isize - 1,
-        0,
-        picked.columns.len() as isize - 1,
-    )
-    .map_err(|source| grid_error(params, source))?;
-    // as for window reads, a read without valid pixels is empty
-    let grid: GridOrEmpty<GridBoundingBox2D, T> = if any_valid {
-        Grid::new(bounds, data)
-            .and_then(|data| MaskedGrid::new(data, Grid::new(bounds, valid)?))
-            .map_err(|source| grid_error(params, source))?
-            .into()
-    } else {
-        EmptyGrid::new(bounds).into()
-    };
-    // the pixels are in the file's row order, south-up files are flipped afterwards
-    let grid = flip_grid_y_if_needed(grid, read_advise.flip_y)
-        .set_grid_bounds(read_advise.read_window_bounds)
-        .map_err(|source| grid_error(params, source))?;
-
-    Ok(GdalProcessReadResult::Grid(Box::new(GridAndProperties {
-        grid,
-        properties,
-    })))
 }
 
 impl UnitWindow {
