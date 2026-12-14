@@ -1389,6 +1389,93 @@ mod tests {
         assert_eq!(res.status(), 304);
     }
 
+    /// For the same layer and value, the tile route renders the graph whose id
+    /// `POST /layers/{provider}/{layer}/processingGraphId` returns.
+    ///
+    /// The `ETag` that the tile route compares is derived from the id of the graph that it
+    /// renders. So the test computes the `ETag` from the graph registered under the returned id and
+    /// sends it: only if both routes bound the same graph, the tile route answers 304 instead of
+    /// rendering (which fails for a bound graph of this data, see above).
+    #[ge_context::test]
+    async fn it_renders_tiles_of_the_graph_that_the_layer_endpoint_returns(
+        app_ctx: PostgresContext<NoTls>,
+    ) {
+        let (session_id, data_connector_id, layer_id) =
+            session_and_ndvi_multi_band_layer_id_with_metadata(&app_ctx, |data| {
+                [(
+                    "bind.maxCloudCover".to_owned(),
+                    serde_json::json!([data]).to_string(),
+                )]
+                .into()
+            })
+            .await;
+        let session = app_ctx.session_by_id(session_id).await.unwrap();
+        let ctx = app_ctx.session_context(session);
+        let stored_layer = crate::api::handlers::ogc::util::load_layer::<PostgresContext<NoTls>>(
+            &ctx,
+            data_connector_id,
+            layer_id.clone(),
+        )
+        .await
+        .unwrap();
+
+        let mut etags = std::collections::HashSet::new();
+        for (value, parameters) in [
+            (None, ""),
+            (Some(100.0), "&maxCloudCover=100"),
+            (Some(20.5), "&maxCloudCover=20.5"),
+            (Some(0.0), "&maxCloudCover=0"),
+        ] {
+            let res = send_test_request(
+                actix_web::test::TestRequest::post()
+                    .uri(&format!(
+                        "/layers/{data_connector_id}/{layer_id}/processingGraphId{}",
+                        parameters.replacen('&', "?", 1)
+                    ))
+                    .append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string()))),
+                app_ctx.clone(),
+            )
+            .await;
+            assert_eq!(res.status(), 200, "{parameters}");
+            let id: crate::api::model::responses::IdResponse<
+                crate::api::model::processing_graphs::ProcessingGraphId,
+            > = actix_web::test::read_body_json(res).await;
+
+            let layer = crate::layers::layer::Layer {
+                processing_graph: crate::processing_graphs::registry::ProcessingGraphRegistry::load_processing_graph(&ctx.db(), &id.id.into())
+                    .await
+                    .unwrap(),
+                ..stored_layer.clone()
+            };
+            let query = TileQuery {
+                data_connector_id,
+                layer_id: layer_id.clone(),
+                layer_parameters: LayerParameters {
+                    max_cloud_cover: value.map(|value| value.try_into().unwrap()),
+                },
+                time_interval: TimeInterval::new_instant(
+                    geoengine_datatypes::primitives::DateTime::new_utc(2014, 4, 1, 0, 0, 0),
+                )
+                .unwrap(),
+                tile_matrix_set_id: TileMatrixSetId::Custom(
+                    CustomNativeTMS::TILE_MATRIX_SET_ID.to_owned(),
+                ),
+                tile_matrix: 0,
+                tile_row: 0,
+                tile_col: 0,
+            };
+            let etag = tile_etag(&layer, &query);
+            etags.insert(etag.clone());
+
+            let [map_tile, _] = multi_band_tile_uris(data_connector_id, &layer_id, parameters);
+            let res = get_with_session_id(&app_ctx, session_id, &map_tile, Some(&etag)).await;
+            assert_eq!(res.status(), 304, "{parameters}");
+        }
+
+        // no value and 100 are the same graph, the other values are graphs of their own
+        assert_eq!(etags.len(), 3);
+    }
+
     #[ge_context::test]
     async fn it_rejects_invalid_and_undeclared_layer_parameters_of_tiles(
         app_ctx: PostgresContext<NoTls>,
