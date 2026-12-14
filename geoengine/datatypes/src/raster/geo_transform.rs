@@ -235,60 +235,59 @@ impl GeoTransform {
         SpatialResolution::new_typed(self.x_pixel_size.abs(), self.y_pixel_size.abs())
     }
 
-    /// compute the index of the upper left pixel that is contained in the `partition`
+    /// The smallest and the largest pixel index, in grid order, that the rectangle between `a` and `b` covers, for
+    /// pixel sizes of any sign. A rectangle that ends within `end_tolerance` pixels after a pixel edge does not cover
+    /// the pixel after it, and one that starts within [`PIXEL_EDGE_TOLERANCE`] pixels before an edge, e.g. by float
+    /// noise, does not cover the pixel before it.
+    fn covered_pixel_range(
+        &self,
+        a: Coordinate2D,
+        b: Coordinate2D,
+        end_tolerance: f64,
+    ) -> (GridIdx2D, GridIdx2D) {
+        let axis = |a: f64, b: f64, origin: f64, pixel_size: f64| {
+            let (a, b) = ((a - origin) / pixel_size, (b - origin) / pixel_size);
+            let (min, max) = (a.min(b), a.max(b));
+            // never beyond the other end, e.g. in rectangles narrower than the tolerances
+            let last = (max - end_tolerance).floor().max(min.floor());
+            let first = (min + PIXEL_EDGE_TOLERANCE).floor().min(last);
+            (first as isize, last as isize)
+        };
+        let (x_first, x_last) = axis(
+            a.x,
+            b.x,
+            self.origin_coordinate.x,
+            self.x_pixel_size().get(),
+        );
+        let (y_first, y_last) = axis(
+            a.y,
+            b.y,
+            self.origin_coordinate.y,
+            self.y_pixel_size().get(),
+        );
+        ([y_first, x_first].into(), [y_last, x_last].into())
+    }
+
+    /// compute the smallest index, in grid order, of the pixels that are contained in the `partition`
     pub fn upper_left_pixel_idx(&self, partition: &SpatialPartition2D) -> GridIdx2D {
-        // the clamp below would hide the swapped rows of a positive y pixel size
-        debug_assert!(self.y_axis_is_neg());
-        // as for the lower right, a coordinate an epsilon before the edge of the next pixel, e.g. by float noise,
-        // does not include the pixel before
-        let epsilon: Coordinate2D = (
-            self.x_pixel_size().get() * PIXEL_EDGE_TOLERANCE,
-            self.y_pixel_size().get() * PIXEL_EDGE_TOLERANCE,
-        )
-            .into();
-        let GridIdx([y, x]) = self.coordinate_to_grid_idx_2d(partition.upper_left() + epsilon);
-        // ensure we don't accidentally go beyond the lower right pixel, e.g. in partitions narrower than the epsilon
-        let GridIdx([lr_y, lr_x]) = self.lower_right_pixel_idx(partition);
-        [y.min(lr_y), x.min(lr_x)].into()
+        self.spatial_to_grid_bounds(partition).min_index()
     }
 
-    /// compute the index of the lower right pixel that is contained in the `partition`
+    /// compute the largest index, in grid order, of the pixels that are contained in the `partition`
     pub fn lower_right_pixel_idx(&self, partition: &SpatialPartition2D) -> GridIdx2D {
-        // as the lower right coordinate is not included in the partition we subtract an epsilon
-        // in order to not include the next pixel if the lower right coordinate is exactly on the
-        // edge of the next pixel
-
-        // choose the epsilon relative to the pixel size
-        const EPSILON: f64 = 0.000_001;
-        let epsilon: Coordinate2D = (
-            self.x_pixel_size().get() * EPSILON,
-            self.y_pixel_size().get() * EPSILON,
-        )
-            .into();
-
-        // shift lower right by epsilon
-        let lower_right = partition.lower_right() - epsilon;
-
-        // ensure we don't accidentally go beyond the upper left pixel
-        let lower_right = (
-            lower_right.x.max(partition.upper_left().x),
-            lower_right.y.min(partition.upper_left().y),
-        )
-            .into();
-
-        self.coordinate_to_grid_idx_2d(lower_right)
+        self.spatial_to_grid_bounds(partition).max_index()
     }
 
-    /// Transform a `BoundingBox2D` into a `GridBoundingBox2D`.
+    /// Transform a `BoundingBox2D` into a `GridBoundingBox2D`. The bounding box includes its lower right edge, so it
+    /// covers the pixel after it.
     #[inline]
     pub fn bounding_box_2d_to_intersecting_grid_bounds(
         &self,
         bounding_box: &BoundingBox2D,
     ) -> GridBoundingBox2D {
-        let upper_left = self.coordinate_to_grid_idx_2d(bounding_box.upper_left());
-        let lower_right = self.coordinate_to_grid_idx_2d(bounding_box.lower_right());
-
-        GridBoundingBox2D::new_unchecked(upper_left, lower_right)
+        let (first, last) =
+            self.covered_pixel_range(bounding_box.upper_left(), bounding_box.lower_right(), 0.);
+        GridBoundingBox2D::new_unchecked(first, last)
     }
 
     /// Transform a `SpatialPartition2D` into a `GridBoundingBox`
@@ -297,16 +296,13 @@ impl GeoTransform {
         &self,
         spatial_partition: &SpatialPartition2D,
     ) -> GridBoundingBox2D {
-        let GridIdx([ul_y, ul_x]) = self.upper_left_pixel_idx(spatial_partition);
-        let GridIdx([lr_y, lr_x]) = self.lower_right_pixel_idx(spatial_partition); // this is the pixel inside the spatial partition
-
-        debug_assert!(ul_x <= lr_x);
-        debug_assert!(ul_y <= lr_y);
-
-        let start: GridIdx2D = [ul_y, ul_x].into();
-        let end: GridIdx2D = [lr_y, lr_x].into();
-
-        GridBoundingBox2D::new_unchecked(start, end)
+        // the lower right edge is not part of the partition
+        let (first, last) = self.covered_pixel_range(
+            spatial_partition.upper_left(),
+            spatial_partition.lower_right(),
+            PIXEL_EDGE_TOLERANCE,
+        );
+        GridBoundingBox2D::new_unchecked(first, last)
     }
 
     pub fn grid_to_spatial_bounds<S: GridBounds<IndexArray = [isize; 2]>>(
@@ -792,11 +788,40 @@ mod tests {
     }
 
     #[test]
-    #[cfg(debug_assertions)]
-    #[should_panic(expected = "y_axis_is_neg")]
-    fn it_requires_a_negative_y_pixel_size_for_the_upper_left_pixel() {
-        let geo_transform = GeoTransform::new_unchecked((0., 0.).into(), 1., 1.);
-        let partition = SpatialPartition2D::new_unchecked((0., 10.).into(), (10., 0.).into());
-        geo_transform.upper_left_pixel_idx(&partition);
+    fn it_computes_the_pixels_of_a_partition_for_all_pixel_directions() {
+        // pixels 2..=4 in both axes, with the upper left 1e-8 pixels before an edge and the lower right on an edge
+        let partition =
+            SpatialPartition2D::new_unchecked((2. - 1e-8, -2. + 1e-8).into(), (5., -5.).into());
+        for (x_size, y_size, origin) in [
+            (1., -1., (0., 0.)),
+            (1., 1., (0., -7.)),
+            (-1., -1., (7., 0.)),
+            (-1., 1., (7., -7.)),
+        ] {
+            let geo_transform = GeoTransform::new_unchecked(origin.into(), x_size, y_size);
+            let bounds = geo_transform.spatial_to_grid_bounds(&partition);
+            assert_eq!(
+                (bounds.min_index(), bounds.max_index()),
+                ([2, 2].into(), [4, 4].into()),
+                "{x_size} {y_size}"
+            );
+            assert_eq!(
+                geo_transform.upper_left_pixel_idx(&partition),
+                [2, 2].into()
+            );
+            assert_eq!(
+                geo_transform.lower_right_pixel_idx(&partition),
+                [4, 4].into()
+            );
+
+            // the bounding box includes its lower right edge
+            let bounds =
+                geo_transform.bounding_box_2d_to_intersecting_grid_bounds(&partition.as_bbox());
+            assert_eq!(
+                (bounds.min_index(), bounds.max_index()),
+                ([2, 2].into(), [5, 5].into()),
+                "{x_size} {y_size}"
+            );
+        }
     }
 }
