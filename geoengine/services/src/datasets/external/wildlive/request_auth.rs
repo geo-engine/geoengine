@@ -10,6 +10,10 @@ use std::time::{Duration, Instant};
 /// How long a failed or missing login is remembered before it is tried again.
 const ANONYMOUS_RETRY_INTERVAL: Duration = Duration::from_mins(1);
 
+/// How long tokens whose refresh token does not expire (offline tokens) are kept without being
+/// refreshed, so that the entries of ended sessions are dropped.
+const NON_EXPIRING_TOKENS_IDLE_TIMEOUT: Duration = Duration::from_hours(24);
+
 /// Access tokens are renewed this long before they expire, so they are still valid when they
 /// reach the API.
 const ACCESS_TOKEN_EXPIRY_MARGIN: Duration = Duration::from_secs(30);
@@ -151,7 +155,8 @@ pub enum CacheEntry {
         access_token: AccessToken,
         access_token_valid_until: Instant,
         refresh_token: RefreshToken,
-        refresh_token_lifetime: Duration,
+        /// `None` if the refresh token does not expire.
+        refresh_token_lifetime: Option<Duration>,
         user: String,
         is_connector: bool,
     },
@@ -174,7 +179,9 @@ impl CacheEntry {
             access_token: tokens.access_token.clone(),
             access_token_valid_until: Instant::now() + Duration::from_secs(tokens.expires_in),
             refresh_token: tokens.refresh_token.clone(),
-            refresh_token_lifetime: Duration::from_secs(tokens.refresh_expires_in),
+            // the identity provider answers offline tokens, which do not expire, with 0
+            refresh_token_lifetime: (tokens.refresh_expires_in > 0)
+                .then(|| Duration::from_secs(tokens.refresh_expires_in)),
             user,
             is_connector,
         }
@@ -222,7 +229,8 @@ impl CacheEntry {
 }
 
 /// Drops tokens once their refresh token expired and failed logins once they may be tried again.
-/// Sessions end without notice, so this also drops the entries of ended sessions.
+/// Sessions end without notice, so this also drops the entries of ended sessions: tokens whose
+/// refresh token does not expire once they were not refreshed for a while.
 struct CacheEntryExpiry;
 
 impl Expiry<TokenCacheKey, CacheEntry> for CacheEntryExpiry {
@@ -236,7 +244,7 @@ impl Expiry<TokenCacheKey, CacheEntry> for CacheEntryExpiry {
             CacheEntry::Tokens {
                 refresh_token_lifetime,
                 ..
-            } => *refresh_token_lifetime,
+            } => refresh_token_lifetime.unwrap_or(NON_EXPIRING_TOKENS_IDLE_TIMEOUT),
             CacheEntry::Anonymous { .. } => ANONYMOUS_RETRY_INTERVAL,
         })
     }
@@ -399,12 +407,39 @@ mod tests {
         resolve(
             &cache,
             session,
+            CacheEntry::session_tokens(&tokens(0, 1), "alice".to_string()),
+        )
+        .await;
+        tokio::time::sleep(Duration::from_millis(1100)).await;
+
+        let (_, resolved) = resolve(&cache, session, CacheEntry::anonymous(None)).await;
+        assert_eq!(resolved, Some(None));
+    }
+
+    #[tokio::test]
+    async fn it_keeps_refresh_tokens_that_do_not_expire() {
+        let cache = WildliveTokenCache::default();
+        let session = TokenCacheKey::Session(SessionId::from_u128(1));
+
+        // offline tokens
+        resolve(
+            &cache,
+            session,
             CacheEntry::session_tokens(&tokens(0, 0), "alice".to_string()),
         )
         .await;
 
-        let (_, resolved) = resolve(&cache, session, CacheEntry::anonymous(None)).await;
-        assert_eq!(resolved, Some(None));
+        let (_, resolved) = resolve(
+            &cache,
+            session,
+            CacheEntry::session_tokens(&tokens(300, 0), "alice".to_string()),
+        )
+        .await;
+        assert_eq!(resolved, Some(Some("refresh".to_string())));
+
+        let (auth, resolved) = resolve(&cache, session, CacheEntry::anonymous(None)).await;
+        assert!(matches!(auth, WildliveRequestAuth::User { .. }));
+        assert_eq!(resolved, None);
     }
 
     #[tokio::test]
