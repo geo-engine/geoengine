@@ -13,15 +13,15 @@
 
 import * as runtime from '../runtime';
 import {
-    type ErrorResponse,
-    ErrorResponseFromJSON,
-    ErrorResponseToJSON,
-} from '../models/ErrorResponse';
-import {
     type IdResponse,
     IdResponseFromJSON,
     IdResponseToJSON,
 } from '../models/IdResponse';
+import {
+    type ProblemDetails,
+    ProblemDetailsFromJSON,
+    ProblemDetailsToJSON,
+} from '../models/ProblemDetails';
 import {
     type ProcessingGraph,
     ProcessingGraphFromJSON,

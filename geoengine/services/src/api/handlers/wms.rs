@@ -1,10 +1,7 @@
 use crate::api::model::processing_graphs::ProcessingGraphId;
 use crate::{
     api::{
-        model::{
-            datatypes::{RasterColorizer, SpatialReference, SpatialReferenceOption},
-            responses::ErrorResponse,
-        },
+        model::datatypes::{RasterColorizer, SpatialReference, SpatialReferenceOption},
         ogc::{
             util::{OgcProtocol, OgcQueryExtractor, ogc_endpoint_url},
             wms::request::{
@@ -25,7 +22,11 @@ use crate::{
         run_query,
     },
     quota::ComputationId,
-    util::server::{CacheControlHeader, connection_closed, not_implemented_handler},
+    util::{
+        middleware::REQUEST_ID_HEADER,
+        problem::{PROBLEM_JSON, Problem, log_request_error, request_id},
+        server::{CacheControlHeader, connection_closed, not_implemented_handler},
+    },
 };
 use actix_web::{FromRequest, HttpRequest, HttpResponse, web};
 use geoengine_datatypes::primitives::{
@@ -40,6 +41,7 @@ use utoipa::{
     IntoParams,
     openapi::{Ref, Required},
 };
+use uuid::Uuid;
 
 pub(crate) fn init_wms_routes<C>(cfg: &mut web::ServiceConfig)
 where
@@ -397,40 +399,81 @@ async fn wms_get_map<C: ApplicationContext>(
         run_query(&ctx, conn_closed, raster_grid(ctx.clone(), query, encoding)).await
     }
 
+    let request_id = request_id(&req);
+
     match compute_result(req, processing_graph, &request, app_ctx, session).await {
         Ok((image_bytes, cache_hint, computation_id)) => Ok(HttpResponse::Ok()
             .content_type(mime::IMAGE_PNG)
             .append_header(cache_hint.cache_control_header())
             .append_header(computation_id)
             .body(image_bytes)),
-        Err(error) => Ok(handle_wms_error(request.exceptions, &error)),
+        Err(error) => Ok(handle_wms_error(request.exceptions, &error, request_id)),
     }
 }
 
+/// Answers a failed `GetMap` request with an exception in the requested format, with status
+/// `200` as WMS prescribes: a `ServiceExceptionReport` of WMS 1.3.0 or the problem details of
+/// the REST API.
+///
+/// Like every error response, it only shows the public messages of the error and logs the full
+/// cause chain under the request id.
+/// A `ServiceExceptionReport` has only a message, so it names the request id itself if the user
+/// is asked to report it.
 fn handle_wms_error(
     exception_format: Option<GetMapExceptionFormat>,
     error: &Error,
+    request_id: Uuid,
 ) -> HttpResponse {
-    let exception_format = exception_format.unwrap_or(GetMapExceptionFormat::Xml);
+    let problem = Problem::from_error(error);
+    log_request_error(&problem, request_id);
+    let details = problem.details(request_id);
 
-    match exception_format {
+    let mut response = HttpResponse::Ok();
+    response.insert_header((REQUEST_ID_HEADER, request_id.to_string()));
+
+    match exception_format.unwrap_or(GetMapExceptionFormat::Xml) {
         GetMapExceptionFormat::Xml => {
+            let message = std::iter::once(&details.detail)
+                .chain(&details.causes)
+                .map(String::as_str)
+                .collect::<Vec<_>>()
+                .join(": ");
+            let message = if problem.asks_to_report_request_id() {
+                format!("{message} (request id: {request_id})")
+            } else {
+                message
+            };
+            let message = escape_xml(&message);
             let body = format!(
                 r#"
 <?xml version="1.0" encoding="UTF-8"?>
     <ServiceExceptionReport version="1.3.0" xmlns="http://www.opengis.net/ogc" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://www.opengis.net/ogc https://cdc.dwd.de/geoserver/schemas/wms/1.3.0/exceptions_1_3_0.xsd">
     <ServiceException>
-        {error}
+        {message}
     </ServiceException>
 </ServiceExceptionReport>"#
             );
 
-            HttpResponse::Ok().content_type(mime::TEXT_XML).body(body)
+            response.content_type(mime::TEXT_XML).body(body)
         }
-        GetMapExceptionFormat::Json => {
-            HttpResponse::Ok().json(ErrorResponse::from_service_error(error))
+        GetMapExceptionFormat::Json => response
+            .insert_header((actix_web::http::header::CONTENT_TYPE, PROBLEM_JSON))
+            .json(details),
+    }
+}
+
+/// Escapes the characters of `text` that would end or break the XML element it is written into.
+fn escape_xml(text: &str) -> String {
+    let mut escaped = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '&' => escaped.push_str("&amp;"),
+            '<' => escaped.push_str("&lt;"),
+            '>' => escaped.push_str("&gt;"),
+            c => escaped.push(c),
         }
     }
+    escaped
 }
 
 fn raster_colorizer_from_style(styles: &str) -> Result<Option<RasterColorizer>> {
@@ -451,7 +494,7 @@ mod tests {
     use super::*;
     use crate::api::model::datatypes::MultiBandRasterColorizer;
     use crate::api::model::datatypes::SingleBandRasterColorizer;
-    use crate::api::model::responses::ErrorResponse;
+    use crate::api::model::responses::ProblemDetails;
     use crate::contexts::PostgresContext;
     use crate::contexts::Session;
     use crate::datasets::DatasetName;
@@ -518,11 +561,12 @@ mod tests {
             Some("/wms/df756642-c5a3-4d72-8ad7-629d312ae993?service=WMS&request=GetMap&version=1.3.0&bbox=1,2,3,4&width=100&height=100&crs=EPSG:4326&styles=ssss&format=image/png"),
         ).await;
 
-        ErrorResponse::assert(
+        ProblemDetails::assert_with_causes(
             res,
             400,
-            "UnableToParseQueryString",
-            "Unable to parse query string: missing field `layers`",
+            "invalid-query",
+            "The query string is invalid",
+            &["missing field `layers`"],
         )
         .await;
     }
@@ -535,11 +579,12 @@ mod tests {
             Some("/wms/df756642-c5a3-4d72-8ad7-629d312ae993?request=GetMap&service=WMS&version=1.3.0&layers=df756642-c5a3-4d72-8ad7-629d312ae993&bbox=1,2,3,4&width=XYZ&height=100&crs=EPSG:4326&styles=ssss&format=image/png"),
         ).await;
 
-        ErrorResponse::assert(
+        ProblemDetails::assert_with_causes(
             res,
             400,
-            "UnableToParseQueryString",
-            "Unable to parse query string: could not parse string",
+            "invalid-query",
+            "The query string is invalid",
+            &["could not parse string"],
         )
         .await;
     }
@@ -759,11 +804,12 @@ mod tests {
             Some("/wms/df756642-c5a3-4d72-8ad7-629d312ae993?request=GetMap&service=WMS&version=1.3.0&bbox=20,-10,80,50&width=600&height=600&crs=EPSG:4326&styles=ssss&format=image/png&time=2014-01-01T00:00:00.0Z"),
         ).await;
 
-        ErrorResponse::assert(
+        ProblemDetails::assert_with_causes(
             res,
             400,
-            "UnableToParseQueryString",
-            "Unable to parse query string: missing field `layers`",
+            "invalid-query",
+            "The query string is invalid",
+            &["missing field `layers`"],
         )
         .await;
     }
@@ -781,7 +827,41 @@ mod tests {
         assert_eq!(res.status(), 200);
         let body = read_body_string(res).await;
         assert!(body.contains("<ServiceException>"), "{body}");
-        assert!(body.contains("MissingSpatialReference"), "{body}");
+        assert!(body.contains("Missing spatial reference"), "{body}");
+        assert!(!body.contains("request id"), "{body}");
+    }
+
+    #[actix_web::test]
+    async fn it_names_the_request_id_in_xml_exceptions_of_internal_errors() {
+        let request_id = Uuid::new_v4();
+
+        let res = handle_wms_error(None, &error::Error::TokioChannelSend, request_id);
+
+        assert_eq!(res.status(), 200);
+        assert_eq!(
+            res.headers()
+                .get(crate::util::middleware::REQUEST_ID_HEADER)
+                .and_then(|value| value.to_str().ok()),
+            Some(request_id.to_string().as_str())
+        );
+        let body = actix_web::body::to_bytes(res.into_body())
+            .await
+            .expect("the body of the exception should be in memory");
+        let body = String::from_utf8(body.to_vec()).expect("the exception should be UTF-8");
+        let expected = indoc::formatdoc! {"
+            <ServiceException>
+                    An internal error occurred. Please report the request id to the administrator. (request id: {request_id})
+                </ServiceException>"};
+        assert!(body.contains(&expected), "{body}");
+        assert!(!body.contains("TokioChannelSend"), "{body}");
+    }
+
+    #[test]
+    fn it_escapes_the_message_of_xml_exceptions() {
+        assert_eq!(
+            escape_xml("Unknown band <nir> & 'red'"),
+            "Unknown band &lt;nir&gt; &amp; 'red'"
+        );
     }
 
     #[ge_context::test(tiling_spec = "get_map_test_helper_tiling_spec")]
@@ -1294,13 +1374,30 @@ mod tests {
             .append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())));
         let res = send_test_request(req, app_ctx).await;
 
-        ErrorResponse::assert(
-            res,
-            200,
-            "UnknownSrsString",
-            "Spatial reference system 'EPSG:432' is unknown",
-        )
-        .await;
+        // WMS exceptions have the status 200
+        assert_eq!(res.status(), 200);
+        assert_eq!(
+            res.headers()
+                .get(header::CONTENT_TYPE)
+                .and_then(|value| value.to_str().ok()),
+            Some(crate::util::problem::PROBLEM_JSON)
+        );
+        let header_request_id = res
+            .headers()
+            .get(crate::util::middleware::REQUEST_ID_HEADER)
+            .and_then(|value| value.to_str().ok())
+            .map(ToString::to_string);
+        let problem: ProblemDetails = actix_web::test::read_body_json(res).await;
+        assert_eq!(
+            problem.r#type,
+            "https://geoengine.io/errors/unknown-srs-string"
+        );
+        assert_eq!(problem.status, 400);
+        assert_eq!(
+            problem.detail,
+            "Spatial reference system 'EPSG:432' is unknown"
+        );
+        assert_eq!(Some(problem.request_id.to_string()), header_request_id);
     }
 
     #[ge_context::test]

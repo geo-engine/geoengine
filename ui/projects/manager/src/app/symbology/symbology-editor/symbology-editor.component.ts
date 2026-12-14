@@ -9,9 +9,9 @@ import {
     UUID,
     VectorSymbology,
     VectorSymbologyEditorComponent,
-    GeoEngineError,
 } from '@geoengine/common';
 import {AppConfig} from '../../app-config.service';
+import {ErrorSnackBarService} from '../../util/error-snack-bar.service';
 
 @Component({
     selector: 'geoengine-manager-symbology-editor',
@@ -21,6 +21,7 @@ import {AppConfig} from '../../app-config.service';
     imports: [MatButton, RasterSymbologyEditorComponent, VectorSymbologyEditorComponent],
 })
 export class SymbologyEditorComponent {
+    private readonly errorSnackBar = inject(ErrorSnackBarService);
     private readonly datasetsService = inject(DatasetsService);
     private readonly snackBar = inject(MatSnackBar);
     private readonly config = inject(AppConfig);
@@ -95,8 +96,7 @@ export class SymbologyEditorComponent {
                 this.unappliedChanges.set(false);
                 this.snackBar.open('Symbology successfully updated.', 'Close', {duration: this.config.DEFAULTS.SNACKBAR_DURATION});
             } catch (error) {
-                const errorMessage = await GeoEngineError.toText(error, 'Updating symbology failed.');
-                this.snackBar.open(errorMessage, 'Close', {panelClass: ['error-snackbar']});
+                await this.errorSnackBar.open(error, 'Updating symbology failed.');
             }
         }
     }
@@ -113,8 +113,7 @@ export class SymbologyEditorComponent {
                 this.unappliedChanges.set(false);
                 this.snackBar.open('Symbology successfully updated.', 'Close', {duration: this.config.DEFAULTS.SNACKBAR_DURATION});
             } catch (error) {
-                const errorMessage = await GeoEngineError.toText(error, 'Updating symbology failed.');
-                this.snackBar.open(errorMessage, 'Close', {panelClass: ['error-snackbar']});
+                await this.errorSnackBar.open(error, 'Updating symbology failed.');
             }
         }
     }

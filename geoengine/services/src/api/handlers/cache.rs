@@ -64,7 +64,7 @@ mod tests {
             app_ctx.clone(),
         )
         .await;
-        assert_eq!(response.status(), 401);
+        assert_eq!(response.status(), 403);
 
         let admin = admin_login(&app_ctx).await;
         // Repeated clearing is supported; caching is not disabled by the endpoint.

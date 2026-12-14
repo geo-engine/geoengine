@@ -19,7 +19,6 @@ import {
     ResultTypes,
     TimeInputComponent,
     timeStepGranularityOptions,
-    GeoEngineError,
 } from '@geoengine/common';
 import {SymbologyCreatorComponent} from '../../../layers/symbology/symbology-creator/symbology-creator.component';
 import {ProjectService} from '../../../project/project.service';
@@ -177,7 +176,7 @@ export class TemporalRasterAggregationComponent {
                 new RasterLayer({processingGraphId: workflowId, name, symbology, isLegendVisible: false, isVisible: true}),
             );
         } catch (error) {
-            this.notificationService.error(await GeoEngineError.toText(error, 'Could not add the layer'));
+            await this.notificationService.errorOf(error, 'Could not add the layer');
         }
     }
 }

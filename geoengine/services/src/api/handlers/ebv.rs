@@ -21,7 +21,8 @@ use actix_web::{
 };
 use futures::channel::oneshot;
 use futures::lock::Mutex;
-use geoengine_datatypes::error::{BoxedResultExt, ErrorSource};
+use geoengine_datatypes::error::BoxedResultExt;
+use geoengine_error::ErrorSource;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -687,10 +688,11 @@ mod tests {
     use crate::{
         datasets::external::netcdfcf::NetCdfCfDataProviderDefinition,
         tasks::util::test::wait_for_task_to_finish,
-        util::server::{configure_extractors, render_404, render_405},
+        util::middleware::ErrorBoundary,
+        util::server::{CustomRootSpanBuilder, configure_extractors},
         util::tests::read_body_string,
     };
-    use actix_web::{App, dev::ServiceResponse, http, http::header, middleware, test, web};
+    use actix_web::{App, dev::ServiceResponse, http::header, middleware, test, web};
     use actix_web_httpauth::headers::authorization::Bearer;
     use geoengine_datatypes::test_data;
     use geoengine_datatypes::util::gdal::hide_gdal_errors;
@@ -705,12 +707,9 @@ mod tests {
         let app = test::init_service({
             App::new()
                 .app_data(web::Data::new(app_ctx))
-                .wrap(
-                    middleware::ErrorHandlers::default()
-                        .handler(http::StatusCode::NOT_FOUND, render_404)
-                        .handler(http::StatusCode::METHOD_NOT_ALLOWED, render_405),
-                )
+                .wrap(ErrorBoundary)
                 .wrap(middleware::NormalizePath::trim())
+                .wrap(tracing_actix_web::TracingLogger::<CustomRootSpanBuilder>::new())
                 .configure(configure_extractors)
                 .service(web::scope("/ebv").configure(init_ebv_routes::<PostgresContext<NoTls>>()))
         })

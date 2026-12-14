@@ -6,6 +6,7 @@ use crate::projects::ProjectId;
 use crate::users::UserId;
 use async_trait::async_trait;
 use geoengine_datatypes::dataset::{DataProviderId, DatasetId, LayerId};
+use geoengine_error::ClassifiedError;
 use postgres_types::{FromSql, ToSql};
 use serde::{Deserialize, Serialize};
 use snafu::{ResultExt, Snafu};
@@ -191,33 +192,47 @@ pub struct PermissionListing {
     pub permission: Permission,
 }
 
-#[derive(Debug, Snafu)]
+#[derive(Debug, Snafu, ClassifiedError)]
+#[classify(strict)]
 #[snafu(visibility(pub(crate)), context(suffix(PermissionDbError)))]
 pub enum PermissionDbError {
     #[snafu(display("Permission {permission} for resource {resource_id} denied."))]
+    #[classify(permission_denied)]
     PermissionDenied {
         resource_id: ResourceId,
         permission: Permission,
     },
+    /// The resource does not exist, or the user has no permission on it at all, which is
+    /// answered alike so that the answer does not reveal whether it exists.
+    #[snafu(display("Resource {resource_id} does not exist or is not accessible."))]
+    #[classify(not_found)]
+    ResourceNotFound { resource_id: ResourceId },
     #[snafu(display("Must be admin to perform this action."))]
+    #[classify(permission_denied)]
     MustBeAdmin,
     #[snafu(display(
         "Permission {permission} for resource {resource_id} and roles {} not found.", role_ids.iter().map(std::string::ToString::to_string).collect::<Vec<String>>().join(", ")
     ))]
+    #[classify(not_found)]
     PermissionNotFound {
         resource_id: ResourceId,
         permission: Permission,
         role_ids: Vec<RoleId>,
     },
     #[snafu(display("Cannot revoke own permission"))]
+    #[classify(invalid_input)]
     CannotRevokeOwnPermission,
     #[snafu(display("Cannot grant Owner permission, because there can only be one owner."))]
+    #[classify(invalid_input)]
     CannotGrantOwnerPermission,
     #[snafu(display("Resource Id {resource_id} is not a valid Uuid."))]
+    #[classify(invalid_input)]
     ResourceIdIsNotAValidUuid { resource_id: String },
     #[snafu(display("An unexpected database error occurred."))]
+    #[classify(internal)]
     Postgres { source: tokio_postgres::Error },
     #[snafu(display("An unexpected database error occurred."))]
+    #[classify(with = crate::error::bb8_classification)]
     Bb8 {
         source: bb8_postgres::bb8::RunError<tokio_postgres::Error>,
     },

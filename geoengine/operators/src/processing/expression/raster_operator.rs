@@ -1436,8 +1436,8 @@ mod tests {
     async fn it_reports_unknown_band_names() {
         let error = compute_on_two_bands(["red", "nir"], "nri - red")
             .await
-            .unwrap_err()
-            .to_string();
+            .unwrap_err();
+        let error = geoengine_error::ErrorReport::new(&error).to_string();
 
         assert!(
             error.contains("The variable `nri` was not defined. Available variables: `nir`, `red`"),

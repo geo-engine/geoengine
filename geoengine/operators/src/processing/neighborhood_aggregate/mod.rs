@@ -20,6 +20,7 @@ use geoengine_datatypes::primitives::{BandSelection, RasterQueryRectangle, Spati
 use geoengine_datatypes::raster::{
     Grid2D, GridBoundingBox2D, GridShape2D, GridSize, Pixel, RasterTile2D, TilingSpecification,
 };
+use geoengine_error::ClassifiedError;
 use num::Integer;
 use num_traits::AsPrimitive;
 use serde::{Deserialize, Serialize};
@@ -99,13 +100,15 @@ impl TryFrom<NeighborhoodParams> for Neighborhood {
     }
 }
 
-#[derive(Debug, Snafu)]
+#[derive(Debug, Snafu, ClassifiedError)]
+#[classify(strict)]
 #[snafu(visibility(pub(crate)), context(suffix(false)), module(error))]
 pub enum NeighborhoodAggregateError {
     #[snafu(display(
         "The maximum kernel size is {}x{}, but the kernel has size {}x{}",
         limit.axis_size_x(), limit.axis_size_y(), actual.axis_size_x(), actual.axis_size_y()
     ))]
+    #[classify(invalid_input)]
     NeighborhoodTooLarge {
         limit: GridShape2D,
         actual: GridShape2D,
@@ -115,15 +118,19 @@ pub enum NeighborhoodAggregateError {
         "The kernel must have an odd number of rows and columns, but the kernel has size {}x{}",
         actual.axis_size_x(), actual.axis_size_y()
     ))]
+    #[classify(invalid_input)]
     DimensionsNotOdd { actual: GridShape2D },
 
     #[snafu(display("The input matrix has irregular dimensions"))]
+    #[classify(invalid_input)]
     IrregularDimensions,
 
     #[snafu(display("The kernel matrix dimensions must not be 0"))]
+    #[classify(invalid_input)]
     DimensionsZero,
 
     #[snafu(display("The kernel matrix must be rectangular"))]
+    #[classify(invalid_input)]
     MatrixNotRectangular,
 }
 

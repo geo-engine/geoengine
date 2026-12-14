@@ -12,6 +12,7 @@ use crate::{
 };
 use async_trait::async_trait;
 use geoengine_datatypes::primitives::DateTime;
+use geoengine_error::ClassifiedError;
 use geoengine_operators::meta::quota::ComputationUnit;
 use oauth2::AccessToken;
 use snafu::Snafu;
@@ -196,24 +197,31 @@ pub trait UserDb: Send + Sync {
     ) -> Result<()>;
 }
 
-#[derive(Debug, Snafu)]
+#[derive(Debug, Snafu, ClassifiedError)]
 #[snafu(visibility(pub(crate)), context(suffix(RoleDbError)))]
 pub enum RoleDbError {
     #[snafu(display("Permission error: {source}"))]
+    #[classify(label)]
     PermissionDb {
         source: crate::permissions::PermissionDbError,
     },
     #[snafu(display("Role with id {role_id} does not exist."))]
+    #[classify(not_found)]
     RoleIdDoesNotExist { role_id: RoleId },
     #[snafu(display("Role with name {role_name} does not exist."))]
+    #[classify(not_found)]
     RoleNameDoesNotExist { role_name: String },
     #[snafu(display("Role with name {role_name} already exists."))]
+    #[classify(conflict)]
     RoleAlreadyExists { role_name: String },
     #[snafu(display("Cannot revoke role {role_id} because it is not assigned."))]
+    #[classify(conflict)]
     CannotRevokeRoleThatIsNotAssigned { role_id: RoleId },
     #[snafu(display("An unexpected database error occurred."))]
+    #[classify(internal)]
     Postgres { source: tokio_postgres::Error },
     #[snafu(display("An unexpected database error occurred."))]
+    #[classify(with = crate::error::bb8_classification)]
     Bb8 {
         source: bb8_postgres::bb8::RunError<tokio_postgres::Error>,
     },

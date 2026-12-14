@@ -14,10 +14,10 @@ use crate::{
     tasks::{Task, TaskId, TaskManager, TaskStatusInfo},
 };
 use async_trait::async_trait;
-use geoengine_datatypes::error::ErrorSource;
 use geoengine_datatypes::primitives::{BandSelection, TimeInterval};
 use geoengine_datatypes::spatial_reference::SpatialReference;
 use geoengine_datatypes::util::Identifier;
+use geoengine_error::ErrorSource;
 use geoengine_operators::call_on_generic_raster_processor_gdal_types;
 use geoengine_operators::engine::{
     ExecutionContext, InitializedRasterOperator, ProcessingGraphOperatorPath,

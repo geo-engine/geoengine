@@ -162,11 +162,25 @@ describe('footprints', () => {
     });
 
     it('turns the error of too many catalog searches into tooLarge and keeps other errors', async () => {
-        const failed = (error: string): Promise<never> =>
-            Promise.reject(new ResponseError(new Response(JSON.stringify({error, message: ''}), {status: 400})));
+        const failed = (code: string): Promise<never> =>
+            Promise.reject(
+                new ResponseError(
+                    new Response(
+                        JSON.stringify({
+                            type: `https://geoengine.io/errors/${code}`,
+                            title: code,
+                            status: 400,
+                            detail: '',
+                            retryable: false,
+                            requestId: 'a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d',
+                        }),
+                        {status: 400},
+                    ),
+                ),
+            );
 
-        expect((await footprintsOrTooLarge(failed('FootprintQueryTooLarge'))).tooLarge).toBe(true);
-        await expect(footprintsOrTooLarge(failed('Operator'))).rejects.toBeInstanceOf(ResponseError);
+        expect((await footprintsOrTooLarge(failed('footprint-query-too-large'))).tooLarge).toBe(true);
+        await expect(footprintsOrTooLarge(failed('unknown-band'))).rejects.toBeInstanceOf(ResponseError);
         const answer = await footprintsOrTooLarge(Promise.resolve({spatialReference: 'EPSG:4326', steps: [], next: null}));
         expect(answer.tooLarge).toBe(false);
     });

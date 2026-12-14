@@ -11,7 +11,7 @@ import TileQueue, {getTilePriority} from 'ol/TileQueue';
 import TileState from 'ol/TileState';
 import View from 'ol/View';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
-import {olExtentToTuple} from '@geoengine/common';
+import {GeoEngineError, olExtentToTuple} from '@geoengine/common';
 import {AbortableTileLayer} from './abortable-tile-layer';
 import {TileDiagnostic, TileFrame, TileInView, TileLoadState, TileLoader, currentViewport, tileExtentInViewProjection} from './tile-loader';
 
@@ -107,11 +107,37 @@ const unavailableResponse: MockResponse = {
     blob: (): Promise<Blob> => Promise.resolve(mockBlob('', '')),
 };
 
-/** A response of the WMS endpoint that reports a failed request with HTTP 200 and a JSON body. */
-const exceptionDocument = (error: string, message: string): MockResponse => ({
+/** The problem details body of the backend */
+const problemDetails = (status: number, code: string, detail: string, retryable: boolean, requestId = 'request-1'): string =>
+    JSON.stringify({
+        type: `https://geoengine.io/errors/${code}`,
+        title: code,
+        status,
+        detail,
+        causes: ['the cause'],
+        retryable,
+        requestId,
+    });
+
+/**
+ * A response that is no tile but problem details with HTTP 200, as WMS answers a failed request: the body has the status of the
+ * error.
+ */
+const problemDocument = (status: number, code: string, detail: string, retryable: boolean, requestId?: string): MockResponse => ({
     ok: true,
     status: 200,
-    blob: (): Promise<Blob> => Promise.resolve(mockBlob(JSON.stringify({error, message}), 'application/json')),
+    blob: (): Promise<Blob> =>
+        Promise.resolve(mockBlob(problemDetails(status, code, detail, retryable, requestId), 'application/problem+json')),
+});
+
+/** The problem details of a query that the server cancelled, which the backend never marks as retryable */
+const queryCanceled = (): MockResponse => problemDocument(499, 'query-canceled', 'Query canceled', false);
+
+/** An error response of the backend with problem details */
+const problemResponse = (status: number, code: string, detail: string, retryable: boolean): MockResponse => ({
+    ok: false,
+    status,
+    blob: (): Promise<Blob> => Promise.resolve(mockBlob(problemDetails(status, code, detail, retryable), 'application/problem+json')),
 });
 
 describe('TileLoader', () => {
@@ -437,10 +463,7 @@ describe('TileLoader', () => {
 
     it('reports a failure only once the tile is given up on', async () => {
         vi.useFakeTimers();
-        const fetchMock = vi
-            .fn()
-            .mockResolvedValueOnce(exceptionDocument('QueryCanceled', 'the query was canceled'))
-            .mockResolvedValueOnce(imageResponse);
+        const fetchMock = vi.fn().mockResolvedValueOnce(queryCanceled()).mockResolvedValueOnce(imageResponse);
         vi.stubGlobal('fetch', fetchMock);
 
         const onError = vi.fn();
@@ -578,7 +601,7 @@ describe('TileLoader', () => {
         expect(readText).toHaveBeenCalledOnce();
 
         obsolete.abort('resolution changed');
-        finish(JSON.stringify({error: 'QueryCanceled', message: 'canceled'}));
+        finish(problemDetails(499, 'query-canceled', 'Query canceled', false));
         await vi.advanceTimersByTimeAsync(10000);
 
         expect(fetchMock).toHaveBeenCalledOnce();
@@ -726,9 +749,9 @@ describe('TileLoader', () => {
         expect(onTileError).toHaveBeenCalled();
     });
 
-    it('retries an exception document that reports a cancelled query', async () => {
+    it('retries a problem that the backend marks as retryable', async () => {
         vi.useFakeTimers();
-        const fetchMock = vi.fn().mockResolvedValue(exceptionDocument('QueryCanceled', 'query canceled'));
+        const fetchMock = vi.fn().mockResolvedValue(problemDocument(502, 'stac-unreachable', 'The STAC API is unreachable', true));
         vi.stubGlobal('fetch', fetchMock);
 
         const url = 'https://example.com/tile';
@@ -744,10 +767,32 @@ describe('TileLoader', () => {
         expect(fetchMock).toHaveBeenCalledTimes(2);
     });
 
+    it.each([
+        ['a WMS exception with HTTP status 200', queryCanceled()],
+        ['an error response with status 499', problemResponse(499, 'query-canceled', 'Query canceled', false)],
+    ])('retries a query that the server cancelled, although it is not retryable, as %s', async (_, response) => {
+        vi.useFakeTimers();
+        const fetchMock = vi.fn().mockResolvedValue(response);
+        vi.stubGlobal('fetch', fetchMock);
+
+        const onError = vi.fn();
+        const url = 'https://example.com/tile';
+        const {tile, load} = makeTile();
+        const loader = new TileLoader({authHeaders: (): Record<string, string> => authHeaders, onError});
+        load.mockImplementation(() => loader.load(tile, url));
+
+        loader.load(tile, url);
+        await vi.advanceTimersByTimeAsync(10000);
+
+        // the attempts are limited, and only the last failure reaches the user
+        expect(fetchMock).toHaveBeenCalledTimes(3);
+        expect(onError).toHaveBeenCalledOnce();
+    });
+
     it('marks a response that is not an image as tile error', async () => {
         vi.useFakeTimers();
-        // a document without a known transient error is not worth another try
-        const fetchMock = vi.fn().mockResolvedValue(exceptionDocument('InvalidChannel', 'requested channel: 7'));
+        // a problem that is not retryable is not worth another try
+        const fetchMock = vi.fn().mockResolvedValue(problemDocument(400, 'invalid-channel', 'requested channel: 7', false));
         vi.stubGlobal('fetch', fetchMock);
 
         const states: TileLoadState[] = [];
@@ -770,26 +815,30 @@ describe('TileLoader', () => {
         expect(image.src).toBe('');
     });
 
-    it('reports the message of an exception document once, not once per tile', async () => {
-        // the WMS endpoint answers failed requests with HTTP 200 and an exception document
-        const fetchMock = vi.fn().mockResolvedValue({
-            ok: true,
-            status: 200,
-            blob: () => Promise.resolve(mockBlob(JSON.stringify({message: 'no such workflow'}), 'application/json')),
+    it('reports the message of a problem once, not once per tile', async () => {
+        let requests = 0;
+        const fetchMock = vi.fn().mockImplementation(() => {
+            requests += 1;
+            // every request has its own id, which must not make the same problem a new one
+            return Promise.resolve(problemDocument(404, 'unknown-processing-graph', 'no such workflow', false, `request-${requests}`));
         });
         vi.stubGlobal('fetch', fetchMock);
 
         const messages: string[] = [];
+        const requestIds: Array<string | undefined> = [];
         const loader = new TileLoader({
             authHeaders: (): Record<string, string> => authHeaders,
-            onError: (message): void => {
+            onError: (message, error): void => {
                 messages.push(message);
+                requestIds.push(error.requestId);
             },
         });
 
         loader.load(makeTile().tile, 'https://example.com/1');
         loader.load(makeTile().tile, 'https://example.com/2');
-        await vi.waitFor(() => expect(messages).toEqual(['no such workflow']));
+        await vi.waitFor(() => expect(messages).toEqual(['no such workflow: the cause']));
+        // the error that is shown is the first one of its kind, whose request id is offered
+        expect(requestIds).toEqual(['request-1']);
 
         // a tile that loads again makes the next error visible again
         vi.stubGlobal(
@@ -799,7 +848,102 @@ describe('TileLoader', () => {
         loader.load(makeTile().tile, 'https://example.com/3');
         vi.stubGlobal('fetch', fetchMock);
         loader.load(makeTile().tile, 'https://example.com/4');
-        await vi.waitFor(() => expect(messages).toEqual(['no such workflow', 'no such workflow']));
+        await vi.waitFor(() => expect(messages).toEqual(['no such workflow: the cause', 'no such workflow: the cause']));
+        expect(requestIds).toEqual(['request-1', 'request-3']);
+    });
+
+    it('retries a server error that is not retryable up to the budget and then reports it once per problem', async () => {
+        vi.useFakeTimers();
+        const fetchMock = vi.fn().mockResolvedValue(problemResponse(500, 'internal', 'An internal error occurred.', false));
+        vi.stubGlobal('fetch', fetchMock);
+
+        const onError = vi.fn();
+        const loader = new TileLoader({authHeaders: (): Record<string, string> => authHeaders, onError});
+        // two tiles fail with the same problem, which reaches the user only once
+        for (const url of ['https://example.com/1', 'https://example.com/2']) {
+            const {tile, load} = makeTile();
+            load.mockImplementation(() => loader.load(tile, url));
+            loader.load(tile, url);
+        }
+
+        await vi.advanceTimersByTimeAsync(2999);
+        expect(fetchMock).toHaveBeenCalledTimes(4);
+        // a failure that a retry may still fix is not reported yet
+        expect(onError).not.toHaveBeenCalled();
+
+        await vi.advanceTimersByTimeAsync(10000);
+        expect(fetchMock).toHaveBeenCalledTimes(2 * 3);
+        // the request id is reportable, which is what offers the action to copy it
+        expect(onError).toHaveBeenCalledExactlyOnceWith(
+            'An internal error occurred.: the cause',
+            expect.objectContaining({requestId: 'request-1', reportableRequestId: 'request-1'}),
+        );
+    });
+
+    it('does not retry a client error that is not retryable', async () => {
+        vi.useFakeTimers();
+        const fetchMock = vi.fn().mockResolvedValue(problemResponse(400, 'invalid-channel', 'requested channel: 7', false));
+        vi.stubGlobal('fetch', fetchMock);
+
+        const onError = vi.fn();
+        const url = 'https://example.com/tile';
+        const {tile, load} = makeTile();
+        const loader = new TileLoader({authHeaders: (): Record<string, string> => authHeaders, onError});
+        load.mockImplementation(() => loader.load(tile, url));
+
+        loader.load(tile, url);
+        await vi.advanceTimersByTimeAsync(10000);
+
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+        expect(onError).toHaveBeenCalledExactlyOnceWith(
+            'requested channel: 7: the cause',
+            expect.objectContaining({status: 400, reportableRequestId: undefined}),
+        );
+    });
+
+    it('offers the request id of a WMS exception with HTTP status 200 by the status of its problem', async () => {
+        vi.useFakeTimers();
+        const fetchMock = vi.fn().mockResolvedValue(problemDocument(500, 'internal', 'An internal error occurred.', false));
+        vi.stubGlobal('fetch', fetchMock);
+
+        const onError = vi.fn();
+        const url = 'https://example.com/tile';
+        const {tile, load} = makeTile();
+        const loader = new TileLoader({authHeaders: (): Record<string, string> => authHeaders, onError});
+        load.mockImplementation(() => loader.load(tile, url));
+
+        loader.load(tile, url);
+        await vi.advanceTimersByTimeAsync(10000);
+
+        // the status of the problem makes it a server error, which is retried although the response has status 200
+        expect(fetchMock).toHaveBeenCalledTimes(3);
+        expect(onError).toHaveBeenCalledExactlyOnceWith(
+            'An internal error occurred.: the cause',
+            expect.objectContaining({status: 500, requestId: 'request-1', reportableRequestId: 'request-1'}),
+        );
+    });
+
+    it('retries a response without problem details by its status and reports it without its body', async () => {
+        vi.useFakeTimers();
+        const fetchMock = vi.fn().mockResolvedValue({
+            ok: false,
+            status: 502,
+            statusText: 'Bad Gateway',
+            blob: () => Promise.resolve(mockBlob('<html>proxy</html>', 'text/html')),
+        });
+        vi.stubGlobal('fetch', fetchMock);
+
+        const onError = vi.fn();
+        const url = 'https://example.com/tile';
+        const {tile, load} = makeTile();
+        const loader = new TileLoader({authHeaders: (): Record<string, string> => authHeaders, onError});
+        load.mockImplementation(() => loader.load(tile, url));
+
+        loader.load(tile, url);
+        await vi.advanceTimersByTimeAsync(10000);
+
+        expect(fetchMock).toHaveBeenCalledTimes(3);
+        expect(onError).toHaveBeenCalledExactlyOnceWith('The server answered with an unexpected response', expect.any(GeoEngineError));
     });
 
     it('does not request tiles once it is aborted', () => {

@@ -1,33 +1,23 @@
 use crate::{
-    api::{
-        handlers::{ogc::error::OgcApiError, projects::ProjectHandlerError},
-        model::responses::{
-            ErrorResponse,
-            datasets::errors::{
-                AddDatasetTilesError, CreateDatasetError, GetDatasetError, UpdateDatasetError,
-            },
-        },
-    },
     config::get_config_element,
     error::Result,
-    machine_learning::error::MachineLearningError,
+    util::problem::{InputRejection, Problem, RequestError},
 };
 use actix_http::{
     Extensions, HttpMessage, StatusCode,
-    body::{BoxBody, EitherBody, MessageBody},
     header::{HeaderName, HeaderValue},
     uri::PathAndQuery,
 };
 use actix_web::{
     HttpRequest, HttpResponse,
     dev::{ServiceFactory, ServiceRequest, ServiceResponse},
-    error::{InternalError, JsonPayloadError, QueryPayloadError},
-    http, middleware, web,
+    error::{InternalError, JsonPayloadError, PathError, PayloadError, QueryPayloadError},
+    web,
 };
 use futures::future::BoxFuture;
-use geoengine_datatypes::{error::ErrorReport, primitives::CacheHint};
+use geoengine_datatypes::primitives::CacheHint;
 use std::{any::Any, fmt::Write, num::NonZeroUsize, time::Duration};
-use tracing::{Span, debug, info};
+use tracing::{Span, info};
 use tracing_actix_web::{RequestId, RootSpanBuilder};
 use url::Url;
 use utoipa::{ToSchema, openapi::OpenApi};
@@ -73,71 +63,9 @@ impl RootSpanBuilder for CustomRootSpanBuilder {
         span
     }
 
-    fn on_request_end<B>(_span: Span, outcome: &Result<ServiceResponse<B>, actix_web::Error>) {
-        match outcome {
-            Ok(response) => {
-                if let Some(error) = response.response().error() {
-                    let request_id = response.request().extensions().get::<RequestId>().copied();
-                    log_request_error(error, response.status(), request_id);
-                }
-            }
-            // there is no request to read the id from, but the request span still carries it
-            Err(error) => log_request_error(error, error.as_response_error().status_code(), None),
-        }
+    fn on_request_end<B>(_span: Span, _outcome: &Result<ServiceResponse<B>, actix_web::Error>) {
+        // errors are logged by the `ErrorBoundary`, which also knows the classification
     }
-}
-
-/// Logs a failed request with its status and the full cause chain of its error:
-/// server errors at `ERROR` and all other statuses at `WARN` level.
-///
-/// The `request_id` is a field of the event itself, since the request span may be disabled
-/// at the event's level.
-/// The report is only built if the event is enabled.
-fn log_request_error(error: &actix_web::Error, status: StatusCode, request_id: Option<RequestId>) {
-    let status_code = status.as_u16();
-    let request_id = request_id.map(tracing::field::display);
-    if status.is_server_error() {
-        tracing::error!(
-            status = status_code,
-            request_id,
-            "Request failed: {}",
-            request_error_report(error)
-        );
-    } else {
-        // TODO: log client errors at `DEBUG` once errors are classified, because today many
-        // server-side faults are still reported as `400 Bad Request`
-        tracing::warn!(
-            status = status_code,
-            request_id,
-            "Request failed: {}",
-            request_error_report(error)
-        );
-    }
-}
-
-/// Creates the report of a request error.
-///
-/// An [`actix_web::Error`] hides the cause chain of its inner error, because
-/// [`actix_web::ResponseError`] is no [`std::error::Error`].
-/// So this downcasts it to our error types that implement [`actix_web::ResponseError`],
-/// and falls back to the display text of the [`actix_web::Error`] for all others.
-fn request_error_report(error: &actix_web::Error) -> ErrorReport {
-    fn report_of<E>(error: &actix_web::Error) -> Option<ErrorReport>
-    where
-        E: actix_web::ResponseError + std::error::Error + 'static,
-    {
-        error.as_error::<E>().map(|error| ErrorReport::new(error))
-    }
-
-    report_of::<crate::error::Error>(error)
-        .or_else(|| report_of::<OgcApiError>(error))
-        .or_else(|| report_of::<ProjectHandlerError>(error))
-        .or_else(|| report_of::<MachineLearningError>(error))
-        .or_else(|| report_of::<CreateDatasetError>(error))
-        .or_else(|| report_of::<GetDatasetError>(error))
-        .or_else(|| report_of::<UpdateDatasetError>(error))
-        .or_else(|| report_of::<AddDatasetTilesError>(error))
-        .unwrap_or_else(|| ErrorReport::new(error))
 }
 
 /// Calculate maximum number of blocking threads **per worker** for `workers` workers, `0` for
@@ -169,76 +97,64 @@ pub(crate) fn configure_extractors(cfg: &mut web::ServiceConfig) {
         web::JsonConfig::default().error_handler(|err, _req| handle_json_payload_error(err)),
     );
     cfg.app_data(web::QueryConfig::default().error_handler(|err, _req| {
-        match err {
-            QueryPayloadError::Deserialize(err) => ErrorResponse {
-                error: "UnableToParseQueryString".to_string(),
-                message: format!("Unable to parse query string: {err}"),
-            }
-            .into(),
-            _ => {
-                debug!("Unknown QueryPayloadError variant");
-                ErrorResponse {
-                    error: "UnknownError".to_string(),
-                    message: "Unknown Error".to_string(),
-                }
-                .into()
-            }
-        }
+        let source = match err {
+            QueryPayloadError::Deserialize(err) => InputRejection::new(err),
+            err => InputRejection::new(err),
+        };
+        RequestError::InvalidQuery { source }.into()
+    }));
+    cfg.app_data(web::PathConfig::default().error_handler(|err, _req| {
+        let source = match err {
+            PathError::Deserialize(err) => InputRejection::new(err),
+            err => InputRejection::new(err),
+        };
+        RequestError::InvalidPath { source }.into()
     }));
 }
 
-pub fn handle_json_payload_error(err: actix_web::error::JsonPayloadError) -> actix_web::Error {
+/// Turns an error of the JSON extractor into a problem: errors of the client's body are invalid
+/// input, with the statuses of HTTP for a wrong content type (`415`) and a too large body
+/// (`413`), also if the body is too large for the payload stream itself.
+pub fn handle_json_payload_error(err: JsonPayloadError) -> actix_web::Error {
     match err {
-        JsonPayloadError::ContentType => InternalError::from_response(
+        JsonPayloadError::ContentType => problem_error(
             err,
-            HttpResponse::UnsupportedMediaType().json(ErrorResponse {
-                error: "UnsupportedMediaType".to_string(),
-                message: "Unsupported content type header.".to_string(),
-            }),
-        )
-        .into(),
-        JsonPayloadError::Overflow { limit } => InternalError::from_response(
+            &RequestError::UnsupportedMediaType,
+            Some(StatusCode::UNSUPPORTED_MEDIA_TYPE),
+        ),
+        JsonPayloadError::Overflow { limit }
+        | JsonPayloadError::OverflowKnownLength { limit, .. } => problem_error(
             err,
-            HttpResponse::PayloadTooLarge().json(ErrorResponse {
-                error: "Overflow".to_string(),
-                message: format!("JSON payload has exceeded limit ({limit} bytes)."),
-            }),
-        )
-        .into(),
-        JsonPayloadError::OverflowKnownLength { length, limit } => InternalError::from_response(
+            &RequestError::PayloadTooLarge { limit: Some(limit) },
+            Some(StatusCode::PAYLOAD_TOO_LARGE),
+        ),
+        JsonPayloadError::Payload(PayloadError::Overflow) => problem_error(
             err,
-            HttpResponse::PayloadTooLarge().json(ErrorResponse {
-                error: "Overflow".to_string(),
-                message: format!(
-                    "JSON payload ({length} bytes) is larger than allowed (limit: {limit} bytes)."
-                ),
-            }),
-        )
-        .into(),
-        JsonPayloadError::Payload(err) => ErrorResponse {
-            error: "Payload".to_string(),
-            message: err.to_string(),
+            &RequestError::PayloadTooLarge { limit: None },
+            Some(StatusCode::PAYLOAD_TOO_LARGE),
+        ),
+        JsonPayloadError::Deserialize(err) => RequestError::InvalidBody {
+            source: InputRejection::new(err),
         }
         .into(),
-        JsonPayloadError::Deserialize(err) => ErrorResponse {
-            error: "BodyDeserializeError".to_string(),
-            message: format!("Error in user input: {err}"),
-        }
-        .into(),
-        JsonPayloadError::Serialize(err) => ErrorResponse {
-            error: "BodySerializeError".to_string(),
-            message: err.to_string(),
-        }
-        .into(),
-        _ => {
-            debug!("Unknown JsonPayloadError variant");
-            ErrorResponse {
-                error: "UnknownError".to_string(),
-                message: "Unknown Error".to_string(),
-            }
-            .into()
-        }
+        JsonPayloadError::Payload(source) => RequestError::UnreadablePayload { source }.into(),
+        err => RequestError::UnprocessablePayload { source: err }.into(),
     }
+}
+
+/// An [`actix_web::Error`] that keeps `cause` and answers with the problem of `error`, with
+/// `status` instead of the status of its kind if given.
+fn problem_error(
+    cause: JsonPayloadError,
+    error: &RequestError,
+    status: Option<StatusCode>,
+) -> actix_web::Error {
+    let problem = Problem::from_error(error);
+    let problem = match status {
+        Some(status) => problem.with_status(status),
+        None => problem,
+    };
+    InternalError::from_response(cause, problem.into_response()).into()
 }
 
 // passed in by the binary, so build info changing on every commit does not recompile this library
@@ -285,46 +201,6 @@ pub(crate) async fn server_info_handler(
 #[allow(clippy::unused_async)] // the function signature of request handlers requires it
 pub(crate) async fn available_handler() -> impl actix_web::Responder {
     HttpResponse::Ok().status(StatusCode::NO_CONTENT).finish()
-}
-
-#[allow(clippy::unnecessary_wraps)]
-pub(crate) fn render_404(
-    mut response: ServiceResponse,
-) -> actix_web::Result<middleware::ErrorHandlerResponse<BoxBody>> {
-    response.headers_mut().insert(
-        http::header::CONTENT_TYPE,
-        http::header::HeaderValue::from_static("application/json"),
-    );
-
-    let response_json_string = serde_json::to_string(&ErrorResponse {
-        error: "NotFound".to_string(),
-        message: "Not Found".to_string(),
-    })
-    .expect("Serialization of fixed ErrorResponse must not fail");
-
-    let response = response.map_body(|_, _| EitherBody::new(response_json_string.boxed()));
-
-    Ok(middleware::ErrorHandlerResponse::Response(response))
-}
-
-#[allow(clippy::unnecessary_wraps)]
-pub(crate) fn render_405(
-    mut response: ServiceResponse,
-) -> actix_web::Result<middleware::ErrorHandlerResponse<BoxBody>> {
-    response.headers_mut().insert(
-        http::header::CONTENT_TYPE,
-        http::header::HeaderValue::from_static("application/json"),
-    );
-
-    let response_json_string = serde_json::to_string(&ErrorResponse {
-        error: "MethodNotAllowed".to_string(),
-        message: "HTTP method not allowed.".to_string(),
-    })
-    .expect("Serialization of fixed ErrorResponse must not fail");
-
-    let response = response.map_body(|_, _| EitherBody::new(response_json_string.boxed()));
-
-    Ok(middleware::ErrorHandlerResponse::Response(response))
 }
 
 // this is a workaround to be able to serve swagger UI and the openapi.json behind a proxy (/api)
@@ -603,8 +479,11 @@ mod tests {
             },
         });
 
+        let response = error.error_response();
+        let problem = response.extensions().get::<Problem>().cloned().unwrap();
+
         assert_eq!(
-            request_error_report(&error).to_string(),
+            problem.report().to_string(),
             indoc! {"
                 The web server failed
                   1: Could not bind to address 127.0.0.1:3030
@@ -613,10 +492,45 @@ mod tests {
     }
 
     #[test]
-    fn it_reports_the_display_text_of_unknown_request_errors() {
-        let error = actix_web::error::ErrorBadRequest("Invalid input");
+    fn it_answers_a_too_large_body_with_413_also_if_the_payload_stream_overflows() {
+        let errors = [
+            (
+                JsonPayloadError::Overflow { limit: 1024 },
+                "The request body is larger than allowed (limit: 1024 bytes)",
+            ),
+            (
+                JsonPayloadError::Payload(PayloadError::Overflow),
+                "The request body is larger than allowed",
+            ),
+        ];
 
-        assert_eq!(request_error_report(&error).to_string(), "Invalid input");
+        for (error, detail) in errors {
+            let response = handle_json_payload_error(error).error_response();
+            let problem = response.extensions().get::<Problem>().cloned().unwrap();
+            let details = problem.details(uuid::Uuid::nil());
+
+            assert_eq!(response.status(), StatusCode::PAYLOAD_TOO_LARGE);
+            assert_eq!(details.status, 413);
+            assert_eq!(
+                details.r#type,
+                "https://geoengine.io/errors/payload-too-large"
+            );
+            assert_eq!(details.detail, detail);
+        }
+    }
+
+    #[test]
+    fn it_answers_an_unreadable_body_with_400() {
+        let response =
+            handle_json_payload_error(JsonPayloadError::Payload(PayloadError::Incomplete(None)))
+                .error_response();
+        let problem = response.extensions().get::<Problem>().cloned().unwrap();
+
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(
+            problem.details(uuid::Uuid::nil()).r#type,
+            "https://geoengine.io/errors/unreadable-payload"
+        );
     }
 
     #[test]

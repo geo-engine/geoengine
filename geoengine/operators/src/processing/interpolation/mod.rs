@@ -1,3 +1,4 @@
+use geoengine_error::ClassifiedError;
 use std::marker::PhantomData;
 use std::sync::Arc;
 
@@ -55,12 +56,15 @@ pub enum InterpolationMethod {
     BiLinear,
 }
 
-#[derive(Debug, Snafu)]
+#[derive(Debug, Snafu, ClassifiedError)]
+#[classify(strict)]
 #[snafu(visibility(pub(crate)), context(suffix(false)), module(error))]
 pub enum InterpolationError {
     #[snafu(display("The fraction used to interpolate must be >= 1, was {f}."))]
+    #[classify(invalid_input)]
     FractionMustBeOneOrLarger { f: f64 },
     #[snafu(display("The output resolution must be higher than the input resolution."))]
+    #[classify(invalid_input)]
     OutputMustBeHigherResolutionThanInput {
         input: SpatialResolution,
         output: SpatialResolution,

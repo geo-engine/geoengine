@@ -163,6 +163,7 @@ pub async fn tile_matrix_set<C: ApplicationContext>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::api::model::responses::ProblemDetails;
     use crate::{
         api::handlers::ogc::{
             test_util::{session_and_3857_layer_id, session_and_4326_layer_id},
@@ -611,27 +612,14 @@ mod tests {
             .append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())));
 
         let res = send_test_request(req, app_ctx).await;
-        let status = res.status();
-        let body = read_body_json(res).await;
 
-        assert_eq!(status, 404, "{body}");
-
-        let expected_exception = serde_json::json!({
-            "type": "about:blank",
-            "title": "Tile matrix set not found",
-            "status": 404,
-            "detail": "Tile matrix set `UnknownTMS` does not exist"
-        });
-
-        let expected_not_found = serde_json::json!({
-            "error": "NotFound",
-            "message": "Not Found"
-        });
-
-        assert!(
-            body == expected_exception || body == expected_not_found,
-            "unexpected 404 body: {body}"
-        );
+        ProblemDetails::assert(
+            res,
+            404,
+            "tile-matrix-set-not-found",
+            "Tile matrix set `UnknownTMS` does not exist",
+        )
+        .await;
     }
 
     #[allow(

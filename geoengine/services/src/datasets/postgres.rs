@@ -44,29 +44,6 @@ use geoengine_operators::source::{
 use postgres_types::{FromSql, ToSql};
 use tokio_postgres::Transaction;
 
-pub async fn resolve_dataset_name_to_id<Tls>(
-    conn: &PooledConnection<'_, PostgresConnectionManager<Tls>>,
-    dataset_name: &DatasetName,
-) -> Result<Option<DatasetId>>
-where
-    Tls: MakeTlsConnect<Socket> + Clone + Send + Sync + 'static,
-    <Tls as MakeTlsConnect<Socket>>::Stream: Send + Sync,
-    <Tls as MakeTlsConnect<Socket>>::TlsConnect: Send,
-    <<Tls as MakeTlsConnect<Socket>>::TlsConnect as TlsConnect<Socket>>::Future: Send,
-{
-    let stmt = conn
-        .prepare(
-            "SELECT id
-        FROM datasets
-        WHERE name = $1::\"DatasetName\"",
-        )
-        .await?;
-
-    let row_option = conn.query_opt(&stmt, &[&dataset_name]).await?;
-
-    Ok(row_option.map(|row| row.get(0)))
-}
-
 #[async_trait]
 pub trait PostgresStorable<Tls>: Send + Sync
 where
@@ -417,8 +394,9 @@ where
             .await?;
 
         let row = conn
-            .query_one(&stmt, &[&self.session.user.id, dataset])
-            .await?;
+            .query_opt(&stmt, &[&self.session.user.id, dataset])
+            .await?
+            .ok_or(Error::UnknownDatasetId)?;
 
         try_get_dataset_by_index::<MetaDataDefinition>(&row, 0, dataset)
     }
@@ -428,7 +406,27 @@ where
         dataset_name: &DatasetName,
     ) -> Result<Option<DatasetId>> {
         let conn = self.conn_pool.get().await?;
-        resolve_dataset_name_to_id(&conn, dataset_name).await
+
+        let stmt = conn
+            .prepare(
+                "
+            SELECT
+                d.id
+            FROM
+                user_permitted_datasets p JOIN datasets d
+                    ON (p.dataset_id = d.id)
+            WHERE
+                d.name = $1::\"DatasetName\" AND p.user_id = $2
+            LIMIT
+                1",
+            )
+            .await?;
+
+        let row = conn
+            .query_opt(&stmt, &[&dataset_name, &self.session.user.id])
+            .await?;
+
+        Ok(row.map(|row| row.get(0)))
     }
 
     async fn dataset_autocomplete_search(
@@ -540,10 +538,11 @@ where
             .has_permission_in_tx(id, Permission::Read, &tx)
             .await
             .map_err(|e| geoengine_operators::error::Error::MetaData {
-                source: Box::new(e),
+                source: geoengine_error::ClassifiedBox::boxed(e),
             })?
         {
-            return Err(geoengine_operators::error::Error::PermissionDenied);
+            // answered like an unknown dataset, so that it does not reveal that it exists
+            return Err(geoengine_operators::error::Error::UnknownDatasetId);
         }
 
         let stmt = tx
@@ -565,11 +564,12 @@ where
             })?;
 
         let row = tx
-            .query_one(&stmt, &[&id, &self.session.user.id])
+            .query_opt(&stmt, &[&id, &self.session.user.id])
             .await
             .map_err(|e| geoengine_operators::error::Error::MetaData {
                 source: Box::new(e),
-            })?;
+            })?
+            .ok_or(geoengine_operators::error::Error::UnknownDatasetId)?;
 
         let meta_data: MetaDataDefinition =
             try_get_dataset_by_key_operators(&row, "meta_data", &id)?;
@@ -627,10 +627,11 @@ where
             .has_permission_in_tx(id, Permission::Read, &tx)
             .await
             .map_err(|e| geoengine_operators::error::Error::MetaData {
-                source: Box::new(e),
+                source: geoengine_error::ClassifiedBox::boxed(e),
             })?
         {
-            return Err(geoengine_operators::error::Error::PermissionDenied);
+            // answered like an unknown dataset, so that it does not reveal that it exists
+            return Err(geoengine_operators::error::Error::UnknownDatasetId);
         }
 
         let stmt = tx
@@ -652,11 +653,12 @@ where
             })?;
 
         let row = tx
-            .query_one(&stmt, &[&id, &self.session.user.id])
+            .query_opt(&stmt, &[&id, &self.session.user.id])
             .await
             .map_err(|e| geoengine_operators::error::Error::MetaData {
                 source: Box::new(e),
-            })?;
+            })?
+            .ok_or(geoengine_operators::error::Error::UnknownDatasetId)?;
 
         let meta_data: MetaDataDefinition = try_get_dataset_by_index_operators(&row, 0, &id)?;
 
@@ -701,10 +703,11 @@ where
             .has_permission_in_tx(id, Permission::Read, &tx)
             .await
             .map_err(|e| geoengine_operators::error::Error::MetaData {
-                source: Box::new(e),
+                source: geoengine_error::ClassifiedBox::boxed(e),
             })?
         {
-            return Err(geoengine_operators::error::Error::PermissionDenied);
+            // answered like an unknown dataset, so that it does not reveal that it exists
+            return Err(geoengine_operators::error::Error::UnknownDatasetId);
         }
 
         let stmt = tx
@@ -726,11 +729,12 @@ where
             })?;
 
         let row = tx
-            .query_one(&stmt, &[&id, &self.session.user.id])
+            .query_opt(&stmt, &[&id, &self.session.user.id])
             .await
             .map_err(|e| geoengine_operators::error::Error::MetaData {
                 source: Box::new(e),
-            })?;
+            })?
+            .ok_or(geoengine_operators::error::Error::UnknownDatasetId)?;
 
         let meta_data: MetaDataDefinition = try_get_dataset_by_index_operators(&row, 0, &id)?;
 
@@ -743,7 +747,7 @@ where
 
         let part_steps = get_config_element::<DatasetService>()
             .map_err(|e| geoengine_operators::error::Error::MetaData {
-                source: Box::new(e),
+                source: geoengine_error::ClassifiedBox::boxed(e),
             })?
             .loading_info_part_steps
             .max(1);
@@ -1004,11 +1008,11 @@ where
         let time_steps = create_gap_free_time_steps(self.dataset_id, time, &conn)
             .await
             .map_err(|e| geoengine_operators::error::Error::MetaData {
-                source: Box::new(e),
+                source: geoengine_error::ClassifiedBox::boxed(e),
             })?;
         Ok(stream::iter(time_steps)
             .map_err(|e| geoengine_operators::error::Error::MetaData {
-                source: Box::new(e),
+                source: geoengine_error::ClassifiedBox::boxed(e),
             })
             .boxed())
     }
@@ -1032,7 +1036,7 @@ where
         )
         .await
         .map_err(|e| geoengine_operators::error::Error::MetaData {
-            source: Box::new(e),
+            source: geoengine_error::ClassifiedBox::boxed(e),
         })?;
 
         // A long time range is answered in parts of `part_steps` time steps, so the source does
@@ -1042,7 +1046,7 @@ where
         let mut parts = stream::iter(time_steps)
             .try_chunks(self.part_steps)
             .map_err(|e| geoengine_operators::error::Error::MetaData {
-                source: Box::new(e.1),
+                source: geoengine_error::ClassifiedBox::boxed(e.1),
             });
         let Some(first) = parts.try_next().await? else {
             return Ok(stream::empty().boxed());
@@ -1080,7 +1084,7 @@ where
         let time_steps = create_gap_free_time_steps(self.dataset_id, query.time_interval(), &conn)
             .await
             .map_err(|e| geoengine_operators::error::Error::MetaData {
-                source: Box::new(e),
+                source: geoengine_error::ClassifiedBox::boxed(e),
             })?;
         drop(conn);
 
@@ -1089,7 +1093,7 @@ where
         Ok(stream::iter(time_steps)
             .try_chunks(self.part_steps)
             .map_err(|e| geoengine_operators::error::Error::MetaData {
-                source: Box::new(e.1),
+                source: geoengine_error::ClassifiedBox::boxed(e.1),
             })
             .and_then(move |time_steps| {
                 let provider = provider.clone();
@@ -1149,7 +1153,7 @@ where
         // Resolve the base path once before the tile loop to avoid repeated volume lookups
         let base_path = self.data_path.resolve_base_path().map_err(|e| {
             geoengine_operators::error::Error::MetaData {
-                source: Box::new(e),
+                source: geoengine_error::ClassifiedBox::boxed(e),
             }
         })?;
 
@@ -1760,8 +1764,9 @@ where
             .await?;
 
         let row = conn
-            .query_one(&stmt, &[&upload, &self.session.user.id])
-            .await?;
+            .query_opt(&stmt, &[&upload, &self.session.user.id])
+            .await?
+            .ok_or(Error::UnknownUploadId)?;
 
         Ok(Upload {
             id: row.get(0),
@@ -1809,6 +1814,23 @@ where
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn it_keeps_the_kind_of_a_permission_error_below_the_meta_data_error() {
+        use geoengine_error::{ClassifiedError, ErrorKind};
+
+        // as `meta_data` boxes a failed `has_permission_in_tx`
+        let permission_error: Result<bool, crate::permissions::PermissionDbError> =
+            Err(crate::permissions::PermissionDbError::MustBeAdmin);
+        let error = permission_error
+            .map_err(|e| geoengine_operators::error::Error::MetaData {
+                source: geoengine_error::ClassifiedBox::boxed(e),
+            })
+            .unwrap_err();
+
+        assert_eq!(error.kind(), ErrorKind::PermissionDenied);
+        assert!(error.classified_source().is_some());
+    }
+
     use std::path::PathBuf;
 
     use super::*;

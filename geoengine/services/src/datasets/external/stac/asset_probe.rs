@@ -8,6 +8,7 @@
 //! The header is read by the `gdalsource-process` workers (`GdalRequest::Header`), like every
 //! other GDAL read, and kept in the pool's header cache.
 
+use geoengine_error::ClassifiedError;
 use std::num::NonZeroUsize;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -42,24 +43,29 @@ pub struct AssetProbe {
     pub spatial_reference: Option<SpatialReference>,
 }
 
-#[derive(Debug, Snafu)]
+#[derive(Debug, Snafu, ClassifiedError)]
 #[snafu(context(suffix(false)) /* disables default `Snafu` suffix */, module(error), visibility(pub(crate)))]
 pub enum AssetProbeError {
     #[snafu(display("Could not read the header of {}: {source}", path.display()))]
+    #[classify(external, internal_message, caused_by)]
     Read {
         path: PathBuf,
         source: GdalProcessPoolError,
     },
     #[snafu(display("{} has no geo transform", path.display()))]
+    #[classify(external, internal_message)]
     NoGeoTransform { path: PathBuf },
     #[snafu(display("{} has an invalid geo transform: {source}", path.display()))]
+    #[classify(external, internal_message, caused_by)]
     GeoTransform {
         path: PathBuf,
         source: geoengine_datatypes::error::Error,
     },
     #[snafu(display("{} has no raster band", path.display()))]
+    #[classify(external, internal_message)]
     NoBand { path: PathBuf },
     #[snafu(display("{} has a raster without pixels", path.display()))]
+    #[classify(external, internal_message)]
     NoPixels { path: PathBuf },
 }
 

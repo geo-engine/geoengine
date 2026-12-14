@@ -1,3 +1,4 @@
+use geoengine_error::ClassifiedError;
 use std::sync::Arc;
 
 use crate::engine::{
@@ -43,18 +44,21 @@ pub struct TimeProjectionParams {
     pub step_reference: Option<TimeInstance>,
 }
 
-#[derive(Debug, Snafu)]
+#[derive(Debug, Snafu, ClassifiedError)]
 #[snafu(visibility(pub(crate)), context(suffix(false)), module(error))]
 pub enum TimeProjectionError {
     #[snafu(display("Time step must be larger than zero"))]
+    #[classify(invalid_input)]
     WindowSizeMustNotBeZero,
 
     #[snafu(display("Query rectangle expansion failed: {}", source))]
+    #[classify(wrapping)]
     CannotExpandQueryRectangle {
         source: geoengine_datatypes::error::Error,
     },
 
     #[snafu(display("Feature time interval expansion failed: {}", source))]
+    #[classify(wrapping)]
     CannotExpandFeatureTimeInterval {
         source: geoengine_datatypes::error::Error,
     },

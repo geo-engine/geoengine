@@ -15,7 +15,6 @@ import {
     RasterLayerMetadata,
     ResultTypes,
     SpatialGridDefinition,
-    GeoEngineError,
 } from '@geoengine/common';
 import {ProjectService} from '../../../project/project.service';
 import {LetterNumberConverter} from '../helpers/multi-layer-selection/multi-layer-selection.component';
@@ -345,7 +344,7 @@ export class RasterStackerComponent {
     }
 
     private async notifyError(error: unknown, defaultMessage: string): Promise<void> {
-        this.notificationService.error(await GeoEngineError.toText(error, defaultMessage));
+        await this.notificationService.errorOf(error, defaultMessage);
     }
 
     private renameBands(): RenameBands {

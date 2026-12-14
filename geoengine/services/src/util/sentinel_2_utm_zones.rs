@@ -1,3 +1,4 @@
+use geoengine_error::ClassifiedError;
 use std::str::FromStr;
 
 use geoengine_datatypes::{
@@ -19,10 +20,13 @@ pub enum UtmZoneDirection {
     South,
 }
 
-#[derive(Debug, Snafu, IntoStaticStr)]
+#[derive(Debug, Snafu, IntoStaticStr, ClassifiedError)]
 pub enum UtmZoneError {
+    #[classify(invalid_input)]
     IdMustStartWithUtm,
+    #[classify(invalid_input)]
     DirectionNotNorthOrSouth,
+    #[classify(invalid_input)]
     ZoneSuffixNotANumber,
 }
 

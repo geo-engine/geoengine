@@ -195,13 +195,22 @@ where
 
         let stmt = conn
             .prepare(
-                "SELECT id
-        FROM ml_models
-        WHERE name = $1::\"MlModelName\"",
+                "
+            SELECT
+                m.id
+            FROM
+                user_permitted_ml_models u JOIN ml_models m
+                    ON (u.ml_model_id = m.id)
+            WHERE
+                m.name = $1::\"MlModelName\" AND u.user_id = $2
+            LIMIT
+                1",
             )
             .await?;
 
-        let row_option = conn.query_opt(&stmt, &[&model_name]).await?;
+        let row_option = conn
+            .query_opt(&stmt, &[&model_name, &self.session.user.id])
+            .await?;
 
         Ok(row_option.map(|row| row.get(0)))
     }

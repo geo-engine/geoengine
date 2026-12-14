@@ -1,8 +1,9 @@
-use crate::api::model::responses::ErrorResponse;
+use crate::api::model::responses::ProblemDetails;
 use crate::contexts::PostgresContext;
 use crate::contexts::SessionId;
 use crate::users::UserAuth;
 use crate::util::openapi_visitor::operations_from_path;
+use crate::util::problem::PROBLEM_TYPE_BASE_URI;
 use actix_web::dev::ServiceResponse;
 use actix_web::http::{Method, header};
 use actix_web::test::TestRequest;
@@ -176,19 +177,24 @@ where
         if res.status() != 200 {
             let method = res.request().head().method.to_string();
             let path = res.request().path().to_string();
-            let body: ErrorResponse = actix_web::test::read_body_json(res).await;
+            let body: ProblemDetails = actix_web::test::read_body_json(res).await;
 
-            match body.error.as_str() {
-                "NotFound" | "MethodNotAllowed" => panic!(
+            let problem_type = body
+                .r#type
+                .strip_prefix(PROBLEM_TYPE_BASE_URI)
+                .unwrap_or_default();
+
+            match problem_type {
+                "route-not-found" | "method-not-allowed" => panic!(
                     "The handler of the example at {method} {path} wasn't reachable. \
                     Check if the http method and path parameters are correctly set in the documentation."
                 ),
-                "UnableToParseQueryString" => panic!(
-                    "The example at {method} {path} threw an UnableToParseQueryString error. \
+                "invalid-query" | "invalid-path" => panic!(
+                    "The example at {method} {path} threw an {problem_type} error. \
                     Check if the query parameters are correctly set in the documentation."
                 ),
-                "BodyDeserializeError" => panic!(
-                    "The example at {method} {path} threw an BodyDeserializeError. \
+                "invalid-body" => panic!(
+                    "The example at {method} {path} threw an invalid-body error. \
                     Check if there were schema changes and update the request body accordingly."
                 ),
                 _ => {}
@@ -313,10 +319,12 @@ mod tests {
     use super::*;
     use crate::api::model::services::Volume;
     use crate::ge_context;
-    use crate::util::server::{configure_extractors, render_404, render_405};
-    use actix_web::{App, HttpResponse, Responder, http, middleware, post, web};
+    use crate::util::middleware::ErrorBoundary;
+    use crate::util::server::{CustomRootSpanBuilder, configure_extractors};
+    use actix_web::{App, HttpResponse, Responder, post, web};
     use serde::Deserialize;
     use serde_json::json;
+    use tracing_actix_web::TracingLogger;
     use utoipa::openapi::path::{OperationBuilder, ParameterBuilder, PathItemBuilder};
     use utoipa::openapi::request_body::RequestBodyBuilder;
     use utoipa::openapi::{
@@ -350,11 +358,8 @@ mod tests {
         let app = actix_web::test::init_service(
             App::new()
                 .app_data(web::Data::new(ctx))
-                .wrap(
-                    middleware::ErrorHandlers::default()
-                        .handler(http::StatusCode::NOT_FOUND, render_404)
-                        .handler(http::StatusCode::METHOD_NOT_ALLOWED, render_405),
-                )
+                .wrap(ErrorBoundary)
+                .wrap(TracingLogger::<CustomRootSpanBuilder>::new())
                 .configure(configure_extractors)
                 .service(dummy_handler),
         )
@@ -427,7 +432,7 @@ mod tests {
         .await;
     }
 
-    #[ge_context::test(expect_panic = "BodyDeserializeError")]
+    #[ge_context::test(expect_panic = "invalid-body")]
     async fn detects_bodydeserializeerror(app_ctx: PostgresContext<NoTls>) {
         run_dummy_example(app_ctx, json!({"path": "note-name_field_missing"})).await;
     }

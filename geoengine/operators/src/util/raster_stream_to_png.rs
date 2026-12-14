@@ -4,7 +4,7 @@ use crate::engine::{BoxRasterQueryProcessor, QueryContext, QueryProcessorExt};
 use crate::util::{Result, spawn_query_task};
 use futures::TryStreamExt;
 use futures::{StreamExt, future::BoxFuture};
-use geoengine_datatypes::error::{BoxedResultExt, ErrorSource};
+use geoengine_datatypes::error::BoxedResultExt;
 use geoengine_datatypes::operations::image::{ColorMapper, RasterColorizer, RgbParams};
 use geoengine_datatypes::primitives::Measurement;
 use geoengine_datatypes::raster::{
@@ -15,6 +15,8 @@ use geoengine_datatypes::{
     primitives::{CacheHint, RasterQueryRectangle, TimeInterval},
     raster::{ChangeGridBounds, GridBlit, GridBoundingBox2D, GridOrEmpty, Pixel},
 };
+use geoengine_error::ClassifiedError;
+use geoengine_error::ErrorSource;
 use num_traits::AsPrimitive;
 use snafu::Snafu;
 use std::convert::TryInto;
@@ -419,21 +421,25 @@ pub fn compute_rgb_tile<P: Pixel>(
     )
 }
 
-#[derive(Debug, Snafu)]
+#[derive(Debug, Snafu, ClassifiedError)]
 #[snafu(context(suffix(false)), visibility(pub(crate)), module(error))]
 pub enum PngCreationError {
     #[snafu(display(
         "Colorizer bands must be present in query: {required_bands:?} not in {bands_present:?}"
     ))]
+    #[classify(invalid_input)]
     ColorizerBandsMustBePresentInQuery {
         bands_present: Vec<u32>,
         required_bands: Vec<u32>,
     },
     #[snafu(display("Query did not produce next chunk: {source}"))]
+    #[classify(wrapping, recover(crate::error::Error), fallback(internal))]
     QueryDidNotProduceNextChunk { source: Box<dyn ErrorSource> },
     #[snafu(display("RGB chunk is not enough bands"))]
+    #[classify(internal)]
     RgbChunkIsNotEnoughBands,
     #[snafu(display("Unexpected computational error"))]
+    #[classify(internal)]
     UnexpectedComputationalError { source: Box<dyn ErrorSource> },
 }
 

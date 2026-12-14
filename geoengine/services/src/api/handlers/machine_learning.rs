@@ -1,4 +1,4 @@
-use actix_web::{FromRequest, HttpResponse, ResponseError, web};
+use actix_web::{FromRequest, web};
 use geoengine_datatypes::machine_learning::MlModelName;
 use geoengine_operators::{
     engine::ExecutionContext,
@@ -9,8 +9,7 @@ use geoengine_operators::{
 
 use crate::{
     api::model::{
-        datatypes::MlModelName as ApiMlModelName,
-        responses::{ErrorResponse, ml_models::MlModelNameResponse},
+        datatypes::MlModelName as ApiMlModelName, responses::ml_models::MlModelNameResponse,
         services::MlModel,
     },
     contexts::{ApplicationContext, SessionContext},
@@ -35,20 +34,7 @@ where
     );
 }
 
-impl ResponseError for MachineLearningError {
-    fn status_code(&self) -> actix_http::StatusCode {
-        match self {
-            MachineLearningError::Postgres { .. } | MachineLearningError::Bb8 { .. } => {
-                actix_http::StatusCode::INTERNAL_SERVER_ERROR
-            }
-            _ => actix_http::StatusCode::BAD_REQUEST,
-        }
-    }
-
-    fn error_response(&self) -> HttpResponse<actix_http::body::BoxBody> {
-        HttpResponse::build(self.status_code()).json(ErrorResponse::from(self))
-    }
-}
+crate::util::problem::problem_response_error!(MachineLearningError);
 
 /// Create a new ml model.
 #[utoipa::path(

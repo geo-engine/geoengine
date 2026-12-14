@@ -5527,4 +5527,42 @@ mod tests {
             model_id
         );
     }
+
+    #[ge_context::test]
+    async fn it_keeps_the_classified_error_of_an_unknown_data_connector_below_the_meta_data_error(
+        app_ctx: PostgresContext<NoTls>,
+    ) {
+        use geoengine_error::{ClassifiedError, ErrorKind};
+
+        let session = admin_login(&app_ctx).await;
+        let exe_ctx = app_ctx
+            .session_context(session)
+            .execution_context()
+            .unwrap();
+        let data_id = geoengine_datatypes::dataset::DataId::External(
+            geoengine_datatypes::dataset::ExternalDataId {
+                provider_id: DataProviderId::from_u128(0x1c3b_8042_300b_485c_95b5_0147_d9dc_068d),
+                layer_id: LayerId("unknown".to_string()),
+            },
+        );
+
+        let error = MetaDataProvider::<
+            OgrSourceDataset,
+            VectorResultDescriptor,
+            VectorQueryRectangle,
+        >::meta_data(&exe_ctx, &data_id)
+        .await
+        .unwrap_err();
+
+        assert!(matches!(
+            error,
+            geoengine_operators::error::Error::DatasetMetaData { .. }
+        ));
+        let source = error
+            .classified_source()
+            .expect("the error of the data connector should be recovered");
+        assert_eq!(error.kind(), source.kind());
+        // an unknown data connector is not found, which the recovered source keeps
+        assert_eq!(error.kind(), ErrorKind::NotFound);
+    }
 }

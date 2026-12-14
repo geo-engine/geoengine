@@ -11,6 +11,7 @@ use futures::StreamExt;
 use futures::stream::BoxStream;
 use geoengine_datatypes::primitives::{BandSelection, RasterQueryRectangle, SpatialResolution};
 use geoengine_datatypes::raster::{GridBoundingBox2D, RasterTile2D};
+use geoengine_error::ClassifiedError;
 use serde::{Deserialize, Serialize};
 use snafu::{Snafu, ensure};
 use tracing::{debug, warn};
@@ -46,16 +47,20 @@ impl BandsByNameOrIndex {
     }
 }
 
-#[derive(Debug, Snafu)]
+#[derive(Debug, Snafu, ClassifiedError)]
+#[classify(strict)]
 #[snafu(visibility(pub(crate)), context(suffix(false)), module(error))]
 pub enum BandFilterError {
     #[snafu(display("No bands selected, must select at least one band."))]
+    #[classify(invalid_input)]
     NoBandsSelected,
 
     #[snafu(display("Band with name '{}' not found in input raster.", name))]
+    #[classify(invalid_input)]
     BandNotFound { name: String },
 
     #[snafu(display("Bands cannot be mapped to input raster bands."))]
+    #[classify(invalid_input)]
     BandsCannotBeMappedToInput,
 }
 

@@ -5,7 +5,7 @@ use geoengine_datatypes::util::NonZeroFiniteF64;
 use crate::{
     api::{
         handlers::{self},
-        model::responses::ErrorResponse,
+        model::responses::ProblemDetails,
     },
     config::{Postgres, Quota, get_config_element},
     contexts::{
@@ -37,15 +37,15 @@ use crate::{
     },
     util::{
         Identifier,
-        middleware::OutputRequestId,
+        middleware::ErrorBoundary,
         postgres::DatabaseConnectionConfig,
-        server::{configure_extractors, render_404, render_405},
+        server::{CustomRootSpanBuilder, configure_extractors},
     },
 };
 use actix_web::{
     App, HttpResponse, Responder,
     dev::ServiceResponse,
-    http::{self, Method, header},
+    http::{Method, header},
     middleware, test, web,
 };
 use bb8_postgres::{PostgresConnectionManager, bb8::ManageConnection};
@@ -704,7 +704,13 @@ pub async fn check_allowed_http_methods2<T, TRes, P, PParam>(
             let res = test_helper(method).await;
             let res = projector(res);
 
-            ErrorResponse::assert(res, 405, "MethodNotAllowed", "HTTP method not allowed.").await;
+            ProblemDetails::assert(
+                res,
+                405,
+                "method-not-allowed",
+                "The HTTP method is not allowed for this route",
+            )
+            .await;
         }
     }
 }
@@ -741,14 +747,9 @@ pub fn create_test_app(
 > {
     App::new()
         .app_data(web::Data::new(app_ctx))
-        .wrap(OutputRequestId)
-        .wrap(
-            middleware::ErrorHandlers::default()
-                .handler(http::StatusCode::NOT_FOUND, render_404)
-                .handler(http::StatusCode::METHOD_NOT_ALLOWED, render_405),
-        )
+        .wrap(ErrorBoundary)
         .wrap(middleware::NormalizePath::trim())
-        .wrap(TracingLogger::default())
+        .wrap(TracingLogger::<CustomRootSpanBuilder>::new())
         .configure(configure_extractors)
         .configure(handlers::datasets::init_dataset_routes::<PostgresContext<NoTls>>)
         .configure(handlers::layers::init_layer_routes::<PostgresContext<NoTls>>)

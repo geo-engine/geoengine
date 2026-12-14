@@ -1,32 +1,32 @@
-use geoengine_datatypes::{error::ErrorSource, primitives::SpatialResolution};
+use geoengine_datatypes::primitives::SpatialResolution;
+use geoengine_error::ClassifiedError;
+use geoengine_error::ErrorSource;
 use snafu::{Snafu, ensure};
 
 use crate::engine::InitializedRasterOperator;
 
-#[derive(Debug, Snafu)]
+#[derive(Debug, Snafu, ClassifiedError)]
 #[snafu(visibility(pub(crate)))]
 #[snafu(context(suffix(false)))] // disables default `Snafu` suffix
 pub enum OptimizationError {
+    #[classify(invalid_input)]
     TargetResolutionMustNotBeSmallerThanSourceResolution {
         source_resolution: SpatialResolution,
         target_resolution: SpatialResolution,
     },
+    #[classify(invalid_input)]
     TargetResolutionMustBeDivisibleBySourceResolution {
         source_resolution: SpatialResolution,
         target_resolution: SpatialResolution,
     },
     /// Coarser levels are powers of two, so they are multiples of the loaded level only if it is
     /// one too.
-    SourceOverviewLevelMustBePowerOfTwo {
-        data: String,
-        overview_level: u32,
-    },
-    OptimizationNotYetImplementedForOperator {
-        operator: String,
-    },
-    ProjectionOptimizationFailed {
-        source: Box<dyn ErrorSource>,
-    },
+    #[classify(internal)]
+    SourceOverviewLevelMustBePowerOfTwo { data: String, overview_level: u32 },
+    #[classify(internal)]
+    OptimizationNotYetImplementedForOperator { operator: String },
+    #[classify(internal, caused_by, recover(crate::error::Error))]
+    ProjectionOptimizationFailed { source: Box<dyn ErrorSource> },
 }
 
 // TODO: move `optimize` method from `RasterOperator` to `OptimizableOperator`
