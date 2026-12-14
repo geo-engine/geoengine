@@ -281,7 +281,7 @@ fn empty_tile<P: Pixel>(
 ) -> RasterTile2D<P> {
     RasterTile2D::new_with_properties(
         loading_info.time_steps()[global_z],
-        tile_info.global_tile_position,
+        tile_info.tile_position,
         output_band,
         tile_info.global_geo_transform,
         GridOrEmpty::from(EmptyGrid::new(tile_info.global_pixel_bounds())).unbounded(),
@@ -1303,7 +1303,7 @@ mod tests {
         // columns: -2 and -1 for lon -180..-0.25, 0 and 1 for lon 0..180
         let mut xs: Vec<_> = tiles
             .iter()
-            .map(|t| t.tile_information().global_tile_position().x())
+            .map(|t| t.tile_information().tile_position().grid_idx().x())
             .collect();
         xs.sort_unstable();
         xs.dedup();

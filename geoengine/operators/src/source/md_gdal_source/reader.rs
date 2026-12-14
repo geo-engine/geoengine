@@ -128,7 +128,7 @@ fn md_file_reads<'a, T: Pixel + GdalType + FromPrimitive + SupportedRasterDataTy
 
     debug!(
         "loading md tile {:?} for z-index {} of array {}",
-        tile_information.global_tile_position.inner(),
+        tile_information.tile_position.grid_idx().inner(),
         request.local_z,
         file.array_name,
     );
@@ -315,7 +315,7 @@ fn raster_tile_from_frame<T: Pixel>(
 ) -> RasterTile2D<T> {
     RasterTile2D::new_with_properties(
         time_steps[global_z],
-        tile_information.global_tile_position,
+        tile_information.tile_position,
         file.output_band,
         tile_information.global_geo_transform,
         frame.unbounded(),
