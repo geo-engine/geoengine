@@ -52,7 +52,7 @@ use geoengine_operators::{
         GdalProcessPoolAccess, MdPresentation, MultiBandGdalSource as OperatorsMultiBandGdalSource,
         OgrSourceColumnSpec, OgrSourceDataset, OgrSourceDatasetTimeType, OgrSourceDurationSpec,
         OgrSourceErrorSpec, OgrSourceTimeFormat,
-        gdal_worker_process::{GdalPoolReader, MdArrayInfo, TILE_READ_CONCURRENCY},
+        gdal_worker_process::{GdalPoolReader, MdArrayInfo},
     },
     util::gdal::{
         gdal_open_dataset, gdal_open_dataset_ex, gdal_parameters_from_dataset,
@@ -606,7 +606,7 @@ pub async fn add_md_dataset_tiles_handler<C: ApplicationContext>(
         keys.push(key);
     }
 
-    // remote headers cost a round trip each, so they are read concurrently
+    // remote headers cost a round trip each, so up to 16 are read concurrently
     let array_infos: HashMap<_, _> = futures::stream::iter(to_read)
         .map(|(key, (tile, params))| {
             let reader = &reader;
@@ -617,7 +617,7 @@ pub async fn add_md_dataset_tiles_handler<C: ApplicationContext>(
                 ))
             }
         })
-        .buffer_unordered(TILE_READ_CONCURRENCY)
+        .buffer_unordered(16)
         .try_collect()
         .await?;
 

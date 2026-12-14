@@ -11,7 +11,7 @@ use crate::optimization::SourceOverviewLevelMustBePowerOfTwo;
 use crate::optimization::{OptimizableOperator, OptimizationError};
 use crate::source::gdal_read::{BlockIo, ensure_overview_level_exists, overview_source};
 use crate::source::gdal_worker_process::{
-    GdalReaderMode, ReaderState, TILE_READ_CONCURRENCY, overview_level_spatial_grid,
+    GdalReaderMode, ReaderState, overview_level_spatial_grid,
 };
 use crate::source::md_gdal_source::reader::{MdTileRequest, load_md_tile_from_files_async};
 use crate::util::Result;
@@ -166,6 +166,7 @@ where
             .await?;
         let gdal_worker = ctx.get_gdal_worker();
         let blocks = BlockIo::from_query_context(ctx);
+        let read_ahead = ctx.gdal_read_ahead().multi_band_gdal_source;
         let default_cache_ttl = self.default_cache_ttl;
 
         let global_z = loading_info.z_indices_in_time(query.time_interval());
@@ -246,7 +247,7 @@ where
             // Concurrency, not buffering: at most this many tiles are in flight, and each one
             // is a single z slice. Deliberately *not* `slices x tiles`, which is what a reorder
             // buffer would have needed and what makes long spatial rows untenable.
-            .buffered(TILE_READ_CONCURRENCY)
+            .buffered(read_ahead)
             .filter_map(|res: Result<Option<RasterTile2D<P>>>| {
                 futures::future::ready(res.transpose())
             })

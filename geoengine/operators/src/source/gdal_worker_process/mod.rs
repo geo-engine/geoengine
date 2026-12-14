@@ -33,13 +33,6 @@ pub use throttle::{
     ThrottleEvent, noop_read_status_listener,
 };
 
-/// How many tile reads an `MdGdalSource` keeps in flight against the worker pool.
-///
-/// Deliberately conservative: an `MdGdalSource` read returns one 2D slice per tile (a single
-/// 1440x600 float32 slice is already 3.4 MB), so the same bound as `MultiBandGdalSource`'s
-/// read-ahead represents far more bytes here than for a plain 2D tile.
-pub const TILE_READ_CONCURRENCY: usize = 16;
-
 /// Computes a reduced-resolution spatial grid for a given overview level.
 ///
 /// Returns `None` if the overview level is 1, the original resolution.
