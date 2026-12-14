@@ -6370,19 +6370,20 @@ mod grid_request_tests {
         server.expect(expectation);
     }
 
-    /// An aggregation of the cell at 0° with the CQL2 filter `filter`, or without any filter, that
-    /// finds no item at all.
-    fn expect_filtered_aggregation_without_items(server: &Server, filter: Option<&str>) {
+    /// An aggregation of `bbox` with the CQL2 filter `filter`, or without any filter, that finds
+    /// no item at all.
+    fn expect_filtered_aggregation_without_items(
+        server: &Server,
+        bbox: &str,
+        filter: Option<&str>,
+    ) {
         let response = responders::json_encoded(json!({"aggregations": [{
             "name": "datetime_frequency", "data_type": "frequency_distribution",
             "overflow": 0, "buckets": [],
         }]}));
         let aggregation = all_of![
             request::method_path("GET", "/collections/test/aggregate"),
-            request::query(url_decoded(contains((
-                "bbox",
-                "0.00000,0.00000,1.00000,1.00000"
-            )))),
+            request::query(url_decoded(contains(("bbox", bbox.to_owned())))),
         ];
         let expectation = match filter {
             Some(filter) => Expectation::matching(all_of![
@@ -6491,7 +6492,11 @@ mod grid_request_tests {
     async fn it_aggregates_with_the_cloud_cover_filter_and_seeds_empty_days_per_filter() {
         let server = Server::run();
         // with the filter, the aggregation finds no item, so day 3 is stored as empty for it
-        expect_filtered_aggregation_without_items(&server, Some("eo:cloud_cover<=20"));
+        expect_filtered_aggregation_without_items(
+            &server,
+            "0.00000,0.00000,1.00000,1.00000",
+            Some("eo:cloud_cover<=20"),
+        );
         // without the filter, the empty day of the filter must not answer the map tile
         expect_filtered_search(&server, None, &[item_with_cloud_cover("cloudy", Some(90.))]);
         let provider = provider_with_cloud_cover(&server);
@@ -6530,7 +6535,7 @@ mod grid_request_tests {
     #[tokio::test]
     async fn it_aggregates_without_a_filter_for_100_percent() {
         let server = Server::run();
-        expect_filtered_aggregation_without_items(&server, None);
+        expect_filtered_aggregation_without_items(&server, "0.00000,0.00000,1.00000,1.00000", None);
         let provider = provider_with_cloud_cover(&server);
         let meta = filtered_metadata(&provider, cloud_cover_filter(100.))
             .await
@@ -6569,5 +6574,233 @@ mod grid_request_tests {
         filtered_metadata(&provider, cloud_cover_filter(100.))
             .await
             .unwrap();
+    }
+
+    #[tokio::test]
+    async fn it_never_shares_aggregations_between_cloud_cover_filters() {
+        let server = Server::run();
+        // the view lies inside its cell, so no empty days are stored and only the kept
+        // aggregation could answer a second request: `times(1)` each, and none for another filter
+        let view = "0.10000,0.00000,0.40000,1.00000";
+        expect_filtered_aggregation_without_items(&server, view, Some("eo:cloud_cover<=20"));
+        expect_filtered_aggregation_without_items(&server, view, Some("eo:cloud_cover<=30"));
+        expect_filtered_aggregation_without_items(&server, view, None);
+        let provider = provider_with_cloud_cover(&server);
+
+        for _ in 0..2 {
+            for item_filter in [
+                cloud_cover_filter(20.),
+                cloud_cover_filter(30.),
+                ItemFilter::default(),
+            ] {
+                let meta = filtered_metadata(&provider, item_filter).await.unwrap();
+                let info = meta
+                    .first_availability(bounds(0.1, 0.4), window(3, 4))
+                    .await
+                    .unwrap();
+                assert_eq!(info[0].areas, vec![]);
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn it_filters_window_searches_and_their_later_pages() {
+        let server = Server::run();
+        // the next page is asked as the server links it, without the parameters of the first
+        // page, so only the check of the provider drops the cloudy item on it
+        let next_page = server.url_str("/next-page");
+        server.expect(
+            Expectation::matching(all_of![
+                request::method_path("GET", "/collections/test/items"),
+                request::query(url_decoded(contains((
+                    "bbox",
+                    "0.00000,0.00000,1.00000,1.00000"
+                )))),
+                request::query(url_decoded(contains((
+                    "datetime",
+                    "2025-12-08T00:00:00.000Z/2026-01-06T23:59:59.999999Z"
+                )))),
+                request::query(url_decoded(contains(("filter", "eo:cloud_cover<=20")))),
+                request::query(url_decoded(contains(("filter-lang", "cql2-text")))),
+            ])
+            .times(1)
+            .respond_with(responders::json_encoded(collection(
+                &[item_with_cloud_cover("clear", Some(10.))],
+                Some(next_page),
+            ))),
+        );
+        server.expect(
+            Expectation::matching(request::method_path("GET", "/next-page"))
+                .times(1)
+                .respond_with(responders::json_encoded(collection(
+                    &[
+                        item_with_cloud_cover("cloudy", Some(80.)),
+                        item_with_cloud_cover("unknown", None),
+                    ],
+                    None,
+                ))),
+        );
+        let mut provider = provider_with_cloud_cover(&server);
+        // no aggregation, so that the window is searched
+        provider.datetime_frequency_aggregation = false;
+        let meta = filtered_metadata(&provider, cloud_cover_filter(20.))
+            .await
+            .unwrap();
+
+        let info = meta
+            .first_coverage(bounds(0.1, 0.4), window(3, 5))
+            .await
+            .unwrap();
+        let files = info.tile_files(interval(3), tile(0.), 0);
+        assert_eq!(files.len(), 1);
+        assert_eq!(
+            files[0].file_path,
+            PathBuf::from("https://assets.example/clear.tif")
+        );
+
+        // the map tile of the day uses what the window search found
+        let info = meta
+            .first_part(query(bounds(0.1, 0.4), interval(3)))
+            .await
+            .unwrap();
+        assert_file(&info, 0., "clear");
+    }
+
+    #[crate::ge_context::test]
+    async fn it_forwards_the_item_filter_of_a_graph_to_the_stac_provider(
+        app_ctx: crate::contexts::PostgresContext<tokio_postgres::NoTls>,
+    ) {
+        use crate::contexts::{ApplicationContext, SessionContext};
+        use crate::layers::storage::LayerProviderDb;
+        use geoengine_operators::engine::{
+            ExecutionContext as _, ProcessingGraphOperatorPath, RasterOperator as _,
+            RasterQueryProcessor as _,
+        };
+        use geoengine_operators::source::{MultiBandGdalSource, MultiBandGdalSourceParameters};
+
+        let server = Server::run();
+        // every search must carry the filter: one without it matches nothing and fails, also if
+        // the execution context or the provider registry forwarded no filter
+        server.expect(
+            Expectation::matching(all_of![
+                request::method_path("GET", "/collections/test/items"),
+                request::query(url_decoded(contains(("filter", "eo:cloud_cover<=20")))),
+                request::query(url_decoded(contains(("filter-lang", "cql2-text")))),
+            ])
+            .times(1..)
+            .respond_with(responders::json_encoded(collection(
+                &[item_with_cloud_cover("clear", Some(10.))],
+                None,
+            ))),
+        );
+        let definition = StacDataProviderDefinition {
+            cloud_cover_property: Some("eo:cloud_cover".to_owned()),
+            // searches, not an aggregation, so that every request is an item search
+            datetime_frequency_aggregation: None,
+            ..provider_definition(
+                &server,
+                StacGrid {
+                    target_number_of_cells: 64_800,
+                },
+            )
+        };
+        let provider_id = definition.id;
+
+        let session = crate::util::tests::admin_login(&app_ctx).await;
+        let ctx = app_ctx.session_context(session);
+        ctx.db()
+            .add_layer_provider(definition.clone().into())
+            .await
+            .unwrap();
+
+        let source = MultiBandGdalSource {
+            params: MultiBandGdalSourceParameters::new(geoengine_datatypes::dataset::NamedData {
+                namespace: None,
+                provider: Some(provider_id.to_string()),
+                name: "dataset/0".to_owned(),
+            })
+            .with_item_filter(Some(cloud_cover_filter(20.))),
+        };
+        let execution_context = ctx.execution_context().unwrap();
+        let initialized = source
+            .typed()
+            .initialize(
+                ProcessingGraphOperatorPath::initialize_root(),
+                &execution_context,
+            )
+            .await
+            .unwrap();
+        let processor = initialized.query_processor().unwrap();
+        let query_ctx = ctx
+            .query_context(
+                crate::processing_graphs::processing_graph::ProcessingGraphId::new(),
+                crate::quota::ComputationId::new(),
+            )
+            .unwrap();
+        let grid_bounds = processor
+            .result_descriptor()
+            .spatial_grid_descriptor()
+            .tiling_grid_definition(execution_context.tiling_specification())
+            .tiling_spatial_grid_definition()
+            .spatial_bounds_to_compatible_spatial_grid(bounds(0.1, 0.4))
+            .grid_bounds();
+
+        let footprints = geoengine_operators::call_on_generic_raster_processor!(
+            processor, p => p
+                .footprint_query(
+                    geoengine_datatypes::primitives::RasterQueryRectangle::new(
+                        grid_bounds,
+                        interval(3),
+                        BandSelection::first(),
+                    ),
+                    FootprintDetail::Areas,
+                    &query_ctx,
+                )
+                .await
+                .unwrap()
+                .try_collect::<Vec<_>>()
+                .await
+                .unwrap()
+        );
+        assert_eq!(footprints.len(), 1);
+    }
+
+    #[crate::ge_context::test]
+    async fn it_stores_the_cloud_cover_property_of_a_provider(
+        app_ctx: crate::contexts::PostgresContext<tokio_postgres::NoTls>,
+    ) {
+        use crate::contexts::{ApplicationContext, SessionContext};
+        use crate::layers::external::TypedDataProviderDefinition;
+        use crate::layers::storage::LayerProviderDb;
+
+        let server = Server::run();
+        let definition = StacDataProviderDefinition {
+            cloud_cover_property: Some("eo:cloud_cover".to_owned()),
+            ..provider_definition(
+                &server,
+                StacGrid {
+                    target_number_of_cells: 64_800,
+                },
+            )
+        };
+
+        let session = crate::util::tests::admin_login(&app_ctx).await;
+        let db = app_ctx.session_context(session).db();
+        db.add_layer_provider(definition.clone().into())
+            .await
+            .unwrap();
+
+        let TypedDataProviderDefinition::StacDataProviderDefinition(loaded) = db
+            .get_layer_provider_definition(definition.id)
+            .await
+            .unwrap()
+        else {
+            panic!("the provider should be a STAC provider");
+        };
+        assert_eq!(
+            loaded.cloud_cover_property.as_deref(),
+            Some("eo:cloud_cover")
+        );
+        assert_eq!(loaded, definition);
     }
 }
