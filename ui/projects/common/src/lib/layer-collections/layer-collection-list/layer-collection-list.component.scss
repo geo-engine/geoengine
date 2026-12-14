@@ -8,11 +8,14 @@
 // a box with the description of the collection between the breadcrumbs and the items, e.g. how a data connector accesses its data source
 .collection-description {
     flex-shrink: 0;
-    // centers a single line in the minimal height
+    // centers a single line in the minimal height, but scrolls a long description from its start
     display: flex;
-    align-items: center;
+    align-items: safe center;
     box-sizing: border-box;
     min-height: 48px;
+    // long descriptions, e.g. of STAC collections, scroll after four lines instead of pushing the items away
+    max-height: calc(4 * 1.25rem + 2 * 0.75rem);
+    overflow-y: auto;
     // as wide as the items; with the padding below the breadcrumbs, as far from them as from the first item below
     margin: 0.375rem 0.5rem 0;
     // the text starts in the column of the icons of the items
