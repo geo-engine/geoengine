@@ -53,10 +53,11 @@ use geoengine_operators::{
 use postgres_protocol::escape::escape_literal;
 use postgres_types::{FromSql, ToSql};
 use request_auth::{
-    AnonymousReason, CachedTokens, TokenCacheKey, WildliveAuthScope, WildliveRequestAuth,
+    AnonymousReason, CacheEntry, TokenCacheKey, WildliveAuthScope, WildliveRequestAuth,
     WildliveTokenCache,
 };
 use serde::{Deserialize, Serialize};
+use std::convert::Infallible;
 use std::sync::Arc;
 use tracing::{debug, warn};
 use url::Url;
@@ -233,6 +234,17 @@ impl<D: GeoEngineDb> DataProviderDefinition<D> for WildliveDataConnectorDefiniti
         new_auth.user = tokens.user.unwrap_or_else(|| "<unknown user>".to_string());
 
         Ok(TypedDataProviderDefinition::WildliveDataConnectorDefinition(new))
+    }
+}
+
+/// The cache entry for the `WildLIVE!` tokens of the user of a session, which must name the user.
+fn session_entry(tokens: &auth::TokenResponse) -> CacheEntry {
+    match &tokens.user {
+        Some(user) => CacheEntry::session_tokens(tokens, user.clone()),
+        None => {
+            warn!("The WildLIVE! tokens do not name a user, falling back to anonymous access");
+            CacheEntry::anonymous(Some(AnonymousReason::MissingUserName))
+        }
     }
 }
 
@@ -784,91 +796,63 @@ impl<D: GeoEngineDb> WildliveDataConnector<D> {
         &self,
         auth: &WildliveDataConnectorAuth,
     ) -> Result<WildliveRequestAuth> {
-        let access_token = if let CachedTokens::Valid { access_token, .. } =
-            self.token_cache.get(TokenCacheKey::Connector)
-        {
-            access_token
-        } else {
-            let tokens = self.refreshed_tokens(auth.refresh_token.as_ref()).await?;
-            self.token_cache
-                .insert_tokens(TokenCacheKey::Connector, &tokens, auth.user.clone());
-            tokens.access_token
-        };
-
-        Ok(WildliveRequestAuth::Connector {
-            access_token,
-            user: auth.user.clone(),
-        })
+        self.token_cache
+            .get_or_resolve(TokenCacheKey::Connector, async |_| {
+                let tokens = self.refreshed_tokens(auth.refresh_token.as_ref()).await?;
+                Ok(CacheEntry::connector_tokens(&tokens, auth.user.clone()))
+            })
+            .await
     }
 
     /// Uses the `WildLIVE!` login of the user of the session, or falls back to anonymous access.
     async fn session_auth(&self, session: &dyn DataConnectorSession) -> WildliveRequestAuth {
         let key = TokenCacheKey::Session(session.session_id());
 
-        match self.token_cache.get(key) {
-            CachedTokens::Valid { access_token, user } => {
-                return WildliveRequestAuth::User { access_token, user };
-            }
-            CachedTokens::Anonymous { reason } => {
-                return WildliveRequestAuth::Anonymous { reason };
-            }
-            CachedTokens::Refreshable { refresh_token } => {
-                match self.refreshed_tokens(&refresh_token).await {
-                    Ok(tokens) => return self.remember_session_tokens(key, &tokens),
-                    Err(error) => {
-                        debug!("Refreshing the WildLIVE! tokens of the session failed: {error}");
-                    }
+        let Ok(auth) = self
+            .token_cache
+            .get_or_resolve(key, async |refresh_token| {
+                Ok::<_, Infallible>(self.resolve_session_auth(session, refresh_token).await)
+            })
+            .await;
+
+        auth
+    }
+
+    /// Asks the identity providers for the `WildLIVE!` tokens of the user of the session,
+    /// refreshing the given ones of an earlier request first.
+    async fn resolve_session_auth(
+        &self,
+        session: &dyn DataConnectorSession,
+        refresh_token: Option<oauth2::RefreshToken>,
+    ) -> CacheEntry {
+        if let Some(refresh_token) = refresh_token {
+            match self.refreshed_tokens(&refresh_token).await {
+                Ok(tokens) => return session_entry(&tokens),
+                Err(error) => {
+                    debug!("Refreshing the WildLIVE! tokens of the session failed: {error}");
                 }
             }
-            CachedTokens::Missing => {}
         }
 
         let local_access_token = match session.oidc_access_token().await {
             Ok(Some(access_token)) => access_token,
-            Ok(None) => return self.remember_anonymous(key, None),
+            Ok(None) => return CacheEntry::anonymous(None),
             Err(error) => {
                 warn!("Unable to get the access token of the login session: {error}");
-                return self.remember_anonymous(key, Some(AnonymousReason::LoginUnavailable));
+                return CacheEntry::anonymous(Some(AnonymousReason::LoginUnavailable));
             }
         };
 
         match self.brokered_tokens(&local_access_token).await {
-            Ok(tokens) => self.remember_session_tokens(key, &tokens),
+            Ok(tokens) => session_entry(&tokens),
             Err(error) => {
                 warn!(
                     "Unable to get the WildLIVE! tokens of user {}, falling back to anonymous access: {error}",
                     session.user_id()
                 );
-                self.remember_anonymous(key, Some(AnonymousReason::BrokerFailed))
+                CacheEntry::anonymous(Some(AnonymousReason::BrokerFailed))
             }
         }
-    }
-
-    fn remember_session_tokens(
-        &self,
-        key: TokenCacheKey,
-        tokens: &auth::TokenResponse,
-    ) -> WildliveRequestAuth {
-        let Some(user) = tokens.user.clone() else {
-            warn!("The WildLIVE! tokens do not name a user, falling back to anonymous access");
-            return self.remember_anonymous(key, Some(AnonymousReason::MissingUserName));
-        };
-
-        self.token_cache.insert_tokens(key, tokens, user.clone());
-
-        WildliveRequestAuth::User {
-            access_token: tokens.access_token.clone(),
-            user,
-        }
-    }
-
-    fn remember_anonymous(
-        &self,
-        key: TokenCacheKey,
-        reason: Option<AnonymousReason>,
-    ) -> WildliveRequestAuth {
-        self.token_cache.insert_anonymous(key, reason);
-        WildliveRequestAuth::Anonymous { reason }
     }
 
     async fn refreshed_tokens(

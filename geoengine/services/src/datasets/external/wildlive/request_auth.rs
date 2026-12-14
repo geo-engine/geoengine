@@ -1,8 +1,10 @@
 use super::auth::TokenResponse;
 use crate::contexts::SessionId;
+use moka::future::Cache;
+use moka::ops::compute::Op;
+use moka::{Entry, Expiry};
 use oauth2::{AccessToken, RefreshToken};
-use std::collections::HashMap;
-use std::sync::Mutex;
+use std::future::Future;
 use std::time::{Duration, Instant};
 
 /// How long a failed or missing login is remembered before it is tried again.
@@ -126,121 +128,172 @@ pub enum TokenCacheKey {
 }
 
 /// `WildLIVE!` tokens per session, so that not every request has to go to the identity provider.
-#[derive(Debug, Default)]
+///
+/// Requests for the same key wait for each other, so that only one of them asks the identity
+/// provider, e.g. when a map with several layers opens.
+#[derive(Debug)]
 pub struct WildliveTokenCache {
-    entries: Mutex<HashMap<TokenCacheKey, CacheEntry>>,
+    entries: Cache<TokenCacheKey, CacheEntry>,
 }
 
+impl Default for WildliveTokenCache {
+    fn default() -> Self {
+        Self {
+            entries: Cache::builder().expire_after(CacheEntryExpiry).build(),
+        }
+    }
+}
+
+/// What a request resolves to, kept until it is of no use anymore.
 #[derive(Debug, Clone)]
-enum CacheEntry {
+pub enum CacheEntry {
     Tokens {
         access_token: AccessToken,
         access_token_valid_until: Instant,
         refresh_token: RefreshToken,
-        refresh_token_valid_until: Instant,
+        refresh_token_lifetime: Duration,
         user: String,
+        is_connector: bool,
     },
     Anonymous {
         reason: Option<AnonymousReason>,
-        until: Instant,
     },
 }
 
 impl CacheEntry {
-    fn is_outdated(&self, now: Instant) -> bool {
+    pub fn session_tokens(tokens: &TokenResponse, user: String) -> Self {
+        Self::tokens(tokens, user, false)
+    }
+
+    pub fn connector_tokens(tokens: &TokenResponse, user: String) -> Self {
+        Self::tokens(tokens, user, true)
+    }
+
+    fn tokens(tokens: &TokenResponse, user: String, is_connector: bool) -> Self {
+        Self::Tokens {
+            access_token: tokens.access_token.clone(),
+            access_token_valid_until: Instant::now() + Duration::from_secs(tokens.expires_in),
+            refresh_token: tokens.refresh_token.clone(),
+            refresh_token_lifetime: Duration::from_secs(tokens.refresh_expires_in),
+            user,
+            is_connector,
+        }
+    }
+
+    pub fn anonymous(reason: Option<AnonymousReason>) -> Self {
+        Self::Anonymous { reason }
+    }
+
+    /// Whether requests can use the entry as it is, without asking the identity provider.
+    fn is_usable(&self, now: Instant) -> bool {
         match self {
             Self::Tokens {
-                refresh_token_valid_until,
+                access_token_valid_until,
                 ..
-            } => *refresh_token_valid_until <= now,
-            Self::Anonymous { until, .. } => *until <= now,
+            } => *access_token_valid_until > now + ACCESS_TOKEN_EXPIRY_MARGIN,
+            Self::Anonymous { .. } => true,
+        }
+    }
+
+    fn into_refresh_token(self) -> Option<RefreshToken> {
+        match self {
+            Self::Tokens { refresh_token, .. } => Some(refresh_token),
+            Self::Anonymous { .. } => None,
+        }
+    }
+
+    fn request_auth(self) -> WildliveRequestAuth {
+        match self {
+            Self::Tokens {
+                access_token,
+                user,
+                is_connector: true,
+                ..
+            } => WildliveRequestAuth::Connector { access_token, user },
+            Self::Tokens {
+                access_token,
+                user,
+                is_connector: false,
+                ..
+            } => WildliveRequestAuth::User { access_token, user },
+            Self::Anonymous { reason } => WildliveRequestAuth::Anonymous { reason },
         }
     }
 }
 
-/// What the cache knows about a key.
-#[derive(Debug)]
-pub enum CachedTokens {
-    Valid {
-        access_token: AccessToken,
-        user: String,
-    },
-    Anonymous {
-        reason: Option<AnonymousReason>,
-    },
-    /// The access token expired, but the refresh token may still be valid.
-    Refreshable {
-        refresh_token: RefreshToken,
-    },
-    Missing,
+/// Drops tokens once their refresh token expired and failed logins once they may be tried again.
+/// Sessions end without notice, so this also drops the entries of ended sessions.
+struct CacheEntryExpiry;
+
+impl Expiry<TokenCacheKey, CacheEntry> for CacheEntryExpiry {
+    fn expire_after_create(
+        &self,
+        _key: &TokenCacheKey,
+        value: &CacheEntry,
+        _created_at: Instant,
+    ) -> Option<Duration> {
+        Some(match value {
+            CacheEntry::Tokens {
+                refresh_token_lifetime,
+                ..
+            } => *refresh_token_lifetime,
+            CacheEntry::Anonymous { .. } => ANONYMOUS_RETRY_INTERVAL,
+        })
+    }
+
+    fn expire_after_update(
+        &self,
+        key: &TokenCacheKey,
+        value: &CacheEntry,
+        updated_at: Instant,
+        _duration_until_expiry: Option<Duration>,
+    ) -> Option<Duration> {
+        self.expire_after_create(key, value, updated_at)
+    }
 }
 
 impl WildliveTokenCache {
-    pub fn get(&self, key: TokenCacheKey) -> CachedTokens {
-        let now = Instant::now();
-        let entries = self.entries.lock().expect("lock should not be poisoned");
-
-        match entries.get(&key) {
-            Some(entry) if entry.is_outdated(now) => CachedTokens::Missing,
-            Some(CacheEntry::Tokens {
-                access_token,
-                access_token_valid_until,
-                user,
-                ..
-            }) if *access_token_valid_until > now + ACCESS_TOKEN_EXPIRY_MARGIN => {
-                CachedTokens::Valid {
-                    access_token: access_token.clone(),
-                    user: user.clone(),
+    /// Returns how requests of the key query the `WildLIVE!` API.
+    ///
+    /// If there is no usable entry, `resolve` determines it, given the refresh token of the
+    /// previous entry if there is one. Concurrent calls for the same key wait for each other, so
+    /// `resolve` runs only once and the others use its result. An error is not cached.
+    pub async fn get_or_resolve<F, Fut, E>(
+        &self,
+        key: TokenCacheKey,
+        resolve: F,
+    ) -> Result<WildliveRequestAuth, E>
+    where
+        F: FnOnce(Option<RefreshToken>) -> Fut,
+        Fut: Future<Output = Result<CacheEntry, E>>,
+        E: Send + Sync + 'static,
+    {
+        let result = self
+            .entries
+            .entry(key)
+            .and_try_compute_with(|entry| async move {
+                match entry.map(Entry::into_value) {
+                    Some(entry) if entry.is_usable(Instant::now()) => Ok(Op::Nop),
+                    entry => resolve(entry.and_then(CacheEntry::into_refresh_token))
+                        .await
+                        .map(Op::Put),
                 }
-            }
-            Some(CacheEntry::Tokens { refresh_token, .. }) => CachedTokens::Refreshable {
-                refresh_token: refresh_token.clone(),
-            },
-            Some(CacheEntry::Anonymous { reason, .. }) => {
-                CachedTokens::Anonymous { reason: *reason }
-            }
-            None => CachedTokens::Missing,
-        }
-    }
+            })
+            .await?;
 
-    pub fn insert_tokens(&self, key: TokenCacheKey, tokens: &TokenResponse, user: String) {
-        let now = Instant::now();
-        self.insert(
-            key,
-            CacheEntry::Tokens {
-                access_token: tokens.access_token.clone(),
-                access_token_valid_until: now + Duration::from_secs(tokens.expires_in),
-                refresh_token: tokens.refresh_token.clone(),
-                refresh_token_valid_until: now + Duration::from_secs(tokens.refresh_expires_in),
-                user,
-            },
-        );
-    }
-
-    pub fn insert_anonymous(&self, key: TokenCacheKey, reason: Option<AnonymousReason>) {
-        self.insert(
-            key,
-            CacheEntry::Anonymous {
-                reason,
-                until: Instant::now() + ANONYMOUS_RETRY_INTERVAL,
-            },
-        );
-    }
-
-    fn insert(&self, key: TokenCacheKey, entry: CacheEntry) {
-        let now = Instant::now();
-        let mut entries = self.entries.lock().expect("lock should not be poisoned");
-
-        // sessions end without notice, so drop their entries once they are of no use anymore
-        entries.retain(|_, entry| !entry.is_outdated(now));
-
-        entries.insert(key, entry);
+        Ok(result
+            .into_entry()
+            .expect("the entry is either kept or put")
+            .into_value()
+            .request_auth())
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::convert::Infallible;
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     fn tokens(expires_in: u64, refresh_expires_in: u64) -> TokenResponse {
         TokenResponse {
@@ -271,64 +324,157 @@ mod tests {
         assert_eq!(user.access_token().unwrap().secret(), "token");
     }
 
-    #[test]
-    fn it_caches_tokens_per_key() {
+    /// Resolves the key with the given entry and records the refresh token `resolve` got.
+    async fn resolve(
+        cache: &WildliveTokenCache,
+        key: TokenCacheKey,
+        entry: CacheEntry,
+    ) -> (WildliveRequestAuth, Option<Option<String>>) {
+        let mut given_refresh_token = None;
+        let auth = cache
+            .get_or_resolve(key, async |refresh_token: Option<RefreshToken>| {
+                given_refresh_token = Some(refresh_token.map(|token| token.secret().clone()));
+                Ok::<_, Infallible>(entry)
+            })
+            .await
+            .unwrap();
+        (auth, given_refresh_token)
+    }
+
+    #[tokio::test]
+    async fn it_caches_tokens_per_key() {
         let cache = WildliveTokenCache::default();
         let session = TokenCacheKey::Session(SessionId::from_u128(1));
         let other_session = TokenCacheKey::Session(SessionId::from_u128(2));
 
-        cache.insert_tokens(session, &tokens(300, 1800), "alice".to_string());
+        let (auth, resolved) = resolve(
+            &cache,
+            session,
+            CacheEntry::session_tokens(&tokens(300, 1800), "alice".to_string()),
+        )
+        .await;
+        assert!(matches!(auth, WildliveRequestAuth::User { user, .. } if user == "alice"));
+        assert_eq!(resolved, Some(None));
 
+        // cached, so not resolved again
+        let (auth, resolved) = resolve(&cache, session, CacheEntry::anonymous(None)).await;
+        assert!(matches!(auth, WildliveRequestAuth::User { user, .. } if user == "alice"));
+        assert_eq!(resolved, None);
+
+        let (auth, resolved) = resolve(&cache, other_session, CacheEntry::anonymous(None)).await;
         assert!(matches!(
-            cache.get(session),
-            CachedTokens::Valid { user, .. } if user == "alice"
+            auth,
+            WildliveRequestAuth::Anonymous { reason: None }
         ));
-        assert!(matches!(cache.get(other_session), CachedTokens::Missing));
-        assert!(matches!(
-            cache.get(TokenCacheKey::Connector),
-            CachedTokens::Missing
-        ));
+        assert_eq!(resolved, Some(None));
     }
 
-    #[test]
-    fn it_refreshes_tokens_that_expire_soon() {
+    #[tokio::test]
+    async fn it_refreshes_tokens_that_expire_soon() {
         let cache = WildliveTokenCache::default();
         let session = TokenCacheKey::Session(SessionId::from_u128(1));
 
         // expires within the margin
-        cache.insert_tokens(session, &tokens(10, 1800), "alice".to_string());
+        resolve(
+            &cache,
+            session,
+            CacheEntry::session_tokens(&tokens(10, 1800), "alice".to_string()),
+        )
+        .await;
 
-        assert!(matches!(
-            cache.get(session),
-            CachedTokens::Refreshable { refresh_token } if refresh_token.secret() == "refresh"
-        ));
+        let (_, resolved) = resolve(
+            &cache,
+            session,
+            CacheEntry::session_tokens(&tokens(300, 1800), "alice".to_string()),
+        )
+        .await;
+        assert_eq!(resolved, Some(Some("refresh".to_string())));
     }
 
-    #[test]
-    fn it_forgets_expired_refresh_tokens() {
+    #[tokio::test]
+    async fn it_forgets_expired_refresh_tokens() {
         let cache = WildliveTokenCache::default();
         let session = TokenCacheKey::Session(SessionId::from_u128(1));
 
-        cache.insert_tokens(session, &tokens(0, 0), "alice".to_string());
-        assert!(matches!(cache.get(session), CachedTokens::Missing));
+        resolve(
+            &cache,
+            session,
+            CacheEntry::session_tokens(&tokens(0, 0), "alice".to_string()),
+        )
+        .await;
 
-        // and drops it on the next insert
-        cache.insert_anonymous(TokenCacheKey::Connector, None);
-        assert_eq!(cache.entries.lock().unwrap().len(), 1);
+        let (_, resolved) = resolve(&cache, session, CacheEntry::anonymous(None)).await;
+        assert_eq!(resolved, Some(None));
     }
 
-    #[test]
-    fn it_remembers_failed_logins() {
+    #[tokio::test]
+    async fn it_remembers_failed_logins() {
         let cache = WildliveTokenCache::default();
         let session = TokenCacheKey::Session(SessionId::from_u128(1));
 
-        cache.insert_anonymous(session, Some(AnonymousReason::BrokerFailed));
+        resolve(
+            &cache,
+            session,
+            CacheEntry::anonymous(Some(AnonymousReason::BrokerFailed)),
+        )
+        .await;
 
+        let (auth, resolved) = resolve(
+            &cache,
+            session,
+            CacheEntry::session_tokens(&tokens(300, 1800), "alice".to_string()),
+        )
+        .await;
         assert!(matches!(
-            cache.get(session),
-            CachedTokens::Anonymous {
+            auth,
+            WildliveRequestAuth::Anonymous {
                 reason: Some(AnonymousReason::BrokerFailed)
             }
         ));
+        assert_eq!(resolved, None);
+    }
+
+    #[tokio::test]
+    async fn it_does_not_cache_errors() {
+        let cache = WildliveTokenCache::default();
+
+        let result = cache
+            .get_or_resolve(TokenCacheKey::Connector, async |_| Err("unreachable"))
+            .await;
+        assert!(result.is_err());
+
+        let (_, resolved) = resolve(
+            &cache,
+            TokenCacheKey::Connector,
+            CacheEntry::connector_tokens(&tokens(300, 1800), "alice".to_string()),
+        )
+        .await;
+        assert_eq!(resolved, Some(None));
+    }
+
+    #[tokio::test]
+    async fn it_resolves_concurrent_requests_once() {
+        let cache = WildliveTokenCache::default();
+        let session = TokenCacheKey::Session(SessionId::from_u128(1));
+        let resolutions = AtomicUsize::new(0);
+
+        let request = || {
+            cache.get_or_resolve(session, async |_| {
+                resolutions.fetch_add(1, Ordering::SeqCst);
+                // the other requests arrive while the identity provider answers
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                Ok::<_, Infallible>(CacheEntry::session_tokens(
+                    &tokens(300, 1800),
+                    "alice".to_string(),
+                ))
+            })
+        };
+
+        let results = futures::future::join_all((0..4).map(|_| request())).await;
+
+        assert_eq!(resolutions.load(Ordering::SeqCst), 1);
+        for result in results {
+            assert!(matches!(result, Ok(WildliveRequestAuth::User { .. })));
+        }
     }
 }
