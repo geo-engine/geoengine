@@ -6529,8 +6529,10 @@ mod tests {
     }
 
     /// A regular daily axis over `steps`, as `MdFileTimes` would have derived it.
-    fn daily_descriptor(steps: &[geoengine_datatypes::primitives::TimeInterval]) -> TimeDescriptor {
-        TimeDescriptor::from(geoengine_operators::engine::TimeDescriptor::new_regular(
+    fn daily_descriptor(
+        steps: &[geoengine_datatypes::primitives::TimeInterval],
+    ) -> geoengine_operators::engine::TimeDescriptor {
+        geoengine_operators::engine::TimeDescriptor::new_regular(
             Some(
                 geoengine_datatypes::primitives::TimeInterval::new_unchecked(
                     steps[0].start(),
@@ -6539,7 +6541,7 @@ mod tests {
             ),
             steps[0].start(),
             geoengine_datatypes::primitives::TimeStep::days(1).expect("one day is a valid step"),
-        ))
+        )
     }
 
     fn api_band(name: &str) -> RasterBandDescriptor {
@@ -6552,13 +6554,14 @@ mod tests {
     const MD_DAY: i64 = 86_400_000;
     const MD_EPOCH_2000: i64 = 946_684_800_000;
 
-    /// The rows plus the `GdalMdMetaData` that describes them, as a caller would post them.
+    /// The rows plus the `GdalMdMetaData` that describes them, as a caller would post them to
+    /// the `test_data` volume: the paths are relative to its root.
     #[allow(clippy::too_many_lines)]
     fn md_dataset_meta(
         rows: &[MdRow],
         bands: Vec<RasterBandDescriptor>,
     ) -> (
-        crate::datasets::storage::MetaDataDefinition,
+        geoengine_operators::source::GdalMdMetaData,
         Vec<AddDatasetMdTile>,
     ) {
         let total = rows.iter().map(|r| r.z_start + r.slices).max().unwrap();
@@ -6576,7 +6579,7 @@ mod tests {
                 .map(|r| {
                     let file_steps = &time_steps[r.z_start..r.z_start + r.slices];
                     let params = GdalDatasetParameters {
-                        file_path: test_data!(r.path).to_path_buf(),
+                        file_path: r.path.into(),
                         rasterband_channel: 1,
                         // the *stored* grid; the presented one is what the descriptor carries
                         geo_transform: GeoTransform {
@@ -6604,14 +6607,8 @@ mod tests {
                         z_index: r.z_index,
                         array_name: r.array_name.to_owned(),
                         array_group: r.group.map(str::to_string),
-                        time_descriptor: daily_descriptor(file_steps),
-                        time_steps: file_steps
-                            .iter()
-                            .map(|iv| crate::api::model::datatypes::TimeInterval {
-                                start: iv.start().into(),
-                                end: iv.end().into(),
-                            })
-                            .collect(),
+                        time_descriptor: daily_descriptor(file_steps).into(),
+                        time_steps: file_steps.iter().map(|&iv| iv.into()).collect(),
                         params,
                     }
                 })
@@ -6639,17 +6636,7 @@ mod tests {
         let result_descriptor = geoengine_operators::engine::RasterResultDescriptor::new(
             geoengine_datatypes::raster::RasterDataType::F32,
             geoengine_datatypes::spatial_reference::SpatialReference::epsg_4326().into(),
-            geoengine_operators::engine::TimeDescriptor::new_regular(
-                Some(
-                    geoengine_datatypes::primitives::TimeInterval::new_unchecked(
-                        time_steps[0].start(),
-                        time_steps[time_steps.len() - 1].end(),
-                    ),
-                ),
-                time_steps[0].start(),
-                geoengine_datatypes::primitives::TimeStep::days(1)
-                    .expect("one day is a valid step"),
-            ),
+            daily_descriptor(&time_steps),
             geoengine_operators::engine::SpatialGridDescriptor::source_from_parts(
                 geoengine_datatypes::raster::GeoTransform::new_unchecked(
                     (0.0, 0.0).into(),
@@ -6678,8 +6665,7 @@ mod tests {
                 variables,
                 false,
                 None,
-            )
-            .into(),
+            ),
             tiles,
         )
     }
@@ -6740,13 +6726,12 @@ mod tests {
         Ok(loading_info.time_steps().to_vec())
     }
 
-    /// Stores `meta_data` as an MD dataset plus its rows and returns the id. `tiles` come from
-    /// `md_dataset_meta`, whose paths are absolute; a volume row stores them relative to the
-    /// volume root.
+    /// Stores `meta_data` as an MD dataset on the `test_data` volume plus its rows and returns
+    /// the id.
     async fn add_md_dataset(
         db: &PostgresDb<NoTls>,
         display_name: &str,
-        meta_data: crate::datasets::storage::MetaDataDefinition,
+        meta_data: geoengine_operators::source::GdalMdMetaData,
         tiles: Vec<AddDatasetMdTile>,
     ) -> Result<DatasetIdAndName> {
         let id_and_name = db
@@ -6761,22 +6746,63 @@ mod tests {
                     tags: None,
                 }
                 .into(),
-                meta_data,
+                meta_data.into(),
                 Some(DataPath::Volume(VolumeName("test_data".to_string()))),
             )
             .await?;
 
-        let tiles = tiles
-            .into_iter()
-            .map(|mut tile| {
-                tile.params.file_path =
-                    Path::new("md").join(tile.params.file_path.file_name().unwrap_or_default());
-                tile
-            })
-            .collect();
         db.add_md_dataset_tiles(id_and_name.id, tiles).await?;
 
         Ok(id_and_name)
+    }
+
+    /// Posts `meta_data` as an MD dataset on the `test_data` volume and returns its name.
+    async fn post_md_dataset(
+        app_ctx: &PostgresContext<NoTls>,
+        session_id: SessionId,
+        display_name: &str,
+        meta_data: geoengine_operators::source::GdalMdMetaData,
+    ) -> Result<DatasetName> {
+        let create = CreateDataset {
+            data_path: DataPath::Volume(VolumeName("test_data".to_string())),
+            definition: DatasetDefinition {
+                properties: AddDataset {
+                    name: None,
+                    display_name: display_name.to_string(),
+                    description: display_name.to_string(),
+                    source_operator: "MdGdalSource".to_string(),
+                    symbology: None,
+                    provenance: None,
+                    tags: None,
+                },
+                meta_data: crate::datasets::storage::MetaDataDefinition::from(meta_data).into(),
+            },
+        };
+        let req = actix_web::test::TestRequest::post()
+            .uri("/dataset")
+            .append_header((header::CONTENT_LENGTH, 0))
+            .append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())))
+            .append_header((header::CONTENT_TYPE, "application/json"))
+            .set_payload(serde_json::to_string(&create)?);
+        let res = send_test_request(req, app_ctx.clone()).await;
+        let DatasetNameResponse { dataset_name } = actix_web::test::read_body_json(res).await;
+        Ok(dataset_name)
+    }
+
+    /// Posts `tiles` to the MD dataset `dataset_name`.
+    async fn post_md_tiles(
+        app_ctx: &PostgresContext<NoTls>,
+        session_id: SessionId,
+        dataset_name: &DatasetName,
+        tiles: &[AddDatasetMdTile],
+    ) -> Result<actix_web::dev::ServiceResponse> {
+        let req = actix_web::test::TestRequest::post()
+            .uri(&format!("/dataset/{dataset_name}/md-tiles"))
+            .append_header((header::CONTENT_LENGTH, 0))
+            .append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())))
+            .append_header((header::CONTENT_TYPE, "application/json"))
+            .set_payload(serde_json::to_string(tiles)?);
+        Ok(send_test_request(req, app_ctx.clone()).await)
     }
 
     /// The MD loading info's time axis must come from the files' *per-slice* intervals, not
@@ -6791,59 +6817,19 @@ mod tests {
     async fn it_reads_md_tiles_across_a_gap_in_the_file_sequence(
         app_ctx: PostgresContext<NoTls>,
     ) -> Result<()> {
-        let volume = VolumeName("test_data".to_string());
-
         let (meta_data, tiles) = md_dataset_meta(&gap_rows(), vec![api_band("temperature")]);
 
         let session = admin_login(&app_ctx).await;
         let ctx = app_ctx.session_context(session.clone());
 
-        let create = CreateDataset {
-            data_path: DataPath::Volume(volume),
-            definition: DatasetDefinition {
-                properties: AddDataset {
-                    name: None,
-                    display_name: "md gap".to_string(),
-                    description: "md gap".to_string(),
-                    source_operator: "MdGdalSource".to_string(),
-                    symbology: None,
-                    provenance: None,
-                    tags: None,
-                },
-                meta_data: meta_data.into(),
-            },
-        };
-
-        let req = actix_web::test::TestRequest::post()
-            .uri("/dataset")
-            .append_header((header::CONTENT_LENGTH, 0))
-            .append_header((header::AUTHORIZATION, Bearer::new(session.id().to_string())))
-            .append_header((header::CONTENT_TYPE, "application/json"))
-            .set_payload(serde_json::to_string(&create)?);
-        let res = send_test_request(req, app_ctx.clone()).await;
-
-        let DatasetNameResponse { dataset_name } = actix_web::test::read_body_json(res).await;
+        let dataset_name = post_md_dataset(&app_ctx, session.id(), "md gap", meta_data).await?;
 
         // two rows: one per file, z_index 0 and 1
         assert_eq!(tiles.len(), 2);
         assert_eq!(tiles[0].z_index, 0);
         assert_eq!(tiles[1].z_index, 1);
-        // the files store absolute paths; the volume expects them relative to its root
-        let rel = |f: &AddDatasetMdTile| {
-            let mut f = f.clone();
-            f.params.file_path = Path::new("md").join(f.params.file_path.file_name().unwrap());
-            f
-        };
 
-        let req = actix_web::test::TestRequest::post()
-            .uri(&format!("/dataset/{dataset_name}/md-tiles"))
-            .append_header((header::CONTENT_LENGTH, 0))
-            .append_header((header::AUTHORIZATION, Bearer::new(session.id().to_string())))
-            .append_header((header::CONTENT_TYPE, "application/json"))
-            .set_payload(serde_json::to_string(
-                &tiles.iter().map(rel).collect::<Vec<_>>(),
-            )?);
-        let res = send_test_request(req, app_ctx.clone()).await;
+        let res = post_md_tiles(&app_ctx, session.id(), &dataset_name, &tiles).await?;
         assert_eq!(
             res.status(),
             200,
@@ -7027,49 +7013,12 @@ mod tests {
         let (meta_data, tiles) = md_dataset_meta(&gap_rows(), vec![api_band("temperature")]);
 
         let admin_session = admin_login(&app_ctx).await;
-        let create = CreateDataset {
-            data_path: DataPath::Volume(VolumeName("test_data".to_string())),
-            definition: DatasetDefinition {
-                properties: AddDataset {
-                    name: None,
-                    display_name: "md owner".to_string(),
-                    description: "md owner".to_string(),
-                    source_operator: "MdGdalSource".to_string(),
-                    symbology: None,
-                    provenance: None,
-                    tags: None,
-                },
-                meta_data: meta_data.into(),
-            },
-        };
-        let req = actix_web::test::TestRequest::post()
-            .uri("/dataset")
-            .append_header((header::CONTENT_LENGTH, 0))
-            .append_header((
-                header::AUTHORIZATION,
-                Bearer::new(admin_session.id().to_string()),
-            ))
-            .append_header((header::CONTENT_TYPE, "application/json"))
-            .set_payload(serde_json::to_string(&create)?);
-        let res = send_test_request(req, app_ctx.clone()).await;
-        let DatasetNameResponse { dataset_name } = actix_web::test::read_body_json(res).await;
+        let dataset_name =
+            post_md_dataset(&app_ctx, admin_session.id(), "md owner", meta_data).await?;
 
         // the anonymous role can read the dataset, but does not own it
         let session = app_ctx.create_anonymous_session().await.unwrap();
-        let tiles = tiles
-            .into_iter()
-            .map(|mut f| {
-                f.params.file_path = Path::new("md").join(f.params.file_path.file_name().unwrap());
-                f
-            })
-            .collect::<Vec<_>>();
-        let req = actix_web::test::TestRequest::post()
-            .uri(&format!("/dataset/{dataset_name}/md-tiles"))
-            .append_header((header::CONTENT_LENGTH, 0))
-            .append_header((header::AUTHORIZATION, Bearer::new(session.id().to_string())))
-            .append_header((header::CONTENT_TYPE, "application/json"))
-            .set_payload(serde_json::to_string(&tiles)?);
-        let res = send_test_request(req, app_ctx.clone()).await;
+        let res = post_md_tiles(&app_ctx, session.id(), &dataset_name, &tiles).await?;
 
         crate::api::model::responses::ErrorResponse::assert_eq_message_starts_with(
             res,
@@ -7094,16 +7043,12 @@ mod tests {
         let db = ctx.db();
 
         for (label, cache_ttl) in [("with ttl", Some(1234_u32)), ("without ttl", None)] {
-            let (meta_data, tiles) = md_dataset_meta(
+            let (mut meta_data, tiles) = md_dataset_meta(
                 &[MdRow::of("md/time_series_split_a.nc", "temperature", 0, 4)],
                 vec![api_band("temperature")],
             );
-            let crate::datasets::storage::MetaDataDefinition::GdalMdMetaData(mut md) = meta_data
-            else {
-                unreachable!("md_dataset_meta returns MD metadata")
-            };
-            md.cache_ttl = cache_ttl.map(geoengine_datatypes::primitives::CacheTtlSeconds::new);
-            let meta_data = crate::datasets::storage::MetaDataDefinition::GdalMdMetaData(md);
+            meta_data.cache_ttl =
+                cache_ttl.map(geoengine_datatypes::primitives::CacheTtlSeconds::new);
 
             let id_and_name =
                 add_md_dataset(&db, &format!("md ttl {label}"), meta_data, tiles).await?;
@@ -7197,7 +7142,6 @@ mod tests {
         // against an existing row, even at another z index
         let id_and_name = add_md_dataset(&db, "md duplicate row", meta_data, tiles.clone()).await?;
         let mut again = tiles[0].clone();
-        again.params.file_path = Path::new("md").join("time_series.nc");
         again.z_index += 1;
         assert!(matches!(
             db.add_md_dataset_tiles(id_and_name.id, vec![again]).await,
@@ -7334,6 +7278,29 @@ mod tests {
         Ok(())
     }
 
+    /// `tile` as an external row: a bare URL is external data, the fixture's path is not.
+    fn external_md_tile(tile: &AddDatasetMdTile) -> AddDatasetMdTile {
+        let mut tile = tile.clone();
+        tile.params.file_path = "/vsicurl/https://example.invalid/variables.nc".into();
+        tile
+    }
+
+    /// Validates `tile` as an external row of `md`.
+    fn validate_external_md_tile(
+        tile: &AddDatasetMdTile,
+        wrap: bool,
+        md: &geoengine_operators::source::GdalMdMetaData,
+    ) -> Result<PathBuf, AddDatasetMdTilesError> {
+        validate_md_tile(
+            tile,
+            wrap,
+            &md.variables,
+            &DataPath::External,
+            Path::new(""),
+            &md.result_descriptor,
+        )
+    }
+
     /// The path an MD row's array is opened with. Getting this wrong opened `""` for every
     /// remote row and rejected it as unopenable, while reading the same row worked.
     #[test]
@@ -7342,8 +7309,7 @@ mod tests {
             &[MdRow::of("md/time_series.nc", "temperature", 0, 8)],
             vec![api_band("temperature")],
         );
-        let mut tile = tiles[0].clone();
-        tile.params.file_path = "/vsicurl/https://example.invalid/temperature.nc".into();
+        let mut tile = external_md_tile(&tiles[0]);
 
         // `validate_tile_file_path` hands back an empty path for external data
         let resolved =
@@ -7353,15 +7319,15 @@ mod tests {
 
         assert_eq!(
             md_tile_read_params(&tile, &DataPath::External, &resolved).file_path_for_open(),
-            Path::new("/vsicurl/https://example.invalid/temperature.nc"),
+            Path::new("/vsicurl/https://example.invalid/variables.nc"),
             "an external row is opened at its own URL, not at the empty resolved path"
         );
 
         // a bare `https://` row is wrapped the way the read path wraps it
-        tile.params.file_path = "https://example.invalid/temperature.nc".into();
+        tile.params.file_path = "https://example.invalid/variables.nc".into();
         assert_eq!(
             md_tile_read_params(&tile, &DataPath::External, &resolved).file_path_for_open(),
-            Path::new("/vsicurl/https://example.invalid/temperature.nc"),
+            Path::new("/vsicurl/https://example.invalid/variables.nc"),
         );
 
         // a volume row is opened at the path resolved against the volume root
@@ -7384,12 +7350,11 @@ mod tests {
             geoengine_operators::source::gdal_worker_process::DEFAULT_HEADER_CACHE_ENTRIES,
             geoengine_operators::source::gdal_worker_process::WorkerConfig::default(),
         );
-        read_md_tile_info(
-            &GdalPoolReader::from(pool.get_gdal_worker()),
-            tile,
-            tile.params.clone().into(),
-        )
-        .await
+        // rows are volume-relative; the worker opens the fixture itself
+        let mut params: geoengine_operators::source::GdalDatasetParameters =
+            tile.params.clone().into();
+        params.file_path = test_data!(&tile.params.file_path).to_path_buf();
+        read_md_tile_info(&GdalPoolReader::from(pool.get_gdal_worker()), tile, params).await
     }
 
     /// Reads the array `row` names, after `edit` changed the row, and checks the row against
@@ -7398,10 +7363,7 @@ mod tests {
         row: MdRow,
         edit: impl FnOnce(&mut AddDatasetMdTile),
     ) -> Result<(), AddDatasetMdTilesError> {
-        let (meta_data, mut tiles) = md_dataset_meta(&[row], vec![api_band("band")]);
-        let crate::datasets::storage::MetaDataDefinition::GdalMdMetaData(md) = meta_data else {
-            panic!("md_dataset_meta returns MD metadata")
-        };
+        let (md, mut tiles) = md_dataset_meta(&[row], vec![api_band("band")]);
         let mut tile = tiles.remove(0);
         edit(&mut tile);
         let info = md_tile_info(&tile).await?;
@@ -7487,82 +7449,46 @@ mod tests {
     /// ones where a file can be opened.
     #[test]
     fn it_rejects_a_bad_axis_on_external_rows() {
-        let (meta_data, tiles) = md_dataset_meta(
+        let (md, tiles) = md_dataset_meta(
             &[MdRow::of("md/variables.nc", "temperature", 0, 8)],
             vec![api_band("temperature")],
         );
-        let crate::datasets::storage::MetaDataDefinition::GdalMdMetaData(md) = meta_data else {
-            panic!("md_dataset_meta returns MD metadata");
-        };
-
-        let external = |tile: &AddDatasetMdTile| {
-            let mut tile = tile.clone();
-            // a bare URL is external data; the fixture's local path is not
-            tile.params.file_path = "/vsicurl/https://example.invalid/variables.nc".into();
-            tile
+        // a descriptor re-derived from the steps, so only the steps themselves are wrong
+        let rederive_descriptor = |tile: &mut AddDatasetMdTile| {
+            tile.time_descriptor =
+                geoengine_operators::source::MdFileTimes::from_intervals(tile.md_times().steps)
+                    .descriptor
+                    .into();
         };
 
         // `variables.nc` has a uniform daily axis, which has to be advertised as Regular
-        let mut tile = external(&tiles[0]);
+        let mut tile = external_md_tile(&tiles[0]);
         tile.time_descriptor = TimeDescriptor {
             bounds: None,
             dimension: TimeDimension::Irregular,
         };
         assert!(matches!(
-            validate_md_tile(
-                &tile,
-                md.wrap,
-                &md.variables,
-                &DataPath::External,
-                Path::new(""),
-                &md.result_descriptor,
-            ),
+            validate_external_md_tile(&tile, md.wrap, &md),
             Err(AddDatasetMdTilesError::MdTileTimeAxisInconsistent { .. }),
         ));
 
         // consistent, but reversed: `MdFileTimes::bounds` would take the first and last
         // step and describe the file as covering an inverted window
-        let mut tile = external(&tiles[0]);
+        let mut tile = external_md_tile(&tiles[0]);
         tile.time_steps.reverse();
-        let times = geoengine_operators::source::MdFileTimes::from_intervals(
-            tile.time_steps
-                .iter()
-                .map(|t| geoengine_datatypes::primitives::TimeInterval::from(*t))
-                .collect(),
-        );
-        tile.time_descriptor = times.descriptor.into();
+        rederive_descriptor(&mut tile);
         assert!(matches!(
-            validate_md_tile(
-                &tile,
-                md.wrap,
-                &md.variables,
-                &DataPath::External,
-                Path::new(""),
-                &md.result_descriptor,
-            ),
+            validate_external_md_tile(&tile, md.wrap, &md),
             Err(AddDatasetMdTilesError::MdTileTimeAxisUnordered { .. }),
         ));
 
         // ordered and consistent, but with a hole: the reader maps a global z index onto a
         // slice by offset, so the slice after the hole would be read as the hole's step
-        let mut tile = external(&tiles[0]);
+        let mut tile = external_md_tile(&tiles[0]);
         tile.time_steps.remove(3);
-        let times = geoengine_operators::source::MdFileTimes::from_intervals(
-            tile.time_steps
-                .iter()
-                .map(|t| geoengine_datatypes::primitives::TimeInterval::from(*t))
-                .collect(),
-        );
-        tile.time_descriptor = times.descriptor.into();
+        rederive_descriptor(&mut tile);
         assert!(matches!(
-            validate_md_tile(
-                &tile,
-                md.wrap,
-                &md.variables,
-                &DataPath::External,
-                Path::new(""),
-                &md.result_descriptor,
-            ),
+            validate_external_md_tile(&tile, md.wrap, &md),
             Err(AddDatasetMdTilesError::MdTileTimeAxisHoles { .. }),
         ));
     }
@@ -7572,52 +7498,27 @@ mod tests {
     /// the same row as a raw dataset is fine.
     #[test]
     fn it_rejects_a_wrapped_md_row_whose_grid_cannot_be_presented() {
-        let (meta_data, tiles) = md_dataset_meta(
+        let (md, tiles) = md_dataset_meta(
             &[MdRow::of("md/variables.nc", "temperature", 0, 8)],
             vec![api_band("temperature")],
         );
-        let crate::datasets::storage::MetaDataDefinition::GdalMdMetaData(md) = meta_data else {
-            panic!("md_dataset_meta returns MD metadata")
-        };
-        // a bare URL is external data; the fixture's local path is not
-        let mut tile = tiles[0].clone();
-        tile.params.file_path = "/vsicurl/https://example.invalid/variables.nc".into();
+        let tile = external_md_tile(&tiles[0]);
 
         assert!(matches!(
-            validate_md_tile(
-                &tile,
-                true,
-                &md.variables,
-                &DataPath::External,
-                Path::new(""),
-                &md.result_descriptor,
-            ),
+            validate_external_md_tile(&tile, true, &md),
             Err(AddDatasetMdTilesError::MdTileUnpresentable { .. })
         ));
-        assert!(
-            validate_md_tile(
-                &tile,
-                false,
-                &md.variables,
-                &DataPath::External,
-                Path::new(""),
-                &md.result_descriptor,
-            )
-            .is_ok()
-        );
+        assert!(validate_external_md_tile(&tile, false, &md).is_ok());
     }
 
     /// A south-up declaration (origin at the bottom, positive y pixel size) is the same grid
     /// as its north-up normalisation, so both the descriptor and the file must be accepted.
     #[test]
     fn it_accepts_a_south_up_md_grid_declaration() {
-        let (meta_data, tiles) = md_dataset_meta(
+        let (mut md, tiles) = md_dataset_meta(
             &[MdRow::of("md/variables.nc", "temperature", 0, 8)],
             vec![api_band("temperature")],
         );
-        let crate::datasets::storage::MetaDataDefinition::GdalMdMetaData(mut md) = meta_data else {
-            panic!("md_dataset_meta returns MD metadata")
-        };
         md.result_descriptor.spatial_grid =
             geoengine_operators::engine::SpatialGridDescriptor::source_from_parts(
                 geoengine_datatypes::raster::GeoTransform::new_unchecked(
@@ -7627,31 +7528,20 @@ mod tests {
                 ),
                 geoengine_datatypes::raster::GridBoundingBox2D::new_unchecked([0, 0], [7, 7]),
             );
-        let mut tile = tiles[0].clone();
-        tile.params.file_path = "/vsicurl/https://example.invalid/variables.nc".into();
+        let mut tile = external_md_tile(&tiles[0]);
         tile.params.geo_transform = GeoTransform {
             origin_coordinate: Coordinate2D { x: 0.0, y: -8.0 },
             x_pixel_size: geoengine_datatypes::util::NonZeroFiniteF64::new_unchecked(30.0),
             y_pixel_size: geoengine_datatypes::util::NonZeroFiniteF64::new_unchecked(1.0),
         };
 
-        assert!(
-            validate_md_tile(
-                &tile,
-                false,
-                &md.variables,
-                &DataPath::External,
-                Path::new(""),
-                &md.result_descriptor,
-            )
-            .is_ok()
-        );
+        assert!(validate_external_md_tile(&tile, false, &md).is_ok());
     }
 
     /// A `wrap: true` dataset over `md/wrap_0_360_multitile.nc` and its one row, both in the
     /// file's own 0..360 grid.
     fn wrapped_md_dataset() -> (
-        crate::datasets::storage::MetaDataDefinition,
+        geoengine_operators::source::GdalMdMetaData,
         AddDatasetMdTile,
     ) {
         let time_steps: Vec<TimeInterval> = (0..2)
@@ -7677,14 +7567,8 @@ mod tests {
             z_index: 0,
             array_name: "temperature".to_owned(),
             array_group: None,
-            time_descriptor: daily_descriptor(&time_steps),
-            time_steps: time_steps
-                .iter()
-                .map(|iv| crate::api::model::datatypes::TimeInterval {
-                    start: iv.start().into(),
-                    end: iv.end().into(),
-                })
-                .collect(),
+            time_descriptor: daily_descriptor(&time_steps).into(),
+            time_steps: time_steps.iter().map(|&iv| iv.into()).collect(),
             params: GdalDatasetParameters {
                 // a volume row stores the path relative to the volume root
                 file_path: Path::new("md").join("wrap_0_360_multitile.nc"),
@@ -7704,15 +7588,7 @@ mod tests {
         let result_descriptor = geoengine_operators::engine::RasterResultDescriptor::new(
             geoengine_datatypes::raster::RasterDataType::F32,
             geoengine_datatypes::spatial_reference::SpatialReference::epsg_4326().into(),
-            geoengine_operators::engine::TimeDescriptor::new_regular(
-                Some(TimeInterval::new_unchecked(
-                    time_steps[0].start(),
-                    time_steps[1].end(),
-                )),
-                time_steps[0].start(),
-                geoengine_datatypes::primitives::TimeStep::days(1)
-                    .expect("one day is a valid step"),
-            ),
+            daily_descriptor(&time_steps),
             geoengine_operators::engine::SpatialGridDescriptor::source_from_parts(
                 geoengine_datatypes::raster::GeoTransform::new_unchecked(
                     (0.0, 1.0).into(),
@@ -7743,7 +7619,7 @@ mod tests {
             None,
         );
 
-        (meta_data.into(), tile)
+        (meta_data, tile)
     }
 
     /// A wrapped dataset takes rows in its stored 0..360 grid through the upload handler.
@@ -7752,37 +7628,9 @@ mod tests {
         let (meta_data, tile) = wrapped_md_dataset();
         let session = admin_login(&app_ctx).await;
 
-        let create = CreateDataset {
-            data_path: DataPath::Volume(VolumeName("test_data".to_string())),
-            definition: DatasetDefinition {
-                properties: AddDataset {
-                    name: None,
-                    display_name: "md wrapped upload".to_string(),
-                    description: "md wrapped upload".to_string(),
-                    source_operator: "MdGdalSource".to_string(),
-                    symbology: None,
-                    provenance: None,
-                    tags: None,
-                },
-                meta_data: meta_data.into(),
-            },
-        };
-        let req = actix_web::test::TestRequest::post()
-            .uri("/dataset")
-            .append_header((header::CONTENT_LENGTH, 0))
-            .append_header((header::AUTHORIZATION, Bearer::new(session.id().to_string())))
-            .append_header((header::CONTENT_TYPE, "application/json"))
-            .set_payload(serde_json::to_string(&create)?);
-        let res = send_test_request(req, app_ctx.clone()).await;
-        let DatasetNameResponse { dataset_name } = actix_web::test::read_body_json(res).await;
-
-        let req = actix_web::test::TestRequest::post()
-            .uri(&format!("/dataset/{dataset_name}/md-tiles"))
-            .append_header((header::CONTENT_LENGTH, 0))
-            .append_header((header::AUTHORIZATION, Bearer::new(session.id().to_string())))
-            .append_header((header::CONTENT_TYPE, "application/json"))
-            .set_payload(serde_json::to_string(&vec![tile])?);
-        let res = send_test_request(req, app_ctx.clone()).await;
+        let dataset_name =
+            post_md_dataset(&app_ctx, session.id(), "md wrapped upload", meta_data).await?;
+        let res = post_md_tiles(&app_ctx, session.id(), &dataset_name, &[tile]).await?;
         assert_eq!(
             res.status(),
             200,
