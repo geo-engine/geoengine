@@ -664,17 +664,12 @@ async fn read_md_tile_info(
     reader
         .read_md_array_info(params, tile.array_group.as_deref(), &tile.array_name)
         .await
-        .map_err(|e| AddDatasetMdTilesError::CannotOpenMdTileFile {
-            source: geoengine_operators::error::Error::InvalidOperatorSpec {
-                reason: format!(
-                    "MD array '{}{}' could not be opened: {e}",
-                    tile.array_name,
-                    tile.array_group
-                        .as_deref()
-                        .map_or_default(|g| format!(" in group '{g}'"))
-                ),
-            },
-            file_path: tile.params.file_path.to_string_lossy().to_string(),
+        .context(CannotOpenMdTileFile {
+            file_path: tile.params.file_path.to_string_lossy(),
+            array: tile.array_group.as_ref().map_or_else(
+                || tile.array_name.clone(),
+                |g| format!("{g}/{}", tile.array_name),
+            ),
         })
 }
 
