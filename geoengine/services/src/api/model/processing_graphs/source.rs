@@ -152,11 +152,14 @@ impl TryFrom<MultiBandGdalSource> for OperatorsMultiBandGdalSource {
             params: OperatorsMultiBandGdalSourceParameters {
                 data: value.params.data.into(),
                 overview_level: None,
-                item_filter: value
-                    .params
-                    .item_filter
-                    .map(TryInto::try_into)
-                    .transpose()?,
+                // a filter that filters nothing is no filter, so that it gives the same graph id
+                item_filter: OperatorsItemFilter::normalized(
+                    value
+                        .params
+                        .item_filter
+                        .map(TryInto::try_into)
+                        .transpose()?,
+                ),
             },
         })
     }
@@ -472,5 +475,42 @@ mod tests {
                 "{max_cloud_cover}"
             );
         }
+    }
+
+    #[test]
+    fn it_gives_a_filter_that_filters_nothing_the_graph_id_of_no_filter() {
+        use crate::processing_graphs::processing_graph::{ProcessingGraph, ProcessingGraphId};
+
+        let graph_id = |params: serde_json::Value| {
+            let api_operator: TypedOperator = serde_json::from_value(serde_json::json!({
+                "type": "Raster",
+                "operator": { "type": "MultiBandGdalSource", "params": params }
+            }))
+            .unwrap();
+            let operator = OperatorsTypedOperator::try_from(api_operator).unwrap();
+            ProcessingGraphId::from_hash(&ProcessingGraph { operator })
+        };
+
+        let without = graph_id(serde_json::json!({ "data": "example_dataset" }));
+        for item_filter in [
+            serde_json::json!({}),
+            serde_json::json!({ "maxCloudCover": 100 }),
+        ] {
+            assert_eq!(
+                graph_id(serde_json::json!({
+                    "data": "example_dataset",
+                    "itemFilter": item_filter
+                })),
+                without,
+                "{item_filter}"
+            );
+        }
+        assert_ne!(
+            graph_id(serde_json::json!({
+                "data": "example_dataset",
+                "itemFilter": { "maxCloudCover": 20 }
+            })),
+            without
+        );
     }
 }

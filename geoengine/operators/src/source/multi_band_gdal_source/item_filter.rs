@@ -85,6 +85,26 @@ impl ItemFilter {
     pub fn filters(&self) -> bool {
         self.effective_max_cloud_cover().is_some()
     }
+
+    /// `filter` if it drops items, otherwise none, so that a filter that filters nothing (like
+    /// 100 % or `{}`) is the same as no filter, also in the JSON and id of a graph.
+    pub fn normalized(filter: Option<Self>) -> Option<Self> {
+        filter.filter(Self::filters)
+    }
+
+    /// Whether `filter` filters nothing, for `skip_serializing_if`.
+    #[allow(clippy::ref_option, reason = "the signature of `skip_serializing_if`")]
+    pub(crate) fn is_noop(filter: &Option<Self>) -> bool {
+        Self::normalized(*filter).is_none()
+    }
+
+    /// Deserializes an optional filter as [`Self::normalized`], for `deserialize_with`.
+    pub(crate) fn deserialize_normalized<'de, D>(deserializer: D) -> Result<Option<Self>, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        Option::<Self>::deserialize(deserializer).map(Self::normalized)
+    }
 }
 
 #[cfg(test)]
@@ -128,6 +148,22 @@ mod tests {
             filter.effective_max_cloud_cover(),
             Some(Percent::new(20.).unwrap())
         );
+    }
+
+    #[test]
+    fn it_normalizes_a_filter_that_filters_nothing_to_none() {
+        assert_eq!(ItemFilter::normalized(None), None);
+        assert_eq!(ItemFilter::normalized(Some(ItemFilter::default())), None);
+        assert_eq!(
+            ItemFilter::normalized(Some(ItemFilter {
+                max_cloud_cover: Some(Percent::MAX)
+            })),
+            None
+        );
+        let filter = Some(ItemFilter {
+            max_cloud_cover: Some(Percent::new(20.).unwrap()),
+        });
+        assert_eq!(ItemFilter::normalized(filter), filter);
     }
 
     #[test]
