@@ -44,7 +44,9 @@ pub enum LevelReadError {
     #[snafu(display("File {file} has no overview level {factor}, but its dataset declares it"))]
     MissingLevel { file: String, factor: NonZeroUsize },
 
-    /// This source does not read the file; another may.
+    /// This source does not read the file; another may. Found when the header is read, the file
+    /// is read by the other source; found by a read of the native reader later (a late refusal),
+    /// the header is read again by the other source, which then reads the file.
     #[snafu(display("The source does not read {file}: {source}"))]
     NotRead { file: String, source: Cause },
 
@@ -197,6 +199,27 @@ impl HeaderCache {
         is_new
     }
 
+    /// Caches `header`, which the GDAL workers read after a late refusal of the native reader,
+    /// in place of the native header the refused read planned with. If a valid header of the
+    /// workers is cached already, e.g. one that another refused read cached meanwhile, that one
+    /// stays. Returns the header that is cached now.
+    pub fn replace_native(
+        &self,
+        file: Arc<str>,
+        header: ReadHeader,
+        cache_hint: CacheHint,
+    ) -> ReadHeader {
+        let mut infos = safe_lock_mutex(&self.0);
+        if let Some((cached_hint, cached)) = infos.peek(&*file)
+            && cached_hint.may_cache()
+            && !cached.reader.is_native()
+        {
+            return cached.clone();
+        }
+        infos.put(file, (cache_hint, header.clone()));
+        header
+    }
+
     /// Forgets every header.
     pub fn clear(&self) {
         safe_lock_mutex(&self.0).clear();
@@ -258,5 +281,59 @@ mod tests {
 
         assert!(infos.put("expired".into(), info.clone(), CacheHint::no_cache()));
         assert!(infos.put("expired".into(), info, CacheHint::seconds(60)));
+    }
+
+    /// A read that meets a late refusal with the native header after another read of the file
+    /// replaced it with the workers' header leaves that one, and reads with it.
+    #[test]
+    fn it_keeps_a_gdal_header_that_another_read_cached() {
+        let headers = HeaderCache::default();
+        let header = |no_data_value| ReadHeader {
+            info: RasterInfo {
+                data_type: geoengine_datatypes::raster::RasterDataType::U8,
+                spatial_reference:
+                    geoengine_datatypes::spatial_reference::SpatialReferenceOption::Unreferenced,
+                geo_transform: None,
+                no_data_value: Some(no_data_value),
+                levels: vec![],
+            },
+            reader: HeaderReader::Gdal,
+        };
+        let hint = CacheHint::seconds(60);
+        // the native header: replaced
+        let native = Target::for_tests("http://127.0.0.1:1/a.tif");
+        headers.put(
+            "a".into(),
+            ReadHeader {
+                reader: HeaderReader::Native(native),
+                ..header(0.)
+            },
+            hint,
+        );
+        assert_eq!(
+            headers
+                .replace_native("a".into(), header(1.), hint)
+                .info
+                .no_data_value,
+            Some(1.)
+        );
+        // the workers' header another read cached: kept
+        assert_eq!(
+            headers
+                .replace_native("a".into(), header(2.), hint)
+                .info
+                .no_data_value,
+            Some(1.)
+        );
+        assert_eq!(headers.get("a").unwrap().info.no_data_value, Some(1.));
+        // an expired one: replaced
+        headers.put("b".into(), header(1.), CacheHint::no_cache());
+        assert_eq!(
+            headers
+                .replace_native("b".into(), header(2.), hint)
+                .info
+                .no_data_value,
+            Some(2.)
+        );
     }
 }

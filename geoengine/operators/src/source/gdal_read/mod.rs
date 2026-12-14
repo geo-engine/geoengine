@@ -2183,11 +2183,7 @@ mod tests {
             let read = assemble_tile::<u16>(plan.clone(), mode, &gdal_worker, Some(&blocks))
                 .await
                 .unwrap();
-            // not `assert_eq!`, which would print the grids
-            assert!(
-                read.grid_array == expected.grid_array,
-                "blocks of {block} px"
-            );
+            assert_eq!(read.grid_array, expected.grid_array, "blocks of {block} px");
         }
     }
 
@@ -2225,8 +2221,13 @@ mod tests {
         );
         let expected_small = assemble_tile::<u16>(small_plan, mode, &gdal_worker, None);
         let expected_large = assemble_tile::<u16>(large_plan, mode, &gdal_worker, None);
-        // not `assert_eq!`, which would print the grids
-        assert!(from_small.unwrap().grid_array == expected_small.await.unwrap().grid_array);
-        assert!(from_large.unwrap().grid_array == expected_large.await.unwrap().grid_array);
+        assert_eq!(
+            from_small.unwrap().grid_array,
+            expected_small.await.unwrap().grid_array
+        );
+        assert_eq!(
+            from_large.unwrap().grid_array,
+            expected_large.await.unwrap().grid_array
+        );
     }
 }

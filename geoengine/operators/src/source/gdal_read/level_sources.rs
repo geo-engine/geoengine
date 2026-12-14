@@ -130,6 +130,10 @@ impl LevelSources {
     /// native size and without resampling, read by `reader`, who read the header that planned
     /// the read. `window` is in the level's pixels, in stored row order. `None` if the file is
     /// missing and its dataset counts that as no data.
+    ///
+    /// # Errors
+    /// [`LevelReadError::NotRead`] if the native reader refuses the read after all; the caller
+    /// then reads the header again with [`Self::gdal_raster_info`].
     pub async fn read_level<T: Pixel + GdalType + FromPrimitive>(
         &self,
         file: &GdalDatasetParameters,
@@ -142,12 +146,8 @@ impl LevelSources {
             let listener = &*self.listener;
             // boxed: the futures of block reads that hold it stay small
             let read = Box::pin(native.read_level(target, file, factor, window));
-            match native.reporting_rate_limits(target, listener, read).await {
-                Err(LevelReadError::NotRead { file, source }) if self.gdal.has_workers() => {
-                    tracing::debug!(file, reason = &*source, "read with the GDAL workers");
-                }
-                answer => return answer,
-            }
+            // a refusal goes to who planned the read: it reads the header again
+            return native.reporting_rate_limits(target, listener, read).await;
         }
         self.gdal.read_level(file, factor, window).await
     }

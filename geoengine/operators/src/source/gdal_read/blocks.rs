@@ -239,6 +239,12 @@ impl BlockIo {
     /// at `file_factor`: the same rule picks among these, at least its full resolution.
     /// `read_advise` is then in the file's pixels refined to the dataset's resolution.
     ///
+    /// The source that read the header reads the units. If the native reader refuses a unit
+    /// after all (a late refusal), the workers read the header again, it replaces the native one
+    /// in the cache, and the read is planned anew with it and read by the workers: once per read,
+    /// in front of the shared unit reads, which all wait on one result. From then on the
+    /// workers read the file of these parameters as long as their header is cached.
+    ///
     /// # Errors
     /// Returns an error if a header or block read fails, or if the read is not inside the file.
     ///
@@ -256,15 +262,67 @@ impl BlockIo {
         T: Pixel + GdalType + FromPrimitive + SupportedRasterDataType,
     {
         let file = file_id(params);
-        let Some(Header {
-            header: ReadHeader { info, reader },
-            newly_cached,
-        }) = self.header(params, &file, cache_hint).await?
-        else {
+        let Some(header) = self.header(params, &file, cache_hint).await? else {
             return Ok(GdalProcessReadResult::FileNotFoundAsNoData);
         };
+        let native = header.header.reader.is_native();
+        let read = |header| {
+            self.read_with::<T>(
+                params,
+                &file,
+                header,
+                read_advise,
+                factor,
+                file_factor,
+                cache_hint,
+            )
+        };
+        match read(header).await {
+            // without workers, the refusal is the error
+            Err(LevelReadError::NotRead { file: name, source }) if native && self.has_workers() => {
+                tracing::debug!(
+                    file = name,
+                    reason = &*source,
+                    "refused by the native reader, read with the GDAL workers"
+                );
+                let Some(header) = self.sources.gdal_raster_info(params).await? else {
+                    return Ok(GdalProcessReadResult::FileNotFoundAsNoData);
+                };
+                let header = self.sources.headers().replace_native(
+                    file.clone(),
+                    header,
+                    block_cache_hint(cache_hint, self.min_ttl),
+                );
+                read(Header {
+                    header,
+                    newly_cached: false,
+                })
+                .await
+            }
+            read => read,
+        }
+    }
+
+    /// [`Self::read`] with `header`.
+    #[allow(clippy::too_many_arguments)]
+    async fn read_with<T>(
+        &self,
+        params: &GdalDatasetParameters,
+        file: &Arc<str>,
+        Header {
+            header: ReadHeader { info, reader },
+            newly_cached,
+        }: Header,
+        read_advise: GdalReadAdvise,
+        factor: NonZeroUsize,
+        file_factor: NonZeroUsize,
+        cache_hint: CacheHint,
+    ) -> Result<GdalProcessReadResult<T>, LevelReadError>
+    where
+        T: Pixel + GdalType + FromPrimitive + SupportedRasterDataType,
+    {
         let unit = Unit {
-            file: &file,
+            file,
             reader: &reader,
         };
         // A file without the level reads its coarsest finer one, at last the full resolution,
