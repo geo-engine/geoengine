@@ -787,9 +787,10 @@ where
         clamp_prio
     }
 
-    /// Verify that the current session's user has permission to access the
-    /// given provider.  Returns `Err` when the provider does not exist or
-    /// the user is not permitted.
+    /// Verify that the current session's user may read the given data connector.
+    ///
+    /// Fails with [`crate::error::Error::UnknownProviderId`] both if it does not exist and if the
+    /// user has no permission on it, so that the answer does not reveal whether it exists.
     async fn check_provider_permission(&self, id: DataProviderId) -> Result<()> {
         let conn = self.conn_pool.get().await?;
 
@@ -806,9 +807,14 @@ where
             )
             .await?;
 
-        conn.query_one(&stmt, &[&id, &self.session.user.id]).await?;
-
-        Ok(())
+        // an unknown data connector and one that the user may not read look the same, so that
+        // the response does not reveal which ones exist; the permission check of updating and
+        // deleting one (`ensure_permission_in_tx`) answers alike, and only denies the
+        // permission to someone who may read it
+        conn.query_opt(&stmt, &[&id, &self.session.user.id])
+            .await?
+            .map(|_| ())
+            .ok_or(crate::error::Error::UnknownProviderId)
     }
 
     async fn id_exists(tx: &Transaction<'_>, id: &DataProviderId) -> Result<bool> {
@@ -1004,7 +1010,10 @@ where
             )
             .await?;
 
-        let row = conn.query_one(&stmt, &[&id, &self.session.user.id]).await?;
+        let row = conn
+            .query_opt(&stmt, &[&id, &self.session.user.id])
+            .await?
+            .ok_or(crate::error::Error::UnknownProviderId)?;
 
         Ok(row.try_get(0)?)
     }

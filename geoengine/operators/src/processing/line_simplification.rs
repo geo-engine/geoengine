@@ -14,13 +14,15 @@ use geoengine_datatypes::{
     collections::{
         FeatureCollection, GeoFeatureCollectionModifications, IntoGeometryIterator, VectorDataType,
     },
-    error::{BoxedResultExt, ErrorSource},
+    error::BoxedResultExt,
     primitives::{
         BoundingBox2D, ColumnSelection, Geometry, MultiLineString, MultiLineStringRef,
         MultiPolygon, MultiPolygonRef, SpatialResolution, VectorQueryRectangle,
     },
     util::arrow::ArrowTyped,
 };
+use geoengine_error::ClassifiedError;
+use geoengine_error::ErrorSource;
 use rayon::prelude::{IntoParallelIterator, ParallelIterator};
 use serde::{Deserialize, Serialize};
 use snafu::Snafu;
@@ -325,16 +327,20 @@ where
     }
 }
 
-#[derive(Debug, Snafu)]
+#[derive(Debug, Snafu, ClassifiedError)]
 #[snafu(visibility(pub(crate)), context(suffix(false)), module(error))]
 pub enum LineSimplificationError {
     #[snafu(display("`epsilon` parameter must be greater than 0"))]
+    #[classify(invalid_input)]
     InvalidEpsilon,
     #[snafu(display("Geometry must be of type `MultiLineString` or `MultiPolygon`"))]
+    #[classify(invalid_input)]
     InvalidGeometryType,
     #[snafu(display("Error during simplification of geometry: {}", source))]
+    #[classify(internal, embedding, recover(geoengine_datatypes::error::Error))]
     ErrorDuringSimplification { source: Box<dyn ErrorSource> },
     #[snafu(display("Unexpected internal error: {}", source))]
+    #[classify(internal)]
     UnexpectedInternal { source: Box<dyn ErrorSource> },
 }
 

@@ -41,6 +41,7 @@ from geoengine.error import (
     MethodNotCalledOnRasterException,
     MethodNotCalledOnVectorException,
     OGCXMLError,
+    check_response_for_error,
 )
 from geoengine.processing_graph_builder.operators import Operator as ProcessingGraphBuilderOperator
 from geoengine.raster import RasterTile2D
@@ -456,15 +457,21 @@ class ProcessingGraph:
         if resy is not None:
             kwargs["resy"] = str(resy)
 
-        return wcs.getCoverage(
-            identifier=f"{self.__processing_graph_id}",
-            bbox=bbox.bbox_ogc,
-            time=[bbox.time_str],
-            format=file_format,
-            crs=crs,
-            timeout=timeout,
-            **kwargs,
-        )
+        try:
+            return wcs.getCoverage(
+                identifier=f"{self.__processing_graph_id}",
+                bbox=bbox.bbox_ogc,
+                time=[bbox.time_str],
+                format=file_format,
+                crs=crs,
+                timeout=timeout,
+                **kwargs,
+            )
+        except req.HTTPError as error:
+            # `owslib` leaves the problem details of the error response out of its error
+            if error.response is not None:
+                check_response_for_error(error.response)
+            raise
 
     def __get_wcs_tiff_as_memory_file(
         self,
@@ -719,7 +726,7 @@ class ProcessingGraph:
 
                         if isinstance(data, str):
                             # the server sent an error message
-                            raise GeoEngineException({"error": data})
+                            raise GeoEngineException({"title": "Stream error", "detail": data})
 
                         return data
                     except websockets.exceptions.ConnectionClosedOK:
@@ -927,7 +934,7 @@ class ProcessingGraph:
 
                         if isinstance(data, str):
                             # the server sent an error message
-                            raise GeoEngineException({"error": data})
+                            raise GeoEngineException({"title": "Stream error", "detail": data})
 
                         return data
                     except websockets.exceptions.ConnectionClosedOK:

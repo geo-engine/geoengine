@@ -28,6 +28,7 @@
 //! the rate limit. Requests whose attempts already run, or that back off from other
 //! failures, are not. Pacing by learned quota windows is not reported.
 use super::{StacProviderAuthentication, auth::StacAuthentication};
+use geoengine_error::ClassifiedError;
 
 mod aggregation;
 mod collection;
@@ -708,17 +709,23 @@ impl fmt::Debug for StacClient {
 }
 
 /// Failures of the STAC transport or its request coordinator.
-#[derive(Debug, Snafu)]
+#[derive(Debug, Snafu, ClassifiedError)]
+#[classify(strict)]
 pub(crate) enum StacClientError {
     #[snafu(transparent)]
+    #[classify(external, transience = crate::error::reqwest_transience, internal_message)]
     Http { source: reqwest::Error },
     #[snafu(display("STAC request coordinator stopped before completing the request"))]
+    #[classify(internal)]
     CoordinatorStopped,
     #[snafu(display("STAC request registry has reached its coordinator limit"))]
+    #[classify(internal, transient)]
     RegistryFull,
     #[snafu(display("STAC requests must have replayable bodies"))]
+    #[classify(internal)]
     RequestNotReplayable,
     #[snafu(display("STAC response contains a rate-limit duration that cannot form a deadline"))]
+    #[classify(external)]
     InvalidRateLimitTiming,
 }
 
@@ -1615,5 +1622,38 @@ mod tests {
             .await
             .unwrap_err();
         assert_eq!(error.status(), Some(reqwest::StatusCode::NOT_FOUND));
+    }
+
+    #[tokio::test]
+    async fn it_keeps_an_unavailable_stac_server_external_and_transient_through_the_operators() {
+        use geoengine_error::{ClassifiedBox, ClassifiedError, ErrorKind};
+        use httptest::{Expectation, Server, matchers::request, responders};
+        let server = Server::run();
+        server.expect(
+            Expectation::matching(request::method_path("GET", "/items"))
+                .times(1)
+                .respond_with(responders::status_code(503)),
+        );
+        let registry = StacRequestRegistry::new();
+        let client =
+            StacClient::new(reqwest::Client::new(), &server.url_str("/"), registry).unwrap();
+        // as the STAC loading info boxes the error of the request
+        let error = client
+            .execute_json::<serde_json::Value>(
+                client.get(server.url_str("/items")),
+                &RetryPolicy::new().stop_on_status(&[503]),
+                &NoopReadStatusListener,
+            )
+            .await
+            .map_err(
+                |e| geoengine_operators::error::Error::QueryingProcessorFailed {
+                    source: ClassifiedBox::boxed(e),
+                },
+            )
+            .map_err(|source| crate::error::Error::Operator { source })
+            .unwrap_err();
+
+        assert_eq!(error.kind(), ErrorKind::External);
+        assert!(error.is_transient());
     }
 }

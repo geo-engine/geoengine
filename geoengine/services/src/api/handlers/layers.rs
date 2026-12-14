@@ -18,7 +18,7 @@ use crate::{
     datasets::{
         RasterDatasetFromProcessingGraphParams, schedule_raster_dataset_from_processing_graph_task,
     },
-    error::{Error::NotImplemented, Result},
+    error::{Error::UnsupportedRequest, Result},
     layers::{
         layer::{
             AddLayer as ServicesAddLayer, AddLayerCollection, CollectionItem, LayerCollection,
@@ -403,7 +403,7 @@ async fn provider_capabilities_handler<C: ApplicationContext>(
     let provider = path.into_inner();
 
     if provider == ROOT_PROVIDER_ID {
-        return Err(NotImplemented {
+        return Err(UnsupportedRequest {
             message: "Global search is not supported".to_string(),
         });
     }
@@ -476,7 +476,7 @@ async fn search_handler<C: ApplicationContext>(
     let (provider, collection) = path.into_inner();
 
     if provider == ROOT_PROVIDER_ID {
-        return Err(NotImplemented {
+        return Err(UnsupportedRequest {
             message: "Global search is not supported".to_string(),
         });
     }
@@ -519,7 +519,7 @@ async fn autocomplete_handler<C: ApplicationContext>(
     let (provider, collection) = path.into_inner();
 
     if provider == ROOT_PROVIDER_ID {
-        return Err(NotImplemented {
+        return Err(UnsupportedRequest {
             message: "Global search is not supported".to_string(),
         });
     }
@@ -1311,7 +1311,7 @@ mod tests {
                 GdalSource, GdalSourceParameters, MockPointSource, MockPointSourceParameters,
                 SpatialBoundsDerive, TypedOperator, VectorOperator,
             },
-            responses::ErrorResponse,
+            responses::ProblemDetails,
             services::CopernicusDataspaceDataProviderDefinition,
         },
         contexts::{PostgresContext, Session, SessionId},
@@ -1664,11 +1664,11 @@ mod tests {
 
         let response = send_test_request(req, app_ctx.clone()).await;
 
-        ErrorResponse::assert(
+        ProblemDetails::assert(
             response,
-            400,
-            "UnknownDatasetName",
-            "Dataset name 'example' does not exist",
+            404,
+            "unknown-dataset-name",
+            "Dataset name 'example' does not exist or is not accessible",
         )
         .await;
 
@@ -1706,11 +1706,11 @@ mod tests {
             .set_json(invalid_processing_graph_layer);
         let response = send_test_request(req, app_ctx.clone()).await;
 
-        ErrorResponse::assert(
+        ProblemDetails::assert(
             response,
-            400,
-            "UnknownDatasetName",
-            "Dataset name 'example' does not exist",
+            404,
+            "unknown-dataset-name",
+            "Dataset name 'example' does not exist or is not accessible",
         )
         .await;
     }
@@ -2552,11 +2552,79 @@ mod tests {
 
         let response = send_test_request(req, app_ctx.clone()).await;
 
-        assert!(response.status().is_client_error(), "{response:?}");
-
         assert_eq!(
             response.response().error().unwrap().to_string(),
-            "A permission error occurred: Permission Owner for resource provider:cbb21ee3-d15d-45c5-a175-66964adf4e85 denied..".to_string()
+            "A permission error occurred".to_string()
+        );
+        ProblemDetails::assert(
+            response,
+            404,
+            "resource-not-found",
+            "Resource provider:cbb21ee3-d15d-45c5-a175-66964adf4e85 does not exist or is not accessible.",
+        )
+        .await;
+    }
+
+    #[ge_context::test]
+    async fn it_answers_inaccessible_providers_like_unknown_ones(app_ctx: PostgresContext<NoTls>) {
+        let admin_session = admin_login(&app_ctx).await;
+        let provider = default_dataset_layer_listing_provider_definition();
+        let provider_id = provider.id;
+        app_ctx
+            .session_context(admin_session)
+            .db()
+            .add_layer_provider(
+                crate::layers::external::TypedDataProviderDefinition::DatasetLayerListingProviderDefinition(
+                    provider,
+                ),
+            )
+            .await
+            .unwrap();
+        let unknown_provider_id =
+            DataProviderId::from_u128(0x0e8c_2f6e_5d3b_4f0a_9b1c_7a2d_3e4f_5a6b);
+
+        let session = app_ctx.create_anonymous_session().await.unwrap();
+
+        let problem = |request: test::TestRequest,
+                       id: DataProviderId,
+                       status: u16,
+                       problem_type: &'static str| {
+            let app_ctx = app_ctx.clone();
+            let session_id = session.id();
+            async move {
+                let req = request
+                    .uri(&format!("/layerDb/providers/{id}"))
+                    .append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())));
+                let res = send_test_request(req, app_ctx).await;
+                let problem = ProblemDetails::read(res, status, problem_type).await;
+                ProblemDetails {
+                    request_id: uuid::Uuid::nil(),
+                    detail: problem.detail.replace(&id.to_string(), "<id>"),
+                    causes: problem
+                        .causes
+                        .iter()
+                        .map(|cause| cause.replace(&id.to_string(), "<id>"))
+                        .collect(),
+                    ..problem
+                }
+            }
+        };
+
+        let get = || test::TestRequest::get();
+        assert_eq!(
+            problem(get(), provider_id, 404, "unknown-provider-id").await,
+            problem(get(), unknown_provider_id, 404, "unknown-provider-id").await
+        );
+
+        let delete = || test::TestRequest::delete();
+        let inaccessible = problem(delete(), provider_id, 404, "resource-not-found").await;
+        assert_eq!(
+            inaccessible.detail,
+            "Resource provider:<id> does not exist or is not accessible."
+        );
+        assert_eq!(
+            inaccessible,
+            problem(delete(), unknown_provider_id, 404, "resource-not-found").await
         );
     }
 
@@ -2572,12 +2640,105 @@ mod tests {
 
         let response = send_test_request(req, app_ctx.clone()).await;
 
-        assert!(response.status().is_client_error(), "{response:?}");
+        ProblemDetails::assert(
+            response,
+            404,
+            "unknown-provider-id",
+            "The data connector does not exist or is not accessible",
+        )
+        .await;
+    }
 
-        assert_eq!(
-            response.response().error().unwrap().to_string(),
-            "TokioPostgres".to_string()
-        );
+    #[ge_context::test]
+    async fn it_rejects_invalid_stac_definitions_with_their_reason(
+        app_ctx: PostgresContext<NoTls>,
+    ) {
+        let session = admin_login(&app_ctx).await;
+        let session_id = session.id();
+
+        let mut definition: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../../test_data/provider_defs_api/stac_sentinel2.json"
+        ))
+        .unwrap();
+        definition["s3Config"] = serde_json::Value::Null;
+        let provider_id = definition["id"].as_str().unwrap().to_owned();
+
+        let mut zero_cell_searches = definition.clone();
+        zero_cell_searches["maxConcurrentCellSearches"] = serde_json::json!(0);
+        let req = test::TestRequest::post()
+            .uri("/layerDb/providers")
+            .set_json(zero_cell_searches)
+            .append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())));
+        let response = send_test_request(req, app_ctx.clone()).await;
+        ProblemDetails::assert_with_causes(
+            response,
+            400,
+            "invalid-data-connector-definition",
+            "The data connector definition is invalid",
+            &["STAC max concurrent cell searches must be positive"],
+        )
+        .await;
+
+        let req = test::TestRequest::post()
+            .uri("/layerDb/providers")
+            .set_json(definition.clone())
+            .append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())));
+        let response = send_test_request(req, app_ctx.clone()).await;
+        assert!(response.status().is_success(), "{response:?}");
+
+        let mut placeholder_password = definition;
+        placeholder_password["authentication"] = serde_json::json!({
+            "endpoint": "https://identity.example/token",
+            "clientId": "client",
+            "username": "user",
+            "password": crate::api::model::services::SECRET_REPLACEMENT,
+        });
+        let req = test::TestRequest::put()
+            .uri(&format!("/layerDb/providers/{provider_id}"))
+            .set_json(placeholder_password)
+            .append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())));
+        let response = send_test_request(req, app_ctx.clone()).await;
+        ProblemDetails::assert_with_causes(
+            response,
+            400,
+            "invalid-data-connector-definition",
+            "The data connector definition is invalid",
+            &["STAC authentication password must not be the secret replacement placeholder"],
+        )
+        .await;
+    }
+
+    #[ge_context::test]
+    async fn it_rejects_unsupported_search_types(app_ctx: PostgresContext<NoTls>) {
+        let session = admin_login(&app_ctx).await;
+        let provider = default_dataset_layer_listing_provider_definition();
+        let provider_id = provider.id;
+        app_ctx
+            .session_context(session.clone())
+            .db()
+            .add_layer_provider(
+                crate::layers::external::TypedDataProviderDefinition::DatasetLayerListingProviderDefinition(
+                    provider,
+                ),
+            )
+            .await
+            .unwrap();
+
+        let req = TestRequest::get()
+            .uri(&format!(
+                "/layers/collections/search/{provider_id}/root?limit=5&offset=0&searchType=prefix&searchString=x"
+            ))
+            .append_header((header::AUTHORIZATION, Bearer::new(session.id().to_string())));
+        let response = send_test_request(req, app_ctx.clone()).await;
+
+        ProblemDetails::assert_with_causes(
+            response,
+            400,
+            "unsupported-request",
+            "Only fulltext search is supported",
+            &[],
+        )
+        .await;
     }
 
     struct MockRasterProcessingGraphLayerDescription {

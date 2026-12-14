@@ -8,6 +8,7 @@ use aes_gcm::aead::consts::U12;
 use aes_gcm::aead::{Aead, Generate};
 use aes_gcm::{Aes256Gcm, Key, KeyInit, Nonce};
 use bytes::BytesMut;
+use geoengine_error::ClassifiedError;
 use pbkdf2::pbkdf2_hmac_array;
 use postgres_types::{FromSql, IsNull, ToSql, Type, accepts};
 use sha2::Sha256;
@@ -19,22 +20,18 @@ use std::string::FromUtf8Error;
 const SALT: &[u8] = "CUSTOM_SALT".as_bytes();
 const ROUNDS: u32 = 1_000_000;
 
-#[derive(Debug, Snafu)]
+#[derive(Debug, Snafu, ClassifiedError)]
 #[snafu(visibility(pub(crate)))]
 #[snafu(context(suffix(false)))]
 pub enum EncryptionError {
     #[snafu(display("AesGcm Error {:?}", error))]
-    AesGcm {
-        error: aes_gcm::Error,
-    },
-    StringConversion {
-        source: FromUtf8Error,
-    },
+    #[classify(internal)]
+    AesGcm { error: aes_gcm::Error },
+    #[classify(internal)]
+    StringConversion { source: FromUtf8Error },
     #[snafu(display("Option Mismatch: Is Some {}, Is None: {}", some, none))]
-    FailedOptionalDecryption {
-        some: String,
-        none: String,
-    },
+    #[classify(internal)]
+    FailedOptionalDecryption { some: String, none: String },
 }
 
 impl From<aes_gcm::Error> for EncryptionError {

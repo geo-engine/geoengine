@@ -16,8 +16,9 @@ use utoipa::{IntoParams, PartialSchema, ToSchema};
 use super::wcs::request::WcsBoundingbox;
 use crate::api::handlers::spatial_references::{AxisOrder, SpatialReferenceCache};
 use crate::api::model::datatypes::TimeInterval;
-use crate::error::{self, Result, UnableToParseQueryString, UnableToSerializeQueryString};
+use crate::error::{self, Result, UnableToSerializeQueryString};
 use crate::processing_graphs::processing_graph::ProcessingGraphId;
+use crate::util::problem::{InputRejection, RequestError};
 
 #[derive(PartialEq, Debug, Deserialize, Serialize, Clone, Copy)]
 pub struct OgcBoundingBox {
@@ -320,18 +321,23 @@ impl<T> FromRequest for OgcQueryExtractor<T>
 where
     T: DeserializeOwned + 'static,
 {
-    type Error = crate::error::Error;
+    type Error = actix_web::Error;
     type Future = Ready<Result<Self, Self::Error>>;
 
     fn from_request(req: &HttpRequest, _: &mut Payload) -> Self::Future {
+        fn invalid_query(error: serde_urlencoded::de::Error) -> actix_web::Error {
+            RequestError::InvalidQuery {
+                source: InputRejection::new(error),
+            }
+            .into()
+        }
+
         // get raw query string
         let qs = req.query_string();
 
         // parse into key-value pairs
-        let params: Result<Vec<(String, String)>> =
-            serde_urlencoded::from_str(qs).context(UnableToParseQueryString);
-
-        let res = params
+        let res = serde_urlencoded::from_str::<Vec<(String, String)>>(qs)
+            .map_err(invalid_query)
             .and_then(|pairs| {
                 // normalize keys to lowercase
                 let normalized: Vec<(String, String)> = pairs
@@ -341,10 +347,9 @@ where
 
                 // re-serialize then deserialize into target type T
                 let new_qs = serde_urlencoded::to_string(&normalized)
-                    .context(UnableToSerializeQueryString)?;
-                let value =
-                    serde_urlencoded::from_str::<T>(&new_qs).context(UnableToParseQueryString)?;
-                Ok(value)
+                    .context(UnableToSerializeQueryString)
+                    .map_err(actix_web::Error::from)?;
+                serde_urlencoded::from_str::<T>(&new_qs).map_err(invalid_query)
             })
             .map(OgcQueryExtractor);
 

@@ -5,6 +5,7 @@ use geoengine_datatypes::{
     machine_learning::MlTensorShape3D,
     raster::{GridShape2D, RasterDataType},
 };
+use geoengine_error::ClassifiedError;
 pub use metadata::{
     MlModelInputNoDataHandling, MlModelLoadingInfo, MlModelMetadata, MlModelOutputNoDataHandling,
 };
@@ -15,25 +16,30 @@ mod metadata;
 pub mod onnx;
 pub mod onnx_util;
 
-#[derive(Debug, Snafu)]
+#[derive(Debug, Snafu, ClassifiedError)]
 #[snafu(context(suffix(false)) /* disables default `Snafu` suffix */, module(error), visibility(pub(crate)))]
 pub enum MachineLearningError {
     #[snafu(display("Error in Onnx model: {}", source))]
+    #[classify(internal)]
     Ort { source: ort::Error },
     #[snafu(display("Onnx model may only have one input. Found {}.", num_inputs))]
+    #[classify(invalid_input)]
     MultipleInputsNotSupported { num_inputs: usize },
     #[snafu(display("Onnx model must have Tensor input. Found {:?}.", input_type))]
+    #[classify(invalid_input)]
     InvalidInputType { input_type: ort::value::ValueType },
     #[snafu(display(
         "Onnx model must have two dimensional ([-1, b], b > 0) OR a three/four dimensional ([-1, y, x, b], b > 0) input . Found {:?}.",
         dimensions
     ))]
+    #[classify(invalid_input)]
     InvalidDimensions { dimensions: Vec<i64> },
     #[snafu(display(
         "Onnx model must have one dimensional output or match the tiling tile size. Found {:?} and {:?}.",
         tensor_shape,
         tiling_shape
     ))]
+    #[classify(invalid_input)]
     InvalidInputPixelShape {
         tensor_shape: MlTensorShape3D,
         tiling_shape: GridShape2D,
@@ -43,6 +49,7 @@ pub enum MachineLearningError {
         model_shape,
         input_shape
     ))]
+    #[classify(invalid_input)]
     InvalidInputTensorShape {
         model_shape: MlTensorShape3D,
         input_shape: MlTensorShape3D,
@@ -52,6 +59,7 @@ pub enum MachineLearningError {
         tensor_shape,
         tiling_shape
     ))]
+    #[classify(invalid_input)]
     InvalidOutputPixelShape {
         tensor_shape: MlTensorShape3D,
         tiling_shape: GridShape2D,
@@ -59,16 +67,20 @@ pub enum MachineLearningError {
     #[snafu(display(
         "Currently only a single (1) output feature (band) is supported. Found {output_attributes}"
     ))]
+    #[classify(invalid_input)]
     UnsupportedNumberOfOutputAttributes { output_attributes: u32 },
     #[snafu(display("Onnx model must have Tensor output. Found {:?}.", output_type))]
+    #[classify(invalid_input)]
     InvalidOutputType { output_type: ort::value::ValueType },
     #[snafu(display("Onnx tensor element type {:?} is not supported.", element_type))]
+    #[classify(invalid_input)]
     UnsupportedTensorElementType {
         element_type: ort::value::TensorElementType,
     },
     #[snafu(display(
         "The input shape of the model input  ({model_dimensions:?} => {model_shape:?}) does not match the metadata input spec ({metadata_shape:?})."
     ))]
+    #[classify(invalid_input)]
     MetadataModelInputShapeMismatch {
         model_dimensions: ort::value::Shape,
         model_shape: MlTensorShape3D,
@@ -77,6 +89,7 @@ pub enum MachineLearningError {
     #[snafu(display(
         "The output shape of the model input  ({model_dimensions:?} => {model_shape:?}) does not match the metadata input spec ({metadata_shape:?})."
     ))]
+    #[classify(invalid_input)]
     MetadataModelOutputShapeMismatch {
         model_dimensions: ort::value::Shape,
         model_shape: MlTensorShape3D,
@@ -85,6 +98,7 @@ pub enum MachineLearningError {
     #[snafu(display(
         "The input type of the model ({model_tensor_type:?} => {model_raster_type:?}) does not match the metadata input type  ({metadata_type:?})."
     ))]
+    #[classify(invalid_input)]
     MetadataModelInputTypeMismatch {
         model_tensor_type: TensorElementType,
         model_raster_type: RasterDataType,
@@ -93,6 +107,7 @@ pub enum MachineLearningError {
     #[snafu(display(
         "The output type of the model ({model_tensor_type:?} => {model_raster_type:?}) does not match the metadata output type  ({metadata_type:?})."
     ))]
+    #[classify(invalid_input)]
     MetadataModelOutputTypeMismatch {
         model_tensor_type: TensorElementType,
         model_raster_type: RasterDataType,
@@ -101,6 +116,7 @@ pub enum MachineLearningError {
     #[snafu(display(
         "Raster data types of source ({source_type:?}) does not match model input type ({model_input_type:?})."
     ))]
+    #[classify(invalid_input)]
     InputTypeMismatch {
         model_input_type: RasterDataType,
         source_type: RasterDataType,
@@ -108,6 +124,7 @@ pub enum MachineLearningError {
     #[snafu(display(
         "Model input and output shapes must match. Found in: {in_shape:?} and out: {out_shape:?}."
     ))]
+    #[classify(invalid_input)]
     UnsupportedInOutMapping {
         in_shape: MlTensorShape3D,
         out_shape: MlTensorShape3D,

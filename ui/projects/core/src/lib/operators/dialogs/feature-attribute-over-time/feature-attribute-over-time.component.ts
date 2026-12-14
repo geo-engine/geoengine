@@ -5,15 +5,7 @@ import {MatOption} from '@angular/material/core';
 import {MatFormField, MatHint} from '@angular/material/form-field';
 import {MatIcon} from '@angular/material/icon';
 import {MatSelect} from '@angular/material/select';
-import {
-    geoengineValidators,
-    NotificationService,
-    Plot,
-    ResultTypes,
-    VectorColumnDataTypes,
-    VectorLayer,
-    GeoEngineError,
-} from '@geoengine/common';
+import {geoengineValidators, NotificationService, Plot, ResultTypes, VectorColumnDataTypes, VectorLayer} from '@geoengine/common';
 import {ProjectService} from '../../../project/project.service';
 import {layerMetadataResource, vectorColumns} from '../helpers/layer-metadata';
 import {OPERATOR_DIALOG_IMPORTS} from '../helpers/operator-dialog-imports';
@@ -107,7 +99,7 @@ export class FeatureAttributeOvertimeComponent {
             });
             await this.projectService.addPlot(new Plot({workflowId, name}));
         } catch (error) {
-            this.notificationService.error(await GeoEngineError.toText(error, 'Could not add the plot'));
+            await this.notificationService.errorOf(error, 'Could not add the plot');
         }
     }
 }

@@ -1,3 +1,4 @@
+use geoengine_error::ClassifiedError;
 use std::{collections::HashMap, convert::TryFrom};
 
 use geo::Rect;
@@ -229,12 +230,17 @@ impl TryFrom<geojson::Feature> for Feature {
     }
 }
 
-#[derive(Debug, Snafu)]
+#[derive(Debug, Snafu, ClassifiedError)]
 pub enum StacError {
+    #[classify(external)]
     MissingRequiredField { field_name: String },
+    #[classify(external)]
     InvalidBoundingBox,
+    #[classify(external)]
     GeoJsonError { source: Box<geojson::Error> },
+    #[classify(external)]
     SerdeJsonError { source: serde_json::Error },
+    #[classify(external)]
     Deserialization,
 }
 

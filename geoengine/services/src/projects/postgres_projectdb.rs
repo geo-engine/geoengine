@@ -329,16 +329,23 @@ where
             .await
             .context(PostgresProjectDbError)?;
 
-        let (project, project_layer) =
-            load_latest_project_layer(&trans, layer)
-                .await?
-                .ok_or_else(|| ProjectDbError::LayerNotFound {
-                    layer: layer.clone(),
-                })?;
+        let layer_not_found = || ProjectDbError::LayerNotFound {
+            layer: layer.clone(),
+        };
 
-        self.ensure_permission_in_tx(project.into(), Permission::Read, &trans)
+        let (project, project_layer) = load_latest_project_layer(&trans, layer)
+            .await?
+            .ok_or_else(layer_not_found)?;
+
+        // a layer of a project that the user may not read is answered like an unknown layer, so
+        // that the answer reveals neither the layer nor its project
+        let may_read = self
+            .has_permission_in_tx(project, Permission::Read, &trans)
             .await
             .boxed_context(AccessFailedProjectDbError { project })?;
+        if !may_read {
+            return Err(layer_not_found());
+        }
 
         trans.commit().await.context(PostgresProjectDbError)?;
 

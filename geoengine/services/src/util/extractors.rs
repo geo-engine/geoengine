@@ -7,7 +7,7 @@ use futures::future::LocalBoxFuture;
 use serde::de::DeserializeOwned;
 use validator::Validate;
 
-use crate::api::model::responses::ErrorResponse;
+use crate::util::problem::RequestError;
 
 /// A Json extractor that validates the content after deserialization
 #[derive(Debug)]
@@ -49,9 +49,8 @@ where
                     .validate()
                     .map(|()| ValidatedJson(data.into_inner()))
                     .map_err(|validation_errors| {
-                        ErrorResponse {
-                            error: "ValidationError".to_string(),
-                            message: validation_errors_to_string(&validation_errors),
+                        RequestError::ValidationFailed {
+                            details: validation_errors_to_string(&validation_errors),
                         }
                         .into()
                     }),
@@ -125,9 +124,8 @@ where
                     .validate()
                     .map(|()| ValidatedQuery(data.into_inner()))
                     .map_err(|validation_errors| {
-                        ErrorResponse {
-                            error: "ValidationError".to_string(),
-                            message: validation_errors_to_string(&validation_errors),
+                        RequestError::ValidationFailed {
+                            details: validation_errors_to_string(&validation_errors),
                         }
                         .into()
                     }),

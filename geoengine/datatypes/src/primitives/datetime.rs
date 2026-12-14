@@ -1,6 +1,6 @@
-use crate::error::ErrorSource;
 use crate::primitives::TimeInstance;
 use chrono::{Datelike, NaiveDate, Timelike};
+use geoengine_error::{ClassifiedError, ErrorSource};
 use postgres_types::{FromSql, ToSql};
 use serde::{Deserialize, Serialize};
 use snafu::Snafu;
@@ -508,15 +508,16 @@ impl Serialize for DateTimeParseFormat {
     }
 }
 
-#[derive(Debug, Snafu)]
+#[derive(Debug, Snafu, ClassifiedError)]
 #[snafu(visibility(pub(crate)))]
 #[snafu(context(suffix(false)), module(error))] // disables default `Snafu` suffix
 pub enum DateTimeError {
     #[snafu(display("Failed to parse date: {}", source))]
-    DateParse {
-        source: Box<dyn ErrorSource>,
-    },
+    #[classify(invalid_input, internal_message)]
+    DateParse { source: Box<dyn ErrorSource> },
+    #[classify(invalid_input)]
     CannotParseOnlyDateWithTimeZone,
+    #[classify(invalid_input)]
     OutOfBounds,
 }
 

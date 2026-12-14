@@ -163,10 +163,18 @@ class ApiException(OpenApiException):
     def __str__(self):
         """Custom error messages for exception"""
 
-        # Note: changed message formatting
+        # Note: changed message formatting of problem details (RFC 9457) responses
         import json
-        parsed_body = json.loads(self.body)
-        return f'{parsed_body["error"]}: {parsed_body["message"]}'
+        try:
+            problem = json.loads(self.body) if self.body else None
+        except ValueError:
+            problem = None
+        if isinstance(problem, dict) and isinstance(problem.get("detail"), str):
+            lines = [f'{problem.get("title") or self.reason}: {problem["detail"]}']
+            lines.extend(f"Caused by: {cause}" for cause in problem.get("causes") or [])
+            if problem.get("requestId"):
+                lines.append(f'Request id: {problem["requestId"]}')
+            return "\n".join(lines)
 
         error_message = "({0})\n"\
                         "Reason: {1}\n".format(self.status, self.reason)

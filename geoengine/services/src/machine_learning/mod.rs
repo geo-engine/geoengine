@@ -100,6 +100,8 @@ pub trait MlModelDb {
 
     async fn add_model(&self, model: MlModel) -> Result<MlModelIdAndName, MachineLearningError>;
 
+    /// The id of the model with `model_name`, or `None` if it does not exist or the user may not
+    /// read it, so that the answer does not reveal whether it exists.
     async fn resolve_model_name_to_id(
         &self,
         name: &MlModelName,

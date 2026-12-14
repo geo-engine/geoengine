@@ -43,10 +43,10 @@ use crate::{
             projects::{LayerUpdate, Project, ProjectLayer, ProjectLayerUpdate, UpdateProject},
             quota::ComputationQuota,
             responses::{
-                BadRequestQueryResponse, ErrorResponse, GeoTiffResponse, IdResponse,
-                PayloadTooLargeResponse, PngResponse, UnauthorizedAdminResponse,
-                UnauthorizedUserResponse, UnsupportedMediaTypeForJsonResponse, ZipResponse,
-                datasets::DatasetNameResponse, ml_models::MlModelNameResponse,
+                BadRequestQueryResponse, GeoTiffResponse, IdResponse, PayloadTooLargeResponse,
+                PngResponse, ProblemDetails, UnauthorizedAdminResponse, UnauthorizedUserResponse,
+                UnsupportedMediaTypeForJsonResponse, ZipResponse, datasets::DatasetNameResponse,
+                ml_models::MlModelNameResponse,
             },
             services::{
                 AddDataset, AddLayer, CopernicusDataspaceDataProviderDefinition, CreateDataset,
@@ -222,7 +222,7 @@ use utoipa::{
             ZipResponse,
         ),
         schemas(
-            ErrorResponse,
+            ProblemDetails,
             UserSession,
             UserCredentials,
             UserRegistration,

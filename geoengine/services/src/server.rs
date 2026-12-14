@@ -5,19 +5,19 @@ use crate::{
     error::{self, Result},
     users::UserSession,
     util::{
-        middleware::OutputRequestId,
+        middleware::ErrorBoundary,
         postgres::DatabaseConnectionConfig,
         server::{
             CustomRootSpanBuilder, ServerInfo, calculate_max_blocking_threads_per_worker,
-            configure_extractors, connection_init, log_server_info, render_404, render_405,
-            serve_openapi_json,
+            configure_extractors, connection_init, log_server_info, serve_openapi_json,
         },
     },
 };
 use actix_files::Files;
-use actix_web::{App, FromRequest, HttpServer, http, middleware, web};
+use actix_web::{App, FromRequest, HttpServer, web};
 use bb8_postgres::tokio_postgres::NoTls;
 use geoengine_datatypes::raster::TilingSpecification;
+use geoengine_error::ClassifiedError;
 use geoengine_operators::{
     engine::ChunkByteSize, machine_learning::onnx_util::OrtEnvironment,
     processing::ExpressionEnvironment, util::gdal::register_gdal_drivers_from_list,
@@ -29,17 +29,20 @@ use utoipa::OpenApi;
 use utoipa_swagger_ui::SwaggerUi;
 
 /// Errors of the web server.
-#[derive(Debug, Snafu)]
+#[derive(Debug, Snafu, ClassifiedError)]
+#[classify(strict)]
 #[snafu(context(suffix(false)))] // disables default `Snafu` suffix
 pub enum WebServerError {
     /// The web server could not bind to its configured address, e.g. because it is in use.
     #[snafu(display("Could not bind to address {address}"))]
+    #[classify(internal)]
     BindAddress {
         address: SocketAddr,
         source: std::io::Error,
     },
     /// The web server could not run, e.g. because its workers could not start.
     #[snafu(display("Could not run the web server"))]
+    #[classify(internal)]
     Run { source: std::io::Error },
 }
 
@@ -142,12 +145,7 @@ where
         App::new()
             .app_data(wrapped_ctx.clone())
             .app_data(server_info.clone())
-            .wrap(OutputRequestId)
-            .wrap(
-                middleware::ErrorHandlers::default()
-                    .handler(http::StatusCode::NOT_FOUND, render_404)
-                    .handler(http::StatusCode::METHOD_NOT_ALLOWED, render_405),
-            )
+            .wrap(ErrorBoundary)
             .wrap(TracingLogger::<CustomRootSpanBuilder>::new())
             .service(api)
     });

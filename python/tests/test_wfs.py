@@ -13,7 +13,7 @@ from numpy import nan
 from shapely.geometry import Point
 
 import geoengine as ge
-from tests.util import NOT_FOUND_UUID
+from tests.util import NOT_FOUND_UUID, REQUEST_ID, problem_details
 
 from . import UrllibMocker
 
@@ -375,11 +375,13 @@ class WfsTests(unittest.TestCase):
             m.get(
                 # pylint: disable=line-too-long
                 "http://mock-instance/wfs/956d3656-2d14-5951-96a0-f962b92371cd?version=2.0.0&service=WFS&request=GetFeature&typeNames=956d3656-2d14-5951-96a0-f962b92371cd&bbox=-60.0%2C5.0%2C61.0%2C6.0&time=2004-04-01T12%3A00%3A00.000%2B00%3A00&srsName=EPSG%3A4326",
-                json={
-                    "error": "Operator",
-                    "message": "Operator: Could not open gdal dataset for file path "
-                    '"test_data/raster/modis_ndvi/MOD13A2_M_NDVI_2004-04-01.TIFF"',
-                },
+                json=problem_details(
+                    400,
+                    "unknown-band",
+                    "Unknown band",
+                    "Operator error",
+                    ["Unknown band 'nir'"],
+                ),
                 status_code=400,
                 request_headers={"Authorization": "Bearer e327d9c3-a4f3-4bd7-a5e1-30b26cae8064"},
             )
@@ -426,8 +428,7 @@ class WfsTests(unittest.TestCase):
 
             self.assertEqual(
                 str(ctx.exception),
-                "Operator: Operator: Could not open gdal dataset for file path "
-                '"test_data/raster/modis_ndvi/MOD13A2_M_NDVI_2004-04-01.TIFF"',
+                f"Unknown band: Operator error\nCaused by: Unknown band 'nir'\nRequest id: {REQUEST_ID}",
             )
 
     def test_repr(self):
@@ -551,10 +552,12 @@ class WfsTests(unittest.TestCase):
             m.get(
                 f"http://mock-instance/processingGraphs/{NOT_FOUND_UUID}/metadata",
                 status_code=404,
-                json={
-                    "error": "NotFound",
-                    "message": "Not Found",
-                },
+                json=problem_details(
+                    404,
+                    "unknown-processing-graph-id",
+                    "Unknown processing graph id",
+                    f"Processing graph id '{NOT_FOUND_UUID}' does not exist",
+                ),
                 request_headers={"Authorization": "Bearer e327d9c3-a4f3-4bd7-a5e1-30b26cae8064"},
             )
 
@@ -595,7 +598,11 @@ class WfsTests(unittest.TestCase):
 
                 result_descriptor = processing_graph.get_result_descriptor()
 
-            self.assertEqual(str(exception.exception), "NotFound: Not Found")
+            self.assertEqual(
+                str(exception.exception),
+                f"Unknown processing graph id: Processing graph id '{NOT_FOUND_UUID}' does not exist\n"
+                f"Request id: {REQUEST_ID}",
+            )
 
     def test_processing_graph_retrieval(self):
         processing_graph_definition = {

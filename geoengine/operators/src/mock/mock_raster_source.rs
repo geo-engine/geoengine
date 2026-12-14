@@ -22,11 +22,13 @@ use geoengine_datatypes::raster::{
     GridBoundingBox2D, GridIntersection, GridOrEmpty, GridShape2D, GridShapeAccess, GridSize,
     Pixel, RasterTile2D, TileIdxBandCrossProductIter, TilingSpecification,
 };
+use geoengine_error::ClassifiedError;
 use itertools::Itertools;
 use serde::{Deserialize, Serialize};
 use snafu::Snafu;
 
-#[derive(Debug, Snafu)]
+#[derive(Debug, Snafu, ClassifiedError)]
+#[classify(strict)]
 pub enum MockRasterSourceError {
     #[snafu(display(
         "A tile has a shape [y: {}, x: {}] which does not match the tiling speciications tile shape (y,x) [y: {}, x: {}].",
@@ -35,6 +37,7 @@ pub enum MockRasterSourceError {
         tile_size_yx.axis_size()[0],
         tile_size_yx.axis_size()[1],
     ))]
+    #[classify(invalid_input)]
     TileSizeDiffersFromTilingSpecification {
         tiling_specification_yx: GridShape2D,
         tile_size_yx: GridShape2D,
@@ -45,6 +48,7 @@ pub enum MockRasterSourceError {
         tile_time.duration_ms(),
         time_dim
     ))]
+    #[classify(invalid_input)]
     InvalidTimeIntervalInRegularDim {
         tile_time: TimeInterval,
         time_dim: RegularTimeDimension,

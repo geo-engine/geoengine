@@ -6,7 +6,8 @@ use crate::contexts::PostgresDb;
 use crate::error::Result;
 use crate::permissions::{
     CannotGrantOwnerPermissionPermissionDbError, CannotRevokeOwnPermissionPermissionDbError,
-    MustBeAdminPermissionDbError, PermissionDeniedPermissionDbError, Role,
+    MustBeAdminPermissionDbError, PermissionDeniedPermissionDbError,
+    ResourceNotFoundPermissionDbError, Role,
 };
 use async_trait::async_trait;
 use snafu::{ResultExt, ensure};
@@ -128,6 +129,26 @@ pub trait TxPermissionDb {
     ) -> Result<Vec<PermissionListing>, PermissionDbError>;
 }
 
+/// Whether `resource` exists: every resource has at least the permission of its owner.
+async fn resource_exists_in_tx(
+    resource: &ResourceId,
+    tx: &tokio_postgres::Transaction<'_>,
+) -> Result<bool, PermissionDbError> {
+    let stmt = tx
+        .prepare(&format!(
+            "SELECT EXISTS(SELECT 1 FROM permissions WHERE {resource_type} = $1);",
+            resource_type = resource.resource_type_name()
+        ))
+        .await
+        .context(PostgresPermissionDbError)?;
+    let exists = tx
+        .query_one(&stmt, &[&resource.uuid()?])
+        .await
+        .context(PostgresPermissionDbError)?
+        .get(0);
+    Ok(exists)
+}
+
 #[async_trait]
 impl<Tls> TxPermissionDb for PostgresDb<Tls>
 where
@@ -214,15 +235,40 @@ where
             .has_permission_in_tx(resource.clone(), permission.clone(), tx)
             .await?;
 
-        ensure!(
-            has_permission,
-            PermissionDeniedPermissionDbError {
+        if has_permission {
+            return Ok(());
+        }
+
+        // Someone who may read the resource knows that it exists, so only the missing permission
+        // is denied.
+        let has_any_permission = permission != Permission::Read
+            && self
+                .has_permission_in_tx(resource.clone(), Permission::Read, tx)
+                .await?;
+        if has_any_permission {
+            return PermissionDeniedPermissionDbError {
                 permission,
                 resource_id: resource,
             }
-        );
+            .fail();
+        }
 
-        Ok(())
+        // Without any permission, a resource that exists is answered like one that does not, so
+        // that the answer does not reveal its existence.
+        // Admins may know of every resource, so they learn whether it exists: every resource has
+        // at least the permission of its owner, so a resource without any permission does not.
+        if self.session.is_admin() && resource_exists_in_tx(&resource, tx).await? {
+            return PermissionDeniedPermissionDbError {
+                permission,
+                resource_id: resource,
+            }
+            .fail();
+        }
+
+        ResourceNotFoundPermissionDbError {
+            resource_id: resource,
+        }
+        .fail()
     }
 
     async fn ensure_admin_in_tx(

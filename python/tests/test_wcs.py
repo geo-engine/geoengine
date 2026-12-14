@@ -1,5 +1,6 @@
 """Tests for WCS calls"""
 
+import json
 import unittest
 from datetime import datetime
 
@@ -9,6 +10,7 @@ import requests_mock
 import xarray as xr
 
 import geoengine as ge
+from tests.util import problem_details
 
 from . import UrllibMocker
 
@@ -289,11 +291,13 @@ class WcsTests(unittest.TestCase):
                 "http://mock-instance/wcs/8df9b0e6-e4b4-586e-90a3-6cf0f08c4e62?version=1.1.1&request=GetCoverage&service=WCS"
                 "&identifier=8df9b0e6-e4b4-586e-90a3-6cf0f08c4e62&boundingbox=-90.0,-180.0,90.0,180.0"
                 "&timesequence=2014-04-01T12%3A00%3A00.000%2B00%3A00&format=image/tiff&store=False&crs=urn:ogc:def:crs:EPSG::4326&resx=-22.5&resy=45.0",
-                json={
-                    "error": "Operator",
-                    "message": "Operator: Could not open gdal dataset for file path "
-                    '"test_data/raster/modis_ndvi/MOD13A2_M_NDVI_2004-04-01.TIFF"',
-                },
+                json=problem_details(
+                    400,
+                    "unknown-band",
+                    "Unknown band",
+                    "Operator error",
+                    ["Unknown band 'nir'"],
+                ),
                 status_code=400,
                 request_headers={"Authorization": "Bearer c4983c3e-9b53-47ae-bda9-382223bd5081"},
             )
@@ -313,9 +317,37 @@ class WcsTests(unittest.TestCase):
 
             self.assertEqual(
                 str(ctx.exception),
-                '{"error": "Operator", "message": "Operator: Could not open gdal dataset for file path '
-                '\\"test_data/raster/modis_ndvi/MOD13A2_M_NDVI_2004-04-01.TIFF\\""}',
+                json.dumps(
+                    problem_details(400, "unknown-band", "Unknown band", "Operator error", ["Unknown band 'nir'"])
+                ),
             )
+
+            # `owslib` raises an `HTTPError` without the body for other statuses
+            m_requests.get(
+                # pylint: disable=line-too-long
+                "http://mock-instance/wcs/8df9b0e6-e4b4-586e-90a3-6cf0f08c4e62?version=1.1.1&request=GetCoverage&service=WCS"
+                "&identifier=8df9b0e6-e4b4-586e-90a3-6cf0f08c4e62&boundingbox=-90.0,-180.0,90.0,180.0"
+                "&timesequence=2014-04-01T12%3A00%3A00.000%2B00%3A00&format=image/tiff&store=False&crs=urn:ogc:def:crs:EPSG::4326&resx=-11.25&resy=22.5",
+                json=problem_details(
+                    404,
+                    "unknown-dataset-name",
+                    "Unknown dataset name",
+                    "Could not create the processor",
+                    ["Dataset name 'ndvi' does not exist or is not accessible"],
+                ),
+                status_code=404,
+                request_headers={"Authorization": "Bearer c4983c3e-9b53-47ae-bda9-382223bd5081"},
+            )
+
+            with self.assertRaises(ge.GeoEngineException) as not_found:
+                processing_graph.get_array(
+                    query,
+                    spatial_resolution=ge.SpatialResolution(360.0 / 16, 180.0 / 16),
+                )
+
+            self.assertEqual(not_found.exception.status, 404)
+            self.assertEqual(not_found.exception.name, "unknown-dataset-name")
+            self.assertEqual(not_found.exception.causes, ["Dataset name 'ndvi' does not exist or is not accessible"])
 
     def test_ndvi_xarray(self):
         with UrllibMocker() as m_urllib:

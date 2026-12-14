@@ -3,6 +3,7 @@ use geodesy::{
     coord::{AngularUnits, CoordinateTuple},
     ctx::Context,
 };
+use geoengine_error::ClassifiedError;
 use snafu::Snafu;
 use strum::IntoStaticStr;
 
@@ -11,10 +12,13 @@ use crate::{
     spatial_reference::{CoordinateProjection, SpatialReference, SpatialReferenceAuthority},
 };
 
-#[derive(Debug, Snafu, IntoStaticStr)]
+#[derive(Debug, Snafu, IntoStaticStr, ClassifiedError)]
 pub enum Error {
+    #[classify(internal)]
     Geodesy { source: geodesy::Error },
+    #[classify(invalid_input)]
     UnknownCrsCode { code: u32 },
+    #[classify(invalid_input)]
     UnknownCrsAuthority { authority: String },
 }
 

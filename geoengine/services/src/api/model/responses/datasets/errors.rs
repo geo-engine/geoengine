@@ -1,54 +1,41 @@
-use crate::api::model::responses::ErrorResponse;
 use crate::error;
-use actix_web::http::StatusCode;
-use actix_web::{HttpResponse, ResponseError};
-use geoengine_datatypes::error::ErrorReport;
+use crate::util::problem::problem_response_error;
+use geoengine_error::ErrorReport;
+use geoengine_error::{Classification, ClassifiedError, ErrorLevel};
+use geoengine_operators::source::GdalProcessPoolError;
+use geoengine_operators::source::gdal_worker_process::process_common::{
+    IpcProcessError, IpcProcessGdalErrorKind,
+};
 use snafu::prelude::*;
 use std::fmt;
 use strum::IntoStaticStr;
 
-#[derive(Snafu, IntoStaticStr)]
+#[derive(Snafu, IntoStaticStr, ClassifiedError)]
 #[snafu(visibility(pub(crate)))]
 #[snafu(context(suffix(false)))] // disables default `Snafu` suffix
 pub enum CreateDatasetError {
-    UploadNotFound {
-        source: error::Error,
-    },
+    #[classify(not_found, caused_by)]
+    UploadNotFound { source: error::Error },
+    #[classify(permission_denied)]
     OnlyAdminsCanCreateDatasetFromVolume,
+    #[classify(invalid_input)]
     AdminsCannotCreateDatasetFromUpload,
-    CannotResolveUploadFilePath {
-        source: error::Error,
-    },
+    #[classify(wrapping)]
+    CannotResolveUploadFilePath { source: error::Error },
     #[snafu(display("Cannot create dataset: {source}"))]
-    CannotCreateDataset {
-        source: error::Error,
-    },
-    JsonValidationFailed {
-        source: error::Error,
-    },
-    DatabaseAccessError {
-        source: error::Error,
-    },
-    CannotAccessConfig {
-        source: error::Error,
-    },
+    #[classify(wrapping)]
+    CannotCreateDataset { source: error::Error },
+    #[classify(invalid_input, caused_by)]
+    JsonValidationFailed { source: error::Error },
+    #[classify(internal, caused_by)]
+    DatabaseAccessError { source: error::Error },
+    #[classify(internal, caused_by)]
+    CannotAccessConfig { source: error::Error },
+    #[classify(not_found)]
     UnknownVolume,
 }
 
-impl ResponseError for CreateDatasetError {
-    fn error_response(&self) -> HttpResponse {
-        HttpResponse::build(self.status_code()).json(ErrorResponse::from(self))
-    }
-
-    fn status_code(&self) -> StatusCode {
-        match self {
-            Self::DatabaseAccessError { .. } | Self::CannotAccessConfig { .. } => {
-                StatusCode::INTERNAL_SERVER_ERROR
-            }
-            _ => StatusCode::BAD_REQUEST,
-        }
-    }
-}
+problem_response_error!(CreateDatasetError);
 
 impl fmt::Debug for CreateDatasetError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -56,22 +43,15 @@ impl fmt::Debug for CreateDatasetError {
     }
 }
 
-#[derive(Snafu, IntoStaticStr)]
+#[derive(Snafu, IntoStaticStr, ClassifiedError)]
 #[snafu(visibility(pub(crate)))]
 #[snafu(context(suffix(false)))] // disables default `Snafu` suffix
 pub enum GetDatasetError {
+    #[classify(wrapping)]
     CannotLoadDataset { source: error::Error },
 }
 
-impl ResponseError for GetDatasetError {
-    fn error_response(&self) -> HttpResponse {
-        HttpResponse::build(self.status_code()).json(ErrorResponse::from(self))
-    }
-
-    fn status_code(&self) -> StatusCode {
-        StatusCode::BAD_REQUEST
-    }
-}
+problem_response_error!(GetDatasetError);
 
 impl fmt::Debug for GetDatasetError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -79,25 +59,20 @@ impl fmt::Debug for GetDatasetError {
     }
 }
 
-#[derive(Snafu, IntoStaticStr)]
+#[derive(Snafu, IntoStaticStr, ClassifiedError)]
+#[classify(strict)]
 #[snafu(visibility(pub(crate)))]
 #[snafu(context(suffix(false)))] // disables default `Snafu` suffix
 pub enum UpdateDatasetError {
     #[snafu(display("Cannot load dataset for update"))]
+    #[classify(wrapping)]
     CannotLoadDatasetForUpdate { source: error::Error },
     #[snafu(display("Cannot update dataset"))]
+    #[classify(wrapping)]
     CannotUpdateDataset { source: error::Error },
 }
 
-impl ResponseError for UpdateDatasetError {
-    fn error_response(&self) -> HttpResponse {
-        HttpResponse::build(self.status_code()).json(ErrorResponse::from(self))
-    }
-
-    fn status_code(&self) -> StatusCode {
-        StatusCode::BAD_REQUEST
-    }
-}
+problem_response_error!(UpdateDatasetError);
 
 impl fmt::Debug for UpdateDatasetError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -105,51 +80,55 @@ impl fmt::Debug for UpdateDatasetError {
     }
 }
 
-#[derive(Snafu, IntoStaticStr)]
+#[derive(Snafu, IntoStaticStr, ClassifiedError)]
 #[snafu(visibility(pub(crate)))]
 #[snafu(context(suffix(false)))] // disables default `Snafu` suffix
 pub enum AddDatasetTilesError {
     #[snafu(display("Cannot load dataset for adding tiles"))]
-    CannotLoadDatasetForAddingTiles {
-        source: error::Error,
-    },
+    #[classify(wrapping)]
+    CannotLoadDatasetForAddingTiles { source: error::Error },
     #[snafu(display("Cannot add tiles to dataset: {source}"))]
-    CannotAddTilesToDataset {
-        source: error::Error,
-    },
+    #[classify(wrapping)]
+    CannotAddTilesToDataset { source: error::Error },
     #[snafu(display("Cannot add tiles to dataset that is not a GdalMultiBand"))]
+    #[classify(invalid_input)]
     DatasetIsNotGdalMultiBand,
     #[snafu(display("Tile file path does not exist: {file_path}"))]
+    #[classify(invalid_input)]
     TileFilePathDoesNotExist {
         file_path: String,
         absolute_path: String,
     },
+    #[classify(internal)]
     DatasetIsMissingDataPath,
-    TileFilePathNotRelative {
-        file_path: String,
-    },
-    TileFileMustBeExternalPath {
-        file_path: String,
-    },
+    #[classify(invalid_input)]
+    TileFilePathNotRelative { file_path: String },
+    #[classify(invalid_input)]
+    TileFileMustBeExternalPath { file_path: String },
+    #[classify(with = tile_file_classification)]
     CannotOpenTileFile {
         source: geoengine_operators::source::GdalProcessPoolError,
         file_path: String,
     },
+    #[classify(invalid_input)]
     TileFileDataTypeMismatch {
         expected: geoengine_datatypes::raster::RasterDataType,
         found: geoengine_datatypes::raster::RasterDataType,
         file_path: String,
     },
+    #[classify(invalid_input)]
     TileFileSpatialReferenceMismatch {
         expected: geoengine_datatypes::spatial_reference::SpatialReferenceOption,
         found: geoengine_datatypes::spatial_reference::SpatialReferenceOption,
         file_path: String,
     },
+    #[classify(invalid_input)]
     TileFileBandDoesNotExist {
         band_count: u32,
         found: u32,
         file_path: String,
     },
+    #[classify(invalid_input)]
     TileFileGeoTransformMismatch {
         expected: geoengine_datatypes::raster::GeoTransform,
         found: geoengine_datatypes::raster::GeoTransform,
@@ -158,21 +137,46 @@ pub enum AddDatasetTilesError {
     #[snafu(display(
         "Tile file {file_path} has no overview level {overview_level}, but the dataset declares it"
     ))]
+    #[classify(invalid_input)]
     TileFileMissingOverviewLevel {
         overview_level: u32,
         file_path: String,
     },
 }
 
-impl ResponseError for AddDatasetTilesError {
-    fn error_response(&self) -> HttpResponse {
-        HttpResponse::build(self.status_code()).json(ErrorResponse::from(self))
-    }
-
-    fn status_code(&self) -> StatusCode {
-        StatusCode::BAD_REQUEST
+/// A tile file that cannot be opened is invalid input if the file is to blame (see
+/// [`is_bad_tile_file`]), and a failure of the worker pool otherwise.
+fn tile_file_classification(source: &GdalProcessPoolError) -> ErrorLevel<'_> {
+    if is_bad_tile_file(source) {
+        Classification::invalid_input().caused_by(source)
+    } else {
+        ErrorLevel::wrapping(source)
     }
 }
+
+/// Whether the GDAL worker could not open a tile file because the file is missing, not
+/// accessible or not a valid dataset, which the request is to blame for, in contrast to a failure
+/// of the worker pool itself.
+fn is_bad_tile_file(error: &GdalProcessPoolError) -> bool {
+    match error {
+        GdalProcessPoolError::IpcProcessError { source } => {
+            source.is_file_not_found()
+                || matches!(
+                    source,
+                    IpcProcessError::GdalError {
+                        kind: IpcProcessGdalErrorKind::AccessDenied
+                            | IpcProcessGdalErrorKind::InvalidDataset,
+                        ..
+                    }
+                )
+        }
+        GdalProcessPoolError::IpcError { .. }
+        | GdalProcessPoolError::WorkerPanic
+        | GdalProcessPoolError::CacheClearTimeout => false,
+    }
+}
+
+problem_response_error!(AddDatasetTilesError);
 
 impl fmt::Debug for AddDatasetTilesError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {

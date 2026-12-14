@@ -2,6 +2,7 @@ use crate::{
     dataset::{SYSTEM_NAMESPACE, is_invalid_name_char},
     raster::{GridShape2D, GridSize},
 };
+use geoengine_error::ClassifiedError;
 use postgres_types::{FromSql, ToSql};
 use serde::{Deserialize, Serialize, de::Visitor};
 use snafu::Snafu;
@@ -16,15 +17,19 @@ pub struct MlModelName {
     pub name: String,
 }
 
-#[derive(Snafu, IntoStaticStr, Debug)]
+#[derive(Snafu, IntoStaticStr, Debug, ClassifiedError)]
+#[classify(strict)]
 #[snafu(visibility(pub(crate)))]
 #[snafu(context(suffix(false)))] // disables default `Snafu` suffix
 pub enum MlModelNameError {
     #[snafu(display("MlModelName is empty"))]
+    #[classify(invalid_input)]
     IsEmpty,
     #[snafu(display("invalid character '{invalid_char}' in named model"))]
+    #[classify(invalid_input)]
     InvalidCharacter { invalid_char: String },
     #[snafu(display("ml model name must consist of at most two parts"))]
+    #[classify(invalid_input)]
     TooManyParts,
 }
 

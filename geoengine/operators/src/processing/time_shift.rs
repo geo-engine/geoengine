@@ -16,7 +16,7 @@ use futures::stream::BoxStream;
 use geoengine_datatypes::collections::{
     FeatureCollection, FeatureCollectionInfos, FeatureCollectionModifications,
 };
-use geoengine_datatypes::error::{BoxedResultExt, ErrorSource};
+use geoengine_datatypes::error::BoxedResultExt;
 use geoengine_datatypes::primitives::{
     ColumnSelection, Duration, Geometry, RasterQueryRectangle, SpatialResolution, TimeGranularity,
     TimeInstance, TimeInterval,
@@ -24,6 +24,8 @@ use geoengine_datatypes::primitives::{
 use geoengine_datatypes::primitives::{TimeStep, VectorQueryRectangle};
 use geoengine_datatypes::raster::{Pixel, RasterTile2D};
 use geoengine_datatypes::util::arrow::ArrowTyped;
+use geoengine_error::ClassifiedError;
+use geoengine_error::ErrorSource;
 use serde::{Deserialize, Serialize};
 use snafu::Snafu;
 
@@ -149,20 +151,25 @@ impl TimeShiftOperation for AbsoluteShift {
     }
 }
 
-#[derive(Debug, Snafu)]
+#[derive(Debug, Snafu, ClassifiedError)]
+#[classify(strict)]
 #[snafu(visibility(pub(crate)), context(suffix(false)), module(error))]
 pub enum TimeShiftError {
     #[snafu(display("Output type must match the type of the source"))]
+    #[classify(internal)]
     UnmatchedOutput,
     #[snafu(display("Shifting the time led to an overflowing time interval"))]
+    #[classify(invalid_input, caused_by, recover(geoengine_datatypes::error::Error))]
     TimeOverflow { source: Box<dyn ErrorSource> },
     #[snafu(display("Shifting the time to a faulty time interval: {t1} / {t2}"))]
+    #[classify(invalid_input, caused_by, recover(geoengine_datatypes::error::Error))]
     FaultyTimeInterval {
         source: Box<dyn ErrorSource>,
         t1: TimeInstance,
         t2: TimeInstance,
     },
     #[snafu(display("Modifying the timestamps of the feature collection failed"))]
+    #[classify(internal, caused_by, recover(geoengine_datatypes::error::Error))]
     FeatureCollectionTimeModification { source: Box<dyn ErrorSource> },
 }
 

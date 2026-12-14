@@ -34,6 +34,8 @@ export interface Homepage {
  */
 export interface Delays {
     readonly DEBOUNCE: number;
+    /** How long an error notification that offers to copy its request id stays open, so that there is time to copy it */
+    readonly REPORTABLE_ERROR_NOTIFICATION: number;
 }
 
 interface Plots {
@@ -50,6 +52,7 @@ export const DEFAULT_COMMON_CONFIG: CommonConfigStructure = {
     },
     DELAYS: {
         DEBOUNCE: 400,
+        REPORTABLE_ERROR_NOTIFICATION: 15000,
     },
     PLOTS: {
         THEME: 'excel',
