@@ -25,7 +25,7 @@
 use super::level_read_advise;
 use super::level_sources::LevelSources;
 use crate::cache::new_raster_cache::{
-    BlockKey, BlockReadMode, NewRasterCacheEnum, SupportedRasterDataType,
+    BlockKey, BlockReadMode, NewRasterCacheEnum, SupportedRasterDataType, UnitKey,
 };
 use crate::engine::QueryContext;
 use crate::source::gdal_worker_process::process_common::{GdalReadAdvise, GdalReadWindow};
@@ -473,7 +473,10 @@ impl BlockIo {
         let this = self.clone();
         let name = file_name(params);
         let (params, file_id, level_window) = (params.clone(), file.clone(), *level_window);
-        let unit_key = block_key::<T>(file, &level_window, level_window.unit_of(piece));
+        let unit_key = UnitKey {
+            unit: block_key::<T>(file, &level_window, level_window.unit_of(piece)),
+            unit_size: level_window.block_size,
+        };
         let unit = self
             .cache
             .block_reads()
@@ -807,6 +810,7 @@ fn block_key<T: Pixel>(file: &Arc<str>, level_window: &LevelWindow, block: [usiz
         file: file.clone(),
         factor: level_window.factor,
         block,
+        piece_size: level_window.piece_size,
         data_type: T::TYPE,
     }
 }
