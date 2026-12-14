@@ -47,7 +47,7 @@ use geoengine_raster_reader::{
     ReadStats, to_usize,
 };
 pub use geoengine_raster_reader::{
-    ByteSourceConfig, Fetch, HeaderLimits, RasterStoreConfig, Retries,
+    ByteSourceConfig, Fetch, HeaderLimits, PacePer, RasterStoreConfig, Retries,
 };
 use num::FromPrimitive;
 use serde::Deserialize;
@@ -694,6 +694,7 @@ mod tests {
                     max_request_size: 16 * MIB,
                     cache_size: 100 * MIB,
                     connections_per_host: NonZeroUsize::new(8).unwrap(),
+                    pace_per: PacePer::Credentials,
                     max_bytes_in_flight: 256 * MIB,
                     max_bytes_per_read: 256 * MIB,
                     version_check: Duration::from_secs(60),

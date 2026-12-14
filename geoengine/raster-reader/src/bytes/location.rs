@@ -176,6 +176,16 @@ impl Location {
         self.store.kind == StoreKind::Local
     }
 
+    /// Who requests to this file are made as: the access key id of its options, empty without one
+    /// or for unsigned requests. Never the secret; not to be logged either, it names an account.
+    pub(crate) fn credential_id(&self) -> &str {
+        let options = &self.store.options;
+        if options.skip_signature {
+            return "";
+        }
+        options.access_key_id.as_deref().unwrap_or_default()
+    }
+
     /// The host requests to this file go to, as `scheme://host[:port]`; `s3://bucket` for S3
     /// without an endpoint; empty for a local file.
     pub fn host(&self) -> String {

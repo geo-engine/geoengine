@@ -38,8 +38,11 @@ pub struct ByteSourceConfig {
     pub max_request_size: u64,
     /// The size of the chunk cache in bytes.
     pub cache_size: u64,
-    /// Requests to one host at the same time, e.g. a provider's connection limit.
+    /// Requests to one endpoint at the same time, e.g. a provider's connection limit; all its
+    /// access keys share them.
     pub connections_per_host: NonZeroUsize,
+    /// Which requests are paced together after a rate limit.
+    pub pace_per: PacePer,
     /// Bytes of all requests under way together; requests beyond it wait.
     pub max_bytes_in_flight: u64,
     /// The most one read may ask for.
@@ -61,6 +64,7 @@ impl Default for ByteSourceConfig {
             max_request_size: 16 * MIB,
             cache_size: 2048 * MIB,
             connections_per_host: NonZeroUsize::new(8).unwrap(),
+            pace_per: PacePer::Credentials,
             max_bytes_in_flight: 256 * MIB,
             max_bytes_per_read: 256 * MIB,
             version_check: Duration::from_secs(60),
@@ -72,6 +76,17 @@ impl Default for ByteSourceConfig {
             },
         }
     }
+}
+
+/// Which requests to an endpoint a rate limit paces together.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PacePer {
+    /// those of one access key, for providers that count rate limits per key: one key's rate limit
+    /// does not slow the reads of the others
+    Credentials,
+    /// those of all keys, for providers that count per client or address: paced per key, the
+    /// requests of all keys would go into one limit
+    Endpoint,
 }
 
 /// What a format fetches of its files; each format knows how it reads.
@@ -198,9 +213,13 @@ pub struct ByteSource {
     chunks: moka::future::Cache<ChunkKey, Bytes>,
     versions: moka::future::Cache<Location, Arc<FileVersion>>,
     in_flight: Arc<Downloads>,
-    // shortcut: one entry per host, never removed; bound it (a moka cache with `time_to_idle`, its
-    // stores looking their host up by key) when datasets of many hosts are common
-    hosts: DashMap<String, Arc<Host>>,
+    // shortcut: one entry per endpoint and per host, never removed; bound them (a moka cache with
+    // `time_to_idle`, its stores looking their host up by key) when datasets of many hosts are
+    // common
+    /// the connections of each endpoint, which all its hosts share
+    connections: DashMap<String, Arc<Semaphore>>,
+    /// by endpoint and the credentials paced on their own ([`PacePer`])
+    hosts: DashMap<(String, String), Arc<Host>>,
     /// in KiB, as permits are counted in `u32`
     bytes_in_flight: Arc<Semaphore>,
     /// all permits of `bytes_in_flight`: a request asks for at most these
@@ -239,6 +258,7 @@ impl ByteSource {
                 .time_to_live(config.version_check)
                 .build(),
             in_flight: Arc::default(),
+            connections: DashMap::default(),
             hosts: DashMap::default(),
             bytes_in_flight: Arc::new(Semaphore::new(budget_kib as usize)),
             budget_kib,
@@ -671,20 +691,27 @@ impl ByteSource {
         (download, new)
     }
 
+    /// The host of `location`: its endpoint as its credentials reach it, or as all do.
     fn host(&self, location: &Location) -> Arc<Host> {
+        let endpoint = location.host();
+        let connections = self
+            .connections
+            .entry(endpoint.clone())
+            .or_insert_with(|| Arc::new(Semaphore::new(self.config.connections_per_host.get())))
+            .clone();
+        let credentials = match self.config.pace_per {
+            PacePer::Credentials => location.credential_id().to_owned(),
+            PacePer::Endpoint => String::new(),
+        };
         self.hosts
-            .entry(location.host())
-            .or_insert_with(|| {
-                Arc::new(Host::new(
-                    self.config.connections_per_host.get(),
-                    self.config.retries,
-                ))
-            })
+            .entry((endpoint, credentials))
+            .or_insert_with(|| Arc::new(Host::new(connections, self.config.retries)))
             .clone()
     }
 
     /// The rate limits of the host of `location` from now on (HTTP 429 or 503 answers to
-    /// requests of any read): the value is the last one. Its requests are sent again after a
+    /// requests of any read with its credentials, or with any if they are paced per endpoint):
+    /// the value is the last one. Its requests are sent again after a
     /// pause, so a read of the host takes longer meanwhile.
     pub fn rate_limits(
         &self,

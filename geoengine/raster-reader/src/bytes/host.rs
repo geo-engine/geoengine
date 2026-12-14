@@ -22,6 +22,15 @@
 //!   by the rules above, which guess its rate.
 //!
 //! Each rate limit is published, so that a reader can tell its users why a read takes long.
+//!
+//! A [`Host`] is an endpoint as one access key reaches it ([`PacePer::Credentials`]), or as all
+//! keys do ([`PacePer::Endpoint`]): its pace is its own. Its connections are those of the
+//! endpoint, which all its keys share: whether a provider counts connections per key or per
+//! client is not known, and a limit per key would let each key open as many connections as the
+//! whole endpoint allows.
+//!
+//! [`PacePer::Credentials`]: super::PacePer::Credentials
+//! [`PacePer::Endpoint`]: super::PacePer::Endpoint
 
 use super::stores::Retries;
 use crate::error::{Error, Result};
@@ -44,9 +53,10 @@ pub struct RateLimited {
     pub retry_in: Duration,
 }
 
-/// A host of requests.
+/// A host of requests: an endpoint as one access key, or all, reach it.
 #[derive(Debug)]
 pub(super) struct Host {
+    /// those of the endpoint, shared with its other hosts
     connections: Arc<Semaphore>,
     retries: Retries,
     rate_limit: watch::Sender<Option<RateLimited>>,
@@ -174,9 +184,10 @@ pub(super) enum NoTurn {
 }
 
 impl Host {
-    pub fn new(connections: usize, retries: Retries) -> Self {
+    /// A host whose requests take `connections`, those of its endpoint.
+    pub fn new(connections: Arc<Semaphore>, retries: Retries) -> Self {
         Self {
-            connections: Arc::new(Semaphore::new(connections)),
+            connections,
             retries,
             rate_limit: watch::Sender::new(None),
             pace: Mutex::default(),
@@ -325,7 +336,7 @@ mod tests {
 
     /// A host with a first pause of `pause_ms`, paced as after a rate limit.
     fn paced(pause_ms: u64) -> Arc<Host> {
-        let host = Host::new(8, retries(pause_ms));
+        let host = Host::new(Arc::new(Semaphore::new(8)), retries(pause_ms));
         host.limit_for_tests();
         Arc::new(host)
     }
@@ -431,7 +442,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn it_paces_a_host_that_says_to_wait_no_time() {
-        let host = Host::new(8, retries(100));
+        let host = Host::new(Arc::new(Semaphore::new(8)), retries(100));
         let mut sent = 0;
         let started = Instant::now();
         let result: Result<()> = host

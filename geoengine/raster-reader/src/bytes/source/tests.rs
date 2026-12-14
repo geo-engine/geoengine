@@ -18,6 +18,7 @@ fn config() -> ByteSourceConfig {
         max_request_size: 64 * KIB,
         cache_size: 1024 * KIB,
         connections_per_host: NonZeroUsize::new(8).unwrap(),
+        pace_per: PacePer::Credentials,
         max_bytes_in_flight: 1024 * KIB,
         max_bytes_per_read: 1024 * KIB,
         version_check: Duration::from_secs(60),
@@ -812,6 +813,82 @@ async fn it_takes_no_turn_for_a_download_nobody_waits_for_after_a_rate_limit() {
     assert!(took < Duration::from_millis(450), "{took:?}");
     tokio::time::sleep(Duration::from_millis(400)).await;
     assert_eq!(sent() - before, 1, "only the live read's request");
+}
+
+/// `file` at `server` with the access key `key`, which tells the pacing of datasets apart. A web
+/// server takes no keys; they only name who the requests are made as.
+fn location_as(server: &RangeServer, file: &str, key: &str) -> Location {
+    Location::parse(
+        &server.url(file),
+        StoreOptions {
+            allow_http: true,
+            access_key_id: Some(key.to_owned()),
+            ..StoreOptions::default()
+        },
+    )
+    .unwrap()
+}
+
+/// The time a read with the key `two` takes right after a rate limit of the key `one` of the same
+/// endpoint, with a pause of a second.
+async fn read_after_a_rate_limit_of_another_key(pace_per: PacePer) -> Duration {
+    let (_dir, server, _) = serve(Duration::ZERO);
+    let mut config = config();
+    config.retries.rate_limit_pause = Duration::from_secs(1);
+    config.pace_per = pace_per;
+    let source = ByteSource::new(config);
+    let one = location_as(&server, "a.bin", "one");
+    source.open(&one, FETCH).await.unwrap();
+    let file = source
+        .open(&location_as(&server, "a.bin", "two"), FETCH)
+        .await
+        .unwrap();
+    source.host(&one).limit_for_tests();
+    let started = Instant::now();
+    source.read(&file, &[40 * KIB..41 * KIB]).await.unwrap();
+    started.elapsed()
+}
+
+/// A rate limit of one access key paces only the requests made with it: a read with another key
+/// of the same endpoint is sent at once.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn it_paces_the_requests_of_one_key_without_slowing_another() {
+    let took = read_after_a_rate_limit_of_another_key(PacePer::Credentials).await;
+    assert!(took < Duration::from_millis(500), "{took:?}");
+}
+
+/// Paced per endpoint, a rate limit of one key paces the requests of all keys.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn it_paces_all_keys_of_an_endpoint_together_when_set_so() {
+    let took = read_after_a_rate_limit_of_another_key(PacePer::Endpoint).await;
+    assert!(took >= Duration::from_millis(900), "{took:?}");
+}
+
+/// The keys of an endpoint share its connections, whichever way they are paced.
+#[tokio::test]
+async fn it_shares_the_connection_limit_of_an_endpoint_between_keys() {
+    let (_dir, server, _) = serve(Duration::from_millis(200));
+    let source = ByteSource::new(ByteSourceConfig {
+        connections_per_host: NonZeroUsize::new(2).unwrap(),
+        ..config()
+    });
+    let mut files = Vec::new();
+    for key in ["one", "two"] {
+        let location = location_as(&server, "a.bin", key);
+        files.push(source.open(&location, FETCH).await.unwrap());
+    }
+    server.reset();
+    // two requests of each key at once
+    let reads = files.iter().flat_map(|file| {
+        let source = &source;
+        (1..=2_u64)
+            .map(move |i| async move { source.read(file, &[i * 8 * KIB..i * 8 * KIB + 100]).await })
+    });
+    for read in futures::future::join_all(reads).await {
+        read.unwrap();
+    }
+    assert_eq!(requests(&server), 4);
+    assert_eq!(server.peak_concurrent_requests(), 2);
 }
 
 /// A request that stays rate limited fails once its time is over, as a rate limit. This also

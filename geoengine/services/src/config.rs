@@ -13,7 +13,7 @@ use geoengine_operators::cache::new_raster_cache::{
 use geoengine_operators::processing::ExpressionCacheConfig;
 use geoengine_operators::source::native_read::{
     self, ByteSourceConfig, Fetch, HeaderLimits, Jp2Decoding, NativeFormat, NativeReaderConfig,
-    RasterStoreConfig, Retries,
+    PacePer, RasterStoreConfig, Retries,
 };
 use geoengine_operators::util::WarpMethods;
 use geoengine_operators::util::raster_stream_to_geotiff::GdalCompressionNumThreads;
@@ -906,6 +906,8 @@ pub struct NativeReaderCache {
 pub struct NativeReaderRequests {
     /// requests to one host at the same time, e.g. a provider's connection limit
     pub connections_per_host: NonZeroUsize,
+    /// which requests to an endpoint a rate limit paces together
+    pub pace_per: PaceRequestsPer,
     /// missing ranges closer than this are fetched with one request
     pub merge_gap_kb: u64,
     /// the most one request asks for
@@ -918,6 +920,16 @@ pub struct NativeReaderRequests {
     pub rate_limit_retry_seconds: u64,
     /// the first pause of a rate limited request
     pub rate_limit_pause_ms: u64,
+}
+
+/// Which requests to an endpoint a rate limit paces together (`requests.pace_per`).
+#[derive(Debug, Deserialize, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum PaceRequestsPer {
+    /// those of one access key
+    Credentials,
+    /// those of all keys
+    Endpoint,
 }
 
 /// What bounds the reader's memory (`[raster.native_reader.limits]`).
@@ -1053,6 +1065,10 @@ impl NativeRasterReader {
                     max_request_size: self.requests.max_size_in_mb * MB,
                     cache_size: self.cache.size_in_mb * MB,
                     connections_per_host: self.requests.connections_per_host,
+                    pace_per: match self.requests.pace_per {
+                        PaceRequestsPer::Credentials => PacePer::Credentials,
+                        PaceRequestsPer::Endpoint => PacePer::Endpoint,
+                    },
                     max_bytes_in_flight: self.limits.max_download_mb * MB,
                     max_bytes_per_read: self.limits.max_read_mb * MB,
                     version_check: Duration::from_secs(self.cache.version_check_seconds),
@@ -1483,6 +1499,34 @@ mod tests {
         assert_eq!(reader.jp2.decoded_cache_mb, 64);
         assert_eq!(reader.cog.decoded_cache_mb, 64);
         assert_eq!(reader.cog.fetch_kb, 256);
+    }
+
+    /// The native reader paces per credentials by default, per endpoint if set so.
+    #[test]
+    fn it_reads_how_the_native_reader_paces_rate_limited_requests() {
+        let pace_per = |env: Option<&str>| {
+            let variables = env.map(|value| {
+                [(
+                    "GEOENGINE__RASTER__NATIVE_READER__REQUESTS__PACE_PER".to_string(),
+                    value.to_string(),
+                )]
+                .into_iter()
+                .collect()
+            });
+            let config = Config::builder()
+                .add_source(default_settings())
+                .add_source(
+                    Environment::with_prefix("geoengine")
+                        .separator("__")
+                        .source(variables),
+                )
+                .build()
+                .unwrap();
+            let reader: NativeRasterReader = config.get(NativeRasterReader::KEY).unwrap();
+            reader.requests.pace_per
+        };
+        assert_eq!(pace_per(None), PaceRequestsPer::Credentials);
+        assert_eq!(pace_per(Some("endpoint")), PaceRequestsPer::Endpoint);
     }
 
     /// The worker config from `Settings-default.toml`, a `Settings.toml` with `local`, and the
