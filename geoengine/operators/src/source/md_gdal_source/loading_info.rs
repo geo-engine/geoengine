@@ -158,10 +158,6 @@ impl MdFileTimes {
 /// step reproduces them exactly, `Irregular` otherwise. Bounds always span the whole axis,
 /// from the first slice's start to the last slice's end.
 fn time_descriptor_for(intervals: &[TimeInterval]) -> TimeDescriptor {
-    if let Some(descriptor) = regular_descriptor(intervals) {
-        return descriptor;
-    }
-
     let bounds = TimeInterval::new(
         intervals
             .first()
@@ -172,13 +168,14 @@ fn time_descriptor_for(intervals: &[TimeInterval]) -> TimeDescriptor {
     )
     .ok();
 
-    TimeDescriptor::new_irregular(bounds)
+    bounds
+        .and_then(|bounds| regular_descriptor(intervals, bounds))
+        .unwrap_or_else(|| TimeDescriptor::new_irregular(bounds))
 }
 
-/// The regular descriptor that reproduces `intervals` exactly, if there is one.
-fn regular_descriptor(intervals: &[TimeInterval]) -> Option<TimeDescriptor> {
-    let (first, last) = (intervals.first()?, intervals.last()?);
-    let bounds = TimeInterval::new(first.start(), last.end()).ok()?;
+/// The regular descriptor with `bounds` that reproduces `intervals` exactly, if there is one.
+fn regular_descriptor(intervals: &[TimeInterval], bounds: TimeInterval) -> Option<TimeDescriptor> {
+    let first = intervals.first()?;
     let step = time_step_of_ms(first.duration_ms())?;
     let regular = RegularTimeDimension::new(first.start(), step);
 
