@@ -326,6 +326,18 @@ impl StacMultiBandMetaData {
     ) -> geoengine_operators::util::Result<
         BoxStream<'static, geoengine_operators::util::Result<TimeInterval>>,
     > {
+        // A caller that cannot delegate makes no search, so it must not read what other accounts
+        // found either.
+        if self
+            .client
+            .access
+            .as_ref()
+            .is_some_and(|access| matches!(access.mode, super::delegation::AccessMode::Unavailable))
+        {
+            return Err(geoengine_operators::error::Error::LoadingInfo {
+                source: Box::new(crate::error::Error::StacDelegationUnavailable),
+            });
+        }
         let time = stac_query_time_interval(time, self.time_dimension)?;
         let metadata = self.clone();
         Ok(futures::stream::try_unfold(Some(time), move |rest| {
@@ -472,7 +484,7 @@ impl StacMultiBandMetaData {
                             metadata.dataset.clone(),
                             cell,
                             step,
-                            metadata.cache_scope(),
+                            metadata.search_account(),
                             listener,
                             move |listener| async move {
                                 metadata.search_bbox(url, bbox, step, &listener).await
@@ -518,13 +530,15 @@ impl StacMultiBandMetaData {
         ))
     }
 
-    /// The credential scope that cached searches of this caller are kept under, so callers
-    /// with different delegated access do not share them.
-    fn cache_scope(&self) -> Option<uuid::Uuid> {
+    /// The upstream account of this caller's searches, `None` without delegation. Completed
+    /// searches are cached for every caller, but only callers of the same account share a running
+    /// search, and an empty result of a delegated account is not cached, see
+    /// [`StacQueryCache::get_or_fetch`].
+    fn search_account(&self) -> Option<uuid::Uuid> {
         self.client
             .access
             .as_ref()
-            .map(super::delegation::ProviderAccess::scope)
+            .map(super::delegation::ProviderAccess::upstream_account)
     }
 
     fn items_url(&self) -> geoengine_operators::util::Result<Url> {
@@ -700,10 +714,7 @@ impl StacMultiBandMetaData {
         for step in time_steps {
             let mut step_has_data = false;
             for (cell, _) in cell_bboxes {
-                let files = self
-                    .query_cache
-                    .get(dataset_id, self.cache_scope(), *cell, *step)
-                    .await?;
+                let files = self.query_cache.get(dataset_id, *cell, *step).await?;
                 // the files of this step, matched like in `files_per_step`
                 step_has_data |= files.iter().any(|file| {
                     file.file.time == *step
@@ -750,7 +761,7 @@ impl StacMultiBandMetaData {
             .query_cache
             .get_or_aggregate(
                 dataset_id,
-                self.cache_scope(),
+                self.search_account(),
                 view_bbox,
                 chunk,
                 self.intervals_with_items(items_url, regular.step, chunk, view_bbox),
@@ -813,23 +824,18 @@ impl StacMultiBandMetaData {
         intervals_with_items: &[TimeInterval],
         cell_bboxes: &[(GridIdx2D, BoundingBox2D)],
     ) {
+        // the cache is shared by all accounts, and another account may see items there
+        if self.search_account().is_some() {
+            return;
+        }
         for step in steps
             .iter()
             .filter(|step| !step_has_items(**step, intervals_with_items))
         {
             for (cell, _) in cell_bboxes {
-                if !self
-                    .query_cache
-                    .contains(dataset_id, self.cache_scope(), *cell, *step)
-                {
+                if !self.query_cache.contains(dataset_id, *cell, *step) {
                     self.query_cache
-                        .insert(
-                            self.dataset.clone(),
-                            self.cache_scope(),
-                            *cell,
-                            *step,
-                            Vec::new(),
-                        )
+                        .insert(self.dataset.clone(), *cell, *step, Vec::new())
                         .await;
                 }
             }
@@ -887,11 +893,7 @@ impl StacMultiBandMetaData {
         let dataset_id = self.query_cache.dataset_id(self.dataset.clone());
         let mut known = KnownSteps::new();
         for (step, (cell, _)) in time_steps.iter().cartesian_product(cell_bboxes) {
-            if let Some(files) = self
-                .query_cache
-                .get(dataset_id, self.cache_scope(), *cell, *step)
-                .await
-            {
+            if let Some(files) = self.query_cache.get(dataset_id, *cell, *step).await {
                 known.insert((*cell, *step), files);
             }
         }
@@ -1001,7 +1003,7 @@ impl StacMultiBandMetaData {
                 let metadata = self.clone();
                 let url = items_url.clone();
                 let cache = self.query_cache.clone();
-                let scope = self.cache_scope();
+                let account = self.search_account();
                 async move {
                     if single_step {
                         // The span is the step itself, so the normal step entry is the shared search.
@@ -1011,7 +1013,7 @@ impl StacMultiBandMetaData {
                                 metadata.dataset.clone(),
                                 cell,
                                 span,
-                                scope,
+                                account,
                                 noop_read_status_listener(),
                                 move |listener| async move {
                                     metadata.search_bbox(url, bbox, span, &listener).await
@@ -1028,7 +1030,7 @@ impl StacMultiBandMetaData {
                             metadata.dataset.clone(),
                             cell,
                             span,
-                            scope,
+                            account,
                             noop_read_status_listener(),
                             move |listener| async move {
                                 let files =
@@ -1036,15 +1038,13 @@ impl StacMultiBandMetaData {
                                 for (step, step_files) in
                                     files_per_step(time_dimension, span, &files)?
                                 {
+                                    // like an empty search of a delegated account, see `get_or_fetch`
+                                    if account.is_some() && step_files.is_empty() {
+                                        continue;
+                                    }
                                     metadata
                                         .query_cache
-                                        .insert(
-                                            metadata.dataset.clone(),
-                                            scope,
-                                            cell,
-                                            step,
-                                            step_files,
-                                        )
+                                        .insert(metadata.dataset.clone(), cell, step, step_files)
                                         .await;
                                 }
                                 Ok(files)
@@ -1052,7 +1052,7 @@ impl StacMultiBandMetaData {
                         )
                         .await;
                     // Only the step entries count: a stale marker must not hide evicted steps.
-                    cache.remove(dataset_id, scope, cell, span).await;
+                    cache.remove(dataset_id, cell, span).await;
                     let files = result?;
                     files_per_step(time_dimension, span, &files)
                         .map_err(Arc::new)
@@ -4968,6 +4968,89 @@ mod grid_request_tests {
             .unwrap();
         assert_file(&info, 0., "found");
         assert_eq!(starts.lock().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn it_keeps_no_empty_result_of_a_delegated_provider_for_other_callers() {
+        let server = Server::run();
+        expect_aggregation(
+            &server,
+            "2025-12-08T00:00:00.000Z/2026-01-06T23:59:59.999999Z",
+            &["2026-01-03T00:00:00.000Z"],
+        );
+        // the day with items is searched once and then shared
+        let starts = new_starts();
+        expect_search_at(
+            &server,
+            "0.00000,0.00000,1.00000,1.00000",
+            "2026-01-03T00:00:00.000Z/2026-01-03T23:59:59.999999Z",
+            vec![item("found", 0.)],
+            Duration::ZERO,
+            starts.clone(),
+        );
+        // the day without items is neither seeded from the aggregation nor kept after its search
+        server.expect(
+            Expectation::matching(all_of![
+                request::method_path("GET", "/collections/test/items"),
+                request::query(url_decoded(contains((
+                    "datetime",
+                    "2026-01-04T00:00:00.000Z/2026-01-04T23:59:59.999999Z".to_owned()
+                )))),
+            ])
+            .times(2)
+            .respond_with(responders::json_encoded(collection(&[], None))),
+        );
+        let mut provider = provider(
+            &server,
+            1024 * 1024,
+            StacGrid {
+                target_number_of_cells: 64_800,
+            },
+        );
+        let policy = serde_json::from_value(json!({
+            "issuer": "https://issuer.example/",
+            "stac_origin": server.url_str("/"),
+            "ted_credentials_url": "https://ted.example/api/v1/credentials",
+            "s3_endpoint": "https://storage.example/",
+            "s3_buckets": ["data"],
+            "duration_seconds": 3600,
+        }))
+        .unwrap();
+        provider.client.access = Some(super::super::delegation::ProviderAccess {
+            policy: Arc::new(policy),
+            mode: super::super::delegation::AccessMode::Service,
+        });
+        let meta = metadata(&provider, 0).await;
+
+        meta.first_availability(bounds(0., 1.), window(3, 5))
+            .await
+            .unwrap();
+        for _ in 0..2 {
+            let info = meta
+                .first_part(query(bounds(0.1, 0.4), interval(4)))
+                .await
+                .unwrap();
+            assert_eq!(info.tile_files(interval(4), tile(0.), 0).len(), 0);
+            let info = meta
+                .first_part(query(bounds(0.1, 0.4), interval(3)))
+                .await
+                .unwrap();
+            assert_file(&info, 0., "found");
+        }
+        assert_eq!(starts.lock().unwrap().len(), 1);
+
+        // a caller that cannot delegate reads nothing that others found
+        let mut unavailable = provider.clone();
+        if let Some(access) = &mut unavailable.client.access {
+            access.mode = super::super::delegation::AccessMode::Unavailable;
+        }
+        assert!(
+            metadata(&unavailable, 0)
+                .await
+                .first_part(query(bounds(0.1, 0.4), interval(3)))
+                .await
+                .is_err()
+        );
     }
 
     #[tokio::test]

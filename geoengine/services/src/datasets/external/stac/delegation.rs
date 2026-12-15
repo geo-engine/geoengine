@@ -184,12 +184,20 @@ impl ProviderAccess {
         Ok(())
     }
 
-    pub fn scope(&self) -> uuid::Uuid {
+    /// The upstream account whose credentials sign the STAC requests of this access and whose
+    /// rate limit they share, like the coordinator's channels: a delegated login is its issuer and
+    /// subject, which stay the same across its sessions. Anonymous and service access use the
+    /// provider's credentials and share one account. `Unavailable` makes no requests and gets an
+    /// account of its own.
+    ///
+    /// It is a hash, so that the subject does not appear in cache keys or logs.
+    pub fn upstream_account(&self) -> uuid::Uuid {
         match &self.mode {
-            AccessMode::Anonymous(session) | AccessMode::Oidc { session, .. } => {
-                session_scope(session.session_id())
-            }
-            AccessMode::Service => uuid::Uuid::nil(),
+            AccessMode::Oidc { subject, .. } => uuid::Uuid::new_v5(
+                &uuid::Uuid::NAMESPACE_OID,
+                format!("oidc\n{}\n{subject}", self.policy.issuer).as_bytes(),
+            ),
+            AccessMode::Service | AccessMode::Anonymous(_) => uuid::Uuid::nil(),
             AccessMode::Unavailable => uuid::Uuid::max(),
         }
     }
@@ -207,11 +215,6 @@ impl ProviderAccess {
                 && url.fragment().is_none()
         })
     }
-}
-
-pub(crate) fn session_scope(session: SessionId) -> uuid::Uuid {
-    use crate::util::Identifier;
-    uuid::Uuid::new_v5(&uuid::Uuid::NAMESPACE_OID, session.uuid().as_bytes())
 }
 
 /// Storage credentials and cache namespace for one provider and request.
@@ -683,6 +686,48 @@ mod tests {
             for secret in ["alice", "bob", "access", "secret", "token"] {
                 assert!(!key.contains(secret), "{secret} in {key}");
             }
+        }
+    }
+
+    #[test]
+    fn it_shares_the_upstream_account_of_stac_searches_across_sessions() {
+        let policy: Arc<DelegationPolicy> = Arc::new(
+            serde_json::from_value(serde_json::json!({
+                "issuer": "https://issuer.example/realm",
+                "stac_origin": "https://catalog.example/",
+                "ted_credentials_url": "https://ted.example/api/v1/credentials",
+                "s3_endpoint": "https://storage.example/",
+                "s3_buckets": ["data"],
+                "duration_seconds": 3600,
+            }))
+            .unwrap(),
+        );
+        let account = |mode| {
+            ProviderAccess {
+                policy: policy.clone(),
+                mode,
+            }
+            .upstream_account()
+        };
+
+        let alice = account(oidc("alice", session(1, "alice-1")));
+        let bob = account(oidc("bob", session(3, "bob")));
+        let anonymous = account(AccessMode::Anonymous(session(4, "")));
+
+        // another login of the same account, another anonymous visitor and the service
+        assert_eq!(alice, account(oidc("alice", session(2, "alice-2"))));
+        assert_eq!(anonymous, account(AccessMode::Anonymous(session(5, ""))));
+        assert_eq!(anonymous, account(AccessMode::Service));
+
+        let unavailable = account(AccessMode::Unavailable);
+        for (a, b) in [
+            (alice, bob),
+            (alice, anonymous),
+            (bob, anonymous),
+            (unavailable, anonymous),
+            (unavailable, alice),
+        ] {
+            assert_ne!(a, b);
         }
     }
 }
