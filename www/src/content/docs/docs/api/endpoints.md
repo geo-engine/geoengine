@@ -141,6 +141,7 @@ The request and response bodies are described in the OpenAPI specification and t
 | `GET`  | `/processingGraphs/{id}/metadata`        | yes     | Gets the result metadata of a processing graph                                                                                                                                        |
 | `GET`  | `/processingGraphs/{id}/provenance`      | yes     | Gets the provenance of all datasets used in a processing graph.                                                                                                                       |
 | `GET`  | `/processingGraphs/{id}/rasterStream`    | yes     | Query a processing graph raster result as a stream of tiles via a websocket connection.                                                                                               |
+| `GET`  | `/processingGraphs/{id}/vectorStream`    | yes     | Query a processing graph vector result as a stream of features via a websocket connection.                                                                                            |
 
 ## Projects
 
