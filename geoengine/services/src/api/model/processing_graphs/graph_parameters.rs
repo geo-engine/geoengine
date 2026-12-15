@@ -1,8 +1,10 @@
+use crate::processing_graphs::bind::Bindings;
 use crate::processing_graphs::processing_graph::{
     ParameterDeclaration as ServicesParameterDeclaration, ParameterType as ServicesParameterType,
     ParameterValue as ServicesParameterValue,
 };
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use utoipa::ToSchema;
 
 /// A named parameter of a processing graph.
@@ -65,6 +67,34 @@ pub enum ProcessingGraphParameterValue {
     #[schema(value_type = f64)]
     Number(serde_json::Number),
     String(String),
+}
+
+/// Values for the parameters of a processing graph, by parameter name, e.g. `{"threshold": 5}`.
+///
+/// A value is parsed by the declared type of its parameter; a string is converted, e.g. `"5"` for an integer.
+/// A name that the graph does not declare is rejected. Unbound parameters keep their defaults.
+#[derive(Debug, Serialize, Deserialize, Clone, Default, PartialEq, ToSchema)]
+#[serde(transparent)]
+#[schema(example = json!({"threshold": 5}))]
+pub struct ProcessingGraphBindings(pub BTreeMap<String, ProcessingGraphParameterValue>);
+
+impl From<ProcessingGraphBindings> for Bindings {
+    fn from(value: ProcessingGraphBindings) -> Self {
+        Bindings::from_json_object(
+            value
+                .0
+                .into_iter()
+                .map(|(name, value)| {
+                    let value = match value {
+                        ProcessingGraphParameterValue::Boolean(v) => serde_json::Value::Bool(v),
+                        ProcessingGraphParameterValue::Number(v) => serde_json::Value::Number(v),
+                        ProcessingGraphParameterValue::String(v) => serde_json::Value::String(v),
+                    };
+                    (name, value)
+                })
+                .collect(),
+        )
+    }
 }
 
 impl From<ProcessingGraphParameterType> for ServicesParameterType {
@@ -190,7 +220,10 @@ pub(crate) fn parameters_from_api(
 }
 
 /// Converts services parameter declarations into API parameter declarations.
-pub(crate) fn parameters_to_api(
+///
+/// # Errors
+/// Fails if a value is no finite number.
+pub fn parameters_to_api(
     parameters: &[ServicesParameterDeclaration],
 ) -> anyhow::Result<Vec<ProcessingGraphParameter>> {
     parameters.iter().map(TryInto::try_into).collect()

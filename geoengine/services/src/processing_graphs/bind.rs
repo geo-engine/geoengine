@@ -137,6 +137,23 @@ impl Bindings {
         Ok(bindings)
     }
 
+    /// The bindings as `param.<name>=<value>` query parameters, URL-encoded and sorted by name,
+    /// without a leading `?` or `&`. Empty if nothing is bound.
+    ///
+    /// [`Bindings::from_query_string`] reads them back.
+    /// A string is written as it is, any other value as its JSON text.
+    pub fn to_query_string(&self) -> String {
+        let mut serializer = url::form_urlencoded::Serializer::new(String::new());
+        for (name, value) in &self.0 {
+            let key = format!("{BINDING_QUERY_PREFIX}{name}");
+            match value {
+                serde_json::Value::String(s) => serializer.append_pair(&key, s),
+                other => serializer.append_pair(&key, &other.to_string()),
+            };
+        }
+        serializer.finish()
+    }
+
     /// Reads the bindings from a JSON object that maps parameter names to values,
     /// e.g. `{"threshold": 5, "expression": "A + 1"}`.
     pub fn from_json_object(object: serde_json::Map<String, serde_json::Value>) -> Self {
@@ -292,9 +309,104 @@ pub fn resolve_graph(
     Ok((bound, id))
 }
 
-/// Loads the graph `id` and fully binds it. Returns the bound graph and its effective id.
+/// A graph that is fully bound for a query.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ResolvedGraph {
+    /// The concrete graph: the stored graph with the bound values, without declarations.
+    pub graph: ProcessingGraph,
+    /// The effective id of [`Self::graph`]. It is computed and never stored by a query.
+    pub id: ProcessingGraphId,
+    /// The id of the stored graph that was bound, i.e. of the graph that the user knows.
+    /// Queries report their reads and quota under it.
+    pub stored_id: ProcessingGraphId,
+}
+
+/// The number of bound graphs that [`resolve`] and [`resolve_layer_graph`] keep in memory.
+///
+/// Tile requests repeat the same pair of graph and bindings many times.
+/// A cache hit saves the validation and the conversion of the graph to its API form and back,
+/// at the cost of a clone of the bound graph.
+const BOUND_GRAPH_CACHE_CAPACITY: u64 = 1024;
+
+type BoundGraphCacheKey = (ProcessingGraphId, String);
+
+static BOUND_GRAPH_CACHE: std::sync::LazyLock<
+    moka::future::Cache<BoundGraphCacheKey, std::sync::Arc<(ProcessingGraph, ProcessingGraphId)>>,
+> = std::sync::LazyLock::new(|| {
+    moka::future::Cache::builder()
+        .max_capacity(BOUND_GRAPH_CACHE_CAPACITY)
+        .build()
+});
+
+/// Fully binds `graph`, whose (stored) id is `stored_id`.
+///
+/// A graph without parameters and empty bindings is returned unchanged with its id.
+/// Successful binds are cached by `stored_id` and the bindings, so `stored_id` must identify
+/// the content of `graph`.
+async fn resolve_with_id(
+    graph: ProcessingGraph,
+    stored_id: ProcessingGraphId,
+    bindings: &Bindings,
+) -> Result<ResolvedGraph, ParameterError> {
+    if graph.parameters.is_empty() {
+        if let Some((name, _)) = bindings.iter().next() {
+            return Err(ParameterError::UnknownParameter {
+                name: name.to_string(),
+            });
+        }
+        return Ok(ResolvedGraph {
+            graph,
+            id: stored_id,
+            stored_id,
+        });
+    }
+
+    // the bindings are a sorted map, so their JSON is a canonical key
+    let key = (
+        stored_id,
+        serde_json::to_string(bindings).unwrap_or_default(),
+    );
+    if let Some(cached) = BOUND_GRAPH_CACHE.get(&key).await {
+        let (graph, id) = cached.as_ref().clone();
+        return Ok(ResolvedGraph {
+            graph,
+            id,
+            stored_id,
+        });
+    }
+
+    let (bound, id) = resolve_graph(&graph, bindings)?;
+    BOUND_GRAPH_CACHE
+        .insert(key, std::sync::Arc::new((bound.clone(), id)))
+        .await;
+
+    Ok(ResolvedGraph {
+        graph: bound,
+        id,
+        stored_id,
+    })
+}
+
+/// Fully binds the graph of a layer (or any graph that is not loaded by id).
+/// Its stored id is the hash of the graph, as `POST /layers/{provider}/{layer}/processingGraphId` registers it.
+///
+/// A graph without parameters and empty bindings is returned unchanged with its id.
+/// Results are cached in memory, see [`BOUND_GRAPH_CACHE_CAPACITY`].
+///
+/// # Errors
+/// See [`bind`].
+pub async fn resolve_layer_graph(
+    graph: ProcessingGraph,
+    bindings: &Bindings,
+) -> Result<ResolvedGraph, ParameterError> {
+    let stored_id = ProcessingGraphId::from_hash(&graph);
+    resolve_with_id(graph, stored_id, bindings).await
+}
+
+/// Loads the graph `id` and fully binds it.
 ///
 /// A graph without parameters and empty bindings keeps its id.
+/// Results are cached in memory, see [`BOUND_GRAPH_CACHE_CAPACITY`].
 ///
 /// # Errors
 /// Fails if the graph cannot be loaded or bound, see [`bind`].
@@ -302,12 +414,9 @@ pub async fn resolve<R: ProcessingGraphRegistry + ?Sized>(
     registry: &R,
     id: &ProcessingGraphId,
     bindings: &Bindings,
-) -> Result<(ProcessingGraph, ProcessingGraphId)> {
+) -> Result<ResolvedGraph> {
     let graph = registry.load_processing_graph(id).await?;
-    if graph.parameters.is_empty() && bindings.is_empty() {
-        return Ok((graph, *id));
-    }
-    Ok(resolve_graph(&graph, bindings)?)
+    Ok(resolve_with_id(graph, *id, bindings).await?)
 }
 
 fn graph_to_api_json(graph: &ProcessingGraph) -> Result<serde_json::Value, ParameterError> {
@@ -1501,5 +1610,62 @@ mod tests {
             )
         );
         assert!(serde_json::from_str::<Bindings>("[1]").is_err());
+    }
+
+    #[test]
+    fn it_writes_bindings_to_query_strings() {
+        assert_eq!(Bindings::new().to_query_string(), "");
+
+        let b = bindings(json!({"z": "a b&c=d", "a": 1.5, "m": true, "n": "ü/?"}));
+        let query = b.to_query_string();
+        assert_eq!(
+            query,
+            "param.a=1.5&param.m=true&param.n=%C3%BC%2F%3F&param.z=a+b%26c%3Dd"
+        );
+
+        // it reads them back as strings, which the declared type parses
+        assert_eq!(
+            Bindings::from_query_string(&query).unwrap(),
+            bindings(json!({"z": "a b&c=d", "a": "1.5", "m": "true", "n": "ü/?"}))
+        );
+    }
+
+    #[tokio::test]
+    async fn it_resolves_layer_graphs_with_and_without_the_cache() {
+        let graph = raster_graph(json!([shift_declaration()]));
+        let stored_id = ProcessingGraphId::from_hash(&graph);
+
+        for _ in 0..2 {
+            let resolved = resolve_layer_graph(graph.clone(), &bindings(json!({"shift": 3})))
+                .await
+                .unwrap();
+            let (expected, expected_id) =
+                resolve_graph(&graph, &bindings(json!({"shift": 3}))).unwrap();
+            assert_eq!(resolved.graph, expected);
+            assert_eq!(resolved.id, expected_id);
+            assert_eq!(resolved.stored_id, stored_id);
+            assert_ne!(resolved.id, stored_id);
+        }
+
+        // errors are not cached and are returned each time
+        for _ in 0..2 {
+            assert!(matches!(
+                resolve_layer_graph(graph.clone(), &bindings(json!({"nope": 3}))).await,
+                Err(ParameterError::UnknownParameter { name }) if name == "nope"
+            ));
+        }
+
+        // a graph without parameters keeps its id and rejects every binding
+        let plain = raster_graph(json!([]));
+        let resolved = resolve_layer_graph(plain.clone(), &Bindings::new())
+            .await
+            .unwrap();
+        assert_eq!(resolved.graph, plain);
+        assert_eq!(resolved.id, ProcessingGraphId::from_hash(&plain));
+        assert_eq!(resolved.id, resolved.stored_id);
+        assert!(matches!(
+            resolve_layer_graph(plain, &bindings(json!({"shift": 3}))).await,
+            Err(ParameterError::UnknownParameter { name }) if name == "shift"
+        ));
     }
 }
