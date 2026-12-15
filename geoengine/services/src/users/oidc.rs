@@ -1,5 +1,5 @@
 use crate::config::Oidc;
-use crate::contexts::Db;
+use crate::contexts::{Db, SessionId};
 use crate::error::Error;
 use crate::util::encryption::{
     AesGcmStringPasswordEncryption, EncryptionError, MaybeEncryptedBytes, OptionalStringEncryption,
@@ -83,11 +83,40 @@ type DefaultClient<
 pub struct OidcManager {
     oidc_request_db: Option<Arc<OidcRequestDb>>,
     token_at_rest_encryption: OptionalStringEncryption,
+    session_refreshes: SessionRefreshLocks,
 }
+
+/// One lock per session whose tokens are being refreshed in this process, so that concurrent
+/// callers of a session wait here instead of each holding a database connection while they wait
+/// for the session's row lock. Entries are dropped once nobody holds or waits for the lock.
+type SessionRefreshLocks =
+    Arc<std::sync::Mutex<HashMap<SessionId, std::sync::Weak<tokio::sync::Mutex<()>>>>>;
 
 impl OidcManager {
     pub(crate) fn issuer(&self) -> Option<&Url> {
         self.oidc_request_db.as_ref().map(|db| &db.issuer)
+    }
+
+    /// Waits until no other caller in this process refreshes the tokens of the session.
+    pub(crate) async fn lock_session_refresh(
+        &self,
+        session: SessionId,
+    ) -> tokio::sync::OwnedMutexGuard<()> {
+        let lock = {
+            let mut locks = self
+                .session_refreshes
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            locks.retain(|_, lock| lock.strong_count() > 0);
+            if let Some(lock) = locks.get(&session).and_then(std::sync::Weak::upgrade) {
+                lock
+            } else {
+                let lock = Arc::new(tokio::sync::Mutex::new(()));
+                locks.insert(session, Arc::downgrade(&lock));
+                lock
+            }
+        };
+        lock.lock_owned().await
     }
 
     pub async fn get_client(&self) -> Result<OidcRequestClient> {
@@ -170,6 +199,7 @@ impl OidcManager {
                     .token_encryption_password
                     .map(|pw| AesGcmStringPasswordEncryption::new(&pw)),
             ),
+            session_refreshes: SessionRefreshLocks::default(),
         }
     }
 }
@@ -194,6 +224,7 @@ impl Default for OidcManager {
         OidcManager {
             oidc_request_db: None,
             token_at_rest_encryption: OptionalStringEncryption::new(None),
+            session_refreshes: SessionRefreshLocks::default(),
         }
     }
 }
@@ -209,6 +240,7 @@ impl From<Oidc> for OidcManager {
         OidcManager {
             oidc_request_db,
             token_at_rest_encryption: OptionalStringEncryption::new(string_encryption),
+            session_refreshes: SessionRefreshLocks::default(),
         }
     }
 }

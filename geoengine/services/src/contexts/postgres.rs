@@ -5494,6 +5494,89 @@ mod tests {
         assert_eq!(second.unwrap().secret(), "SECOND_ACCESS_TOKEN");
     }
 
+    #[ge_context::test(oidc_db = "oidc_only_refresh")]
+    async fn it_reads_valid_oidc_tokens_without_waiting_for_the_session_lock(
+        app_ctx: PostgresContext<NoTls>,
+    ) {
+        let external_user_claims = UserClaims {
+            external_id: SubjectIdentifier::new("Foo bar Id".into()),
+            email: "foo@bar.de".into(),
+            real_name: "Foo Bar".into(),
+        };
+        let tokens = OidcTokens {
+            access: AccessToken::new("FIRST_ACCESS_TOKEN".into()),
+            refresh: Some(RefreshToken::new("FIRST_REFRESH_TOKEN".into())),
+            expires_in: Duration::seconds(60),
+        };
+        let session_id = app_ctx
+            .login_external(external_user_claims, tokens)
+            .await
+            .unwrap()
+            .id;
+
+        // a refresh in progress, e.g. on another replica
+        let mut locker = app_ctx.pool.get().await.unwrap();
+        let lock = locker.transaction().await.unwrap();
+        lock.execute(
+            "SELECT id FROM sessions WHERE id = $1 FOR UPDATE",
+            &[&session_id],
+        )
+        .await
+        .unwrap();
+
+        // more concurrent callers than the pool has connections
+        let valid = tokio::time::timeout(
+            std::time::Duration::from_secs(10),
+            futures::future::join_all(
+                (0..20).map(|_| app_ctx.access_token_for_dispatch(session_id, None)),
+            ),
+        )
+        .await
+        .expect("a valid token should not wait for the session lock");
+        for token in valid {
+            assert_eq!(token.unwrap().secret(), "FIRST_ACCESS_TOKEN");
+        }
+        let wildlive = tokio::time::timeout(
+            std::time::Duration::from_secs(10),
+            oidc_access_token_of_session(&app_ctx.pool, app_ctx.oidc_manager(), session_id),
+        )
+        .await
+        .expect("a valid token should not wait for the session lock")
+        .unwrap()
+        .unwrap();
+        assert_eq!(wildlive.secret(), "FIRST_ACCESS_TOKEN");
+
+        // callers that need a refresh wait for the lock without each holding a connection
+        let refreshes = tokio::spawn({
+            let app_ctx = app_ctx.clone();
+            async move {
+                let rejected = AccessToken::new("FIRST_ACCESS_TOKEN".into());
+                futures::future::join_all(
+                    (0..20).map(|_| app_ctx.access_token_for_dispatch(session_id, Some(&rejected))),
+                )
+                .await
+            }
+        });
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        assert!(!refreshes.is_finished());
+        drop(
+            tokio::time::timeout(std::time::Duration::from_secs(5), app_ctx.pool.get())
+                .await
+                .expect("waiting refreshes should leave connections for other users")
+                .unwrap(),
+        );
+
+        lock.commit().await.unwrap();
+        // the mock identity provider answers only one refresh
+        let refreshed = tokio::time::timeout(std::time::Duration::from_secs(10), refreshes)
+            .await
+            .expect("the refresh should finish once the lock is released")
+            .unwrap();
+        for token in refreshed {
+            assert_eq!(token.unwrap().secret(), "SECOND_ACCESS_TOKEN");
+        }
+    }
+
     pub fn oidc_only_refresh_with_encryption() -> (Server, impl Fn() -> OidcManager) {
         let mock_refresh_server_config = MockRefreshServerConfig {
             expected_discoveries: 1,

@@ -545,12 +545,80 @@ where
     <Tls as MakeTlsConnect<Socket>>::TlsConnect: Send,
     <<Tls as MakeTlsConnect<Socket>>::TlsConnect as TlsConnect<Socket>>::Future: Send,
 {
+    match stored_session_token(pool, oidc_manager, session, use_margin, rejected).await? {
+        StoredSessionToken::Usable(token, expiration) => Ok((token, expiration)),
+        StoredSessionToken::Missing => Err(Error::InvalidSession),
+        StoredSessionToken::NeedsRefresh => {
+            refresh_session_token(pool, oidc_manager, session, use_margin, rejected).await
+        }
+    }
+}
+
+enum StoredSessionToken {
+    /// The session has no identity provider tokens or does not exist.
+    Missing,
+    Usable(AccessToken, geoengine_datatypes::primitives::DateTime),
+    NeedsRefresh,
+}
+
+/// Reads the session's access token with one short query and without locking the session, so
+/// that callers with a valid token neither wait for each other nor for a refresh in progress.
+async fn stored_session_token<Tls>(
+    pool: &Pool<PostgresConnectionManager<Tls>>,
+    manager: &OidcManager,
+    session: SessionId,
+    use_margin: bool,
+    rejected: Option<&AccessToken>,
+) -> Result<StoredSessionToken>
+where
+    Tls: MakeTlsConnect<Socket> + Clone + Send + Sync + 'static + std::fmt::Debug,
+    <Tls as MakeTlsConnect<Socket>>::Stream: Send + Sync,
+    <Tls as MakeTlsConnect<Socket>>::TlsConnect: Send,
+    <<Tls as MakeTlsConnect<Socket>>::TlsConnect as TlsConnect<Socket>>::Future: Send,
+{
+    let row = pool
+        .get()
+        .await?
+        .query_opt(
+            SESSION_TOKEN_QUERY,
+            &[&session, &ACCESS_TOKEN_REFRESH_MARGIN_SECONDS],
+        )
+        .await?;
+    let Some(row) = row else {
+        return Ok(StoredSessionToken::Missing);
+    };
+    Ok(
+        match usable_session_token(manager, &row, use_margin, rejected)? {
+            Some((token, expiration)) => StoredSessionToken::Usable(token, expiration),
+            None => StoredSessionToken::NeedsRefresh,
+        },
+    )
+}
+
+/// Refreshes the session's access token unless a concurrent caller, possibly on another
+/// replica, already did.
+async fn refresh_session_token<Tls>(
+    pool: &Pool<PostgresConnectionManager<Tls>>,
+    oidc_manager: &OidcManager,
+    session: SessionId,
+    use_margin: bool,
+    rejected: Option<&AccessToken>,
+) -> Result<(AccessToken, geoengine_datatypes::primitives::DateTime)>
+where
+    Tls: MakeTlsConnect<Socket> + Clone + Send + Sync + 'static + std::fmt::Debug,
+    <Tls as MakeTlsConnect<Socket>>::Stream: Send + Sync,
+    <Tls as MakeTlsConnect<Socket>>::TlsConnect: Send,
+    <<Tls as MakeTlsConnect<Socket>>::TlsConnect as TlsConnect<Socket>>::Future: Send,
+{
     let pool = pool.clone();
     let manager = oidc_manager.clone();
     let rejected = rejected.cloned();
     // Once the issuer rotates a refresh token, persist it even if the request
     // that needed credentials was cancelled while waiting for the response.
     tokio::spawn(async move {
+        // Callers of this process wait here without a connection; the row lock
+        // below only guards against other replicas.
+        let _refresh = manager.lock_session_refresh(session).await;
         let mut conn = pool.get().await?;
         let tx = conn.transaction().await?;
         let result =
@@ -567,6 +635,39 @@ where
 /// that it does not expire while it is used, e.g. during a credential exchange. Identity
 /// providers issue tokens that live much longer; a shorter-lived token is refreshed on every use.
 const ACCESS_TOKEN_REFRESH_MARGIN_SECONDS: f64 = 5.;
+
+/// Selects the tokens of session `$1` with the refresh margin `$2` in seconds.
+const SESSION_TOKEN_QUERY: &str = "
+        SELECT access_token, access_token_encryption_nonce, access_token_valid_until,
+               refresh_token, refresh_token_encryption_nonce,
+               clock_timestamp() < access_token_valid_until,
+               clock_timestamp() < access_token_valid_until - make_interval(secs := $2)
+        FROM oidc_session_tokens
+        WHERE session_id = $1
+        ";
+
+/// Returns the access token of a [`SESSION_TOKEN_QUERY`] row and when it expires if it can be
+/// used without a refresh.
+fn usable_session_token(
+    manager: &OidcManager,
+    row: &tokio_postgres::Row,
+    use_margin: bool,
+    rejected: Option<&AccessToken>,
+) -> Result<Option<(AccessToken, geoengine_datatypes::primitives::DateTime)>> {
+    let access = manager.maybe_decrypt_access_token(MaybeEncryptedBytes {
+        value: row.get(0),
+        nonce: row.get(1),
+    })?;
+    let has_refresh_token = row.get::<_, Option<&[u8]>>(3).is_some();
+    let valid: bool = row.get(5);
+    let valid_with_margin: bool = row.get(6);
+    let was_rejected = rejected.is_some_and(|token| token.secret() == access.secret());
+
+    Ok(
+        (valid && !was_rejected && (!use_margin || valid_with_margin || !has_refresh_token))
+            .then(|| (access, row.get(2))),
+    )
+}
 
 async fn resolve_oidc_session_token(
     manager: &OidcManager,
@@ -585,34 +686,20 @@ async fn resolve_oidc_session_token(
     .ok_or(Error::InvalidSession)?;
     let row = tx
         .query_opt(
-            "
-        SELECT access_token, access_token_encryption_nonce, access_token_valid_until,
-               refresh_token, refresh_token_encryption_nonce,
-               clock_timestamp() < access_token_valid_until,
-               clock_timestamp() < access_token_valid_until - make_interval(secs := $2)
-        FROM oidc_session_tokens
-        WHERE session_id = $1
-        ",
+            SESSION_TOKEN_QUERY,
             &[&session, &ACCESS_TOKEN_REFRESH_MARGIN_SECONDS],
         )
         .await?
         .ok_or(Error::InvalidSession)?;
 
-    let access = manager.maybe_decrypt_access_token(MaybeEncryptedBytes {
-        value: row.get(0),
-        nonce: row.get(1),
-    })?;
-    let refresh: Option<Vec<u8>> = row.get(3);
-    let valid: bool = row.get(5);
-    let valid_with_margin: bool = row.get(6);
-    let was_rejected = rejected.is_some_and(|token| token.secret() == access.secret());
-
-    if valid && !was_rejected && (!use_margin || valid_with_margin || refresh.is_none()) {
-        return Ok((access, row.get(2)));
+    if let Some(token) = usable_session_token(manager, &row, use_margin, rejected)? {
+        return Ok(token);
     }
 
     let refresh_token = manager.maybe_decrypt_refresh_token(MaybeEncryptedBytes {
-        value: refresh.ok_or(Error::InvalidSession)?,
+        value: row
+            .get::<_, Option<Vec<u8>>>(3)
+            .ok_or(Error::InvalidSession)?,
         nonce: row.get(4),
     })?;
     let oidc_tokens = manager
@@ -667,23 +754,15 @@ where
     <Tls as MakeTlsConnect<Socket>>::TlsConnect: Send,
     <<Tls as MakeTlsConnect<Socket>>::TlsConnect as TlsConnect<Socket>>::Future: Send,
 {
-    let has_tokens = pool
-        .get()
-        .await?
-        .query_opt(
-            "SELECT 1 FROM oidc_session_tokens WHERE session_id = $1",
-            &[&session],
-        )
-        .await?
-        .is_some();
-
-    if !has_tokens {
-        return Ok(None);
+    match stored_session_token(pool, oidc_manager, session, false, None).await? {
+        StoredSessionToken::Missing => Ok(None),
+        StoredSessionToken::Usable(access_token, _) => Ok(Some(access_token)),
+        StoredSessionToken::NeedsRefresh => {
+            refresh_session_token(pool, oidc_manager, session, false, None)
+                .await
+                .map(|(access_token, _)| Some(access_token))
+        }
     }
-
-    resolve_session_token(pool, oidc_manager, session, false, None)
-        .await
-        .map(|(access_token, _)| Some(access_token))
 }
 
 #[async_trait]
