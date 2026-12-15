@@ -84,7 +84,7 @@ fn config() -> NativeReaderConfig {
         remembered_files: 4096,
         local_files: false,
         retry: geoengine_operators::source::gdal_worker_process::WorkerRetryConfig::default()
-            .limits(0),
+            .backoff(),
     }
 }
 

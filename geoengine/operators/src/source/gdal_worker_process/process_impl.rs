@@ -10,7 +10,7 @@ use crate::util::{
     GdalConfigOptions,
     gdal::{band_levels, gdal_open_ex_gdal_error, identify_spatial_reference},
     retry::{
-        GiveUpReason, RetryDecision, RetryOutcome, RetryProgress, SyncRetryLimits,
+        Backoff, GiveUpReason, RetryDecision, RetryOutcome, RetryProgress, SyncRetryLimits,
         retry_sync_resumable,
     },
 };
@@ -198,10 +198,9 @@ pub struct WorkerRetryConfig {
 }
 
 impl WorkerRetryConfig {
-    /// The limits of retrying a dataset with `max_retries` retries.
-    pub fn limits(&self, max_retries: usize) -> SyncRetryLimits {
-        SyncRetryLimits {
-            max_retries,
+    /// The pauses and time limit of retrying a dataset.
+    pub fn backoff(&self) -> Backoff {
+        Backoff {
             initial_delay: GDAL_RETRY_INITIAL_BACKOFF,
             backoff_factor: GDAL_RETRY_EXPONENTIAL_BACKOFF_FACTOR,
             max_delay: Some(self.max_backoff),
@@ -497,7 +496,9 @@ impl GdalHandling {
         dataset_params: &GdalDatasetParameters,
         config: WorkerRetryConfig,
     ) -> SyncRetryLimits {
-        config.limits(dataset_params.max_retries().unwrap_or(0))
+        config
+            .backoff()
+            .with_retries(dataset_params.max_retries().unwrap_or(0))
     }
 
     /// Logs a failed attempt of [`Self::open_with_retry`]. A first attempt that is not retried

@@ -215,21 +215,18 @@ where
 }
 
 /// Calls `f` until it succeeds, it fails with an error for which `is_permanent` is true, or the
-/// `limits` are reached, as [`retry_sync`] decides, but without blocking the thread. Each pause is
-/// `jitter` of the pause [`retry_sync`] would take, e.g. [`half_jitter`], so that reads that failed
-/// together do not retry together; the `max_duration` of the `limits` counts the pauses taken.
-pub async fn retry_async<F, Fut, T, E, P, J, L>(
+/// `limits` are reached, as [`retry_sync`] decides, but without blocking the thread. Without
+/// jitter: reads that failed on the same request retry together and share their requests again.
+pub async fn retry_async<F, Fut, T, E, P, L>(
     limits: &SyncRetryLimits,
     mut f: F,
     is_permanent: P,
-    jitter: J,
     mut on_failure: L,
 ) -> std::result::Result<T, E>
 where
     F: FnMut() -> Fut,
     Fut: Future<Output = std::result::Result<T, E>>,
     P: Fn(&E) -> bool,
-    J: Fn(Duration) -> Duration,
     L: FnMut(&E, RetryDecision),
 {
     // tokio's clock, which tests can pause
@@ -240,7 +237,7 @@ where
             Ok(value) => return Ok(value),
             Err(error) => error,
         };
-        let delay = jitter(limits.delay_before_retry(attempt));
+        let delay = limits.delay_before_retry(attempt);
         let decision = limits.decide(
             attempt,
             delay,
@@ -257,10 +254,26 @@ where
     }
 }
 
-/// A pause drawn at random in `[delay / 2, delay]`.
-pub fn half_jitter(delay: Duration) -> Duration {
-    use rand::RngExt;
-    delay.mul_f64(rand::rng().random_range(0.5..=1.0))
+/// The pauses and time limit of retries, whatever their number: [`SyncRetryLimits`] without
+/// `max_retries`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Backoff {
+    pub initial_delay: Duration,
+    pub backoff_factor: f64,
+    pub max_delay: Option<Duration>,
+    pub max_duration: Option<Duration>,
+}
+
+impl Backoff {
+    pub fn with_retries(self, max_retries: usize) -> SyncRetryLimits {
+        SyncRetryLimits {
+            max_retries,
+            initial_delay: self.initial_delay,
+            backoff_factor: self.backoff_factor,
+            max_delay: self.max_delay,
+            max_duration: self.max_duration,
+        }
+    }
 }
 
 impl SyncRetryLimits {
@@ -659,20 +672,18 @@ mod tests {
                 err(TestError::Transient)
             },
             |e| *e == TestError::Permanent,
-            // a fixed jitter: half of each pause
-            |delay| delay / 2,
             |_, decision| decisions.push(decision),
         )
         .await;
 
         assert_eq!(result, Err(TestError::Transient));
-        // pauses of 0.5, 1, 2, 4, 4, 4 and 4 s end at 19.5 s, the next one would end at 23.5 s
-        assert_eq!(calls, 8);
-        assert_eq!(started.elapsed(), Duration::from_millis(19_500));
+        // pauses of 1, 2, 4 and 8 s end at 15 s, the next one of 8 s would end at 23 s
+        assert_eq!(calls, 5);
+        assert_eq!(started.elapsed(), Duration::from_secs(15));
         assert_eq!(
             decisions.last(),
             Some(&RetryDecision::GiveUp {
-                attempt: 8,
+                attempt: 5,
                 reason: GiveUpReason::DurationExhausted
             })
         );
@@ -692,7 +703,6 @@ mod tests {
                 })
             },
             |e| *e == TestError::Permanent,
-            |delay| delay,
             |_, _| {},
         )
         .await;
@@ -706,7 +716,6 @@ mod tests {
                 err(TestError::Permanent)
             },
             |e| *e == TestError::Permanent,
-            |delay| delay,
             |_, _| {},
         )
         .await;
@@ -720,22 +729,10 @@ mod tests {
                 err(TestError::Transient)
             },
             |e| *e == TestError::Permanent,
-            |delay| delay,
             |_, _| {},
         )
         .await;
         assert_eq!((result, calls), (Err(TestError::Transient), 3));
-    }
-
-    #[test]
-    fn it_draws_pauses_between_half_and_the_whole_backoff() {
-        let delay = Duration::from_secs(8);
-        let draws: Vec<_> = (0..1000).map(|_| half_jitter(delay)).collect();
-        assert!(
-            draws.iter().all(|d| (delay / 2..=delay).contains(d)),
-            "{draws:?}"
-        );
-        assert!(draws.iter().any(|d| *d != draws[0]), "all equal");
     }
 
     #[test]

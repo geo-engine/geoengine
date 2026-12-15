@@ -875,7 +875,7 @@ pub fn native_reader() -> Arc<geoengine_operators::source::native_read::NativeRa
         remembered_files: 4096,
         local_files: false,
         retry: geoengine_operators::source::gdal_worker_process::WorkerRetryConfig::default()
-            .limits(0),
+            .backoff(),
     };
     // the workers' options as the server hands them to the reader: without
     // `GDAL_DISABLE_READDIR_ON_OPEN=EMPTY_DIR` it leaves every remote file to GDAL

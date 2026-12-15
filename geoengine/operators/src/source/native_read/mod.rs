@@ -41,7 +41,7 @@ use crate::source::level_source::{
 use crate::source::read_status::{
     ObservedThrottle, ReadId, ReadStatusListener, ReportedThrottles, ThrottleEvent,
 };
-use crate::util::retry::{RetryDecision, SyncRetryLimits, half_jitter, retry_async};
+use crate::util::retry::{Backoff, RetryDecision, retry_async};
 use gdal::raster::GdalType;
 use geoengine_datatypes::raster::{
     GridBoundingBox2D, GridBounds, GridSize, Pixel, RasterDataType, RasterProperties,
@@ -98,9 +98,9 @@ pub struct NativeReaderConfig {
     /// Whether it also reads local files (plain absolute paths). Block reads send it local files
     /// only if they read them through blocks (`block_reads = "on"`).
     pub local_files: bool,
-    /// How a read that failed for a while is retried, as the GDAL workers retry
-    /// (`WorkerRetryConfig::limits`); `max_retries` is the dataset's, not this one.
-    pub retry: SyncRetryLimits,
+    /// The pauses and time limit of retrying a read that failed for a while, as the GDAL workers
+    /// retry (`WorkerRetryConfig::backoff`), as often as the read's dataset says.
+    pub retry: Backoff,
 }
 
 /// The decoding of JPEG 2000 tiles in the server.
@@ -132,7 +132,7 @@ pub struct NativeRasterReader {
     /// whether it reads local files
     local_files: bool,
     /// see [`NativeReaderConfig::retry`]
-    retry: SyncRetryLimits,
+    retry: Backoff,
 }
 
 /// Lets structs that hold the reader, such as the STAC provider, derive `Debug`: it prints the
@@ -425,10 +425,7 @@ impl NativeRasterReader {
     where
         Fut: Future<Output = Result<T, LevelReadError>>,
     {
-        let limits = SyncRetryLimits {
-            max_retries: params.max_retries().unwrap_or(0),
-            ..self.retry
-        };
+        let limits = self.retry.with_retries(params.max_retries().unwrap_or(0));
         let mut attempts = 0_usize;
         let result = retry_async(
             &limits,
@@ -437,18 +434,22 @@ impl NativeRasterReader {
                 attempt()
             },
             |error| !is_temporary(error),
-            half_jitter,
             |error, decision| {
-                if let RetryDecision::RetryAfter { attempt, delay } = decision {
-                    tracing::warn!(
+                let dataset = params.file_path.display();
+                let max_attempts = limits.max_retries.saturating_add(1);
+                match decision {
+                    RetryDecision::RetryAfter { attempt, delay } => tracing::warn!(
                         target: "native_raster_read",
-                        dataset = %params.file_path.display(),
-                        attempt,
-                        max_attempts = limits.max_retries.saturating_add(1),
-                        ?delay,
-                        %error,
+                        %dataset, attempt, max_attempts, ?delay, %error,
                         "native read failed, retrying"
-                    );
+                    ),
+                    // a first attempt that is not retried is the caller's error to report
+                    RetryDecision::GiveUp { attempt: 1, .. } => {}
+                    RetryDecision::GiveUp { attempt, reason } => tracing::warn!(
+                        target: "native_raster_read",
+                        %dataset, attempt, max_attempts, ?reason, %error,
+                        "native read failed, giving up"
+                    ),
                 }
             },
         )
@@ -848,8 +849,7 @@ mod tests {
             remembered_files: 4096,
             local_files: false,
             // the workers' backoff, in milliseconds instead of seconds
-            retry: SyncRetryLimits {
-                max_retries: 0,
+            retry: Backoff {
                 initial_delay: Duration::from_millis(10),
                 backoff_factor: 2.,
                 max_delay: Some(Duration::from_millis(80)),
@@ -2168,8 +2168,8 @@ mod tests {
     }
 
     /// Pauses that a test would notice: a read that is retried does not end within it.
-    fn retries_after_an_hour() -> SyncRetryLimits {
-        SyncRetryLimits {
+    fn retries_after_an_hour() -> Backoff {
+        Backoff {
             initial_delay: Duration::from_secs(3600),
             max_delay: None,
             max_duration: None,

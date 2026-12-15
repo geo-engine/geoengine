@@ -1116,7 +1116,7 @@ impl NativeRasterReader {
             remembered_files: self.remembered_files,
             local_files: self.local_files,
             // as the workers retry; each read takes the dataset's number of retries
-            retry: worker.retry.limits(0),
+            retry: worker.retry.backoff(),
         };
         Some(Arc::new(native_read::NativeRasterReader::new(
             &config,
