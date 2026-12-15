@@ -2,24 +2,18 @@ use super::delegation::{DelegationPolicy, S3ReadCredentials, SessionAccess};
 use crate::contexts::SessionId;
 use crate::error::Error;
 use chrono::{DateTime, TimeDelta, Utc};
-use geoengine_datatypes::dataset::DataProviderId;
 use moka::future::Cache;
 use reqwest::{Client, StatusCode};
 use serde::Deserialize;
 use std::{
-    collections::HashMap,
-    hash::{Hash, Hasher},
-    sync::{
-        Arc, Weak,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::Arc,
     time::{Duration, Instant},
 };
 use tokio::sync::Mutex;
 use tracing::{debug, warn};
 use uuid::Uuid;
 
-type GrantKey = (SessionId, Arc<DelegationPolicy>, Arc<GrantRevision>);
+type GrantKey = (SessionId, Arc<DelegationPolicy>);
 type CompletedGrantKey = (GrantKey, Uuid);
 
 struct GrantSlot {
@@ -63,7 +57,6 @@ impl TedRejection {
 pub(super) struct TedGrants {
     slots: Cache<GrantKey, Arc<GrantSlot>>,
     grants: Cache<CompletedGrantKey, Arc<Grant>>,
-    provider_revisions: Arc<std::sync::Mutex<HashMap<DataProviderId, Weak<GrantRevision>>>>,
 }
 
 impl std::fmt::Debug for TedGrants {
@@ -86,7 +79,6 @@ impl Default for TedGrants {
                 .expire_after(GrantExpiry)
                 .support_invalidation_closures()
                 .build(),
-            provider_revisions: Arc::default(),
         }
     }
 }
@@ -127,77 +119,14 @@ struct TedResponse {
     expiration: DateTime<Utc>,
 }
 
-/// Captured before loading a provider definition and shared by every session bound to it.
-#[derive(Debug)]
-pub(crate) struct GrantRevision {
-    pub(super) id: Uuid,
-    revoked: AtomicBool,
-}
-
-impl PartialEq for GrantRevision {
-    fn eq(&self, other: &Self) -> bool {
-        self.id == other.id
-    }
-}
-
-impl Eq for GrantRevision {}
-
-impl Hash for GrantRevision {
-    fn hash<H: Hasher>(&self, state: &mut H) {
-        self.id.hash(state);
-    }
-}
-
-impl GrantRevision {
-    pub(super) fn is_current(&self) -> bool {
-        !self.revoked.load(Ordering::Acquire)
-    }
-}
-
 impl TedGrants {
     pub fn invalidate_session(&self, session: SessionId) {
         let _ = self
             .slots
-            .invalidate_entries_if(move |(id, _, _), _| *id == session);
+            .invalidate_entries_if(move |(id, _), _| *id == session);
         let _ = self
             .grants
-            .invalidate_entries_if(move |((id, _, _), _), _| *id == session);
-    }
-
-    pub fn provider_revision(&self, id: DataProviderId) -> Arc<GrantRevision> {
-        let mut revisions = self.provider_revisions.lock().expect("TED revisions lock");
-        if let Some(revision) = revisions.get(&id).and_then(Weak::upgrade) {
-            return revision;
-        }
-
-        // Connectors, exports and cached grants keep their revisions alive.
-        revisions.retain(|_, revision| revision.strong_count() > 0);
-        let revision = Arc::new(GrantRevision {
-            id: Uuid::new_v4(),
-            revoked: AtomicBool::new(false),
-        });
-        revisions.insert(id, Arc::downgrade(&revision));
-        revision
-    }
-
-    pub fn invalidate_provider(&self, id: DataProviderId) {
-        let revision = {
-            let mut revisions = self.provider_revisions.lock().expect("TED revisions lock");
-            let Some(revision) = revisions
-                .remove(&id)
-                .and_then(|revision| revision.upgrade())
-            else {
-                return;
-            };
-            revision.revoked.store(true, Ordering::Release);
-            revision.id
-        };
-        let _ = self
-            .slots
-            .invalidate_entries_if(move |(_, _, scope), _| scope.id == revision);
-        let _ = self
-            .grants
-            .invalidate_entries_if(move |((_, _, scope), _), _| scope.id == revision);
+            .invalidate_entries_if(move |((id, _), _), _| *id == session);
     }
 
     pub async fn credentials(
@@ -205,13 +134,9 @@ impl TedGrants {
         client: &Client,
         policy: &Arc<DelegationPolicy>,
         session: &dyn SessionAccess,
-        revision: &Arc<GrantRevision>,
     ) -> Result<S3ReadCredentials, Error> {
         let unavailable = Error::StacDelegationUnavailable;
-        if !revision.is_current() {
-            return Err(unavailable);
-        }
-        let key = (session.session_id(), policy.clone(), revision.clone());
+        let key = (session.session_id(), policy.clone());
         let slot = self
             .slots
             .get_with(key.clone(), async {
@@ -233,17 +158,13 @@ impl TedGrants {
             .get(&key)
             .await
             .is_some_and(|active| Arc::ptr_eq(&active, &slot))
-            || !revision.is_current()
         {
             return Err(unavailable);
         }
         if let Some(grant) = self.grants.get(&completed_key).await
             && grant.valid_for_read(policy)
         {
-            return revision
-                .is_current()
-                .then(|| grant.credentials.clone())
-                .ok_or(unavailable);
+            return Ok(grant.credentials.clone());
         }
         if retry_after.is_some_and(|until| Instant::now() < until) {
             debug!("TED grant not requested: waiting after a failed issuance");
@@ -266,7 +187,6 @@ impl TedGrants {
             .is_some_and(|active| Arc::ptr_eq(&active, &slot))
             || session.validate().await.is_err()
             || !issued.valid_for_read(policy)
-            || !revision.is_current()
         {
             return Err(unavailable);
         }
@@ -279,7 +199,6 @@ impl TedGrants {
                 .get(&key)
                 .await
                 .is_some_and(|active| Arc::ptr_eq(&active, &slot))
-            || !revision.is_current()
             || !issued.valid_for_read(policy)
         {
             self.grants.invalidate(&completed_key).await;
@@ -575,18 +494,13 @@ mod tests {
             renewed: None,
             refreshes: Default::default(),
         };
-        let provider_a = DataProviderId::from_u128(1);
-        let revision = grants.provider_revision(provider_a);
-        let requests = (0..100).map(|_| grants.credentials(&client, &policy, &a, &revision));
+        let requests = (0..100).map(|_| grants.credentials(&client, &policy, &a));
         let issued = futures::future::try_join_all(requests).await.unwrap();
         assert!(issued.iter().all(|grant| grant.access_key == "access-a"));
-        let b_grant = grants
-            .credentials(&client, &policy, &b, &revision)
-            .await
-            .unwrap();
+        let b_grant = grants.credentials(&client, &policy, &b).await.unwrap();
         assert_eq!(b_grant.access_key, "access-b");
         // Age the cached grant without waiting on the wall clock.
-        let key = (a.session_id(), policy.clone(), revision.clone());
+        let key = (a.session_id(), policy.clone());
         let slot = grants.slots.get(&key).await.unwrap();
         grants
             .grants
@@ -600,7 +514,7 @@ mod tests {
             )
             .await;
 
-        let requests = (0..100).map(|_| grants.credentials(&client, &policy, &a, &revision));
+        let requests = (0..100).map(|_| grants.credentials(&client, &policy, &a));
         let renewed = futures::future::try_join_all(requests).await.unwrap();
         assert!(
             renewed
@@ -610,7 +524,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn it_revokes_an_in_flight_grant_without_revoking_other_providers() {
+    async fn it_drops_an_in_flight_grant_of_an_ended_session_without_dropping_other_sessions() {
         let server = Server::run();
         server.expect(
             Expectation::matching(all_of![
@@ -660,21 +574,14 @@ mod tests {
             renewed: None,
             refreshes: Default::default(),
         };
-        let provider_a = DataProviderId::from_u128(1);
-        let provider_b = DataProviderId::from_u128(2);
-        let revision = grants.provider_revision(provider_a);
-        let other_revision = grants.provider_revision(provider_b);
-        let other_grant = grants
-            .credentials(&client, &policy, &b, &other_revision)
-            .await
-            .unwrap();
+        let other_grant = grants.credentials(&client, &policy, &b).await.unwrap();
         let racing = MockSession {
             id: SessionId::from_u128(3),
             token: "session-race",
             renewed: None,
             refreshes: Default::default(),
         };
-        let issuance = grants.credentials(&client, &policy, &racing, &revision);
+        let issuance = grants.credentials(&client, &policy, &racing);
         tokio::pin!(issuance);
         tokio::select! {
             arrived = tokio::time::timeout(Duration::from_secs(5), request_arrived.notified()) => {
@@ -682,31 +589,18 @@ mod tests {
             }
             _ = &mut issuance => panic!("the TED response must still be held"),
         }
-        grants.invalidate_provider(provider_a);
+        grants.invalidate_session(racing.session_id());
         release.send(()).unwrap();
         assert!(issuance.await.is_err());
-        // The cached grant keeps the unrelated revision alive across connector eviction.
-        let other_id = other_revision.id;
-        drop(other_revision);
-        let other_revision = grants.provider_revision(provider_b);
-        assert_eq!(other_revision.id, other_id);
-        assert!(other_revision.is_current());
+        // the grant of the other session stays cached
         assert_eq!(
             grants
-                .credentials(&client, &policy, &b, &other_revision)
+                .credentials(&client, &policy, &b)
                 .await
                 .unwrap()
                 .access_key,
             other_grant.access_key
         );
-        assert!(
-            grants
-                .credentials(&client, &policy, &racing, &revision)
-                .await
-                .is_err()
-        );
-        let revision = grants.provider_revision(provider_a);
-        assert!(revision.is_current());
     }
 
     #[tokio::test]

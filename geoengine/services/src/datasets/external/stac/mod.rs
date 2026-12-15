@@ -36,7 +36,6 @@ pub(crate) use coordinator::StacClient;
 pub use coordinator::StacRequestRegistry;
 pub use grid::{ProjectedStacGrid, StacGrid, StacGridCell, StacGridCells};
 pub use loading_info::{StacMultiBandMetaData, StacTileFile};
-pub(crate) use ted::GrantRevision;
 
 const DEFAULT_QUERY_TIMEOUT_SECS: i64 = 60;
 const DEFAULT_PAGE_LIMIT: i64 = 100;
@@ -405,32 +404,21 @@ impl StacProviderDatasetBand {
     }
 }
 
-impl StacDataProviderDefinition {
-    pub(crate) async fn initialize_with_grant_revision<D: GeoEngineDb>(
-        mut self,
-        db: D,
-        grant_revision: Arc<GrantRevision>,
-    ) -> crate::error::Result<Box<dyn DataProvider>> {
-        let authentication = self.authentication.take();
+#[async_trait]
+impl<D: GeoEngineDb> DataProviderDefinition<D> for StacDataProviderDefinition {
+    async fn initialize(self: Box<Self>, db: D) -> crate::error::Result<Box<dyn DataProvider>> {
+        let mut definition = *self;
+        let authentication = definition.authentication.take();
         validate_authentication(authentication.as_ref())?;
-        let mut provider = StacDataProvider::from_definition_with_grant_revision(
-            self,
+        let mut provider = StacDataProvider::from_definition_with_request_registry(
+            definition,
             db.stac_request_registry().clone(),
             db.gdal_process_pool().clone(),
-            grant_revision,
         )?;
 
         provider.client = provider.client.with_authentication(authentication).await?;
 
         Ok(Box::new(provider))
-    }
-}
-
-#[async_trait]
-impl<D: GeoEngineDb> DataProviderDefinition<D> for StacDataProviderDefinition {
-    async fn initialize(self: Box<Self>, db: D) -> crate::error::Result<Box<dyn DataProvider>> {
-        let revision = db.stac_request_registry().provider_grant_revision(self.id);
-        self.initialize_with_grant_revision(db, revision).await
     }
 
     fn type_name(&self) -> &'static str {
@@ -525,7 +513,6 @@ pub struct StacDataProvider {
     grid: StacGrid,
     /// Reads the headers of assets that lack grid metadata
     asset_prober: asset_probe::AssetProber,
-    grant_revision: Arc<GrantRevision>,
 }
 
 impl StacDataProvider {
@@ -551,21 +538,6 @@ impl StacDataProvider {
         definition: StacDataProviderDefinition,
         request_registry: StacRequestRegistry,
         gdal_process_pool: Arc<GdalProcessPool>,
-    ) -> crate::error::Result<Self> {
-        let revision = request_registry.provider_grant_revision(definition.id);
-        Self::from_definition_with_grant_revision(
-            definition,
-            request_registry,
-            gdal_process_pool,
-            revision,
-        )
-    }
-
-    fn from_definition_with_grant_revision(
-        definition: StacDataProviderDefinition,
-        request_registry: StacRequestRegistry,
-        gdal_process_pool: Arc<GdalProcessPool>,
-        grant_revision: Arc<GrantRevision>,
     ) -> crate::error::Result<Self> {
         validate_s3_config(definition.s3_config.as_ref())?;
         validate_time_dimension(definition.time_dimension)?;
@@ -612,7 +584,6 @@ impl StacDataProvider {
             item_time: definition.item_time.unwrap_or_default(),
             grid,
             asset_prober: asset_probe::AssetProber::new(gdal_process_pool),
-            grant_revision,
         })
     }
 
@@ -622,7 +593,6 @@ impl StacDataProvider {
                 access,
                 static_s3: self.s3_config.clone(),
                 grants: self.client.request_registry.ted_grants.clone(),
-                grant_revision: self.grant_revision.clone(),
                 client: self.client.http_client().clone(),
             })
         })
@@ -638,16 +608,10 @@ impl StacDataProvider {
     ) -> crate::error::Result<Self> {
         let mut provider = self.clone();
         if let Some(access) = &mut provider.client.access {
-            if !self.grant_revision.is_current() {
-                return Err(crate::error::Error::StacDelegationUnavailable);
-            }
             if let Some(session) = session {
                 access.bind(session).await?;
             } else {
                 access.mode = delegation::AccessMode::Unavailable;
-            }
-            if !self.grant_revision.is_current() {
-                return Err(crate::error::Error::StacDelegationUnavailable);
             }
         }
         Ok(provider)
@@ -742,47 +706,6 @@ mod tests {
             .unwrap();
         assert!(Arc::ptr_eq(&expected, &first_coordinator));
         assert!(Arc::ptr_eq(&expected, &second_coordinator));
-    }
-
-    #[tokio::test]
-    async fn a_connector_loaded_before_an_update_cannot_bind_with_the_new_grant_revision() {
-        let request_registry = StacRequestRegistry::new();
-        let definition: StacDataProviderDefinition =
-            serde_json::from_str::<crate::api::model::services::StacDataProviderDefinition>(
-                include_str!("../../../../../test_data/provider_defs_api/stac_sentinel2.json"),
-            )
-            .unwrap()
-            .into();
-        let revision = request_registry.provider_grant_revision(definition.id);
-        let mut old = StacDataProvider::from_definition_with_grant_revision(
-            definition.clone(),
-            request_registry.clone(),
-            crate::util::tests::gdal_process_pool_without_workers(),
-            revision.clone(),
-        )
-        .unwrap();
-        let policy = serde_json::from_value(serde_json::json!({
-            "issuer": "https://issuer.example/",
-            "stac_origin": "https://catalog.example/",
-            "ted_credentials_url": "https://ted.example/api/v1/credentials",
-            "s3_endpoint": "https://storage.example/",
-            "s3_buckets": ["data"],
-            "duration_seconds": 3600,
-        }))
-        .unwrap();
-        old.client.access = Some(delegation::ProviderAccess {
-            policy: Arc::new(policy),
-            mode: delegation::AccessMode::Service,
-        });
-        request_registry.invalidate_provider_grants(definition.id);
-        let current = request_registry.provider_grant_revision(definition.id);
-
-        assert!(!revision.is_current());
-        assert!(current.is_current());
-        assert!(matches!(
-            old.bind_session(None).await,
-            Err(crate::error::Error::StacDelegationUnavailable)
-        ));
     }
 
     #[test]

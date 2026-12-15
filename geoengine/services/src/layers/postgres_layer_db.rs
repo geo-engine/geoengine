@@ -972,18 +972,9 @@ where
                 };
 
                 async move {
-                    // A concurrent edit must revoke the revision held by this load.
-                    let revision = db.stac_request_registry.provider_grant_revision(id);
                     let definition = db.get_layer_provider_definition(id).await?;
-                    let provider = match definition {
-                        TypedDataProviderDefinition::StacDataProviderDefinition(definition) => {
-                            definition
-                                .initialize_with_grant_revision(db, revision)
-                                .await?
-                        }
-                        definition => Box::new(definition).initialize(db).await?,
-                    };
-                    Ok(Arc::from(provider))
+
+                    Box::new(definition).initialize(db).await.map(Arc::from)
                 }
             })
             .await?;
@@ -1090,7 +1081,6 @@ where
 
         tx.commit().await?;
 
-        self.stac_request_registry.invalidate_provider_grants(id);
         self.provider_registry.invalidate_provider(id).await;
 
         Ok(())
@@ -1108,7 +1098,6 @@ where
             .await?;
         tx.commit().await?;
 
-        self.stac_request_registry.invalidate_provider_grants(id);
         self.provider_registry.invalidate_provider(id).await;
 
         Ok(())

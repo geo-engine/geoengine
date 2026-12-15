@@ -539,20 +539,6 @@ impl StacRequestRegistry {
         Self::default()
     }
 
-    pub(crate) fn provider_grant_revision(
-        &self,
-        id: geoengine_datatypes::dataset::DataProviderId,
-    ) -> Arc<super::GrantRevision> {
-        self.ted_grants.provider_revision(id)
-    }
-
-    pub(crate) fn invalidate_provider_grants(
-        &self,
-        id: geoengine_datatypes::dataset::DataProviderId,
-    ) {
-        self.ted_grants.invalidate_provider(id);
-    }
-
     pub(crate) fn invalidate_session_grants(&self, session: crate::contexts::SessionId) {
         self.ted_grants.invalidate_session(session);
     }

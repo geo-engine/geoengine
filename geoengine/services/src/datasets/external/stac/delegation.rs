@@ -251,13 +251,18 @@ impl ProviderAccess {
     /// It is a hash, so that the subject does not appear in cache keys or logs.
     pub fn upstream_account(&self) -> uuid::Uuid {
         match &self.mode {
-            AccessMode::Oidc { subject, .. } => uuid::Uuid::new_v5(
-                &uuid::Uuid::NAMESPACE_OID,
-                format!("oidc\n{}\n{subject}", self.policy.issuer).as_bytes(),
-            ),
+            AccessMode::Oidc { subject, .. } => self.oidc_account(subject),
             AccessMode::Service | AccessMode::Anonymous(_) => uuid::Uuid::nil(),
             AccessMode::Unavailable => uuid::Uuid::max(),
         }
+    }
+
+    /// The hash of the issuer and `subject` that identifies a delegated login's upstream account.
+    fn oidc_account(&self, subject: &str) -> uuid::Uuid {
+        uuid::Uuid::new_v5(
+            &uuid::Uuid::NAMESPACE_OID,
+            format!("oidc\n{}\n{subject}", self.policy.issuer).as_bytes(),
+        )
     }
 
     pub fn permits_asset(&self, href: &str) -> bool {
@@ -281,7 +286,6 @@ pub(super) struct FileAccess {
     pub access: ProviderAccess,
     pub static_s3: Option<super::StacProviderS3Config>,
     pub grants: super::ted::TedGrants,
-    pub grant_revision: Arc<super::GrantRevision>,
     pub client: reqwest::Client,
 }
 
@@ -290,10 +294,6 @@ impl FileAccess {
         &self,
         params: &geoengine_operators::source::gdal_worker_process::GdalDatasetParameters,
     ) -> Result<(), Error> {
-        if !self.grant_revision.is_current() {
-            debug!("delegated read refused: the provider definition changed");
-            return Err(Error::StacDelegationUnavailable);
-        }
         if matches!(self.access.mode, AccessMode::Unavailable) {
             debug!(
                 "delegated read refused: the session is no OIDC login of the configured issuer and not anonymous"
@@ -328,7 +328,9 @@ impl FileAccess {
                     Some(current) => current,
                     None => credentials.insert(self.s3_credentials().await?),
                 };
-                params.share_s3_reads(self.s3_read_scope());
+                if let Some(scope) = self.s3_read_scope() {
+                    params.share_s3_reads(scope);
+                }
                 current.clone().apply_to(params);
             }
         }
@@ -338,20 +340,15 @@ impl FileAccess {
     /// The scope that the GDAL pool shares S3 reads, headers and blocks in: the upstream account
     /// whose credentials sign the reads, so that one account's rate limit neither delays nor
     /// notifies other accounts. A delegated account is its issuer and subject, which stay the same
-    /// across sessions and grant renewals. Anonymous and service reads use the provider's keys and
-    /// share one scope per provider grant revision.
+    /// across sessions and grant renewals.
     ///
-    /// It is a hash, so that the subject does not appear in cache keys or logs.
-    fn s3_read_scope(&self) -> uuid::Uuid {
+    /// Anonymous and service reads use the provider's static keys, which identify their reads, so
+    /// they get no scope: they share reads with the same keys and stay apart from other keys.
+    /// `Unavailable` gets no credentials, so it never reads.
+    fn s3_read_scope(&self) -> Option<uuid::Uuid> {
         match &self.access.mode {
-            AccessMode::Oidc { subject, .. } => uuid::Uuid::new_v5(
-                &self.grant_revision.id,
-                format!("oidc\n{}\n{subject}", self.access.policy.issuer).as_bytes(),
-            ),
-            // `Unavailable` gets no credentials, so it never reads
-            AccessMode::Service | AccessMode::Anonymous(_) | AccessMode::Unavailable => {
-                self.grant_revision.id
-            }
+            AccessMode::Oidc { subject, .. } => Some(self.access.oidc_account(subject)),
+            AccessMode::Service | AccessMode::Anonymous(_) | AccessMode::Unavailable => None,
         }
     }
 
@@ -385,12 +382,7 @@ impl FileAccess {
             AccessMode::Oidc { session, .. } => {
                 return self
                     .grants
-                    .credentials(
-                        &self.client,
-                        &self.access.policy,
-                        session.as_ref(),
-                        &self.grant_revision,
-                    )
+                    .credentials(&self.client, &self.access.policy, session.as_ref())
                     .await;
             }
             AccessMode::Anonymous(session) => {
@@ -697,6 +689,16 @@ mod tests {
         grants: &super::super::ted::TedGrants,
         mode: AccessMode,
     ) -> geoengine_operators::source::gdal_worker_process::GdalDatasetParameters {
+        prepared_read_with_keys(server, grants, mode, provider().s3_config).await
+    }
+
+    /// Like [`prepared_read`] for a provider with the S3 configuration `static_s3`.
+    async fn prepared_read_with_keys(
+        server: &httptest::Server,
+        grants: &super::super::ted::TedGrants,
+        mode: AccessMode,
+        static_s3: Option<StacProviderS3Config>,
+    ) -> geoengine_operators::source::gdal_worker_process::GdalDatasetParameters {
         use geoengine_datatypes::{primitives::Coordinate2D, util::NonZeroFiniteF64};
         use geoengine_operators::source::gdal_worker_process::{
             FileNotFoundHandling, GdalDatasetGeoTransform, GdalDatasetParameters,
@@ -716,10 +718,8 @@ mod tests {
                 policy: Arc::new(policy),
                 mode,
             },
-            static_s3: provider().s3_config,
+            static_s3,
             grants: grants.clone(),
-            grant_revision: grants
-                .provider_revision(geoengine_datatypes::dataset::DataProviderId::from_u128(1)),
             client: reqwest::Client::new(),
         };
         let mut params = GdalDatasetParameters {
@@ -810,6 +810,17 @@ mod tests {
         let anonymous_again =
             prepared_read(&server, &grants, AccessMode::Anonymous(session(5, ""))).await;
         let service = prepared_read(&server, &grants, AccessMode::Service).await;
+        let other_keys = prepared_read_with_keys(
+            &server,
+            &grants,
+            AccessMode::Anonymous(session(6, "")),
+            Some(StacProviderS3Config {
+                endpoint: "storage.example".to_owned(),
+                access_key: Some("other-access-key".to_owned()),
+                secret_key: Some("other-secret-key".to_owned()),
+            }),
+        )
+        .await;
 
         assert_eq!(option(&alice, "AWS_ACCESS_KEY_ID"), "alice-access-1");
         assert_eq!(option(&alice_again, "AWS_ACCESS_KEY_ID"), "alice-access-2");
@@ -827,14 +838,19 @@ mod tests {
         assert_eq!(file_id(&anonymous), file_id(&service));
         assert_eq!(routing_hash(&anonymous), routing_hash(&anonymous_again));
 
-        // other accounts read on their own
-        for (a, b) in [(&alice, &bob), (&alice, &anonymous), (&bob, &anonymous)] {
+        // other accounts and other provider keys read on their own
+        for (a, b) in [
+            (&alice, &bob),
+            (&alice, &anonymous),
+            (&bob, &anonymous),
+            (&anonymous, &other_keys),
+        ] {
             assert_ne!(file_id(a), file_id(b));
             assert_ne!(routing_hash(a), routing_hash(b));
         }
 
-        // neither the subject nor credentials appear in the cache key
-        for params in [&alice, &bob, &anonymous] {
+        // neither the subject nor delegated credentials appear in the cache key
+        for params in [&alice, &bob] {
             let key = file_id(params);
             for forbidden in ["alice", "bob", "access", "secret", "token"] {
                 assert!(
@@ -843,6 +859,38 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[tokio::test]
+    async fn providers_with_the_same_policy_share_the_grant_of_a_session() {
+        use httptest::{Expectation, all_of, matchers::request, responders::json_encoded};
+
+        let server = httptest::Server::run();
+        server.expect(
+            Expectation::matching(all_of![
+                request::method_path("POST", "/api/v1/credentials"),
+                request::headers(httptest::matchers::contains((
+                    "authorization",
+                    "Bearer alice"
+                ))),
+            ])
+            .times(1)
+            .respond_with(json_encoded(serde_json::json!({
+                "access_key_id": "alice-access",
+                "secret_access_key": "secret",
+                "session_token": "token",
+                "expiration": chrono::Utc::now() + chrono::TimeDelta::hours(1),
+            }))),
+        );
+        let grants = super::super::ted::TedGrants::default();
+        let alice = session(1, "alice");
+
+        // each read builds the policy anew, like two providers of the same destination
+        let first = prepared_read(&server, &grants, oidc("alice", alice.clone())).await;
+        let second = prepared_read(&server, &grants, oidc("alice", alice)).await;
+
+        assert_eq!(option(&first, "AWS_ACCESS_KEY_ID"), "alice-access");
+        assert_eq!(option(&second, "AWS_ACCESS_KEY_ID"), "alice-access");
     }
 
     #[test]
