@@ -1,0 +1,395 @@
+---
+title: Parameters
+sidebar:
+    order: 3
+---
+
+A [processing graph](/docs/the-geo-engine/processing-graphs) can declare named parameters.
+A request binds values to them by name, e.g., `param.threshold=5`.
+Geo Engine writes the values into a copy of the graph and computes the result of that copy.
+The stored graph never changes.
+
+Use parameters when one computation is needed with many values, e.g., a threshold, an expression, a time shift or a dataset to choose from.
+Without parameters, every value would need its own registered processing graph and its own id.
+With parameters, there is one stored graph or [layer](/docs/the-geo-engine/layers), and every request picks its values.
+A [layer](#layers) exposes the parameters of its processing graph, so map clients can bind them on [OGC API Tiles](/docs/api/ogc#ogc-api-tiles), too.
+
+## Declaring parameters
+
+Parameters are declared in the `parameters` list of a processing graph, next to its `operator`.
+The following processing graph computes an expression on the `ndvi` raster and lets requests change the expression:
+
+```json
+{
+    "type": "Raster",
+    "operator": {
+        "type": "Expression",
+        "params": {
+            "expression": "A * 2",
+            "outputType": "F32",
+            "outputBand": {
+                "name": "result",
+                "measurement": {"type": "unitless"}
+            },
+            "mapNoData": false
+        },
+        "sources": {
+            "raster": {
+                "type": "GdalSource",
+                "params": {"data": "ndvi"}
+            }
+        }
+    },
+    "parameters": [
+        {
+            "name": "expression",
+            "type": "string",
+            "title": "Expression",
+            "targets": ["/operator/params/expression"]
+        }
+    ]
+}
+```
+
+The default of a parameter is not a field of its declaration.
+It is the value that stands at its targets in the graph, here `A * 2`.
+So the graph without bindings is exactly the graph with all defaults bound, and every graph has a result descriptor without any bindings.
+
+A declaration has these fields:
+
+| Field         | Required | Meaning                                                                                                                              |
+| ------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `name`        | yes      | The name that requests use. Letters, digits and underscores (`^[A-Za-z0-9_]+$`), unique in the graph.                                |
+| `type`        | yes      | `number`, `integer`, `string` or `boolean`. It decides how a value is parsed and checked.                                            |
+| `targets`     | yes      | One to 64 JSON Pointers into the graph. A binding writes its value at each of them.                                                  |
+| `title`       | no       | A short title for clients that render a control, e.g., a slider or a text field.                                                     |
+| `description` | no       | A description for such clients.                                                                                                      |
+| `required`    | no       | If `true`, a data query without a binding for the parameter fails (see [Unbound parameters](#unbound-parameters)). Default: `false`. |
+| `minimum`     | no       | The smallest allowed value. Only for `number` and `integer`.                                                                         |
+| `maximum`     | no       | The largest allowed value. Only for `number` and `integer`.                                                                          |
+| `enum`        | no       | The allowed values. Each must be of the parameter's type.                                                                            |
+
+### Targets
+
+A target is a [JSON Pointer (RFC 6901)](https://www.rfc-editor.org/rfc/rfc6901) into the processing graph as the API returns it, i.e., the JSON of `GET /processingGraphs/{id}`.
+It is read from the root of the graph, one object key or array index per step:
+
+| Step                 | Selects                                        |
+| -------------------- | ---------------------------------------------- |
+| `/operator`          | The root operator                              |
+| `/sources/rasters/1` | Its second raster input                        |
+| `/sources/source`    | The input of that operator                     |
+| `/params/data`       | The field of that operator that gets the value |
+
+A target must start with `/operator/`, so declarations cannot point at the `type` of the graph or at other declarations.
+It must point at a value that exists in the graph and has the declared type: a number for `number` and `integer` (a whole number for `integer`), a string for `string`, and `true` or `false` for `boolean`.
+An object, an array, `null` or a field that is left out is not a valid target.
+To turn an optional field into a parameter, write its value into the graph explicitly.
+In a key, `~1` stands for `/` and `~0` for `~`.
+
+The name and the target are independent.
+A parameter `threshold` may target a field called `value`, and any field without a declaration cannot be changed by a request.
+
+### Several targets
+
+One parameter can set several fields, e.g., the same dataset in two branches of a graph.
+All of its targets must hold the same value, which is the default, and a binding sets all of them.
+The following graph stacks a raster with the same raster one month earlier.
+The parameter `data` selects the raster for both inputs, and `months` sets the shift of the second one:
+
+```json
+{
+    "type": "Raster",
+    "operator": {
+        "type": "RasterStacker",
+        "params": {
+            "renameBands": {"type": "default"}
+        },
+        "sources": {
+            "rasters": [
+                {
+                    "type": "GdalSource",
+                    "params": {"data": "ndvi"}
+                },
+                {
+                    "type": "TimeShift",
+                    "params": {
+                        "type": "relative",
+                        "granularity": "months",
+                        "value": -1
+                    },
+                    "sources": {
+                        "source": {
+                            "type": "GdalSource",
+                            "params": {"data": "ndvi"}
+                        }
+                    }
+                }
+            ]
+        }
+    },
+    "parameters": [
+        {
+            "name": "data",
+            "type": "string",
+            "title": "Dataset",
+            "description": "The raster to compare with an earlier month",
+            "enum": ["ndvi", "ndvi_3857"],
+            "targets": ["/operator/sources/rasters/0/params/data", "/operator/sources/rasters/1/sources/source/params/data"]
+        },
+        {
+            "name": "months",
+            "type": "integer",
+            "title": "Months back",
+            "minimum": -12,
+            "maximum": 0,
+            "targets": ["/operator/sources/rasters/1/params/value"]
+        }
+    ]
+}
+```
+
+To let clients set two fields separately, declare two parameters with one target each.
+
+### Rules and limits
+
+`POST /processingGraphs` validates the declarations and rejects the graph with `400 Bad Request` and the error `InvalidParameterDeclaration` if any of these rules is broken:
+
+- The name is non-empty, consists of letters, digits and underscores, and is declared only once.
+- The parameter has at least one target, every target is a valid JSON Pointer that starts with `/operator/`, and it points at an existing value of the declared type.
+- All targets of one parameter hold the same value, and this default satisfies `minimum`, `maximum` and `enum`.
+- No target is the same as another target or lies inside another target, also across parameters.
+- `minimum` and `maximum` are finite, are only used for `number` and `integer`, and `minimum` is not greater than `maximum`.
+- `enum` is not empty and holds only values of the declared type.
+- A graph declares at most 64 parameters, and a parameter has at most 64 targets.
+
+As every registered graph, the graph must also initialize with its defaults.
+So the defaults must, e.g., refer to datasets that exist and that you can read.
+
+## Binding values
+
+### In the query string
+
+Endpoints that take a processing graph id or a layer in the path accept one query parameter per bound parameter, with the prefix `param.`:
+
+```http
+GET /api/processingGraphs/{id}/metadata?param.expression=A%20*%203
+```
+
+Values in the query string are text and are parsed by the declared type:
+
+| Type      | Accepted values                                                                    |
+| --------- | ---------------------------------------------------------------------------------- |
+| `number`  | A finite decimal number, e.g., `0.5`, `-3` or `1e3`. Spaces around it are ignored. |
+| `integer` | A whole number without a decimal point, e.g., `-2`. Spaces around it are ignored.  |
+| `string`  | Any text of at most 4096 bytes, taken as it is.                                    |
+| `boolean` | `true` or `false`, in lower case.                                                  |
+
+Encode values as usual for URLs.
+In particular, a `+` in a query string means a space, so write `A%20%2B%201` for the expression `A + 1`.
+Other query parameters are not affected, so `param.*` can be combined with the parameters of WMS, WFS, WCS and OGC API Tiles.
+
+### In a request body
+
+Endpoints that take a JSON body accept a `bindings` object that maps parameter names to values, without the `param.` prefix:
+
+```json
+{
+    "bindings": {
+        "data": "ndvi",
+        "months": -3
+    }
+}
+```
+
+Values may be JSON numbers, strings or booleans.
+A string is parsed by the declared type, like a value from a query string, so `"months": "-3"` works, too.
+For an `integer` parameter, a JSON number must be a whole number, e.g., `-3` or `-3.0`.
+
+### Unbound parameters
+
+A parameter without a binding keeps its default.
+Binding the default gives the same result as binding nothing, including the same [cache entries and ETags](#identity-caching-permissions-and-quota).
+
+A `required` parameter must be bound on every request that computes data, e.g., a tile, a WMS map, a plot, a stream or a new dataset.
+Otherwise, the request fails with `400 Bad Request`.
+Requests for metadata, e.g., the result descriptor, the provenance, capabilities documents or OGC API collections, accept a missing binding and describe the graph with its default.
+So a client can always read a description of the graph before it knows a value.
+
+`GET /processingGraphs/{id}` returns the stored graph with its declarations if the request binds nothing.
+With bindings, it returns the bound graph without declarations, and every `required` parameter must be bound.
+Such a bound graph can be embedded into another processing graph.
+
+### Errors
+
+A request with bindings that do not fit the declarations fails with `400 Bad Request`.
+The REST endpoints, WFS and WCS answer with the usual [error body](/docs/api/rest-api#errors):
+
+```json
+{
+    "error": "InvalidParameterValue",
+    "message": "Invalid value for parameter `months`: 1 is greater than the maximum 0"
+}
+```
+
+| `error`                       | Cause                                                                                                                                                 |
+| ----------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `UnknownParameter`            | The graph does not declare the name. This also applies to graphs without any parameters.                                                              |
+| `InvalidParameterValue`       | The value cannot be parsed as the declared type, violates `minimum`, `maximum` or `enum`, is longer than 4096 bytes, or the same name is bound twice. |
+| `MissingRequiredParameter`    | A `required` parameter is not bound on a request that computes data.                                                                                  |
+| `InvalidBoundProcessingGraph` | The value passes the declaration, but the graph with this value is no valid processing graph, e.g., an unknown `outputType`.                          |
+
+OGC API Tiles answers with an OGC API exception, whose `title` is `Invalid processing graph parameter` and whose `detail` is the message above.
+WMS `GetMap` answers with its usual exception report (XML, or JSON with `exceptions=application/json`), but with the status `400` instead of `200`.
+
+A value that passes the declaration can still be rejected when the graph is initialized, e.g., a dataset that does not exist or that you may not read.
+Such errors are the same as for any other processing graph.
+Use `enum` to offer only values that work.
+
+If the declarations of a layer's graph are invalid, e.g., in a layer definition file or a graph that a data connector builds, requests fail with `500 Internal Server Error`, because this is a fault of the catalogue and not of the request.
+
+## Endpoints that accept bindings
+
+| Endpoint                                                                                                       | Bindings          | `required` checked                    |
+| -------------------------------------------------------------------------------------------------------------- | ----------------- | ------------------------------------- |
+| `GET /processingGraphs/{id}`                                                                                   | `param.*`         | Only if anything is bound             |
+| `GET /processingGraphs/{id}/metadata`, `/provenance`, `/allMetadata/zip`                                       | `param.*`         | No                                    |
+| `GET /processingGraphs/{id}/footprints`                                                                        | `param.*`         | Yes                                   |
+| `GET /processingGraphs/{id}/rasterStream`, `/vectorStream` (WebSocket)                                         | `param.*`         | Yes                                   |
+| `POST /datasetFromProcessingGraph/{id}`                                                                        | `bindings` (body) | Only if anything is bound             |
+| `GET /plot/{id}`, `GET /plot/{provider}/{layer}`                                                               | `param.*`         | Yes                                   |
+| `GET /wms/{processingGraph}`, `/wfs/{processingGraph}`, `/wcs/{processingGraph}`                               | `param.*`         | `GetMap`, `GetFeature`, `GetCoverage` |
+| `GET /ogc/{dataConnectorId}/{layerId}/…` (landing page, conformance, collections, tile matrix sets, tile sets) | `param.*`         | No                                    |
+| `GET /ogc/{dataConnectorId}/{layerId}/collections/{layerId}/map/tiles/…` and `/coverage/tiles/…` (tiles)       | `param.*`         | Yes                                   |
+| `POST /layers/{provider}/{layer}/dataset`                                                                      | `bindings` (body) | Yes                                   |
+
+The capabilities documents of WMS, WFS and WCS and the links of OGC API Tiles repeat the bindings of the request.
+A client that follows them, e.g., QGIS with the WMS URL `…/wms/{id}?param.expression=A%20*%203`, keeps the values.
+
+`POST /datasetFromProcessingGraph/{id}` and `POST /layers/{provider}/{layer}/dataset` register the bound graph, because the new dataset refers to it permanently.
+No other endpoint stores a bound graph.
+
+## Layers
+
+A layer has no parameters of its own.
+Its parameters are those of its processing graph, visible in `processingGraph.parameters` of `GET /layers/{provider}/{layer}`.
+This works for layers of the layer database, of layer definition files and of data connectors.
+
+OGC API Tiles serves a layer, so it binds the layer's parameters:
+
+- The collections (`/collections` and `/collections/{layerId}`) and the tile sets (`/map/tiles/{tileMatrixSetId}`, `/coverage/tiles/{tileMatrixSetId}`) list the declarations in a `parameters` field, if there are any.
+- All metadata, e.g., the extent of a collection, describes the graph with the bound values.
+- The links to other resources of the layer repeat the bindings, including the templated tile link of a tile set.
+
+A map tile with the expression `A * 3`:
+
+```http
+GET /api/ogc/{dataConnectorId}/{layerId}/collections/{layerId}/map/tiles/WebMercatorQuad/3/2/4?datetime=2014-04-01T12:00:00Z&param.expression=A%20*%203
+```
+
+A map client can therefore use the tile link of `GET …/map/tiles/WebMercatorQuad?param.expression=A%20*%203` without adding the bindings itself.
+
+`POST /layers/{provider}/{layer}/processingGraphId` registers the layer's graph with its declarations, so its parameters stay open for all endpoints that take a processing graph id.
+
+## Identity, caching, permissions and quota
+
+- **Identity.**
+  The id of a processing graph is the hash of its JSON, and the declarations are part of it.
+  A bound graph is not stored, apart from the datasets above.
+  You keep using the id of the stored graph or the layer, together with the bindings.
+- **Metadata.**
+  The bindings can change the result descriptor, e.g., the time extent or the bands.
+  Send the same bindings to the metadata request as to the data requests, so that the description matches the data.
+- **Caching.**
+  Every value has its own URL, so HTTP caches keep one entry per value.
+  The `ETag` of an OGC API tile is computed from the bound graph: two values give two ETags, and binding the default gives the same ETag as binding nothing.
+  Internal caches use the bound graph, too.
+- **Permissions.**
+  Binding needs no extra permission.
+  If you may read the layer or know the id of the processing graph, you may bind its parameters.
+  The bound graph is checked like any other graph, so a value that selects a dataset you may not read fails.
+- **Quota.**
+  Computations with bindings are counted under the id of the stored graph (for a layer: the id of its registered graph), not under the bound graph.
+  The quota log does not record the bound values.
+
+## Examples
+
+### curl
+
+Register the processing graph of the [first example](#declaring-parameters), saved as `graph.json`, and keep its id:
+
+```bash
+curl -X POST http://localhost:3030/api/processingGraphs \
+    -H "Authorization: Bearer $SESSION" \
+    -H "Content-Type: application/json" \
+    -d @graph.json
+```
+
+Get the result descriptor and a WMS map with the expression `A * 3`.
+`--data-urlencode` with `-G` encodes the value and appends it to the query string:
+
+```bash
+curl -G "http://localhost:3030/api/processingGraphs/$ID/metadata" \
+    -H "Authorization: Bearer $SESSION" \
+    --data-urlencode "param.expression=A * 3"
+
+curl -G "http://localhost:3030/api/wms/$ID" \
+    -H "Authorization: Bearer $SESSION" \
+    -d service=WMS -d version=1.3.0 -d request=GetMap -d "layers=$ID" -d styles= \
+    -d crs=EPSG:4326 -d bbox=-90,-180,90,180 -d width=720 -d height=360 \
+    -d format=image/png -d time=2014-04-01T12:00:00.000Z \
+    --data-urlencode "param.expression=A * 3" \
+    -o map.png
+```
+
+### Python
+
+The generated API client `geoengine_api_client`, which the `geoengine` library builds on, takes bindings as a `bindings` dictionary of query parameters, with the `param.` prefix:
+
+```python
+import geoengine as ge
+import geoengine_api_client
+
+ge.initialize("http://localhost:3030/api")
+session = ge.get_session()
+
+graph = geoengine_api_client.ProcessingGraph.from_dict(
+    {
+        "type": "Raster",
+        "operator": {
+            "type": "Expression",
+            "params": {
+                "expression": "A * 2",
+                "outputType": "F32",
+                "outputBand": {"name": "result", "measurement": {"type": "unitless"}},
+                "mapNoData": False,
+            },
+            "sources": {"raster": {"type": "GdalSource", "params": {"data": "ndvi"}}},
+        },
+        "parameters": [
+            {
+                "name": "expression",
+                "type": "string",
+                "title": "Expression",
+                "targets": ["/operator/params/expression"],
+            }
+        ],
+    }
+)
+
+with geoengine_api_client.ApiClient(session.configuration) as api_client:
+    processing_graphs = geoengine_api_client.ProcessingGraphsApi(api_client)
+
+    graph_id = processing_graphs.register_processing_graph_handler(graph).id
+
+    # the result descriptor and the graph with the expression `A * 3`
+    descriptor = processing_graphs.get_processing_graph_metadata_handler(
+        graph_id, bindings={"param.expression": "A * 3"}
+    )
+    bound_graph = processing_graphs.load_processing_graph_handler(
+        graph_id, bindings={"param.expression": "A * 3"}
+    )
+```
+
+The client encodes the values, so they are written as they are.
+The other endpoints of the [table above](#endpoints-that-accept-bindings) take `bindings` in the same way, and the body models `RasterDatasetFromProcessingGraph` and `LayerToDataset` have a `bindings` field without the prefix.

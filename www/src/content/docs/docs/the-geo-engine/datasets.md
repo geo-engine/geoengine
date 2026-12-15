@@ -1,7 +1,7 @@
 ---
 title: Datasets
 sidebar:
-    order: 7
+    order: 8
 ---
 
 A dataset is a loadable unit in Geo Engine.

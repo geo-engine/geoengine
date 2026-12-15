@@ -80,6 +80,7 @@ The response is its id:
 The id is a UUID v5 hash of the processing graph.
 Registering the same processing graph twice yields the same id, and a processing graph is never changed in place.
 To change a computation, register a new processing graph.
+If only some values change from request to request, e.g., a threshold, declare them as [parameters](/docs/the-geo-engine/parameters) instead.
 All other interfaces refer to processing graphs by this id, e.g., the [OGC services](/docs/api/ogc) and [layers](/docs/the-geo-engine/layers).
 
 Registering a processing graph does not compute anything.

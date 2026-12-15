@@ -1,7 +1,7 @@
 ---
 title: Queries and Streams
 sidebar:
-    order: 3
+    order: 4
 ---
 
 A [processing graph](/docs/the-geo-engine/processing-graphs) is evaluated lazily.
