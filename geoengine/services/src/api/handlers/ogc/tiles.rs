@@ -2301,6 +2301,9 @@ mod tests {
     ) {
         let tile_matrix_set_id = CustomNativeTMS::TILE_MATRIX_SET_ID;
         let mut uris = vec![
+            format!("/ogc/{connector}/{layer}?{bindings}"),
+            format!("/ogc/{connector}/{layer}/?{bindings}"),
+            format!("/ogc/{connector}/{layer}/conformance?{bindings}"),
             format!("/ogc/{connector}/{layer}/collections/{layer}?{bindings}"),
             format!("/ogc/{connector}/{layer}/collections?{bindings}"),
             format!("/ogc/{connector}/{layer}/tileMatrixSets?{bindings}"),
@@ -2335,6 +2338,7 @@ mod tests {
     }
 
     #[ge_context::test]
+    #[allow(clippy::too_many_lines)]
     async fn it_repeats_bindings_in_tileset_links(app_ctx: PostgresContext<NoTls>) {
         let server_url = "http://127.0.0.1:3030";
         let (session_id, data_connector_id, layer_id) =
@@ -2405,6 +2409,22 @@ mod tests {
                 "{base}/{tile_matrix_set_id}/{{tileMatrix}}/{{tileRow}}/{{tileCol}}?datetime={{datetime}}"
             )
         );
+
+        // the landing page repeats the bindings in its links
+        let (status, _, body) = get_with_etag(
+            &app_ctx,
+            session_id,
+            &format!("/ogc/{data_connector_id}/{layer_id}?param.shift=1"),
+        )
+        .await;
+        assert_eq!(status, 200);
+        let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        for link in body["links"].as_array().unwrap() {
+            assert!(
+                link["href"].as_str().unwrap().ends_with("?param.shift=1"),
+                "{link}"
+            );
+        }
 
         // the list of tilesets repeats the bindings in its links
         let (status, _, body) = get_with_etag(

@@ -6,9 +6,9 @@ use crate::{
                 error::{self, OgcApiError},
                 util::{
                     BoundLayer, LinkCreator, crs_from_spatial_reference_option,
-                    ensure_layer_exists, get_initialized_raster_operator, link_creator,
-                    link_creator_with_bindings, load_bound_layer, parse_bbox_option,
-                    parse_datetime_option, raster_processing_graph_metadata, to_ogc_bbox,
+                    get_initialized_raster_operator, link_creator_with_bindings, load_bound_layer,
+                    parse_bbox_option, parse_datetime_option, raster_processing_graph_metadata,
+                    to_ogc_bbox,
                 },
             },
             processing_graphs::{ProvenanceEntry, processing_graph_provenance},
@@ -105,6 +105,7 @@ impl std::fmt::Display for CollectionItemType {
     params(
         ("dataConnectorId" = DataProviderId, description = "ID of the data connector"),
         ("layerId" = LayerId, description = "ID of the layer, which is used as collection ID"),
+        OgcQueryBindings,
     ),
     security(
         ("session_token" = [])
@@ -114,12 +115,22 @@ pub async fn landing_page<C: ApplicationContext>(
     session: C::Session,
     app_ctx: web::Data<C>,
     path: web::Path<(DataProviderId, LayerId)>,
+    bindings: OgcQueryBindings,
 ) -> OgcApiResult<web::Json<LandingPage>> {
     let (data_connector_id, layer_id) = path.into_inner();
 
-    ensure_layer_exists::<C>(&app_ctx, session, data_connector_id, layer_id.clone()).await?;
+    // the bindings are checked and kept in the links, so that a client that follows them keeps them
+    let ctx = app_ctx.session_context(session);
+    let layer = load_bound_layer::<C>(
+        &ctx,
+        data_connector_id,
+        layer_id.clone(),
+        bindings.into_inner(),
+    )
+    .await?;
 
-    let create_link = link_creator(data_connector_id, layer_id.clone());
+    let create_link =
+        link_creator_with_bindings(data_connector_id, layer_id.clone(), layer.bindings);
 
     Ok(web::Json(LandingPage {
         title: Some(format!(
@@ -143,9 +154,11 @@ pub async fn landing_page_head<C: ApplicationContext>(
     session: C::Session,
     app_ctx: web::Data<C>,
     path: web::Path<(DataProviderId, LayerId)>,
+    bindings: OgcQueryBindings,
 ) -> OgcApiResult<HttpResponse> {
     let (data_connector_id, layer_id) = path.into_inner();
-    ensure_layer_exists::<C>(&app_ctx, session, data_connector_id, layer_id).await?;
+    let ctx = app_ctx.session_context(session);
+    load_bound_layer::<C>(&ctx, data_connector_id, layer_id, bindings.into_inner()).await?;
 
     Ok(HttpResponse::Ok().content_type(JSON).finish()) // return 200 OK with no body
 }
@@ -181,6 +194,7 @@ pub async fn landing_page_head<C: ApplicationContext>(
     params(
         ("dataConnectorId" = DataProviderId, description = "ID of the data connector"),
         ("layerId" = LayerId, description = "ID of the layer, which is used as collection ID"),
+        OgcQueryBindings,
     ),
     security(
         ("session_token" = [])
@@ -190,9 +204,12 @@ pub async fn conformance<C: ApplicationContext>(
     session: C::Session,
     app_ctx: web::Data<C>,
     path: web::Path<(DataProviderId, LayerId)>,
+    bindings: OgcQueryBindings,
 ) -> OgcApiResult<web::Json<Conformance>> {
     let (data_connector_id, layer_id) = path.into_inner();
-    ensure_layer_exists::<C>(&app_ctx, session, data_connector_id, layer_id).await?;
+    // the conformance does not depend on the bindings, but undeclared ones are rejected as everywhere
+    let ctx = app_ctx.session_context(session);
+    load_bound_layer::<C>(&ctx, data_connector_id, layer_id, bindings.into_inner()).await?;
 
     Ok(web::Json(Conformance::new(&[
         "http://www.opengis.net/spec/ogcapi-common-1/1.0/conf/core",
