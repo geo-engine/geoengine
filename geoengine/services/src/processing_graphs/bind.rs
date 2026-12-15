@@ -366,12 +366,26 @@ pub fn resolve_graph(
 }
 
 /// What a request does with a resolved graph. It decides whether `required` parameters must be bound.
+///
+/// The rule: an endpoint that only describes the graph uses [`ResolveFor::Metadata`]. Every
+/// endpoint that returns data, or a graph that a client can query or keep, uses
+/// [`ResolveFor::Query`].
+///
+/// - [`ResolveFor::Metadata`]: the result descriptor (`/processingGraphs/{id}/metadata`),
+///   provenance, WMS/WFS/WCS GetCapabilities, WCS DescribeCoverage, and the OGC API landing page,
+///   conformance, collections, tilesets and tile matrix sets. The OGC API collection may still
+///   run a query of the time steps of the graph, with the defaults of unbound parameters.
+/// - [`ResolveFor::Query`]: tiles, maps, features, coverages, plots, streams, footprints,
+///   datasets from a graph or a layer, `GET /processingGraphs/{id}` with bindings (it returns the
+///   bound graph) and `/processingGraphs/{id}/allMetadata/zip` with bindings (it holds the bound
+///   graph).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ResolveFor {
-    /// A data query, e.g. a tile, a plot or a stream: every `required` parameter must be bound.
+    /// A data query, or a bound graph that is returned or kept: every `required` parameter must
+    /// be bound.
     Query,
-    /// Metadata, e.g. a result descriptor, provenance or capabilities: an unbound `required`
-    /// parameter keeps its default, like any other unbound parameter.
+    /// A description of the graph, e.g. a result descriptor, provenance or capabilities: an
+    /// unbound `required` parameter keeps its default, like any other unbound parameter.
     Metadata,
 }
 

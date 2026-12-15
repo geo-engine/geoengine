@@ -803,9 +803,21 @@ async fn it_requires_required_parameters_for_data(app_ctx: PostgresContext<NoTls
     .await;
     let id = id.as_str().unwrap();
 
-    let metadata = format!("/processingGraphs/{id}/metadata");
-    let (status, _, body) = get(&app_ctx, graphs.session_id, &metadata).await;
-    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+    // descriptions use the default
+    for uri in [
+        format!("/processingGraphs/{id}/metadata?param.data=NDVI"),
+        format!("/processingGraphs/{id}/provenance?param.data=NDVI"),
+        format!("/wms/{id}?service=WMS&version=1.3.0&request=GetCapabilities&param.data=NDVI"),
+        format!(
+            "/wcs/{id}?service=WCS&request=DescribeCoverage&version=1.1.1&identifiers={id}&param.data=NDVI"
+        ),
+        // the stored graph, with its declarations
+        format!("/processingGraphs/{id}"),
+        format!("/processingGraphs/{id}/allMetadata/zip"),
+    ] {
+        let (status, _, body) = get(&app_ctx, graphs.session_id, &uri).await;
+        assert_eq!(status, 200, "{uri}: {}", String::from_utf8_lossy(&body));
+    }
 
     let get_map = format!(
         "/wms/{id}?service=WMS&version=1.3.0&request=GetMap&layers={id}&styles=&width=100&height=100&crs=EPSG:4326&bbox=-90.0,-180.0,90.0,180.0&format=image/png&transparent=FALSE&bgcolor=0xFFFFFF&time=2014-04-01T12%3A00%3A00.000%2B00%3A00&exceptions=application/json"
@@ -813,7 +825,13 @@ async fn it_requires_required_parameters_for_data(app_ctx: PostgresContext<NoTls
     let footprints = format!(
         "/processingGraphs/{id}/footprints?spatialBounds=-180,-90,180,90&timeInterval=2014-04-01T00:00:00.000Z/2014-05-01T00:00:00.000Z&attributes=0"
     );
-    for uri in [get_map, footprints] {
+    // data and bound graphs need a binding
+    for uri in [
+        get_map,
+        footprints,
+        format!("/processingGraphs/{id}?param.data=NDVI"),
+        format!("/processingGraphs/{id}/allMetadata/zip?param.data=NDVI"),
+    ] {
         let (status, _, body) = get(&app_ctx, graphs.session_id, &uri).await;
         let body = String::from_utf8_lossy(&body);
         assert_eq!(status, 400, "{uri}: {body}");

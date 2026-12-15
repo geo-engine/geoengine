@@ -413,7 +413,8 @@ pub(crate) async fn processing_graph_provenance<C: SessionContext>(
 
 /// Gets a ZIP archive of the processing graph, its provenance and the output metadata.
 ///
-/// With bindings, the archive holds the bound graph and its provenance and metadata.
+/// With bindings, the archive holds the bound graph and its provenance and metadata, and every
+/// `required` parameter must be bound, as for a query of the graph.
 #[utoipa::path(
     tag = "Processing Graphs",
     get,
@@ -443,7 +444,8 @@ async fn get_processing_graph_all_metadata_zip_handler<C: ApplicationContext>(
         // the stored graph with its declarations, as before
         ctx.db().load_processing_graph(&id.into()).await?
     } else {
-        resolve(&ctx.db(), &id.into(), &bindings, ResolveFor::Metadata)
+        // the archive holds the bound graph, which a client can query
+        resolve(&ctx.db(), &id.into(), &bindings, ResolveFor::Query)
             .await?
             .graph
     };
