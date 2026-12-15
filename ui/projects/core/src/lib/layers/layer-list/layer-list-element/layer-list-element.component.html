@@ -40,6 +40,12 @@
                 <mat-icon>color_lens</mat-icon>
                 <span class="mat-body-medium">Edit Symbology</span>
             </button>
+            @if (parameters()) {
+                <button type="button" mat-menu-item (click)="parametersVisible.set(!parametersVisible())">
+                    <mat-icon>tune</mat-icon>
+                    <span class="mat-body-medium">{{ parametersVisible() ? 'Hide' : 'Show' }} Parameters</span>
+                </button>
+            }
 
             <mat-divider />
             <button type="button" mat-menu-item (click)="openLineageGraph()">
@@ -197,6 +203,33 @@
                             <mat-icon>expand_less</mat-icon>
                         </button>
                     </div>
+                }
+            }
+
+            @if (parametersVisible()) {
+                @if (parameters(); as parameters) {
+                    <section class="parameters no-drag" [attr.aria-label]="'Parameters of ' + layer().name">
+                        <div class="parameters-header">
+                            <span class="mat-body-medium">Parameters</span>
+                            <button
+                                type="button"
+                                mat-icon-button
+                                aria-label="Hide parameters"
+                                matTooltip="Hide parameters"
+                                (click)="parametersVisible.set(false)"
+                            >
+                                <mat-icon>expand_less</mat-icon>
+                            </button>
+                        </div>
+                        <geoengine-processing-graph-parameters
+                            [parameters]="parameters.parameters"
+                            [defaults]="parameters.defaults"
+                            [bindings]="layer().bindings"
+                            [debounceMs]="config.DELAYS.DEBOUNCE"
+                            (bindingsChange)="setBindings($event)"
+                        />
+                        <p class="parameters-note mat-body-small">The values apply until the project is loaded again.</p>
+                    </section>
                 }
             }
 

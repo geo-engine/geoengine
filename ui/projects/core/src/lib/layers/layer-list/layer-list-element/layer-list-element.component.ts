@@ -1,6 +1,6 @@
 import {Clipboard} from '@angular/cdk/clipboard';
 import {CdkDragHandle} from '@angular/cdk/drag-drop';
-import {Component, ChangeDetectionStrategy, ChangeDetectorRef, computed, inject, input, inputBinding} from '@angular/core';
+import {Component, ChangeDetectionStrategy, ChangeDetectorRef, computed, inject, input, inputBinding, signal} from '@angular/core';
 import {MatIconButton} from '@angular/material/button';
 import {MatDialog} from '@angular/material/dialog';
 import {MatDivider} from '@angular/material/divider';
@@ -32,6 +32,8 @@ import {
     RasterLayer,
     RasterLayerMetadata,
     VectorLayer,
+    Bindings,
+    ProcessingGraphParametersComponent,
 } from '@geoengine/common';
 import {CoreConfig} from '../../../config.service';
 import {openLayerDatatable} from '../../../datatable/layer-datatable';
@@ -73,6 +75,7 @@ import {RenameLayerComponent} from '../../rename-layer/rename-layer.component';
         VectorLegendComponent,
         RasterLegendComponent,
         MatProgressBar,
+        ProcessingGraphParametersComponent,
     ],
 })
 export class LayerListElementComponent {
@@ -112,6 +115,15 @@ export class LayerListElementComponent {
         const metadata = this.state()?.metadata();
         return metadata instanceof RasterLayerMetadata ? metadata : undefined;
     });
+
+    /** The parameters of the layer's processing graph, `undefined` while they load or if it declares none */
+    protected readonly parameters = computed(() => {
+        const parameters = this.state()?.parameters();
+        return parameters?.parameters.length ? parameters : undefined;
+    });
+
+    /** Whether the controls of the parameters are shown below the layer */
+    readonly parametersVisible = signal(false);
 
     /** Whether the tiles of this layer are loading; only raster layers read tiles. */
     private readonly tilesLoading = computed(
@@ -167,11 +179,17 @@ export class LayerListElementComponent {
         return false;
     }
 
+    /** Sets values for the parameters of the layer, which the map and every other request for its data then use */
+    setBindings(bindings: Bindings): void {
+        void this.projectService.setLayerBindings(this.layer(), bindings);
+    }
+
     showProvenance(layer: Layer): void {
         this.sheetService.show({
             name: computed(() => 'Provenance of ' + (this.projectService.layerState(layer.id)?.layer().name ?? layer.name)),
             component: PANELS.provenanceTable,
-            bindings: [inputBinding('layer', () => layer)],
+            // the latest version of the layer, so that the provenance follows its bindings
+            bindings: [inputBinding('layer', () => this.projectService.layerState(layer.id)?.layer() ?? layer)],
             id: layer.id,
             isRemoved: computed(() => this.projectService.layerState(layer.id) === undefined),
         });
