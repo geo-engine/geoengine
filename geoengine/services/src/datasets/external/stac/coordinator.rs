@@ -66,6 +66,9 @@ const DEFAULT_RETRY_DELAY: Duration = Duration::from_secs(1);
 const MAX_PENDING_ATTEMPTS: usize = 256;
 /// Bound retained quota identities per application or harvesting operation.
 const MAX_COORDINATORS: usize = 1024;
+/// Bound retained quota identities of delegated accounts separately, so that signed-in users
+/// never take the capacity of providers and anonymous visitors.
+const MAX_DELEGATED_COORDINATORS: usize = 1024;
 /// Keep recent starts and idle coordinators long enough to learn further policies
 /// and preserve quota accounting when providers are reconstructed.
 const MIN_RETENTION: Duration = Duration::from_mins(5);
@@ -470,6 +473,8 @@ pub(super) struct ActorChannels {
     registry: Weak<CoordinatorMap>,
     // Replacement actors for the same identity share its registry slot.
     registry_slot: Arc<OwnedSemaphorePermit>,
+    /// Last lookup of this coordinator, which selects the delegated coordinator to evict.
+    last_used: std::sync::Mutex<Instant>,
 }
 
 /// Close the reply before notifying the actor, so a cancellation wakeup cannot
@@ -506,6 +511,8 @@ type RunningAttempt = Pin<Box<dyn Future<Output = AttemptCompletion> + Send>>;
 struct CoordinatorMap {
     entries: DashMap<Identity, Arc<ActorChannels>>,
     capacity: Arc<Semaphore>,
+    /// Capacity of identities with a delegated account.
+    delegated_capacity: Arc<Semaphore>,
 }
 
 impl Default for CoordinatorMap {
@@ -513,6 +520,47 @@ impl Default for CoordinatorMap {
         Self {
             entries: DashMap::new(),
             capacity: Arc::new(Semaphore::new(MAX_COORDINATORS)),
+            delegated_capacity: Arc::new(Semaphore::new(MAX_DELEGATED_COORDINATORS)),
+        }
+    }
+}
+
+impl CoordinatorMap {
+    /// Removes the delegated coordinator that has been unused longest among those that no request
+    /// uses, preferring one without a cooldown in force. Returns whether one was removed, which
+    /// frees its registry slot and stops its actor.
+    fn evict_idle_delegated(&self) -> bool {
+        loop {
+            // Only the registry owns an idle coordinator: requests own theirs while they are
+            // queued, run or back off.
+            let candidate = self
+                .entries
+                .iter()
+                .filter(|entry| {
+                    entry.key().delegated_account.is_some() && Arc::strong_count(entry.value()) == 1
+                })
+                .map(|entry| {
+                    (
+                        (
+                            entry.value().cooldown.borrow().is_some(),
+                            entry.value().last_used(),
+                        ),
+                        entry.key().clone(),
+                        Arc::downgrade(entry.value()),
+                    )
+                })
+                .min_by_key(|(order, _, _)| *order);
+            let Some((_, identity, coordinator)) = candidate else {
+                return false;
+            };
+            let removed = self.entries.remove_if(&identity, |_, current| {
+                std::ptr::eq(Arc::as_ptr(current), coordinator.as_ptr())
+                    && Arc::strong_count(current) == 1
+            });
+            if removed.is_some() {
+                return true;
+            }
+            // A racing lookup took or replaced it; try the next one.
         }
     }
 }
@@ -524,6 +572,12 @@ impl Default for CoordinatorMap {
 /// coordinators are removed after at least five minutes, extended by learned
 /// policy windows and server deadlines. Relevant quota history is never evicted
 /// to make room for another identity.
+///
+/// Delegated accounts of signed-in users have their own capacity of 1024 identities,
+/// so they never prevent provider or anonymous coordinators. When it is full, the
+/// delegated coordinator that has been unused longest and that no request uses is
+/// evicted with its quota history, preferably one without a cooldown in force. New
+/// delegated identities fail only if every delegated coordinator is in use.
 #[derive(Clone, Debug, Default)]
 pub struct StacRequestRegistry {
     coordinators: Arc<CoordinatorMap>,
@@ -579,33 +633,45 @@ impl StacRequestRegistry {
     where
         F: Fn(AttemptJob, usize) -> RunningAttempt + Send + 'static,
     {
+        let delegated = identity.delegated_account.is_some();
+        let capacity = if delegated {
+            &self.coordinators.delegated_capacity
+        } else {
+            &self.coordinators.capacity
+        };
         // A closed actor is replaced only for this identity. Other entries
         // retire themselves after their retained quota history expires.
-        let (channels, receiver) = match self.coordinators.entries.entry(identity.clone()) {
-            Entry::Occupied(mut entry) if entry.get().jobs.is_closed() => {
-                let (channels, receivers) = Self::new_coordinator(
-                    identity,
-                    Arc::downgrade(&self.coordinators),
-                    entry.get().registry_slot.clone(),
-                );
-                entry.insert(channels.clone());
-                (channels, Some(receivers))
-            }
-            Entry::Occupied(entry) => (entry.get().clone(), None),
-            Entry::Vacant(entry) => {
-                let slot = self
-                    .coordinators
-                    .capacity
-                    .clone()
-                    .try_acquire_owned()
-                    .map_err(|_| StacClientError::RegistryFull)?;
-                let (channels, receivers) = Self::new_coordinator(
-                    identity,
-                    Arc::downgrade(&self.coordinators),
-                    Arc::new(slot),
-                );
-                entry.insert(channels.clone());
-                (channels, Some(receivers))
+        let (channels, receiver) = loop {
+            match self.coordinators.entries.entry(identity.clone()) {
+                Entry::Occupied(mut entry) if entry.get().jobs.is_closed() => {
+                    let (channels, receivers) = Self::new_coordinator(
+                        identity,
+                        Arc::downgrade(&self.coordinators),
+                        entry.get().registry_slot.clone(),
+                    );
+                    entry.insert(channels.clone());
+                    break (channels, Some(receivers));
+                }
+                Entry::Occupied(entry) => {
+                    entry.get().mark_used();
+                    break (entry.get().clone(), None);
+                }
+                Entry::Vacant(entry) => {
+                    if let Ok(slot) = capacity.clone().try_acquire_owned() {
+                        let (channels, receivers) = Self::new_coordinator(
+                            identity,
+                            Arc::downgrade(&self.coordinators),
+                            Arc::new(slot),
+                        );
+                        entry.insert(channels.clone());
+                        break (channels, Some(receivers));
+                    }
+                    // Release the entry lock before scanning the registry.
+                    drop(entry);
+                    if !(delegated && self.coordinators.evict_idle_delegated()) {
+                        return Err(StacClientError::RegistryFull);
+                    }
+                }
             }
         };
 
@@ -636,6 +702,7 @@ impl StacRequestRegistry {
                 identity,
                 registry,
                 registry_slot,
+                last_used: std::sync::Mutex::new(Instant::now()),
             }),
             job_receiver,
         )
@@ -663,6 +730,20 @@ fn identity_for(
 /// The actor owns FIFO admission and quota state. Provider and client clones only
 /// submit owned jobs; they never hold a scheduler lock while waiting or sending.
 impl ActorChannels {
+    fn mark_used(&self) {
+        *self
+            .last_used
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Instant::now();
+    }
+
+    fn last_used(&self) -> Instant {
+        *self
+            .last_used
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
     #[cfg(test)]
     pub(super) fn is_closed(&self) -> bool {
         self.jobs.is_closed()
