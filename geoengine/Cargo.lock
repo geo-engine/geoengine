@@ -1676,7 +1676,7 @@ checksum = "a31eee39dddec8330830986fcd7625edb5a24ec90ea038215273bbc3adb08ac6"
 
 [[package]]
 name = "crs-constants"
-version = "0.10.0"
+version = "0.11.0"
 
 [[package]]
 name = "crs-definitions"
@@ -2699,7 +2699,7 @@ dependencies = [
 
 [[package]]
 name = "geoengine-datatypes"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "arrow",
  "arrow-array",
@@ -2742,7 +2742,7 @@ dependencies = [
 
 [[package]]
 name = "geoengine-expression"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "geo 0.34.0",
  "geoengine-expression-deps",
@@ -2772,7 +2772,7 @@ dependencies = [
 
 [[package]]
 name = "geoengine-macros"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "pretty_assertions",
  "prettyplease",
@@ -2783,7 +2783,7 @@ dependencies = [
 
 [[package]]
 name = "geoengine-operators"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "approx 0.7.0",
  "arrow",
@@ -2848,7 +2848,7 @@ dependencies = [
 
 [[package]]
 name = "geoengine-server"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "anyhow",
  "assert_cmd",
@@ -2874,7 +2874,7 @@ dependencies = [
 
 [[package]]
 name = "geoengine-services"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "actix-files",
  "actix-http",
