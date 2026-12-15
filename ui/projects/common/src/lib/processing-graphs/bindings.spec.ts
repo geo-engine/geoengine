@@ -8,6 +8,7 @@ import {
     bindingsOfParameters,
     bindingsToQueryParameters,
     bindingsWithoutDefaults,
+    initialBindings,
     parameterDefaults,
     urlWithBindings,
     valueAtJsonPointer,
@@ -104,5 +105,19 @@ describe('bindings', () => {
     it('drops bindings that equal the defaults', () => {
         expect(bindingsWithoutDefaults({a: 1, b: 2}, {a: 1, b: 3})).toEqual({b: 2});
         expect(bindingsWithoutDefaults({a: 1}, {a: 1})).toBe(NO_BINDINGS);
+    });
+});
+
+describe('required parameters', () => {
+    const REQUIRED: ProcessingGraphParameter = {name: 'r', type: 'integer', targets: ['/operator/params/r'], required: true};
+
+    it('keep a binding that equals the default', () => {
+        expect(bindingsWithoutDefaults({r: 1, a: 1}, {r: 1, a: 1}, [REQUIRED, SHIFT])).toEqual({r: 1});
+    });
+
+    it('start with their defaults', () => {
+        expect(initialBindings([REQUIRED, SHIFT], {r: 3, shift: 0})).toEqual({r: 3});
+        expect(initialBindings([REQUIRED, SHIFT], {r: 3, shift: 0}, {r: 4, shift: 2, other: 1})).toEqual({r: 4, shift: 2});
+        expect(initialBindings([SHIFT], {shift: 0})).toBe(NO_BINDINGS);
     });
 });

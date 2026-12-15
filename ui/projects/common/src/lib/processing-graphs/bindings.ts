@@ -147,11 +147,34 @@ export function parameterDefaults(processingGraph: ProcessingGraph): Bindings {
 
 /**
  * The bindings without the values that equal the defaults, since binding a default is the same as binding nothing.
+ * Parameters that are `required` keep their binding, because a data query without one fails.
  */
-export function bindingsWithoutDefaults(bindings: Bindings, defaults: Bindings): Bindings {
+export function bindingsWithoutDefaults(
+    bindings: Bindings,
+    defaults: Bindings,
+    parameters: ReadonlyArray<ProcessingGraphParameter> = [],
+): Bindings {
+    const required = new Set(parameters.filter((parameter) => parameter.required).map((parameter) => parameter.name));
     const result: Record<string, ProcessingGraphParameterValue> = {};
     for (const [name, value] of Object.entries(bindings)) {
-        if (defaults[name] !== value) result[name] = value;
+        if (required.has(name) || defaults[name] !== value) result[name] = value;
+    }
+    return Object.keys(result).length ? result : NO_BINDINGS;
+}
+
+/**
+ * The bindings to start with: the given ones of declared parameters, plus the defaults of `required` parameters, which
+ * a data query must bind.
+ */
+export function initialBindings(
+    parameters: ReadonlyArray<ProcessingGraphParameter>,
+    defaults: Bindings,
+    bindings: Bindings | undefined = undefined,
+): Bindings {
+    const result: Record<string, ProcessingGraphParameterValue> = {...bindingsOfParameters(bindings, parameters)};
+    for (const parameter of parameters) {
+        const value = defaults[parameter.name];
+        if (parameter.required && !(parameter.name in result) && value !== undefined) result[parameter.name] = value;
     }
     return Object.keys(result).length ? result : NO_BINDINGS;
 }

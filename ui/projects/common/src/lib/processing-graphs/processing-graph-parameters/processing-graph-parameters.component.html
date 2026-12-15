@@ -1,0 +1,93 @@
+@for (control of controls(); track control.parameter.name) {
+    <div class="parameter" [attr.data-parameter]="control.parameter.name" [attr.data-kind]="control.kind">
+        <div class="control">
+            @switch (control.kind) {
+                @case ('slider') {
+                    <label class="slider-label" [id]="'parameter-label-' + control.parameter.name">{{ control.label }}</label>
+                    <div class="slider-row">
+                        <mat-slider [min]="control.min ?? 0" [max]="control.max ?? 100" [step]="control.step ?? 1" discrete>
+                            <input
+                                matSliderThumb
+                                [attr.aria-labelledby]="'parameter-label-' + control.parameter.name"
+                                [value]="control.numberValue"
+                                (valueChange)="setValue(control.parameter, $event)"
+                            />
+                        </mat-slider>
+                        <span class="slider-value" aria-hidden="true">{{ control.text }}</span>
+                    </div>
+                    @if (control.description) {
+                        <p class="hint">{{ control.description }}</p>
+                    }
+                }
+                @case ('number') {
+                    <mat-form-field subscriptSizing="dynamic">
+                        <mat-label>{{ control.label }}</mat-label>
+                        <input
+                            matInput
+                            type="number"
+                            [min]="control.min ?? null"
+                            [max]="control.max ?? null"
+                            [step]="control.step ?? 'any'"
+                            [value]="control.text"
+                            (input)="setText(control.parameter, $any($event.target).value)"
+                        />
+                        @if (control.error) {
+                            <mat-hint class="error" role="alert">{{ control.error }}</mat-hint>
+                        } @else if (control.description) {
+                            <mat-hint>{{ control.description }}</mat-hint>
+                        }
+                    </mat-form-field>
+                }
+                @case ('select') {
+                    <mat-form-field subscriptSizing="dynamic">
+                        <mat-label>{{ control.label }}</mat-label>
+                        <mat-select [value]="control.value" (selectionChange)="setValue(control.parameter, $event.value)">
+                            @for (option of control.options; track option.label) {
+                                <mat-option [value]="option.value">{{ option.label }}</mat-option>
+                            }
+                        </mat-select>
+                        @if (control.description) {
+                            <mat-hint>{{ control.description }}</mat-hint>
+                        }
+                    </mat-form-field>
+                }
+                @case ('toggle') {
+                    <mat-slide-toggle [checked]="control.value === true" (change)="setValue(control.parameter, $event.checked)">
+                        {{ control.label }}
+                    </mat-slide-toggle>
+                    @if (control.description) {
+                        <p class="hint">{{ control.description }}</p>
+                    }
+                }
+                @case ('text') {
+                    <mat-form-field subscriptSizing="dynamic">
+                        <mat-label>{{ control.label }}</mat-label>
+                        <input matInput type="text" [value]="control.text" (input)="setText(control.parameter, $any($event.target).value)" />
+                        @if (control.error) {
+                            <mat-hint class="error" role="alert">{{ control.error }}</mat-hint>
+                        } @else if (control.description) {
+                            <mat-hint>{{ control.description }}</mat-hint>
+                        }
+                    </mat-form-field>
+                }
+            }
+            @if (control.kind === 'slider' && control.error) {
+                <p class="hint error" role="alert">{{ control.error }}</p>
+            }
+        </div>
+        <button
+            mat-icon-button
+            type="button"
+            class="reset"
+            [disabled]="control.isDefault"
+            [attr.aria-label]="'Reset ' + control.label + ' to its default'"
+            [matTooltip]="control.defaultValue === undefined ? 'Reset to default' : 'Reset to ' + control.defaultValue"
+            (click)="reset(control.parameter)"
+        >
+            <mat-icon>restart_alt</mat-icon>
+        </button>
+    </div>
+}
+@if (controls().length > 1) {
+    <button mat-stroked-button type="button" class="reset-all" [disabled]="!hasChanges()" (click)="resetAll()">Reset all</button>
+}

@@ -40,6 +40,7 @@ export * from './lib/login/login.component';
 export * from './lib/measurement/measurement.component';
 export * from './lib/plots/vega-viewer/vega-viewer.component';
 export * from './lib/plots/vega-viewer/vega-viewer.component';
+export * from './lib/processing-graphs/processing-graph-parameters/processing-graph-parameters.component';
 export * from './lib/register/register.component';
 export * from './lib/symbology/color-param-editor/color-param-editor.component';
 export * from './lib/symbology/number-param-editor/number-param-editor.component';

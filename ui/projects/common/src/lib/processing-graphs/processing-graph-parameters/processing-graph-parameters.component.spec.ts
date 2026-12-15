@@ -1,0 +1,207 @@
+import {ComponentFixture, TestBed} from '@angular/core/testing';
+import {By} from '@angular/platform-browser';
+import {MatSelect} from '@angular/material/select';
+import {MatSlideToggle} from '@angular/material/slide-toggle';
+import {MatSliderThumb} from '@angular/material/slider';
+import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
+import {ProcessingGraphParameter} from '@geoengine/api-client';
+import {Bindings} from '../bindings';
+import {ProcessingGraphParametersComponent, parameterControlKind, parameterStep} from './processing-graph-parameters.component';
+
+const SLIDER: ProcessingGraphParameter = {
+    name: 'cloud',
+    type: 'integer',
+    targets: ['/operator/params/a'],
+    minimum: 0,
+    maximum: 100,
+    title: 'Maximum cloud cover',
+    description: 'In percent',
+};
+const NUMBER: ProcessingGraphParameter = {name: 'factor', type: 'number', targets: ['/operator/params/b'], minimum: 0};
+const SELECT: ProcessingGraphParameter = {name: 'band', type: 'string', targets: ['/operator/params/c'], _enum: ['red', 'green']};
+const TOGGLE: ProcessingGraphParameter = {name: 'mask', type: 'boolean', targets: ['/operator/params/d']};
+const TEXT: ProcessingGraphParameter = {name: 'expression', type: 'string', targets: ['/operator/params/e']};
+
+const PARAMETERS = [SLIDER, NUMBER, SELECT, TOGGLE, TEXT];
+const DEFAULTS: Bindings = {cloud: 50, factor: 1, band: 'red', mask: false, expression: 'A'};
+
+describe('parameter controls', () => {
+    it('chooses the control by type and constraints', () => {
+        expect(parameterControlKind(SLIDER)).toBe('slider');
+        expect(parameterControlKind({...SLIDER, type: 'number'})).toBe('slider');
+        expect(parameterControlKind(NUMBER)).toBe('number');
+        expect(parameterControlKind({...SLIDER, maximum: null})).toBe('number');
+        expect(parameterControlKind(SELECT)).toBe('select');
+        expect(parameterControlKind({...SLIDER, _enum: [1, 2]})).toBe('select');
+        expect(parameterControlKind(TOGGLE)).toBe('toggle');
+        expect(parameterControlKind(TEXT)).toBe('text');
+    });
+
+    it('steps integers by one and numbers by a hundredth of their range', () => {
+        expect(parameterStep(SLIDER)).toBe(1);
+        expect(parameterStep({...SLIDER, type: 'number', maximum: 1})).toBe(0.01);
+        expect(parameterStep({...SLIDER, type: 'number', maximum: 100})).toBe(1);
+        expect(parameterStep(NUMBER)).toBeUndefined();
+        expect(parameterStep(TEXT)).toBeUndefined();
+    });
+});
+
+describe('ProcessingGraphParametersComponent', () => {
+    let fixture: ComponentFixture<ProcessingGraphParametersComponent>;
+    let emitted: Array<Bindings>;
+
+    beforeEach(async () => {
+        vi.useFakeTimers();
+        await TestBed.configureTestingModule({imports: [ProcessingGraphParametersComponent]}).compileComponents();
+        fixture = TestBed.createComponent(ProcessingGraphParametersComponent);
+        fixture.componentRef.setInput('parameters', PARAMETERS);
+        fixture.componentRef.setInput('defaults', DEFAULTS);
+        fixture.componentRef.setInput('debounceMs', 300);
+        emitted = [];
+        fixture.componentInstance.bindingsChange.subscribe((bindings) => emitted.push(bindings));
+        fixture.detectChanges();
+    });
+
+    afterEach(() => {
+        fixture.destroy();
+        vi.useRealTimers();
+    });
+
+    function parameterElement(name: string): HTMLElement {
+        return fixture.nativeElement.querySelector(`[data-parameter="${name}"]`) as HTMLElement;
+    }
+
+    function typeInto(name: string, text: string): void {
+        const input = parameterElement(name).querySelector('input') as HTMLInputElement;
+        input.value = text;
+        input.dispatchEvent(new Event('input'));
+        fixture.detectChanges();
+    }
+
+    function resetButton(name: string): HTMLButtonElement {
+        return parameterElement(name).querySelector('button.reset') as HTMLButtonElement;
+    }
+
+    it('renders one control per parameter by its type, labelled by title or name', () => {
+        const kinds = PARAMETERS.map((parameter) => parameterElement(parameter.name).getAttribute('data-kind'));
+        expect(kinds).toEqual(['slider', 'number', 'select', 'toggle', 'text']);
+
+        expect(parameterElement('cloud').textContent).toContain('Maximum cloud cover');
+        expect(parameterElement('cloud').textContent).toContain('In percent');
+        expect(parameterElement('cloud').textContent).toContain('50');
+        expect(parameterElement('factor').textContent).toContain('factor');
+        expect(resetButton('cloud').getAttribute('aria-label')).toBe('Reset Maximum cloud cover to its default');
+    });
+
+    it('shows the bindings instead of the defaults', () => {
+        fixture.componentRef.setInput('bindings', {cloud: 20, expression: 'B'});
+        fixture.detectChanges();
+
+        expect(parameterElement('cloud').querySelector('.slider-value')?.textContent).toBe('20');
+        expect((parameterElement('expression').querySelector('input') as HTMLInputElement).value).toBe('B');
+        expect(resetButton('cloud').disabled).toBe(false);
+        expect(resetButton('factor').disabled).toBe(true);
+    });
+
+    it('emits a slider value once the input has rested', () => {
+        const thumb = fixture.debugElement.query(By.directive(MatSliderThumb)).injector.get(MatSliderThumb);
+        thumb.valueChange.emit(10);
+        vi.advanceTimersByTime(100);
+        thumb.valueChange.emit(20);
+        vi.advanceTimersByTime(299);
+        expect(emitted).toEqual([]);
+
+        vi.advanceTimersByTime(1);
+        expect(emitted).toEqual([{cloud: 20}]);
+    });
+
+    it('emits typed numbers, selections, toggles and texts', () => {
+        typeInto('factor', '2.5');
+        fixture.debugElement.query(By.directive(MatSelect)).componentInstance.selectionChange.emit({value: 'green'});
+        fixture.debugElement.query(By.directive(MatSlideToggle)).componentInstance.change.emit({checked: true});
+        typeInto('expression', 'A + 1');
+        vi.advanceTimersByTime(300);
+
+        expect(emitted).toEqual([{factor: 2.5, band: 'green', mask: true, expression: 'A + 1'}]);
+    });
+
+    it('leaves out values that equal the defaults', () => {
+        fixture.componentRef.setInput('bindings', {factor: 3});
+        fixture.detectChanges();
+
+        typeInto('factor', '1');
+        vi.advanceTimersByTime(300);
+
+        expect(emitted).toEqual([{}]);
+    });
+
+    it('validates the range and keeps the binding before an invalid input', () => {
+        typeInto('factor', '-1');
+        vi.advanceTimersByTime(300);
+        expect(emitted).toEqual([]);
+        expect(parameterElement('factor').textContent).toContain('Must be at least 0');
+
+        typeInto('factor', '');
+        expect(parameterElement('factor').textContent).toContain('Enter a number');
+        vi.advanceTimersByTime(300);
+        expect(emitted).toEqual([]);
+
+        typeInto('factor', '4');
+        expect(parameterElement('factor').textContent).not.toContain('Must be');
+        vi.advanceTimersByTime(300);
+        expect(emitted).toEqual([{factor: 4}]);
+    });
+
+    it('validates integers', () => {
+        fixture.componentRef.setInput('parameters', [{...NUMBER, type: 'integer', minimum: null, maximum: 10}]);
+        fixture.detectChanges();
+
+        typeInto('factor', '1.5');
+        expect(parameterElement('factor').textContent).toContain('Must be a whole number');
+        typeInto('factor', '11');
+        expect(parameterElement('factor').textContent).toContain('Must be at most 10');
+        vi.advanceTimersByTime(300);
+        expect(emitted).toEqual([]);
+    });
+
+    it('resets a parameter to its default at once', () => {
+        fixture.componentRef.setInput('bindings', {cloud: 20, factor: 3});
+        fixture.detectChanges();
+
+        resetButton('cloud').click();
+        fixture.detectChanges();
+
+        expect(emitted).toEqual([{factor: 3}]);
+        expect(parameterElement('cloud').querySelector('.slider-value')?.textContent).toBe('50');
+    });
+
+    it('resets all parameters, also an invalid input', () => {
+        fixture.componentRef.setInput('bindings', {cloud: 20});
+        fixture.detectChanges();
+        typeInto('factor', '-5');
+
+        (fixture.nativeElement.querySelector('button.reset-all') as HTMLButtonElement).click();
+        fixture.detectChanges();
+
+        expect(emitted).toEqual([{}]);
+        expect((parameterElement('factor').querySelector('input') as HTMLInputElement).value).toBe('1');
+        expect(parameterElement('factor').textContent).not.toContain('Must be');
+    });
+
+    it('does not emit after it is destroyed', () => {
+        typeInto('expression', 'B');
+        fixture.destroy();
+        vi.advanceTimersByTime(300);
+        expect(emitted).toEqual([]);
+    });
+
+    it('keeps a required parameter bound at its default', () => {
+        fixture.componentRef.setInput('parameters', [{...TEXT, required: true}, NUMBER]);
+        fixture.detectChanges();
+
+        typeInto('factor', '2');
+        vi.advanceTimersByTime(300);
+
+        expect(emitted).toEqual([{expression: 'A', factor: 2}]);
+    });
+});
