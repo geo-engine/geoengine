@@ -9,6 +9,31 @@ use bb8_postgres::{
 };
 use snafu::ResultExt;
 
+/// The number of ids that [`RegisteredProcessingGraphs`] keeps (16 bytes each).
+const REGISTERED_PROCESSING_GRAPHS_CAPACITY: u64 = 16 * 1024;
+
+/// A bounded set of the ids of processing graphs that are known to be in the `processing_graphs`
+/// table of the database of one context.
+///
+/// Rows of `processing_graphs` are never deleted, so an id that was registered once stays loadable.
+/// [`ProcessingGraphRegistry::register_processing_graph`] skips the database for a known id.
+/// This makes it cheap to register a graph on every request, e.g. the stored graph of a layer
+/// under which every tile reports its quota, so that the reported id can always be loaded.
+/// An id that was evicted or was registered by another server is registered again
+/// (`ON CONFLICT DO NOTHING`).
+#[derive(Debug, Clone)]
+pub struct RegisteredProcessingGraphs(moka::future::Cache<ProcessingGraphId, ()>);
+
+impl Default for RegisteredProcessingGraphs {
+    fn default() -> Self {
+        Self(
+            moka::future::Cache::builder()
+                .max_capacity(REGISTERED_PROCESSING_GRAPHS_CAPACITY)
+                .build(),
+        )
+    }
+}
+
 #[async_trait]
 impl<Tls> TxProcessingGraphRegistry for PostgresDb<Tls>
 where
@@ -50,6 +75,11 @@ where
         &self,
         processing_graph: ProcessingGraph,
     ) -> Result<ProcessingGraphId> {
+        let id = ProcessingGraphId::from_hash(&processing_graph);
+        if self.registered_processing_graphs.0.contains_key(&id) {
+            return Ok(id);
+        }
+
         let mut conn = self.conn_pool.get().await?;
         let tx = conn.transaction().await?;
 
@@ -58,6 +88,9 @@ where
             .await?;
 
         tx.commit().await?;
+
+        // only after the commit, so that a rolled back registration is not taken as known
+        self.registered_processing_graphs.0.insert(id, ()).await;
 
         Ok(id)
     }

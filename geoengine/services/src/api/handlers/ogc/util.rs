@@ -9,10 +9,7 @@ use crate::{
         model::datatypes::{DataProviderId, LayerId},
     },
     contexts::{ApplicationContext, SessionContext},
-    layers::{
-        layer::Layer,
-        storage::{INTERNAL_PROVIDER_ID, PROJECTS_PROVIDER_ID},
-    },
+    layers::layer::Layer,
     processing_graphs::{
         bind::{Bindings, resolve_layer_graph},
         processing_graph::{ProcessingGraph, ProcessingGraphId},
@@ -188,20 +185,20 @@ impl BoundLayer {
     }
 
     /// Makes sure that [`Self::stored_processing_graph_id`], which queries report their quota
-    /// under, can be loaded from the processing graph registry.
+    /// and reads under, can be loaded from the processing graph registry.
     ///
-    /// The graphs of layers in the layer database and in projects are registered already.
-    /// The graph of a layer of another provider is registered: one row per layer graph,
-    /// independent of the bindings, because only the stored graph is registered and never a
-    /// bound one.
+    /// The stored graph is registered for every provider, also for the layer database and
+    /// projects: the id is the hash of the graph as it is loaded now, which may differ from the id
+    /// of its row if the serialization of a graph changed since it was stored.
+    /// Only the stored graph is registered and never a bound one, so there is at most one row per
+    /// layer graph, independent of the bindings. A graph that is known to be registered costs no
+    /// database access, see [`crate::processing_graphs::RegisteredProcessingGraphs`].
     pub async fn register_stored_graph<C: SessionContext>(&self, ctx: &C) -> OgcApiResult<()> {
-        let provider = self.layer.id.provider_id;
-        if provider == INTERNAL_PROVIDER_ID || provider == PROJECTS_PROVIDER_ID {
-            return Ok(());
-        }
-        ctx.db()
+        let id = ctx
+            .db()
             .register_processing_graph(self.stored_graph.clone())
             .await?;
+        debug_assert_eq!(id, self.stored_processing_graph_id);
         Ok(())
     }
 }

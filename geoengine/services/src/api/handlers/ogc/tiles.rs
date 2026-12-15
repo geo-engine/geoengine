@@ -737,10 +737,11 @@ mod tests {
     use super::*;
     use crate::{
         api::handlers::ogc::test_util::{
-            number_of_processing_graphs, session_and_3857_layer_id, session_and_4326_layer_id,
-            session_and_4326_project_layer_id, session_and_4326_rgb_layer_id,
-            session_and_native_3857_layer_id, session_and_ndvi_multi_band_layer_id,
-            session_and_parametrized_ndvi_layer_id, session_and_utm32n_layer_id,
+            number_of_processing_graphs, quota_log_processing_graphs, session_and_3857_layer_id,
+            session_and_4326_layer_id, session_and_4326_project_layer_id,
+            session_and_4326_rgb_layer_id, session_and_native_3857_layer_id,
+            session_and_ndvi_multi_band_layer_id, session_and_parametrized_ndvi_layer_id,
+            session_and_utm32n_layer_id,
         },
         contexts::PostgresContext,
         ge_context,
@@ -2436,5 +2437,122 @@ mod tests {
 
         // metadata requests never register a bound graph
         assert_eq!(number_of_processing_graphs(&app_ctx).await, rows);
+    }
+
+    #[ge_context::test]
+    async fn it_reports_bound_tiles_under_the_loadable_stored_graph(
+        app_ctx: PostgresContext<NoTls>,
+    ) {
+        use crate::layers::listing::LayerCollectionProvider;
+        use crate::processing_graphs::{
+            processing_graph::ProcessingGraphId, registry::ProcessingGraphRegistry,
+        };
+
+        let (session_id, data_connector_id, layer_id) =
+            session_and_parametrized_ndvi_layer_id(&app_ctx).await;
+        let db = app_ctx
+            .session_context(crate::util::tests::admin_login(&app_ctx).await)
+            .db();
+        let layer = db.load_layer(&layer_id.clone().into()).await.unwrap();
+        let stored_id = ProcessingGraphId::from_hash(&layer.processing_graph);
+        let rows = number_of_processing_graphs(&app_ctx).await;
+
+        for tiles in ["map", "coverage"] {
+            for shift in -2..=2 {
+                let uri = format!(
+                    "/ogc/{data_connector_id}/{layer_id}/collections/{layer_id}/{tiles}/tiles/{TILE_MATRIX_SET_ID}/2/1/4?datetime=2014-04-01T00:00:00Z&param.shift={shift}",
+                    TILE_MATRIX_SET_ID = CustomNativeTMS::TILE_MATRIX_SET_ID
+                );
+                let res = get_tile_as(&app_ctx, session_id, &uri, None).await;
+                assert_eq!(res.status(), 200, "{uri}");
+                let computation_id =
+                    header_value(&res, header::HeaderName::from_static("x-computation-id"))
+                        .unwrap();
+
+                // the quota is logged under the stored graph, not under the bound one
+                assert_eq!(
+                    quota_log_processing_graphs(&app_ctx, &computation_id).await,
+                    [stored_id.0],
+                    "{uri}"
+                );
+            }
+        }
+
+        // the stored graph can be loaded, and the bindings added at most its row
+        assert_eq!(
+            db.load_processing_graph(&stored_id).await.unwrap(),
+            layer.processing_graph
+        );
+        assert!(number_of_processing_graphs(&app_ctx).await <= rows + 1);
+    }
+
+    #[ge_context::test]
+    async fn it_registers_the_graph_of_a_provider_layer_once_for_its_tiles(
+        app_ctx: PostgresContext<NoTls>,
+    ) {
+        use crate::datasets::dataset_listing_provider::{
+            DatasetLayerListingCollection, DatasetLayerListingProviderDefinition,
+        };
+        use crate::layers::{external::TypedDataProviderDefinition, storage::LayerProviderDb};
+        use crate::processing_graphs::{
+            processing_graph::ProcessingGraphId, registry::ProcessingGraphRegistry,
+        };
+
+        let session = crate::util::tests::admin_login(&app_ctx).await;
+        let db = app_ctx.session_context(session.clone()).db();
+        let (dataset_id, _) = crate::util::tests::add_ndvi_to_datasets2(&app_ctx, true, true).await;
+        let provider_id = db
+            .add_layer_provider(
+                TypedDataProviderDefinition::DatasetLayerListingProviderDefinition(
+                    DatasetLayerListingProviderDefinition {
+                        id: crate::api::model::datatypes::DataProviderId::from_u128(
+                            0xcbb2_1ee3_d15d_45c5_a175_6696_4adf_4e85,
+                        )
+                        .into(),
+                        name: "Datasets".to_string(),
+                        description: "Datasets as layers".to_string(),
+                        priority: None,
+                        collections: vec![DatasetLayerListingCollection {
+                            name: "All".to_string(),
+                            description: "All datasets".to_string(),
+                            tags: vec!["*".to_string()],
+                        }],
+                    },
+                ),
+            )
+            .await
+            .unwrap();
+        let layer = crate::layers::dispatch::load_layer(
+            &db,
+            provider_id,
+            &geoengine_datatypes::dataset::LayerId(dataset_id.to_string()),
+        )
+        .await
+        .unwrap();
+        let stored_id = ProcessingGraphId::from_hash(&layer.processing_graph);
+        assert!(db.load_processing_graph(&stored_id).await.is_err());
+        let rows = number_of_processing_graphs(&app_ctx).await;
+
+        for (tiles, row) in [("map", 1), ("map", 2), ("coverage", 1)] {
+            let uri = format!(
+                "/ogc/{provider_id}/{dataset_id}/collections/{dataset_id}/{tiles}/tiles/{TILE_MATRIX_SET_ID}/2/1/{row}?datetime=2014-04-01T00:00:00Z",
+                TILE_MATRIX_SET_ID = CustomNativeTMS::TILE_MATRIX_SET_ID
+            );
+            let res = get_tile_as(&app_ctx, session.id, &uri, None).await;
+            assert_eq!(res.status(), 200, "{uri}");
+            let computation_id =
+                header_value(&res, header::HeaderName::from_static("x-computation-id")).unwrap();
+            assert_eq!(
+                quota_log_processing_graphs(&app_ctx, &computation_id).await,
+                [stored_id.0],
+                "{uri}"
+            );
+        }
+
+        assert_eq!(
+            db.load_processing_graph(&stored_id).await.unwrap(),
+            layer.processing_graph
+        );
+        assert_eq!(number_of_processing_graphs(&app_ctx).await, rows + 1);
     }
 }

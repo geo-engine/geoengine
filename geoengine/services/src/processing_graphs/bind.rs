@@ -402,11 +402,13 @@ static BOUND_GRAPH_CACHE: std::sync::LazyLock<
     moka::future::Cache<BoundGraphCacheKey, std::sync::Arc<CachedBoundGraph>>,
 > = std::sync::LazyLock::new(|| {
     moka::future::Cache::builder()
-        .weigher(|(_, key): &BoundGraphCacheKey, value: &std::sync::Arc<CachedBoundGraph>| {
-            u32::try_from(key.len())
-                .unwrap_or(u32::MAX)
-                .saturating_add(value.weight)
-        })
+        .weigher(
+            |(_, key): &BoundGraphCacheKey, value: &std::sync::Arc<CachedBoundGraph>| {
+                u32::try_from(key.len())
+                    .unwrap_or(u32::MAX)
+                    .saturating_add(value.weight)
+            },
+        )
         .max_capacity(BOUND_GRAPH_CACHE_BYTES)
         .build()
 });
@@ -1779,7 +1781,12 @@ mod tests {
         let graph = raster_graph(json!([shift_declaration(), expression_declaration()]));
 
         let longest = "A".repeat(MAX_BINDING_LENGTH);
-        bind(&graph, &bindings(json!({"expression": longest})), BindMode::Full).unwrap();
+        bind(
+            &graph,
+            &bindings(json!({"expression": longest})),
+            BindMode::Full,
+        )
+        .unwrap();
 
         // also for values of other types that arrive as strings, since errors repeat the value
         for (name, value) in [
@@ -1823,6 +1830,9 @@ mod tests {
         // different values and different parameters do not
         assert_ne!(key(json!({"shift": 2})), one);
         assert_ne!(key(json!({"expression": "1"})), one);
-        assert_ne!(key(json!({"expression": "A"})), key(json!({"expression": " A"})));
+        assert_ne!(
+            key(json!({"expression": "A"})),
+            key(json!({"expression": " A"}))
+        );
     }
 }

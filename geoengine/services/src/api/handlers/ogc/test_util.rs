@@ -462,3 +462,33 @@ pub async fn number_of_processing_graphs(app_ctx: &PostgresContext<NoTls>) -> i6
         .unwrap()
         .get(0)
 }
+
+/// The ids of the processing graphs under which the quota of the computation `computation_id`
+/// (the `x-computation-id` header of a response) is logged.
+///
+/// Waits until the quota is logged, which happens in the background.
+#[allow(clippy::missing_panics_doc)]
+pub async fn quota_log_processing_graphs(
+    app_ctx: &PostgresContext<NoTls>,
+    computation_id: &str,
+) -> Vec<uuid::Uuid> {
+    let computation_id = uuid::Uuid::parse_str(computation_id).unwrap();
+    let conn = app_ctx.pool.get().await.unwrap();
+    for _ in 0..100 {
+        let ids: Vec<uuid::Uuid> = conn
+            .query(
+                "SELECT DISTINCT processing_graph_id FROM quota_log WHERE computation_id = $1",
+                &[&computation_id],
+            )
+            .await
+            .unwrap()
+            .iter()
+            .map(|row| row.get(0))
+            .collect();
+        if !ids.is_empty() {
+            return ids;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    panic!("the quota of computation {computation_id} is not logged");
+}
