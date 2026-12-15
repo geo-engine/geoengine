@@ -12,6 +12,7 @@ Name | Type
 `description` | string
 `query` | [RasterToDatasetQueryRectangle](RasterToDatasetQueryRectangle.md)
 `asCog` | boolean
+`bindings` | [{ [key: string]: ProcessingGraphParameterValue; }](ProcessingGraphParameterValue.md)
 
 ## Example
 
@@ -25,6 +26,7 @@ const example = {
   "description": null,
   "query": null,
   "asCog": null,
+  "bindings": {threshold=5},
 } satisfies RasterDatasetFromProcessingGraph
 
 console.log(example)

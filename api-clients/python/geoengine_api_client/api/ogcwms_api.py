@@ -16,7 +16,7 @@ from typing import Any, Dict, List, Optional, Tuple, Union
 from typing_extensions import Annotated
 
 from pydantic import Field, StrictBool, StrictBytes, StrictStr
-from typing import Any, Optional, Tuple, Union
+from typing import Any, Dict, Optional, Tuple, Union
 from typing_extensions import Annotated
 from uuid import UUID
 from geoengine_api_client.models.wms_request import WmsRequest
@@ -64,6 +64,7 @@ class OGCWMSApi:
         transparent: Optional[StrictBool] = None,
         version: Optional[Any] = None,
         width: Optional[Annotated[int, Field(strict=True, ge=0)]] = None,
+        bindings: Annotated[Optional[Dict[str, StrictStr]], Field(description="Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.")] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -122,6 +123,8 @@ class OGCWMSApi:
         :type version: WmsVersion
         :param width:
         :type width: int
+        :param bindings: Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.
+        :type bindings: Dict[str, str]
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
                                  timeout. It can also be a pair (tuple) of
@@ -166,6 +169,7 @@ class OGCWMSApi:
             transparent=transparent,
             version=version,
             width=width,
+            bindings=bindings,
             _request_auth=_request_auth,
             _content_type=_content_type,
             _headers=_headers,
@@ -210,6 +214,7 @@ class OGCWMSApi:
         transparent: Optional[StrictBool] = None,
         version: Optional[Any] = None,
         width: Optional[Annotated[int, Field(strict=True, ge=0)]] = None,
+        bindings: Annotated[Optional[Dict[str, StrictStr]], Field(description="Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.")] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -268,6 +273,8 @@ class OGCWMSApi:
         :type version: WmsVersion
         :param width:
         :type width: int
+        :param bindings: Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.
+        :type bindings: Dict[str, str]
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
                                  timeout. It can also be a pair (tuple) of
@@ -312,6 +319,7 @@ class OGCWMSApi:
             transparent=transparent,
             version=version,
             width=width,
+            bindings=bindings,
             _request_auth=_request_auth,
             _content_type=_content_type,
             _headers=_headers,
@@ -356,6 +364,7 @@ class OGCWMSApi:
         transparent: Optional[StrictBool] = None,
         version: Optional[Any] = None,
         width: Optional[Annotated[int, Field(strict=True, ge=0)]] = None,
+        bindings: Annotated[Optional[Dict[str, StrictStr]], Field(description="Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.")] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -414,6 +423,8 @@ class OGCWMSApi:
         :type version: WmsVersion
         :param width:
         :type width: int
+        :param bindings: Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.
+        :type bindings: Dict[str, str]
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
                                  timeout. It can also be a pair (tuple) of
@@ -458,6 +469,7 @@ class OGCWMSApi:
             transparent=transparent,
             version=version,
             width=width,
+            bindings=bindings,
             _request_auth=_request_auth,
             _content_type=_content_type,
             _headers=_headers,
@@ -497,6 +509,7 @@ class OGCWMSApi:
         transparent,
         version,
         width,
+        bindings,
         _request_auth,
         _content_type,
         _headers,
@@ -600,6 +613,10 @@ class OGCWMSApi:
         if width is not None:
             
             _query_params.append(('width', width))
+            
+        if bindings is not None:
+            
+            _query_params.extend(self.api_client.explode_query_object('bindings', bindings))
             
         # process the header parameters
         # process the form parameters

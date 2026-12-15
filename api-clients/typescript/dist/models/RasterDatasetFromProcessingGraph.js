@@ -17,7 +17,9 @@ exports.RasterDatasetFromProcessingGraphFromJSON = RasterDatasetFromProcessingGr
 exports.RasterDatasetFromProcessingGraphFromJSONTyped = RasterDatasetFromProcessingGraphFromJSONTyped;
 exports.RasterDatasetFromProcessingGraphToJSON = RasterDatasetFromProcessingGraphToJSON;
 exports.RasterDatasetFromProcessingGraphToJSONTyped = RasterDatasetFromProcessingGraphToJSONTyped;
+const runtime_1 = require("../runtime");
 const RasterToDatasetQueryRectangle_1 = require("./RasterToDatasetQueryRectangle");
+const ProcessingGraphParameterValue_1 = require("./ProcessingGraphParameterValue");
 /**
  * Check if a given object implements the RasterDatasetFromProcessingGraph interface.
  */
@@ -41,6 +43,7 @@ function RasterDatasetFromProcessingGraphFromJSONTyped(json, ignoreDiscriminator
         'description': json['description'] === undefined ? undefined : json['description'] === null ? null : json['description'],
         'query': (0, RasterToDatasetQueryRectangle_1.RasterToDatasetQueryRectangleFromJSON)(json['query']),
         'asCog': json['asCog'] == null ? undefined : json['asCog'],
+        'bindings': json['bindings'] == null ? undefined : ((0, runtime_1.mapValues)(json['bindings'], ProcessingGraphParameterValue_1.ProcessingGraphParameterValueFromJSON)),
     };
 }
 function RasterDatasetFromProcessingGraphToJSON(json) {
@@ -56,5 +59,6 @@ function RasterDatasetFromProcessingGraphToJSONTyped(value, ignoreDiscriminator 
         'description': value['description'],
         'query': (0, RasterToDatasetQueryRectangle_1.RasterToDatasetQueryRectangleToJSON)(value['query']),
         'asCog': value['asCog'],
+        'bindings': value['bindings'] == null ? undefined : ((0, runtime_1.mapValues)(value['bindings'], ProcessingGraphParameterValue_1.ProcessingGraphParameterValueToJSON)),
     };
 }

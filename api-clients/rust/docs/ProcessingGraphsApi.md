@@ -20,6 +20,8 @@ Method | HTTP request | Description
 > models::TaskResponse dataset_from_processing_graph_handler(id, raster_dataset_from_processing_graph)
 Create a task for creating a new dataset from the result of the processing graph given by its `id` and the dataset parameters in the request body. Returns the id of the created task
 
+With `bindings`, the dataset is computed from the bound graph, which is registered, because the dataset refers to it permanently.
+
 ### Parameters
 
 
@@ -46,8 +48,10 @@ Name | Type | Description  | Required | Notes
 
 ## get_processing_graph_all_metadata_zip_handler
 
-> std::path::PathBuf get_processing_graph_all_metadata_zip_handler(id)
+> std::path::PathBuf get_processing_graph_all_metadata_zip_handler(id, bindings)
 Gets a ZIP archive of the processing graph, its provenance and the output metadata.
+
+With bindings, the archive holds the bound graph and its provenance and metadata.
 
 ### Parameters
 
@@ -55,6 +59,7 @@ Gets a ZIP archive of the processing graph, its provenance and the output metada
 Name | Type | Description  | Required | Notes
 ------------- | ------------- | ------------- | ------------- | -------------
 **id** | **uuid::Uuid** | Processing graph id | [required] |
+**bindings** | Option<[**std::collections::HashMap<String, String>**](String.md)> | Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default. |  |
 
 ### Return type
 
@@ -74,7 +79,7 @@ Name | Type | Description  | Required | Notes
 
 ## get_processing_graph_footprints_handler
 
-> models::RasterFootprints get_processing_graph_footprints_handler(id, spatial_bounds, time_interval, attributes, limit, include_areas)
+> models::RasterFootprints get_processing_graph_footprints_handler(id, spatial_bounds, time_interval, attributes, limit, include_areas, bindings)
 Gets when and where the data of a raster processing graph may exist.
 
 ### Parameters
@@ -88,6 +93,7 @@ Name | Type | Description  | Required | Notes
 **attributes** | **String** |  | [required] |
 **limit** | Option<**i32**> | The number of time steps to answer. At most, and by default, 100. |  |
 **include_areas** | Option<**bool**> | Whether the answer has the boxes in which each time step may have data (the default). `false`: only which time steps have data, without `bounds`. This is much cheaper for catalogs that can count items, and it does not reject large areas that they can count. |  |
+**bindings** | Option<[**std::collections::HashMap<String, String>**](String.md)> | Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default. |  |
 
 ### Return type
 
@@ -107,7 +113,7 @@ Name | Type | Description  | Required | Notes
 
 ## get_processing_graph_metadata_handler
 
-> models::TypedResultDescriptor get_processing_graph_metadata_handler(id)
+> models::TypedResultDescriptor get_processing_graph_metadata_handler(id, bindings)
 Gets the result metadata of a processing graph
 
 ### Parameters
@@ -116,6 +122,7 @@ Gets the result metadata of a processing graph
 Name | Type | Description  | Required | Notes
 ------------- | ------------- | ------------- | ------------- | -------------
 **id** | **uuid::Uuid** | Processing graph id | [required] |
+**bindings** | Option<[**std::collections::HashMap<String, String>**](String.md)> | Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default. |  |
 
 ### Return type
 
@@ -135,7 +142,7 @@ Name | Type | Description  | Required | Notes
 
 ## get_processing_graph_provenance_handler
 
-> Vec<models::ProvenanceEntry> get_processing_graph_provenance_handler(id)
+> Vec<models::ProvenanceEntry> get_processing_graph_provenance_handler(id, bindings)
 Gets the provenance of all datasets used in a processing graph.
 
 ### Parameters
@@ -144,6 +151,7 @@ Gets the provenance of all datasets used in a processing graph.
 Name | Type | Description  | Required | Notes
 ------------- | ------------- | ------------- | ------------- | -------------
 **id** | **uuid::Uuid** | Processing graph id | [required] |
+**bindings** | Option<[**std::collections::HashMap<String, String>**](String.md)> | Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default. |  |
 
 ### Return type
 
@@ -163,8 +171,10 @@ Name | Type | Description  | Required | Notes
 
 ## load_processing_graph_handler
 
-> models::ProcessingGraph load_processing_graph_handler(id)
+> models::ProcessingGraph load_processing_graph_handler(id, bindings)
 Retrieves an existing processing graph.
+
+Without bindings, it returns the stored graph with its parameter declarations. With bindings, it returns the fully bound graph: the values are written into the graph and it has no declarations, so a client can embed it into another graph.
 
 ### Parameters
 
@@ -172,6 +182,7 @@ Retrieves an existing processing graph.
 Name | Type | Description  | Required | Notes
 ------------- | ------------- | ------------- | ------------- | -------------
 **id** | **uuid::Uuid** | Processing graph id | [required] |
+**bindings** | Option<[**std::collections::HashMap<String, String>**](String.md)> | Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default. |  |
 
 ### Return type
 
@@ -191,7 +202,7 @@ Name | Type | Description  | Required | Notes
 
 ## raster_stream_websocket
 
-> raster_stream_websocket(id, spatial_bounds, time_interval, attributes, result_type)
+> raster_stream_websocket(id, spatial_bounds, time_interval, attributes, result_type, bindings)
 Query a processing graph raster result as a stream of tiles via a websocket connection.
 
 ### Parameters
@@ -204,6 +215,7 @@ Name | Type | Description  | Required | Notes
 **time_interval** | **String** |  | [required] |
 **attributes** | **String** |  | [required] |
 **result_type** | [**RasterStreamWebsocketResultType**](RasterStreamWebsocketResultType.md) |  | [required] |
+**bindings** | Option<[**std::collections::HashMap<String, String>**](String.md)> | Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default. |  |
 
 ### Return type
 

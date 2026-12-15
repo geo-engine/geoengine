@@ -10,7 +10,9 @@
  * https://openapi-generator.tech
  * Do not edit the class manually.
  */
+import { mapValues } from '../runtime';
 import { RasterToDatasetQueryRectangleFromJSON, RasterToDatasetQueryRectangleToJSON, } from './RasterToDatasetQueryRectangle';
+import { ProcessingGraphParameterValueFromJSON, ProcessingGraphParameterValueToJSON, } from './ProcessingGraphParameterValue';
 /**
  * Check if a given object implements the RasterDatasetFromProcessingGraph interface.
  */
@@ -34,6 +36,7 @@ export function RasterDatasetFromProcessingGraphFromJSONTyped(json, ignoreDiscri
         'description': json['description'] === undefined ? undefined : json['description'] === null ? null : json['description'],
         'query': RasterToDatasetQueryRectangleFromJSON(json['query']),
         'asCog': json['asCog'] == null ? undefined : json['asCog'],
+        'bindings': json['bindings'] == null ? undefined : (mapValues(json['bindings'], ProcessingGraphParameterValueFromJSON)),
     };
 }
 export function RasterDatasetFromProcessingGraphToJSON(json) {
@@ -49,5 +52,6 @@ export function RasterDatasetFromProcessingGraphToJSONTyped(value, ignoreDiscrim
         'description': value['description'],
         'query': RasterToDatasetQueryRectangleToJSON(value['query']),
         'asCog': value['asCog'],
+        'bindings': value['bindings'] == null ? undefined : (mapValues(value['bindings'], ProcessingGraphParameterValueToJSON)),
     };
 }

@@ -19,6 +19,7 @@ import json
 
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictStr
 from typing import Any, ClassVar, Dict, List, Optional
+from geoengine_api_client.models.processing_graph_parameter_value import ProcessingGraphParameterValue
 from geoengine_api_client.models.raster_to_dataset_query_rectangle import RasterToDatasetQueryRectangle
 from typing import Optional, Set
 from typing_extensions import Self
@@ -33,7 +34,8 @@ class RasterDatasetFromProcessingGraph(BaseModel):
     description: Optional[StrictStr] = None
     query: RasterToDatasetQueryRectangle
     as_cog: Optional[StrictBool] = Field(default=True, alias="asCog")
-    __properties: ClassVar[List[str]] = ["name", "displayName", "description", "query", "asCog"]
+    bindings: Optional[Dict[str, ProcessingGraphParameterValue]] = Field(default=None, description="Values for the parameters of the processing graph. The dataset is computed from the graph with these values; unbound parameters keep their defaults. The bound graph is registered, because the dataset refers to it permanently.", json_schema_extra={"examples": [{"threshold": 5}]})
+    __properties: ClassVar[List[str]] = ["name", "displayName", "description", "query", "asCog", "bindings"]
 
     model_config = ConfigDict(
         validate_by_name=True,
@@ -77,6 +79,12 @@ class RasterDatasetFromProcessingGraph(BaseModel):
         # override the default output from pydantic by calling `to_dict()` of query
         if self.query:
             _dict['query'] = self.query.to_dict()
+        # override the default output from pydantic by calling `to_dict()` of each value in bindings (dict)
+        _field_dict = {}
+        if self.bindings:
+            for _key_bindings in self.bindings:
+                _field_dict[_key_bindings] = self.bindings[_key_bindings].to_dict() if self.bindings[_key_bindings] is not None else None
+            _dict['bindings'] = _field_dict
         # set to None if name (nullable) is None
         # and model_fields_set contains the field
         if self.name is None and "name" in self.model_fields_set:
@@ -103,7 +111,13 @@ class RasterDatasetFromProcessingGraph(BaseModel):
             "displayName": obj.get("displayName"),
             "description": obj.get("description"),
             "query": RasterToDatasetQueryRectangle.from_dict(obj["query"]) if obj.get("query") is not None else None,
-            "asCog": obj.get("asCog") if obj.get("asCog") is not None else True
+            "asCog": obj.get("asCog") if obj.get("asCog") is not None else True,
+            "bindings": dict(
+                (_k, ProcessingGraphParameterValue.from_dict(_v))
+                for _k, _v in obj["bindings"].items()
+            )
+            if obj.get("bindings") is not None
+            else None
         })
         return _obj
 

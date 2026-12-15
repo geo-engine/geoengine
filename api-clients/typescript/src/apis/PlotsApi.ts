@@ -78,6 +78,10 @@ export interface GetPlotHandlerRequest {
      * If omitted, raster inputs are read at their native resolution.
      */
     spatialResolution?: string | null;
+    /**
+     * Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.
+     */
+    bindings?: { [key: string]: string; };
 }
 
 /**
@@ -226,6 +230,15 @@ export class PlotsApi extends runtime.BaseAPI {
 
         if (requestParameters['spatialResolution'] != null) {
             queryParameters['spatialResolution'] = requestParameters['spatialResolution'];
+        }
+
+        if (requestParameters['bindings'] != null) {
+            for (let key of Object.keys(requestParameters['bindings'])) {
+                const value = (requestParameters['bindings'] as any)[key];
+                if (value != null) {
+                    Object.defineProperty(queryParameters, key, { value, enumerable: true, writable: true, configurable: true });
+                }
+            }
         }
 
         const headerParameters: runtime.HTTPHeaders = {};

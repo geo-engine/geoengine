@@ -19,6 +19,13 @@ import {
     RasterToDatasetQueryRectangleToJSON,
     RasterToDatasetQueryRectangleToJSONTyped,
 } from './RasterToDatasetQueryRectangle';
+import type { ProcessingGraphParameterValue } from './ProcessingGraphParameterValue';
+import {
+    ProcessingGraphParameterValueFromJSON,
+    ProcessingGraphParameterValueFromJSONTyped,
+    ProcessingGraphParameterValueToJSON,
+    ProcessingGraphParameterValueToJSONTyped,
+} from './ProcessingGraphParameterValue';
 
 /**
  * parameter for the dataset from processing graph handler (body)
@@ -46,6 +53,12 @@ export interface RasterDatasetFromProcessingGraph {
      * 
      */
     asCog?: boolean;
+    /**
+     * Values for the parameters of the processing graph.
+     * The dataset is computed from the graph with these values; unbound parameters keep their defaults.
+     * The bound graph is registered, because the dataset refers to it permanently.
+     */
+    bindings?: { [key: string]: ProcessingGraphParameterValue; };
 }
 
 /**
@@ -72,6 +85,7 @@ export function RasterDatasetFromProcessingGraphFromJSONTyped(json: any, ignoreD
         'description': json['description'] === undefined ? undefined : json['description'] === null ? null : json['description'],
         'query': RasterToDatasetQueryRectangleFromJSON(json['query']),
         'asCog': json['asCog'] == null ? undefined : json['asCog'],
+        'bindings': json['bindings'] == null ? undefined : (mapValues(json['bindings'], ProcessingGraphParameterValueFromJSON)),
     };
 }
 
@@ -91,6 +105,7 @@ export function RasterDatasetFromProcessingGraphToJSONTyped(value?: RasterDatase
         'description': value['description'],
         'query': RasterToDatasetQueryRectangleToJSON(value['query']),
         'asCog': value['asCog'],
+        'bindings': value['bindings'] == null ? undefined : (mapValues(value['bindings'], ProcessingGraphParameterValueToJSON)),
     };
 }
 

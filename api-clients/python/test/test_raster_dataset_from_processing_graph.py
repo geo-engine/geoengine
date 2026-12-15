@@ -49,7 +49,8 @@ class TestRasterDatasetFromProcessingGraph(unittest.TestCase):
                     time_interval = geoengine_api_client.models.time_interval.TimeInterval(
                         start = 56, 
                         end = 56, ), ),
-                as_cog = True
+                as_cog = True,
+                bindings = {threshold=5}
             )
         else:
             return RasterDatasetFromProcessingGraph(

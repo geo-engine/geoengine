@@ -20,10 +20,17 @@ def file_modifications() -> Generator[tuple[Path, FileModifier], None, None]:
     yield Path("src/models/default.rs"), default_rs
     yield Path("src/models/geospatial_data_data_type.rs"), data_type_rs
     yield Path("src/models/tile_set_data_type.rs"), data_type_rs
+    # also has `param.*` bindings, see `exploded_query_object_rs`
     yield Path("src/apis/ogcwfs_api.rs"), ogcwfs_api_rs
     yield Path("src/models/spatial_partition2_d.rs"), spatial_partition2_d_rs
     # APIs with `param.*` bindings of processing graph parameters
-    for api in ["ogcapi_api.rs", "plots_api.rs"]:
+    for api in [
+        "ogcapi_api.rs",
+        "plots_api.rs",
+        "processing_graphs_api.rs",
+        "ogcwms_api.rs",
+        "ogcwcs_api.rs",
+    ]:
         yield Path("src/apis") / api, exploded_query_object_rs
 
 
@@ -158,7 +165,7 @@ def ogcwms_api_rs(file_contents: list[str]) -> Generator[str, None, None]:
 
 def ogcwfs_api_rs(file_contents: list[str]) -> Generator[str, None, None]:
     """Modify the ogcwfs_api.rs file."""
-    for line in file_contents:
+    for line in exploded_query_object_rs(file_contents):
         dedented_line = dedent(line)
 
         if dedented_line.startswith("pub async fn wfs_handler"):

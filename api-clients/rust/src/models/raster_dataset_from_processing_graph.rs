@@ -23,6 +23,9 @@ pub struct RasterDatasetFromProcessingGraph {
     pub query: Box<models::RasterToDatasetQueryRectangle>,
     #[serde(rename = "asCog", skip_serializing_if = "Option::is_none")]
     pub as_cog: Option<bool>,
+    /// Values for the parameters of the processing graph. The dataset is computed from the graph with these values; unbound parameters keep their defaults. The bound graph is registered, because the dataset refers to it permanently.
+    #[serde(rename = "bindings", skip_serializing_if = "Option::is_none")]
+    pub bindings: Option<std::collections::HashMap<String, models::ProcessingGraphParameterValue>>,
 }
 
 impl RasterDatasetFromProcessingGraph {
@@ -34,6 +37,7 @@ impl RasterDatasetFromProcessingGraph {
             description: None,
             query: Box::new(query),
             as_cog: None,
+            bindings: None,
         }
     }
 }

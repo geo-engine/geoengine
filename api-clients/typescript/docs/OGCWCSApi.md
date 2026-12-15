@@ -10,7 +10,7 @@ All URIs are relative to *https://geoengine.io/api*
 
 ## wcsHandler
 
-> string wcsHandler(processingGraph, request, boundingbox, format, gridbasecrs, gridoffsets, gridorigin, identifier, identifiers, nodatavalue, resx, resy, service, time, version)
+> string wcsHandler(processingGraph, request, boundingbox, format, gridbasecrs, gridoffsets, gridorigin, identifier, identifiers, nodatavalue, resx, resy, service, time, version, bindings)
 
 OGC WCS endpoint
 
@@ -62,6 +62,8 @@ async function example() {
     time: time_example,
     // WcsVersion (optional)
     version: ...,
+    // { [key: string]: string; } | Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default. (optional)
+    bindings: ...,
   } satisfies WcsHandlerRequest;
 
   try {
@@ -96,6 +98,7 @@ example().catch(console.error);
 | **service** | `WcsService` |  | [Optional] [Defaults to `undefined`] [Enum: WCS] |
 | **time** | `string` |  | [Optional] [Defaults to `undefined`] |
 | **version** | `WcsVersion` |  | [Optional] [Defaults to `undefined`] [Enum: 1.1.0, 1.1.1] |
+| **bindings** | `{ [key: string]: string; }` | Values for the parameters of the processing graph, one query parameter &#x60;param.&lt;name&gt;&#x3D;&lt;value&gt;&#x60; per parameter, e.g. &#x60;param.threshold&#x3D;5&#x60;. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default. | [Optional] |
 
 ### Return type
 

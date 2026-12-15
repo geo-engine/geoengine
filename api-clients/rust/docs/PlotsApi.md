@@ -45,7 +45,7 @@ Name | Type | Description  | Required | Notes
 
 ## get_plot_handler
 
-> models::WrappedPlotOutput get_plot_handler(bbox, time, id, crs, spatial_resolution)
+> models::WrappedPlotOutput get_plot_handler(bbox, time, id, crs, spatial_resolution, bindings)
 Generates a plot.
 
 # Example  1. Upload the file `plain_data.csv` with the following content:  ```csv a 1 2 ``` 2. Create a dataset from it using the \"Plain Data\" example at `/dataset`. 3. Create a statistics processing graph using the \"Statistics Plot\" example at `/processingGraphs`. 4. Generate the plot with this handler.
@@ -60,6 +60,7 @@ Name | Type | Description  | Required | Notes
 **id** | **uuid::Uuid** | Processing graph id | [required] |
 **crs** | Option<**String**> |  |  |
 **spatial_resolution** | Option<**String**> | Optional resolution (in the units of `crs`) at which the plot may be computed.  If set, raster inputs are read at the coarsest overview level that is not coarser than this resolution, which speeds up plots of large areas at the cost of exactness. If omitted, raster inputs are read at their native resolution. |  |
+**bindings** | Option<[**std::collections::HashMap<String, String>**](String.md)> | Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default. |  |
 
 ### Return type
 

@@ -22,7 +22,7 @@ pub enum WmsHandlerError {
 }
 
 
-pub async fn wms_handler(configuration: &configuration::Configuration, processing_graph: &str, request: models::WmsRequest, bbox: Option<&str>, bgcolor: Option<&str>, crs: Option<&str>, elevation: Option<&str>, exceptions: Option<&str>, format: Option<&str>, height: Option<i32>, info_format: Option<&str>, layer: Option<&str>, layers: Option<&str>, query_layers: Option<&str>, service: Option<models::WmsService>, sld: Option<&str>, sld_body: Option<&str>, styles: Option<&str>, time: Option<&str>, transparent: Option<bool>, version: Option<&str>, width: Option<i32>) -> Result<reqwest::Response, Error<WmsHandlerError>> {
+pub async fn wms_handler(configuration: &configuration::Configuration, processing_graph: &str, request: models::WmsRequest, bbox: Option<&str>, bgcolor: Option<&str>, crs: Option<&str>, elevation: Option<&str>, exceptions: Option<&str>, format: Option<&str>, height: Option<i32>, info_format: Option<&str>, layer: Option<&str>, layers: Option<&str>, query_layers: Option<&str>, service: Option<models::WmsService>, sld: Option<&str>, sld_body: Option<&str>, styles: Option<&str>, time: Option<&str>, transparent: Option<bool>, version: Option<&str>, width: Option<i32>, bindings: Option<std::collections::HashMap<String, String>>) -> Result<reqwest::Response, Error<WmsHandlerError>> {
     // add a prefix to parameters to efficiently prevent name collisions
     let p_path_processing_graph = processing_graph;
     let p_query_request = request;
@@ -45,6 +45,7 @@ pub async fn wms_handler(configuration: &configuration::Configuration, processin
     let p_query_transparent = transparent;
     let p_query_version = version;
     let p_query_width = width;
+    let p_query_bindings = bindings;
 
     let uri_str = format!("{}/wms/{processingGraph}", configuration.base_path, processingGraph=crate::apis::urlencode(p_path_processing_graph));
     let mut req_builder = configuration.client.request(reqwest::Method::GET, &uri_str);
@@ -106,6 +107,9 @@ pub async fn wms_handler(configuration: &configuration::Configuration, processin
     }
     if let Some(ref param_value) = p_query_width {
         req_builder = req_builder.query(&[("width", &param_value.to_string())]);
+    }
+    if let Some(ref param_value) = p_query_bindings {
+        req_builder = req_builder.query(param_value);
     }
     if let Some(ref user_agent) = configuration.user_agent {
         req_builder = req_builder.header(reqwest::header::USER_AGENT, user_agent.clone());

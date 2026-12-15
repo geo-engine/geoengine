@@ -67,6 +67,7 @@ class ProcessingGraphsApi extends runtime.BaseAPI {
         });
     }
     /**
+     * With `bindings`, the dataset is computed from the bound graph, which is registered, because the dataset refers to it permanently.
      * Create a task for creating a new dataset from the result of the processing graph given by its `id` and the dataset parameters in the request body. Returns the id of the created task
      */
     datasetFromProcessingGraphHandlerRaw(requestParameters, initOverrides) {
@@ -77,6 +78,7 @@ class ProcessingGraphsApi extends runtime.BaseAPI {
         });
     }
     /**
+     * With `bindings`, the dataset is computed from the bound graph, which is registered, because the dataset refers to it permanently.
      * Create a task for creating a new dataset from the result of the processing graph given by its `id` and the dataset parameters in the request body. Returns the id of the created task
      */
     datasetFromProcessingGraphHandler(requestParameters, initOverrides) {
@@ -94,6 +96,14 @@ class ProcessingGraphsApi extends runtime.BaseAPI {
                 throw new runtime.RequiredError('id', 'Required parameter "id" was null or undefined when calling getProcessingGraphAllMetadataZipHandler().');
             }
             const queryParameters = {};
+            if (requestParameters['bindings'] != null) {
+                for (let key of Object.keys(requestParameters['bindings'])) {
+                    const value = requestParameters['bindings'][key];
+                    if (value != null) {
+                        Object.defineProperty(queryParameters, key, { value, enumerable: true, writable: true, configurable: true });
+                    }
+                }
+            }
             const headerParameters = {};
             if (this.configuration && this.configuration.accessToken) {
                 const token = this.configuration.accessToken;
@@ -113,6 +123,7 @@ class ProcessingGraphsApi extends runtime.BaseAPI {
         });
     }
     /**
+     * With bindings, the archive holds the bound graph and its provenance and metadata.
      * Gets a ZIP archive of the processing graph, its provenance and the output metadata.
      */
     getProcessingGraphAllMetadataZipHandlerRaw(requestParameters, initOverrides) {
@@ -123,6 +134,7 @@ class ProcessingGraphsApi extends runtime.BaseAPI {
         });
     }
     /**
+     * With bindings, the archive holds the bound graph and its provenance and metadata.
      * Gets a ZIP archive of the processing graph, its provenance and the output metadata.
      */
     getProcessingGraphAllMetadataZipHandler(requestParameters, initOverrides) {
@@ -163,6 +175,14 @@ class ProcessingGraphsApi extends runtime.BaseAPI {
             }
             if (requestParameters['includeAreas'] != null) {
                 queryParameters['includeAreas'] = requestParameters['includeAreas'];
+            }
+            if (requestParameters['bindings'] != null) {
+                for (let key of Object.keys(requestParameters['bindings'])) {
+                    const value = requestParameters['bindings'][key];
+                    if (value != null) {
+                        Object.defineProperty(queryParameters, key, { value, enumerable: true, writable: true, configurable: true });
+                    }
+                }
             }
             const headerParameters = {};
             if (this.configuration && this.configuration.accessToken) {
@@ -210,6 +230,14 @@ class ProcessingGraphsApi extends runtime.BaseAPI {
                 throw new runtime.RequiredError('id', 'Required parameter "id" was null or undefined when calling getProcessingGraphMetadataHandler().');
             }
             const queryParameters = {};
+            if (requestParameters['bindings'] != null) {
+                for (let key of Object.keys(requestParameters['bindings'])) {
+                    const value = requestParameters['bindings'][key];
+                    if (value != null) {
+                        Object.defineProperty(queryParameters, key, { value, enumerable: true, writable: true, configurable: true });
+                    }
+                }
+            }
             const headerParameters = {};
             if (this.configuration && this.configuration.accessToken) {
                 const token = this.configuration.accessToken;
@@ -256,6 +284,14 @@ class ProcessingGraphsApi extends runtime.BaseAPI {
                 throw new runtime.RequiredError('id', 'Required parameter "id" was null or undefined when calling getProcessingGraphProvenanceHandler().');
             }
             const queryParameters = {};
+            if (requestParameters['bindings'] != null) {
+                for (let key of Object.keys(requestParameters['bindings'])) {
+                    const value = requestParameters['bindings'][key];
+                    if (value != null) {
+                        Object.defineProperty(queryParameters, key, { value, enumerable: true, writable: true, configurable: true });
+                    }
+                }
+            }
             const headerParameters = {};
             if (this.configuration && this.configuration.accessToken) {
                 const token = this.configuration.accessToken;
@@ -302,6 +338,14 @@ class ProcessingGraphsApi extends runtime.BaseAPI {
                 throw new runtime.RequiredError('id', 'Required parameter "id" was null or undefined when calling loadProcessingGraphHandler().');
             }
             const queryParameters = {};
+            if (requestParameters['bindings'] != null) {
+                for (let key of Object.keys(requestParameters['bindings'])) {
+                    const value = requestParameters['bindings'][key];
+                    if (value != null) {
+                        Object.defineProperty(queryParameters, key, { value, enumerable: true, writable: true, configurable: true });
+                    }
+                }
+            }
             const headerParameters = {};
             if (this.configuration && this.configuration.accessToken) {
                 const token = this.configuration.accessToken;
@@ -321,6 +365,7 @@ class ProcessingGraphsApi extends runtime.BaseAPI {
         });
     }
     /**
+     * Without bindings, it returns the stored graph with its parameter declarations. With bindings, it returns the fully bound graph: the values are written into the graph and it has no declarations, so a client can embed it into another graph.
      * Retrieves an existing processing graph.
      */
     loadProcessingGraphHandlerRaw(requestParameters, initOverrides) {
@@ -331,6 +376,7 @@ class ProcessingGraphsApi extends runtime.BaseAPI {
         });
     }
     /**
+     * Without bindings, it returns the stored graph with its parameter declarations. With bindings, it returns the fully bound graph: the values are written into the graph and it has no declarations, so a client can embed it into another graph.
      * Retrieves an existing processing graph.
      */
     loadProcessingGraphHandler(requestParameters, initOverrides) {
@@ -371,6 +417,14 @@ class ProcessingGraphsApi extends runtime.BaseAPI {
             }
             if (requestParameters['resultType'] != null) {
                 queryParameters['resultType'] = requestParameters['resultType'];
+            }
+            if (requestParameters['bindings'] != null) {
+                for (let key of Object.keys(requestParameters['bindings'])) {
+                    const value = requestParameters['bindings'][key];
+                    if (value != null) {
+                        Object.defineProperty(queryParameters, key, { value, enumerable: true, writable: true, configurable: true });
+                    }
+                }
             }
             const headerParameters = {};
             if (this.configuration && this.configuration.accessToken) {

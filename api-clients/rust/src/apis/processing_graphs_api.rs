@@ -72,6 +72,7 @@ pub enum RegisterProcessingGraphHandlerError {
 }
 
 
+/// With `bindings`, the dataset is computed from the bound graph, which is registered, because the dataset refers to it permanently.
 pub async fn dataset_from_processing_graph_handler(configuration: &configuration::Configuration, id: &str, raster_dataset_from_processing_graph: models::RasterDatasetFromProcessingGraph) -> Result<models::TaskResponse, Error<DatasetFromProcessingGraphHandlerError>> {
     // add a prefix to parameters to efficiently prevent name collisions
     let p_path_id = id;
@@ -113,13 +114,18 @@ pub async fn dataset_from_processing_graph_handler(configuration: &configuration
     }
 }
 
-pub async fn get_processing_graph_all_metadata_zip_handler(configuration: &configuration::Configuration, id: &str) -> Result<reqwest::Response, Error<GetProcessingGraphAllMetadataZipHandlerError>> {
+/// With bindings, the archive holds the bound graph and its provenance and metadata.
+pub async fn get_processing_graph_all_metadata_zip_handler(configuration: &configuration::Configuration, id: &str, bindings: Option<std::collections::HashMap<String, String>>) -> Result<reqwest::Response, Error<GetProcessingGraphAllMetadataZipHandlerError>> {
     // add a prefix to parameters to efficiently prevent name collisions
     let p_path_id = id;
+    let p_query_bindings = bindings;
 
     let uri_str = format!("{}/processingGraphs/{id}/allMetadata/zip", configuration.base_path, id=crate::apis::urlencode(p_path_id));
     let mut req_builder = configuration.client.request(reqwest::Method::GET, &uri_str);
 
+    if let Some(ref param_value) = p_query_bindings {
+        req_builder = req_builder.query(param_value);
+    }
     if let Some(ref user_agent) = configuration.user_agent {
         req_builder = req_builder.header(reqwest::header::USER_AGENT, user_agent.clone());
     }
@@ -141,7 +147,7 @@ pub async fn get_processing_graph_all_metadata_zip_handler(configuration: &confi
     }
 }
 
-pub async fn get_processing_graph_footprints_handler(configuration: &configuration::Configuration, id: &str, spatial_bounds: &str, time_interval: &str, attributes: &str, limit: Option<i32>, include_areas: Option<bool>) -> Result<models::RasterFootprints, Error<GetProcessingGraphFootprintsHandlerError>> {
+pub async fn get_processing_graph_footprints_handler(configuration: &configuration::Configuration, id: &str, spatial_bounds: &str, time_interval: &str, attributes: &str, limit: Option<i32>, include_areas: Option<bool>, bindings: Option<std::collections::HashMap<String, String>>) -> Result<models::RasterFootprints, Error<GetProcessingGraphFootprintsHandlerError>> {
     // add a prefix to parameters to efficiently prevent name collisions
     let p_path_id = id;
     let p_query_spatial_bounds = spatial_bounds;
@@ -149,6 +155,7 @@ pub async fn get_processing_graph_footprints_handler(configuration: &configurati
     let p_query_attributes = attributes;
     let p_query_limit = limit;
     let p_query_include_areas = include_areas;
+    let p_query_bindings = bindings;
 
     let uri_str = format!("{}/processingGraphs/{id}/footprints", configuration.base_path, id=crate::apis::urlencode(p_path_id));
     let mut req_builder = configuration.client.request(reqwest::Method::GET, &uri_str);
@@ -161,6 +168,9 @@ pub async fn get_processing_graph_footprints_handler(configuration: &configurati
     }
     if let Some(ref param_value) = p_query_include_areas {
         req_builder = req_builder.query(&[("includeAreas", &param_value.to_string())]);
+    }
+    if let Some(ref param_value) = p_query_bindings {
+        req_builder = req_builder.query(param_value);
     }
     if let Some(ref user_agent) = configuration.user_agent {
         req_builder = req_builder.header(reqwest::header::USER_AGENT, user_agent.clone());
@@ -194,13 +204,17 @@ pub async fn get_processing_graph_footprints_handler(configuration: &configurati
     }
 }
 
-pub async fn get_processing_graph_metadata_handler(configuration: &configuration::Configuration, id: &str) -> Result<models::TypedResultDescriptor, Error<GetProcessingGraphMetadataHandlerError>> {
+pub async fn get_processing_graph_metadata_handler(configuration: &configuration::Configuration, id: &str, bindings: Option<std::collections::HashMap<String, String>>) -> Result<models::TypedResultDescriptor, Error<GetProcessingGraphMetadataHandlerError>> {
     // add a prefix to parameters to efficiently prevent name collisions
     let p_path_id = id;
+    let p_query_bindings = bindings;
 
     let uri_str = format!("{}/processingGraphs/{id}/metadata", configuration.base_path, id=crate::apis::urlencode(p_path_id));
     let mut req_builder = configuration.client.request(reqwest::Method::GET, &uri_str);
 
+    if let Some(ref param_value) = p_query_bindings {
+        req_builder = req_builder.query(param_value);
+    }
     if let Some(ref user_agent) = configuration.user_agent {
         req_builder = req_builder.header(reqwest::header::USER_AGENT, user_agent.clone());
     }
@@ -233,13 +247,17 @@ pub async fn get_processing_graph_metadata_handler(configuration: &configuration
     }
 }
 
-pub async fn get_processing_graph_provenance_handler(configuration: &configuration::Configuration, id: &str) -> Result<Vec<models::ProvenanceEntry>, Error<GetProcessingGraphProvenanceHandlerError>> {
+pub async fn get_processing_graph_provenance_handler(configuration: &configuration::Configuration, id: &str, bindings: Option<std::collections::HashMap<String, String>>) -> Result<Vec<models::ProvenanceEntry>, Error<GetProcessingGraphProvenanceHandlerError>> {
     // add a prefix to parameters to efficiently prevent name collisions
     let p_path_id = id;
+    let p_query_bindings = bindings;
 
     let uri_str = format!("{}/processingGraphs/{id}/provenance", configuration.base_path, id=crate::apis::urlencode(p_path_id));
     let mut req_builder = configuration.client.request(reqwest::Method::GET, &uri_str);
 
+    if let Some(ref param_value) = p_query_bindings {
+        req_builder = req_builder.query(param_value);
+    }
     if let Some(ref user_agent) = configuration.user_agent {
         req_builder = req_builder.header(reqwest::header::USER_AGENT, user_agent.clone());
     }
@@ -272,13 +290,18 @@ pub async fn get_processing_graph_provenance_handler(configuration: &configurati
     }
 }
 
-pub async fn load_processing_graph_handler(configuration: &configuration::Configuration, id: &str) -> Result<models::ProcessingGraph, Error<LoadProcessingGraphHandlerError>> {
+/// Without bindings, it returns the stored graph with its parameter declarations. With bindings, it returns the fully bound graph: the values are written into the graph and it has no declarations, so a client can embed it into another graph.
+pub async fn load_processing_graph_handler(configuration: &configuration::Configuration, id: &str, bindings: Option<std::collections::HashMap<String, String>>) -> Result<models::ProcessingGraph, Error<LoadProcessingGraphHandlerError>> {
     // add a prefix to parameters to efficiently prevent name collisions
     let p_path_id = id;
+    let p_query_bindings = bindings;
 
     let uri_str = format!("{}/processingGraphs/{id}", configuration.base_path, id=crate::apis::urlencode(p_path_id));
     let mut req_builder = configuration.client.request(reqwest::Method::GET, &uri_str);
 
+    if let Some(ref param_value) = p_query_bindings {
+        req_builder = req_builder.query(param_value);
+    }
     if let Some(ref user_agent) = configuration.user_agent {
         req_builder = req_builder.header(reqwest::header::USER_AGENT, user_agent.clone());
     }
@@ -311,13 +334,14 @@ pub async fn load_processing_graph_handler(configuration: &configuration::Config
     }
 }
 
-pub async fn raster_stream_websocket(configuration: &configuration::Configuration, id: &str, spatial_bounds: models::SpatialPartition2D, time_interval: &str, attributes: &str, result_type: models::RasterStreamWebsocketResultType) -> Result<(), Error<RasterStreamWebsocketError>> {
+pub async fn raster_stream_websocket(configuration: &configuration::Configuration, id: &str, spatial_bounds: models::SpatialPartition2D, time_interval: &str, attributes: &str, result_type: models::RasterStreamWebsocketResultType, bindings: Option<std::collections::HashMap<String, String>>) -> Result<(), Error<RasterStreamWebsocketError>> {
     // add a prefix to parameters to efficiently prevent name collisions
     let p_path_id = id;
     let p_query_spatial_bounds = spatial_bounds;
     let p_query_time_interval = time_interval;
     let p_query_attributes = attributes;
     let p_query_result_type = result_type;
+    let p_query_bindings = bindings;
 
     let uri_str = format!("{}/processingGraphs/{id}/rasterStream", configuration.base_path, id=crate::apis::urlencode(p_path_id));
     let mut req_builder = configuration.client.request(reqwest::Method::GET, &uri_str);
@@ -326,6 +350,9 @@ pub async fn raster_stream_websocket(configuration: &configuration::Configuratio
     req_builder = req_builder.query(&[("timeInterval", &p_query_time_interval.to_string())]);
     req_builder = req_builder.query(&[("attributes", &p_query_attributes.to_string())]);
     req_builder = req_builder.query(&[("resultType", &p_query_result_type.to_string())]);
+    if let Some(ref param_value) = p_query_bindings {
+        req_builder = req_builder.query(param_value);
+    }
     if let Some(ref user_agent) = configuration.user_agent {
         req_builder = req_builder.header(reqwest::header::USER_AGENT, user_agent.clone());
     }

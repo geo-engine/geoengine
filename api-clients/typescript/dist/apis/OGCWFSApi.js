@@ -79,6 +79,14 @@ class OGCWFSApi extends runtime.BaseAPI {
             if (requestParameters['version'] != null) {
                 queryParameters['version'] = requestParameters['version'];
             }
+            if (requestParameters['bindings'] != null) {
+                for (let key of Object.keys(requestParameters['bindings'])) {
+                    const value = requestParameters['bindings'][key];
+                    if (value != null) {
+                        Object.defineProperty(queryParameters, key, { value, enumerable: true, writable: true, configurable: true });
+                    }
+                }
+            }
             const headerParameters = {};
             if (this.configuration && this.configuration.accessToken) {
                 const token = this.configuration.accessToken;

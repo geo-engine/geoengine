@@ -22,7 +22,7 @@ pub enum WfsHandlerError {
 }
 
 
-pub async fn wfs_handler(configuration: &configuration::Configuration, processing_graph: &str, request: models::WfsRequest, bbox: Option<&str>, count: Option<i64>, filter: Option<&str>, namespaces: Option<&str>, property_name: Option<&str>, result_type: Option<&str>, service: Option<models::WfsService>, sort_by: Option<&str>, srs_name: Option<&str>, time: Option<&str>, type_names: Option<&str>, version: Option<&str>, computation_id: Option<&mut String>) -> Result<models::GeoJson, Error<WfsHandlerError>> {
+pub async fn wfs_handler(configuration: &configuration::Configuration, processing_graph: &str, request: models::WfsRequest, bbox: Option<&str>, count: Option<i64>, filter: Option<&str>, namespaces: Option<&str>, property_name: Option<&str>, result_type: Option<&str>, service: Option<models::WfsService>, sort_by: Option<&str>, srs_name: Option<&str>, time: Option<&str>, type_names: Option<&str>, version: Option<&str>, bindings: Option<std::collections::HashMap<String, String>>, computation_id: Option<&mut String>) -> Result<models::GeoJson, Error<WfsHandlerError>> {
     // add a prefix to parameters to efficiently prevent name collisions
     let p_path_processing_graph = processing_graph;
     let p_query_request = request;
@@ -38,6 +38,7 @@ pub async fn wfs_handler(configuration: &configuration::Configuration, processin
     let p_query_time = time;
     let p_query_type_names = type_names;
     let p_query_version = version;
+    let p_query_bindings = bindings;
 
     let uri_str = format!("{}/wfs/{processingGraph}", configuration.base_path, processingGraph=crate::apis::urlencode(p_path_processing_graph));
     let mut req_builder = configuration.client.request(reqwest::Method::GET, &uri_str);
@@ -78,6 +79,9 @@ pub async fn wfs_handler(configuration: &configuration::Configuration, processin
     }
     if let Some(ref param_value) = p_query_version {
         req_builder = req_builder.query(&[("version", &param_value.to_string())]);
+    }
+    if let Some(ref param_value) = p_query_bindings {
+        req_builder = req_builder.query(param_value);
     }
     if let Some(ref user_agent) = configuration.user_agent {
         req_builder = req_builder.header(reqwest::header::USER_AGENT, user_agent.clone());

@@ -10,7 +10,7 @@ All URIs are relative to *https://geoengine.io/api*
 
 ## wmsHandler
 
-> Blob wmsHandler(processingGraph, request, bbox, bgcolor, crs, elevation, exceptions, format, height, infoFormat, layer, layers, queryLayers, service, sld, sldBody, styles, time, transparent, version, width)
+> Blob wmsHandler(processingGraph, request, bbox, bgcolor, crs, elevation, exceptions, format, height, infoFormat, layer, layers, queryLayers, service, sld, sldBody, styles, time, transparent, version, width, bindings)
 
 OGC WMS endpoint
 
@@ -74,6 +74,8 @@ async function example() {
     version: ...,
     // number (optional)
     width: 512,
+    // { [key: string]: string; } | Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default. (optional)
+    bindings: ...,
   } satisfies WmsHandlerRequest;
 
   try {
@@ -114,6 +116,7 @@ example().catch(console.error);
 | **transparent** | `boolean` |  | [Optional] [Defaults to `undefined`] |
 | **version** | `WmsVersion` |  | [Optional] [Defaults to `undefined`] [Enum: 1.3.0] |
 | **width** | `number` |  | [Optional] [Defaults to `undefined`] |
+| **bindings** | `{ [key: string]: string; }` | Values for the parameters of the processing graph, one query parameter &#x60;param.&lt;name&gt;&#x3D;&lt;value&gt;&#x60; per parameter, e.g. &#x60;param.threshold&#x3D;5&#x60;. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default. | [Optional] |
 
 ### Return type
 

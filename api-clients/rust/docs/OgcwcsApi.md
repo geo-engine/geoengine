@@ -10,7 +10,7 @@ Method | HTTP request | Description
 
 ## wcs_handler
 
-> String wcs_handler(processing_graph, request, boundingbox, format, gridbasecrs, gridoffsets, gridorigin, identifier, identifiers, nodatavalue, resx, resy, service, time, version)
+> String wcs_handler(processing_graph, request, boundingbox, format, gridbasecrs, gridoffsets, gridorigin, identifier, identifiers, nodatavalue, resx, resy, service, time, version, bindings)
 OGC WCS endpoint
 
 ### Parameters
@@ -33,6 +33,7 @@ Name | Type | Description  | Required | Notes
 **service** | Option<[**WcsService**](WcsService.md)> |  |  |
 **time** | Option<**String**> |  |  |
 **version** | Option<**String**> |  |  |
+**bindings** | Option<[**std::collections::HashMap<String, String>**](String.md)> | Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default. |  |
 
 ### Return type
 
