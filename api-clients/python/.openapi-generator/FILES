@@ -159,6 +159,8 @@ docs/LayerCollectionResource.md
 docs/LayerListing.md
 docs/LayerProviderListing.md
 docs/LayerResource.md
+docs/LayerTileSet.md
+docs/LayerToDataset.md
 docs/LayerUpdate.md
 docs/LayerVisibility.md
 docs/LayersApi.md
@@ -660,6 +662,8 @@ geoengine_api_client/models/layer_collection_resource.py
 geoengine_api_client/models/layer_listing.py
 geoengine_api_client/models/layer_provider_listing.py
 geoengine_api_client/models/layer_resource.py
+geoengine_api_client/models/layer_tile_set.py
+geoengine_api_client/models/layer_to_dataset.py
 geoengine_api_client/models/layer_update.py
 geoengine_api_client/models/layer_visibility.py
 geoengine_api_client/models/line_simplification.py
@@ -1133,6 +1137,8 @@ test/test_layer_collection_resource.py
 test/test_layer_listing.py
 test/test_layer_provider_listing.py
 test/test_layer_resource.py
+test/test_layer_tile_set.py
+test/test_layer_to_dataset.py
 test/test_layer_update.py
 test/test_layer_visibility.py
 test/test_layers_api.py

@@ -26,6 +26,7 @@ import { IdResponseFromJSON, } from '../models/IdResponse';
 import { LayerFromJSON, } from '../models/Layer';
 import { LayerCollectionFromJSON, } from '../models/LayerCollection';
 import { LayerProviderListingFromJSON, } from '../models/LayerProviderListing';
+import { LayerToDatasetToJSON, } from '../models/LayerToDataset';
 import { ProviderCapabilitiesFromJSON, } from '../models/ProviderCapabilities';
 import { TaskResponseFromJSON, } from '../models/TaskResponse';
 import { TypedDataProviderDefinitionFromJSON, TypedDataProviderDefinitionToJSON, } from '../models/TypedDataProviderDefinition';
@@ -510,6 +511,7 @@ export class LayersApi extends runtime.BaseAPI {
             }
             const queryParameters = {};
             const headerParameters = {};
+            headerParameters['Content-Type'] = 'application/json';
             if (this.configuration && this.configuration.accessToken) {
                 const token = this.configuration.accessToken;
                 const tokenString = yield token("session_token", []);
@@ -525,10 +527,12 @@ export class LayersApi extends runtime.BaseAPI {
                 method: 'POST',
                 headers: headerParameters,
                 query: queryParameters,
+                body: LayerToDatasetToJSON(requestParameters['layerToDataset']),
             };
         });
     }
     /**
+     * The optional body binds values to the parameters of the layer\'s processing graph. The bound graph is registered, because the dataset refers to it permanently.
      * Persist a raster layer from a provider as a dataset.
      */
     layerToDatasetRaw(requestParameters, initOverrides) {
@@ -539,6 +543,7 @@ export class LayersApi extends runtime.BaseAPI {
         });
     }
     /**
+     * The optional body binds values to the parameters of the layer\'s processing graph. The bound graph is registered, because the dataset refers to it permanently.
      * Persist a raster layer from a provider as a dataset.
      */
     layerToDataset(requestParameters, initOverrides) {

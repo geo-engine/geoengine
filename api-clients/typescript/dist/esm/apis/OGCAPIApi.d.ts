@@ -14,10 +14,10 @@ import { type Collections } from '../models/Collections';
 import { type CollectionsResponseFormat } from '../models/CollectionsResponseFormat';
 import { type Conformance } from '../models/Conformance';
 import { type LandingPage } from '../models/LandingPage';
+import { type LayerTileSet } from '../models/LayerTileSet';
 import { type TileMatrixSet } from '../models/TileMatrixSet';
 import { type TileMatrixSetId } from '../models/TileMatrixSetId';
 import { type TileMatrixSets } from '../models/TileMatrixSets';
-import { type TileSet } from '../models/TileSet';
 import { type TileSets } from '../models/TileSets';
 export interface CollectionRequest {
     /**
@@ -28,6 +28,16 @@ export interface CollectionRequest {
      * ID of the layer, which is used as collection ID
      */
     layerId: string;
+    /**
+     * Response format. If omitted, the `Accept` header is used.
+     */
+    f?: CollectionsResponseFormat | null;
+    /**
+     * Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.
+     */
+    bindings?: {
+        [key: string]: string;
+    };
 }
 export interface CollectionCoverageTilesetRequest {
     /**
@@ -42,6 +52,12 @@ export interface CollectionCoverageTilesetRequest {
      * Tile matrix set identifier
      */
     tileMatrixSetId: TileMatrixSetId;
+    /**
+     * Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.
+     */
+    bindings?: {
+        [key: string]: string;
+    };
 }
 export interface CollectionCoverageTilesetsRequest {
     /**
@@ -52,6 +68,12 @@ export interface CollectionCoverageTilesetsRequest {
      * ID of the layer, which is used as collection ID
      */
     layerId: string;
+    /**
+     * Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.
+     */
+    bindings?: {
+        [key: string]: string;
+    };
 }
 export interface CollectionTilesetRequest {
     /**
@@ -66,6 +88,12 @@ export interface CollectionTilesetRequest {
      * Tile matrix set identifier
      */
     tileMatrixSetId: TileMatrixSetId;
+    /**
+     * Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.
+     */
+    bindings?: {
+        [key: string]: string;
+    };
 }
 export interface CollectionTilesetsRequest {
     /**
@@ -76,6 +104,12 @@ export interface CollectionTilesetsRequest {
      * ID of the layer, which is used as collection ID
      */
     layerId: string;
+    /**
+     * Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.
+     */
+    bindings?: {
+        [key: string]: string;
+    };
 }
 export interface CollectionsRequest {
     /**
@@ -102,6 +136,12 @@ export interface CollectionsRequest {
      * Response format. If omitted, the `Accept` header is used.
      */
     f?: CollectionsResponseFormat | null;
+    /**
+     * Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.
+     */
+    bindings?: {
+        [key: string]: string;
+    };
 }
 export interface ConformanceRequest {
     /**
@@ -150,6 +190,12 @@ export interface CoverageTileRequest {
      * Comma-separated list of the fields (bands) not to return. An empty value returns all fields. Must not be combined with `properties`.
      */
     excludeProperties?: string | null;
+    /**
+     * Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.
+     */
+    bindings?: {
+        [key: string]: string;
+    };
 }
 export interface LandingPageRequest {
     /**
@@ -190,6 +236,12 @@ export interface TileRequest {
      * Either a date-time or an interval, half-bounded or bounded. Date and time expressions adhere to RFC 3339. Half-bounded intervals use double dots (`..`).
      */
     datetime?: string;
+    /**
+     * Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.
+     */
+    bindings?: {
+        [key: string]: string;
+    };
 }
 export interface TileMatrixSetRequest {
     /**
@@ -224,12 +276,12 @@ export declare class OGCAPIApi extends runtime.BaseAPI {
      */
     collectionRequestOpts(requestParameters: CollectionRequest): Promise<runtime.RequestOpts>;
     /**
-     * Cf. [OGC API - Common - Part 2: Collections](https://docs.ogc.org/DRAFTS/20-024.html).
+     * The collection lists the parameters of the layer\'s processing graph in the extension field `parameters`. Its metadata describes the graph with the bindings of the request, or with the defaults of the parameters if there are none.  Cf. [OGC API - Common - Part 2: Collections](https://docs.ogc.org/DRAFTS/20-024.html).
      * OGC API Collection Metadata
      */
     collectionRaw(requestParameters: CollectionRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<Collection>>;
     /**
-     * Cf. [OGC API - Common - Part 2: Collections](https://docs.ogc.org/DRAFTS/20-024.html).
+     * The collection lists the parameters of the layer\'s processing graph in the extension field `parameters`. Its metadata describes the graph with the bindings of the request, or with the defaults of the parameters if there are none.  Cf. [OGC API - Common - Part 2: Collections](https://docs.ogc.org/DRAFTS/20-024.html).
      * OGC API Collection Metadata
      */
     collection(requestParameters: CollectionRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<Collection>;
@@ -241,12 +293,12 @@ export declare class OGCAPIApi extends runtime.BaseAPI {
      * Cf. [OGC API - Tiles - Part 1: Core](https://docs.ogc.org/is/20-057/20-057.html) and [OGC API - Coverages - Part 1: Core](https://docs.ogc.org/DRAFTS/19-087.html).
      * OGC API Collection Coverage Tileset Metadata
      */
-    collectionCoverageTilesetRaw(requestParameters: CollectionCoverageTilesetRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<TileSet>>;
+    collectionCoverageTilesetRaw(requestParameters: CollectionCoverageTilesetRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<LayerTileSet>>;
     /**
      * Cf. [OGC API - Tiles - Part 1: Core](https://docs.ogc.org/is/20-057/20-057.html) and [OGC API - Coverages - Part 1: Core](https://docs.ogc.org/DRAFTS/19-087.html).
      * OGC API Collection Coverage Tileset Metadata
      */
-    collectionCoverageTileset(requestParameters: CollectionCoverageTilesetRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<TileSet>;
+    collectionCoverageTileset(requestParameters: CollectionCoverageTilesetRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<LayerTileSet>;
     /**
      * Creates request options for collectionCoverageTilesets without sending the request
      */
@@ -269,12 +321,12 @@ export declare class OGCAPIApi extends runtime.BaseAPI {
      * Cf. [OGC API - Tiles - Part 1: Core](https://docs.ogc.org/is/19-072/19-072.html).
      * OGC API Collection Tileset Metadata
      */
-    collectionTilesetRaw(requestParameters: CollectionTilesetRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<TileSet>>;
+    collectionTilesetRaw(requestParameters: CollectionTilesetRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<LayerTileSet>>;
     /**
      * Cf. [OGC API - Tiles - Part 1: Core](https://docs.ogc.org/is/19-072/19-072.html).
      * OGC API Collection Tileset Metadata
      */
-    collectionTileset(requestParameters: CollectionTilesetRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<TileSet>;
+    collectionTileset(requestParameters: CollectionTilesetRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<LayerTileSet>;
     /**
      * Creates request options for collectionTilesets without sending the request
      */
@@ -294,12 +346,12 @@ export declare class OGCAPIApi extends runtime.BaseAPI {
      */
     collectionsRequestOpts(requestParameters: CollectionsRequest): Promise<runtime.RequestOpts>;
     /**
-     * Cf. [OGC API - Common - Part 2: Collections](https://docs.ogc.org/DRAFTS/20-024.html).  Inside Geo Engine, every [`Layer`] gets its own OGC API endpoint. Inside this endpoint, this [`Layer`] is represented as a single [`Collection`](ogcapi_types::common::Collection). Therefore, the list of collections for a given layer will always contain exactly one collection, and the `collectionId` will always be the same as the [`LayerId`].
+     * Cf. [OGC API - Common - Part 2: Collections](https://docs.ogc.org/DRAFTS/20-024.html).  The collection lists the parameters of the layer\'s processing graph in the extension field `parameters`. Its metadata describes the graph with the bindings of the request, or with the defaults of the parameters if there are none.  Inside Geo Engine, every [`Layer`] gets its own OGC API endpoint. Inside this endpoint, this [`Layer`] is represented as a single [`Collection`](ogcapi_types::common::Collection). Therefore, the list of collections for a given layer will always contain exactly one collection, and the `collectionId` will always be the same as the [`LayerId`].
      * OGC API Collections List
      */
     collectionsRaw(requestParameters: CollectionsRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<Collections>>;
     /**
-     * Cf. [OGC API - Common - Part 2: Collections](https://docs.ogc.org/DRAFTS/20-024.html).  Inside Geo Engine, every [`Layer`] gets its own OGC API endpoint. Inside this endpoint, this [`Layer`] is represented as a single [`Collection`](ogcapi_types::common::Collection). Therefore, the list of collections for a given layer will always contain exactly one collection, and the `collectionId` will always be the same as the [`LayerId`].
+     * Cf. [OGC API - Common - Part 2: Collections](https://docs.ogc.org/DRAFTS/20-024.html).  The collection lists the parameters of the layer\'s processing graph in the extension field `parameters`. Its metadata describes the graph with the bindings of the request, or with the defaults of the parameters if there are none.  Inside Geo Engine, every [`Layer`] gets its own OGC API endpoint. Inside this endpoint, this [`Layer`] is represented as a single [`Collection`](ogcapi_types::common::Collection). Therefore, the list of collections for a given layer will always contain exactly one collection, and the `collectionId` will always be the same as the [`LayerId`].
      * OGC API Collections List
      */
     collections(requestParameters: CollectionsRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<Collections>;

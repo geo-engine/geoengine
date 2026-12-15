@@ -158,6 +158,8 @@ docs/LayerCollectionResource.md
 docs/LayerListing.md
 docs/LayerProviderListing.md
 docs/LayerResource.md
+docs/LayerTileSet.md
+docs/LayerToDataset.md
 docs/LayerUpdate.md
 docs/LayerVisibility.md
 docs/LayersApi.md
@@ -656,6 +658,8 @@ src/models/layer_collection_resource.rs
 src/models/layer_listing.rs
 src/models/layer_provider_listing.rs
 src/models/layer_resource.rs
+src/models/layer_tile_set.rs
+src/models/layer_to_dataset.rs
 src/models/layer_update.rs
 src/models/layer_visibility.rs
 src/models/line_simplification.rs

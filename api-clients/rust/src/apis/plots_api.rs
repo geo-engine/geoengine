@@ -29,7 +29,7 @@ pub enum GetPlotHandlerError {
 }
 
 
-pub async fn get_layer_plot_handler(configuration: &configuration::Configuration, bbox: &str, time: &str, provider: &str, layer: &str, crs: Option<&str>, spatial_resolution: Option<&str>) -> Result<models::WrappedPlotOutput, Error<GetLayerPlotHandlerError>> {
+pub async fn get_layer_plot_handler(configuration: &configuration::Configuration, bbox: &str, time: &str, provider: &str, layer: &str, crs: Option<&str>, spatial_resolution: Option<&str>, bindings: Option<std::collections::HashMap<String, String>>) -> Result<models::WrappedPlotOutput, Error<GetLayerPlotHandlerError>> {
     // add a prefix to parameters to efficiently prevent name collisions
     let p_query_bbox = bbox;
     let p_query_time = time;
@@ -37,6 +37,7 @@ pub async fn get_layer_plot_handler(configuration: &configuration::Configuration
     let p_path_layer = layer;
     let p_query_crs = crs;
     let p_query_spatial_resolution = spatial_resolution;
+    let p_query_bindings = bindings;
 
     let uri_str = format!("{}/plot/{provider}/{layer}", configuration.base_path, provider=crate::apis::urlencode(p_path_provider), layer=crate::apis::urlencode(p_path_layer));
     let mut req_builder = configuration.client.request(reqwest::Method::GET, &uri_str);
@@ -48,6 +49,9 @@ pub async fn get_layer_plot_handler(configuration: &configuration::Configuration
     req_builder = req_builder.query(&[("time", &p_query_time.to_string())]);
     if let Some(ref param_value) = p_query_spatial_resolution {
         req_builder = req_builder.query(&[("spatialResolution", &param_value.to_string())]);
+    }
+    if let Some(ref param_value) = p_query_bindings {
+        req_builder = req_builder.query(param_value);
     }
     if let Some(ref user_agent) = configuration.user_agent {
         req_builder = req_builder.header(reqwest::header::USER_AGENT, user_agent.clone());

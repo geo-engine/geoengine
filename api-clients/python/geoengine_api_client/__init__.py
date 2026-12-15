@@ -198,6 +198,8 @@ __all__ = [
     "LayerListing",
     "LayerProviderListing",
     "LayerResource",
+    "LayerTileSet",
+    "LayerToDataset",
     "LayerUpdate",
     "LayerVisibility",
     "LineSimplification",
@@ -693,6 +695,8 @@ from geoengine_api_client.models.layer_collection_resource import LayerCollectio
 from geoengine_api_client.models.layer_listing import LayerListing as LayerListing
 from geoengine_api_client.models.layer_provider_listing import LayerProviderListing as LayerProviderListing
 from geoengine_api_client.models.layer_resource import LayerResource as LayerResource
+from geoengine_api_client.models.layer_tile_set import LayerTileSet as LayerTileSet
+from geoengine_api_client.models.layer_to_dataset import LayerToDataset as LayerToDataset
 from geoengine_api_client.models.layer_update import LayerUpdate as LayerUpdate
 from geoengine_api_client.models.layer_visibility import LayerVisibility as LayerVisibility
 from geoengine_api_client.models.line_simplification import LineSimplification as LineSimplification

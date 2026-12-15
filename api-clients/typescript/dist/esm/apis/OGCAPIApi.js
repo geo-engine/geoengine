@@ -24,9 +24,9 @@ import { CollectionFromJSON, } from '../models/Collection';
 import { CollectionsFromJSON, } from '../models/Collections';
 import { ConformanceFromJSON, } from '../models/Conformance';
 import { LandingPageFromJSON, } from '../models/LandingPage';
+import { LayerTileSetFromJSON, } from '../models/LayerTileSet';
 import { TileMatrixSetFromJSON, } from '../models/TileMatrixSet';
 import { TileMatrixSetsFromJSON, } from '../models/TileMatrixSets';
-import { TileSetFromJSON, } from '../models/TileSet';
 import { TileSetsFromJSON, } from '../models/TileSets';
 /**
  *
@@ -44,6 +44,17 @@ export class OGCAPIApi extends runtime.BaseAPI {
                 throw new runtime.RequiredError('layerId', 'Required parameter "layerId" was null or undefined when calling collection().');
             }
             const queryParameters = {};
+            if (requestParameters['f'] != null) {
+                queryParameters['f'] = requestParameters['f'];
+            }
+            if (requestParameters['bindings'] != null) {
+                for (let key of Object.keys(requestParameters['bindings'])) {
+                    const value = requestParameters['bindings'][key];
+                    if (value != null) {
+                        Object.defineProperty(queryParameters, key, { value, enumerable: true, writable: true, configurable: true });
+                    }
+                }
+            }
             const headerParameters = {};
             if (this.configuration && this.configuration.accessToken) {
                 const token = this.configuration.accessToken;
@@ -64,7 +75,7 @@ export class OGCAPIApi extends runtime.BaseAPI {
         });
     }
     /**
-     * Cf. [OGC API - Common - Part 2: Collections](https://docs.ogc.org/DRAFTS/20-024.html).
+     * The collection lists the parameters of the layer\'s processing graph in the extension field `parameters`. Its metadata describes the graph with the bindings of the request, or with the defaults of the parameters if there are none.  Cf. [OGC API - Common - Part 2: Collections](https://docs.ogc.org/DRAFTS/20-024.html).
      * OGC API Collection Metadata
      */
     collectionRaw(requestParameters, initOverrides) {
@@ -75,7 +86,7 @@ export class OGCAPIApi extends runtime.BaseAPI {
         });
     }
     /**
-     * Cf. [OGC API - Common - Part 2: Collections](https://docs.ogc.org/DRAFTS/20-024.html).
+     * The collection lists the parameters of the layer\'s processing graph in the extension field `parameters`. Its metadata describes the graph with the bindings of the request, or with the defaults of the parameters if there are none.  Cf. [OGC API - Common - Part 2: Collections](https://docs.ogc.org/DRAFTS/20-024.html).
      * OGC API Collection Metadata
      */
     collection(requestParameters, initOverrides) {
@@ -99,6 +110,14 @@ export class OGCAPIApi extends runtime.BaseAPI {
                 throw new runtime.RequiredError('tileMatrixSetId', 'Required parameter "tileMatrixSetId" was null or undefined when calling collectionCoverageTileset().');
             }
             const queryParameters = {};
+            if (requestParameters['bindings'] != null) {
+                for (let key of Object.keys(requestParameters['bindings'])) {
+                    const value = requestParameters['bindings'][key];
+                    if (value != null) {
+                        Object.defineProperty(queryParameters, key, { value, enumerable: true, writable: true, configurable: true });
+                    }
+                }
+            }
             const headerParameters = {};
             if (this.configuration && this.configuration.accessToken) {
                 const token = this.configuration.accessToken;
@@ -127,7 +146,7 @@ export class OGCAPIApi extends runtime.BaseAPI {
         return __awaiter(this, void 0, void 0, function* () {
             const requestOptions = yield this.collectionCoverageTilesetRequestOpts(requestParameters);
             const response = yield this.request(requestOptions, initOverrides);
-            return new runtime.JSONApiResponse(response, (jsonValue) => TileSetFromJSON(jsonValue));
+            return new runtime.JSONApiResponse(response, (jsonValue) => LayerTileSetFromJSON(jsonValue));
         });
     }
     /**
@@ -152,6 +171,14 @@ export class OGCAPIApi extends runtime.BaseAPI {
                 throw new runtime.RequiredError('layerId', 'Required parameter "layerId" was null or undefined when calling collectionCoverageTilesets().');
             }
             const queryParameters = {};
+            if (requestParameters['bindings'] != null) {
+                for (let key of Object.keys(requestParameters['bindings'])) {
+                    const value = requestParameters['bindings'][key];
+                    if (value != null) {
+                        Object.defineProperty(queryParameters, key, { value, enumerable: true, writable: true, configurable: true });
+                    }
+                }
+            }
             const headerParameters = {};
             if (this.configuration && this.configuration.accessToken) {
                 const token = this.configuration.accessToken;
@@ -207,6 +234,14 @@ export class OGCAPIApi extends runtime.BaseAPI {
                 throw new runtime.RequiredError('tileMatrixSetId', 'Required parameter "tileMatrixSetId" was null or undefined when calling collectionTileset().');
             }
             const queryParameters = {};
+            if (requestParameters['bindings'] != null) {
+                for (let key of Object.keys(requestParameters['bindings'])) {
+                    const value = requestParameters['bindings'][key];
+                    if (value != null) {
+                        Object.defineProperty(queryParameters, key, { value, enumerable: true, writable: true, configurable: true });
+                    }
+                }
+            }
             const headerParameters = {};
             if (this.configuration && this.configuration.accessToken) {
                 const token = this.configuration.accessToken;
@@ -235,7 +270,7 @@ export class OGCAPIApi extends runtime.BaseAPI {
         return __awaiter(this, void 0, void 0, function* () {
             const requestOptions = yield this.collectionTilesetRequestOpts(requestParameters);
             const response = yield this.request(requestOptions, initOverrides);
-            return new runtime.JSONApiResponse(response, (jsonValue) => TileSetFromJSON(jsonValue));
+            return new runtime.JSONApiResponse(response, (jsonValue) => LayerTileSetFromJSON(jsonValue));
         });
     }
     /**
@@ -260,6 +295,14 @@ export class OGCAPIApi extends runtime.BaseAPI {
                 throw new runtime.RequiredError('layerId', 'Required parameter "layerId" was null or undefined when calling collectionTilesets().');
             }
             const queryParameters = {};
+            if (requestParameters['bindings'] != null) {
+                for (let key of Object.keys(requestParameters['bindings'])) {
+                    const value = requestParameters['bindings'][key];
+                    if (value != null) {
+                        Object.defineProperty(queryParameters, key, { value, enumerable: true, writable: true, configurable: true });
+                    }
+                }
+            }
             const headerParameters = {};
             if (this.configuration && this.configuration.accessToken) {
                 const token = this.configuration.accessToken;
@@ -324,6 +367,14 @@ export class OGCAPIApi extends runtime.BaseAPI {
             if (requestParameters['f'] != null) {
                 queryParameters['f'] = requestParameters['f'];
             }
+            if (requestParameters['bindings'] != null) {
+                for (let key of Object.keys(requestParameters['bindings'])) {
+                    const value = requestParameters['bindings'][key];
+                    if (value != null) {
+                        Object.defineProperty(queryParameters, key, { value, enumerable: true, writable: true, configurable: true });
+                    }
+                }
+            }
             const headerParameters = {};
             if (this.configuration && this.configuration.accessToken) {
                 const token = this.configuration.accessToken;
@@ -344,7 +395,7 @@ export class OGCAPIApi extends runtime.BaseAPI {
         });
     }
     /**
-     * Cf. [OGC API - Common - Part 2: Collections](https://docs.ogc.org/DRAFTS/20-024.html).  Inside Geo Engine, every [`Layer`] gets its own OGC API endpoint. Inside this endpoint, this [`Layer`] is represented as a single [`Collection`](ogcapi_types::common::Collection). Therefore, the list of collections for a given layer will always contain exactly one collection, and the `collectionId` will always be the same as the [`LayerId`].
+     * Cf. [OGC API - Common - Part 2: Collections](https://docs.ogc.org/DRAFTS/20-024.html).  The collection lists the parameters of the layer\'s processing graph in the extension field `parameters`. Its metadata describes the graph with the bindings of the request, or with the defaults of the parameters if there are none.  Inside Geo Engine, every [`Layer`] gets its own OGC API endpoint. Inside this endpoint, this [`Layer`] is represented as a single [`Collection`](ogcapi_types::common::Collection). Therefore, the list of collections for a given layer will always contain exactly one collection, and the `collectionId` will always be the same as the [`LayerId`].
      * OGC API Collections List
      */
     collectionsRaw(requestParameters, initOverrides) {
@@ -355,7 +406,7 @@ export class OGCAPIApi extends runtime.BaseAPI {
         });
     }
     /**
-     * Cf. [OGC API - Common - Part 2: Collections](https://docs.ogc.org/DRAFTS/20-024.html).  Inside Geo Engine, every [`Layer`] gets its own OGC API endpoint. Inside this endpoint, this [`Layer`] is represented as a single [`Collection`](ogcapi_types::common::Collection). Therefore, the list of collections for a given layer will always contain exactly one collection, and the `collectionId` will always be the same as the [`LayerId`].
+     * Cf. [OGC API - Common - Part 2: Collections](https://docs.ogc.org/DRAFTS/20-024.html).  The collection lists the parameters of the layer\'s processing graph in the extension field `parameters`. Its metadata describes the graph with the bindings of the request, or with the defaults of the parameters if there are none.  Inside Geo Engine, every [`Layer`] gets its own OGC API endpoint. Inside this endpoint, this [`Layer`] is represented as a single [`Collection`](ogcapi_types::common::Collection). Therefore, the list of collections for a given layer will always contain exactly one collection, and the `collectionId` will always be the same as the [`LayerId`].
      * OGC API Collections List
      */
     collections(requestParameters, initOverrides) {
@@ -448,6 +499,14 @@ export class OGCAPIApi extends runtime.BaseAPI {
             }
             if (requestParameters['excludeProperties'] != null) {
                 queryParameters['exclude-properties'] = requestParameters['excludeProperties'];
+            }
+            if (requestParameters['bindings'] != null) {
+                for (let key of Object.keys(requestParameters['bindings'])) {
+                    const value = requestParameters['bindings'][key];
+                    if (value != null) {
+                        Object.defineProperty(queryParameters, key, { value, enumerable: true, writable: true, configurable: true });
+                    }
+                }
             }
             const headerParameters = {};
             if (this.configuration && this.configuration.accessToken) {
@@ -571,6 +630,14 @@ export class OGCAPIApi extends runtime.BaseAPI {
             const queryParameters = {};
             if (requestParameters['datetime'] != null) {
                 queryParameters['datetime'] = requestParameters['datetime'];
+            }
+            if (requestParameters['bindings'] != null) {
+                for (let key of Object.keys(requestParameters['bindings'])) {
+                    const value = requestParameters['bindings'][key];
+                    if (value != null) {
+                        Object.defineProperty(queryParameters, key, { value, enumerable: true, writable: true, configurable: true });
+                    }
+                }
             }
             const headerParameters = {};
             if (this.configuration && this.configuration.accessToken) {

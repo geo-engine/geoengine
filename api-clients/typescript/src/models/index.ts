@@ -153,6 +153,8 @@ export * from './LayerCollectionResource';
 export * from './LayerListing';
 export * from './LayerProviderListing';
 export * from './LayerResource';
+export * from './LayerTileSet';
+export * from './LayerToDataset';
 export * from './LayerUpdate';
 export * from './LayerVisibility';
 export * from './LineSimplification';

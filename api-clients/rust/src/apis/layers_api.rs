@@ -511,10 +511,12 @@ pub async fn layer_handler(configuration: &configuration::Configuration, provide
     }
 }
 
-pub async fn layer_to_dataset(configuration: &configuration::Configuration, provider: &str, layer: &str) -> Result<models::TaskResponse, Error<LayerToDatasetError>> {
+/// The optional body binds values to the parameters of the layer's processing graph. The bound graph is registered, because the dataset refers to it permanently.
+pub async fn layer_to_dataset(configuration: &configuration::Configuration, provider: &str, layer: &str, layer_to_dataset: Option<models::LayerToDataset>) -> Result<models::TaskResponse, Error<LayerToDatasetError>> {
     // add a prefix to parameters to efficiently prevent name collisions
     let p_path_provider = provider;
     let p_path_layer = layer;
+    let p_body_layer_to_dataset = layer_to_dataset;
 
     let uri_str = format!("{}/layers/{provider}/{layer}/dataset", configuration.base_path, provider=crate::apis::urlencode(p_path_provider), layer=crate::apis::urlencode(p_path_layer));
     let mut req_builder = configuration.client.request(reqwest::Method::POST, &uri_str);
@@ -525,6 +527,7 @@ pub async fn layer_to_dataset(configuration: &configuration::Configuration, prov
     if let Some(ref token) = configuration.bearer_access_token {
         req_builder = req_builder.bearer_auth(token.to_owned());
     };
+    req_builder = req_builder.json(&p_body_layer_to_dataset);
 
     let req = req_builder.build()?;
     let resp = configuration.client.execute(req).await?;

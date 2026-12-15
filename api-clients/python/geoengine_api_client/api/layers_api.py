@@ -16,7 +16,7 @@ from typing import Any, Dict, List, Optional, Tuple, Union
 from typing_extensions import Annotated
 
 from pydantic import Field, StrictStr
-from typing import List
+from typing import List, Optional
 from typing_extensions import Annotated
 from uuid import UUID
 from geoengine_api_client.models.add_layer import AddLayer
@@ -25,6 +25,7 @@ from geoengine_api_client.models.id_response import IdResponse
 from geoengine_api_client.models.layer import Layer
 from geoengine_api_client.models.layer_collection import LayerCollection
 from geoengine_api_client.models.layer_provider_listing import LayerProviderListing
+from geoengine_api_client.models.layer_to_dataset import LayerToDataset
 from geoengine_api_client.models.provider_capabilities import ProviderCapabilities
 from geoengine_api_client.models.search_type import SearchType
 from geoengine_api_client.models.task_response import TaskResponse
@@ -2561,6 +2562,7 @@ class LayersApi:
         self,
         provider: Annotated[UUID, Field(description="Data provider id")],
         layer: Annotated[StrictStr, Field(description="Layer id")],
+        layer_to_dataset: Annotated[Optional[LayerToDataset], Field(description="Optional, e.g. to bind parameters of the layer's processing graph")] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -2576,11 +2578,14 @@ class LayersApi:
     ) -> TaskResponse:
         """Persist a raster layer from a provider as a dataset.
 
+        The optional body binds values to the parameters of the layer's processing graph. The bound graph is registered, because the dataset refers to it permanently.
 
         :param provider: Data provider id (required)
         :type provider: UUID
         :param layer: Layer id (required)
         :type layer: str
+        :param layer_to_dataset: Optional, e.g. to bind parameters of the layer's processing graph
+        :type layer_to_dataset: LayerToDataset
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
                                  timeout. It can also be a pair (tuple) of
@@ -2606,6 +2611,7 @@ class LayersApi:
         _param = self._layer_to_dataset_serialize(
             provider=provider,
             layer=layer,
+            layer_to_dataset=layer_to_dataset,
             _request_auth=_request_auth,
             _content_type=_content_type,
             _headers=_headers,
@@ -2631,6 +2637,7 @@ class LayersApi:
         self,
         provider: Annotated[UUID, Field(description="Data provider id")],
         layer: Annotated[StrictStr, Field(description="Layer id")],
+        layer_to_dataset: Annotated[Optional[LayerToDataset], Field(description="Optional, e.g. to bind parameters of the layer's processing graph")] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -2646,11 +2653,14 @@ class LayersApi:
     ) -> ApiResponse[TaskResponse]:
         """Persist a raster layer from a provider as a dataset.
 
+        The optional body binds values to the parameters of the layer's processing graph. The bound graph is registered, because the dataset refers to it permanently.
 
         :param provider: Data provider id (required)
         :type provider: UUID
         :param layer: Layer id (required)
         :type layer: str
+        :param layer_to_dataset: Optional, e.g. to bind parameters of the layer's processing graph
+        :type layer_to_dataset: LayerToDataset
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
                                  timeout. It can also be a pair (tuple) of
@@ -2676,6 +2686,7 @@ class LayersApi:
         _param = self._layer_to_dataset_serialize(
             provider=provider,
             layer=layer,
+            layer_to_dataset=layer_to_dataset,
             _request_auth=_request_auth,
             _content_type=_content_type,
             _headers=_headers,
@@ -2701,6 +2712,7 @@ class LayersApi:
         self,
         provider: Annotated[UUID, Field(description="Data provider id")],
         layer: Annotated[StrictStr, Field(description="Layer id")],
+        layer_to_dataset: Annotated[Optional[LayerToDataset], Field(description="Optional, e.g. to bind parameters of the layer's processing graph")] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -2716,11 +2728,14 @@ class LayersApi:
     ) -> RESTResponseType:
         """Persist a raster layer from a provider as a dataset.
 
+        The optional body binds values to the parameters of the layer's processing graph. The bound graph is registered, because the dataset refers to it permanently.
 
         :param provider: Data provider id (required)
         :type provider: UUID
         :param layer: Layer id (required)
         :type layer: str
+        :param layer_to_dataset: Optional, e.g. to bind parameters of the layer's processing graph
+        :type layer_to_dataset: LayerToDataset
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
                                  timeout. It can also be a pair (tuple) of
@@ -2746,6 +2761,7 @@ class LayersApi:
         _param = self._layer_to_dataset_serialize(
             provider=provider,
             layer=layer,
+            layer_to_dataset=layer_to_dataset,
             _request_auth=_request_auth,
             _content_type=_content_type,
             _headers=_headers,
@@ -2766,6 +2782,7 @@ class LayersApi:
         self,
         provider,
         layer,
+        layer_to_dataset,
         _request_auth,
         _content_type,
         _headers,
@@ -2795,6 +2812,8 @@ class LayersApi:
         # process the header parameters
         # process the form parameters
         # process the body parameter
+        if layer_to_dataset is not None:
+            _body_params = layer_to_dataset
 
 
         # set the HTTP header `Accept`
@@ -2805,6 +2824,19 @@ class LayersApi:
                 ]
             )
 
+        # set the HTTP header `Content-Type`
+        if _content_type:
+            self.api_client._set_header(_header_params, 'Content-Type', _content_type)
+        else:
+            _default_content_type = (
+                self.api_client.select_header_content_type(
+                    [
+                        'application/json'
+                    ]
+                )
+            )
+            if _default_content_type is not None:
+                self.api_client._set_header(_header_params, 'Content-Type', _default_content_type)
 
         # authentication setting
         _auth_settings: List[str] = [

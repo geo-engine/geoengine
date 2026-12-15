@@ -2255,6 +2255,7 @@
           "Layers"
         ],
         "summary": "Persist a raster layer from a provider as a dataset.",
+        "description": "The optional body binds values to the parameters of the layer's processing graph.\nThe bound graph is registered, because the dataset refers to it permanently.",
         "operationId": "layer_to_dataset",
         "parameters": [
           {
@@ -2276,6 +2277,23 @@
             }
           }
         ],
+        "requestBody": {
+          "description": "Optional, e.g. to bind parameters of the layer's processing graph",
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/LayerToDataset"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "Id of created task",
@@ -2582,7 +2600,7 @@
           "OGC API"
         ],
         "summary": "OGC API Collections List",
-        "description": "Cf. [OGC API - Common - Part 2: Collections](https://docs.ogc.org/DRAFTS/20-024.html).\n\nInside Geo Engine, every [`Layer`] gets its own OGC API endpoint.\nInside this endpoint, this [`Layer`] is represented as a single [`Collection`](ogcapi_types::common::Collection).\nTherefore, the list of collections for a given layer will always contain exactly one collection,\nand the `collectionId` will always be the same as the [`LayerId`].\n\n",
+        "description": "Cf. [OGC API - Common - Part 2: Collections](https://docs.ogc.org/DRAFTS/20-024.html).\n\nThe collection lists the parameters of the layer's processing graph in the extension field\n`parameters`. Its metadata describes the graph with the bindings of the request, or with\nthe defaults of the parameters if there are none.\n\nInside Geo Engine, every [`Layer`] gets its own OGC API endpoint.\nInside this endpoint, this [`Layer`] is represented as a single [`Collection`](ogcapi_types::common::Collection).\nTherefore, the list of collections for a given layer will always contain exactly one collection,\nand the `collectionId` will always be the same as the [`LayerId`].\n\n",
         "operationId": "collections",
         "parameters": [
           {
@@ -2654,6 +2672,29 @@
               ]
             },
             "example": "json"
+          },
+          {
+            "name": "bindings",
+            "in": "query",
+            "description": "Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.",
+            "required": false,
+            "schema": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              },
+              "propertyNames": {
+                "type": "string",
+                "pattern": "^param\\.[A-Za-z0-9_]+$"
+              },
+              "examples": [
+                {
+                  "param.threshold": "5"
+                }
+              ]
+            },
+            "style": "form",
+            "explode": true
           }
         ],
         "responses": {
@@ -2681,7 +2722,7 @@
           "OGC API"
         ],
         "summary": "OGC API Collection Metadata",
-        "description": "Cf. [OGC API - Common - Part 2: Collections](https://docs.ogc.org/DRAFTS/20-024.html).",
+        "description": "The collection lists the parameters of the layer's processing graph in the extension field\n`parameters`. Its metadata describes the graph with the bindings of the request, or with\nthe defaults of the parameters if there are none.\n\nCf. [OGC API - Common - Part 2: Collections](https://docs.ogc.org/DRAFTS/20-024.html).",
         "operationId": "collection",
         "parameters": [
           {
@@ -2701,6 +2742,46 @@
             "schema": {
               "$ref": "#/components/schemas/LayerId"
             }
+          },
+          {
+            "name": "f",
+            "in": "query",
+            "description": "Response format. If omitted, the `Accept` header is used.",
+            "required": false,
+            "schema": {
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/CollectionsResponseFormat"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "example": "json"
+          },
+          {
+            "name": "bindings",
+            "in": "query",
+            "description": "Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.",
+            "required": false,
+            "schema": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              },
+              "propertyNames": {
+                "type": "string",
+                "pattern": "^param\\.[A-Za-z0-9_]+$"
+              },
+              "examples": [
+                {
+                  "param.threshold": "5"
+                }
+              ]
+            },
+            "style": "form",
+            "explode": true
           }
         ],
         "responses": {
@@ -2748,6 +2829,29 @@
             "schema": {
               "$ref": "#/components/schemas/LayerId"
             }
+          },
+          {
+            "name": "bindings",
+            "in": "query",
+            "description": "Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.",
+            "required": false,
+            "schema": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              },
+              "propertyNames": {
+                "type": "string",
+                "pattern": "^param\\.[A-Za-z0-9_]+$"
+              },
+              "examples": [
+                {
+                  "param.threshold": "5"
+                }
+              ]
+            },
+            "style": "form",
+            "explode": true
           }
         ],
         "responses": {
@@ -2807,6 +2911,29 @@
             "schema": {
               "$ref": "#/components/schemas/TileMatrixSetId"
             }
+          },
+          {
+            "name": "bindings",
+            "in": "query",
+            "description": "Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.",
+            "required": false,
+            "schema": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              },
+              "propertyNames": {
+                "type": "string",
+                "pattern": "^param\\.[A-Za-z0-9_]+$"
+              },
+              "examples": [
+                {
+                  "param.threshold": "5"
+                }
+              ]
+            },
+            "style": "form",
+            "explode": true
           }
         ],
         "responses": {
@@ -2815,7 +2942,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/TileSet"
+                  "$ref": "#/components/schemas/LayerTileSet"
                 }
               }
             }
@@ -2935,6 +3062,29 @@
               ]
             },
             "example": "alpha"
+          },
+          {
+            "name": "bindings",
+            "in": "query",
+            "description": "Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.",
+            "required": false,
+            "schema": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              },
+              "propertyNames": {
+                "type": "string",
+                "pattern": "^param\\.[A-Za-z0-9_]+$"
+              },
+              "examples": [
+                {
+                  "param.threshold": "5"
+                }
+              ]
+            },
+            "style": "form",
+            "explode": true
           }
         ],
         "responses": {
@@ -2981,6 +3131,29 @@
             "schema": {
               "$ref": "#/components/schemas/LayerId"
             }
+          },
+          {
+            "name": "bindings",
+            "in": "query",
+            "description": "Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.",
+            "required": false,
+            "schema": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              },
+              "propertyNames": {
+                "type": "string",
+                "pattern": "^param\\.[A-Za-z0-9_]+$"
+              },
+              "examples": [
+                {
+                  "param.threshold": "5"
+                }
+              ]
+            },
+            "style": "form",
+            "explode": true
           }
         ],
         "responses": {
@@ -3040,6 +3213,29 @@
             "schema": {
               "$ref": "#/components/schemas/TileMatrixSetId"
             }
+          },
+          {
+            "name": "bindings",
+            "in": "query",
+            "description": "Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.",
+            "required": false,
+            "schema": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              },
+              "propertyNames": {
+                "type": "string",
+                "pattern": "^param\\.[A-Za-z0-9_]+$"
+              },
+              "examples": [
+                {
+                  "param.threshold": "5"
+                }
+              ]
+            },
+            "style": "form",
+            "explode": true
           }
         ],
         "responses": {
@@ -3048,7 +3244,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/TileSet"
+                  "$ref": "#/components/schemas/LayerTileSet"
                 }
               }
             }
@@ -3142,6 +3338,29 @@
               "type": "string"
             },
             "example": "2018-02-12T23:20:50Z"
+          },
+          {
+            "name": "bindings",
+            "in": "query",
+            "description": "Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.",
+            "required": false,
+            "schema": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              },
+              "propertyNames": {
+                "type": "string",
+                "pattern": "^param\\.[A-Za-z0-9_]+$"
+              },
+              "examples": [
+                {
+                  "param.threshold": "5"
+                }
+              ]
+            },
+            "style": "form",
+            "explode": true
           }
         ],
         "responses": {
@@ -3736,6 +3955,29 @@
             "schema": {
               "$ref": "#/components/schemas/LayerId"
             }
+          },
+          {
+            "name": "bindings",
+            "in": "query",
+            "description": "Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.",
+            "required": false,
+            "schema": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              },
+              "propertyNames": {
+                "type": "string",
+                "pattern": "^param\\.[A-Za-z0-9_]+$"
+              },
+              "examples": [
+                {
+                  "param.threshold": "5"
+                }
+              ]
+            },
+            "style": "form",
+            "explode": true
           }
         ],
         "responses": {
@@ -10413,6 +10655,37 @@
           }
         }
       },
+      "LayerTileSet": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/TileSet"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "parameters": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ProcessingGraphParameter"
+                },
+                "description": "The parameters of the layer's processing graph, which tile requests bind with\n`param.<name>=<value>` query parameters. Left out if the graph has no parameters."
+              }
+            }
+          }
+        ],
+        "description": "OGC API tileset metadata of a layer, with the parameter declarations of the layer's processing graph."
+      },
+      "LayerToDataset": {
+        "type": "object",
+        "description": "Options for persisting a layer as a dataset.",
+        "properties": {
+          "bindings": {
+            "$ref": "#/components/schemas/ProcessingGraphBindings",
+            "description": "Values for the parameters of the layer's processing graph.\nThe dataset is computed from the graph with these values; unbound parameters keep their defaults."
+          }
+        },
+        "additionalProperties": false
+      },
       "LayerUpdate": {
         "oneOf": [
           {
@@ -13052,6 +13325,19 @@
           }
         ],
         "description": "A processing graph: a root operator and the parameters that a request can bind.\n\nOperator outputs are distinguished by their data type.\nThere are `raster`, `vector` and `plot` operators."
+      },
+      "ProcessingGraphBindings": {
+        "type": "object",
+        "description": "Values for the parameters of a processing graph, by parameter name, e.g. `{\"threshold\": 5}`.\n\nA value is parsed by the declared type of its parameter; a string is converted, e.g. `\"5\"` for an integer.\nA name that the graph does not declare is rejected. Unbound parameters keep their defaults.",
+        "additionalProperties": {
+          "$ref": "#/components/schemas/ProcessingGraphParameterValue"
+        },
+        "propertyNames": {
+          "type": "string"
+        },
+        "example": {
+          "threshold": 5
+        }
       },
       "ProcessingGraphId": {
         "type": "string",

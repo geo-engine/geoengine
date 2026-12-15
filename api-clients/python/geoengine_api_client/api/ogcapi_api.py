@@ -16,16 +16,16 @@ from typing import Any, Dict, List, Optional, Tuple, Union
 from typing_extensions import Annotated
 
 from pydantic import Field, StrictBytes, StrictStr
-from typing import Any, Optional, Tuple, Union
+from typing import Any, Dict, Optional, Tuple, Union
 from typing_extensions import Annotated
 from uuid import UUID
 from geoengine_api_client.models.collection import Collection
 from geoengine_api_client.models.collections import Collections
 from geoengine_api_client.models.conformance import Conformance
 from geoengine_api_client.models.landing_page import LandingPage
+from geoengine_api_client.models.layer_tile_set import LayerTileSet
 from geoengine_api_client.models.tile_matrix_set import TileMatrixSet
 from geoengine_api_client.models.tile_matrix_sets import TileMatrixSets
-from geoengine_api_client.models.tile_set import TileSet
 from geoengine_api_client.models.tile_sets import TileSets
 
 from geoengine_api_client.api_client import ApiClient, RequestSerialized
@@ -51,6 +51,8 @@ class OGCAPIApi:
         self,
         data_connector_id: Annotated[UUID, Field(description="ID of the data connector")],
         layer_id: Annotated[StrictStr, Field(description="ID of the layer, which is used as collection ID")],
+        f: Annotated[Optional[Any], Field(description="Response format. If omitted, the `Accept` header is used.")] = None,
+        bindings: Annotated[Optional[Dict[str, StrictStr]], Field(description="Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.")] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -66,12 +68,16 @@ class OGCAPIApi:
     ) -> Collection:
         """OGC API Collection Metadata
 
-        Cf. [OGC API - Common - Part 2: Collections](https://docs.ogc.org/DRAFTS/20-024.html).
+        The collection lists the parameters of the layer's processing graph in the extension field `parameters`. Its metadata describes the graph with the bindings of the request, or with the defaults of the parameters if there are none.  Cf. [OGC API - Common - Part 2: Collections](https://docs.ogc.org/DRAFTS/20-024.html).
 
         :param data_connector_id: ID of the data connector (required)
         :type data_connector_id: UUID
         :param layer_id: ID of the layer, which is used as collection ID (required)
         :type layer_id: str
+        :param f: Response format. If omitted, the `Accept` header is used.
+        :type f: CollectionsResponseFormat
+        :param bindings: Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.
+        :type bindings: Dict[str, str]
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
                                  timeout. It can also be a pair (tuple) of
@@ -97,6 +103,8 @@ class OGCAPIApi:
         _param = self._collection_serialize(
             data_connector_id=data_connector_id,
             layer_id=layer_id,
+            f=f,
+            bindings=bindings,
             _request_auth=_request_auth,
             _content_type=_content_type,
             _headers=_headers,
@@ -122,6 +130,8 @@ class OGCAPIApi:
         self,
         data_connector_id: Annotated[UUID, Field(description="ID of the data connector")],
         layer_id: Annotated[StrictStr, Field(description="ID of the layer, which is used as collection ID")],
+        f: Annotated[Optional[Any], Field(description="Response format. If omitted, the `Accept` header is used.")] = None,
+        bindings: Annotated[Optional[Dict[str, StrictStr]], Field(description="Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.")] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -137,12 +147,16 @@ class OGCAPIApi:
     ) -> ApiResponse[Collection]:
         """OGC API Collection Metadata
 
-        Cf. [OGC API - Common - Part 2: Collections](https://docs.ogc.org/DRAFTS/20-024.html).
+        The collection lists the parameters of the layer's processing graph in the extension field `parameters`. Its metadata describes the graph with the bindings of the request, or with the defaults of the parameters if there are none.  Cf. [OGC API - Common - Part 2: Collections](https://docs.ogc.org/DRAFTS/20-024.html).
 
         :param data_connector_id: ID of the data connector (required)
         :type data_connector_id: UUID
         :param layer_id: ID of the layer, which is used as collection ID (required)
         :type layer_id: str
+        :param f: Response format. If omitted, the `Accept` header is used.
+        :type f: CollectionsResponseFormat
+        :param bindings: Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.
+        :type bindings: Dict[str, str]
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
                                  timeout. It can also be a pair (tuple) of
@@ -168,6 +182,8 @@ class OGCAPIApi:
         _param = self._collection_serialize(
             data_connector_id=data_connector_id,
             layer_id=layer_id,
+            f=f,
+            bindings=bindings,
             _request_auth=_request_auth,
             _content_type=_content_type,
             _headers=_headers,
@@ -193,6 +209,8 @@ class OGCAPIApi:
         self,
         data_connector_id: Annotated[UUID, Field(description="ID of the data connector")],
         layer_id: Annotated[StrictStr, Field(description="ID of the layer, which is used as collection ID")],
+        f: Annotated[Optional[Any], Field(description="Response format. If omitted, the `Accept` header is used.")] = None,
+        bindings: Annotated[Optional[Dict[str, StrictStr]], Field(description="Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.")] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -208,12 +226,16 @@ class OGCAPIApi:
     ) -> RESTResponseType:
         """OGC API Collection Metadata
 
-        Cf. [OGC API - Common - Part 2: Collections](https://docs.ogc.org/DRAFTS/20-024.html).
+        The collection lists the parameters of the layer's processing graph in the extension field `parameters`. Its metadata describes the graph with the bindings of the request, or with the defaults of the parameters if there are none.  Cf. [OGC API - Common - Part 2: Collections](https://docs.ogc.org/DRAFTS/20-024.html).
 
         :param data_connector_id: ID of the data connector (required)
         :type data_connector_id: UUID
         :param layer_id: ID of the layer, which is used as collection ID (required)
         :type layer_id: str
+        :param f: Response format. If omitted, the `Accept` header is used.
+        :type f: CollectionsResponseFormat
+        :param bindings: Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.
+        :type bindings: Dict[str, str]
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
                                  timeout. It can also be a pair (tuple) of
@@ -239,6 +261,8 @@ class OGCAPIApi:
         _param = self._collection_serialize(
             data_connector_id=data_connector_id,
             layer_id=layer_id,
+            f=f,
+            bindings=bindings,
             _request_auth=_request_auth,
             _content_type=_content_type,
             _headers=_headers,
@@ -259,6 +283,8 @@ class OGCAPIApi:
         self,
         data_connector_id,
         layer_id,
+        f,
+        bindings,
         _request_auth,
         _content_type,
         _headers,
@@ -285,6 +311,14 @@ class OGCAPIApi:
         if layer_id is not None:
             _path_params['layerId'] = layer_id
         # process the query parameters
+        if f is not None:
+            
+            _query_params.append(('f', f.value))
+            
+        if bindings is not None:
+            
+            _query_params.extend(self.api_client.explode_query_object('bindings', bindings))
+            
         # process the header parameters
         # process the form parameters
         # process the body parameter
@@ -328,6 +362,7 @@ class OGCAPIApi:
         data_connector_id: Annotated[UUID, Field(description="ID of the data connector")],
         layer_id: Annotated[StrictStr, Field(description="ID of the layer, which is used as collection ID")],
         tile_matrix_set_id: Annotated[Any, Field(description="Tile matrix set identifier")],
+        bindings: Annotated[Optional[Dict[str, StrictStr]], Field(description="Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.")] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -340,7 +375,7 @@ class OGCAPIApi:
         _content_type: Optional[StrictStr] = None,
         _headers: Optional[Dict[StrictStr, Any]] = None,
         _host_index: Annotated[StrictInt, Field(ge=0, le=0)] = 0,
-    ) -> TileSet:
+    ) -> LayerTileSet:
         """OGC API Collection Coverage Tileset Metadata
 
         Cf. [OGC API - Tiles - Part 1: Core](https://docs.ogc.org/is/20-057/20-057.html) and [OGC API - Coverages - Part 1: Core](https://docs.ogc.org/DRAFTS/19-087.html).
@@ -351,6 +386,8 @@ class OGCAPIApi:
         :type layer_id: str
         :param tile_matrix_set_id: Tile matrix set identifier (required)
         :type tile_matrix_set_id: TileMatrixSetId
+        :param bindings: Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.
+        :type bindings: Dict[str, str]
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
                                  timeout. It can also be a pair (tuple) of
@@ -377,6 +414,7 @@ class OGCAPIApi:
             data_connector_id=data_connector_id,
             layer_id=layer_id,
             tile_matrix_set_id=tile_matrix_set_id,
+            bindings=bindings,
             _request_auth=_request_auth,
             _content_type=_content_type,
             _headers=_headers,
@@ -384,7 +422,7 @@ class OGCAPIApi:
         )
 
         _response_types_map: Dict[str, Optional[str]] = {
-            '200': "TileSet",
+            '200': "LayerTileSet",
             '404': None,
         }
         response_data = self.api_client.call_api(
@@ -404,6 +442,7 @@ class OGCAPIApi:
         data_connector_id: Annotated[UUID, Field(description="ID of the data connector")],
         layer_id: Annotated[StrictStr, Field(description="ID of the layer, which is used as collection ID")],
         tile_matrix_set_id: Annotated[Any, Field(description="Tile matrix set identifier")],
+        bindings: Annotated[Optional[Dict[str, StrictStr]], Field(description="Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.")] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -416,7 +455,7 @@ class OGCAPIApi:
         _content_type: Optional[StrictStr] = None,
         _headers: Optional[Dict[StrictStr, Any]] = None,
         _host_index: Annotated[StrictInt, Field(ge=0, le=0)] = 0,
-    ) -> ApiResponse[TileSet]:
+    ) -> ApiResponse[LayerTileSet]:
         """OGC API Collection Coverage Tileset Metadata
 
         Cf. [OGC API - Tiles - Part 1: Core](https://docs.ogc.org/is/20-057/20-057.html) and [OGC API - Coverages - Part 1: Core](https://docs.ogc.org/DRAFTS/19-087.html).
@@ -427,6 +466,8 @@ class OGCAPIApi:
         :type layer_id: str
         :param tile_matrix_set_id: Tile matrix set identifier (required)
         :type tile_matrix_set_id: TileMatrixSetId
+        :param bindings: Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.
+        :type bindings: Dict[str, str]
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
                                  timeout. It can also be a pair (tuple) of
@@ -453,6 +494,7 @@ class OGCAPIApi:
             data_connector_id=data_connector_id,
             layer_id=layer_id,
             tile_matrix_set_id=tile_matrix_set_id,
+            bindings=bindings,
             _request_auth=_request_auth,
             _content_type=_content_type,
             _headers=_headers,
@@ -460,7 +502,7 @@ class OGCAPIApi:
         )
 
         _response_types_map: Dict[str, Optional[str]] = {
-            '200': "TileSet",
+            '200': "LayerTileSet",
             '404': None,
         }
         response_data = self.api_client.call_api(
@@ -480,6 +522,7 @@ class OGCAPIApi:
         data_connector_id: Annotated[UUID, Field(description="ID of the data connector")],
         layer_id: Annotated[StrictStr, Field(description="ID of the layer, which is used as collection ID")],
         tile_matrix_set_id: Annotated[Any, Field(description="Tile matrix set identifier")],
+        bindings: Annotated[Optional[Dict[str, StrictStr]], Field(description="Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.")] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -503,6 +546,8 @@ class OGCAPIApi:
         :type layer_id: str
         :param tile_matrix_set_id: Tile matrix set identifier (required)
         :type tile_matrix_set_id: TileMatrixSetId
+        :param bindings: Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.
+        :type bindings: Dict[str, str]
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
                                  timeout. It can also be a pair (tuple) of
@@ -529,6 +574,7 @@ class OGCAPIApi:
             data_connector_id=data_connector_id,
             layer_id=layer_id,
             tile_matrix_set_id=tile_matrix_set_id,
+            bindings=bindings,
             _request_auth=_request_auth,
             _content_type=_content_type,
             _headers=_headers,
@@ -536,7 +582,7 @@ class OGCAPIApi:
         )
 
         _response_types_map: Dict[str, Optional[str]] = {
-            '200': "TileSet",
+            '200': "LayerTileSet",
             '404': None,
         }
         response_data = self.api_client.call_api(
@@ -551,6 +597,7 @@ class OGCAPIApi:
         data_connector_id,
         layer_id,
         tile_matrix_set_id,
+        bindings,
         _request_auth,
         _content_type,
         _headers,
@@ -579,6 +626,10 @@ class OGCAPIApi:
         if tile_matrix_set_id is not None:
             _path_params['tileMatrixSetId'] = tile_matrix_set_id
         # process the query parameters
+        if bindings is not None:
+            
+            _query_params.extend(self.api_client.explode_query_object('bindings', bindings))
+            
         # process the header parameters
         # process the form parameters
         # process the body parameter
@@ -621,6 +672,7 @@ class OGCAPIApi:
         self,
         data_connector_id: Annotated[UUID, Field(description="ID of the data connector")],
         layer_id: Annotated[StrictStr, Field(description="ID of the layer, which is used as collection ID")],
+        bindings: Annotated[Optional[Dict[str, StrictStr]], Field(description="Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.")] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -642,6 +694,8 @@ class OGCAPIApi:
         :type data_connector_id: UUID
         :param layer_id: ID of the layer, which is used as collection ID (required)
         :type layer_id: str
+        :param bindings: Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.
+        :type bindings: Dict[str, str]
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
                                  timeout. It can also be a pair (tuple) of
@@ -667,6 +721,7 @@ class OGCAPIApi:
         _param = self._collection_coverage_tilesets_serialize(
             data_connector_id=data_connector_id,
             layer_id=layer_id,
+            bindings=bindings,
             _request_auth=_request_auth,
             _content_type=_content_type,
             _headers=_headers,
@@ -693,6 +748,7 @@ class OGCAPIApi:
         self,
         data_connector_id: Annotated[UUID, Field(description="ID of the data connector")],
         layer_id: Annotated[StrictStr, Field(description="ID of the layer, which is used as collection ID")],
+        bindings: Annotated[Optional[Dict[str, StrictStr]], Field(description="Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.")] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -714,6 +770,8 @@ class OGCAPIApi:
         :type data_connector_id: UUID
         :param layer_id: ID of the layer, which is used as collection ID (required)
         :type layer_id: str
+        :param bindings: Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.
+        :type bindings: Dict[str, str]
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
                                  timeout. It can also be a pair (tuple) of
@@ -739,6 +797,7 @@ class OGCAPIApi:
         _param = self._collection_coverage_tilesets_serialize(
             data_connector_id=data_connector_id,
             layer_id=layer_id,
+            bindings=bindings,
             _request_auth=_request_auth,
             _content_type=_content_type,
             _headers=_headers,
@@ -765,6 +824,7 @@ class OGCAPIApi:
         self,
         data_connector_id: Annotated[UUID, Field(description="ID of the data connector")],
         layer_id: Annotated[StrictStr, Field(description="ID of the layer, which is used as collection ID")],
+        bindings: Annotated[Optional[Dict[str, StrictStr]], Field(description="Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.")] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -786,6 +846,8 @@ class OGCAPIApi:
         :type data_connector_id: UUID
         :param layer_id: ID of the layer, which is used as collection ID (required)
         :type layer_id: str
+        :param bindings: Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.
+        :type bindings: Dict[str, str]
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
                                  timeout. It can also be a pair (tuple) of
@@ -811,6 +873,7 @@ class OGCAPIApi:
         _param = self._collection_coverage_tilesets_serialize(
             data_connector_id=data_connector_id,
             layer_id=layer_id,
+            bindings=bindings,
             _request_auth=_request_auth,
             _content_type=_content_type,
             _headers=_headers,
@@ -832,6 +895,7 @@ class OGCAPIApi:
         self,
         data_connector_id,
         layer_id,
+        bindings,
         _request_auth,
         _content_type,
         _headers,
@@ -858,6 +922,10 @@ class OGCAPIApi:
         if layer_id is not None:
             _path_params['layerId'] = layer_id
         # process the query parameters
+        if bindings is not None:
+            
+            _query_params.extend(self.api_client.explode_query_object('bindings', bindings))
+            
         # process the header parameters
         # process the form parameters
         # process the body parameter
@@ -901,6 +969,7 @@ class OGCAPIApi:
         data_connector_id: Annotated[UUID, Field(description="ID of the data connector")],
         layer_id: Annotated[StrictStr, Field(description="ID of the layer, which is used as collection ID")],
         tile_matrix_set_id: Annotated[Any, Field(description="Tile matrix set identifier")],
+        bindings: Annotated[Optional[Dict[str, StrictStr]], Field(description="Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.")] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -913,7 +982,7 @@ class OGCAPIApi:
         _content_type: Optional[StrictStr] = None,
         _headers: Optional[Dict[StrictStr, Any]] = None,
         _host_index: Annotated[StrictInt, Field(ge=0, le=0)] = 0,
-    ) -> TileSet:
+    ) -> LayerTileSet:
         """OGC API Collection Tileset Metadata
 
         Cf. [OGC API - Tiles - Part 1: Core](https://docs.ogc.org/is/19-072/19-072.html).
@@ -924,6 +993,8 @@ class OGCAPIApi:
         :type layer_id: str
         :param tile_matrix_set_id: Tile matrix set identifier (required)
         :type tile_matrix_set_id: TileMatrixSetId
+        :param bindings: Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.
+        :type bindings: Dict[str, str]
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
                                  timeout. It can also be a pair (tuple) of
@@ -950,6 +1021,7 @@ class OGCAPIApi:
             data_connector_id=data_connector_id,
             layer_id=layer_id,
             tile_matrix_set_id=tile_matrix_set_id,
+            bindings=bindings,
             _request_auth=_request_auth,
             _content_type=_content_type,
             _headers=_headers,
@@ -957,7 +1029,7 @@ class OGCAPIApi:
         )
 
         _response_types_map: Dict[str, Optional[str]] = {
-            '200': "TileSet",
+            '200': "LayerTileSet",
             '404': None,
         }
         response_data = self.api_client.call_api(
@@ -977,6 +1049,7 @@ class OGCAPIApi:
         data_connector_id: Annotated[UUID, Field(description="ID of the data connector")],
         layer_id: Annotated[StrictStr, Field(description="ID of the layer, which is used as collection ID")],
         tile_matrix_set_id: Annotated[Any, Field(description="Tile matrix set identifier")],
+        bindings: Annotated[Optional[Dict[str, StrictStr]], Field(description="Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.")] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -989,7 +1062,7 @@ class OGCAPIApi:
         _content_type: Optional[StrictStr] = None,
         _headers: Optional[Dict[StrictStr, Any]] = None,
         _host_index: Annotated[StrictInt, Field(ge=0, le=0)] = 0,
-    ) -> ApiResponse[TileSet]:
+    ) -> ApiResponse[LayerTileSet]:
         """OGC API Collection Tileset Metadata
 
         Cf. [OGC API - Tiles - Part 1: Core](https://docs.ogc.org/is/19-072/19-072.html).
@@ -1000,6 +1073,8 @@ class OGCAPIApi:
         :type layer_id: str
         :param tile_matrix_set_id: Tile matrix set identifier (required)
         :type tile_matrix_set_id: TileMatrixSetId
+        :param bindings: Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.
+        :type bindings: Dict[str, str]
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
                                  timeout. It can also be a pair (tuple) of
@@ -1026,6 +1101,7 @@ class OGCAPIApi:
             data_connector_id=data_connector_id,
             layer_id=layer_id,
             tile_matrix_set_id=tile_matrix_set_id,
+            bindings=bindings,
             _request_auth=_request_auth,
             _content_type=_content_type,
             _headers=_headers,
@@ -1033,7 +1109,7 @@ class OGCAPIApi:
         )
 
         _response_types_map: Dict[str, Optional[str]] = {
-            '200': "TileSet",
+            '200': "LayerTileSet",
             '404': None,
         }
         response_data = self.api_client.call_api(
@@ -1053,6 +1129,7 @@ class OGCAPIApi:
         data_connector_id: Annotated[UUID, Field(description="ID of the data connector")],
         layer_id: Annotated[StrictStr, Field(description="ID of the layer, which is used as collection ID")],
         tile_matrix_set_id: Annotated[Any, Field(description="Tile matrix set identifier")],
+        bindings: Annotated[Optional[Dict[str, StrictStr]], Field(description="Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.")] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -1076,6 +1153,8 @@ class OGCAPIApi:
         :type layer_id: str
         :param tile_matrix_set_id: Tile matrix set identifier (required)
         :type tile_matrix_set_id: TileMatrixSetId
+        :param bindings: Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.
+        :type bindings: Dict[str, str]
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
                                  timeout. It can also be a pair (tuple) of
@@ -1102,6 +1181,7 @@ class OGCAPIApi:
             data_connector_id=data_connector_id,
             layer_id=layer_id,
             tile_matrix_set_id=tile_matrix_set_id,
+            bindings=bindings,
             _request_auth=_request_auth,
             _content_type=_content_type,
             _headers=_headers,
@@ -1109,7 +1189,7 @@ class OGCAPIApi:
         )
 
         _response_types_map: Dict[str, Optional[str]] = {
-            '200': "TileSet",
+            '200': "LayerTileSet",
             '404': None,
         }
         response_data = self.api_client.call_api(
@@ -1124,6 +1204,7 @@ class OGCAPIApi:
         data_connector_id,
         layer_id,
         tile_matrix_set_id,
+        bindings,
         _request_auth,
         _content_type,
         _headers,
@@ -1152,6 +1233,10 @@ class OGCAPIApi:
         if tile_matrix_set_id is not None:
             _path_params['tileMatrixSetId'] = tile_matrix_set_id
         # process the query parameters
+        if bindings is not None:
+            
+            _query_params.extend(self.api_client.explode_query_object('bindings', bindings))
+            
         # process the header parameters
         # process the form parameters
         # process the body parameter
@@ -1194,6 +1279,7 @@ class OGCAPIApi:
         self,
         data_connector_id: Annotated[UUID, Field(description="ID of the data connector")],
         layer_id: Annotated[StrictStr, Field(description="ID of the layer, which is used as collection ID")],
+        bindings: Annotated[Optional[Dict[str, StrictStr]], Field(description="Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.")] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -1215,6 +1301,8 @@ class OGCAPIApi:
         :type data_connector_id: UUID
         :param layer_id: ID of the layer, which is used as collection ID (required)
         :type layer_id: str
+        :param bindings: Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.
+        :type bindings: Dict[str, str]
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
                                  timeout. It can also be a pair (tuple) of
@@ -1240,6 +1328,7 @@ class OGCAPIApi:
         _param = self._collection_tilesets_serialize(
             data_connector_id=data_connector_id,
             layer_id=layer_id,
+            bindings=bindings,
             _request_auth=_request_auth,
             _content_type=_content_type,
             _headers=_headers,
@@ -1266,6 +1355,7 @@ class OGCAPIApi:
         self,
         data_connector_id: Annotated[UUID, Field(description="ID of the data connector")],
         layer_id: Annotated[StrictStr, Field(description="ID of the layer, which is used as collection ID")],
+        bindings: Annotated[Optional[Dict[str, StrictStr]], Field(description="Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.")] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -1287,6 +1377,8 @@ class OGCAPIApi:
         :type data_connector_id: UUID
         :param layer_id: ID of the layer, which is used as collection ID (required)
         :type layer_id: str
+        :param bindings: Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.
+        :type bindings: Dict[str, str]
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
                                  timeout. It can also be a pair (tuple) of
@@ -1312,6 +1404,7 @@ class OGCAPIApi:
         _param = self._collection_tilesets_serialize(
             data_connector_id=data_connector_id,
             layer_id=layer_id,
+            bindings=bindings,
             _request_auth=_request_auth,
             _content_type=_content_type,
             _headers=_headers,
@@ -1338,6 +1431,7 @@ class OGCAPIApi:
         self,
         data_connector_id: Annotated[UUID, Field(description="ID of the data connector")],
         layer_id: Annotated[StrictStr, Field(description="ID of the layer, which is used as collection ID")],
+        bindings: Annotated[Optional[Dict[str, StrictStr]], Field(description="Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.")] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -1359,6 +1453,8 @@ class OGCAPIApi:
         :type data_connector_id: UUID
         :param layer_id: ID of the layer, which is used as collection ID (required)
         :type layer_id: str
+        :param bindings: Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.
+        :type bindings: Dict[str, str]
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
                                  timeout. It can also be a pair (tuple) of
@@ -1384,6 +1480,7 @@ class OGCAPIApi:
         _param = self._collection_tilesets_serialize(
             data_connector_id=data_connector_id,
             layer_id=layer_id,
+            bindings=bindings,
             _request_auth=_request_auth,
             _content_type=_content_type,
             _headers=_headers,
@@ -1405,6 +1502,7 @@ class OGCAPIApi:
         self,
         data_connector_id,
         layer_id,
+        bindings,
         _request_auth,
         _content_type,
         _headers,
@@ -1431,6 +1529,10 @@ class OGCAPIApi:
         if layer_id is not None:
             _path_params['layerId'] = layer_id
         # process the query parameters
+        if bindings is not None:
+            
+            _query_params.extend(self.api_client.explode_query_object('bindings', bindings))
+            
         # process the header parameters
         # process the form parameters
         # process the body parameter
@@ -1477,6 +1579,7 @@ class OGCAPIApi:
         bbox: Annotated[Optional[StrictStr], Field(description="Only features with geometries intersecting the bounding box are selected. Provide four or six comma-separated numbers in CRS84 order: minLon,minLat,maxLon,maxLat (optionally with vertical min/max).")] = None,
         limit: Annotated[Optional[Annotated[int, Field(strict=True, ge=0)]], Field(description="Optional limit for the number of first-level collections returned (minimum: 1, maximum: 10000, default: 10).")] = None,
         f: Annotated[Optional[Any], Field(description="Response format. If omitted, the `Accept` header is used.")] = None,
+        bindings: Annotated[Optional[Dict[str, StrictStr]], Field(description="Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.")] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -1492,7 +1595,7 @@ class OGCAPIApi:
     ) -> Collections:
         """OGC API Collections List
 
-        Cf. [OGC API - Common - Part 2: Collections](https://docs.ogc.org/DRAFTS/20-024.html).  Inside Geo Engine, every [`Layer`] gets its own OGC API endpoint. Inside this endpoint, this [`Layer`] is represented as a single [`Collection`](ogcapi_types::common::Collection). Therefore, the list of collections for a given layer will always contain exactly one collection, and the `collectionId` will always be the same as the [`LayerId`].  
+        Cf. [OGC API - Common - Part 2: Collections](https://docs.ogc.org/DRAFTS/20-024.html).  The collection lists the parameters of the layer's processing graph in the extension field `parameters`. Its metadata describes the graph with the bindings of the request, or with the defaults of the parameters if there are none.  Inside Geo Engine, every [`Layer`] gets its own OGC API endpoint. Inside this endpoint, this [`Layer`] is represented as a single [`Collection`](ogcapi_types::common::Collection). Therefore, the list of collections for a given layer will always contain exactly one collection, and the `collectionId` will always be the same as the [`LayerId`].  
 
         :param data_connector_id: ID of the data connector (required)
         :type data_connector_id: UUID
@@ -1506,6 +1609,8 @@ class OGCAPIApi:
         :type limit: int
         :param f: Response format. If omitted, the `Accept` header is used.
         :type f: CollectionsResponseFormat
+        :param bindings: Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.
+        :type bindings: Dict[str, str]
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
                                  timeout. It can also be a pair (tuple) of
@@ -1535,6 +1640,7 @@ class OGCAPIApi:
             bbox=bbox,
             limit=limit,
             f=f,
+            bindings=bindings,
             _request_auth=_request_auth,
             _content_type=_content_type,
             _headers=_headers,
@@ -1564,6 +1670,7 @@ class OGCAPIApi:
         bbox: Annotated[Optional[StrictStr], Field(description="Only features with geometries intersecting the bounding box are selected. Provide four or six comma-separated numbers in CRS84 order: minLon,minLat,maxLon,maxLat (optionally with vertical min/max).")] = None,
         limit: Annotated[Optional[Annotated[int, Field(strict=True, ge=0)]], Field(description="Optional limit for the number of first-level collections returned (minimum: 1, maximum: 10000, default: 10).")] = None,
         f: Annotated[Optional[Any], Field(description="Response format. If omitted, the `Accept` header is used.")] = None,
+        bindings: Annotated[Optional[Dict[str, StrictStr]], Field(description="Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.")] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -1579,7 +1686,7 @@ class OGCAPIApi:
     ) -> ApiResponse[Collections]:
         """OGC API Collections List
 
-        Cf. [OGC API - Common - Part 2: Collections](https://docs.ogc.org/DRAFTS/20-024.html).  Inside Geo Engine, every [`Layer`] gets its own OGC API endpoint. Inside this endpoint, this [`Layer`] is represented as a single [`Collection`](ogcapi_types::common::Collection). Therefore, the list of collections for a given layer will always contain exactly one collection, and the `collectionId` will always be the same as the [`LayerId`].  
+        Cf. [OGC API - Common - Part 2: Collections](https://docs.ogc.org/DRAFTS/20-024.html).  The collection lists the parameters of the layer's processing graph in the extension field `parameters`. Its metadata describes the graph with the bindings of the request, or with the defaults of the parameters if there are none.  Inside Geo Engine, every [`Layer`] gets its own OGC API endpoint. Inside this endpoint, this [`Layer`] is represented as a single [`Collection`](ogcapi_types::common::Collection). Therefore, the list of collections for a given layer will always contain exactly one collection, and the `collectionId` will always be the same as the [`LayerId`].  
 
         :param data_connector_id: ID of the data connector (required)
         :type data_connector_id: UUID
@@ -1593,6 +1700,8 @@ class OGCAPIApi:
         :type limit: int
         :param f: Response format. If omitted, the `Accept` header is used.
         :type f: CollectionsResponseFormat
+        :param bindings: Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.
+        :type bindings: Dict[str, str]
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
                                  timeout. It can also be a pair (tuple) of
@@ -1622,6 +1731,7 @@ class OGCAPIApi:
             bbox=bbox,
             limit=limit,
             f=f,
+            bindings=bindings,
             _request_auth=_request_auth,
             _content_type=_content_type,
             _headers=_headers,
@@ -1651,6 +1761,7 @@ class OGCAPIApi:
         bbox: Annotated[Optional[StrictStr], Field(description="Only features with geometries intersecting the bounding box are selected. Provide four or six comma-separated numbers in CRS84 order: minLon,minLat,maxLon,maxLat (optionally with vertical min/max).")] = None,
         limit: Annotated[Optional[Annotated[int, Field(strict=True, ge=0)]], Field(description="Optional limit for the number of first-level collections returned (minimum: 1, maximum: 10000, default: 10).")] = None,
         f: Annotated[Optional[Any], Field(description="Response format. If omitted, the `Accept` header is used.")] = None,
+        bindings: Annotated[Optional[Dict[str, StrictStr]], Field(description="Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.")] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -1666,7 +1777,7 @@ class OGCAPIApi:
     ) -> RESTResponseType:
         """OGC API Collections List
 
-        Cf. [OGC API - Common - Part 2: Collections](https://docs.ogc.org/DRAFTS/20-024.html).  Inside Geo Engine, every [`Layer`] gets its own OGC API endpoint. Inside this endpoint, this [`Layer`] is represented as a single [`Collection`](ogcapi_types::common::Collection). Therefore, the list of collections for a given layer will always contain exactly one collection, and the `collectionId` will always be the same as the [`LayerId`].  
+        Cf. [OGC API - Common - Part 2: Collections](https://docs.ogc.org/DRAFTS/20-024.html).  The collection lists the parameters of the layer's processing graph in the extension field `parameters`. Its metadata describes the graph with the bindings of the request, or with the defaults of the parameters if there are none.  Inside Geo Engine, every [`Layer`] gets its own OGC API endpoint. Inside this endpoint, this [`Layer`] is represented as a single [`Collection`](ogcapi_types::common::Collection). Therefore, the list of collections for a given layer will always contain exactly one collection, and the `collectionId` will always be the same as the [`LayerId`].  
 
         :param data_connector_id: ID of the data connector (required)
         :type data_connector_id: UUID
@@ -1680,6 +1791,8 @@ class OGCAPIApi:
         :type limit: int
         :param f: Response format. If omitted, the `Accept` header is used.
         :type f: CollectionsResponseFormat
+        :param bindings: Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.
+        :type bindings: Dict[str, str]
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
                                  timeout. It can also be a pair (tuple) of
@@ -1709,6 +1822,7 @@ class OGCAPIApi:
             bbox=bbox,
             limit=limit,
             f=f,
+            bindings=bindings,
             _request_auth=_request_auth,
             _content_type=_content_type,
             _headers=_headers,
@@ -1733,6 +1847,7 @@ class OGCAPIApi:
         bbox,
         limit,
         f,
+        bindings,
         _request_auth,
         _content_type,
         _headers,
@@ -1774,6 +1889,10 @@ class OGCAPIApi:
         if f is not None:
             
             _query_params.append(('f', f.value))
+            
+        if bindings is not None:
+            
+            _query_params.extend(self.api_client.explode_query_object('bindings', bindings))
             
         # process the header parameters
         # process the form parameters
@@ -2100,6 +2219,7 @@ class OGCAPIApi:
         datetime: Annotated[Optional[StrictStr], Field(description="Either a date-time or an interval, half-bounded or bounded. Date and time expressions adhere to RFC 3339. Half-bounded intervals use double dots (`..`).")] = None,
         properties: Annotated[Optional[StrictStr], Field(description="Comma-separated list of the fields (bands) to return, in this order. If omitted, all fields are returned. Must not be combined with `exclude-properties`.")] = None,
         exclude_properties: Annotated[Optional[StrictStr], Field(description="Comma-separated list of the fields (bands) not to return. An empty value returns all fields. Must not be combined with `properties`.")] = None,
+        bindings: Annotated[Optional[Dict[str, StrictStr]], Field(description="Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.")] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -2135,6 +2255,8 @@ class OGCAPIApi:
         :type properties: str
         :param exclude_properties: Comma-separated list of the fields (bands) not to return. An empty value returns all fields. Must not be combined with `properties`.
         :type exclude_properties: str
+        :param bindings: Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.
+        :type bindings: Dict[str, str]
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
                                  timeout. It can also be a pair (tuple) of
@@ -2167,6 +2289,7 @@ class OGCAPIApi:
             datetime=datetime,
             properties=properties,
             exclude_properties=exclude_properties,
+            bindings=bindings,
             _request_auth=_request_auth,
             _content_type=_content_type,
             _headers=_headers,
@@ -2201,6 +2324,7 @@ class OGCAPIApi:
         datetime: Annotated[Optional[StrictStr], Field(description="Either a date-time or an interval, half-bounded or bounded. Date and time expressions adhere to RFC 3339. Half-bounded intervals use double dots (`..`).")] = None,
         properties: Annotated[Optional[StrictStr], Field(description="Comma-separated list of the fields (bands) to return, in this order. If omitted, all fields are returned. Must not be combined with `exclude-properties`.")] = None,
         exclude_properties: Annotated[Optional[StrictStr], Field(description="Comma-separated list of the fields (bands) not to return. An empty value returns all fields. Must not be combined with `properties`.")] = None,
+        bindings: Annotated[Optional[Dict[str, StrictStr]], Field(description="Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.")] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -2236,6 +2360,8 @@ class OGCAPIApi:
         :type properties: str
         :param exclude_properties: Comma-separated list of the fields (bands) not to return. An empty value returns all fields. Must not be combined with `properties`.
         :type exclude_properties: str
+        :param bindings: Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.
+        :type bindings: Dict[str, str]
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
                                  timeout. It can also be a pair (tuple) of
@@ -2268,6 +2394,7 @@ class OGCAPIApi:
             datetime=datetime,
             properties=properties,
             exclude_properties=exclude_properties,
+            bindings=bindings,
             _request_auth=_request_auth,
             _content_type=_content_type,
             _headers=_headers,
@@ -2302,6 +2429,7 @@ class OGCAPIApi:
         datetime: Annotated[Optional[StrictStr], Field(description="Either a date-time or an interval, half-bounded or bounded. Date and time expressions adhere to RFC 3339. Half-bounded intervals use double dots (`..`).")] = None,
         properties: Annotated[Optional[StrictStr], Field(description="Comma-separated list of the fields (bands) to return, in this order. If omitted, all fields are returned. Must not be combined with `exclude-properties`.")] = None,
         exclude_properties: Annotated[Optional[StrictStr], Field(description="Comma-separated list of the fields (bands) not to return. An empty value returns all fields. Must not be combined with `properties`.")] = None,
+        bindings: Annotated[Optional[Dict[str, StrictStr]], Field(description="Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.")] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -2337,6 +2465,8 @@ class OGCAPIApi:
         :type properties: str
         :param exclude_properties: Comma-separated list of the fields (bands) not to return. An empty value returns all fields. Must not be combined with `properties`.
         :type exclude_properties: str
+        :param bindings: Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.
+        :type bindings: Dict[str, str]
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
                                  timeout. It can also be a pair (tuple) of
@@ -2369,6 +2499,7 @@ class OGCAPIApi:
             datetime=datetime,
             properties=properties,
             exclude_properties=exclude_properties,
+            bindings=bindings,
             _request_auth=_request_auth,
             _content_type=_content_type,
             _headers=_headers,
@@ -2398,6 +2529,7 @@ class OGCAPIApi:
         datetime,
         properties,
         exclude_properties,
+        bindings,
         _request_auth,
         _content_type,
         _headers,
@@ -2443,6 +2575,10 @@ class OGCAPIApi:
         if exclude_properties is not None:
             
             _query_params.append(('exclude-properties', exclude_properties))
+            
+        if bindings is not None:
+            
+            _query_params.extend(self.api_client.explode_query_object('bindings', bindings))
             
         # process the header parameters
         # process the form parameters
@@ -2767,6 +2903,7 @@ class OGCAPIApi:
         tile_row: Annotated[int, Field(strict=True, ge=0, description="Tile row")],
         tile_col: Annotated[int, Field(strict=True, ge=0, description="Tile column")],
         datetime: Annotated[Optional[StrictStr], Field(description="Either a date-time or an interval, half-bounded or bounded. Date and time expressions adhere to RFC 3339. Half-bounded intervals use double dots (`..`).")] = None,
+        bindings: Annotated[Optional[Dict[str, StrictStr]], Field(description="Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.")] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -2798,6 +2935,8 @@ class OGCAPIApi:
         :type tile_col: int
         :param datetime: Either a date-time or an interval, half-bounded or bounded. Date and time expressions adhere to RFC 3339. Half-bounded intervals use double dots (`..`).
         :type datetime: str
+        :param bindings: Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.
+        :type bindings: Dict[str, str]
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
                                  timeout. It can also be a pair (tuple) of
@@ -2828,6 +2967,7 @@ class OGCAPIApi:
             tile_row=tile_row,
             tile_col=tile_col,
             datetime=datetime,
+            bindings=bindings,
             _request_auth=_request_auth,
             _content_type=_content_type,
             _headers=_headers,
@@ -2860,6 +3000,7 @@ class OGCAPIApi:
         tile_row: Annotated[int, Field(strict=True, ge=0, description="Tile row")],
         tile_col: Annotated[int, Field(strict=True, ge=0, description="Tile column")],
         datetime: Annotated[Optional[StrictStr], Field(description="Either a date-time or an interval, half-bounded or bounded. Date and time expressions adhere to RFC 3339. Half-bounded intervals use double dots (`..`).")] = None,
+        bindings: Annotated[Optional[Dict[str, StrictStr]], Field(description="Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.")] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -2891,6 +3032,8 @@ class OGCAPIApi:
         :type tile_col: int
         :param datetime: Either a date-time or an interval, half-bounded or bounded. Date and time expressions adhere to RFC 3339. Half-bounded intervals use double dots (`..`).
         :type datetime: str
+        :param bindings: Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.
+        :type bindings: Dict[str, str]
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
                                  timeout. It can also be a pair (tuple) of
@@ -2921,6 +3064,7 @@ class OGCAPIApi:
             tile_row=tile_row,
             tile_col=tile_col,
             datetime=datetime,
+            bindings=bindings,
             _request_auth=_request_auth,
             _content_type=_content_type,
             _headers=_headers,
@@ -2953,6 +3097,7 @@ class OGCAPIApi:
         tile_row: Annotated[int, Field(strict=True, ge=0, description="Tile row")],
         tile_col: Annotated[int, Field(strict=True, ge=0, description="Tile column")],
         datetime: Annotated[Optional[StrictStr], Field(description="Either a date-time or an interval, half-bounded or bounded. Date and time expressions adhere to RFC 3339. Half-bounded intervals use double dots (`..`).")] = None,
+        bindings: Annotated[Optional[Dict[str, StrictStr]], Field(description="Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.")] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -2984,6 +3129,8 @@ class OGCAPIApi:
         :type tile_col: int
         :param datetime: Either a date-time or an interval, half-bounded or bounded. Date and time expressions adhere to RFC 3339. Half-bounded intervals use double dots (`..`).
         :type datetime: str
+        :param bindings: Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.
+        :type bindings: Dict[str, str]
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
                                  timeout. It can also be a pair (tuple) of
@@ -3014,6 +3161,7 @@ class OGCAPIApi:
             tile_row=tile_row,
             tile_col=tile_col,
             datetime=datetime,
+            bindings=bindings,
             _request_auth=_request_auth,
             _content_type=_content_type,
             _headers=_headers,
@@ -3041,6 +3189,7 @@ class OGCAPIApi:
         tile_row,
         tile_col,
         datetime,
+        bindings,
         _request_auth,
         _content_type,
         _headers,
@@ -3078,6 +3227,10 @@ class OGCAPIApi:
         if datetime is not None:
             
             _query_params.append(('datetime', datetime))
+            
+        if bindings is not None:
+            
+            _query_params.extend(self.api_client.explode_query_object('bindings', bindings))
             
         # process the header parameters
         # process the form parameters

@@ -29,6 +29,7 @@ const IdResponse_1 = require("../models/IdResponse");
 const Layer_1 = require("../models/Layer");
 const LayerCollection_1 = require("../models/LayerCollection");
 const LayerProviderListing_1 = require("../models/LayerProviderListing");
+const LayerToDataset_1 = require("../models/LayerToDataset");
 const ProviderCapabilities_1 = require("../models/ProviderCapabilities");
 const TaskResponse_1 = require("../models/TaskResponse");
 const TypedDataProviderDefinition_1 = require("../models/TypedDataProviderDefinition");
@@ -513,6 +514,7 @@ class LayersApi extends runtime.BaseAPI {
             }
             const queryParameters = {};
             const headerParameters = {};
+            headerParameters['Content-Type'] = 'application/json';
             if (this.configuration && this.configuration.accessToken) {
                 const token = this.configuration.accessToken;
                 const tokenString = yield token("session_token", []);
@@ -528,10 +530,12 @@ class LayersApi extends runtime.BaseAPI {
                 method: 'POST',
                 headers: headerParameters,
                 query: queryParameters,
+                body: (0, LayerToDataset_1.LayerToDatasetToJSON)(requestParameters['layerToDataset']),
             };
         });
     }
     /**
+     * The optional body binds values to the parameters of the layer\'s processing graph. The bound graph is registered, because the dataset refers to it permanently.
      * Persist a raster layer from a provider as a dataset.
      */
     layerToDatasetRaw(requestParameters, initOverrides) {
@@ -542,6 +546,7 @@ class LayersApi extends runtime.BaseAPI {
         });
     }
     /**
+     * The optional body binds values to the parameters of the layer\'s processing graph. The bound graph is registered, because the dataset refers to it permanently.
      * Persist a raster layer from a provider as a dataset.
      */
     layerToDataset(requestParameters, initOverrides) {
