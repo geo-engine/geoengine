@@ -71,8 +71,15 @@ pub enum RegisterProcessingGraphHandlerError {
     UnknownValue(serde_json::Value),
 }
 
+/// struct for typed errors of method [`vector_stream_websocket`]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum VectorStreamWebsocketError {
+    UnknownValue(serde_json::Value),
+}
 
-/// With `bindings`, the dataset is computed from the bound graph, which is registered, because the dataset refers to it permanently.
+
+/// The dataset is computed from the bound graph: `bindings` give the values, unbound parameters keep their defaults and every `required` parameter must be bound. If the graph has parameters, the bound graph is registered, because the dataset refers to it permanently.
 pub async fn dataset_from_processing_graph_handler(configuration: &configuration::Configuration, id: &str, raster_dataset_from_processing_graph: models::RasterDatasetFromProcessingGraph) -> Result<models::TaskResponse, Error<DatasetFromProcessingGraphHandlerError>> {
     // add a prefix to parameters to efficiently prevent name collisions
     let p_path_id = id;
@@ -114,7 +121,7 @@ pub async fn dataset_from_processing_graph_handler(configuration: &configuration
     }
 }
 
-/// With bindings, the archive holds the bound graph and its provenance and metadata.
+/// With bindings, the archive holds the bound graph and its provenance and metadata, and every `required` parameter must be bound, as for a query of the graph.
 pub async fn get_processing_graph_all_metadata_zip_handler(configuration: &configuration::Configuration, id: &str, bindings: Option<std::collections::HashMap<String, String>>) -> Result<reqwest::Response, Error<GetProcessingGraphAllMetadataZipHandlerError>> {
     // add a prefix to parameters to efficiently prevent name collisions
     let p_path_id = id;
@@ -411,6 +418,44 @@ pub async fn register_processing_graph_handler(configuration: &configuration::Co
     } else {
         let content = resp.text().await?;
         let entity: Option<RegisterProcessingGraphHandlerError> = serde_json::from_str(&content).ok();
+        Err(Error::ResponseError(ResponseContent { status, content, entity }))
+    }
+}
+
+pub async fn vector_stream_websocket(configuration: &configuration::Configuration, id: &str, spatial_bounds: models::BoundingBox2D, time_interval: &str, result_type: models::RasterStreamWebsocketResultType, bindings: Option<std::collections::HashMap<String, String>>) -> Result<(), Error<VectorStreamWebsocketError>> {
+    // add a prefix to parameters to efficiently prevent name collisions
+    let p_path_id = id;
+    let p_query_spatial_bounds = spatial_bounds;
+    let p_query_time_interval = time_interval;
+    let p_query_result_type = result_type;
+    let p_query_bindings = bindings;
+
+    let uri_str = format!("{}/processingGraphs/{id}/vectorStream", configuration.base_path, id=crate::apis::urlencode(p_path_id));
+    let mut req_builder = configuration.client.request(reqwest::Method::GET, &uri_str);
+
+    req_builder = req_builder.query(&[("spatialBounds", &p_query_spatial_bounds.to_string())]);
+    req_builder = req_builder.query(&[("timeInterval", &p_query_time_interval.to_string())]);
+    req_builder = req_builder.query(&[("resultType", &p_query_result_type.to_string())]);
+    if let Some(ref param_value) = p_query_bindings {
+        req_builder = req_builder.query(param_value);
+    }
+    if let Some(ref user_agent) = configuration.user_agent {
+        req_builder = req_builder.header(reqwest::header::USER_AGENT, user_agent.clone());
+    }
+    if let Some(ref token) = configuration.bearer_access_token {
+        req_builder = req_builder.bearer_auth(token.to_owned());
+    };
+
+    let req = req_builder.build()?;
+    let resp = configuration.client.execute(req).await?;
+
+    let status = resp.status();
+
+    if !status.is_client_error() && !status.is_server_error() {
+        Ok(())
+    } else {
+        let content = resp.text().await?;
+        let entity: Option<VectorStreamWebsocketError> = serde_json::from_str(&content).ok();
         Err(Error::ResponseError(ResponseContent { status, content, entity }))
     }
 }

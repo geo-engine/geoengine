@@ -12,6 +12,7 @@ Method | HTTP request | Description
 [**load_processing_graph_handler**](ProcessingGraphsApi.md#load_processing_graph_handler) | **GET** /processingGraphs/{id} | Retrieves an existing processing graph.
 [**raster_stream_websocket**](ProcessingGraphsApi.md#raster_stream_websocket) | **GET** /processingGraphs/{id}/rasterStream | Query a processing graph raster result as a stream of tiles via a websocket connection.
 [**register_processing_graph_handler**](ProcessingGraphsApi.md#register_processing_graph_handler) | **POST** /processingGraphs | Registers a new processing graph.
+[**vector_stream_websocket**](ProcessingGraphsApi.md#vector_stream_websocket) | **GET** /processingGraphs/{id}/vectorStream | Query a processing graph vector result as a stream of features via a websocket connection.
 
 
 
@@ -20,7 +21,7 @@ Method | HTTP request | Description
 > models::TaskResponse dataset_from_processing_graph_handler(id, raster_dataset_from_processing_graph)
 Create a task for creating a new dataset from the result of the processing graph given by its `id` and the dataset parameters in the request body. Returns the id of the created task
 
-With `bindings`, the dataset is computed from the bound graph, which is registered, because the dataset refers to it permanently.
+The dataset is computed from the bound graph: `bindings` give the values, unbound parameters keep their defaults and every `required` parameter must be bound. If the graph has parameters, the bound graph is registered, because the dataset refers to it permanently.
 
 ### Parameters
 
@@ -51,7 +52,7 @@ Name | Type | Description  | Required | Notes
 > std::path::PathBuf get_processing_graph_all_metadata_zip_handler(id, bindings)
 Gets a ZIP archive of the processing graph, its provenance and the output metadata.
 
-With bindings, the archive holds the bound graph and its provenance and metadata.
+With bindings, the archive holds the bound graph and its provenance and metadata, and every `required` parameter must be bound, as for a query of the graph.
 
 ### Parameters
 
@@ -259,6 +260,38 @@ Name | Type | Description  | Required | Notes
 
 - **Content-Type**: application/json
 - **Accept**: application/json
+
+[[Back to top]](#) [[Back to API list]](../README.md#documentation-for-api-endpoints) [[Back to Model list]](../README.md#documentation-for-models) [[Back to README]](../README.md)
+
+
+## vector_stream_websocket
+
+> vector_stream_websocket(id, spatial_bounds, time_interval, result_type, bindings)
+Query a processing graph vector result as a stream of features via a websocket connection.
+
+### Parameters
+
+
+Name | Type | Description  | Required | Notes
+------------- | ------------- | ------------- | ------------- | -------------
+**id** | **uuid::Uuid** | Processing graph id | [required] |
+**spatial_bounds** | [**BoundingBox2D**](BoundingBox2D.md) |  | [required] |
+**time_interval** | **String** |  | [required] |
+**result_type** | [**RasterStreamWebsocketResultType**](RasterStreamWebsocketResultType.md) |  | [required] |
+**bindings** | Option<[**std::collections::HashMap<String, String>**](String.md)> | Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default. |  |
+
+### Return type
+
+ (empty response body)
+
+### Authorization
+
+[session_token](../README.md#session_token)
+
+### HTTP request headers
+
+- **Content-Type**: Not defined
+- **Accept**: Not defined
 
 [[Back to top]](#) [[Back to API list]](../README.md#documentation-for-api-endpoints) [[Back to Model list]](../README.md#documentation-for-models) [[Back to README]](../README.md)
 

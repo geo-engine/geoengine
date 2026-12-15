@@ -64,7 +64,7 @@ export class ProcessingGraphsApi extends runtime.BaseAPI {
         });
     }
     /**
-     * With `bindings`, the dataset is computed from the bound graph, which is registered, because the dataset refers to it permanently.
+     * The dataset is computed from the bound graph: `bindings` give the values, unbound parameters keep their defaults and every `required` parameter must be bound. If the graph has parameters, the bound graph is registered, because the dataset refers to it permanently.
      * Create a task for creating a new dataset from the result of the processing graph given by its `id` and the dataset parameters in the request body. Returns the id of the created task
      */
     datasetFromProcessingGraphHandlerRaw(requestParameters, initOverrides) {
@@ -75,7 +75,7 @@ export class ProcessingGraphsApi extends runtime.BaseAPI {
         });
     }
     /**
-     * With `bindings`, the dataset is computed from the bound graph, which is registered, because the dataset refers to it permanently.
+     * The dataset is computed from the bound graph: `bindings` give the values, unbound parameters keep their defaults and every `required` parameter must be bound. If the graph has parameters, the bound graph is registered, because the dataset refers to it permanently.
      * Create a task for creating a new dataset from the result of the processing graph given by its `id` and the dataset parameters in the request body. Returns the id of the created task
      */
     datasetFromProcessingGraphHandler(requestParameters, initOverrides) {
@@ -120,7 +120,7 @@ export class ProcessingGraphsApi extends runtime.BaseAPI {
         });
     }
     /**
-     * With bindings, the archive holds the bound graph and its provenance and metadata.
+     * With bindings, the archive holds the bound graph and its provenance and metadata, and every `required` parameter must be bound, as for a query of the graph.
      * Gets a ZIP archive of the processing graph, its provenance and the output metadata.
      */
     getProcessingGraphAllMetadataZipHandlerRaw(requestParameters, initOverrides) {
@@ -131,7 +131,7 @@ export class ProcessingGraphsApi extends runtime.BaseAPI {
         });
     }
     /**
-     * With bindings, the archive holds the bound graph and its provenance and metadata.
+     * With bindings, the archive holds the bound graph and its provenance and metadata, and every `required` parameter must be bound, as for a query of the graph.
      * Gets a ZIP archive of the processing graph, its provenance and the output metadata.
      */
     getProcessingGraphAllMetadataZipHandler(requestParameters, initOverrides) {
@@ -506,6 +506,77 @@ export class ProcessingGraphsApi extends runtime.BaseAPI {
         return __awaiter(this, void 0, void 0, function* () {
             const response = yield this.registerProcessingGraphHandlerRaw(requestParameters, initOverrides);
             return yield response.value();
+        });
+    }
+    /**
+     * Creates request options for vectorStreamWebsocket without sending the request
+     */
+    vectorStreamWebsocketRequestOpts(requestParameters) {
+        return __awaiter(this, void 0, void 0, function* () {
+            if (requestParameters['id'] == null) {
+                throw new runtime.RequiredError('id', 'Required parameter "id" was null or undefined when calling vectorStreamWebsocket().');
+            }
+            if (requestParameters['spatialBounds'] == null) {
+                throw new runtime.RequiredError('spatialBounds', 'Required parameter "spatialBounds" was null or undefined when calling vectorStreamWebsocket().');
+            }
+            if (requestParameters['timeInterval'] == null) {
+                throw new runtime.RequiredError('timeInterval', 'Required parameter "timeInterval" was null or undefined when calling vectorStreamWebsocket().');
+            }
+            if (requestParameters['resultType'] == null) {
+                throw new runtime.RequiredError('resultType', 'Required parameter "resultType" was null or undefined when calling vectorStreamWebsocket().');
+            }
+            const queryParameters = {};
+            if (requestParameters['spatialBounds'] != null) {
+                queryParameters['spatialBounds'] = requestParameters['spatialBounds'];
+            }
+            if (requestParameters['timeInterval'] != null) {
+                queryParameters['timeInterval'] = requestParameters['timeInterval'];
+            }
+            if (requestParameters['resultType'] != null) {
+                queryParameters['resultType'] = requestParameters['resultType'];
+            }
+            if (requestParameters['bindings'] != null) {
+                for (let key of Object.keys(requestParameters['bindings'])) {
+                    const value = requestParameters['bindings'][key];
+                    if (value != null) {
+                        Object.defineProperty(queryParameters, key, { value, enumerable: true, writable: true, configurable: true });
+                    }
+                }
+            }
+            const headerParameters = {};
+            if (this.configuration && this.configuration.accessToken) {
+                const token = this.configuration.accessToken;
+                const tokenString = yield token("session_token", []);
+                if (tokenString) {
+                    headerParameters["Authorization"] = `Bearer ${tokenString}`;
+                }
+            }
+            let urlPath = `/processingGraphs/{id}/vectorStream`;
+            urlPath = urlPath.replace('{id}', encodeURIComponent(String(requestParameters['id'])));
+            return {
+                path: urlPath,
+                method: 'GET',
+                headers: headerParameters,
+                query: queryParameters,
+            };
+        });
+    }
+    /**
+     * Query a processing graph vector result as a stream of features via a websocket connection.
+     */
+    vectorStreamWebsocketRaw(requestParameters, initOverrides) {
+        return __awaiter(this, void 0, void 0, function* () {
+            const requestOptions = yield this.vectorStreamWebsocketRequestOpts(requestParameters);
+            const response = yield this.request(requestOptions, initOverrides);
+            return new runtime.VoidApiResponse(response);
+        });
+    }
+    /**
+     * Query a processing graph vector result as a stream of features via a websocket connection.
+     */
+    vectorStreamWebsocket(requestParameters, initOverrides) {
+        return __awaiter(this, void 0, void 0, function* () {
+            yield this.vectorStreamWebsocketRaw(requestParameters, initOverrides);
         });
     }
 }

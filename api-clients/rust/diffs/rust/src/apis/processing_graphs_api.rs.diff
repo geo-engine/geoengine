@@ -1,6 +1,6 @@
 --- rust/src/apis/processing_graphs_api.rs
 +++ rust/src/apis/processing_graphs_api.rs
-@@ -125,7 +125,7 @@
+@@ -132,7 +132,7 @@
      let mut req_builder = configuration.client.request(reqwest::Method::GET, &uri_str);
  
      if let Some(ref param_value) = p_query_bindings {
@@ -9,7 +9,7 @@
      }
      if let Some(ref user_agent) = configuration.user_agent {
          req_builder = req_builder.header(reqwest::header::USER_AGENT, user_agent.clone());
-@@ -171,7 +171,7 @@
+@@ -178,7 +178,7 @@
          req_builder = req_builder.query(&[("includeAreas", &param_value.to_string())]);
      }
      if let Some(ref param_value) = p_query_bindings {
@@ -18,7 +18,7 @@
      }
      if let Some(ref user_agent) = configuration.user_agent {
          req_builder = req_builder.header(reqwest::header::USER_AGENT, user_agent.clone());
-@@ -214,7 +214,7 @@
+@@ -221,7 +221,7 @@
      let mut req_builder = configuration.client.request(reqwest::Method::GET, &uri_str);
  
      if let Some(ref param_value) = p_query_bindings {
@@ -27,7 +27,7 @@
      }
      if let Some(ref user_agent) = configuration.user_agent {
          req_builder = req_builder.header(reqwest::header::USER_AGENT, user_agent.clone());
-@@ -257,7 +257,7 @@
+@@ -264,7 +264,7 @@
      let mut req_builder = configuration.client.request(reqwest::Method::GET, &uri_str);
  
      if let Some(ref param_value) = p_query_bindings {
@@ -36,7 +36,7 @@
      }
      if let Some(ref user_agent) = configuration.user_agent {
          req_builder = req_builder.header(reqwest::header::USER_AGENT, user_agent.clone());
-@@ -301,7 +301,7 @@
+@@ -308,7 +308,7 @@
      let mut req_builder = configuration.client.request(reqwest::Method::GET, &uri_str);
  
      if let Some(ref param_value) = p_query_bindings {
@@ -45,8 +45,17 @@
      }
      if let Some(ref user_agent) = configuration.user_agent {
          req_builder = req_builder.header(reqwest::header::USER_AGENT, user_agent.clone());
-@@ -352,7 +352,7 @@
+@@ -359,7 +359,7 @@
      req_builder = req_builder.query(&[("attributes", &p_query_attributes.to_string())]);
+     req_builder = req_builder.query(&[("resultType", &p_query_result_type.to_string())]);
+     if let Some(ref param_value) = p_query_bindings {
+-        req_builder = req_builder.query(&[("bindings", &serde_json::to_string(param_value)?)]);
++        req_builder = req_builder.query(param_value);
+     }
+     if let Some(ref user_agent) = configuration.user_agent {
+         req_builder = req_builder.header(reqwest::header::USER_AGENT, user_agent.clone());
+@@ -438,7 +438,7 @@
+     req_builder = req_builder.query(&[("timeInterval", &p_query_time_interval.to_string())]);
      req_builder = req_builder.query(&[("resultType", &p_query_result_type.to_string())]);
      if let Some(ref param_value) = p_query_bindings {
 -        req_builder = req_builder.query(&[("bindings", &serde_json::to_string(param_value)?)]);

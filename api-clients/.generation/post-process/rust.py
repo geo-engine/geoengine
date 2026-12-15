@@ -29,6 +29,8 @@ def file_modifications() -> Generator[tuple[Path, FileModifier], None, None]:
     # also has `param.*` bindings, see `exploded_query_object_rs`
     yield Path("src/apis/ogcwfs_api.rs"), ogcwfs_api_rs
     yield Path("src/models/spatial_partition2_d.rs"), spatial_partition2_d_rs
+    # the query parameter `spatialBounds` of the vector stream
+    yield Path("src/models/bounding_box2_d.rs"), bounding_box2_d_rs
     # all other APIs with `param.*` bindings of processing graph parameters
     for api in sorted((RUST_DIR / APIS_DIR).glob("*_api.rs")):
         if api.name == "ogcwfs_api.rs":
@@ -90,6 +92,27 @@ def spatial_partition2_d_rs(file_contents: list[str]) -> Generator[str, None, No
                     ymin = self.lower_right_coordinate.y,
                     xmax = self.lower_right_coordinate.x,
                     ymax = self.upper_left_coordinate.y
+                )
+            }
+        }
+        """)
+
+
+def bounding_box2_d_rs(file_contents: list[str]) -> Generator[str, None, None]:
+    """Modify the bounding_box2_d.rs file: format it as `minx,miny,maxx,maxy`."""
+    for line in file_contents:
+        yield line
+
+    yield dedent("""\
+        impl std::fmt::Display for BoundingBox2D {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                write!(
+                    f,
+                    "{xmin},{ymin},{xmax},{ymax}",
+                    xmin = self.lower_left_coordinate.x,
+                    ymin = self.lower_left_coordinate.y,
+                    xmax = self.upper_right_coordinate.x,
+                    ymax = self.upper_right_coordinate.y
                 )
             }
         }

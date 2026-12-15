@@ -881,7 +881,7 @@
           "Processing Graphs"
         ],
         "summary": "Create a task for creating a new dataset from the result of the processing graph given by its `id` and the dataset parameters in the request body.\nReturns the id of the created task",
-        "description": "With `bindings`, the dataset is computed from the bound graph, which is registered,\nbecause the dataset refers to it permanently.",
+        "description": "The dataset is computed from the bound graph: `bindings` give the values, unbound parameters\nkeep their defaults and every `required` parameter must be bound. If the graph has parameters,\nthe bound graph is registered, because the dataset refers to it permanently.",
         "operationId": "dataset_from_processing_graph_handler",
         "parameters": [
           {
@@ -4307,7 +4307,7 @@
           "Processing Graphs"
         ],
         "summary": "Gets a ZIP archive of the processing graph, its provenance and the output metadata.",
-        "description": "With bindings, the archive holds the bound graph and its provenance and metadata.",
+        "description": "With bindings, the archive holds the bound graph and its provenance and metadata, and every\n`required` parameter must be bound, as for a query of the graph.",
         "operationId": "get_processing_graph_all_metadata_zip_handler",
         "parameters": [
           {
@@ -4665,6 +4665,83 @@
           },
           {
             "name": "attributes",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "resultType",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/RasterStreamWebsocketResultType"
+            }
+          },
+          {
+            "name": "bindings",
+            "in": "query",
+            "description": "Values for the parameters of the processing graph, one query parameter `param.<name>=<value>` per parameter, e.g. `param.threshold=5`. The value is parsed by the declared type of the parameter and is at most 4096 bytes long. A name that the graph does not declare is rejected with 400. Without a binding, a parameter keeps its default.",
+            "required": false,
+            "schema": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              },
+              "propertyNames": {
+                "type": "string",
+                "pattern": "^param\\.[A-Za-z0-9_]+$"
+              },
+              "examples": [
+                {
+                  "param.threshold": "5"
+                }
+              ]
+            },
+            "style": "form",
+            "explode": true
+          }
+        ],
+        "responses": {
+          "101": {
+            "description": "Upgrade to websocket connection"
+          }
+        },
+        "security": [
+          {
+            "session_token": []
+          }
+        ]
+      }
+    },
+    "/processingGraphs/{id}/vectorStream": {
+      "get": {
+        "tags": [
+          "Processing Graphs"
+        ],
+        "summary": "Query a processing graph vector result as a stream of features via a websocket connection.",
+        "operationId": "vector_stream_websocket",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Processing graph id",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/ProcessingGraphId"
+            }
+          },
+          {
+            "name": "spatialBounds",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/BoundingBox2D"
+            }
+          },
+          {
+            "name": "timeInterval",
             "in": "query",
             "required": true,
             "schema": {
