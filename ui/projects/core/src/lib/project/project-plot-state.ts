@@ -71,7 +71,8 @@ export class ProjectPlotState implements PlotState {
                 await abortableDelay(context.debounceMs, abortSignal);
                 try {
                     // TODO: add image size for png
-                    // no resolution, so that the plot is computed on the native resolution of the data
+                    // no resolution, so that the plot is computed on the native resolution of the data;
+                    // no bindings, since a plot embeds the bound graphs of the layers it was created from
                     return await context.plotsService.getLayerPlot(
                         PROJECTS_PROVIDER_ID,
                         plot.id,
