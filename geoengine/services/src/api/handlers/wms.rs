@@ -28,7 +28,7 @@ use crate::{
     },
     quota::ComputationId,
     util::{
-        extractors::QueryBindings,
+        extractors::OgcServiceQueryBindings,
         server::{CacheControlHeader, connection_closed, not_implemented_handler},
     },
 };
@@ -179,7 +179,7 @@ impl IntoParams for WmsQueryParams {
     params(
         ("processingGraph" = ProcessingGraphId, description = "Processing graph id"),
         WmsQueryParams,
-        QueryBindings,
+        OgcServiceQueryBindings,
     ),
     security(
         ("session_token" = [])
@@ -189,8 +189,9 @@ async fn wms_handler<C>(
     req: HttpRequest,
     processing_graph: web::Path<ProcessingGraphId>,
     request: OgcQueryExtractor<WmsQueryParams>,
-    // read from the raw query string, so the case of `param.<name>` is kept
-    bindings: QueryBindings,
+    // read from the raw query string, so the case of the name in `param.<name>` is kept,
+    // while the prefix is case-insensitive like the other keys
+    bindings: OgcServiceQueryBindings,
     app_ctx: web::Data<C>,
     session: C::Session,
 ) -> Result<HttpResponse>

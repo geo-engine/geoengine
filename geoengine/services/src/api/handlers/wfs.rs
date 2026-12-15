@@ -17,7 +17,7 @@ use crate::{
         vector::{VectorQuery, features_geojson},
     },
     util::{
-        extractors::QueryBindings,
+        extractors::OgcServiceQueryBindings,
         server::{CacheControlHeader, connection_closed},
     },
 };
@@ -288,7 +288,7 @@ impl IntoParams for WfsQueryParams {
     params(
         ("processingGraph" = ProcessingGraphId, description = "Processing graph id"),
         WfsQueryParams,
-        QueryBindings,
+        OgcServiceQueryBindings,
     ),
     security(
         ("session_token" = [])
@@ -299,8 +299,9 @@ async fn wfs_handler<C>(
     req: HttpRequest,
     processing_graph: web::Path<ProcessingGraphId>,
     request: OgcQueryExtractor<WfsQueryParams>, // case insensitive query params
-    // read from the raw query string, so the case of `param.<name>` is kept
-    bindings: QueryBindings,
+    // read from the raw query string, so the case of the name in `param.<name>` is kept,
+    // while the prefix is case-insensitive like the other keys
+    bindings: OgcServiceQueryBindings,
     app_ctx: web::Data<C>,
     session: C::Session,
 ) -> Result<HttpResponse>

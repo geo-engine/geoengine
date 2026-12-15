@@ -18,7 +18,7 @@ use crate::{
         run_query,
     },
     util::{
-        extractors::QueryBindings,
+        extractors::OgcServiceQueryBindings,
         server::{CacheControlHeader, connection_closed},
     },
 };
@@ -116,7 +116,7 @@ fn wcs_url(processing_graph: ServicesProcessingGraphId) -> Result<Url> {
     params(
         ("processingGraph" = ProcessingGraphId, description = "Processing graph id"),
         WcsQueryParams,
-        QueryBindings,
+        OgcServiceQueryBindings,
     ),
     security(
         ("session_token" = [])
@@ -127,8 +127,9 @@ async fn wcs_handler<C: ApplicationContext>(
     req: HttpRequest,
     processing_graph: web::Path<ProcessingGraphId>,
     request: OgcQueryExtractor<WcsQueryParams>,
-    // read from the raw query string, so the case of `param.<name>` is kept
-    bindings: QueryBindings,
+    // read from the raw query string, so the case of the name in `param.<name>` is kept,
+    // while the prefix is case-insensitive like the other keys
+    bindings: OgcServiceQueryBindings,
     app_ctx: web::Data<C>,
     session: C::Session,
 ) -> Result<HttpResponse> {

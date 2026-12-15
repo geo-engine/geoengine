@@ -167,6 +167,30 @@ impl Bindings {
         Ok(bindings)
     }
 
+    /// Reads the bindings from a raw (URL-encoded) query string of an OGC service (WMS, WFS, WCS),
+    /// whose keys are case-insensitive: the prefix [`BINDING_QUERY_PREFIX`] matches in any case
+    /// (`param.`, `PARAM.`, `Param.`, …). The name after it keeps its case, as names of
+    /// parameters are case-sensitive.
+    ///
+    /// # Errors
+    /// Fails if a parameter is bound more than once, also with prefixes in different cases.
+    pub fn from_ogc_service_query_string(query: &str) -> Result<Self, ParameterError> {
+        let prefix_len = BINDING_QUERY_PREFIX.len();
+        let mut bindings = Self::new();
+        for (key, value) in url::form_urlencoded::parse(query.as_bytes()) {
+            let is_binding = key
+                .get(..prefix_len)
+                .is_some_and(|prefix| prefix.eq_ignore_ascii_case(BINDING_QUERY_PREFIX));
+            if is_binding {
+                bindings.insert(
+                    &key[prefix_len..],
+                    serde_json::Value::String(value.into_owned()),
+                )?;
+            }
+        }
+        Ok(bindings)
+    }
+
     /// The bindings as `param.<name>=<value>` query parameters, URL-encoded and sorted by name,
     /// without a leading `?` or `&`. Empty if nothing is bound.
     ///

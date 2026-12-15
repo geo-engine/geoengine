@@ -225,6 +225,58 @@ where
     }
 }
 
+/// The bindings of processing graph parameters of an OGC service request (WMS, WFS, WCS).
+///
+/// The keys of these services are case-insensitive (see
+/// [`crate::api::ogc::util::OgcQueryExtractor`]), so the prefix `param.` matches in any case, e.g.
+/// `PARAM.x=1` binds `x`. The name keeps its case. A parameter that is bound more than once, also
+/// with prefixes in different cases, is a 400 error.
+/// See [`Bindings::from_ogc_service_query_string`].
+pub struct OgcServiceQueryBindings(Bindings);
+
+impl OgcServiceQueryBindings {
+    /// The bindings
+    pub fn into_inner(self) -> Bindings {
+        self.0
+    }
+}
+
+impl std::ops::Deref for OgcServiceQueryBindings {
+    type Target = Bindings;
+
+    fn deref(&self) -> &Bindings {
+        &self.0
+    }
+}
+
+impl fmt::Debug for OgcServiceQueryBindings {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+impl FromRequest for OgcServiceQueryBindings {
+    type Error = crate::error::Error;
+    type Future = std::future::Ready<Result<Self, crate::error::Error>>;
+
+    #[inline]
+    fn from_request(req: &HttpRequest, _payload: &mut Payload) -> Self::Future {
+        std::future::ready(
+            Bindings::from_ogc_service_query_string(req.query_string())
+                .map(Self)
+                .map_err(Into::into),
+        )
+    }
+}
+
+impl utoipa::IntoParams for OgcServiceQueryBindings {
+    fn into_params(
+        _parameter_in_provider: impl Fn() -> Option<utoipa::openapi::path::ParameterIn>,
+    ) -> Vec<utoipa::openapi::path::Parameter> {
+        vec![bindings_query_parameter()]
+    }
+}
+
 impl<E> utoipa::IntoParams for QueryBindings<E> {
     fn into_params(
         _parameter_in_provider: impl Fn() -> Option<utoipa::openapi::path::ParameterIn>,
@@ -289,6 +341,34 @@ mod tests {
             .uri("/x?param.a=1&param.a=2")
             .to_http_parts();
         let error = OgcQueryBindings::from_request(&req, &mut payload)
+            .await
+            .unwrap_err();
+        assert_eq!(
+            actix_web::ResponseError::status_code(&error),
+            actix_web::http::StatusCode::BAD_REQUEST
+        );
+    }
+
+    #[tokio::test]
+    async fn it_extracts_ogc_service_bindings_with_any_case_of_the_prefix() {
+        let (req, mut payload) = TestRequest::get()
+            .uri("/x?PARAM.a=1&Param.B=2&param.c=3&REQUEST=GetMap&paramd=4")
+            .to_http_parts();
+        let bindings = OgcServiceQueryBindings::from_request(&req, &mut payload)
+            .await
+            .unwrap();
+        assert_eq!(bindings.to_query_string(), "param.B=2&param.a=1&param.c=3");
+
+        // REST endpoints keep the prefix case-sensitive
+        let bindings = QueryBindings::<crate::error::Error>::from_request(&req, &mut payload)
+            .await
+            .unwrap();
+        assert_eq!(bindings.to_query_string(), "param.c=3");
+
+        let (req, mut payload) = TestRequest::get()
+            .uri("/x?param.a=1&PARAM.a=2")
+            .to_http_parts();
+        let error = OgcServiceQueryBindings::from_request(&req, &mut payload)
             .await
             .unwrap_err();
         assert_eq!(
