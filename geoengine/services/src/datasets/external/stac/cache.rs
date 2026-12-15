@@ -399,8 +399,7 @@ impl StacQueryCache {
 
     /// The steps with items of an aggregation over `bbox` and `range`, aggregated once for
     /// concurrent callers of the same upstream `account` (see [`Self::get_or_fetch`]) and kept for
-    /// every caller while the server tells something. An aggregation of a delegated `account`
-    /// without any step is not kept: another account may see items there.
+    /// every caller while the server tells something.
     pub(crate) async fn get_or_aggregate(
         self: &Arc<Self>,
         dataset_id: u64,
@@ -435,9 +434,7 @@ impl StacQueryCache {
                     return Some(found);
                 }
                 let found = Arc::new(aggregate.await?);
-                if account.is_none() || !found.is_empty() {
-                    cache.aggregations.insert(key, found.clone()).await;
-                }
+                cache.aggregations.insert(key, found.clone()).await;
                 Some(found)
             })
             .await
@@ -514,8 +511,7 @@ impl StacQueryCache {
     ///
     /// `account` is the upstream account whose credentials and rate limit the search uses, `None`
     /// for a provider without delegation. Callers of another account run their own search, so that
-    /// they neither wait for this account's rate limit nor get its errors. An empty result of a
-    /// delegated `account` is not cached: another account may see items there.
+    /// they neither wait for this account's rate limit nor get its errors.
     ///
     /// Fetches run in a detached task so cancellation of the initiating tile
     /// request does not cancel work shared with other callers. Errors are shared
@@ -596,7 +592,7 @@ impl StacQueryCache {
         F: FnOnce() -> Fut + Send + 'static,
         Fut: Future<Output = Result<Vec<StacTileFile>, Error>> + Send + 'static,
     {
-        let SearchKey { key, account } = search;
+        let key = search.key;
 
         trace!(
             event = "lookup_started",
@@ -630,9 +626,9 @@ impl StacQueryCache {
                 files = result.len(),
                 "STAC cell search finished"
             );
-            // Results rejected by admission, and empty ones of a delegated account, reach current
-            // waiters while remaining absent from the reusable cache.
-            if self.admits(&result) && (account.is_none() || !result.is_empty()) {
+            // Results rejected by admission reach current waiters while remaining absent from the
+            // reusable cache.
+            if self.admits(&result) {
                 self.cache.insert(key, result.clone()).await;
             }
             Ok(result)
@@ -1403,7 +1399,7 @@ mod tests {
         assert!(c.cache.weighted_size() <= max as u64);
     }
 
-    /// A result with one file, since an empty result of a delegated account is not cached.
+    /// A result with one file.
     fn found() -> Vec<StacTileFile> {
         use geoengine_datatypes::{primitives::SpatialPartition2D, util::NonZeroFiniteF64};
         use geoengine_operators::source::{
@@ -1531,16 +1527,21 @@ mod tests {
         }
         assert_eq!(aggregations.load(Ordering::SeqCst), 1);
 
-        // an aggregation of a delegated account without any step is not kept for others
+        // an aggregation without any step is kept for every account, too
         let other_range = TimeInterval::new_unchecked(10_i64, 20_i64);
-        for account in [alice, Some(uuid::Uuid::new_v4())] {
-            let empty = cache
-                .get_or_aggregate(0, account, bbox, other_range, aggregate(Vec::new()))
+        let empty = cache
+            .get_or_aggregate(0, alice, bbox, other_range, aggregate(Vec::new()))
+            .await
+            .unwrap();
+        assert!(empty.is_empty());
+        for account in [Some(uuid::Uuid::new_v4()), Some(uuid::Uuid::nil()), alice] {
+            let reused = cache
+                .get_or_aggregate(0, account, bbox, other_range, aggregate(vec![step]))
                 .await
                 .unwrap();
-            assert!(empty.is_empty());
+            assert!(Arc::ptr_eq(&empty, &reused));
         }
-        assert_eq!(aggregations.load(Ordering::SeqCst), 3);
+        assert_eq!(aggregations.load(Ordering::SeqCst), 2);
     }
 
     #[tokio::test]
@@ -1711,35 +1712,31 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn it_keeps_no_empty_result_of_a_delegated_account() {
+    async fn it_shares_an_empty_search_with_every_account() {
         let cache = Arc::new(StacQueryCache::new(4096, Duration::from_mins(1)));
-        let fetches = Arc::new(AtomicUsize::new(0));
         let alice = Some(uuid::Uuid::new_v4());
-        for account in [alice, Some(uuid::Uuid::new_v4()), alice] {
-            let fetches = fetches.clone();
-            let empty = search(
-                &cache,
-                account,
-                noop_read_status_listener(),
-                |_| async move {
-                    fetches.fetch_add(1, Ordering::SeqCst);
-                    Ok(Vec::new())
-                },
-            )
+
+        let empty = search(&cache, alice, noop_read_status_listener(), |_| async {
+            Ok(Vec::new())
+        })
+        .await
+        .unwrap();
+        assert!(empty.is_empty());
+
+        // another account, the anonymous visitors, another session of the same account and a
+        // provider without delegation reuse it without a new search
+        for account in [
+            Some(uuid::Uuid::new_v4()),
+            Some(uuid::Uuid::nil()),
+            alice,
+            None,
+        ] {
+            let reused = search(&cache, account, noop_read_status_listener(), |_| async {
+                panic!("expected a cache hit")
+            })
             .await
             .unwrap();
-            assert!(empty.is_empty());
+            assert!(Arc::ptr_eq(&empty, &reused));
         }
-        assert_eq!(fetches.load(Ordering::SeqCst), 3);
-        assert!(
-            cache
-                .get(
-                    cache.dataset_id(dataset("same")),
-                    GridIdx2D::new_y_x(0, 0),
-                    TimeInterval::new_unchecked(0_i64, 10_i64)
-                )
-                .await
-                .is_none()
-        );
     }
 }

@@ -520,20 +520,16 @@ impl StacMultiBandMetaData {
                 })?;
         }
 
-        let cache_ttl = (self.file_access.is_some() && tile_files.is_empty())
-            .then_some(CacheTtlSeconds::new(0))
-            .or(self.cache_ttl_secs);
         Ok(MultiBandGdalLoadingInfoPart::new(
             cells.time_steps,
             tile_files,
-            cache_ttl,
+            self.cache_ttl_secs,
         ))
     }
 
     /// The upstream account of this caller's searches, `None` without delegation. Completed
     /// searches are cached for every caller, but only callers of the same account share a running
-    /// search, and an empty result of a delegated account is not cached, see
-    /// [`StacQueryCache::get_or_fetch`].
+    /// search, see [`StacQueryCache::get_or_fetch`].
     fn search_account(&self) -> Option<uuid::Uuid> {
         self.client
             .access
@@ -824,10 +820,6 @@ impl StacMultiBandMetaData {
         intervals_with_items: &[TimeInterval],
         cell_bboxes: &[(GridIdx2D, BoundingBox2D)],
     ) {
-        // the cache is shared by all accounts, and another account may see items there
-        if self.search_account().is_some() {
-            return;
-        }
         for step in steps
             .iter()
             .filter(|step| !step_has_items(**step, intervals_with_items))
@@ -1038,10 +1030,6 @@ impl StacMultiBandMetaData {
                                 for (step, step_files) in
                                     files_per_step(time_dimension, span, &files)?
                                 {
-                                    // like an empty search of a delegated account, see `get_or_fetch`
-                                    if account.is_some() && step_files.is_empty() {
-                                        continue;
-                                    }
                                     metadata
                                         .query_cache
                                         .insert(metadata.dataset.clone(), cell, step, step_files)
@@ -4971,14 +4959,16 @@ mod grid_request_tests {
     }
 
     #[tokio::test]
-    async fn it_keeps_no_empty_result_of_a_delegated_provider_for_other_callers() {
+    async fn it_shares_the_empty_steps_of_a_delegated_provider_with_every_caller() {
         let server = Server::run();
         expect_aggregation(
             &server,
             "2025-12-08T00:00:00.000Z/2026-01-06T23:59:59.999999Z",
             &["2026-01-03T00:00:00.000Z"],
         );
-        // the day with items is searched once and then shared
+        // the day with items is searched once and then shared. A search for the other day would be
+        // unexpected and fail, so the day without items must have been stored as empty, as for a
+        // provider without delegation
         let starts = new_starts();
         expect_search_at(
             &server,
@@ -4987,18 +4977,6 @@ mod grid_request_tests {
             vec![item("found", 0.)],
             Duration::ZERO,
             starts.clone(),
-        );
-        // the day without items is neither seeded from the aggregation nor kept after its search
-        server.expect(
-            Expectation::matching(all_of![
-                request::method_path("GET", "/collections/test/items"),
-                request::query(url_decoded(contains((
-                    "datetime",
-                    "2026-01-04T00:00:00.000Z/2026-01-04T23:59:59.999999Z".to_owned()
-                )))),
-            ])
-            .times(2)
-            .respond_with(responders::json_encoded(collection(&[], None))),
         );
         let mut provider = provider(
             &server,
