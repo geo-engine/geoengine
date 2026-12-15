@@ -156,6 +156,16 @@ describe('ProcessingGraphParametersComponent', () => {
         expect(emitted).toEqual([{factor: 4}]);
     });
 
+    it('still emits the change of another field after an invalid input', () => {
+        typeInto('expression', 'B');
+        vi.advanceTimersByTime(100);
+        typeInto('factor', '-1');
+        vi.advanceTimersByTime(300);
+
+        expect(emitted).toEqual([{expression: 'B'}]);
+        expect(parameterElement('factor').textContent).toContain('Must be at least 0');
+    });
+
     it('validates integers', () => {
         fixture.componentRef.setInput('parameters', [{...NUMBER, type: 'integer', minimum: null, maximum: 10}]);
         fixture.detectChanges();

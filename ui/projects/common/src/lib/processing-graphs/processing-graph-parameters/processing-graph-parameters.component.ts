@@ -73,7 +73,7 @@ function isFiniteNumber(value: number | null | undefined): value is number {
  * for a string. Each one can be reset to its default.
  *
  * It emits the bindings after the input has rested for `debounceMs`, without the values that equal the defaults, and
- * only valid values: an invalid input shows its error and keeps the binding before it.
+ * only valid values: an invalid input shows its error and keeps the last valid value of its parameter.
  */
 @Component({
     selector: 'geoengine-processing-graph-parameters',
@@ -208,10 +208,9 @@ export class ProcessingGraphParametersComponent {
         this.scheduleEmit();
     }
 
+    /** An invalid input keeps the last valid value of its parameter, and a pending change of the others still goes out */
     private setInvalid(name: string, text: string, error: string): void {
         this.invalidTexts.update((invalid) => ({...invalid, [name]: {text, error}}));
-        // the binding before the invalid input stays
-        clearTimeout(this.pendingEmit);
     }
 
     private clearInvalid(name: string): void {
