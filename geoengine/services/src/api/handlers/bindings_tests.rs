@@ -880,7 +880,27 @@ async fn every_graph_endpoint_declares_bindings() {
             let takes_graph = path_parameter("", "ProcessingGraphId");
             let takes_layer = path_parameter("", "DataProviderId")
                 && (path_parameter("layer", "") || path_parameter("layerId", ""));
-            if !(takes_graph || takes_layer || path.starts_with("/ogc/")) {
+            // also by the path, so that a graph id or a layer whose path parameter is not typed
+            // (e.g. a plain `{id}` string) is not skipped
+            let graph_path = [
+                "/processingGraphs/{",
+                "/datasetFromProcessingGraph/{",
+                "/plot/{",
+                "/wms/{",
+                "/wfs/{",
+                "/wcs/{",
+                "/ogc/",
+            ]
+            .iter()
+            .any(|prefix| path.starts_with(prefix));
+            // a layer of a provider: `/layers/{provider}/{layer}` and everything below it
+            let layer_path = path.starts_with("/layers/{")
+                && path
+                    .trim_start_matches("/layers/")
+                    .split('/')
+                    .take(2)
+                    .all(|segment| segment.starts_with('{'));
+            if !(takes_graph || takes_layer || graph_path || layer_path) {
                 continue;
             }
 
@@ -911,6 +931,7 @@ async fn every_graph_endpoint_declares_bindings() {
         "GET /processingGraphs/{id}/allMetadata/zip",
         "GET /processingGraphs/{id}/footprints",
         "GET /processingGraphs/{id}/rasterStream",
+        "GET /processingGraphs/{id}/vectorStream",
         "POST /datasetFromProcessingGraph/{id}",
         "GET /plot/{id}",
         "GET /plot/{provider}/{layer}",
