@@ -1,5 +1,6 @@
 use super::error;
 use crate::{
+    api::model::processing_graphs::{ProcessingGraphParameter, parameters_to_api},
     api::{
         handlers::{
             ogc::{OgcApiResult, error::OgcApiError},
@@ -8,8 +9,15 @@ use crate::{
         model::datatypes::{DataProviderId, LayerId},
     },
     contexts::{ApplicationContext, SessionContext},
-    layers::layer::Layer,
-    processing_graphs::processing_graph::ProcessingGraph,
+    layers::{
+        layer::Layer,
+        storage::{INTERNAL_PROVIDER_ID, PROJECTS_PROVIDER_ID},
+    },
+    processing_graphs::{
+        bind::{Bindings, resolve_layer_graph},
+        processing_graph::{ProcessingGraph, ProcessingGraphId},
+        registry::ProcessingGraphRegistry,
+    },
 };
 use geoengine_datatypes::{
     error::BoxedResultExt,
@@ -41,6 +49,19 @@ pub fn link_creator(
         let href = base_url.join(path).map_err(crate::error::Error::from)?;
 
         Ok(Link::new(href.to_string(), rel).mediatype(mediatype))
+    }
+}
+
+/// Like [`link_creator`], but every link repeats `bindings` as `param.*` query parameters,
+/// so that a client that follows a link keeps them.
+pub fn link_creator_with_bindings(
+    data_connector_id: DataProviderId,
+    layer_id: LayerId,
+    bindings: Bindings,
+) -> impl Fn(&str, &'static str, &'static str) -> OgcApiResult<Link> {
+    let create_link = link_creator(data_connector_id, layer_id);
+    move |path: &str, rel: &'static str, mediatype: &'static str| -> OgcApiResult<Link> {
+        create_link(path, rel, mediatype).map(|link| with_bindings(link, &bindings))
     }
 }
 
@@ -140,6 +161,83 @@ pub async fn load_layer<C: ApplicationContext>(
             data_connector_id,
             layer_id,
         })
+}
+
+/// A layer whose processing graph is bound to the bindings of a request.
+#[derive(Debug, Clone)]
+pub struct BoundLayer {
+    /// The layer with the bound graph, which has no parameters.
+    pub layer: Layer,
+    /// The stored graph of the layer, with its parameter declarations.
+    pub stored_graph: ProcessingGraph,
+    /// The bindings that were bound.
+    pub bindings: Bindings,
+    /// The effective id of the bound graph. It is computed and never stored.
+    pub processing_graph_id: ProcessingGraphId,
+    /// The id of the layer's stored graph, i.e. the hash of [`Self::stored_graph`].
+    /// Reads and quota are reported under it, so that a client can match them to the layer.
+    pub stored_processing_graph_id: ProcessingGraphId,
+}
+
+impl BoundLayer {
+    /// The parameter declarations of the layer's graph in their API form.
+    pub fn parameter_declarations(&self) -> OgcApiResult<Vec<ProcessingGraphParameter>> {
+        parameters_to_api(&self.stored_graph.parameters).map_err(|source| OgcApiError::Internal {
+            source: crate::error::Error::Api { source },
+        })
+    }
+
+    /// Makes sure that [`Self::stored_processing_graph_id`], which queries report their quota
+    /// under, can be loaded from the processing graph registry.
+    ///
+    /// The graphs of layers in the layer database and in projects are registered already.
+    /// The graph of a layer of another provider is registered: one row per layer graph,
+    /// independent of the bindings, because only the stored graph is registered and never a
+    /// bound one.
+    pub async fn register_stored_graph<C: SessionContext>(&self, ctx: &C) -> OgcApiResult<()> {
+        let provider = self.layer.id.provider_id;
+        if provider == INTERNAL_PROVIDER_ID || provider == PROJECTS_PROVIDER_ID {
+            return Ok(());
+        }
+        ctx.db()
+            .register_processing_graph(self.stored_graph.clone())
+            .await?;
+        Ok(())
+    }
+}
+
+/// Loads a layer and binds its graph to `bindings`.
+///
+/// # Errors
+/// Fails if the layer does not exist (404) or the bindings do not fit the declarations of its
+/// graph (400).
+pub async fn load_bound_layer<C: ApplicationContext>(
+    ctx: &C::SessionContext,
+    data_connector_id: DataProviderId,
+    layer_id: LayerId,
+    bindings: Bindings,
+) -> OgcApiResult<BoundLayer> {
+    let mut layer = load_layer::<C>(ctx, data_connector_id, layer_id).await?;
+    let stored_graph = layer.processing_graph.clone();
+    let resolved = resolve_layer_graph(layer.processing_graph, &bindings).await?;
+    layer.processing_graph = resolved.graph;
+    Ok(BoundLayer {
+        layer,
+        stored_graph,
+        bindings,
+        processing_graph_id: resolved.id,
+        stored_processing_graph_id: resolved.stored_id,
+    })
+}
+
+/// Appends the bindings as `param.*` query parameters to the `href` of `link`,
+/// so that a client that follows the link keeps them.
+pub fn with_bindings(mut link: Link, bindings: &Bindings) -> Link {
+    if !bindings.is_empty() {
+        let separator = if link.href.contains('?') { '&' } else { '?' };
+        link.href = format!("{}{separator}{}", link.href, bindings.to_query_string());
+    }
+    link
 }
 
 /// Ensures that the layer exists in the given data connector. Returns an error if it does not exist.

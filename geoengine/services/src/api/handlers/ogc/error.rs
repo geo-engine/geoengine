@@ -1,6 +1,7 @@
 use crate::api::model::datatypes::{
     DataProviderId, LayerId, SpatialReference, SpatialReferenceAuthority,
 };
+use crate::processing_graphs::bind::ParameterError;
 use actix_http::StatusCode;
 use geoengine_datatypes::error::ErrorSource;
 use ogcapi_types::common::Exception;
@@ -14,6 +15,11 @@ use snafu::Snafu;
 pub enum OgcApiError {
     #[snafu(display("Internal error"), context(false))]
     Internal { source: crate::error::Error },
+
+    #[snafu(display("{source}"), context(false))]
+    Parameter {
+        source: crate::processing_graphs::bind::ParameterError,
+    },
 
     #[snafu(display("Invalid processing graph: Expected `raster`, found `{found}`"))]
     ExpectedRaster { found: String },
@@ -114,6 +120,13 @@ impl OgcApiError {
             | Self::DuplicateField { .. }
             | Self::ConflictingFieldSelection
             | Self::EmptyFieldSelection => StatusCode::BAD_REQUEST,
+            Self::Parameter { source } => match source {
+                // the declarations of a stored or provider graph are a fault of the catalogue
+                ParameterError::InvalidParameterDeclaration { .. } => {
+                    StatusCode::INTERNAL_SERVER_ERROR
+                }
+                _ => StatusCode::BAD_REQUEST,
+            },
             Self::Internal { .. }
             | Self::InitializingProcessingGraph { .. }
             | Self::TileMatrixSetDefinitionNotAvailable { .. }
@@ -142,6 +155,7 @@ impl OgcApiError {
             Self::LayerNotFound { .. } => "Layer not found",
             Self::MissingSpatialReference => "Missing spatial reference",
             Self::MissingTime => "Missing time",
+            Self::Parameter { .. } => "Invalid processing graph parameter",
             Self::TileMatrixNotFound { .. } => "Tile matrix not found",
             Self::TileMatrixSetDefinitionNotAvailable { .. } => {
                 "Tile matrix set definition not available"
@@ -215,7 +229,24 @@ mod tests {
             StatusCode::BAD_REQUEST
         );
 
+        assert_eq!(
+            OgcApiError::from(ParameterError::UnknownParameter {
+                name: "x".to_string(),
+            })
+            .status_code(),
+            StatusCode::BAD_REQUEST
+        );
+
         // Test 500 errors
+        assert_eq!(
+            OgcApiError::from(ParameterError::InvalidParameterDeclaration {
+                name: "x".to_string(),
+                reason: "x".to_string(),
+            })
+            .status_code(),
+            StatusCode::INTERNAL_SERVER_ERROR
+        );
+
         assert_eq!(
             OgcApiError::Internal {
                 source: crate::error::Error::InvalidUuid,

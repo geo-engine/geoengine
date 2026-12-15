@@ -349,3 +349,94 @@ pub async fn session_and_ndvi_multi_band_layer_id(
 
     (session_id, INTERNAL_PROVIDER_ID.into(), layer_id)
 }
+
+/// Returns a session id, data connector id and layer id for a layer with the Modis NDVI dataset
+/// in EPSG:4326 shifted in time by the parameter `shift` (months, default 0, range -3 to 3).
+///
+/// Its graph is `TimeShift` over `GdalSource`, so a binding of `shift` changes the tiles and the
+/// time of the result descriptor.
+#[allow(clippy::missing_panics_doc)]
+pub async fn session_and_parametrized_ndvi_layer_id(
+    app_ctx: &PostgresContext<NoTls>,
+) -> (SessionId, DataProviderId, LayerId) {
+    use crate::layers::layer::AddLayer;
+    use crate::processing_graphs::processing_graph::ProcessingGraph;
+    use crate::util::tests::add_ndvi_to_datasets2;
+    use geoengine_datatypes::primitives::TimeGranularity;
+    use geoengine_operators::{
+        engine::{RasterOperator as _, SingleRasterOrVectorSource, TypedOperator},
+        processing::{TimeShift, TimeShiftParams},
+        source::{GdalSource, GdalSourceParameters as OperatorsGdalSourceParameters},
+    };
+
+    let session = admin_login(app_ctx).await;
+    let ctx = app_ctx.session_context(session.clone());
+    let db = ctx.db();
+
+    let (_, named_data) = add_ndvi_to_datasets2(app_ctx, true, true).await;
+
+    let processing_graph = ProcessingGraph {
+        operator: TypedOperator::Raster(
+            TimeShift {
+                params: TimeShiftParams::Relative {
+                    granularity: TimeGranularity::Months,
+                    value: 0,
+                },
+                sources: SingleRasterOrVectorSource {
+                    source: GdalSource {
+                        params: OperatorsGdalSourceParameters::new(named_data),
+                    }
+                    .typed()
+                    .into(),
+                },
+            }
+            .typed(),
+        ),
+        parameters: vec![
+            serde_json::from_value(serde_json::json!({
+                "name": "shift",
+                "type": "integer",
+                "title": "Shift",
+                "description": "Months to shift the data in time",
+                "targets": ["/operator/params/value"],
+                "minimum": -3,
+                "maximum": 3
+            }))
+            .expect("the declaration should be valid"),
+        ],
+    };
+    crate::processing_graphs::bind::validate_parameters(&processing_graph)
+        .expect("the declaration should be valid");
+
+    let root_collection_id = db.get_root_layer_collection_id().await.unwrap();
+    let layer_id = db
+        .add_layer(
+            AddLayer {
+                name: "Shifted NDVI".to_string(),
+                description: "NDVI Layer shifted in time".to_string(),
+                processing_graph,
+                symbology: Some(ndvi_255_symbology()),
+                properties: vec![],
+                metadata: Default::default(),
+            },
+            &root_collection_id,
+        )
+        .await
+        .unwrap();
+
+    (
+        ctx.session().id(),
+        INTERNAL_PROVIDER_ID.into(),
+        layer_id.into(),
+    )
+}
+
+/// The number of rows in `processing_graphs`
+#[allow(clippy::missing_panics_doc)]
+pub async fn number_of_processing_graphs(app_ctx: &PostgresContext<NoTls>) -> i64 {
+    let conn = app_ctx.pool.get().await.unwrap();
+    conn.query_one("SELECT COUNT(*) FROM processing_graphs", &[])
+        .await
+        .unwrap()
+        .get(0)
+}

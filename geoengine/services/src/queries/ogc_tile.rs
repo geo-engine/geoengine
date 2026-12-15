@@ -6,14 +6,13 @@ use crate::{
         OgcApiResult, error,
         error::OgcApiError,
         tms_spec::{TileMatrixSetProvider, TypedTileMatrixSetProvider},
-        util::{initialize_raster_graph, load_layer},
+        util::{BoundLayer, initialize_raster_graph, load_bound_layer},
     },
     api::model::datatypes::{DataProviderId, LayerId},
     contexts::{ApplicationContext, SessionContext},
-    layers::layer::Layer,
     processing_graphs::{
+        bind::Bindings,
         processing_graph::{ProcessingGraph, ProcessingGraphId},
-        registry::ProcessingGraphRegistry,
     },
     projects::Symbology,
     queries::raster_grid::{RasterEncoding, encode},
@@ -168,17 +167,23 @@ impl FieldSelection {
     }
 }
 
-/// Loads the layer of `query`.
+/// Loads the layer of `query` and binds its graph to `bindings`.
 ///
 /// This is cheap and checks the permissions, so it can be done before rendering, e.g. to compute
-/// an `ETag` with [`tile_etag`].
+/// an `ETag` with [`tile_etag`]. Binding is cached, see [`crate::processing_graphs::bind`].
 pub async fn load_tile_layer<C: ApplicationContext>(
     ctx: &C::SessionContext,
     query: &TileQuery,
-) -> OgcApiResult<Layer> {
-    load_layer::<C>(ctx, query.data_connector_id, query.layer_id.clone())
-        .instrument(debug_span!("load_processing_graph"))
-        .await
+    bindings: Bindings,
+) -> OgcApiResult<BoundLayer> {
+    load_bound_layer::<C>(
+        ctx,
+        query.data_connector_id,
+        query.layer_id.clone(),
+        bindings,
+    )
+    .instrument(debug_span!("load_processing_graph"))
+    .await
 }
 
 /// The entity tag of the tile of `query` for `layer`.
@@ -187,13 +192,14 @@ pub async fn load_tile_layer<C: ApplicationContext>(
 /// the bytes of the PNG: the same inputs give an equivalent tile, but not necessarily the same bytes.
 ///
 /// It identifies everything that determines the rendered tile except for the data itself:
-/// the processing graph, the symbology, the tile and the time.
+/// the bound processing graph (by its effective id, so binding the defaults and binding nothing
+/// give the same tag), the symbology, the tile and the time.
 /// Changes of the data are covered by the cache duration of the tile.
 ///
 /// # Panics
 ///
 /// Never, because the fingerprint of a tile consists of serializable values.
-pub fn tile_etag(layer: &Layer, query: &TileQuery) -> String {
+pub fn tile_etag(layer: &BoundLayer, query: &TileQuery) -> String {
     /// Everything that determines a rendered tile except for the data.
     /// Its serialization is deterministic, because it contains no hash maps.
     #[derive(Serialize)]
@@ -208,8 +214,8 @@ pub fn tile_etag(layer: &Layer, query: &TileQuery) -> String {
     }
 
     let fingerprint = TileFingerprint {
-        processing_graph: ProcessingGraphId::from_hash(&layer.processing_graph),
-        symbology: &layer.symbology,
+        processing_graph: layer.processing_graph_id,
+        symbology: &layer.layer.symbology,
         tile_matrix_set: format!("{:?}", query.tile_matrix_set_id),
         tile_matrix: query.tile_matrix,
         tile_row: query.tile_row,
@@ -228,9 +234,12 @@ pub fn tile_etag(layer: &Layer, query: &TileQuery) -> String {
 pub async fn render_tile<C: ApplicationContext>(
     ctx: C::SessionContext,
     query: TileQuery,
-    layer: Layer,
+    bound_layer: BoundLayer,
 ) -> OgcApiResult<(Vec<u8>, CacheHint, ComputationId)> {
     let execution_context = ctx.execution_context()?;
+    bound_layer.register_stored_graph(&ctx).await?;
+    let reported_processing_graph = bound_layer.stored_processing_graph_id;
+    let layer = bound_layer.layer;
 
     // the colorizer of the layer's symbology, or else one for the layer's data; it also chooses the
     // resampling methods (see `WarpMethods::for_symbology`), unless `[ogc] map_resampling` is
@@ -239,10 +248,6 @@ pub async fn render_tile<C: ApplicationContext>(
         .symbology
         .and_then(Symbology::into_raster_symbology)
         .map(|symbology| symbology.raster_colorizer);
-    // the user knows the layer's processing graph, not the one around it that the tile is read
-    // with; its id is the hash of the graph, as `/layers/{provider}/{layer}/processingGraphId`
-    // registers it, so that no tile writes to the database for it
-    let layer_processing_graph = ProcessingGraphId::from_hash(&layer.processing_graph);
     let tile = tile_on_grid(
         layer.processing_graph,
         &execution_context,
@@ -267,12 +272,10 @@ pub async fn render_tile<C: ApplicationContext>(
     );
 
     let (processor, query_ctx, computation_id) = create_query_processor_and_query_context(
-        tile.processing_graph,
-        layer_processing_graph,
+        reported_processing_graph,
         &tile.initialized_operator,
         &ctx,
-    )
-    .await?;
+    )?;
 
     // cancellation is handled by the task that runs this function
     let not_canceled = Box::pin(futures::future::pending());
@@ -402,19 +405,21 @@ pub async fn render_coverage_tile<C: ApplicationContext>(
     ctx: C::SessionContext,
     query: TileQuery,
     field_selection: FieldSelection,
+    bindings: Bindings,
 ) -> OgcApiResult<(Vec<u8>, CacheHint, ComputationId)> {
     let execution_context = ctx.execution_context()?;
 
-    let layer = load_tile_layer::<C>(&ctx, &query).await?;
+    let bound_layer = load_tile_layer::<C>(&ctx, &query, bindings).await?;
+    bound_layer.register_stored_graph(&ctx).await?;
+    let reported_processing_graph = bound_layer.stored_processing_graph_id;
 
-    // the user knows the layer's processing graph, not the one around it that the tile is read
-    // with; its id is the hash of the graph, as `/layers/{provider}/{layer}/processingGraphId`
-    // registers it, so that no tile writes to the database for it
-    let layer_processing_graph = ProcessingGraphId::from_hash(&layer.processing_graph);
     // nearest neighbour, so that the values are values of the data
-    let tile = tile_on_grid(layer.processing_graph, &execution_context, &query, |_| {
-        Ok((WarpMethods::NEAREST, ()))
-    })
+    let tile = tile_on_grid(
+        bound_layer.layer.processing_graph,
+        &execution_context,
+        &query,
+        |_| Ok((WarpMethods::NEAREST, ())),
+    )
     .instrument(debug_span!("initialize"))
     .await?;
 
@@ -431,12 +436,10 @@ pub async fn render_coverage_tile<C: ApplicationContext>(
     let query_rect = RasterQueryRectangle::new(tile.grid_bounds, query.time_interval, bands);
 
     let (processor, query_ctx, computation_id) = create_query_processor_and_query_context(
-        tile.processing_graph,
-        layer_processing_graph,
+        reported_processing_graph,
         &tile.initialized_operator,
         &ctx,
-    )
-    .await?;
+    )?;
 
     let (image_bytes, cache_hint) = encode(
         processor,
@@ -454,22 +457,18 @@ pub async fn render_coverage_tile<C: ApplicationContext>(
     Ok((image_bytes, cache_hint, computation_id))
 }
 
-/// `reported_processing_graph` is the processing graph that rate limited reads are reported as,
-/// see [`SessionContext::query_context_reported_as`].
-async fn create_query_processor_and_query_context<C: SessionContext>(
-    processing_graph: ProcessingGraph,
+/// `reported_processing_graph` is the stored graph of the layer, which the user knows: the quota
+/// and the rate limited reads of the query are reported under it
+/// (see [`SessionContext::query_context_reported_as`]), not under the bound graph or the graph
+/// around it that the tile is read with. Neither of these is written to the database.
+fn create_query_processor_and_query_context<C: SessionContext>(
     reported_processing_graph: ProcessingGraphId,
     initialized_operator: &dyn InitializedRasterOperator,
     ctx: &C,
 ) -> OgcApiResult<(TypedRasterQueryProcessor, C::QueryContext, ComputationId)> {
-    let processing_graph_id = ctx
-        .db()
-        .register_processing_graph(processing_graph)
-        .instrument(debug_span!("register_processing_graph"))
-        .await?; // TODO: can we get this without re-registering it?
     let computation_id = ComputationId::new();
     let query_ctx = ctx.query_context_reported_as(
-        processing_graph_id,
+        reported_processing_graph,
         computation_id,
         reported_processing_graph,
     )?;
