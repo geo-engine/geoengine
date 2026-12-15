@@ -2,23 +2,56 @@ use super::delegation::{DelegationPolicy, S3ReadCredentials, SessionAccess};
 use crate::contexts::SessionId;
 use crate::error::Error;
 use chrono::{DateTime, TimeDelta, Utc};
-use moka::future::Cache;
+use moka::{future::Cache, policy::EvictionPolicy};
 use reqwest::{Client, StatusCode};
 use serde::Deserialize;
 use std::{
-    sync::Arc,
+    collections::VecDeque,
+    sync::{Arc, PoisonError},
     time::{Duration, Instant},
 };
 use tokio::sync::Mutex;
 use tracing::{debug, warn};
-use uuid::Uuid;
 
 type GrantKey = (SessionId, Arc<DelegationPolicy>);
-type CompletedGrantKey = (GrantKey, Uuid);
 
+/// Coalesces the issuances of one grant and holds the backoff after a failed one.
+#[derive(Default)]
 struct GrantSlot {
-    id: Uuid,
     retry_after: Mutex<Option<Instant>>,
+}
+
+/// How many (session, policy) pairs the slot and the grant cache each hold.
+const GRANT_CACHE_CAPACITY: u64 = 2048;
+
+/// How many ended sessions are remembered to stop their in-flight issuances.
+const ENDED_SESSIONS_CAPACITY: usize = 4096;
+
+/// The sessions that ended, so that an issuance that was in flight cannot publish or return a
+/// grant for one. Being evicted from the caches does not end a session.
+#[derive(Default)]
+struct EndedSessions {
+    /// How many sessions have ended so far.
+    count: u64,
+    /// The most recently ended sessions, newest last.
+    recent: VecDeque<SessionId>,
+}
+
+impl EndedSessions {
+    fn end(&mut self, session: SessionId) {
+        self.count += 1;
+        if self.recent.len() == ENDED_SESSIONS_CAPACITY {
+            self.recent.pop_front();
+        }
+        self.recent.push_back(session);
+    }
+
+    /// Whether `session` has ended, given that `count` sessions had ended when its read started.
+    /// If more sessions ended since then than are remembered, it may have been among them.
+    fn has_ended(&self, session: SessionId, count: u64) -> bool {
+        usize::try_from(self.count - count).map_or(true, |since| since > self.recent.len())
+            || self.recent.contains(&session)
+    }
 }
 
 struct IssuanceFailure {
@@ -56,7 +89,8 @@ impl TedRejection {
 #[derive(Clone)]
 pub(super) struct TedGrants {
     slots: Cache<GrantKey, Arc<GrantSlot>>,
-    grants: Cache<CompletedGrantKey, Arc<Grant>>,
+    grants: Cache<GrantKey, Arc<Grant>>,
+    ended: Arc<std::sync::Mutex<EndedSessions>>,
 }
 
 impl std::fmt::Debug for TedGrants {
@@ -67,19 +101,7 @@ impl std::fmt::Debug for TedGrants {
 
 impl Default for TedGrants {
     fn default() -> Self {
-        Self {
-            slots: Cache::builder()
-                .max_capacity(2048)
-                .time_to_idle(Duration::from_mins(10))
-                .support_invalidation_closures()
-                .build(),
-            grants: Cache::builder()
-                .max_capacity(2048)
-                .time_to_idle(Duration::from_mins(10))
-                .expire_after(GrantExpiry)
-                .support_invalidation_closures()
-                .build(),
-        }
+        Self::with_capacity(GRANT_CACHE_CAPACITY)
     }
 }
 
@@ -90,10 +112,10 @@ struct Grant {
 
 struct GrantExpiry;
 
-impl moka::Expiry<CompletedGrantKey, Arc<Grant>> for GrantExpiry {
+impl moka::Expiry<GrantKey, Arc<Grant>> for GrantExpiry {
     fn expire_after_create(
         &self,
-        _: &CompletedGrantKey,
+        _: &GrantKey,
         grant: &Arc<Grant>,
         _: Instant,
     ) -> Option<Duration> {
@@ -102,7 +124,7 @@ impl moka::Expiry<CompletedGrantKey, Arc<Grant>> for GrantExpiry {
 
     fn expire_after_update(
         &self,
-        key: &CompletedGrantKey,
+        key: &GrantKey,
         grant: &Arc<Grant>,
         updated: Instant,
         _: Option<Duration>,
@@ -120,13 +142,42 @@ struct TedResponse {
 }
 
 impl TedGrants {
+    /// Least recently used entries are evicted once the caches are full; unlike moka's default
+    /// admission policy, LRU never drops the fresh entry of a session that has just started
+    /// reading. Eviction only costs another TED exchange, it never fails a read.
+    fn with_capacity(capacity: u64) -> Self {
+        Self {
+            slots: Cache::builder()
+                .max_capacity(capacity)
+                .eviction_policy(EvictionPolicy::lru())
+                .time_to_idle(Duration::from_mins(10))
+                .support_invalidation_closures()
+                .build(),
+            grants: Cache::builder()
+                .max_capacity(capacity)
+                .eviction_policy(EvictionPolicy::lru())
+                .time_to_idle(Duration::from_mins(10))
+                .expire_after(GrantExpiry)
+                .support_invalidation_closures()
+                .build(),
+            ended: Arc::default(),
+        }
+    }
+
+    fn ended_sessions(&self) -> std::sync::MutexGuard<'_, EndedSessions> {
+        self.ended.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     pub fn invalidate_session(&self, session: SessionId) {
+        // Recorded before the grants are dropped, so that a grant that an in-flight issuance
+        // publishes afterwards is retracted by it.
+        self.ended_sessions().end(session);
         let _ = self
             .slots
             .invalidate_entries_if(move |(id, _), _| *id == session);
         let _ = self
             .grants
-            .invalidate_entries_if(move |((id, _), _), _| *id == session);
+            .invalidate_entries_if(move |(id, _), _| *id == session);
     }
 
     pub async fn credentials(
@@ -137,31 +188,24 @@ impl TedGrants {
     ) -> Result<S3ReadCredentials, Error> {
         let unavailable = Error::StacDelegationUnavailable;
         let key = (session.session_id(), policy.clone());
+        let ended_before = self.ended_sessions().count;
+        let has_ended = || self.ended_sessions().has_ended(key.0, ended_before);
         let slot = self
             .slots
-            .get_with(key.clone(), async {
-                Arc::new(GrantSlot {
-                    id: Uuid::new_v4(),
-                    retry_after: Mutex::default(),
-                })
-            })
+            .get_with(key.clone(), async { Arc::default() })
             .await;
-        let completed_key = (key.clone(), slot.id);
         let mut retry_after = slot.retry_after.lock().await;
 
         session
             .validate()
             .await
             .map_err(|_| Error::StacDelegationUnavailable)?;
-        if !self
-            .slots
-            .get(&key)
-            .await
-            .is_some_and(|active| Arc::ptr_eq(&active, &slot))
-        {
+        let cached = self.grants.get(&key).await;
+        // A grant read after the session ended may have been published by an in-flight issuance.
+        if has_ended() {
             return Err(unavailable);
         }
-        if let Some(grant) = self.grants.get(&completed_key).await
+        if let Some(grant) = cached
             && grant.valid_for_read(policy)
         {
             return Ok(grant.credentials.clone());
@@ -175,33 +219,16 @@ impl TedGrants {
             Ok(issued) => Arc::new(issued),
             Err(error) => {
                 *retry_after = Instant::now().checked_add(error.delay);
-                self.grants.invalidate(&completed_key).await;
                 return Err(unavailable);
             }
         };
-        // A removed slot cannot publish into the current session or policy.
-        if !self
-            .slots
-            .get(&key)
-            .await
-            .is_some_and(|active| Arc::ptr_eq(&active, &slot))
-            || session.validate().await.is_err()
-            || !issued.valid_for_read(policy)
-        {
+        // A session that ended during the issuance cannot publish into the cache.
+        if has_ended() || session.validate().await.is_err() || !issued.valid_for_read(policy) {
             return Err(unavailable);
         }
-        self.grants
-            .insert(completed_key.clone(), issued.clone())
-            .await;
-        if session.validate().await.is_err()
-            || !self
-                .slots
-                .get(&key)
-                .await
-                .is_some_and(|active| Arc::ptr_eq(&active, &slot))
-            || !issued.valid_for_read(policy)
-        {
-            self.grants.invalidate(&completed_key).await;
+        self.grants.insert(key.clone(), issued.clone()).await;
+        if session.validate().await.is_err() || has_ended() || !issued.valid_for_read(policy) {
+            self.grants.invalidate(&key).await;
             return Err(unavailable);
         }
         *retry_after = None;
@@ -500,12 +527,10 @@ mod tests {
         let b_grant = grants.credentials(&client, &policy, &b).await.unwrap();
         assert_eq!(b_grant.access_key, "access-b");
         // Age the cached grant without waiting on the wall clock.
-        let key = (a.session_id(), policy.clone());
-        let slot = grants.slots.get(&key).await.unwrap();
         grants
             .grants
             .insert(
-                (key, slot.id),
+                (a.session_id(), policy.clone()),
                 Arc::new(Grant {
                     credentials: issued[0].clone(),
                     // less than the default renewal margin of five minutes
@@ -601,6 +626,104 @@ mod tests {
                 .access_key,
             other_grant.access_key
         );
+    }
+
+    #[tokio::test]
+    async fn it_issues_once_for_a_new_session_when_the_caches_are_full() {
+        const CAPACITY: u64 = 64;
+        let server = Server::run();
+        server.expect(
+            Expectation::matching(all_of![
+                request::method_path("POST", "/api/v1/credentials"),
+                request::headers(httptest::matchers::contains((
+                    "authorization",
+                    "Bearer session-full",
+                ))),
+            ])
+            .times(..)
+            .respond_with(test_grant_response("full-access")),
+        );
+        server.expect(
+            Expectation::matching(all_of![
+                request::method_path("POST", "/api/v1/credentials"),
+                request::headers(httptest::matchers::contains((
+                    "authorization",
+                    "Bearer session-new",
+                ))),
+            ])
+            .times(1)
+            .respond_with(test_grant_response("new-access")),
+        );
+        let policy = test_policy(&server);
+        let grants = TedGrants::with_capacity(CAPACITY);
+        let client = Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .unwrap();
+        let full_sessions: Vec<_> = (0..2 * CAPACITY)
+            .map(|i| MockSession {
+                id: SessionId::from_u128(100 + u128::from(i)),
+                token: "session-full",
+                renewed: None,
+                refreshes: Default::default(),
+            })
+            .collect();
+        // frequently used sessions beyond the capacity
+        for _ in 0..5 {
+            for session in &full_sessions {
+                grants.credentials(&client, &policy, session).await.unwrap();
+            }
+        }
+        grants.slots.run_pending_tasks().await;
+        grants.grants.run_pending_tasks().await;
+        assert_eq!(grants.slots.entry_count(), CAPACITY);
+        assert_eq!(grants.grants.entry_count(), CAPACITY);
+
+        let new = MockSession {
+            id: SessionId::from_u128(1),
+            token: "session-new",
+            renewed: None,
+            refreshes: Default::default(),
+        };
+        let key = (new.session_id(), policy.clone());
+        let read = || async {
+            let credentials = grants.credentials(&client, &policy, &new).await;
+            // the maintenance of a full cache runs while other reads are in flight
+            grants.slots.run_pending_tasks().await;
+            grants.grants.run_pending_tasks().await;
+            credentials
+        };
+        assert_eq!(read().await.unwrap().access_key, "new-access");
+        // the maintenance of a full cache does not drop the fresh slot and grant
+        assert!(grants.slots.contains_key(&key));
+        assert!(grants.grants.contains_key(&key));
+
+        let issued = futures::future::try_join_all((0..100).map(|_| read()))
+            .await
+            .unwrap();
+        assert!(issued.iter().all(|grant| grant.access_key == "new-access"));
+        // the other sessions only lose their cache entries, not their reads
+        for session in &full_sessions {
+            grants.credentials(&client, &policy, session).await.unwrap();
+        }
+    }
+
+    #[test]
+    fn it_treats_sessions_as_ended_when_it_lost_track_of_logouts() {
+        let mut ended = EndedSessions::default();
+        let (active, other) = (SessionId::from_u128(1), SessionId::from_u128(2));
+        ended.end(other);
+        let started = ended.count;
+        assert!(!ended.has_ended(active, started));
+        assert!(ended.has_ended(other, started));
+        for _ in 0..ENDED_SESSIONS_CAPACITY {
+            ended.end(other);
+        }
+        assert!(!ended.has_ended(active, started));
+        ended.end(other);
+        // the logout of `active` may have been forgotten
+        assert!(ended.has_ended(active, started));
+        assert!(!ended.has_ended(active, ended.count));
     }
 
     #[tokio::test]
