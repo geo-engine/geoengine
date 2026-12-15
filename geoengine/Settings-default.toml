@@ -98,6 +98,10 @@ size_in_mb = 2048
 chunk_kb = 64
 # how long a file's version (its ETag) is trusted before the next read checks it
 version_check_seconds = 60
+# how long the reader keeps what it knows of a host after its last request: its connection limit,
+# its pace after a rate limit, and the store client of each set of credentials. This bounds them to
+# the hosts and credentials of the last reads; one that left starts anew, unpaced.
+idle_host_seconds = 3600
 # memory for the headers of files, per format: where a file's blocks or tiles are. A header of a
 # Sentinel-2 file takes some KiB; the least recently used ones leave when the memory is full.
 headers_in_mb = 64

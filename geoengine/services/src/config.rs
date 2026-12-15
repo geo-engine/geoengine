@@ -897,6 +897,8 @@ pub struct NativeReaderCache {
     pub chunk_kb: u64,
     /// how long a file's version is trusted before it is checked again
     pub version_check_seconds: u64,
+    /// how long a host and its store clients are kept after their last request
+    pub idle_host_seconds: u64,
     /// memory for the headers of files, per format
     pub headers_in_mb: u64,
 }
@@ -1008,6 +1010,8 @@ impl NativeRasterReader {
             ("remembered_files", self.remembered_files),
             ("cache.headers_in_mb", self.cache.headers_in_mb),
             ("cache.chunk_kb", self.cache.chunk_kb),
+            // without, every request would get a host of its own and no connection limit
+            ("cache.idle_host_seconds", self.cache.idle_host_seconds),
             ("requests.max_size_in_mb", self.requests.max_size_in_mb),
             ("limits.max_download_mb", self.limits.max_download_mb),
             ("limits.max_read_mb", self.limits.max_read_mb),
@@ -1072,6 +1076,7 @@ impl NativeRasterReader {
                     max_bytes_in_flight: self.limits.max_download_mb * MB,
                     max_bytes_per_read: self.limits.max_read_mb * MB,
                     version_check: Duration::from_secs(self.cache.version_check_seconds),
+                    idle_host: Duration::from_secs(self.cache.idle_host_seconds),
                     retries: Retries {
                         max: self.requests.retries,
                         timeout: Duration::from_secs(self.requests.retry_timeout_seconds),

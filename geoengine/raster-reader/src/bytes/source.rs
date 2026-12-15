@@ -12,7 +12,6 @@ use super::stores::{Retries, StoreRegistry};
 use crate::error::{Error, LimitExceededSnafu, Result, TransientSnafu};
 use crate::to_usize;
 use bytes::Bytes;
-use dashmap::DashMap;
 use futures::FutureExt;
 use futures::future::Shared;
 use object_store::{GetOptions, GetRange, ObjectStore};
@@ -49,6 +48,8 @@ pub struct ByteSourceConfig {
     pub max_bytes_per_read: u64,
     /// How long a file's version is trusted before the next open asks for it again.
     pub version_check: Duration,
+    /// How long a host, its connections and its stores are kept after their last request.
+    pub idle_host: Duration,
     /// how failed requests are retried
     pub retries: Retries,
 }
@@ -68,6 +69,7 @@ impl Default for ByteSourceConfig {
             max_bytes_in_flight: 256 * MIB,
             max_bytes_per_read: 256 * MIB,
             version_check: Duration::from_secs(60),
+            idle_host: Duration::from_secs(3600),
             retries: Retries {
                 max: 3,
                 timeout: Duration::from_secs(30),
@@ -213,13 +215,13 @@ pub struct ByteSource {
     chunks: moka::future::Cache<ChunkKey, Bytes>,
     versions: moka::future::Cache<Location, Arc<FileVersion>>,
     in_flight: Arc<Downloads>,
-    // shortcut: one entry per endpoint and per host, never removed; bound them (a moka cache with
-    // `time_to_idle`, its stores looking their host up by key) when datasets of many hosts are
-    // common
-    /// the connections of each endpoint, which all its hosts share
-    connections: DashMap<String, Arc<Semaphore>>,
+    /// The connections of each endpoint, which all its hosts share. This and `hosts` forget what
+    /// was idle for [`ByteSourceConfig::idle_host`]. A request under way keeps what it holds, and
+    /// the next request gets a new one: for a moment after an idle time, an endpoint may then have
+    /// two connection limits and two paces.
+    connections: moka::sync::Cache<String, Arc<Semaphore>>,
     /// by endpoint and the credentials paced on their own ([`PacePer`])
-    hosts: DashMap<(String, String), Arc<Host>>,
+    hosts: moka::sync::Cache<(String, String), Arc<Host>>,
     /// in KiB, as permits are counted in `u32`
     bytes_in_flight: Arc<Semaphore>,
     /// all permits of `bytes_in_flight`: a request asks for at most these
@@ -246,7 +248,7 @@ impl ByteSource {
         };
         Self {
             config,
-            stores: StoreRegistry::default(),
+            stores: StoreRegistry::new(config.idle_host),
             chunks: moka::future::Cache::builder()
                 .max_capacity(config.cache_size)
                 .weigher(|_, chunk: &Bytes| u32::try_from(chunk.len()).unwrap_or(u32::MAX))
@@ -258,8 +260,12 @@ impl ByteSource {
                 .time_to_live(config.version_check)
                 .build(),
             in_flight: Arc::default(),
-            connections: DashMap::default(),
-            hosts: DashMap::default(),
+            connections: moka::sync::Cache::builder()
+                .time_to_idle(config.idle_host)
+                .build(),
+            hosts: moka::sync::Cache::builder()
+                .time_to_idle(config.idle_host)
+                .build(),
             bytes_in_flight: Arc::new(Semaphore::new(budget_kib as usize)),
             budget_kib,
             next_download: AtomicU64::new(0),
@@ -694,30 +700,40 @@ impl ByteSource {
     /// The host of `location`: its endpoint as its credentials reach it, or as all do.
     fn host(&self, location: &Location) -> Arc<Host> {
         let endpoint = location.host();
-        let connections = self
-            .connections
-            .entry(endpoint.clone())
-            .or_insert_with(|| Arc::new(Semaphore::new(self.config.connections_per_host.get())))
-            .clone();
+        // looked up with every request, so that it stays while its hosts are in use
+        let connections = self.connections.get_with_by_ref(&endpoint, || {
+            Arc::new(Semaphore::new(self.config.connections_per_host.get()))
+        });
         let credentials = match self.config.pace_per {
             PacePer::Credentials => location.credential_id().to_owned(),
             PacePer::Endpoint => String::new(),
         };
-        self.hosts
-            .entry((endpoint, credentials))
-            .or_insert_with(|| Arc::new(Host::new(connections, self.config.retries)))
-            .clone()
+        self.hosts.get_with((endpoint, credentials), || {
+            Arc::new(Host::new(connections, self.config.retries))
+        })
     }
 
     /// The rate limits of the host of `location` from now on (HTTP 429 or 503 answers to
     /// requests of any read with its credentials, or with any if they are paced per endpoint):
-    /// the value is the last one. Its requests are sent again after a
-    /// pause, so a read of the host takes longer meanwhile.
+    /// the value is the last one. Its requests are sent again after a pause, so a read of the
+    /// host takes longer meanwhile.
     pub fn rate_limits(
         &self,
         location: &Location,
     ) -> tokio::sync::watch::Receiver<Option<RateLimited>> {
         self.host(location).rate_limits()
+    }
+
+    /// The connections, hosts and stores it knows.
+    #[cfg(test)]
+    fn known_hosts(&self) -> (u64, u64, u64) {
+        self.connections.run_pending_tasks();
+        self.hosts.run_pending_tasks();
+        (
+            self.connections.entry_count(),
+            self.hosts.entry_count(),
+            self.stores.known(),
+        )
     }
 
     #[cfg(test)]

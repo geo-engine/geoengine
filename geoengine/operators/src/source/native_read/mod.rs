@@ -698,6 +698,7 @@ mod tests {
                     max_bytes_in_flight: 256 * MIB,
                     max_bytes_per_read: 256 * MIB,
                     version_check: Duration::from_secs(60),
+                    idle_host: Duration::from_secs(3600),
                     retries: Retries {
                         max: 3,
                         timeout: Duration::from_secs(30),

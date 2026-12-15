@@ -22,6 +22,7 @@ fn config() -> ByteSourceConfig {
         max_bytes_in_flight: 1024 * KIB,
         max_bytes_per_read: 1024 * KIB,
         version_check: Duration::from_secs(60),
+        idle_host: Duration::from_secs(3600),
         retries: Retries {
             max: 2,
             timeout: Duration::from_secs(10),
@@ -889,6 +890,24 @@ async fn it_shares_the_connection_limit_of_an_endpoint_between_keys() {
     }
     assert_eq!(requests(&server), 4);
     assert_eq!(server.peak_concurrent_requests(), 2);
+}
+
+/// A host without requests for its idle time is forgotten, with its connections and stores.
+#[tokio::test]
+async fn it_forgets_hosts_that_were_idle() {
+    let (_dir, server, _) = serve(Duration::ZERO);
+    let source = ByteSource::new(ByteSourceConfig {
+        idle_host: Duration::from_millis(50),
+        ..config()
+    });
+    let file = source
+        .open(&location(&server, "a.bin"), FETCH)
+        .await
+        .unwrap();
+    source.read(&file, &[8 * KIB..9 * KIB]).await.unwrap();
+    assert_eq!(source.known_hosts(), (1, 1, 1));
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(source.known_hosts(), (0, 0, 0));
 }
 
 /// A request that stays rate limited fails once its time is over, as a rate limit. This also
