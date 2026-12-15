@@ -39,7 +39,6 @@ import {
     errorMessage,
     extentToBboxDict,
     initialBindings,
-    NO_PARAMETER_DECLARATIONS,
     ParameterDeclarations,
     parameterDeclarations,
     unixTimestampToIsoString,
@@ -71,8 +70,9 @@ export interface LayerState {
     /** The status of the metadata and the data together */
     readonly status: Signal<LoadingState>;
     /**
-     * The parameters that the processing graph of the layer declares, with their defaults, or `undefined` while they load.
-     * Empty for a graph without parameters or if the graph could not be loaded.
+     * The parameters that the processing graph of the layer declares, with their defaults, or `undefined` while they load
+     * or if the graph could not be loaded, which is an error of the layer until it is reloaded. Empty for a graph without
+     * parameters.
      */
     readonly parameters: Signal<ParameterDeclarations | undefined>;
     /**
@@ -161,14 +161,10 @@ export class ProjectLayerState implements LayerState {
         // the declarations are those of the stored graph, so they do not depend on the bindings
         this.parametersResource = resource({
             params: () => this.layer().workflowId,
-            loader: async ({params: processingGraphId}): Promise<ParameterDeclarations> => {
-                try {
-                    return parameterDeclarations(await context.processingGraphsService.getProcessingGraph(processingGraphId));
-                } catch {
-                    // the metadata reports the errors of the graph already
-                    return NO_PARAMETER_DECLARATIONS;
-                }
-            },
+            // an error holds the data, since the bindings are not known, and shows as the status of the layer until it is
+            // reloaded; the metadata reports the errors of the graph already, e.g. if it does not exist
+            loader: async ({params: processingGraphId}): Promise<ParameterDeclarations> =>
+                parameterDeclarations(await context.processingGraphsService.getProcessingGraph(processingGraphId)),
             injector: context.injector,
         });
         this.parameters = computed(() => (this.parametersResource.hasValue() ? this.parametersResource.value() : undefined));
@@ -268,8 +264,9 @@ export class ProjectLayerState implements LayerState {
         this.rasterDataStatus.set(status);
     }
 
-    /** Loads the metadata and the data again, e.g., after an error */
+    /** Loads the declarations of the parameters, the metadata and the data again, e.g., after an error */
     reload(): void {
+        this.parametersResource.reload();
         this.metadataResource.reload();
         this.vectorDataResource?.reload();
         this.rasterReloads.update((reloads) => reloads + 1);
