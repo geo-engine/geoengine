@@ -219,6 +219,41 @@ fn s3_endpoint(endpoint: &str, bucket: &str, virtual_hosted: bool) -> Result<Str
 mod tests {
     use super::*;
 
+    /// A store tells its host what rate limited answers say: one whose host was forgotten and
+    /// made anew is built again for the new host.
+    #[test]
+    fn it_builds_a_store_again_for_a_new_host() {
+        use tokio::sync::Semaphore;
+        let location = Location::parse(
+            "http://127.0.0.1:1/a.bin",
+            crate::bytes::StoreOptions {
+                allow_http: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let retries = Retries {
+            max: 0,
+            timeout: Duration::from_secs(1),
+            rate_limit_timeout: Duration::from_secs(1),
+            rate_limit_pause: Duration::from_millis(1),
+        };
+        let host = || Arc::new(Host::new(Arc::new(Semaphore::new(1)), retries));
+        let (one, two) = (host(), host());
+        let stores = StoreRegistry::new(Duration::from_secs(60));
+        let first = stores.store(&location, retries, &one).unwrap();
+        assert!(Arc::ptr_eq(
+            &first,
+            &stores.store(&location, retries, &one).unwrap()
+        ));
+        let again = stores.store(&location, retries, &two).unwrap();
+        assert!(!Arc::ptr_eq(&first, &again), "a store of the new host");
+        assert!(Arc::ptr_eq(
+            &again,
+            &stores.store(&location, retries, &two).unwrap()
+        ));
+    }
+
     #[test]
     fn it_reads_the_wait_a_rate_limited_answer_states() {
         let headers = |pairs: &[(&'static str, &'static str)]| {
