@@ -190,7 +190,7 @@ jobs:
   # Checks the dependencies with cargo-deny (`geoengine/deny.toml`). It only reads the manifests and the lock file, so
   # it builds nothing.
   geoengine-dependencies:
-    name: "geoengine / dependencies (${{ matrix.name }})"
+    name: "geoengine / dependencies"
     needs: changes
     if: ${{ needs.changes.outputs.backend == 'true' }}
 
@@ -199,21 +199,6 @@ jobs:
 
     permissions:
       contents: read
-
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          # a new advisory appears without any change of the pull request, so it must not block unrelated pull
-          # requests; the daily `security-audit` workflow fails for it instead
-          - name: security advisories
-            checks: advisories
-            optional: true
-          # licenses, sources and bans only change with the dependencies of the pull request
-          - name: licenses, sources, bans
-            checks: licenses sources bans
-            optional: false
-    continue-on-error: ${{ matrix.optional }}
 
     steps:
       - name: Checkout code
@@ -225,8 +210,16 @@ jobs:
         uses: taiki-e/install-action@v2
         with:
           tool: cargo-deny
-      - name: Check ${{ matrix.name }}
-        run: just backend lint-deny ${{ matrix.checks }}
+      # licenses, sources and bans only change with the dependencies of the pull request
+      - name: Check licenses, sources, bans
+        run: just backend lint-deny licenses sources bans
+      # a new advisory appears without any change of the pull request, so it must not block unrelated pull requests;
+      # the daily `security-audit` workflow fails for it instead
+      - name: Check security advisories
+        # run even if the check above failed, to report both
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        run: just backend lint-deny advisories
 
   # Builds the debug binaries once and shares them with the jobs that only run them (OGC validation, Python,
   # generated code). Always runs, since the generated code is checked on every pull request.
