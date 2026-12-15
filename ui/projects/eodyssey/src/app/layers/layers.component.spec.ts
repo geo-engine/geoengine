@@ -1517,6 +1517,13 @@ describe('LayersComponent', () => {
             eodysseyLayerService.requestStartBindings({threshold: '300'});
             await settle();
             expect(eodysseyLayerService.selectedBindings()).toEqual({});
+            // an invalid value goes, also from the URL
+            expect(eodysseyLayerService.parameterValues()).toEqual({});
+
+            // a value for a parameter that the layer does not declare stays for the layers that declare it
+            eodysseyLayerService.requestStartBindings({threshold: 'x', other: '1'});
+            await settle();
+            expect(eodysseyLayerService.parameterValues()).toEqual({other: '1'});
         });
 
         it('loads the legend with the bindings of the layer', async () => {

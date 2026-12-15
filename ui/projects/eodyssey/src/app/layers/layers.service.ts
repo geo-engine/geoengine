@@ -13,6 +13,7 @@ import {
     Time,
     UUID,
     bindingsKey,
+    coerceBinding,
     coerceBindings,
     bindingsOfDeclarations,
     parameterDeclarations,
@@ -325,6 +326,25 @@ export class EOdysseyLayerService {
             for (const preset of this.presetsWithData()) {
                 untracked(() => void this.loadDeclarations(preset.connectorId, preset.layerId));
             }
+        });
+        // A value that is not valid for a parameter of the selected layer goes, e.g. one of the URL, which the controls
+        // would replace with their next change anyway. Values for parameters that the layer does not declare stay.
+        effect(() => {
+            const declarations = this.selectedParameters();
+            if (!declarations) return;
+            const values = this.parameterValues();
+            const invalid = declarations.parameters
+                .filter(({name}) => values[name] !== undefined)
+                .filter((parameter) => coerceBinding(parameter, values[parameter.name]) === undefined)
+                .map(({name}) => name);
+            if (!invalid.length) return;
+            untracked(() =>
+                this.parameterValues.update((current) => {
+                    const next = {...current};
+                    for (const name of invalid) delete next[name];
+                    return next;
+                }),
+            );
         });
         // Map notices can change the selected region while another panel is open.
         effect(() => {
