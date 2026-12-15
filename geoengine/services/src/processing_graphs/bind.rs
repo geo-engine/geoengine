@@ -250,6 +250,9 @@ pub enum BindMode {
     Full,
     /// Fixes some parameters: only the declarations of the bound parameters are removed.
     /// `required` is not checked.
+    ///
+    /// It is meant for layers that fix some values of their graph and leave the rest to the
+    /// client (planned). No handler uses it today.
     Partial,
 }
 
@@ -421,19 +424,6 @@ fn bind_values(
 /// It is not written to the database.
 pub fn effective_id(graph: &ProcessingGraph) -> ProcessingGraphId {
     ProcessingGraphId::from_hash(graph)
-}
-
-/// Fully binds an already loaded graph (e.g. the graph of a layer) and computes its effective id.
-///
-/// # Errors
-/// See [`bind`].
-pub fn resolve_graph(
-    graph: &ProcessingGraph,
-    bindings: &Bindings,
-) -> Result<(ProcessingGraph, ProcessingGraphId), ParameterError> {
-    let bound = bind(graph, bindings, BindMode::Full)?;
-    let id = effective_id(&bound);
-    Ok((bound, id))
 }
 
 /// What a request does with a resolved graph. It decides whether `required` parameters must be bound.
@@ -1098,6 +1088,17 @@ mod tests {
 
     fn bindings(object: serde_json::Value) -> Bindings {
         serde_json::from_value(object).expect("test bindings should be a JSON object")
+    }
+
+    /// Fully binds `graph` and computes the effective id of the bound graph, like [`resolve`]
+    /// without the cache.
+    fn resolve_graph(
+        graph: &ProcessingGraph,
+        bindings: &Bindings,
+    ) -> Result<(ProcessingGraph, ProcessingGraphId), ParameterError> {
+        let bound = bind(graph, bindings, BindMode::Full)?;
+        let id = effective_id(&bound);
+        Ok((bound, id))
     }
 
     fn api_json(graph: &ProcessingGraph) -> serde_json::Value {
