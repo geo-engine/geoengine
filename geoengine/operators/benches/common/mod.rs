@@ -815,7 +815,7 @@ impl QuotaCheck for NoQuota {
 pub fn native_reader() -> Arc<geoengine_operators::source::native_read::NativeRasterReader> {
     use geoengine_operators::source::native_read::{
         ByteSourceConfig, Fetch, HeaderLimits, Jp2Decoding, NativeFormat, NativeRasterReader,
-        NativeReaderConfig, RasterStoreConfig, Retries,
+        NativeReaderConfig, PacePer, RasterStoreConfig, Retries,
     };
     const MIB: u64 = 1024 * 1024;
     let config = NativeReaderConfig {
@@ -831,9 +831,16 @@ pub fn native_reader() -> Arc<geoengine_operators::source::native_read::NativeRa
                     8,
                 ) as usize)
                 .unwrap(),
+                pace_per: if std::env::var("GEOENGINE_BENCH_PACE_PER").as_deref() == Ok("endpoint")
+                {
+                    PacePer::Endpoint
+                } else {
+                    PacePer::Credentials
+                },
                 max_bytes_in_flight: 256 * MIB,
                 max_bytes_per_read: 256 * MIB,
                 version_check: Duration::from_secs(60),
+                idle_host: Duration::from_secs(3600),
                 retries: Retries {
                     max: 3,
                     timeout: Duration::from_secs(30),

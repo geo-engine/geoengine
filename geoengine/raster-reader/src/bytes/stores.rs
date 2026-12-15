@@ -3,7 +3,6 @@
 use super::host::Host;
 use super::location::{Location, StoreKey, StoreKind};
 use crate::error::{InvalidLocationSnafu, InvalidStoreSnafu, Result};
-use dashmap::DashMap;
 use object_store::client::{
     HttpClient, HttpConnector, HttpError, HttpRequest, HttpResponse, HttpService, ReqwestConnector,
 };
@@ -27,15 +26,30 @@ pub struct Retries {
     pub rate_limit_pause: Duration,
 }
 
-/// One store per store key, built on first use.
-#[derive(Debug, Default)]
+/// One store per store key, built on first use, with the host its answers reach; forgotten after
+/// an idle time.
+#[derive(Debug)]
 pub(crate) struct StoreRegistry {
-    // shortcut: one entry per store key, never removed, as the hosts of the byte source; bound
-    // both together when datasets of many hosts or credentials are common
-    stores: DashMap<Arc<StoreKey>, Arc<dyn ObjectStore>>,
+    stores: moka::sync::Cache<Arc<StoreKey>, StoreOfHost>,
 }
 
+/// A store and the host its answers reach.
+type StoreOfHost = (Arc<dyn ObjectStore>, Arc<Host>);
+
 impl StoreRegistry {
+    /// Keeps a store until it was not asked for during `idle`.
+    pub fn new(idle: Duration) -> Self {
+        Self {
+            stores: moka::sync::Cache::builder().time_to_idle(idle).build(),
+        }
+    }
+
+    #[cfg(test)]
+    pub fn known(&self) -> u64 {
+        self.stores.run_pending_tasks();
+        self.stores.entry_count()
+    }
+
     /// The store of `location`, whose answers to rate limited requests reach `host`, the host of
     /// `location`.
     ///
@@ -47,16 +61,17 @@ impl StoreRegistry {
         retries: Retries,
         host: &Arc<Host>,
     ) -> Result<Arc<dyn ObjectStore>> {
-        if let Some(store) = self.stores.get(&location.store) {
-            return Ok(store.clone());
+        // a host forgotten and made anew gets a store that tells it, not the old one
+        if let Some((store, known)) = self.stores.get(&location.store)
+            && Arc::ptr_eq(&known, host)
+        {
+            return Ok(store);
         }
         let store = build_store(location, retries, host)?;
-        // another caller may have built it meanwhile: keep the first
-        Ok(self
-            .stores
-            .entry(location.store.clone())
-            .or_insert(store)
-            .clone())
+        // of stores built at the same time, the last stays; each works
+        self.stores
+            .insert(location.store.clone(), (store.clone(), host.clone()));
+        Ok(store)
     }
 }
 
@@ -203,6 +218,41 @@ fn s3_endpoint(endpoint: &str, bucket: &str, virtual_hosted: bool) -> Result<Str
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A store tells its host what rate limited answers say: one whose host was forgotten and
+    /// made anew is built again for the new host.
+    #[test]
+    fn it_builds_a_store_again_for_a_new_host() {
+        use tokio::sync::Semaphore;
+        let location = Location::parse(
+            "http://127.0.0.1:1/a.bin",
+            crate::bytes::StoreOptions {
+                allow_http: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let retries = Retries {
+            max: 0,
+            timeout: Duration::from_secs(1),
+            rate_limit_timeout: Duration::from_secs(1),
+            rate_limit_pause: Duration::from_millis(1),
+        };
+        let host = || Arc::new(Host::new(Arc::new(Semaphore::new(1)), retries));
+        let (one, two) = (host(), host());
+        let stores = StoreRegistry::new(Duration::from_secs(60));
+        let first = stores.store(&location, retries, &one).unwrap();
+        assert!(Arc::ptr_eq(
+            &first,
+            &stores.store(&location, retries, &one).unwrap()
+        ));
+        let again = stores.store(&location, retries, &two).unwrap();
+        assert!(!Arc::ptr_eq(&first, &again), "a store of the new host");
+        assert!(Arc::ptr_eq(
+            &again,
+            &stores.store(&location, retries, &two).unwrap()
+        ));
+    }
 
     #[test]
     fn it_reads_the_wait_a_rate_limited_answer_states() {

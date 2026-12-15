@@ -10,7 +10,7 @@ use geoengine_operators::source::gdal_worker_process::{
 };
 use geoengine_operators::source::native_read::{
     ByteSourceConfig, Fetch, HeaderLimits, Jp2Decoding, NativeFormat, NativeRasterReader,
-    NativeReaderConfig, RasterStoreConfig, Retries,
+    NativeReaderConfig, PacePer, RasterStoreConfig, Retries,
 };
 use geoengine_raster_reader::test_server::RangeServer;
 use std::num::{NonZeroU16, NonZeroUsize};
@@ -46,9 +46,11 @@ fn config() -> NativeReaderConfig {
                 max_request_size: 16 * MIB,
                 cache_size: 100 * MIB,
                 connections_per_host: NonZeroUsize::new(8).expect("8 should not be zero"),
+                pace_per: PacePer::Credentials,
                 max_bytes_in_flight: 256 * MIB,
                 max_bytes_per_read: 256 * MIB,
                 version_check: Duration::from_secs(60),
+                idle_host: Duration::from_secs(3600),
                 retries: Retries {
                     max: 3,
                     timeout: Duration::from_secs(30),
