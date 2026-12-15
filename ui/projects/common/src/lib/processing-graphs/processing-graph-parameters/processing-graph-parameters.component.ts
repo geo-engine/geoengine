@@ -182,15 +182,15 @@ export class ProcessingGraphParametersComponent {
 
     /** Sets the text of the input field of an event */
     protected setTextOf(parameter: ProcessingGraphParameter, event: Event): void {
-        const input = event.target as HTMLInputElement;
+        const field = event.target as HTMLInputElement;
         // the value of a number field is empty while its text is no number yet, e.g. `-` or `1e`, which stays as typed
-        if (input.validity.badInput) {
+        if (field.validity.badInput) {
             const text = this.controls().find((control) => control.parameter.name === parameter.name)?.text ?? '';
             this.setInvalid(parameter.name, text, 'Enter a number');
             return;
         }
-        this.typedTexts.update((typed) => ({...typed, [parameter.name]: input.value}));
-        this.setText(parameter, input.value);
+        this.typedTexts.update((typed) => ({...typed, [parameter.name]: field.value}));
+        this.setText(parameter, field.value);
     }
 
     /** Shows the text of the value in a field again, once it is no longer typed in */
