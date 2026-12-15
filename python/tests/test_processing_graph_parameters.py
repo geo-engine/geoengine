@@ -23,6 +23,7 @@ import geoengine as ge
 from geoengine.processing_graph_builder import operators
 from geoengine.processing_graph_parameters import bindings_to_body, bindings_to_query
 
+from .ge_test import GeoEngineTestInstance
 from .util import eprint
 
 SESSION_ID = "c4983c3e-9b53-47ae-bda9-382223bd5081"
@@ -804,6 +805,61 @@ class LayerParameterTests(unittest.TestCase):
                 _bindings_of(m.last("GET", f"/processingGraphs/{GRAPH_ID}/metadata")["url"]),
                 {"param.data": ["ndvi_3857"]},
             )
+
+
+class LiveParameterTests(unittest.TestCase):
+    """Parameters and bindings against a running Geo Engine instance"""
+
+    def setUp(self) -> None:
+        ge.reset(False)
+
+    def test_expression_parameter(self) -> None:
+        with GeoEngineTestInstance() as ge_instance:
+            ge_instance.wait_for_ready()
+
+            ge.initialize(ge_instance.address())
+
+            expression = ge.ProcessingGraphParameter(
+                "expression", "string", ["/operator/params/expression"], title="Expression"
+            )
+            graph = ge.register_processing_graph(
+                {
+                    "type": "Raster",
+                    "operator": {
+                        "type": "Expression",
+                        "params": {
+                            "expression": "A * 2",
+                            "outputType": "F32",
+                            "outputBand": {"name": "result", "measurement": {"type": "unitless"}},
+                            "mapNoData": False,
+                        },
+                        "sources": {"raster": {"type": "GdalSource", "params": {"data": "ndvi"}}},
+                    },
+                },
+                parameters=[expression],
+            )
+
+            [listed] = graph.parameters()
+            self.assertEqual(listed, expression)
+            self.assertEqual(listed.default, "A * 2")
+
+            query = ge.QueryRectangle(
+                ge.BoundingBox2D(-180.0, -90.0, 180.0, 90.0),
+                ge.TimeInterval(datetime(2014, 4, 1, 12, 0, 0)),
+            )
+            resolution = ge.SpatialResolution(3.6, 1.8)
+
+            default = graph.get_array(query, spatial_resolution=resolution)
+            bound_default = graph.bind(expression="A * 2").get_array(query, spatial_resolution=resolution)
+            tripled = graph.bind(expression="A * 3").get_array(query, spatial_resolution=resolution)
+
+            np.testing.assert_array_equal(default, bound_default)
+            self.assertFalse(np.array_equal(default, tripled))
+            self.assertTrue((default > 0).any())
+            np.testing.assert_allclose(tripled[default > 0], default[default > 0] * 1.5, rtol=1e-6)
+
+            with self.assertRaises(ge.BadRequestException):
+                graph.bind(undeclared=1)
 
 
 def _wcs_capabilities() -> str:
