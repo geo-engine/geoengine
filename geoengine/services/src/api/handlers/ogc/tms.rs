@@ -165,7 +165,10 @@ mod tests {
     use super::*;
     use crate::{
         api::handlers::ogc::{
-            test_util::{session_and_3857_layer_id, session_and_4326_layer_id},
+            test_util::{
+                session_and_3857_layer_id, session_and_4326_layer_id,
+                session_and_esri_102033_layer_id,
+            },
             tms_spec::calculate_number_of_zoom_levels,
             util::raster_processing_graph_metadata,
         },
@@ -598,6 +601,37 @@ mod tests {
         //         "Tile count at zoom level {zoom_level} does not match expected value"
         //     );
         // }
+    }
+
+    #[ge_context::test]
+    async fn it_returns_custom_tile_matrix_set_definition_in_a_non_epsg_crs(
+        app_ctx: PostgresContext<NoTls>,
+    ) {
+        let (session_id, data_connector_id, layer_id) =
+            session_and_esri_102033_layer_id(&app_ctx).await;
+
+        let req = TestRequest::get()
+            .uri(&format!(
+                "/ogc/{data_connector_id}/{layer_id}/tileMatrixSets/{TILE_MATRIX_SET_ID}",
+                TILE_MATRIX_SET_ID = CustomNativeTMS::TILE_MATRIX_SET_ID
+            ))
+            .append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())));
+
+        let res = send_test_request(req, app_ctx).await;
+        let status = res.status();
+        let body = read_body_json(res).await;
+
+        assert_eq!(status, 200, "{body}");
+
+        let tile_matrix_set = serde_json::from_value::<TileMatrixSet>(body)
+            .expect("Response body should be a valid TileMatrixSet JSON");
+        assert_eq!(
+            tile_matrix_set.crs,
+            TilesCrs::Uri {
+                uri: "http://www.opengis.net/def/crs/ESRI/0/102033".to_string()
+            }
+        );
+        assert_ne!(tile_matrix_set.tile_matrices.len(), 0);
     }
 
     #[ge_context::test]

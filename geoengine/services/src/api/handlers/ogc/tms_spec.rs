@@ -2,7 +2,7 @@ use crate::api::handlers::{
     ogc::{
         OgcApiResult,
         error::{self, OgcApiError},
-        util::{crs_from_spatial_reference_option, to_non_zero_u16, to_non_zero_u64},
+        util::{tiles_crs_from_spatial_reference_option, to_non_zero_u16, to_non_zero_u64},
     },
     spatial_references::{AxisOrder, SpatialReferenceCache},
 };
@@ -368,8 +368,7 @@ impl TileMatrixSetProvider for CustomNativeTMS {
     }
 
     fn tiles_crs(&self) -> OgcApiResult<TilesCrs> {
-        crs_from_spatial_reference_option(self.result_descriptor.spatial_reference())
-            .map(TilesCrs::Simple)
+        tiles_crs_from_spatial_reference_option(self.result_descriptor.spatial_reference())
     }
 
     fn ordered_axes(

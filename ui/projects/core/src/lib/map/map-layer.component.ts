@@ -471,6 +471,15 @@ export function tileVersion(processingGraphId: UUID | undefined, symbology: Rast
 export type TMSId = 'Custom' | 'CustomWebMercator' | 'WebMercatorQuad';
 
 /**
+ * The SRS string of a CRS URI like `http://www.opengis.net/def/crs/EPSG/0/32632`, e.g., `EPSG:32632`,
+ * for the authorities that Geo Engine knows (EPSG, ESRI, SR-ORG and IAU2000), or `undefined` for others.
+ */
+export function srsStringOfCrsUri(uri: string): string | undefined {
+    const match = /\/def\/crs\/(EPSG|ESRI|SR-ORG|IAU2000)\/[^/]+\/(\d+)$/.exec(uri);
+    return match ? `${match[1]}:${match[2]}` : undefined;
+}
+
+/**
  * This component renders a raster layer on the map by using the OGC API Map Tiles standard.
  */
 @Component({
@@ -704,12 +713,11 @@ export class OlOgcApiMapTileLayerComponent
     private async useRegisteredCrs(metadata: unknown): Promise<void> {
         const tileMatrixSet = metadata as {crs?: string | {uri?: string}};
         const uri = typeof tileMatrixSet.crs === 'string' ? tileMatrixSet.crs : tileMatrixSet.crs?.uri;
-        const code = uri?.match(/\/EPSG\/0\/(\d+)$/)?.[1];
-        if (!code || code === '4326' || code === '3857') {
+        const srsString = uri ? srsStringOfCrsUri(uri) : undefined;
+        if (!srsString || srsString === 'EPSG:4326' || srsString === 'EPSG:3857') {
             return;
         }
 
-        const srsString = `EPSG:${code}`;
         await this.spatialReferenceService.getSpatialReferenceSpecification(srsString);
         tileMatrixSet.crs = srsString;
     }

@@ -468,12 +468,15 @@ async fn build_collection(
         futures::try_join!(descriptor, provenance, futures::future::ok(None))?
     };
 
-    let crs = if descriptor.spatial_reference.is_unreferenced() {
-        None
-    } else {
-        Some(crs_from_spatial_reference_option(
-            descriptor.spatial_reference,
-        )?)
+    // `Crs` only knows the authorities `OGC` and `EPSG`, so a collection in, e.g., `ESRI:102033` has no CRS
+    // here; its tilesets name it as a URI, see `tiles_crs_from_spatial_reference_option`
+    let crs = match crs_from_spatial_reference_option(descriptor.spatial_reference) {
+        Ok(crs) => Some(crs),
+        Err(
+            OgcApiError::MissingSpatialReference
+            | OgcApiError::UnsupportedSpatialReferenceAuthority { .. },
+        ) => None,
+        Err(error) => return Err(error),
     };
 
     Ok(Collection {
@@ -496,9 +499,10 @@ async fn build_collection(
             )?,
         ],
         extent: Some(Extent {
-            spatial: Some(SpatialExtent {
+            // without a CRS, clients would read the bounding box as WGS 84 longitude/latitude
+            spatial: crs.clone().map(|crs| SpatialExtent {
                 bbox: vec![to_ogc_bbox(descriptor.spatial_bounds())],
-                crs: crs.clone(),
+                crs: Some(crs),
             }),
             temporal: timestamps.map(|timestamps| TemporalExtent {
                 interval: timestamps,
@@ -544,7 +548,9 @@ fn time_instance_to_ogc_datetime(time_instance: TimeInstance) -> Option<DateTime
 mod tests {
     use super::*;
     use crate::{
-        api::handlers::ogc::test_util::session_and_4326_layer_id,
+        api::handlers::ogc::test_util::{
+            session_and_4326_layer_id, session_and_esri_102033_layer_id,
+        },
         contexts::PostgresContext,
         ge_context,
         util::tests::{read_body_json, send_test_request},
@@ -693,6 +699,35 @@ mod tests {
                 }],
                 "crs": ["http://www.opengis.net/def/crs/EPSG/0/4326"]
             })
+        );
+    }
+
+    #[ge_context::test]
+    async fn it_returns_ogc_collection_metadata_in_a_non_epsg_crs(app_ctx: PostgresContext<NoTls>) {
+        let (session_id, data_connector_id, layer_id) =
+            session_and_esri_102033_layer_id(&app_ctx).await;
+
+        let req = test::TestRequest::get()
+            .uri(&format!(
+                "/ogc/{data_connector_id}/{layer_id}/collections/{layer_id}"
+            ))
+            .append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())));
+
+        let res = send_test_request(req, app_ctx).await;
+        let status = res.status();
+        let body = read_body_json(res).await;
+
+        assert_eq!(status, 200, "{body}");
+
+        // `Crs` cannot name ESRI:102033, the tilesets of the collection do
+        assert_eq!(body["id"], serde_json::json!(layer_id));
+        assert_eq!(body["crs"], serde_json::json!([]));
+        // without a CRS, the bounding box in meters would be read as longitude/latitude
+        assert!(
+            body["extent"]
+                .get("spatial")
+                .is_none_or(serde_json::Value::is_null),
+            "{body}"
         );
     }
 

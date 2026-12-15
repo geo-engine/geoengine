@@ -5,6 +5,7 @@ import OlPoint from 'ol/geom/Point';
 import ImageTile from 'ol/ImageTile';
 import {FrameState} from 'ol/Map';
 import {fromLonLat, get as getProjection} from 'ol/proj';
+import {register as olProj4Register} from 'ol/proj/proj4';
 import ReprojTile from 'ol/reproj/Tile';
 import OGCMapTile from 'ol/source/OGCMapTile';
 import TileWMS from 'ol/source/TileWMS';
@@ -12,6 +13,7 @@ import Tile from 'ol/Tile';
 import TileQueue, {getTilePriority} from 'ol/TileQueue';
 import TileState from 'ol/TileState';
 import View from 'ol/View';
+import proj4 from 'proj4';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {
     BLACK,
@@ -27,7 +29,7 @@ import {
 } from '@geoengine/common';
 import {CoreConfig, DEFAULT_CORE_CONFIG} from '../config.service';
 import {SpatialReferenceService} from '../spatial-references/spatial-reference.service';
-import {OlOgcApiMapTileLayerComponent, OlVectorLayerComponent, OlWmsLayerComponent} from './map-layer.component';
+import {OlOgcApiMapTileLayerComponent, OlVectorLayerComponent, OlWmsLayerComponent, srsStringOfCrsUri} from './map-layer.component';
 import {MapState} from './map-state';
 import {MapService} from './map.service';
 import {TileLoadState} from './tile-loader';
@@ -581,6 +583,8 @@ describe('OGC map tile resolution cutoff', () => {
 describe('OGC map tile projection switching', () => {
     let fixture: ComponentFixture<OlOgcApiMapTileLayerComponent>;
     let nativeEpsg: number;
+    /** The CRS of the native tiles if it is not `nativeEpsg`, as the backend writes it */
+    let nativeCrs: string | {uri: string} | undefined;
     let nativeMatrixCount: number;
     let tileRequests: AbortSignal[];
     let revokeObjectUrl: ReturnType<typeof vi.spyOn>;
@@ -589,6 +593,7 @@ describe('OGC map tile projection switching', () => {
 
     beforeEach(() => {
         nativeEpsg = 4326;
+        nativeCrs = undefined;
         nativeMatrixCount = 1;
         tileRequests = [];
         const documents = new Map<string, Blob>();
@@ -631,7 +636,7 @@ describe('OGC map tile projection switching', () => {
             }
             const tms = url.endsWith('/CustomWebMercator') ? 'CustomWebMercator' : 'Custom';
             const epsg = tms === 'CustomWebMercator' ? 3857 : nativeEpsg;
-            const crs = `http://www.opengis.net/def/crs/EPSG/0/${epsg}`;
+            const crs = (tms === 'Custom' ? nativeCrs : undefined) ?? `http://www.opengis.net/def/crs/EPSG/0/${epsg}`;
             const metadata = url.includes('/tileMatrixSets/')
                 ? {
                       id: tms,
@@ -790,6 +795,45 @@ describe('OGC map tile projection switching', () => {
         const restoredSource = await readySource();
         expect(restoredSource).not.toBe(nativeSource);
         expect(restoredSource.getProjection()?.getCode()).toContain('3857');
+    });
+
+    it('registers the projection of native tiles in an ESRI CRS, which the backend names by a URI object', async () => {
+        nativeEpsg = 102033;
+        nativeCrs = {uri: 'http://www.opengis.net/def/crs/ESRI/0/102033'};
+        const getSpecification = vi
+            .spyOn(TestBed.inject(SpatialReferenceService), 'getSpatialReferenceSpecification')
+            .mockImplementation((srsString) => {
+                // South America Albers Equal Area Conic, as the backend answers
+                proj4.defs(
+                    srsString,
+                    '+proj=aea +lat_0=-32 +lon_0=-60 +lat_1=-5 +lat_2=-42 +x_0=0 +y_0=0 +ellps=aust_SA +units=m +no_defs +type=crs',
+                );
+                olProj4Register(proj4);
+                return Promise.resolve(undefined as never);
+            });
+
+        fixture.componentRef.setInput('tmsId', 'Custom');
+        const nativeSource = await readySource();
+
+        expect(getSpecification).toHaveBeenCalledWith('ESRI:102033');
+        expect(nativeSource.getProjection()?.getCode()).toBe('ESRI:102033');
+        const viewProjection = getProjection('EPSG:3857')!;
+        const [z, x, y] = nativeSource.getTileGridForProjection(viewProjection).getTileCoordForCoordAndZ(fromLonLat([-60, -22]), 5);
+        expect(nativeSource.getTile(z, x, y, 1, viewProjection)).toBeInstanceOf(ReprojTile);
+    });
+});
+
+describe('srsStringOfCrsUri', () => {
+    it('reads the authorities that Geo Engine knows', () => {
+        expect(srsStringOfCrsUri('http://www.opengis.net/def/crs/EPSG/0/32632')).toBe('EPSG:32632');
+        expect(srsStringOfCrsUri('http://www.opengis.net/def/crs/ESRI/0/102033')).toBe('ESRI:102033');
+        expect(srsStringOfCrsUri('http://www.opengis.net/def/crs/SR-ORG/0/81')).toBe('SR-ORG:81');
+        expect(srsStringOfCrsUri('http://www.opengis.net/def/crs/IAU2000/0/49900')).toBe('IAU2000:49900');
+    });
+
+    it('ignores other CRS', () => {
+        expect(srsStringOfCrsUri('http://www.opengis.net/def/crs/OGC/1.3/CRS84')).toBeUndefined();
+        expect(srsStringOfCrsUri('EPSG:4326')).toBeUndefined();
     });
 });
 

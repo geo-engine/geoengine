@@ -20,7 +20,10 @@ use geoengine_operators::engine::{
     ExecutionContext, InitializedRasterOperator, ProcessingGraphOperatorPath,
     RasterResultDescriptor, TypedResultDescriptor,
 };
-use ogcapi_types::common::{Authority, Bbox as OgcBbox, Crs, Datetime as OgcDatetime, Link};
+use ogcapi_types::{
+    common::{Authority, Bbox as OgcBbox, Crs, Datetime as OgcDatetime, Link},
+    tiles::TilesCrs,
+};
 use serde::{Deserialize, de::Error as _};
 use snafu::{OptionExt, ResultExt};
 use std::{
@@ -117,6 +120,31 @@ pub fn crs_from_spatial_reference_option(
         0, // it is generally 0 by default, e.g., <https://www.opengis.net/def/crs/EPSG/0/4326>
         spatial_reference.code(),
     ))
+}
+
+/// The CRS of tiles, which a tile matrix set and a tileset give as a URI.
+///
+/// [`Crs`] only knows the authorities `OGC` and `EPSG`. The CRS of other authorities, e.g., `ESRI:102033`,
+/// is a URI of the same pattern (`http://www.opengis.net/def/crs/ESRI/0/102033`), as GDAL and PROJ write it,
+/// so that clients can show the tiles of data in any CRS that Geo Engine supports.
+pub fn tiles_crs_from_spatial_reference_option(
+    spatial_reference_option: SpatialReferenceOption,
+) -> OgcApiResult<TilesCrs> {
+    let spatial_reference = spatial_reference_option
+        .as_option()
+        .context(error::MissingSpatialReference)?;
+
+    if *spatial_reference.authority() == SpatialReferenceAuthority::Epsg {
+        return crs_from_spatial_reference_option(spatial_reference_option).map(TilesCrs::Simple);
+    }
+
+    Ok(TilesCrs::Uri {
+        uri: format!(
+            "http://www.opengis.net/def/crs/{authority}/0/{code}",
+            authority = spatial_reference.authority(),
+            code = spatial_reference.code()
+        ),
+    })
 }
 
 pub fn to_ogc_bbox(spatial_bounds: SpatialPartition2D) -> OgcBbox {
@@ -317,6 +345,60 @@ mod tests {
         assert!(matches!(
             result,
             Err(OgcApiError::UnsupportedSpatialReferenceAuthority { .. })
+        ));
+    }
+
+    #[test]
+    fn it_converts_spatial_reference_option_to_tiles_crs() {
+        // EPSG as a simple CRS
+        let crs = tiles_crs_from_spatial_reference_option(
+            SpatialReferenceOption::SpatialReference(SpatialReference::epsg_4326()),
+        )
+        .unwrap();
+        assert_eq!(crs, TilesCrs::Simple(Crs::from_epsg(4326)));
+        assert_eq!(
+            serde_json::to_value(&crs).unwrap(),
+            serde_json::json!("http://www.opengis.net/def/crs/EPSG/0/4326")
+        );
+
+        // other authorities as a URI of the same pattern
+        for (authority, code, uri) in [
+            (
+                SpatialReferenceAuthority::Esri,
+                102_033,
+                "http://www.opengis.net/def/crs/ESRI/0/102033",
+            ),
+            (
+                SpatialReferenceAuthority::SrOrg,
+                81,
+                "http://www.opengis.net/def/crs/SR-ORG/0/81",
+            ),
+            (
+                SpatialReferenceAuthority::Iau2000,
+                49_900,
+                "http://www.opengis.net/def/crs/IAU2000/0/49900",
+            ),
+        ] {
+            let crs = tiles_crs_from_spatial_reference_option(
+                SpatialReferenceOption::SpatialReference(SpatialReference::new(authority, code)),
+            )
+            .unwrap();
+            assert_eq!(
+                crs,
+                TilesCrs::Uri {
+                    uri: uri.to_string()
+                }
+            );
+            assert_eq!(
+                serde_json::to_value(&crs).unwrap(),
+                serde_json::json!({ "uri": uri })
+            );
+        }
+
+        // missing spatial reference
+        assert!(matches!(
+            tiles_crs_from_spatial_reference_option(SpatialReferenceOption::Unreferenced),
+            Err(OgcApiError::MissingSpatialReference)
         ));
     }
 
