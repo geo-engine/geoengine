@@ -2253,6 +2253,77 @@ mod tests {
         assert!(after.reads > stats.reads, "the workers read it");
     }
 
+    /// A TIFF in blocks of 128 whose block (1, 1) decodes to 10 bytes: a valid DEFLATE stream
+    /// in the place of the block's own.
+    fn write_tiff_with_a_short_block(path: &std::path::Path) {
+        use gdal::raster::{Buffer, RasterCreationOptions};
+        use gdal::{Dataset, DriverManager, Metadata};
+        use std::io::{Seek, Write};
+        let memory = DriverManager::get_driver_by_name("MEM").unwrap();
+        let mut dataset = memory
+            .create_with_band_type::<u8, _>("", 600, 600, 1)
+            .unwrap();
+        dataset
+            .set_geo_transform(&[-10., 0.1, 0., 80., 0., -0.1])
+            .unwrap();
+        let data = (0..600 * 600_usize).map(|i| (i % 251) as u8).collect();
+        let mut raster = dataset.rasterband(1).unwrap();
+        raster
+            .write((0, 0), (600, 600), &mut Buffer::new((600, 600), data))
+            .unwrap();
+        let options = [
+            "TILED=YES",
+            "BLOCKXSIZE=128",
+            "BLOCKYSIZE=128",
+            "COMPRESS=DEFLATE",
+        ];
+        let options = RasterCreationOptions::from_iter(options.map(str::to_string));
+        let driver = DriverManager::get_driver_by_name("GTiff").unwrap();
+        drop(dataset.create_copy(&driver, path, &options).unwrap());
+
+        let dataset = Dataset::open(path).unwrap();
+        let band = dataset.rasterband(1).unwrap();
+        let tag =
+            |name: &str| -> u64 { band.metadata_item(name, "TIFF").unwrap().parse().unwrap() };
+        let (offset, size) = (tag("BLOCK_OFFSET_1_1"), tag("BLOCK_SIZE_1_1"));
+        // zlib, one stored block of ten 7s, Adler-32
+        let short = [
+            0x78, 0x01, 0x01, 0x0a, 0x00, 0xf5, 0xff, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 0x01, 0x8b,
+            0x00, 0x47,
+        ];
+        assert!((short.len() as u64) < size);
+        let mut file = std::fs::OpenOptions::new().write(true).open(path).unwrap();
+        file.seek(std::io::SeekFrom::Start(offset)).unwrap();
+        file.write_all(&short).unwrap();
+    }
+
+    /// A block that decodes to fewer pixels than its level states, in a tile of several blocks:
+    /// the native reader refuses the file at the block read, and the read gives what the workers
+    /// give for the file, never zeros in the block's place.
+    #[tokio::test]
+    async fn it_leaves_a_cog_with_a_short_block_to_gdal() {
+        let dir = tempfile::tempdir().unwrap();
+        write_tiff_with_a_short_block(&dir.path().join("short.tif"));
+        let server = RangeServer::start(dir.path().into(), Duration::ZERO);
+        let params = remote(&server, "short.tif", (600, 600));
+        let native = native();
+        let (native_pool, gdal_pool) = (pool(), pool());
+        let gdal_worker = native_pool.get_gdal_worker();
+        let blocks = block_io(&gdal_worker, Some(native.clone()));
+
+        let read = tile_at::<u8>(&params, [0, 0], &gdal_worker, &blocks).await;
+        let gdal_worker = gdal_pool.get_gdal_worker();
+        let gdal_blocks = block_io(&gdal_worker, None);
+        let gdal = tile_at::<u8>(&params, [0, 0], &gdal_worker, &gdal_blocks).await;
+        match (read, gdal) {
+            (Ok(read), Ok(gdal)) => assert!(same_grid(&read.grid_array, &gdal.grid_array)),
+            (Err(_), Err(_)) => {}
+            (read, gdal) => panic!("{read:?} where the workers give {gdal:?}"),
+        }
+        assert!(native.target(&params).is_err(), "turned down");
+        assert!(native_pool.request_stats().reads > 0, "the workers read it");
+    }
+
     /// A late refusal that depends on the file turns the file down for every dataset on it, also
     /// for one whose native header is cached.
     #[tokio::test]
