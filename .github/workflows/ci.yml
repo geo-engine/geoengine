@@ -187,6 +187,47 @@ jobs:
       - name: SQLFluff
         run: just backend lint-sql
 
+  # Checks the dependencies with cargo-deny (`geoengine/deny.toml`). It only reads the manifests and the lock file, so
+  # it builds nothing.
+  geoengine-dependencies:
+    name: "geoengine / dependencies (${{ matrix.name }})"
+    needs: changes
+    if: ${{ needs.changes.outputs.backend == 'true' }}
+
+    runs-on: ubuntu-26.04
+    container: quay.io/geoengine/devcontainer:latest
+
+    permissions:
+      contents: read
+
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # a new advisory appears without any change of the pull request, so it must not block unrelated pull
+          # requests; the daily `security-audit` workflow fails for it instead
+          - name: security advisories
+            checks: advisories
+            optional: true
+          # licenses, sources and bans only change with the dependencies of the pull request
+          - name: licenses, sources, bans
+            checks: licenses sources bans
+            optional: false
+    continue-on-error: ${{ matrix.optional }}
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+      - name: Init rustup toolchain
+        working-directory: geoengine
+        run: rustup toolchain install
+      - name: Install cargo-deny
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deny
+      - name: Check ${{ matrix.name }}
+        run: just backend lint-deny ${{ matrix.checks }}
+
   # Builds the debug binaries once and shares them with the jobs that only run them (OGC validation, Python,
   # generated code). Always runs, since the generated code is checked on every pull request.
   geoengine-build:
@@ -819,6 +860,7 @@ jobs:
       - light-gate
       - geoengine-test
       - geoengine-lint
+      - geoengine-dependencies
       - geoengine-build
       - geoengine-build-release
       - geoengine-ogc-validation
