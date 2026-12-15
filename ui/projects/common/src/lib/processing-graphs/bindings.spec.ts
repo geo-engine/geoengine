@@ -1,6 +1,6 @@
 // query parameters and JSON Pointers have names that are no identifiers
 /* eslint-disable @typescript-eslint/naming-convention */
-import {describe, expect, it} from 'vitest';
+import {describe, expect, it, vi} from 'vitest';
 import {ProcessingGraph, ProcessingGraphParameter} from '@geoengine/api-client';
 import {
     MAX_BINDING_BYTES,
@@ -123,8 +123,19 @@ describe('bindings', () => {
             ],
         } as unknown as ProcessingGraph;
 
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
         expect(parameterDefaults(graph)).toEqual({expression: 'A + 1', mapNoData: false});
         expect(parameterDeclarations(graph)).toEqual({parameters: graph.parameters, defaults: {expression: 'A + 1', mapNoData: false}});
+
+        // once per graph and parameter
+        expect(warn).toHaveBeenCalledTimes(1);
+        expect(warn.mock.calls[0][0]).toContain('"/operator/params/nothing" of the parameter "missing"');
+        parameterDefaults({
+            ...graph,
+            parameters: [...(graph.parameters ?? []), {name: 'other', type: 'number', targets: ['/operator/params/outputBand']}],
+        });
+        expect(warn).toHaveBeenCalledTimes(3);
+        warn.mockRestore();
     });
 
     it('has no declarations for a graph without parameters', () => {

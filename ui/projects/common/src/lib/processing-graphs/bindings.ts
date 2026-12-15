@@ -145,9 +145,30 @@ export function parameterDefaults(processingGraph: ProcessingGraph): Bindings {
         const value = target === undefined ? undefined : valueAtJsonPointer(json, target);
         if (typeof value === 'number' || typeof value === 'string' || typeof value === 'boolean') {
             defaults[parameter.name] = value;
+        } else {
+            warnUnresolvedTarget(json, parameter, target);
         }
     }
     return defaults;
+}
+
+/** The parameters with a target without a value that were warned about, by graph and parameter */
+const warnedTargets = new Set<string>();
+/** How many warnings `warnedTargets` remembers before it starts anew */
+const MAX_WARNED_TARGETS = 256;
+
+/**
+ * Warns once per graph and parameter that the first target of a parameter has no value, so it has no default, e.g. for
+ * the `initialBindings` of a required one. The backend checks the targets when a graph is registered, so this is a bug.
+ */
+function warnUnresolvedTarget(json: unknown, parameter: ProcessingGraphParameter, target: string | undefined): void {
+    const key = `${parameter.name}\u0000${target ?? ''}\u0000${JSON.stringify(json)}`;
+    if (warnedTargets.has(key)) return;
+    if (warnedTargets.size >= MAX_WARNED_TARGETS) warnedTargets.clear();
+    warnedTargets.add(key);
+    console.warn(
+        `The target ${target === undefined ? '(none)' : `"${target}"`} of the parameter "${parameter.name}" has no number, text or boolean, so the parameter has no default`,
+    );
 }
 
 /** The parameters that a processing graph declares, with their defaults, see `parameterDefaults` */
