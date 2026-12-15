@@ -15,11 +15,23 @@
 //!   chain ([`log_request_error`]).
 //!   It also turns error responses that no classified error produced (unknown routes, errors of
 //!   `actix-web` itself) into problems ([`Problem::unclassified`]).
+//! - The `operatorPath` of a problem is the path of the operator of the processing graph in which
+//!   the error occurred, if it occurred in one ([`failed_operator`]).
+//!   It is set for all kinds, also for internal errors: the user sent the processing graph, so
+//!   its paths reveal nothing, and it tells which operator failed when the detail is neutral.
+//!   It always refers to the submitted graph: an error in a graph that the server derived from it,
+//!   e.g. optimized or with an injected operator, has no `operatorPath`
+//!   ([`OperatorContext::submitted_path`](geoengine_operators::engine::OperatorContext::submitted_path)).
+//!   The text of the operator level (`Operator … failed …`) is a label, so that `detail` starts
+//!   with the error itself and the log keeps the operator level.
+//! - Where only a text fits, e.g. the status of a failed task or the close reason of a WebSocket,
+//!   the same public part of the problem is rendered in one line ([`Problem::public_message`]).
 
 use crate::api::model::responses::ProblemDetails;
 use actix_web::{HttpMessage, HttpRequest, HttpResponse, http::StatusCode, http::header};
 use convert_case::{Case, Casing, Converter, Pattern};
 use geoengine_error::{Classification, ClassifiedError, ErrorKind, ErrorLevel, ErrorReport};
+use geoengine_operators::engine::{OperatorContext, failed_operator};
 use snafu::Snafu;
 use uuid::Uuid;
 
@@ -103,12 +115,28 @@ pub fn asks_to_report_request_id(kind: ErrorKind) -> bool {
     }
 }
 
+/// The id under which the boundary logged an error, which the reader of its public message can
+/// report to the administrator ([`asks_to_report_request_id`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReportableId {
+    /// The id of the request, which the reader finds next to the message: in the problem details
+    /// and in the `x-request-id` header.
+    RequestId,
+    /// The id of the request, which the reader finds nowhere else, so the message starts with it,
+    /// e.g. the close reason of a WebSocket, which has room for only 123 bytes.
+    RequestIdInMessage(Uuid),
+    /// The id of a task, which the reader knows from the URL of the status of the task.
+    TaskId,
+}
+
 /// The `detail` of a problem whose own message must not be shown to API users: of every
 /// [`ErrorKind::Internal`] error, and of errors of other kinds whose top-level message is
 /// internal.
 ///
+/// The text of an internal error asks to report the id that the reader has ([`ReportableId`]).
+///
 /// These are the only generic texts of the error responses.
-pub fn neutral_detail(kind: ErrorKind) -> &'static str {
+pub fn neutral_detail(kind: ErrorKind, reportable_id: ReportableId) -> &'static str {
     match kind {
         ErrorKind::InvalidInput => "The request is invalid.",
         ErrorKind::NotFound => "The requested resource does not exist.",
@@ -116,10 +144,62 @@ pub fn neutral_detail(kind: ErrorKind) -> &'static str {
         ErrorKind::PermissionDenied => "The permission to perform this operation is missing.",
         ErrorKind::Conflict => "The operation conflicts with the current state.",
         ErrorKind::External => "An external data source or service failed.",
-        ErrorKind::Internal => {
-            "An internal error occurred. Please report the request id to the administrator."
-        }
+        ErrorKind::Internal => match reportable_id {
+            ReportableId::RequestId => {
+                "An internal error occurred. Please report the request id to the administrator."
+            }
+            ReportableId::RequestIdInMessage(_) => "Internal error. Please report this id.",
+            ReportableId::TaskId => {
+                "An internal error occurred. Please report the task id to the administrator."
+            }
+        },
         ErrorKind::Cancelled => "The operation was cancelled.",
+    }
+}
+
+/// The `detail` of a problem: the message of its first public level, or the [`neutral_detail`]
+/// of its kind, which depends on the id that the reader can report.
+#[derive(Debug, Clone)]
+enum Detail {
+    Public(String),
+    Neutral,
+}
+
+/// The public part of a problem in one line ([`Problem::public_message`]), in its parts, so that a
+/// place with little room can shorten the text and keep the request id and the operator path.
+///
+/// It renders as `{prefix}{text}{suffix}` ([`PublicMessage::prefix`], [`PublicMessage::suffix`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PublicMessage {
+    /// The request id that the message starts with ([`ReportableId::RequestIdInMessage`]).
+    pub request_id: Option<Uuid>,
+    /// `detail` and `causes`, separated by `": "`.
+    pub text: String,
+    /// The `operatorPath`, which the message ends with.
+    pub operator_path: Option<String>,
+}
+
+impl PublicMessage {
+    /// The start of the message before the text: `Request id {request_id}: `, or nothing.
+    pub fn prefix(&self) -> String {
+        self.request_id.map_or_else(String::new, |request_id| {
+            format!("Request id {request_id}: ")
+        })
+    }
+
+    /// The end of the message after the text: `` (operator `{operator_path}`)``, or nothing.
+    pub fn suffix(&self) -> String {
+        self.operator_path
+            .as_ref()
+            .map_or_else(String::new, |operator_path| {
+                format!(" (operator `{operator_path}`)")
+            })
+    }
+}
+
+impl std::fmt::Display for PublicMessage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}{}{}", self.prefix(), self.text, self.suffix())
     }
 }
 
@@ -143,9 +223,10 @@ pub struct Problem {
     status: StatusCode,
     name: String,
     title: String,
-    detail: String,
+    detail: Detail,
     causes: Vec<String>,
     retryable: bool,
+    operator_path: Option<String>,
     report: ErrorReport,
     format: ProblemFormat,
 }
@@ -158,16 +239,22 @@ impl Problem {
     ///   error, i.e. the first level below the levels that only wrap their source,
     /// - `detail` and `causes` from the levels whose messages may be shown to API users
     ///   ([`ErrorReport::public`]),
-    /// - `retryable` from the transience of the error.
+    /// - `retryable` from the transience of the error,
+    /// - `operatorPath` from the innermost operator of a processing graph in which the error
+    ///   occurred ([`failed_operator`]), if its path refers to the submitted graph.
     ///
     /// An [`ErrorKind::Internal`] error is neutral: a fixed type, title and detail, without
-    /// causes, so that nothing of the error leaks.
+    /// causes, so that nothing of the error leaks; it keeps its `operatorPath`, which the user
+    /// sent with the processing graph.
     /// An error of another kind whose top-level message is internal gets the [`neutral_detail`]
     /// of its kind and no causes.
     pub fn from_error(error: &dyn ClassifiedError) -> Self {
         let kind = error.kind();
         let report = ErrorReport::new(error);
         let retryable = error.is_transient();
+        let operator_path = failed_operator(error)
+            .and_then(OperatorContext::submitted_path)
+            .map(ToString::to_string);
 
         if kind == ErrorKind::Internal {
             return Self {
@@ -175,9 +262,10 @@ impl Problem {
                 status: status_of_kind(kind),
                 name: INTERNAL_PROBLEM_NAME.to_string(),
                 title: INTERNAL_PROBLEM_TITLE.to_string(),
-                detail: neutral_detail(kind).to_string(),
+                detail: Detail::Neutral,
                 causes: Vec::new(),
                 retryable,
+                operator_path,
                 report,
                 format: ProblemFormat::ProblemDetails,
             };
@@ -190,8 +278,8 @@ impl Problem {
             .iter()
             .map(|message| readable_message(message));
         let (detail, causes) = match messages.next() {
-            Some(detail) => (detail, messages.collect()),
-            None => (neutral_detail(kind).to_string(), Vec::new()),
+            Some(detail) => (Detail::Public(detail), messages.collect()),
+            None => (Detail::Neutral, Vec::new()),
         };
 
         Self {
@@ -202,6 +290,7 @@ impl Problem {
             detail,
             causes,
             retryable,
+            operator_path,
             report,
             format: ProblemFormat::ProblemDetails,
         }
@@ -230,9 +319,10 @@ impl Problem {
                     status,
                     title: sentence(&name),
                     name,
-                    detail: neutral_detail(kind).to_string(),
+                    detail: Detail::Neutral,
                     causes: Vec::new(),
                     retryable: false,
+                    operator_path: None,
                     report: error.map_or_else(
                         || ErrorReport::new(&UnclassifiedResponse { status }),
                         |error| ErrorReport::new(error),
@@ -282,17 +372,62 @@ impl Problem {
         self.format
     }
 
+    /// The public part of the problem in one line, for a place that has room only for a text,
+    /// e.g. the status of a failed task or the close reason of a WebSocket: `detail` and `causes`,
+    /// separated by `": "`, followed by the `operatorPath`, e.g.
+    /// ``Invalid band count. Expected 1, found 2 (operator `[0, 1]`)``.
+    ///
+    /// It shows what the problem details show, so an internal error has the neutral detail, which
+    /// asks to report `reportable_id`.
+    /// With [`ReportableId::RequestIdInMessage`], the message of an error whose request id the
+    /// user is asked to report ([`asks_to_report_request_id`]) starts with the request id, e.g.
+    /// `Request id 3fa85f64-…: Internal error. Please report this id.`.
+    pub fn public_message(&self, reportable_id: ReportableId) -> String {
+        self.public_message_parts(reportable_id).to_string()
+    }
+
+    /// The parts of the [`public_message`](Self::public_message), for a place that may have to
+    /// shorten it, e.g. the close reason of a WebSocket.
+    pub fn public_message_parts(&self, reportable_id: ReportableId) -> PublicMessage {
+        let detail = self.detail(reportable_id);
+        let text = std::iter::once(detail)
+            .chain(self.causes.iter().map(String::as_str))
+            .collect::<Vec<_>>()
+            .join(": ");
+        let request_id = match reportable_id {
+            ReportableId::RequestIdInMessage(request_id) if self.asks_to_report_request_id() => {
+                Some(request_id)
+            }
+            ReportableId::RequestId
+            | ReportableId::RequestIdInMessage(_)
+            | ReportableId::TaskId => None,
+        };
+        PublicMessage {
+            request_id,
+            text,
+            operator_path: self.operator_path.clone(),
+        }
+    }
+
+    /// The text of the `detail`, whose neutral form asks to report `reportable_id`.
+    fn detail(&self, reportable_id: ReportableId) -> &str {
+        match &self.detail {
+            Detail::Public(detail) => detail,
+            Detail::Neutral => neutral_detail(self.kind, reportable_id),
+        }
+    }
+
     /// The problem details of the response to the request with `request_id`.
     pub fn details(&self, request_id: Uuid) -> ProblemDetails {
         ProblemDetails {
             r#type: format!("{PROBLEM_TYPE_BASE_URI}{}", self.name.to_case(Case::Kebab)),
             title: self.title.clone(),
             status: self.status.as_u16(),
-            detail: self.detail.clone(),
+            detail: self.detail(ReportableId::RequestId).to_string(),
             causes: self.causes.clone(),
             retryable: self.retryable,
             request_id,
-            operator_path: None,
+            operator_path: self.operator_path.clone(),
         }
     }
 
@@ -648,6 +783,169 @@ mod tests {
             "The permission to perform this operation is missing."
         );
         assert_eq!(details.causes, Vec::<String>::new());
+    }
+
+    #[test]
+    fn it_names_the_failed_operator_behind_transparent_levels_also_for_internal_errors() {
+        use geoengine_operators::engine::{OperatorPhase, ProcessingGraphOperatorPath};
+
+        let in_operator =
+            |source: geoengine_operators::error::Error| crate::error::Error::Operator {
+                source: source.in_operator(|| OperatorContext {
+                    operator: "GdalSource",
+                    path: ProcessingGraphOperatorPath::from([0, 1].as_slice()),
+                    phase: OperatorPhase::Query,
+                }),
+            };
+
+        let internal = Problem::from_error(&in_operator(
+            geoengine_operators::error::Error::NotYetImplemented,
+        ));
+        let details = internal.details(Uuid::nil());
+        assert_eq!(details.status, 500);
+        assert_eq!(details.operator_path.as_deref(), Some("[0, 1]"));
+        assert_eq!(
+            details.detail,
+            neutral_detail(ErrorKind::Internal, ReportableId::RequestId)
+        );
+        assert_eq!(
+            internal.report().messages().first().map(String::as_str),
+            Some("Operator `GdalSource` at `[0, 1]` failed during a query"),
+            "the log keeps the operator level"
+        );
+
+        let invalid = Problem::from_error(&in_operator(
+            geoengine_operators::error::Error::InvalidBandCount {
+                expected: 1,
+                found: 2,
+            },
+        ))
+        .details(Uuid::nil());
+        assert_eq!(invalid.status, 400);
+        assert_eq!(
+            invalid.r#type,
+            "https://geoengine.io/errors/invalid-band-count"
+        );
+        assert_eq!(invalid.detail, "Invalid band count. Expected 1, found 2");
+        assert_eq!(invalid.causes, Vec::<String>::new());
+        assert_eq!(invalid.operator_path.as_deref(), Some("[0, 1]"));
+
+        let outside = Problem::from_error(&InnerError::UnknownBand { band: 3 });
+        assert_eq!(outside.details(Uuid::nil()).operator_path, None);
+    }
+
+    #[test]
+    fn it_omits_the_path_of_an_operator_of_a_derived_graph_but_logs_the_operator() {
+        use geoengine_operators::engine::{OperatorPhase, ProcessingGraphOperatorPath};
+
+        let error = crate::error::Error::Operator {
+            source: geoengine_operators::error::Error::NotYetImplemented.in_operator(|| {
+                OperatorContext {
+                    operator: "GdalSource",
+                    path: ProcessingGraphOperatorPath::initialize_derived_root()
+                        .clone_and_append(0),
+                    phase: OperatorPhase::Query,
+                }
+            }),
+        };
+
+        let problem = Problem::from_error(&error);
+        assert_eq!(problem.details(Uuid::nil()).operator_path, None);
+        assert_eq!(
+            problem.report().messages().first().map(String::as_str),
+            Some(
+                "Operator `GdalSource` at `[0]` of a derived processing graph failed during a query"
+            ),
+        );
+    }
+
+    #[test]
+    fn it_renders_the_public_part_of_a_problem_in_one_line() {
+        use geoengine_operators::engine::{OperatorPhase, ProcessingGraphOperatorPath};
+
+        let in_operator =
+            |source: geoengine_operators::error::Error| crate::error::Error::Operator {
+                source: source.in_operator(|| OperatorContext {
+                    operator: "GdalSource",
+                    path: ProcessingGraphOperatorPath::from([0, 1].as_slice()),
+                    phase: OperatorPhase::Query,
+                }),
+            };
+
+        assert_eq!(
+            Problem::from_error(&in_operator(
+                geoengine_operators::error::Error::InvalidBandCount {
+                    expected: 1,
+                    found: 2,
+                },
+            ))
+            .public_message(ReportableId::RequestId),
+            "Invalid band count. Expected 1, found 2 (operator `[0, 1]`)"
+        );
+        assert_eq!(
+            Problem::from_error(&in_operator(
+                geoengine_operators::error::Error::NotYetImplemented
+            ))
+            .public_message(ReportableId::RequestId),
+            format!(
+                "{} (operator `[0, 1]`)",
+                neutral_detail(ErrorKind::Internal, ReportableId::RequestId)
+            ),
+            "an internal error keeps its message out"
+        );
+        assert_eq!(
+            Problem::from_error(&OuterError::Initialize {
+                source: InnerError::UnknownBand { band: 3 },
+            })
+            .public_message(ReportableId::RequestId),
+            "Could not initialize the operator: Band 3 does not exist"
+        );
+        assert_eq!(
+            Problem::from_error(&InnerError::HiddenPermission)
+                .public_message(ReportableId::RequestId),
+            neutral_detail(ErrorKind::PermissionDenied, ReportableId::RequestId)
+        );
+    }
+
+    #[test]
+    fn it_asks_to_report_the_id_that_the_reader_has() {
+        #[derive(Debug, Snafu, ClassifiedError)]
+        #[snafu(display("The STAC API is unreachable"))]
+        #[classify(external)]
+        struct Unreachable;
+
+        let request_id = Uuid::nil();
+        let internal = Problem::from_error(&InnerError::Database);
+        let external = Problem::from_error(&Unreachable);
+        let invalid = Problem::from_error(&InnerError::UnknownBand { band: 3 });
+
+        assert_eq!(
+            internal.public_message(ReportableId::RequestId),
+            "An internal error occurred. Please report the request id to the administrator."
+        );
+        assert_eq!(
+            internal.public_message(ReportableId::TaskId),
+            "An internal error occurred. Please report the task id to the administrator."
+        );
+        assert_eq!(
+            internal.public_message(ReportableId::RequestIdInMessage(request_id)),
+            "Request id 00000000-0000-0000-0000-000000000000: Internal error. \
+             Please report this id."
+        );
+        assert_eq!(
+            external.public_message(ReportableId::RequestIdInMessage(request_id)),
+            "Request id 00000000-0000-0000-0000-000000000000: The STAC API is unreachable"
+        );
+        assert_eq!(
+            invalid.public_message(ReportableId::RequestIdInMessage(request_id)),
+            "Band 3 does not exist",
+            "the user is not asked to report the request id of an error of their own"
+        );
+        assert_eq!(
+            internal.details(request_id).detail,
+            "An internal error occurred. Please report the request id to the administrator.",
+            "the problem details have the request id next to the detail"
+        );
     }
 
     #[test]

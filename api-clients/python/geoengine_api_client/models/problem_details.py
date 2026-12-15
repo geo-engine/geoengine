@@ -36,7 +36,7 @@ class ProblemDetails(BaseModel):
     causes: Optional[List[StrictStr]] = Field(default=None, description="The causes of `detail`, the most direct cause first. Omitted if there are none that may be shown.")
     retryable: StrictBool = Field(description="Whether retrying the same request may succeed, e.g. after a timeout.")
     request_id: UUID = Field(description="The id of the request, also sent in the `x-request-id` header. Report it to the administrator to find the request in the server log.", alias="requestId")
-    operator_path: Optional[StrictStr] = Field(default=None, description="The path of the operator in the processing graph that failed, if the error occurred in one.", alias="operatorPath")
+    operator_path: Optional[StrictStr] = Field(default=None, description="The path of the operator in the processing graph that failed, if the error occurred in one: the indices of the sources on the way from the root operator, e.g. `[0, 1]` for the second source of the first source of the root operator, and `[]` for the root operator. It always refers to the submitted processing graph, so it is missing if the error occurred in an operator that the server added to it or in a graph that the server optimized.", alias="operatorPath")
     __properties: ClassVar[List[str]] = ["type", "title", "status", "detail", "causes", "retryable", "requestId", "operatorPath"]
 
     model_config = ConfigDict(

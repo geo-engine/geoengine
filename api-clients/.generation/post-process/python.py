@@ -73,6 +73,8 @@ def exceptions_py(file_contents: list[str]) -> Generator[str, None, None]:
             if isinstance(problem, dict) and isinstance(problem.get("detail"), str):
                 lines = [f'{problem.get("title") or self.reason}: {problem["detail"]}']
                 lines.extend(f"Caused by: {cause}" for cause in problem.get("causes") or [])
+                if problem.get("operatorPath"):
+                    lines.append(f'Operator: {problem["operatorPath"]}')
                 if problem.get("requestId"):
                     lines.append(f'Request id: {problem["requestId"]}')
                 return "\\n".join(lines)

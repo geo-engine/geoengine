@@ -23,6 +23,30 @@ use strum::IntoStaticStr;
 #[snafu(visibility(pub(crate)))]
 #[snafu(context(suffix(false)))] // disables default `Snafu` suffix
 pub enum Error {
+    /// The error of an operator of a processing graph, with the operator, its path and the
+    /// phase in which it failed: only the innermost operator in which the error occurred adds
+    /// it (see [`Error::in_operator`]).
+    ///
+    /// Its text says where the error occurred, not what happened, so it is a label: API
+    /// responses carry the path of the operator as a member of their own (`operatorPath`) and
+    /// start with the error itself, while the log keeps the text.
+    #[snafu(display("{context}"))]
+    #[classify(label)]
+    OperatorFailed {
+        context: crate::engine::OperatorContext,
+        source: Box<Error>,
+    },
+
+    /// An error of the execution context around an operator, e.g. exhausted quota or a failure
+    /// of the cache, which is not an error of an operator: no operator adds its context to it
+    /// (see [`Error::in_execution_context`]).
+    ///
+    /// Its text only names where the error occurred, so it is a label, like
+    /// [`Error::OperatorFailed`].
+    #[snafu(display("Error of the execution context outside of the operators"))]
+    #[classify(label)]
+    ExecutionContextFailed { source: Box<Error> },
+
     #[classify(internal)]
     UnsupportedRasterValue,
 
@@ -262,9 +286,11 @@ pub enum Error {
     #[classify(internal)]
     FilePathNotRepresentableAsString,
 
-    #[snafu(display("Error when joining task"))]
-    #[classify(internal)]
-    TokioJoin { source: tokio::task::JoinError },
+    #[snafu(transparent)]
+    #[classify(wrapping)]
+    SpawnedTask {
+        source: crate::util::SpawnedTaskError,
+    },
 
     #[classify(invalid_input)]
     OgrSourceColumnsSpecMissing,
@@ -731,12 +757,6 @@ impl From<serde_json::Error> for Error {
 impl From<arrow::error::ArrowError> for Error {
     fn from(source: arrow::error::ArrowError) -> Self {
         Error::Arrow { source }
-    }
-}
-
-impl From<tokio::task::JoinError> for Error {
-    fn from(source: tokio::task::JoinError) -> Self {
-        Error::TokioJoin { source }
     }
 }
 

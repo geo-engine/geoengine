@@ -113,7 +113,7 @@ A failed request, e.g., `GET /dataset/unknown_dataset`, is answered with an HTTP
 | `causes`       | The causes of `detail` for humans, the most direct cause first. It is left out if there are none to show.                                               |
 | `retryable`    | Whether the same request may succeed when it is sent again, e.g., after a timeout or a failure of an external data source.                              |
 | `requestId`    | The id of the request, which is also sent in the `x-request-id` header. The server logs every error with its full cause chain under this id.            |
-| `operatorPath` | The path of the operator in the processing graph that failed, if the error occurred in one.                                                             |
+| `operatorPath` | The path of the operator in the submitted processing graph that failed, e.g. `[0, 1]`, if the error occurred in one.                                    |
 
 The texts may change between versions.
 An internal error of the server answers with a neutral text and no causes, so that nothing of the server leaks: the type `https://geoengine.io/errors/internal` and the detail "An internal error occurred. Please report the request id to the administrator."

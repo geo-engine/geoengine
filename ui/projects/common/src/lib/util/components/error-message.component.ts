@@ -39,6 +39,7 @@ export function errorMessageBlocks(parts: ReadonlyArray<ErrorMessagePart>): Arra
  * font, so that a caret points at the right column; it scrolls horizontally if it is too wide.
  * If the error asks the user to report its request id, a small button after the first text copies it,
  * see {@link GeoEngineError#reportableRequestId}.
+ * If the error occurred in an operator of a processing graph, a last line names its path.
  */
 @Component({
     selector: 'geoengine-error-message',
@@ -58,12 +59,20 @@ export function errorMessageBlocks(parts: ReadonlyArray<ErrorMessagePart>): Arra
         @if (blocks()[0]?.preformatted && requestId(); as requestId) {
             <geoengine-copy-request-id-button [requestId]="requestId" />
         }
+        @if (error().operatorPath; as operatorPath) {
+            <div class="operator-path">Operator: {{ operatorPath }}</div>
+        }
     `,
     styles: [
         `
             :host {
                 display: block;
                 overflow-wrap: anywhere;
+            }
+
+            .operator-path {
+                margin-top: 0.25em;
+                opacity: 0.7;
             }
 
             pre {

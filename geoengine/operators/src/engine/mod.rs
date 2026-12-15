@@ -20,12 +20,15 @@ pub use operator::{
     InitializedVectorOperator, OperatorData, OperatorName, PlotOperator, RasterOperator,
     TypedOperator, VectorOperator,
 };
+pub use operator_context::{
+    ErrorContextOperator, ErrorContextProcessor, OperatorContext, OperatorPhase, failed_operator,
+};
 pub use operator_impl::{
     MultipleRasterOrSingleVectorSource, MultipleRasterSources, MultipleVectorSources, Operator,
     SingleRasterOrVectorSource, SingleRasterSource, SingleVectorMultipleRasterSources,
     SingleVectorSource, SourceOperator,
 };
-pub use processing_graph_path::ProcessingGraphOperatorPath;
+pub use processing_graph_path::{OperatorGraph, ProcessingGraphOperatorPath};
 pub use query::{
     ChunkByteSize, GdalReadAhead, MockQueryContext, QueryAbortRegistration, QueryAbortTrigger,
     QueryContext,
@@ -56,6 +59,8 @@ mod typed_operators;
 
 #[macro_use]
 mod query_processor;
+// after `query_processor`, whose macros it uses
+mod operator_context;
 mod result_descriptor;
 
 #[macro_export]

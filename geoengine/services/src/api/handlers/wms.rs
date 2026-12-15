@@ -24,7 +24,7 @@ use crate::{
     quota::ComputationId,
     util::{
         middleware::REQUEST_ID_HEADER,
-        problem::{PROBLEM_JSON, Problem, log_request_error, request_id},
+        problem::{PROBLEM_JSON, Problem, ReportableId, log_request_error, request_id},
         server::{CacheControlHeader, connection_closed, not_implemented_handler},
     },
 };
@@ -433,11 +433,7 @@ fn handle_wms_error(
 
     match exception_format.unwrap_or(GetMapExceptionFormat::Xml) {
         GetMapExceptionFormat::Xml => {
-            let message = std::iter::once(&details.detail)
-                .chain(&details.causes)
-                .map(String::as_str)
-                .collect::<Vec<_>>()
-                .join(": ");
+            let message = problem.public_message(ReportableId::RequestId);
             let message = if problem.asks_to_report_request_id() {
                 format!("{message} (request id: {request_id})")
             } else {

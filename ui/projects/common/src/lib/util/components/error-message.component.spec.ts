@@ -59,6 +59,14 @@ describe('ErrorMessageComponent', () => {
         expect(host.textContent?.trim()).toBe('Could not initialize the operator: Unknown band nir');
         expect(host.querySelector('pre')).toBeNull();
         expect(host.querySelector('button')).toBeNull();
+        expect(host.querySelector('.operator-path')).toBeNull();
+    });
+
+    it('names the path of the operator that failed in a line of its own', () => {
+        const host = render(GeoEngineError.fromProblem({...problem(400, 'Unknown band nir'), operatorPath: '[0, 1]'}));
+
+        expect(host.querySelector('div')?.textContent?.trim()).toBe('Unknown band nir');
+        expect(host.querySelector('.operator-path')?.textContent?.trim()).toBe('Operator: [0, 1]');
     });
 
     it('shows a multi-line cause as a preformatted block below the single-line detail', () => {

@@ -20,11 +20,14 @@ use geoengine_datatypes::{
 };
 use geoengine_operators::{
     engine::{
-        ProcessingGraphOperatorPath, QueryContext, QueryProcessorExt, ResultDescriptor,
-        SingleRasterOrVectorSource, TypedVectorQueryProcessor, VectorOperator,
-        VectorQueryProcessor,
+        CanonicOperatorName, ErrorContextOperator, ExecutionContext, InitializedVectorOperator,
+        OperatorContext, OperatorName, ProcessingGraphOperatorPath, QueryContext,
+        QueryProcessorExt, ResultDescriptor, SingleRasterOrVectorSource, TypedVectorOperator,
+        TypedVectorQueryProcessor, VectorOperator, VectorQueryProcessor,
     },
-    processing::{DeriveOutRasterSpecsSource, Reprojection, ReprojectionParams},
+    processing::{
+        DeriveOutRasterSpecsSource, InitializedVectorReprojection, Reprojection, ReprojectionParams,
+    },
     util::input::RasterOrVectorOperator,
 };
 use serde_json::json;
@@ -78,36 +81,12 @@ pub async fn features_geojson<C: SessionContext>(
             "vector query srs: {request_spatial_ref}, processing graph srs: {processing_graph_spatial_ref} --> injecting reprojection"
         );
 
-        let reprojection_params = ReprojectionParams {
-            target_spatial_reference: request_spatial_ref,
-            derive_out_spec: DeriveOutRasterSpecsSource::ProjectionBounds,
-        };
-
-        // create the reprojection operator in order to get the canonic operator name
-        let reprojected_processing_graph = Reprojection {
-            params: reprojection_params,
-            sources: SingleRasterOrVectorSource {
-                source: RasterOrVectorOperator::Vector(operator),
-            },
-        }
-        .typed();
-
-        let processing_graph_operator_path_root = ProcessingGraphOperatorPath::initialize_root();
-
-        // TODO: avoid re-initialization and re-use unprojected processing graph.
-        // In order to check whether we need to inject a reprojection, we first need to initialize the
-        // original processing graph. Then we can check the result projection. Previously, we then just wrapped
-        // the initialized processing graph with an initialized reprojection. IMHO this is wrong because
-        // initialization propagates the processing graph path down the children and appends a new segment for
-        // each level. So we can't re-use an already initialized processing graph, because all the processing graph path/
-        // operator names will be wrong. That's why I now build a new processing graph with a reprojection and
-        // perform a full initialization. I only added the TODO because we did some optimization here
-        // which broke at some point when the processing graph operator paths were introduced but no one noticed.
-        let ivp = reprojected_processing_graph
-            .initialize(processing_graph_operator_path_root, &execution_context)
-            .await?;
-
-        Box::new(ivp)
+        inject_reprojection(
+            operator,
+            initialized,
+            request_spatial_ref,
+            &execution_context,
+        )?
     };
 
     let processor = initialized.query_processor()?;
@@ -132,6 +111,51 @@ pub async fn features_geojson<C: SessionContext>(
     }?;
 
     Ok((json, cache_hint, computation_id))
+}
+
+/// Reprojects the initialized processing graph `initialized` of `operator` to `target_spatial_ref`.
+///
+/// The `Reprojection` is built around the initialized graph instead of initializing a new graph
+/// with the `Reprojection` as its root: the operators of the submitted graph keep their paths, and
+/// the injected `Reprojection` has a derived path, so that an error names the operator of the
+/// submitted graph that failed, and none for an error of the `Reprojection` itself.
+fn inject_reprojection(
+    operator: TypedVectorOperator,
+    initialized: Box<dyn InitializedVectorOperator>,
+    target_spatial_ref: SpatialReference,
+    execution_context: &dyn ExecutionContext,
+) -> geoengine_operators::util::Result<Box<dyn InitializedVectorOperator>> {
+    let params = ReprojectionParams {
+        target_spatial_reference: target_spatial_ref,
+        derive_out_spec: DeriveOutRasterSpecsSource::ProjectionBounds,
+    };
+
+    // the reprojection operator gives the canonic operator name and the span
+    let reprojection = Reprojection {
+        params,
+        sources: SingleRasterOrVectorSource {
+            source: RasterOrVectorOperator::Vector(operator),
+        },
+    };
+    let name = CanonicOperatorName::from(&reprojection);
+    let span = VectorOperator::span(&reprojection);
+
+    let path = ProcessingGraphOperatorPath::initialize_derived_root();
+    let reprojected =
+        InitializedVectorReprojection::try_new_with_input(name, path.clone(), params, initialized)
+            .map_err(|error| {
+                error.in_operator(|| {
+                    OperatorContext::of_initialization(Reprojection::TYPE_NAME, &path)
+                })
+            })?;
+
+    Ok(ErrorContextOperator::wrap_vector_operator(
+        reprojected.boxed(),
+        Reprojection::TYPE_NAME,
+        path,
+        span,
+        execution_context,
+    ))
 }
 
 async fn vector_stream_to_geojson<G, C: QueryContext + 'static>(
@@ -186,4 +210,88 @@ where
         .insert("features".into(), serde_json::Value::Array(features));
 
     Ok((output, cache_hint))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::contexts::{ApplicationContext, PostgresContext};
+    use crate::ge_context;
+    use crate::users::UserAuth;
+    use crate::util::problem::Problem;
+    use crate::util::tests::add_broken_ports_to_datasets;
+    use geoengine_datatypes::spatial_reference::SpatialReferenceAuthority;
+    use geoengine_operators::{
+        engine::TypedOperator,
+        source::{OgrSource, OgrSourceParameters},
+    };
+    use tokio_postgres::NoTls;
+    use uuid::Uuid;
+
+    /// The `operatorPath` of the problem of a query of the broken ports in `crs`.
+    async fn operator_path_of_failed_query(
+        app_ctx: PostgresContext<NoTls>,
+        crs: SpatialReference,
+    ) -> Option<String> {
+        let (_, dataset) = add_broken_ports_to_datasets(&app_ctx).await;
+        let session = app_ctx.create_anonymous_session().await.unwrap();
+        let ctx = app_ctx.session_context(session);
+
+        let processing_graph = ProcessingGraph {
+            operator: TypedOperator::Vector(
+                OgrSource {
+                    params: OgrSourceParameters {
+                        data: dataset,
+                        attribute_projection: None,
+                        attribute_filters: None,
+                    },
+                }
+                .typed(),
+            ),
+        };
+        let processing_graph_id = ctx
+            .db()
+            .register_processing_graph(processing_graph)
+            .await
+            .unwrap();
+
+        let error = features_geojson(
+            ctx,
+            VectorQuery {
+                processing_graph: processing_graph_id,
+                crs,
+                bounds: BoundingBox2D::new((-10., -10.).into(), (10., 10.).into()).unwrap(),
+                time: TimeInterval::default(),
+            },
+        )
+        .await
+        .expect_err("the file of the dataset does not exist");
+
+        Problem::from_error(&error)
+            .details(Uuid::nil())
+            .operator_path
+    }
+
+    #[ge_context::test]
+    async fn it_names_the_failed_operator_of_the_submitted_graph(app_ctx: PostgresContext<NoTls>) {
+        assert_eq!(
+            operator_path_of_failed_query(app_ctx, SpatialReference::epsg_4326()).await,
+            Some("[]".to_string())
+        );
+    }
+
+    #[ge_context::test]
+    async fn it_names_the_failed_operator_of_the_submitted_graph_below_an_injected_reprojection(
+        app_ctx: PostgresContext<NoTls>,
+    ) {
+        assert_eq!(
+            operator_path_of_failed_query(
+                app_ctx,
+                SpatialReference::new(SpatialReferenceAuthority::Epsg, 3857)
+            )
+            .await,
+            Some("[]".to_string()),
+            "the injected reprojection does not shift the path"
+        );
+    }
 }

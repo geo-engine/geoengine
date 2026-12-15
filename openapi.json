@@ -13046,7 +13046,7 @@
               "string",
               "null"
             ],
-            "description": "The path of the operator in the processing graph that failed, if the error occurred in\none."
+            "description": "The path of the operator in the processing graph that failed, if the error occurred in\none: the indices of the sources on the way from the root operator, e.g. `[0, 1]` for the\nsecond source of the first source of the root operator, and `[]` for the root operator.\nIt always refers to the submitted processing graph, so it is missing if the error occurred\nin an operator that the server added to it or in a graph that the server optimized."
           }
         },
         "example": {

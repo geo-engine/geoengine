@@ -47,8 +47,11 @@ pub enum Error {
     WebServer {
         source: crate::server::WebServerError,
     },
-    #[classify(internal)]
-    TokioJoin { source: tokio::task::JoinError },
+    #[snafu(transparent)]
+    #[classify(wrapping)]
+    SpawnedTask {
+        source: geoengine_operators::util::SpawnedTaskError,
+    },
 
     #[classify(internal)]
     TokioSignal { source: std::io::Error },
@@ -825,12 +828,6 @@ impl From<flexi_logger::FlexiLoggerError> for Error {
 impl From<proj::ProjError> for Error {
     fn from(source: proj::ProjError) -> Self {
         Self::Proj { source }
-    }
-}
-
-impl From<tokio::task::JoinError> for Error {
-    fn from(source: tokio::task::JoinError) -> Self {
-        Error::TokioJoin { source }
     }
 }
 

@@ -24,7 +24,7 @@ class GeoEngineExceptionTests(unittest.TestCase):
 
     def test_reads_problem_details(self):
         problem = problem_details(400, "unknown-band", "Unknown band", "Operator error", ["Unknown band 'nir'"])
-        problem["operatorPath"] = "source"
+        problem["operatorPath"] = "[0, 1]"
         exception = GeoEngineException.from_http_response(400, ge_json(problem), reason="Bad Request")
 
         self.assertEqual(exception.type, "https://geoengine.io/errors/unknown-band")
@@ -35,10 +35,16 @@ class GeoEngineExceptionTests(unittest.TestCase):
         self.assertEqual(exception.causes, ["Unknown band 'nir'"])
         self.assertFalse(exception.retryable)
         self.assertEqual(exception.request_id, REQUEST_ID)
-        self.assertEqual(exception.operator_path, "source")
+        self.assertEqual(exception.operator_path, "[0, 1]")
         self.assertEqual(
             str(exception),
-            f"Unknown band: Operator error\nCaused by: Unknown band 'nir'\nOperator: source\nRequest id: {REQUEST_ID}",
+            f"Unknown band: Operator error\nCaused by: Unknown band 'nir'\nOperator: [0, 1]\nRequest id: {REQUEST_ID}",
+        )
+        self.assertEqual(
+            repr(exception),
+            "GeoEngineException(type='https://geoengine.io/errors/unknown-band', status=400, title='Unknown band', "
+            "detail='Operator error', causes=[\"Unknown band 'nir'\"], operator_path='[0, 1]', "
+            f"request_id='{REQUEST_ID}')",
         )
 
     def test_internal_error_shows_the_request_id(self):
@@ -107,6 +113,14 @@ class GeoEngineExceptionTests(unittest.TestCase):
         self.assertEqual(
             str(api_exception), f"Unknown band: Operator error\nCaused by: Unknown band 'nir'\nRequest id: {REQUEST_ID}"
         )
+
+        problem["operatorPath"] = "[0, 1]"
+        api_exception = geoengine_api_client.ApiException(status=400, reason="Bad Request", body=ge_json(problem))
+        self.assertEqual(
+            str(api_exception),
+            f"Unknown band: Operator error\nCaused by: Unknown band 'nir'\nOperator: [0, 1]\nRequest id: {REQUEST_ID}",
+        )
+        self.assertEqual(str(api_exception), str(GeoEngineException(api_exception)))
 
         proxy_exception = geoengine_api_client.ApiException(status=502, reason="Bad Gateway", body=PROXY_HTML)
         self.assertIn("(502)", str(proxy_exception))

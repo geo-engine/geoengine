@@ -92,7 +92,10 @@ pub struct ProblemDetails {
     /// Report it to the administrator to find the request in the server log.
     pub request_id: Uuid,
     /// The path of the operator in the processing graph that failed, if the error occurred in
-    /// one.
+    /// one: the indices of the sources on the way from the root operator, e.g. `[0, 1]` for the
+    /// second source of the first source of the root operator, and `[]` for the root operator.
+    /// It always refers to the submitted processing graph, so it is missing if the error occurred
+    /// in an operator that the server added to it or in a graph that the server optimized.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub operator_path: Option<String>,
 }

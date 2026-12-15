@@ -1,8 +1,12 @@
 use futures::stream::BoxStream;
 use futures::{Future, FutureExt, StreamExt, future::BoxFuture};
 use geoengine_datatypes::primitives::QueryRectangle;
+use geoengine_error::ClassifiedError;
 use rayon::ThreadPool;
+use snafu::Snafu;
+use std::pin::Pin;
 use std::sync::Arc;
+use std::task::{Context, Poll};
 use tokio::runtime::Handle;
 use tokio::task::{JoinError, JoinHandle};
 use tokio_util::task::AbortOnDropHandle;
@@ -94,16 +98,92 @@ where
     items.chain(task_error).boxed()
 }
 
+/// The error of a query task that did not deliver its result; the boundary logs it, and
+/// [`SpawnedTaskError::TaskPanicked`] keeps the panic message.
 fn join_error(error: JoinError) -> error::Error {
-    // the `Display` of a panicked task's error carries the panic message
-    tracing::error!("query task failed: {error}");
-    error.into()
+    SpawnedTaskError::of_join_error(error).into()
+}
+
+/// Why a task did not deliver its result.
+#[derive(Debug, Snafu, ClassifiedError)]
+#[classify(strict)]
+#[snafu(visibility(pub(crate)), context(suffix(false)))]
+pub enum SpawnedTaskError {
+    /// The task panicked. `message` is the panic message if the panic payload is a string.
+    #[snafu(display(
+        "The task panicked{}",
+        message.as_ref().map_or_default(|message| format!(": {message}"))
+    ))]
+    #[classify(internal)]
+    TaskPanicked { message: Option<String> },
+
+    /// The task was aborted, or the runtime shut down before the task finished.
+    #[snafu(display("The task was cancelled"))]
+    #[classify(cancelled)]
+    TaskCancelled,
+}
+
+impl SpawnedTaskError {
+    /// The error of a task that did not deliver its result, with the panic message if it
+    /// panicked with a string.
+    pub fn of_join_error(error: JoinError) -> Self {
+        match error.try_into_panic() {
+            Ok(payload) => Self::TaskPanicked {
+                message: payload
+                    .downcast_ref::<&'static str>()
+                    .map(|message| (*message).to_string())
+                    .or_else(|| payload.downcast_ref::<String>().cloned()),
+            },
+            Err(_cancelled) => Self::TaskCancelled,
+        }
+    }
+}
+
+/// A blocking task of [`spawn_blocking`] or [`spawn_blocking_with_thread_pool`].
+///
+/// It resolves to the result of the task, or to a [`SpawnedTaskError`] if the task panicked or was
+/// cancelled.
+/// Like a [`JoinHandle`], dropping it detaches the task, which runs to its end;
+/// [`BlockingTask::abort`] and [`BlockingTask::into_join_handle`] give the control of the
+/// [`JoinHandle`].
+#[derive(Debug)]
+pub struct BlockingTask<R> {
+    handle: JoinHandle<R>,
+}
+
+impl<R> BlockingTask<R> {
+    /// Aborts the task if it has not started yet; a running blocking task cannot be aborted
+    /// (see [`JoinHandle::abort`]).
+    pub fn abort(&self) {
+        self.handle.abort();
+    }
+
+    /// Whether the task has finished.
+    pub fn is_finished(&self) -> bool {
+        self.handle.is_finished()
+    }
+
+    /// The [`JoinHandle`] of the task, e.g. to put it into a `JoinSet` or an
+    /// `AbortOnDropHandle`.
+    pub fn into_join_handle(self) -> JoinHandle<R> {
+        self.handle
+    }
+}
+
+impl<R> Future for BlockingTask<R> {
+    type Output = Result<R, SpawnedTaskError>;
+
+    fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+        Pin::new(&mut self.handle)
+            .poll(cx)
+            .map(|result| result.map_err(SpawnedTaskError::of_join_error))
+    }
 }
 
 /// A wrapper around `tokio::task::spawn_blocking` that wraps the
 /// function into the parent `Span` from `tracing`.
 #[inline]
-pub fn spawn_blocking<F, R>(f: F) -> JoinHandle<R>
+pub fn spawn_blocking<F, R>(f: F) -> BlockingTask<R>
 where
     F: FnOnce() -> R + Send + 'static,
     R: Send + 'static,
@@ -111,18 +191,20 @@ where
     // `or_current`: without TRACE, the span is disabled and spans in `f` would lose their parent
     let current_span = span!(Level::TRACE, "spawn_blocking").or_current();
 
-    tokio::task::spawn_blocking(move || {
-        let _entered_span = current_span.enter();
+    BlockingTask {
+        handle: tokio::task::spawn_blocking(move || {
+            let _entered_span = current_span.enter();
 
-        f()
-    })
+            f()
+        }),
+    }
 }
 
 /// A wrapper around `tokio::task::spawn_blocking` that wraps the
 /// function into the parent `Span` from `tracing`.
 /// Additionally, it installs a Rayon thread pool.
 #[inline]
-pub fn spawn_blocking_with_thread_pool<F, R>(thread_pool: Arc<ThreadPool>, f: F) -> JoinHandle<R>
+pub fn spawn_blocking_with_thread_pool<F, R>(thread_pool: Arc<ThreadPool>, f: F) -> BlockingTask<R>
 where
     F: FnOnce() -> R + Send + 'static,
     R: Send + 'static,
@@ -130,13 +212,15 @@ where
     // `or_current`: without TRACE, the span is disabled and spans in `f` would lose their parent
     let current_span = span!(Level::TRACE, "spawn_blocking_with_thread_pool").or_current();
 
-    tokio::task::spawn_blocking(move || {
-        thread_pool.install(move || {
-            let _entered_span = current_span.enter();
+    BlockingTask {
+        handle: tokio::task::spawn_blocking(move || {
+            thread_pool.install(move || {
+                let _entered_span = current_span.enter();
 
-            f()
-        })
-    })
+                f()
+            })
+        }),
+    }
 }
 
 /// A wrapper around `tokio::task::spawn` that wraps the
@@ -375,7 +459,86 @@ mod tests {
         assert!(matches!(items.first(), Some(Ok(0))));
         assert!(matches!(
             items.get(1),
-            Some(Err(error::Error::TokioJoin { .. }))
+            Some(Err(error::Error::SpawnedTask {
+                source: SpawnedTaskError::TaskPanicked { .. }
+            }))
         ));
+    }
+
+    #[tokio::test]
+    async fn it_keeps_the_message_of_a_panicked_blocking_task() {
+        let error = spawn_blocking(|| -> () { panic!("broken tile") })
+            .await
+            .expect_err("the task should panic");
+
+        assert!(
+            matches!(&error, SpawnedTaskError::TaskPanicked { message: Some(message) } if message == "broken tile"),
+            "{error:?}"
+        );
+        assert_eq!(error.to_string(), "The task panicked: broken tile");
+        assert_eq!(error.kind(), geoengine_error::ErrorKind::Internal);
+    }
+
+    #[tokio::test]
+    async fn it_keeps_a_formatted_panic_message() {
+        let band = 3;
+        let error = spawn_blocking_with_thread_pool(
+            crate::util::create_rayon_thread_pool(1),
+            move || -> () { panic!("band {band} is broken") },
+        )
+        .await
+        .expect_err("the task should panic");
+
+        assert!(
+            matches!(&error, SpawnedTaskError::TaskPanicked { message: Some(message) } if message == "band 3 is broken"),
+            "{error:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn it_has_no_message_for_a_panic_without_a_string() {
+        let error = spawn_blocking(|| std::panic::panic_any(42))
+            .await
+            .expect_err("the task should panic");
+
+        assert!(
+            matches!(error, SpawnedTaskError::TaskPanicked { message: None }),
+            "{error:?}"
+        );
+        assert_eq!(error.to_string(), "The task panicked");
+    }
+
+    #[test]
+    fn it_reports_a_cancelled_task_as_cancelled() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .max_blocking_threads(1)
+            .build()
+            .unwrap();
+
+        let error = runtime.block_on(async {
+            let (started_sender, started) = tokio::sync::oneshot::channel();
+            let (release, released) = std::sync::mpsc::channel::<()>();
+            // occupies the only blocking thread, so that the next task cannot start
+            let occupying = spawn_blocking(move || {
+                started_sender.send(()).ok();
+                released.recv().ok();
+            });
+            started.await.unwrap();
+
+            // a blocking task can only be aborted before it starts
+            let waiting = spawn_blocking(|| ());
+            waiting.abort();
+
+            release.send(()).unwrap();
+            occupying.await.unwrap();
+            waiting.await.expect_err("the task should be cancelled")
+        });
+
+        assert!(
+            matches!(error, SpawnedTaskError::TaskCancelled),
+            "{error:?}"
+        );
+        assert_eq!(error.kind(), geoengine_error::ErrorKind::Cancelled);
+        assert!(!error.is_transient());
     }
 }

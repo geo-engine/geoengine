@@ -180,7 +180,7 @@ mod tests {
     use actix_http::header;
     use actix_web_httpauth::headers::authorization::Bearer;
     use futures::{channel::oneshot, lock::Mutex};
-    use geoengine_error::ErrorSource;
+    use geoengine_error::ClassifiedErrorSource;
     use serde_json::json;
     use std::{pin::Pin, sync::Arc};
     use tokio_postgres::NoTls;
@@ -216,7 +216,10 @@ mod tests {
 
     #[async_trait::async_trait]
     impl<C: TaskContext + 'static> Task<C> for NopTask {
-        async fn run(&self, _ctx: C) -> Result<Box<dyn TaskStatusInfo>, Box<dyn ErrorSource>> {
+        async fn run(
+            &self,
+            _ctx: C,
+        ) -> Result<Box<dyn TaskStatusInfo>, Box<dyn ClassifiedErrorSource>> {
             let mut complete_rx_lock = self.complete_rx.lock().await;
             let pinned_receiver: Pin<&mut oneshot::Receiver<()>> = Pin::new(&mut complete_rx_lock);
 
@@ -225,7 +228,7 @@ mod tests {
             Ok("completed".to_string().boxed())
         }
 
-        async fn cleanup_on_error(&self, _ctx: C) -> Result<(), Box<dyn ErrorSource>> {
+        async fn cleanup_on_error(&self, _ctx: C) -> Result<(), Box<dyn ClassifiedErrorSource>> {
             let mut complete_rx_lock = self.complete_rx.lock().await;
             let pinned_receiver: Pin<&mut oneshot::Receiver<()>> = Pin::new(&mut complete_rx_lock);
 
@@ -281,13 +284,16 @@ mod tests {
 
     #[async_trait::async_trait]
     impl<T: TaskManager<C>, C: TaskContext + 'static> Task<C> for TaskTree<T, C> {
-        async fn run(&self, _ctx: C) -> Result<Box<dyn TaskStatusInfo>, Box<dyn ErrorSource>> {
+        async fn run(
+            &self,
+            _ctx: C,
+        ) -> Result<Box<dyn TaskStatusInfo>, Box<dyn ClassifiedErrorSource>> {
             for subtask in self.subtasks.lock().await.drain(..) {
                 let subtask_id = self
                     .task_manager
                     .schedule_task(subtask, None)
                     .await
-                    .map_err(ErrorSource::boxed)?;
+                    .map_err(ClassifiedErrorSource::boxed_classified)?;
                 self.subtask_ids.lock().await.push(subtask_id);
             }
 
@@ -299,7 +305,7 @@ mod tests {
             Ok("completed".to_string().boxed())
         }
 
-        async fn cleanup_on_error(&self, _ctx: C) -> Result<(), Box<dyn ErrorSource>> {
+        async fn cleanup_on_error(&self, _ctx: C) -> Result<(), Box<dyn ClassifiedErrorSource>> {
             Ok(())
         }
 
@@ -322,25 +328,47 @@ mod tests {
 
     struct FailingTaskWithFailingCleanup;
 
-    #[derive(Debug)]
-    struct FailingTaskWithFailingCleanupError;
+    #[derive(Debug, snafu::Snafu, geoengine_error::ClassifiedError)]
+    enum FailingTaskWithFailingCleanupError {
+        #[snafu(display("The input of the task is invalid"))]
+        #[classify(invalid_input, caused_by)]
+        Run { source: FailingTaskCause },
 
-    impl std::fmt::Display for FailingTaskWithFailingCleanupError {
-        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-            write!(f, "FailingTaskWithFailingCleanupError")
-        }
+        #[snafu(display("Could not remove /srv/geoengine/secret"))]
+        #[classify(internal)]
+        CleanUp,
     }
 
-    impl std::error::Error for FailingTaskWithFailingCleanupError {}
+    #[derive(Debug, snafu::Snafu, geoengine_error::ClassifiedError)]
+    enum FailingTaskCause {
+        #[snafu(display("Expression error"))]
+        #[classify(label)]
+        Expression { source: FailingTaskExpressionError },
+    }
+
+    #[derive(Debug, snafu::Snafu, geoengine_error::ClassifiedError)]
+    enum FailingTaskExpressionError {
+        #[snafu(display("The variable `B` is not defined"))]
+        #[classify(invalid_input)]
+        UndefinedVariable,
+    }
 
     #[async_trait::async_trait]
     impl<C: TaskContext + 'static> Task<C> for FailingTaskWithFailingCleanup {
-        async fn run(&self, _ctx: C) -> Result<Box<dyn TaskStatusInfo>, Box<dyn ErrorSource>> {
-            Err(Box::new(FailingTaskWithFailingCleanupError))
+        async fn run(
+            &self,
+            _ctx: C,
+        ) -> Result<Box<dyn TaskStatusInfo>, Box<dyn ClassifiedErrorSource>> {
+            Err(FailingTaskWithFailingCleanupError::Run {
+                source: FailingTaskCause::Expression {
+                    source: FailingTaskExpressionError::UndefinedVariable,
+                },
+            }
+            .boxed_classified())
         }
 
-        async fn cleanup_on_error(&self, _ctx: C) -> Result<(), Box<dyn ErrorSource>> {
-            Err(Box::new(FailingTaskWithFailingCleanupError))
+        async fn cleanup_on_error(&self, _ctx: C) -> Result<(), Box<dyn ClassifiedErrorSource>> {
+            Err(FailingTaskWithFailingCleanupError::CleanUp.boxed_classified())
         }
 
         fn task_type(&self) -> &'static str {
@@ -849,14 +877,17 @@ mod tests {
 
         wait_for_task_to_finish(tasks.clone(), task_id).await;
 
-        // 3. check results
+        // 3. check results: the public levels without the label, and no internal message
 
         assert_eq!(
             serde_json::to_value(tasks.get_task_status(task_id).await.unwrap()).unwrap(),
             json!({
                 "status": "failed",
-                "error": "FailingTaskWithFailingCleanupError",
-                "cleanUp": {"status": "failed", "error": "FailingTaskWithFailingCleanupError"}
+                "error": "The input of the task is invalid: The variable `B` is not defined",
+                "cleanUp": {
+                    "status": "failed",
+                    "error": "An internal error occurred. Please report the task id to the administrator."
+                }
             })
         );
     }

@@ -19,6 +19,9 @@ use tokio::{
     sync::mpsc::{Receiver, Sender, error::TrySendError},
     task::JoinHandle,
 };
+use uuid::Uuid;
+
+use crate::util::problem::{Problem, PublicMessage, ReportableId, log_request_error};
 
 type ByteStream = BoxStream<'static, StreamResult>;
 type StreamResult = Result<Vec<u8>>;
@@ -148,13 +151,23 @@ impl WebsocketStreamTask {
     }
 }
 
+/// The maximum length of the reason of a close frame in bytes: a control frame has at most 125
+/// bytes of payload, two of which are the close code (RFC 6455, section 5.5).
+const MAX_CLOSE_REASON_BYTES: usize = 123;
+
+/// The marker of a close reason that was cut to [`MAX_CLOSE_REASON_BYTES`].
+const CUT_CLOSE_REASON_MARKER: &str = "…";
+
 /// Sends the result of a stream to the websocket session.
 ///
 /// Return `Some` if the tile was sent successfully, `None` if the stream ended,
-///
+/// e.g. because of an error: the WebSocket is the boundary of the request that opened it, so the
+/// error is logged here, with the id of that request, and the close reason tells the client what
+/// went wrong with the same visibility as an error response ([`close_reason_of_error`]).
 pub async fn send_websocket_message(
     tile: Option<StreamResult>,
     mut ctx: actix_ws::Session,
+    request_id: Uuid,
 ) -> Option<()> {
     match tile {
         Some(Ok(bytes)) => {
@@ -186,12 +199,9 @@ pub async fn send_websocket_message(
         }
         Some(Err(e)) => {
             // on error, send the error and close the connection
-            ctx.close(Some(CloseReason {
-                code: CloseCode::Error,
-                description: Some(e.to_string()),
-            }))
-            .await
-            .ok()?;
+            ctx.close(Some(close_reason_of_error(&e, request_id)))
+                .await
+                .ok()?;
             return None;
         }
         None => {
@@ -207,6 +217,62 @@ pub async fn send_websocket_message(
     }
 
     Some(())
+}
+
+/// The close reason of a stream that failed with `error`, after logging the error.
+///
+/// Its description is the public part of the problem of the error ([`Problem::public_message`]),
+/// cut to the length that a close frame allows.
+/// A close frame has no other place for the request id, so the description starts with it if the
+/// user is asked to report it, and cutting never removes it ([`cut_close_reason`]).
+fn close_reason_of_error(error: &crate::error::Error, request_id: Uuid) -> CloseReason {
+    let problem = Problem::from_error(error);
+    log_request_error(&problem, request_id);
+
+    CloseReason {
+        code: CloseCode::Error,
+        description: Some(cut_close_reason(
+            &problem.public_message_parts(ReportableId::RequestIdInMessage(request_id)),
+        )),
+    }
+}
+
+/// Renders `message` in at most [`MAX_CLOSE_REASON_BYTES`] bytes.
+///
+/// If it is too long, its text (detail and causes) is cut and the request id at its start and the
+/// operator path at its end are kept.
+/// Only if they alone leave no room for the text, the text is left out and the operator path is
+/// cut.
+fn cut_close_reason(message: &PublicMessage) -> String {
+    let reason = message.to_string();
+    if reason.len() <= MAX_CLOSE_REASON_BYTES {
+        return reason;
+    }
+
+    let prefix = message.prefix();
+    let suffix = message.suffix();
+    match MAX_CLOSE_REASON_BYTES.checked_sub(prefix.len() + suffix.len()) {
+        Some(text_bytes) if text_bytes > CUT_CLOSE_REASON_MARKER.len() => {
+            format!("{prefix}{}{suffix}", cut_at_end(&message.text, text_bytes))
+        }
+        _ => cut_at_end(
+            &format!("{prefix}{CUT_CLOSE_REASON_MARKER}{suffix}"),
+            MAX_CLOSE_REASON_BYTES,
+        ),
+    }
+}
+
+/// Cuts `text` at a character boundary to at most `max_bytes` bytes, marking the cut with
+/// [`CUT_CLOSE_REASON_MARKER`].
+fn cut_at_end(text: &str, max_bytes: usize) -> String {
+    if text.len() <= max_bytes {
+        return text.to_string();
+    }
+    let mut end = max_bytes.saturating_sub(CUT_CLOSE_REASON_MARKER.len());
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}{CUT_CLOSE_REASON_MARKER}", &text[..end])
 }
 
 pub async fn handle_websocket_message(
@@ -228,4 +294,164 @@ pub async fn handle_websocket_message(
     }
 
     Some(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use geoengine_operators::engine::{OperatorContext, OperatorPhase};
+
+    #[test]
+    fn it_closes_with_the_public_message_of_the_error_and_its_operator() {
+        let error = crate::error::Error::Operator {
+            source: geoengine_operators::error::Error::InvalidBandCount {
+                expected: 1,
+                found: 2,
+            }
+            .in_operator(|| OperatorContext {
+                operator: "GdalSource",
+                path: ProcessingGraphOperatorPath::from([0].as_slice()),
+                phase: OperatorPhase::Query,
+            }),
+        };
+
+        let reason = close_reason_of_error(&error, Uuid::nil());
+
+        assert_eq!(reason.code, CloseCode::Error);
+        assert_eq!(
+            reason.description.as_deref(),
+            Some("Invalid band count. Expected 1, found 2 (operator `[0]`)")
+        );
+    }
+
+    #[test]
+    fn it_hides_the_message_of_an_internal_error_in_the_close_reason_but_names_the_request_id() {
+        let error = crate::error::Error::Operator {
+            source: geoengine_operators::error::Error::NotYetImplemented.in_operator(|| {
+                OperatorContext {
+                    operator: "GdalSource",
+                    path: ProcessingGraphOperatorPath::from([0].as_slice()),
+                    phase: OperatorPhase::Query,
+                }
+            }),
+        };
+        let request_id = Uuid::new_v4();
+
+        let reason = close_reason_of_error(&error, request_id);
+
+        let description = reason.description.unwrap_or_default();
+        assert_eq!(
+            description,
+            format!(
+                "Request id {request_id}: Internal error. Please report this id. \
+                 (operator `[0]`)"
+            )
+        );
+        assert!(
+            description.len() <= MAX_CLOSE_REASON_BYTES,
+            "the close reason fits entirely: {} bytes",
+            description.len()
+        );
+    }
+
+    #[test]
+    fn it_never_cuts_the_request_id_out_of_the_close_reason() {
+        let error = crate::error::Error::Operator {
+            source: geoengine_operators::error::Error::NotYetImplemented.in_operator(|| {
+                OperatorContext {
+                    operator: "GdalSource",
+                    path: ProcessingGraphOperatorPath::from([0, 1, 2, 3, 4, 5, 6, 7].as_slice()),
+                    phase: OperatorPhase::Query,
+                }
+            }),
+        };
+        let request_id = Uuid::new_v4();
+
+        let description = close_reason_of_error(&error, request_id)
+            .description
+            .unwrap_or_default();
+
+        assert!(
+            description.len() <= MAX_CLOSE_REASON_BYTES,
+            "{} bytes",
+            description.len()
+        );
+        assert!(
+            description.starts_with(&format!("Request id {request_id}: ")),
+            "{description}"
+        );
+        assert!(
+            description.ends_with(&format!(
+                "{CUT_CLOSE_REASON_MARKER} (operator `[0, 1, 2, 3, 4, 5, 6, 7]`)"
+            )),
+            "{description}"
+        );
+    }
+
+    fn message(request_id: Option<Uuid>, text: &str, operator_path: Option<&str>) -> PublicMessage {
+        PublicMessage {
+            request_id,
+            text: text.to_string(),
+            operator_path: operator_path.map(ToString::to_string),
+        }
+    }
+
+    #[test]
+    fn it_cuts_a_long_close_reason_at_a_character_boundary() {
+        assert_eq!(cut_close_reason(&message(None, "short", None)), "short");
+
+        let exact = "a".repeat(MAX_CLOSE_REASON_BYTES);
+        assert_eq!(cut_close_reason(&message(None, &exact, None)), exact);
+
+        let cut = cut_close_reason(&message(None, &"ä".repeat(MAX_CLOSE_REASON_BYTES), None));
+        assert!(cut.len() <= MAX_CLOSE_REASON_BYTES, "{} bytes", cut.len());
+        assert!(cut.ends_with(CUT_CLOSE_REASON_MARKER));
+        assert_eq!(
+            cut.trim_end_matches(CUT_CLOSE_REASON_MARKER),
+            "ä".repeat((MAX_CLOSE_REASON_BYTES - CUT_CLOSE_REASON_MARKER.len()) / 2)
+        );
+    }
+
+    #[test]
+    fn it_cuts_the_text_of_a_long_close_reason_but_keeps_the_request_id_and_the_operator() {
+        let request_id = Uuid::new_v4();
+        let prefix = format!("Request id {request_id}: ");
+        let suffix = " (operator `[0, 1]`)";
+
+        for request_id in [None, Some(request_id)] {
+            let cut = cut_close_reason(&message(
+                request_id,
+                &"ä".repeat(MAX_CLOSE_REASON_BYTES),
+                Some("[0, 1]"),
+            ));
+
+            assert!(cut.len() <= MAX_CLOSE_REASON_BYTES, "{} bytes", cut.len());
+            assert!(
+                cut.ends_with(&format!("ä{CUT_CLOSE_REASON_MARKER}{suffix}")),
+                "{cut}"
+            );
+            assert_eq!(cut.starts_with(&prefix), request_id.is_some(), "{cut}");
+        }
+    }
+
+    #[test]
+    fn it_cuts_the_operator_path_only_if_it_leaves_no_room_for_the_text() {
+        let request_id = Uuid::new_v4();
+        let operator_path = format!("[{}]", vec!["1"; MAX_CLOSE_REASON_BYTES].join(", "));
+
+        let cut = cut_close_reason(&message(
+            Some(request_id),
+            "Internal error. Please report this id.",
+            Some(&operator_path),
+        ));
+
+        assert!(cut.len() <= MAX_CLOSE_REASON_BYTES, "{} bytes", cut.len());
+        assert!(
+            cut.starts_with(&format!(
+                "Request id {request_id}: {CUT_CLOSE_REASON_MARKER} (operator `[1, 1"
+            )),
+            "{cut}"
+        );
+        assert!(cut.ends_with(CUT_CLOSE_REASON_MARKER), "{cut}");
+    }
 }

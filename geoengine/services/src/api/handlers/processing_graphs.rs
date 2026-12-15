@@ -739,6 +739,7 @@ async fn raster_stream_websocket<C: ApplicationContext>(
         Ok((response, session, msg_stream)) => (response, session, msg_stream),
         Err(e) => return Ok(e.error_response()),
     };
+    let request_id = crate::util::problem::request_id(&request);
 
     actix_web::rt::spawn(async move {
         loop {
@@ -748,7 +749,7 @@ async fn raster_stream_websocket<C: ApplicationContext>(
                 }
 
                 tile = stream_task.receive_tile() => {
-                    send_websocket_message(tile, session.clone()).await
+                    send_websocket_message(tile, session.clone(), request_id).await
                 }
 
                 else => {
@@ -841,6 +842,7 @@ async fn vector_stream_websocket<C: ApplicationContext>(
         Ok((response, session, msg_stream)) => (response, session, msg_stream),
         Err(e) => return Ok(e.error_response()),
     };
+    let request_id = crate::util::problem::request_id(&request);
 
     actix_web::rt::spawn(async move {
         loop {
@@ -850,7 +852,7 @@ async fn vector_stream_websocket<C: ApplicationContext>(
                 }
 
                 tile = stream_task.receive_tile() => {
-                    send_websocket_message(tile, session.clone()).await
+                    send_websocket_message(tile, session.clone(), request_id).await
                 }
 
                 else => {
@@ -1766,6 +1768,57 @@ mod tests {
             "Invalid operator type: expected Vector found Raster",
         )
         .await;
+    }
+
+    #[ge_context::test]
+    async fn it_names_the_operator_whose_expression_has_an_undefined_variable(
+        app_ctx: PostgresContext<NoTls>,
+    ) {
+        let (_, dataset_name) = add_ndvi_to_datasets(&app_ctx).await;
+        let session = app_ctx.create_anonymous_session().await.unwrap();
+
+        let processing_graph = json!({
+          "type": "Raster",
+          "operator": {
+            "type": "RasterTypeConversion",
+            "params": {
+              "outputDataType": "F32"
+            },
+            "sources": {
+              "raster": {
+                "type": "Expression",
+                "params": {
+                  "expression": "A + B",
+                  "outputType": "F32",
+                  "outputBand": null,
+                  "mapNoData": false
+                },
+                "sources": {
+                  "raster": {
+                    "type": "GdalSource",
+                    "params": {
+                      "data": dataset_name.to_string()
+                    }
+                  }
+                }
+              }
+            }
+          }
+        });
+
+        let req = test::TestRequest::post()
+            .uri("/processingGraphs")
+            .append_header((header::AUTHORIZATION, Bearer::new(session.id().to_string())))
+            .append_header((header::CONTENT_TYPE, mime::APPLICATION_JSON))
+            .set_payload(processing_graph.to_string());
+        let res = send_test_request(req, app_ctx).await;
+
+        let problem = ProblemDetails::read(res, 400, "expression-parser-error").await;
+        assert_eq!(problem.operator_path.as_deref(), Some("[0]"));
+        assert_eq!(
+            problem.detail,
+            "The variable `B` was not defined. Available variables: `ndvi`"
+        );
     }
 
     fn test_download_all_metadata_zip_tiling_spec() -> TilingSpecification {

@@ -16,8 +16,10 @@ pub enum RasterExpressionError {
     Parser { source: ExpressionParserError },
 
     #[snafu(display("Could not execute parsing task"), context(false))]
-    #[classify(internal)]
-    ParserTask { source: tokio::task::JoinError },
+    #[classify(wrapping)]
+    ParserTask {
+        source: crate::util::SpawnedTaskError,
+    },
 
     #[snafu(display("{}", source), context(false))]
     #[classify(wrapping)]
@@ -64,8 +66,10 @@ pub enum VectorExpressionError {
     Parsing { source: ExpressionParserError },
 
     #[snafu(display("Could not execute parsing task"), context(false))]
-    #[classify(internal)]
-    ParsingTask { source: tokio::task::JoinError },
+    #[classify(wrapping)]
+    ParsingTask {
+        source: crate::util::SpawnedTaskError,
+    },
 
     #[snafu(display("{}", source), context(false))]
     #[classify(wrapping)]
@@ -105,8 +109,10 @@ pub enum LinkExpressionError {
     Compilation { source: ExpressionExecutionError },
 
     #[snafu(display("Could not execute compilation task"), context(false))]
-    #[classify(internal)]
-    Task { source: tokio::task::JoinError },
+    #[classify(wrapping)]
+    Task {
+        source: crate::util::SpawnedTaskError,
+    },
 
     #[snafu(display("Could not wait for a free compilation slot"), context(false))]
     #[classify(internal)]

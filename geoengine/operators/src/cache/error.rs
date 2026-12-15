@@ -45,11 +45,15 @@ pub enum CacheError {
     #[classify(internal)]
     SharedReadFailed,
     #[snafu(display("Could not run compression task"))]
-    #[classify(internal)]
-    CouldNotRunCompressionTask { source: tokio::task::JoinError },
+    #[classify(wrapping)]
+    CouldNotRunCompressionTask {
+        source: crate::util::SpawnedTaskError,
+    },
     #[snafu(display("Could not run decompression task"))]
-    #[classify(internal)]
-    CouldNotRunDecompressionTask { source: tokio::task::JoinError },
+    #[classify(wrapping)]
+    CouldNotRunDecompressionTask {
+        source: crate::util::SpawnedTaskError,
+    },
     #[snafu(display("Could not convert Arrow element to bytes"))]
     #[classify(internal)]
     CouldNotWriteElementToBytes { source: arrow::error::ArrowError },
@@ -62,7 +66,11 @@ pub enum CacheError {
     #[snafu(display("The wrapped operator did not produce a tile for the requested query"))]
     #[classify(internal)]
     SourceProducedNoTile,
-    #[snafu(display("Could not resolve the time query needed to look up the cache: {message}"))]
-    #[classify(internal)]
-    TimeQueryFailed { message: String },
+    /// The time query failed; its error is shared by the error items of all tiles of the time
+    /// step, and keeps its context, e.g. the operator that failed.
+    #[snafu(display("Could not resolve the time query needed to look up the cache"))]
+    #[classify(wrapping)]
+    TimeQueryFailed {
+        source: std::sync::Arc<crate::error::Error>,
+    },
 }

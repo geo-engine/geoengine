@@ -424,7 +424,7 @@ mod tests {
             operator
                 .typed()
                 .initialize(ProcessingGraphOperatorPath::initialize_root(), &MockExecutionContext::test_default())
-                .await,
+                .await.map_err(error::Error::without_operator_context),
             Err(error::Error::ColumnDoesNotExist { column }) if column == "foo"
         ));
     }

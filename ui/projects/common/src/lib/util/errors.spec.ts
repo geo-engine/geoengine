@@ -12,7 +12,7 @@ const unknownBand: ProblemDetails = {
     causes: ['Unknown band nir'],
     retryable: false,
     requestId: REQUEST_ID,
-    operatorPath: 'source',
+    operatorPath: '[0, 1]',
 };
 
 const internal: ProblemDetails = {
@@ -45,7 +45,7 @@ describe('GeoEngineError.from', () => {
         expect(error.causes).toEqual(['Unknown band nir']);
         expect(error.requestId).toBe(REQUEST_ID);
         expect(error.retryable).toBe(false);
-        expect(error.operatorPath).toBe('source');
+        expect(error.operatorPath).toBe('[0, 1]');
         expect(error.response).toEqual({status: 400, statusText: 'Bad Request'});
         expect(error.status).toBe(400);
     });

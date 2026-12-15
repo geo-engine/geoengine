@@ -1,15 +1,50 @@
 use std::fmt::{Display, Formatter};
 
 /// A path to an operator within an operator graph (processing graph).
+///
+/// It knows the [`OperatorGraph`] it refers to, so that only paths of the submitted processing
+/// graph are shown to users.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct ProcessingGraphOperatorPath {
     id: Vec<u8>,
+    graph: OperatorGraph,
+}
+
+/// The processing graph that a [`ProcessingGraphOperatorPath`] refers to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum OperatorGraph {
+    /// The processing graph as it was submitted, e.g. registered by a user, whose paths users
+    /// can follow in the graph they sent.
+    Submitted,
+    /// A graph that the server derived from the submitted one, e.g. optimized for a resolution,
+    /// or an operator that the server injected around it, e.g. a reprojection to the requested
+    /// spatial reference.
+    /// Its paths do not refer to the operators of the submitted graph.
+    Derived,
 }
 
 impl ProcessingGraphOperatorPath {
-    /// Creates a new root path.    
+    /// Creates the root path of a submitted processing graph.
     pub fn initialize_root() -> Self {
-        Self { id: Vec::new() }
+        Self {
+            id: Vec::new(),
+            graph: OperatorGraph::Submitted,
+        }
+    }
+
+    /// Creates the root path of a graph that the server derived from a submitted processing
+    /// graph ([`OperatorGraph::Derived`]), e.g. after an optimization, or of an operator that it
+    /// injected around one.
+    pub fn initialize_derived_root() -> Self {
+        Self {
+            id: Vec::new(),
+            graph: OperatorGraph::Derived,
+        }
+    }
+
+    /// The processing graph that the path refers to.
+    pub fn graph(&self) -> OperatorGraph {
+        self.graph
     }
 
     /// returns the inner Vec<u8> of the path
@@ -22,7 +57,10 @@ impl ProcessingGraphOperatorPath {
     pub fn clone_and_extend(&self, suffix: &[u8]) -> Self {
         let mut id = self.id.clone();
         id.extend(suffix);
-        Self { id }
+        Self {
+            id,
+            graph: self.graph,
+        }
     }
 
     /// clone the path and append the given suffix
@@ -30,7 +68,10 @@ impl ProcessingGraphOperatorPath {
     pub fn clone_and_append(&self, suffix: u8) -> Self {
         let mut id = self.id.clone();
         id.push(suffix);
-        Self { id }
+        Self {
+            id,
+            graph: self.graph,
+        }
     }
 
     /// checks if the path starts with the given prefix
@@ -50,9 +91,13 @@ impl AsRef<[u8]> for ProcessingGraphOperatorPath {
     }
 }
 
+/// The path of a submitted processing graph with the indices `id`.
 impl From<&[u8]> for ProcessingGraphOperatorPath {
     fn from(id: &[u8]) -> Self {
-        Self { id: id.to_vec() }
+        Self {
+            id: id.to_vec(),
+            graph: OperatorGraph::Submitted,
+        }
     }
 }
 
@@ -87,5 +132,17 @@ mod tests {
 
         let path = path.clone_and_extend(&[2, 3]);
         assert_eq!(path.to_string(), "[1, 2, 3]");
+        assert_eq!(path.graph(), OperatorGraph::Submitted);
+    }
+
+    #[test]
+    fn it_keeps_the_graph_in_the_paths_of_the_sources() {
+        let path = ProcessingGraphOperatorPath::initialize_derived_root()
+            .clone_and_append(0)
+            .clone_and_extend(&[1]);
+
+        assert_eq!(path.graph(), OperatorGraph::Derived);
+        assert_eq!(path.to_string(), "[0, 1]");
+        assert_ne!(path, ProcessingGraphOperatorPath::from([0, 1].as_slice()));
     }
 }

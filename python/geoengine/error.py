@@ -137,7 +137,8 @@ class GeoEngineException(Exception):
     def __repr__(self) -> str:
         return (
             f"GeoEngineException(type={self.type!r}, status={self.status!r}, title={self.title!r}, "
-            f"detail={self.detail!r}, causes={self.causes!r}, request_id={self.request_id!r})"
+            f"detail={self.detail!r}, causes={self.causes!r}, operator_path={self.operator_path!r}, "
+            f"request_id={self.request_id!r})"
         )
 
 

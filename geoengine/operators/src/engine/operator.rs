@@ -7,9 +7,9 @@ use async_trait::async_trait;
 use geoengine_datatypes::{dataset::NamedData, primitives::SpatialResolution, util::ByteSize};
 
 use super::{
-    CreateSpan, ExecutionContext, PlotResultDescriptor, ProcessingGraphOperatorPath,
-    RasterResultDescriptor, TypedPlotOperator, TypedPlotQueryProcessor, TypedRasterOperator,
-    TypedVectorOperator, VectorResultDescriptor,
+    CreateSpan, ErrorContextOperator, ExecutionContext, OperatorContext, PlotResultDescriptor,
+    ProcessingGraphOperatorPath, RasterResultDescriptor, TypedPlotOperator,
+    TypedPlotQueryProcessor, TypedRasterOperator, TypedVectorOperator, VectorResultDescriptor,
     query_processor::{TypedRasterQueryProcessor, TypedVectorQueryProcessor},
 };
 
@@ -26,7 +26,9 @@ pub trait OperatorData {
 
 /// Common methods for `RasterOperator`s
 #[async_trait]
-pub trait RasterOperator: OperatorData + Send + Sync + std::fmt::Debug + 'static {
+pub trait RasterOperator:
+    OperatorData + OperatorName + Send + Sync + std::fmt::Debug + 'static
+{
     /// Internal initialization logic of the operator
     async fn _initialize(
         self: Box<Self>,
@@ -38,6 +40,9 @@ pub trait RasterOperator: OperatorData + Send + Sync + std::fmt::Debug + 'static
     ///
     /// This method should not be overriden because it handles wrapping the operator using the
     /// execution context. Instead, `_initialize` should be implemented.
+    /// It adds the [`OperatorContext`] to the errors of the operator, also to those of its query
+    /// processors, and marks the errors of the wrappers of the execution context as such
+    /// ([`ErrorContextOperator::wrap_raster_operator`]).
     async fn initialize(
         self: Box<Self>,
         path: ProcessingGraphOperatorPath,
@@ -45,9 +50,19 @@ pub trait RasterOperator: OperatorData + Send + Sync + std::fmt::Debug + 'static
     ) -> Result<Box<dyn InitializedRasterOperator>> {
         let span = self.span();
         #[allow(clippy::used_underscore_items)] // TODO: maybe rename?
-        let op = self._initialize(path.clone(), context).await?;
-
-        Ok(context.wrap_initialized_raster_operator(op, span))
+        let op = self
+            ._initialize(path.clone(), context)
+            .await
+            .map_err(|error| {
+                error.in_operator(|| OperatorContext::of_initialization(Self::TYPE_NAME, &path))
+            })?;
+        Ok(ErrorContextOperator::wrap_raster_operator(
+            op,
+            Self::TYPE_NAME,
+            path,
+            span,
+            context,
+        ))
     }
 
     /// Convert the operator into a `TypedRasterOperator`
@@ -63,13 +78,16 @@ pub trait RasterOperator: OperatorData + Send + Sync + std::fmt::Debug + 'static
 
 /// Common methods for `VectorOperator`s
 #[async_trait]
-pub trait VectorOperator: OperatorData + Send + Sync + std::fmt::Debug + 'static {
+pub trait VectorOperator:
+    OperatorData + OperatorName + Send + Sync + std::fmt::Debug + 'static
+{
     async fn _initialize(
         self: Box<Self>,
         path: ProcessingGraphOperatorPath,
         context: &dyn ExecutionContext,
     ) -> Result<Box<dyn InitializedVectorOperator>>;
 
+    /// Initialize the operator, like [`RasterOperator::initialize`].
     #[allow(clippy::used_underscore_items)]
     async fn initialize(
         self: Box<Self>,
@@ -77,8 +95,19 @@ pub trait VectorOperator: OperatorData + Send + Sync + std::fmt::Debug + 'static
         context: &dyn ExecutionContext,
     ) -> Result<Box<dyn InitializedVectorOperator>> {
         let span = self.span();
-        let op = self._initialize(path.clone(), context).await?;
-        Ok(context.wrap_initialized_vector_operator(op, span))
+        let op = self
+            ._initialize(path.clone(), context)
+            .await
+            .map_err(|error| {
+                error.in_operator(|| OperatorContext::of_initialization(Self::TYPE_NAME, &path))
+            })?;
+        Ok(ErrorContextOperator::wrap_vector_operator(
+            op,
+            Self::TYPE_NAME,
+            path,
+            span,
+            context,
+        ))
     }
 
     /// Convert the operator into a `TypedVectorOperator`
@@ -94,13 +123,16 @@ pub trait VectorOperator: OperatorData + Send + Sync + std::fmt::Debug + 'static
 
 /// Common methods for `PlotOperator`s
 #[async_trait]
-pub trait PlotOperator: OperatorData + Send + Sync + std::fmt::Debug + 'static {
+pub trait PlotOperator:
+    OperatorData + OperatorName + Send + Sync + std::fmt::Debug + 'static
+{
     async fn _initialize(
         self: Box<Self>,
         path: ProcessingGraphOperatorPath,
         context: &dyn ExecutionContext,
     ) -> Result<Box<dyn InitializedPlotOperator>>;
 
+    /// Initialize the operator, like [`RasterOperator::initialize`].
     async fn initialize(
         self: Box<Self>,
         path: ProcessingGraphOperatorPath,
@@ -108,8 +140,19 @@ pub trait PlotOperator: OperatorData + Send + Sync + std::fmt::Debug + 'static {
     ) -> Result<Box<dyn InitializedPlotOperator>> {
         let span = self.span();
         #[allow(clippy::used_underscore_items)] // TODO: maybe rename?
-        let op = self._initialize(path.clone(), context).await?;
-        Ok(context.wrap_initialized_plot_operator(op, span))
+        let op = self
+            ._initialize(path.clone(), context)
+            .await
+            .map_err(|error| {
+                error.in_operator(|| OperatorContext::of_initialization(Self::TYPE_NAME, &path))
+            })?;
+        Ok(ErrorContextOperator::wrap_plot_operator(
+            op,
+            Self::TYPE_NAME,
+            path,
+            span,
+            context,
+        ))
     }
 
     /// Convert the operator into a `TypedPlotOperator`
@@ -175,8 +218,12 @@ pub trait InitializedRasterOperator: Send + Sync {
         let optimized = self
             .optimize(resolution)
             .context(crate::error::Optimization)?;
+        // the optimized graph is not the submitted one, so its paths must not be shown to users
         optimized
-            .initialize(ProcessingGraphOperatorPath::initialize_root(), exe_ctx)
+            .initialize(
+                ProcessingGraphOperatorPath::initialize_derived_root(),
+                exe_ctx,
+            )
             .await
     }
 }

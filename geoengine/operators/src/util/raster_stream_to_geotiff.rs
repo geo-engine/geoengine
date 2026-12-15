@@ -1,5 +1,4 @@
 use crate::engine::{BoxRasterQueryProcessor, QueryProcessor, QueryProcessorExt};
-use crate::error;
 use crate::source::{
     FileNotFoundHandling, GdalDatasetGeoTransform, GdalDatasetParameters,
     GdalLoadingInfoTemporalSlice, GdalSourceTimePlaceholder, TimeReference,
@@ -10,8 +9,8 @@ use crate::{
     error::Error,
 };
 use async_trait::async_trait;
+use futures::StreamExt;
 use futures::future::BoxFuture;
-use futures::{StreamExt, TryFutureExt};
 use gdal::raster::{Buffer, GdalType, RasterBand, RasterCreationOptions};
 use gdal::{Dataset, DriverManager, Metadata};
 use geoengine_datatypes::primitives::{
@@ -584,8 +583,7 @@ where
                 dataset_holder
                     .dataset_writer
                     .finish_dataset(intermediate_dataset)
-            })
-            .map_err(|e| error::Error::TokioJoin { source: e });
+            });
 
             written.await??;
 

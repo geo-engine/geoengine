@@ -445,7 +445,15 @@ where
 /// For a boxed field that can hold errors of a higher crate, which the crate of the field cannot
 /// name for [`recover_classified`], e.g. a database error of `services` in an error of
 /// `operators`: `source: Box<dyn ClassifiedErrorSource>` keeps it classified.
-pub trait ClassifiedErrorSource: ClassifiedError + crate::ErrorSource {}
+pub trait ClassifiedErrorSource: ClassifiedError + crate::ErrorSource {
+    /// Boxes the error for a `Box<dyn ClassifiedErrorSource>`, e.g. in `map_err`.
+    fn boxed_classified(self) -> Box<dyn ClassifiedErrorSource>
+    where
+        Self: Sized + 'static,
+    {
+        Box::new(self)
+    }
+}
 
 impl<T> ClassifiedErrorSource for T where T: ClassifiedError + crate::ErrorSource {}
 
@@ -596,9 +604,33 @@ pub trait ClassifiedError: std::error::Error {
     fn visibility(&self) -> Visibility {
         self.classification().visibility()
     }
+
+    /// This level as [`Any`](std::any::Any), so that a consumer that knows its type can read
+    /// what the classification does not carry, e.g. the operator of a processing graph in which
+    /// the error occurred (see `levels_of_type` of `dyn ClassifiedError`).
+    ///
+    /// The derive implements it for types without generic parameters; it is `None` otherwise.
+    fn as_any(&self) -> Option<&dyn std::any::Any> {
+        None
+    }
 }
 
 impl dyn ClassifiedError + '_ {
+    /// The levels of the classified chain of this error, this level first, via
+    /// [`ClassifiedError::classified_source`].
+    pub fn levels(&self) -> impl Iterator<Item = &dyn ClassifiedError> {
+        let first: &dyn ClassifiedError = self;
+        std::iter::successors(Some(first), |level| level.classified_source())
+    }
+
+    /// The levels of the classified chain of this error that are of type `T`, the outermost
+    /// first, e.g. to find the innermost level that carries a context of its own.
+    /// It finds the levels of the types that implement [`ClassifiedError::as_any`].
+    pub fn levels_of_type<T: 'static>(&self) -> impl Iterator<Item = &T> {
+        self.levels()
+            .filter_map(|level| level.as_any().and_then(<dyn std::any::Any>::downcast_ref))
+    }
+
     /// The level that decides the classification of this error: the first level of the
     /// classified chain that is not [wrapping](ErrorLevel::wrapping), i.e. this level itself
     /// unless it only delegates to its source.
