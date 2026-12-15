@@ -10,6 +10,8 @@ graph before it computes the result. The stored graph never changes.
 from __future__ import annotations
 
 import json
+import math
+import numbers
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
@@ -17,6 +19,7 @@ from enum import StrEnum
 from typing import Any, cast
 
 import geoengine_api_client as geoc
+import numpy as np
 
 from geoengine.error import InputException, TypeException
 
@@ -49,11 +52,26 @@ def _check_parameter_name(name: str) -> None:
 
 
 def _check_parameter_value(name: str, value: Any) -> ParameterValue:
-    if not isinstance(value, int | float | str | bool):
-        raise TypeException(
-            f"Invalid value for parameter `{name}`: expected int, float, str or bool, got {type(value).__name__}"
-        )
-    return value
+    """
+    Check a parameter value and normalize it to a plain Python `bool`, `str`, `int` or `float`.
+
+    NumPy scalars are accepted. Raises an `InputException` for a non-finite number and a
+    `TypeException` for a value of another type.
+    """
+    if isinstance(value, bool | np.bool_):  # before the numbers, since `bool` is an `int`
+        return bool(value)
+    if isinstance(value, str):
+        return str(value)
+    if isinstance(value, numbers.Integral):
+        return int(value)
+    if isinstance(value, numbers.Real):
+        number = float(value)
+        if not math.isfinite(number):
+            raise InputException(f"Invalid value for parameter `{name}`: {number} is not a finite number")
+        return number
+    raise TypeException(
+        f"Invalid value for parameter `{name}`: expected int, float, str or bool, got {type(value).__name__}"
+    )
 
 
 @dataclass(frozen=True)
