@@ -14,7 +14,12 @@ export interface BasemapAttributionData {
  */
 @Component({
     selector: 'geoengine-basemap-attribution',
-    templateUrl: './basemap-attribution.component.html',
+    template: `
+        <geoengine-dialog-header>Attribution of {{ data.name }}</geoengine-dialog-header>
+        <mat-dialog-content>
+            <p [innerHTML]="attribution"></p>
+        </mat-dialog-content>
+    `,
     changeDetection: ChangeDetectionStrategy.OnPush,
     imports: [DialogHeaderComponent, MatDialogContent],
 })
