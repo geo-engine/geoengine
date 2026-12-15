@@ -14,6 +14,9 @@ use serde::{Deserialize, Serialize};
 pub struct TypedRasterOperator {
     #[serde(rename = "operator")]
     pub operator: Box<models::RasterOperator>,
+    /// The parameters of the graph. Each one names the paths in this graph that a binding sets.
+    #[serde(rename = "parameters", skip_serializing_if = "Option::is_none")]
+    pub parameters: Option<Vec<models::ProcessingGraphParameter>>,
     #[serde(rename = "type")]
     pub r#type: Type,
 }
@@ -22,6 +25,7 @@ impl TypedRasterOperator {
     pub fn new(operator: models::RasterOperator, r#type: Type) -> TypedRasterOperator {
         TypedRasterOperator {
             operator: Box::new(operator),
+            parameters: None,
             r#type,
         }
     }

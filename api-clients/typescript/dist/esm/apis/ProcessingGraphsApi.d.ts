@@ -201,10 +201,12 @@ export declare class ProcessingGraphsApi extends runtime.BaseAPI {
      */
     registerProcessingGraphHandlerRequestOpts(requestParameters: RegisterProcessingGraphHandlerRequest): Promise<runtime.RequestOpts>;
     /**
+     * The graph may declare `parameters`. Each one names JSON Pointers (`targets`) into this graph; the values there are the defaults. The declarations are validated on registration.
      * Registers a new processing graph.
      */
     registerProcessingGraphHandlerRaw(requestParameters: RegisterProcessingGraphHandlerRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<IdResponse>>;
     /**
+     * The graph may declare `parameters`. Each one names JSON Pointers (`targets`) into this graph; the values there are the defaults. The declarations are validated on registration.
      * Registers a new processing graph.
      */
     registerProcessingGraphHandler(requestParameters: RegisterProcessingGraphHandlerRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<IdResponse>;

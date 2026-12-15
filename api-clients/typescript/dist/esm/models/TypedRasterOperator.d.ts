@@ -9,6 +9,7 @@
  * Do not edit the class manually.
  */
 import type { RasterOperator } from './RasterOperator';
+import type { ProcessingGraphParameter } from './ProcessingGraphParameter';
 /**
  *
  * @export
@@ -19,6 +20,10 @@ export interface TypedRasterOperator {
      *
      */
     operator: RasterOperator;
+    /**
+     * The parameters of the graph. Each one names the paths in this graph that a binding sets.
+     */
+    parameters?: Array<ProcessingGraphParameter>;
     /**
      *
      */

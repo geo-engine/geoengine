@@ -19,6 +19,7 @@ exports.TypedVectorOperatorFromJSONTyped = TypedVectorOperatorFromJSONTyped;
 exports.TypedVectorOperatorToJSON = TypedVectorOperatorToJSON;
 exports.TypedVectorOperatorToJSONTyped = TypedVectorOperatorToJSONTyped;
 const VectorOperator_1 = require("./VectorOperator");
+const ProcessingGraphParameter_1 = require("./ProcessingGraphParameter");
 /**
  * @export
  */
@@ -46,6 +47,7 @@ function TypedVectorOperatorFromJSONTyped(json, ignoreDiscriminator) {
     }
     return {
         'operator': (0, VectorOperator_1.VectorOperatorFromJSON)(json['operator']),
+        'parameters': json['parameters'] == null ? undefined : (json['parameters'].map(ProcessingGraphParameter_1.ProcessingGraphParameterFromJSON)),
         'type': json['type'],
     };
 }
@@ -58,6 +60,7 @@ function TypedVectorOperatorToJSONTyped(value, ignoreDiscriminator = false) {
     }
     return {
         'operator': (0, VectorOperator_1.VectorOperatorToJSON)(value['operator']),
+        'parameters': value['parameters'] == null ? undefined : (value['parameters'].map(ProcessingGraphParameter_1.ProcessingGraphParameterToJSON)),
         'type': value['type'],
     };
 }

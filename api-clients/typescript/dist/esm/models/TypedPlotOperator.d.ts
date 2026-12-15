@@ -9,6 +9,7 @@
  * Do not edit the class manually.
  */
 import type { PlotOperator } from './PlotOperator';
+import type { ProcessingGraphParameter } from './ProcessingGraphParameter';
 /**
  *
  * @export
@@ -19,6 +20,10 @@ export interface TypedPlotOperator {
      *
      */
     operator: PlotOperator;
+    /**
+     * The parameters of the graph. Each one names the paths in this graph that a binding sets.
+     */
+    parameters?: Array<ProcessingGraphParameter>;
     /**
      *
      */

@@ -17,9 +17,10 @@ import pprint
 import re  # noqa: F401
 import json
 
-from pydantic import BaseModel, ConfigDict, StrictStr, field_validator
-from typing import Any, ClassVar, Dict, List
+from pydantic import BaseModel, ConfigDict, Field, StrictStr, field_validator
+from typing import Any, ClassVar, Dict, List, Optional
 from geoengine_api_client.models.plot_operator import PlotOperator
+from geoengine_api_client.models.processing_graph_parameter import ProcessingGraphParameter
 from typing import Optional, Set
 from typing_extensions import Self
 from pydantic_core import to_jsonable_python
@@ -29,8 +30,9 @@ class TypedPlotOperator(BaseModel):
     TypedPlotOperator
     """ # noqa: E501
     operator: PlotOperator
+    parameters: Optional[List[ProcessingGraphParameter]] = Field(default=None, description="The parameters of the graph. Each one names the paths in this graph that a binding sets.")
     type: StrictStr
-    __properties: ClassVar[List[str]] = ["operator", "type"]
+    __properties: ClassVar[List[str]] = ["operator", "parameters", "type"]
 
     @field_validator('type')
     def type_validate_enum(cls, value):
@@ -81,6 +83,12 @@ class TypedPlotOperator(BaseModel):
         # override the default output from pydantic by calling `to_dict()` of operator
         if self.operator:
             _dict['operator'] = self.operator.to_dict()
+        # override the default output from pydantic by calling `to_dict()` of each item in parameters (list)
+        _items = []
+        if self.parameters:
+            for _item_parameters in self.parameters:
+                _items.append(_item_parameters.to_dict() if _item_parameters is not None else None)
+            _dict['parameters'] = _items
         return _dict
 
     @classmethod
@@ -94,6 +102,7 @@ class TypedPlotOperator(BaseModel):
 
         _obj = cls.model_validate({
             "operator": PlotOperator.from_dict(obj["operator"]) if obj.get("operator") is not None else None,
+            "parameters": [ProcessingGraphParameter.from_dict(_item) for _item in obj["parameters"]] if obj.get("parameters") is not None else None,
             "type": obj.get("type")
         })
         return _obj

@@ -18,7 +18,6 @@ def file_modifications() -> Generator[tuple[Path, FileModifier], None, None]:
     yield Path("models/RasterOperator.ts"), raster_operator_ts
     yield Path("models/VectorOperator.ts"), vector_operator_ts
     yield Path("models/LayerUpdate.ts"), layer_update_ts
-    yield Path("models/TypedOperator.ts"), typed_operator_ts
     yield Path("models/HistogramBounds.ts"), histogram_bounds_ts
     yield Path("models/AttributeSelectionNames.ts"), attribute_selection_names_ts
     yield Path("runtime.ts"), runtime_ts
@@ -71,27 +70,6 @@ def one_of_instance_of_ts(file_contents: list[str], type_name: str) -> Generator
         """)
     yield f"{INDENT}return {checks};\n"
     yield "}\n"
-
-
-def typed_operator_ts(file_contents: list[str]) -> Generator[str, None, None]:
-    """Modify the TypedOperator.ts file."""
-    for line in file_contents:
-        yield line
-
-    new_lines = dedent("""\
-                       
-        /**
-        * Check if a given object implements the TypedOperator interface.
-        */
-        export function instanceOfTypedOperator(value: object): value is TypedOperator {
-            return instanceOfTypedPlotOperator(value)
-                || instanceOfTypedRasterOperator(value)
-                || instanceOfTypedVectorOperator(value);
-        }
-    """).splitlines(keepends=True)
-
-    for line in new_lines:
-        yield line
 
 
 def runtime_ts(file_contents: list[str]) -> Generator[str, None, None]:

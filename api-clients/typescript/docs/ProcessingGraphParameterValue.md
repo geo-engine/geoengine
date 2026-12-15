@@ -1,25 +1,21 @@
 
-# TypedOperator
+# ProcessingGraphParameterValue
 
-Operator outputs are distinguished by their data type. There are `raster`, `vector` and `plot` operators.
+A scalar value of a processing graph parameter.
 
 ## Properties
 
 Name | Type
 ------------ | -------------
-`operator` | [PlotOperator](PlotOperator.md)
-`type` | string
 
 ## Example
 
 ```typescript
-import type { TypedOperator } from '@geoengine/api-client'
+import type { ProcessingGraphParameterValue } from '@geoengine/api-client'
 
 // TODO: Update the object below with actual values
 const example = {
-  "operator": null,
-  "type": null,
-} satisfies TypedOperator
+} satisfies ProcessingGraphParameterValue
 
 console.log(example)
 
@@ -28,7 +24,7 @@ const exampleJSON: string = JSON.stringify(example)
 console.log(exampleJSON)
 
 // Parse the JSON string back to an object
-const exampleParsed = JSON.parse(exampleJSON) as TypedOperator
+const exampleParsed = JSON.parse(exampleJSON) as ProcessingGraphParameterValue
 console.log(exampleParsed)
 ```
 

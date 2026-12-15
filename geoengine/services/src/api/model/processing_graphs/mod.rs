@@ -200,8 +200,11 @@ impl TryFrom<&ServicesProcessingGraph> for ProcessingGraph {
     }
 }
 
-/// Operator outputs are distinguished by their data type.
+/// A root operator, distinguished by its output data type.
 /// There are `raster`, `vector` and `plot` operators.
+///
+/// This is not part of the OpenAPI spec: clients use [`ProcessingGraph`], which has the same
+/// variant titles and additionally carries the parameter declarations.
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq, ToSchema)]
 #[schema(no_recursion)]
 #[serde(tag = "type", content = "operator")]
@@ -383,7 +386,6 @@ impl TryFrom<TypedOperator> for OperatorsTypedOperator {
     ProcessingGraphParameterType,
     ProcessingGraphParameterValue,
     RasterOperator,
-    TypedOperator,
     VectorOperator,
     // Source
     GdalSource,
