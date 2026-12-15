@@ -4,6 +4,7 @@
 Post-processing of generated code.
 """
 
+import sys
 from pathlib import Path
 from collections.abc import Generator
 from textwrap import dedent, indent
@@ -11,6 +12,11 @@ from util import FileModifier, modify_files
 
 INDENT = "    "
 HALF_INDENT = "  "
+
+RUST_DIR = Path("rust")
+APIS_DIR = Path("src/apis")
+# the free-form query object `bindings` as one query parameter, see `exploded_query_object_rs`
+BINDINGS_QUERY = '("bindings",'
 
 
 def file_modifications() -> Generator[tuple[Path, FileModifier], None, None]:
@@ -23,24 +29,36 @@ def file_modifications() -> Generator[tuple[Path, FileModifier], None, None]:
     # also has `param.*` bindings, see `exploded_query_object_rs`
     yield Path("src/apis/ogcwfs_api.rs"), ogcwfs_api_rs
     yield Path("src/models/spatial_partition2_d.rs"), spatial_partition2_d_rs
-    # APIs with `param.*` bindings of processing graph parameters
-    for api in [
-        "ogcapi_api.rs",
-        "plots_api.rs",
-        "processing_graphs_api.rs",
-        "ogcwms_api.rs",
-        "ogcwcs_api.rs",
-    ]:
-        yield Path("src/apis") / api, exploded_query_object_rs
+    # all other APIs with `param.*` bindings of processing graph parameters
+    for api in sorted((RUST_DIR / APIS_DIR).glob("*_api.rs")):
+        if api.name == "ogcwfs_api.rs":
+            continue
+        if BINDINGS_QUERY in api.read_text(encoding="utf-8"):
+            yield APIS_DIR / api.name, exploded_query_object_rs
 
 
 def main():
     """Main function to perform file modifications."""
     modify_files(
         file_modifications(),
-        Path("rust"),
-        Path("rust/diffs"),
+        RUST_DIR,
+        RUST_DIR / "diffs",
     )
+    check_no_unpatched_bindings()
+
+
+def check_no_unpatched_bindings():
+    """Fail if any API still serializes `bindings` as one JSON query parameter."""
+    unpatched = [
+        str(api)
+        for api in sorted((RUST_DIR / APIS_DIR).glob("*.rs"))
+        if BINDINGS_QUERY in api.read_text(encoding="utf-8")
+    ]
+    if unpatched:
+        sys.exit(
+            "The `bindings` query parameter is not exploded into `param.*` in: "
+            + ", ".join(unpatched)
+        )
 
 
 def spatial_resolution_rs(file_contents: list[str]) -> Generator[str, None, None]:
