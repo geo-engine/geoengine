@@ -1,7 +1,9 @@
 use crate::api::model::processing_graphs::ProcessingGraphId;
 use crate::{
     api::ogc::{
-        util::{OgcProtocol, OgcQueryExtractor, capabilities_href_prefix, ogc_endpoint_url},
+        util::{
+            OgcProtocol, OgcQueryExtractor, capabilities_href_prefix, ogc_endpoint_url, xml_escape,
+        },
         wcs::request::{DescribeCoverage, GetCapabilities, GetCoverage, WcsVersion},
     },
     config::{self},
@@ -360,7 +362,8 @@ async fn wcs_describe_coverage<C: ApplicationContext>(
         bbox_ll_1 = bbox_ll_1,
         bbox_ur_0 = bbox_ur_0,
         bbox_ur_1 = bbox_ur_1,
-        band_name = band_0.name,
+        // a binding can choose the name
+        band_name = xml_escape(&band_0.name),
         pixel_size_y = -pixel_size_y, // TODO: use the "real" sign in the resolution?
         pixel_size_x = pixel_size_x
     );

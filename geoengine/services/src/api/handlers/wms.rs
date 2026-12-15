@@ -6,7 +6,9 @@ use crate::{
             responses::ErrorResponse,
         },
         ogc::{
-            util::{OgcProtocol, OgcQueryExtractor, capabilities_href, ogc_endpoint_url},
+            util::{
+                OgcProtocol, OgcQueryExtractor, capabilities_href, ogc_endpoint_url, xml_escape,
+            },
             wms::request::{
                 GetCapabilities, GetFeatureInfo, GetLegendGraphic, GetMap, GetMapExceptionFormat,
                 GetStyles,
@@ -448,6 +450,9 @@ fn handle_wms_error(
 
     match exception_format {
         GetMapExceptionFormat::Xml => {
+            // the message can repeat names and values of the request, e.g. of bindings
+            let error = xml_escape(&error.to_string());
+            // the leading newline is kept: the Python library detects exceptions by it
             let body = format!(
                 r#"
 <?xml version="1.0" encoding="UTF-8"?>
@@ -1266,7 +1271,7 @@ mod tests {
 <?xml version="1.0" encoding="UTF-8"?>
     <ServiceExceptionReport version="1.3.0" xmlns="http://www.opengis.net/ogc" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://www.opengis.net/ogc https://cdc.dwd.de/geoserver/schemas/wms/1.3.0/exceptions_1_3_0.xsd">
     <ServiceException>
-        Spatial reference system 'EPSG:432' is unknown
+        Spatial reference system &apos;EPSG:432&apos; is unknown
     </ServiceException>
 </ServiceExceptionReport>"#
         );

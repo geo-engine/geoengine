@@ -293,6 +293,25 @@ pub fn capabilities_href_prefix(url: &Url, bindings: &Bindings) -> String {
     format!("{}&amp;", capabilities_href(url, bindings))
 }
 
+/// Escapes `text` for XML content or a (quoted) XML attribute value.
+///
+/// Use it for every value in an XML document that does not come from the server itself,
+/// e.g. error messages that repeat names or values of a request.
+pub fn xml_escape(text: &str) -> String {
+    let mut escaped = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '&' => escaped.push_str("&amp;"),
+            '<' => escaped.push_str("&lt;"),
+            '>' => escaped.push_str("&gt;"),
+            '"' => escaped.push_str("&quot;"),
+            '\'' => escaped.push_str("&apos;"),
+            c => escaped.push(c),
+        }
+    }
+    escaped
+}
+
 /// Escapes the separators of a URL-encoded query for an XML attribute.
 /// URL-encoded values contain no other characters that XML reserves.
 fn xml_escape_query(href: &str) -> String {

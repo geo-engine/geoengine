@@ -424,6 +424,36 @@ async fn it_binds_wms(app_ctx: PostgresContext<NoTls>) {
     );
 }
 
+/// WMS exceptions repeat the names of bindings, so they are escaped.
+#[ge_context::test]
+async fn it_escapes_bindings_in_wms_exceptions(app_ctx: PostgresContext<NoTls>) {
+    let graphs = register_test_graphs(&app_ctx).await;
+    let id = graphs.raster;
+    // the name `<x>&"'`
+    let get_map = format!(
+        "/wms/{id}?service=WMS&version=1.3.0&request=GetMap&layers={id}&styles=&width=100&height=100&crs=EPSG:4326&bbox=-90.0,-180.0,90.0,180.0&format=image/png&transparent=FALSE&bgcolor=0xFFFFFF&time=2014-04-01T12%3A00%3A00.000%2B00%3A00&param.%3Cx%3E%26%22%27=1"
+    );
+    let (status, content_type, body) = get(&app_ctx, graphs.session_id, &get_map).await;
+    let body = String::from_utf8(body).unwrap();
+    assert_eq!(status, 400, "{body}");
+    assert!(content_type.contains("xml"), "{content_type}");
+    assert!(body.contains("`&lt;x&gt;&amp;&quot;&apos;`"), "{body}");
+    assert!(!body.contains("<x>"), "{body}");
+
+    // it is well-formed, and the message is the name as it was sent
+    let mut text = String::new();
+    for event in xml::ParserConfig::default().create_reader(body.trim_start().as_bytes()) {
+        match event.unwrap_or_else(|e| panic!("{e}: {body}")) {
+            xml::reader::XmlEvent::Characters(c) => text.push_str(&c),
+            xml::reader::XmlEvent::StartElement { name, .. } => {
+                assert_ne!(name.local_name, "x", "{body}");
+            }
+            _ => {}
+        }
+    }
+    assert!(text.contains("`<x>&\"'`"), "{text}");
+}
+
 #[ge_context::test]
 async fn it_binds_wfs(app_ctx: PostgresContext<NoTls>) {
     let graphs = register_test_graphs(&app_ctx).await;
