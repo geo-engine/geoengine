@@ -4,7 +4,6 @@
 //! `crate::server::app` serves them. Until the switch, the server itself still runs actix.
 
 pub mod general;
-pub mod tasks;
 pub mod ws;
 
 #[cfg(test)]
@@ -32,139 +31,127 @@ mod tests {
     #[test]
     fn it_generates_the_same_openapi_paths() {
         let actix = crate::api::apidoc::ApiDoc::openapi();
-        let spike = [
-            super::tasks::TasksApiDoc::openapi(),
-            super::ws::WsApiDoc::openapi(),
-        ];
+        let spike = super::ws::WsApiDoc::openapi();
 
-        for doc in spike {
-            for (path, item) in doc.paths.paths {
-                let actix_item = actix
-                    .paths
-                    .paths
-                    .get(&path)
-                    .expect("path should exist in actix");
-                assert_eq!(
-                    serde_json::to_value(&item).unwrap(),
-                    serde_json::to_value(actix_item).unwrap(),
-                    "{path}"
-                );
-            }
+        for (path, item) in spike.paths.paths {
+            let actix_item = actix
+                .paths
+                .paths
+                .get(&path)
+                .expect("path should exist in actix");
+            assert_eq!(
+                serde_json::to_value(&item).unwrap(),
+                serde_json::to_value(actix_item).unwrap(),
+                "{path}"
+            );
         }
     }
 
-    /// The same request for the actix app.
-    fn to_actix(req: TestRequest) -> actix_web::test::TestRequest {
-        let req = req.into_request();
-        let mut actix = actix_web::test::TestRequest::default()
-            .method(req.method().as_str().parse().unwrap())
-            .uri(&req.uri().to_string());
-        for (name, value) in req.headers() {
-            actix = actix.append_header((name.as_str(), value.as_bytes()));
-        }
-        actix
+    /// An error case of [`it_answers_errors_like_actix`]: a request and the response actix gave.
+    struct ErrorCase {
+        name: &'static str,
+        request: TestRequest,
+        status: u16,
+        body: &'static str,
     }
 
-    async fn actix_and_axum(
-        app_ctx: &PostgresContext<NoTls>,
-        req: impl Fn() -> TestRequest,
-    ) -> ((u16, String), (u16, String)) {
-        let actix = send_test_request(to_actix(req()), app_ctx.clone()).await;
-        let actix_status = actix.status().as_u16();
-        let actix_body = read_body_string(actix).await;
-
-        let axum = send_test_request(req(), app_ctx.clone()).await;
-        let axum_status = axum.status().as_u16();
-        let axum_body = read_body_string(axum).await;
-
-        ((actix_status, actix_body), (axum_status, axum_body))
-    }
-
-    /// A named request for [`it_answers_errors_like_actix`].
-    type ErrorCase = (&'static str, Box<dyn Fn() -> TestRequest>);
-
-    /// Error responses are byte for byte the same as actix'.
+    /// Error responses are byte for byte the same as the ones of actix, recorded while both
+    /// frameworks answered the same routes.
     #[ge_context::test]
     async fn it_answers_errors_like_actix(app_ctx: PostgresContext<NoTls>) {
         let session = app_ctx.create_anonymous_session().await.unwrap();
-        let token: &'static str = Box::leak(session.id().to_string().into_boxed_str());
-        let auth = move || (header::AUTHORIZATION, Bearer::new(token));
+        let auth = (header::AUTHORIZATION, Bearer::new(session.id().to_string()));
 
-        let cases: Vec<ErrorCase> = vec![
-            (
-                "unknown route",
-                Box::new(|| TestRequest::get().uri("/doesNotExist")),
-            ),
-            (
-                "wrong method",
-                Box::new(move || TestRequest::post().uri("/tasks/list").append_header(auth())),
-            ),
-            (
-                "invalid path parameter",
-                Box::new(move || {
-                    TestRequest::get()
-                        .uri("/tasks/no-uuid/status")
-                        .append_header(auth())
-                }),
-            ),
-            (
-                "unknown task",
-                Box::new(move || {
-                    TestRequest::get()
-                        .uri("/tasks/4b5f2a9e-5c43-4a3e-9e0f-3d9b8f9f3c11/status")
-                        .append_header(auth())
-                }),
-            ),
-            (
-                "invalid query",
-                Box::new(move || {
-                    TestRequest::get()
-                        .uri("/tasks/list?limit=abc")
-                        .append_header(auth())
-                }),
-            ),
-            (
-                "invalid query values",
-                Box::new(move || {
-                    TestRequest::get()
-                        .uri("/tasks/list?offset=0&limit=100000")
-                        .append_header(auth())
-                }),
-            ),
-            (
-                "missing session",
-                Box::new(|| TestRequest::get().uri("/tasks/list")),
-            ),
-            (
-                "wrong auth scheme",
-                Box::new(|| {
-                    TestRequest::get()
-                        .uri("/tasks/list")
-                        .append_header((header::AUTHORIZATION, "Basic abc"))
-                }),
-            ),
-            (
-                "invalid session token",
-                Box::new(|| {
-                    TestRequest::get()
-                        .uri("/tasks/list")
-                        .append_header((header::AUTHORIZATION, "Bearer abc"))
-                }),
-            ),
-            (
-                "unknown session",
-                Box::new(|| {
-                    TestRequest::get().uri("/tasks/list").append_header((
-                        header::AUTHORIZATION,
-                        "Bearer 4b5f2a9e-5c43-4a3e-9e0f-3d9b8f9f3c11",
-                    ))
-                }),
-            ),
+        let cases = [
+            ErrorCase {
+                name: "unknown route",
+                request: TestRequest::get().uri("/doesNotExist"),
+                status: 404,
+                body: r#"{"error":"NotFound","message":"Not Found"}"#,
+            },
+            ErrorCase {
+                name: "wrong method",
+                request: TestRequest::post()
+                    .uri("/tasks/list")
+                    .append_header(auth.clone()),
+                status: 405,
+                body: r#"{"error":"MethodNotAllowed","message":"HTTP method not allowed."}"#,
+            },
+            ErrorCase {
+                name: "invalid path parameter",
+                request: TestRequest::get()
+                    .uri("/tasks/no-uuid/status")
+                    .append_header(auth.clone()),
+                status: 404,
+                body: r#"{"error":"NotFound","message":"Not Found"}"#,
+            },
+            ErrorCase {
+                name: "unknown task",
+                request: TestRequest::get()
+                    .uri("/tasks/4b5f2a9e-5c43-4a3e-9e0f-3d9b8f9f3c11/status")
+                    .append_header(auth.clone()),
+                status: 400,
+                body: r#"{"error":"Task","message":"TaskError: Task not found with id: 4b5f2a9e-5c43-4a3e-9e0f-3d9b8f9f3c11"}"#,
+            },
+            ErrorCase {
+                name: "invalid query",
+                request: TestRequest::get()
+                    .uri("/tasks/list?limit=abc")
+                    .append_header(auth.clone()),
+                status: 400,
+                body: r#"{"error":"UnableToParseQueryString","message":"Unable to parse query string: invalid digit found in string"}"#,
+            },
+            ErrorCase {
+                name: "invalid query values",
+                request: TestRequest::get()
+                    .uri("/tasks/list?offset=0&limit=100000")
+                    .append_header(auth.clone()),
+                status: 400,
+                body: r#"{"error":"ValidationError","message":"limit: invalid limit (too large)\n"}"#,
+            },
+            ErrorCase {
+                name: "missing session",
+                request: TestRequest::get().uri("/tasks/list"),
+                status: 401,
+                body: r#"{"error":"Unauthorized","message":"Authorization error: Header with authorization token not provided."}"#,
+            },
+            ErrorCase {
+                name: "wrong auth scheme",
+                request: TestRequest::get()
+                    .uri("/tasks/list")
+                    .append_header((header::AUTHORIZATION, "Basic abc")),
+                status: 401,
+                body: r#"{"error":"Unauthorized","message":"Authorization error: Authentication scheme must be Bearer."}"#,
+            },
+            ErrorCase {
+                name: "invalid session token",
+                request: TestRequest::get()
+                    .uri("/tasks/list")
+                    .append_header((header::AUTHORIZATION, "Bearer abc")),
+                status: 401,
+                body: r#"{"error":"Unauthorized","message":"Authorization error: Identifier does not have the right format."}"#,
+            },
+            ErrorCase {
+                name: "unknown session",
+                request: TestRequest::get().uri("/tasks/list").append_header((
+                    header::AUTHORIZATION,
+                    "Bearer 4b5f2a9e-5c43-4a3e-9e0f-3d9b8f9f3c11",
+                )),
+                status: 401,
+                body: r#"{"error":"Unauthorized","message":"Authorization error: The session id is invalid."}"#,
+            },
         ];
 
-        for (name, req) in cases {
-            let (actix, axum) = actix_and_axum(&app_ctx, req).await;
-            assert_eq!(actix, axum, "{name}");
+        for case in cases {
+            let response = send_test_request(case.request, app_ctx.clone()).await;
+            let status = response.status().as_u16();
+            let body = read_body_string(response).await;
+            assert_eq!(
+                (status, body.as_str()),
+                (case.status, case.body),
+                "{}",
+                case.name
+            );
         }
     }
 

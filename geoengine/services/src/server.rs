@@ -70,7 +70,6 @@ where
             .configure(handlers::projects::init_project_routes::<C>)
             .configure(handlers::users::init_user_routes::<C>)
             .configure(handlers::upload::init_upload_routes::<C>)
-            .configure(handlers::tasks::init_task_routes::<C>)
             .configure(handlers::wcs::init_wcs_routes::<C>)
             .configure(handlers::wfs::init_wfs_routes::<C>)
             .configure(handlers::wms::init_wms_routes::<C>)
@@ -154,7 +153,7 @@ where
     axum::Router::new()
         .merge(handlers::cache::init_cache_routes::<C>())
         .merge(handlers::spatial_references::init_spatial_reference_routes::<C>())
-        .merge(crate::axum_spike::tasks::init_task_routes::<C>())
+        .merge(handlers::tasks::init_task_routes::<C>())
         .merge(crate::axum_spike::ws::init_ws_routes::<C>())
         .route(
             "/available",
