@@ -108,6 +108,16 @@ impl ParameterType {
             Self::Boolean => "boolean",
         }
     }
+
+    /// The name of the type with its indefinite article, e.g. `an integer`.
+    pub fn with_article(self) -> &'static str {
+        match self {
+            Self::Number => "a number",
+            Self::Integer => "an integer",
+            Self::String => "a string",
+            Self::Boolean => "a boolean",
+        }
+    }
 }
 
 impl std::fmt::Display for ParameterType {

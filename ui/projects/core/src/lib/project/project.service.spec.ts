@@ -396,6 +396,28 @@ describe('test project methods in projectService', () => {
             expect(processingGraphsServiceSpy.getMetadata).toHaveBeenCalledTimes(1);
         });
 
+        it('shows a failed load of the parameters as an error of the layer, and loads them again on reload', async () => {
+            processingGraphsServiceSpy.getProcessingGraph.mockRejectedValueOnce(new Error('unavailable'));
+            processingGraphsServiceSpy.getMetadata.mockResolvedValue(metadataDict);
+            const layer = makeLayer();
+            projectService.setProject(makeProject(new Time(moment.utc('2014-04-01 12:00:00')), [layer]));
+            const state = projectService.layerState(layer.id);
+
+            await vi.waitFor(() => {
+                TestBed.tick();
+                expect(state?.status()).toBe(LoadingState.ERROR);
+            });
+            expect(state?.bindings()).toBeUndefined();
+
+            processingGraphsServiceSpy.getProcessingGraph.mockResolvedValue(REQUIRED_VALUE_GRAPH);
+            projectService.reloadLayer(layer);
+            await vi.waitFor(() => {
+                TestBed.tick();
+                expect(state?.bindings()).toEqual({value: 5});
+            });
+            expect(processingGraphsServiceSpy.getProcessingGraph).toHaveBeenCalledTimes(2);
+        });
+
         it('requests no features of a vector layer before its parameters are known', async () => {
             let resolveGraph: (graph: unknown) => void = () => undefined;
             processingGraphsServiceSpy.getProcessingGraph.mockReturnValue(new Promise((resolve) => (resolveGraph = resolve)));

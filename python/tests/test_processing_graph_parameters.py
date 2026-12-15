@@ -256,6 +256,21 @@ class ParameterDeclarationTests(unittest.TestCase):
         with self.assertRaises(ge.InputException):
             ge.ProcessingGraphParameter("name\n", "number", ["/operator/params/a"])
 
+    def test_integers_outside_the_exact_range(self) -> None:
+        limit = 2**53
+        exact = ge.ProcessingGraphParameter("a", "integer", "/x", minimum=-limit, maximum=limit, enum=[limit])
+        [parsed] = ge.ProcessingGraphParameter.from_processing_graph_dict({"parameters": [exact.to_dict()]})
+        self.assertEqual(parsed.enum, (limit,))
+
+        for kwargs in [{"minimum": limit + 1}, {"maximum": -(2**60) - 1}, {"enum": [1, 2**60 + 1]}]:
+            with self.assertRaises(ge.InputException, msg=str(kwargs)):
+                ge.ProcessingGraphParameter("a", "integer", "/x", **kwargs)  # type: ignore[arg-type]
+
+        # a large whole float from the server stays a float when read
+        graph = {"parameters": [{"name": "a", "type": "integer", "targets": ["/x"], "enum": [2.0**60]}]}
+        [large] = ge.ProcessingGraphParameter.from_processing_graph_dict(graph)
+        self.assertEqual(large.enum, (2.0**60,))
+
     def test_json_pointer_array_index(self) -> None:
         graph: dict[str, Any] = {"operator": {"params": {"a": [10, 11]}}}
         for pointer, expected in [
@@ -434,7 +449,7 @@ class BindingTests(unittest.TestCase):
             m.route(
                 "GET",
                 f"/processingGraphs/{GRAPH_ID}/metadata",
-                {"error": "ProcessingGraphParameterNotDeclared", "message": "The parameter `nope` is not declared"},
+                {"error": "UnknownParameter", "message": "The processing graph has no parameter `nope`"},
                 status=400,
             )
 
@@ -510,7 +525,7 @@ class BindingTests(unittest.TestCase):
             m.route(
                 "GET",
                 f"/plot/{GRAPH_ID}",
-                {"error": "ProcessingGraphParameterValue", "message": "invalid value"},
+                {"error": "InvalidParameterValue", "message": "invalid value"},
                 status=400,
             )
 
@@ -728,7 +743,7 @@ class BindingTests(unittest.TestCase):
             )
             m_requests.get(
                 f"http://mock-instance/wcs/{GRAPH_ID}?request=GetCoverage",
-                json={"error": "ProcessingGraphParameterValue", "message": "invalid value"},
+                json={"error": "InvalidParameterValue", "message": "invalid value"},
                 status_code=400,
             )
 
@@ -858,8 +873,9 @@ class LiveParameterTests(unittest.TestCase):
             self.assertTrue((default > 0).any())
             np.testing.assert_allclose(tripled[default > 0], default[default > 0] * 1.5, rtol=1e-6)
 
-            with self.assertRaises(ge.BadRequestException):
+            with self.assertRaises(ge.BadRequestException) as ctx:
                 graph.bind(undeclared=1)
+            self.assertEqual(json.loads(ctx.exception.body or "{}")["error"], "UnknownParameter")
 
 
 def _wcs_capabilities() -> str:

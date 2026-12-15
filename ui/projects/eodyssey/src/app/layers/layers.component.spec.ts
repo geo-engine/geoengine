@@ -5,7 +5,7 @@ import type {MatDatepicker} from '@angular/material/datepicker';
 import View from 'ol/View';
 import {beforeEach, describe, expect, it, type Mock, vi} from 'vitest';
 import type {CollectionItem} from '@geoengine/api-client';
-import {LAYER_DB_ROOT_COLLECTION_ID, LayersService, Time, TimeStepDuration} from '@geoengine/common';
+import {LAYER_DB_ROOT_COLLECTION_ID, LayersService, Time, TimeStepDuration, UserService} from '@geoengine/common';
 import {FootprintsService, MapService, MapState} from '@geoengine/core';
 import {APP_CONFIG_DEFAULTS, AppConfig} from '../app-config.service';
 import {MapStateService} from '../map-state.service';
@@ -24,6 +24,9 @@ describe('formatDate', () => {
         expect(formatDate(time, 'seconds')).toBe('05.04.2024 06:07:08');
     });
 });
+
+/** The token of the session, whose change is a login or logout */
+const sessionToken = signal<string | undefined>('session');
 
 describe('LayersComponent', () => {
     let fixture: ComponentFixture<LayersComponent>;
@@ -150,14 +153,20 @@ describe('LayersComponent', () => {
             .mockReset()
             .mockImplementation((_provider, collection) => Promise.resolve(listings[collection] ?? {items: []}));
         // no raster symbology, so no legend is loaded
-        getLayer.mockReset().mockResolvedValue({name: 'Layer', symbology: undefined});
+        getLayer.mockReset().mockResolvedValue({
+            name: 'Layer',
+            symbology: undefined,
+            processingGraph: {type: 'Raster', operator: {type: 'GdalSource', params: {data: 'layer'}}},
+        });
         registerAndGetLayerProcessingGraphId.mockReset().mockResolvedValue('workflow-id');
         getProcessingGraphIdMetadata.mockReset();
         mapView = new View({projection: 'EPSG:4326'});
+        sessionToken.set('session');
         await TestBed.configureTestingModule({
             imports: [LayersComponent],
             providers: [
                 {provide: AppConfig, useValue: APP_CONFIG_DEFAULTS},
+                {provide: UserService, useValue: {sessionToken}},
                 {
                     provide: FootprintsService,
                     useValue: {
@@ -1376,8 +1385,9 @@ describe('LayersComponent', () => {
         const element = fixture.nativeElement as HTMLElement;
         // the first preset is shown at once, with its legend
         expect(getLayer).toHaveBeenCalledWith('provider', 'vv');
-        expect(element.querySelector('.legend-error')?.textContent).toContain('Failed to load legend');
-        expect(eodysseyLayerService.mapTileLayer()).toEqual({dataConnectorId: 'provider', layerId: 'vv'});
+        // without the parameters of the layer, no tiles are requested, and the layer shows its error
+        expect(eodysseyLayerService.mapTileLayer()).toBeUndefined();
+        expect(element.querySelector('[role="alert"] .catalogue-error')?.textContent).toContain('Could not load the layer.');
 
         eodysseyLayerService.setSelectedPreset(eodysseyLayerService.currentPresets()[1].key);
         fixture.detectChanges();
@@ -1385,6 +1395,47 @@ describe('LayersComponent', () => {
         fixture.detectChanges();
         await fixture.whenStable();
         expect(getLayer).toHaveBeenLastCalledWith('provider', 'alternate');
+    });
+
+    it('loads the layers again for another session', async () => {
+        for (let i = 0; i < 3; i++) {
+            fixture.detectChanges();
+            await fixture.whenStable();
+        }
+        expect(eodysseyLayerService.mapTileLayer()).toEqual({dataConnectorId: 'provider', layerId: 'vv'});
+        await eodysseyLayerService.processingGraphId('provider', 'vv');
+
+        sessionToken.set('another session');
+        await vi.waitFor(async () => {
+            fixture.detectChanges();
+            await fixture.whenStable();
+            expect(getLayer.mock.calls.filter(([, layerId]) => layerId === 'vv')).toHaveLength(2);
+            expect(eodysseyLayerService.mapTileLayer()).toEqual({dataConnectorId: 'provider', layerId: 'vv'});
+        });
+        await eodysseyLayerService.processingGraphId('provider', 'vv');
+        expect(registerAndGetLayerProcessingGraphId.mock.calls.filter(([, layerId]) => layerId === 'vv')).toHaveLength(2);
+    });
+
+    it('loads a layer again on retry after a failed load', async () => {
+        getLayer.mockRejectedValueOnce(new Error('Layer unavailable'));
+        for (let i = 0; i < 3; i++) {
+            fixture.detectChanges();
+            await fixture.whenStable();
+        }
+        const element = fixture.nativeElement as HTMLElement;
+        expect(eodysseyLayerService.mapTileLayer()).toBeUndefined();
+        expect(eodysseyLayerService.layerFailed()).toBe(true);
+
+        element.querySelector<HTMLButtonElement>('button.retry-layer')!.click();
+        await vi.waitFor(async () => {
+            fixture.detectChanges();
+            await fixture.whenStable();
+            expect(eodysseyLayerService.mapTileLayer()).toEqual({dataConnectorId: 'provider', layerId: 'vv'});
+        });
+        fixture.detectChanges();
+        expect(eodysseyLayerService.layerFailed()).toBe(false);
+        expect(element.querySelector('button.retry-layer')).toBeNull();
+        expect(getLayer.mock.calls.filter(([, layerId]) => layerId === 'vv')).toHaveLength(2);
     });
 
     describe('parameters of the layer', () => {
@@ -1490,6 +1541,13 @@ describe('LayersComponent', () => {
             eodysseyLayerService.requestStartBindings({threshold: '300'});
             await settle();
             expect(eodysseyLayerService.selectedBindings()).toEqual({});
+            // an invalid value goes, also from the URL
+            expect(eodysseyLayerService.parameterValues()).toEqual({});
+
+            // a value for a parameter that the layer does not declare stays for the layers that declare it
+            eodysseyLayerService.requestStartBindings({threshold: 'x', other: '1'});
+            await settle();
+            expect(eodysseyLayerService.parameterValues()).toEqual({other: '1'});
         });
 
         it('loads the legend with the bindings of the layer', async () => {

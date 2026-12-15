@@ -1,4 +1,4 @@
-import {ChangeDetectionStrategy, Component, DestroyRef, computed, inject, input, linkedSignal, output} from '@angular/core';
+import {ChangeDetectionStrategy, Component, DestroyRef, computed, inject, input, linkedSignal, output, untracked} from '@angular/core';
 import {MatButtonModule} from '@angular/material/button';
 import {MatFormFieldModule} from '@angular/material/form-field';
 import {MatIconModule} from '@angular/material/icon';
@@ -50,29 +50,72 @@ export function parameterControlKind(parameter: ProcessingGraphParameter): Param
     }
 }
 
+/** How many more powers of ten `parameterStep` tries to put both ends of a range on the positions of a slider */
+const MAX_STEP_REFINEMENTS = 4;
+
 /**
  * The step of a number control: 1 for integers, and for numbers a power of ten that divides the range into about a
- * hundred steps, e.g. 0.01 for a range from 0 to 1.
+ * hundred steps, e.g. 0.01 for a range from 0 to 1. The step gets finer until the minimum and the maximum are multiples
+ * of it, so both are positions of a slider, e.g. 0.01 instead of 0.1 for a range from 0.35 to 10.
  */
 export function parameterStep(parameter: ProcessingGraphParameter): number | undefined {
     if (parameter.type === 'integer') return 1;
     if (parameter.type !== 'number') return undefined;
-    if (!isFiniteNumber(parameter.minimum) || !isFiniteNumber(parameter.maximum) || parameter.maximum <= parameter.minimum) {
+    const {minimum, maximum} = parameter;
+    if (!isFiniteNumber(minimum) || !isFiniteNumber(maximum) || maximum <= minimum) {
         return undefined;
     }
-    return Math.pow(10, Math.floor(Math.log10((parameter.maximum - parameter.minimum) / 100)));
+    const exponent = Math.floor(Math.log10((maximum - minimum) / 100));
+    for (let refinement = 0; refinement <= MAX_STEP_REFINEMENTS; refinement++) {
+        const step = Math.pow(10, exponent - refinement);
+        if (isMultipleOf(minimum, step) && isMultipleOf(maximum, step)) return step;
+    }
+    return Math.pow(10, exponent);
 }
 
-/** A number rounded to the decimals of a step, e.g. 1.05 instead of 1.0500000000000003 of a slider in steps of 0.01 */
-export function roundToStep(value: number, step: number | undefined): number {
-    if (!step || !Number.isFinite(step) || step <= 0) return value;
-    const decimals = Math.max(0, -Math.floor(Math.log10(step)));
-    return Number(value.toFixed(Math.min(decimals, 100)));
+/**
+ * The position of a slider that is closest to a value: the positions are the minimum plus a multiple of the step, and
+ * the maximum, rounded to the decimals of the minimum and the step, e.g. 0.35 and not 0.3 for a slider from 0.35 in steps
+ * of 0.1, and 1.05 instead of 1.0500000000000003. An integer slider has the integers of its range as positions.
+ */
+export function sliderPosition(value: number, parameter: ProcessingGraphParameter): number {
+    const step = parameterStep(parameter);
+    let minimum = parameter.minimum;
+    let maximum = parameter.maximum;
+    if (!step || !isFiniteNumber(minimum) || !isFiniteNumber(maximum) || !Number.isFinite(value)) return value;
+    if (parameter.type === 'integer') {
+        minimum = Math.ceil(minimum);
+        maximum = Math.floor(maximum);
+    }
+    if (value >= maximum) return maximum;
+    if (value <= minimum) return minimum;
+
+    const decimals = Math.min(Math.max(decimalsOf(minimum), decimalsOf(step)), 100);
+    const position = Number((minimum + Math.round((value - minimum) / step) * step).toFixed(decimals));
+    // the maximum is a position even if it is no multiple of the step from the minimum
+    if (position > maximum || maximum - value < Math.abs(value - position)) return maximum;
+    return Math.max(position, minimum);
+}
+
+/** Whether a number is a multiple of a step, apart from the error of floating point numbers */
+function isMultipleOf(value: number, step: number): boolean {
+    const quotient = value / step;
+    return Math.abs(quotient - Math.round(quotient)) < 1e-9;
+}
+
+/** The decimals a number needs, e.g. 2 for 0.35 and 0 for 1250 */
+function decimalsOf(value: number): number {
+    let decimals = 0;
+    while (decimals < 20 && !isMultipleOf(value, Math.pow(10, -decimals))) decimals++;
+    return decimals;
 }
 
 function isFiniteNumber(value: number | null | undefined): value is number {
     return typeof value === 'number' && Number.isFinite(value);
 }
+
+/** Numbers the instances of the component, for ids that are unique in the document */
+let nextInstance = 0;
 
 /**
  * Renders one control per parameter of a processing graph, by its type and constraints: a slider for a number with a
@@ -80,7 +123,9 @@ function isFiniteNumber(value: number | null | undefined): value is number {
  * for a string. Each one can be reset to its default.
  *
  * It emits the bindings after the input has rested for `debounceMs`, without the values that equal the defaults, and
- * only valid values: an invalid input shows its error and keeps the last valid value of its parameter.
+ * only valid values: an invalid input shows its error and keeps the last valid value of its parameter. A text field
+ * commits its text only when it loses the focus or on Enter, since every text that is typed on the way would be a new
+ * graph, e.g. an expression that is not complete yet.
  */
 @Component({
     selector: 'geoengine-processing-graph-parameters',
@@ -111,8 +156,36 @@ export class ProcessingGraphParametersComponent {
     /** The new bindings, without the values that equal the defaults */
     readonly bindingsChange = output<Bindings>();
 
-    /** The values the controls show; a new set of bindings or parameters replaces them */
-    private readonly values = linkedSignal<Record<string, ProcessingGraphParameterValue>>(() => ({...this.defaults(), ...this.bindings()}));
+    /**
+     * The names of the parameters whose values changed since the last emit. New bindings do not replace their values, since
+     * they can be the late echo of an earlier emit, e.g. while a project is saved.
+     */
+    private readonly unsent = new Set<string>();
+
+    /** The prefix of the ids of this instance, since a page can show the parameters of several graphs */
+    protected readonly idPrefix = `geoengine-parameters-${nextInstance++}`;
+
+    /**
+     * The values the controls show. New bindings or defaults replace them, apart from those of parameters with a change
+     * that is not emitted yet or that are edited, i.e. whose field holds a text as typed or an invalid one.
+     */
+    private readonly values = linkedSignal<{defaults: Bindings; bindings: Bindings}, Record<string, ProcessingGraphParameterValue>>({
+        source: () => ({defaults: this.defaults(), bindings: this.bindings()}),
+        computation: ({defaults, bindings}, previous) => {
+            const values: Record<string, ProcessingGraphParameterValue> = {...defaults, ...bindings};
+            if (!previous) return values;
+            const edited = new Set([
+                ...this.unsent,
+                ...Object.keys(untracked(this.typedTexts)),
+                ...Object.keys(untracked(this.invalidTexts)),
+            ]);
+            for (const name of edited) {
+                if (name in previous.value) values[name] = previous.value[name];
+                else delete values[name];
+            }
+            return values;
+        },
+    });
     /**
      * The texts of the fields as typed, by parameter name, until the field loses the focus. A field shows them instead of
      * the text of its value, so the text is not set anew while it is typed, e.g. `1e2` would become `100`.
@@ -121,10 +194,9 @@ export class ProcessingGraphParametersComponent {
         this.parameters();
         return {};
     });
-    /** The text of fields that is not valid, by parameter name */
+    /** The text of fields that is not valid, by parameter name; it stays while its field is edited */
     private readonly invalidTexts = linkedSignal<Record<string, {text: string; error: string}>>(() => {
         this.parameters();
-        this.bindings();
         return {};
     });
 
@@ -146,10 +218,20 @@ export class ProcessingGraphParametersComponent {
                 numberValue: typeof value === 'number' ? value : (parameter.minimum ?? 0),
                 text: typed[parameter.name] ?? invalid[parameter.name]?.text ?? (value === undefined ? '' : bindingValueToString(value)),
                 defaultValue,
-                isDefault: value === defaultValue && !invalid[parameter.name],
+                isDefault:
+                    value === defaultValue &&
+                    !invalid[parameter.name] &&
+                    (kind !== 'text' || typed[parameter.name] === undefined || typed[parameter.name] === value),
                 error: invalid[parameter.name]?.error,
-                min: parameter.minimum ?? undefined,
-                max: parameter.maximum ?? undefined,
+                // the integers of the range, also of one whose ends are no integers
+                min:
+                    isFiniteNumber(parameter.minimum) && parameter.type === 'integer'
+                        ? Math.ceil(parameter.minimum)
+                        : (parameter.minimum ?? undefined),
+                max:
+                    isFiniteNumber(parameter.maximum) && parameter.type === 'integer'
+                        ? Math.floor(parameter.maximum)
+                        : (parameter.maximum ?? undefined),
                 step: parameterStep(parameter),
                 options: (parameter._enum ?? []).map((option) => ({value: option, label: bindingValueToString(option)})),
             };
@@ -165,9 +247,9 @@ export class ProcessingGraphParametersComponent {
         inject(DestroyRef).onDestroy(() => clearTimeout(this.pendingEmit));
     }
 
-    /** Sets a value of a slider, rounded to its step */
+    /** Sets a value of a slider, at its closest position */
     protected setSliderValue(parameter: ProcessingGraphParameter, value: number): void {
-        this.setValue(parameter, roundToStep(value, parameterStep(parameter)));
+        this.setValue(parameter, sliderPosition(value, parameter));
     }
 
     /** Sets a value of a slider, select or toggle */
@@ -190,12 +272,27 @@ export class ProcessingGraphParametersComponent {
             return;
         }
         this.typedTexts.update((typed) => ({...typed, [parameter.name]: field.value}));
+        if (parameterControlKind(parameter) === 'text') {
+            // a text is committed on blur or Enter, but its error shows while it is typed
+            const error = bindingError(parameter, field.value);
+            if (error) this.setInvalid(parameter.name, field.value, error);
+            else this.clearInvalid(parameter.name);
+            return;
+        }
         this.setText(parameter, field.value);
     }
 
-    /** Shows the text of the value in a field again, once it is no longer typed in */
+    /**
+     * Shows the text of the value in a field again, once it is no longer typed in. A text field commits its text, and
+     * the bindings are emitted at once.
+     */
     protected endTyping(parameter: ProcessingGraphParameter): void {
+        const typed = this.typedTexts()[parameter.name];
         this.forgetTyped(parameter.name);
+        if (typed === undefined || parameterControlKind(parameter) !== 'text') return;
+        if (bindingError(parameter, typed)) return;
+        this.setValid(parameter.name, typed);
+        this.emitNow();
     }
 
     /** Sets the text of a number or text field, which is parsed by the type of the parameter */
@@ -240,6 +337,7 @@ export class ProcessingGraphParametersComponent {
 
     private setValid(name: string, value: ProcessingGraphParameterValue): void {
         this.clearInvalid(name);
+        this.unsent.add(name);
         this.values.update((values) => ({...values, [name]: value}));
         this.scheduleEmit();
     }
@@ -275,6 +373,7 @@ export class ProcessingGraphParametersComponent {
     private emitNow(): void {
         clearTimeout(this.pendingEmit);
         this.pendingEmit = undefined;
+        this.unsent.clear();
 
         const parameters = this.parameters();
         const values = this.values();

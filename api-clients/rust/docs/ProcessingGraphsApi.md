@@ -21,7 +21,7 @@ Method | HTTP request | Description
 > models::TaskResponse dataset_from_processing_graph_handler(id, raster_dataset_from_processing_graph)
 Create a task for creating a new dataset from the result of the processing graph given by its `id` and the dataset parameters in the request body. Returns the id of the created task
 
-The dataset is computed from the bound graph: `bindings` give the values, unbound parameters keep their defaults and every `required` parameter must be bound. If the graph has parameters, the bound graph is registered, because the dataset refers to it permanently.
+The dataset is computed from the bound graph: `bindings` give the values, unbound parameters keep their defaults and every `required` parameter must be bound. If the graph has parameters, the bound graph is registered, because the dataset refers to it permanently. Unlike queries, which report under the graph `id`, the task reports its quota under the bound graph.
 
 ### Parameters
 

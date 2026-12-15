@@ -79,7 +79,7 @@ pub enum VectorStreamWebsocketError {
 }
 
 
-/// The dataset is computed from the bound graph: `bindings` give the values, unbound parameters keep their defaults and every `required` parameter must be bound. If the graph has parameters, the bound graph is registered, because the dataset refers to it permanently.
+/// The dataset is computed from the bound graph: `bindings` give the values, unbound parameters keep their defaults and every `required` parameter must be bound. If the graph has parameters, the bound graph is registered, because the dataset refers to it permanently. Unlike queries, which report under the graph `id`, the task reports its quota under the bound graph.
 pub async fn dataset_from_processing_graph_handler(configuration: &configuration::Configuration, id: &str, raster_dataset_from_processing_graph: models::RasterDatasetFromProcessingGraph) -> Result<models::TaskResponse, Error<DatasetFromProcessingGraphHandlerError>> {
     // add a prefix to parameters to efficiently prevent name collisions
     let p_path_id = id;

@@ -10,7 +10,7 @@ import {
     ProcessingGraphParametersComponent,
     parameterControlKind,
     parameterStep,
-    roundToStep,
+    sliderPosition,
 } from './processing-graph-parameters.component';
 
 const SLIDER: ProcessingGraphParameter = {
@@ -50,12 +50,33 @@ describe('parameter controls', () => {
         expect(parameterStep(TEXT)).toBeUndefined();
     });
 
-    it('rounds to the decimals of a step', () => {
-        expect(roundToStep(1.0500000000000003, 0.01)).toBe(1.05);
-        expect(roundToStep(0.30000000000000004, 0.1)).toBe(0.3);
-        expect(roundToStep(12.6, 1)).toBe(13);
-        expect(roundToStep(1250, 100)).toBe(1250);
-        expect(roundToStep(1.23456, undefined)).toBe(1.23456);
+    it('makes the minimum and the maximum of a number slider positions of its steps', () => {
+        expect(parameterStep({...SLIDER, type: 'number', minimum: 0.35, maximum: 10})).toBe(0.01);
+        expect(parameterStep({...SLIDER, type: 'number', minimum: 0.25, maximum: 100})).toBe(0.01);
+        // no power of ten fits, so it stays at about a hundredth of the range
+        expect(parameterStep({...SLIDER, type: 'number', minimum: 1 / 3, maximum: 100})).toBe(0.1);
+    });
+
+    it('snaps a value to the closest position of a slider, from its minimum', () => {
+        const fromPoint35 = {...SLIDER, type: 'number', minimum: 0.35, maximum: 100} as const;
+        expect(sliderPosition(0.35, fromPoint35)).toBe(0.35);
+        expect(sliderPosition(0.3, fromPoint35)).toBe(0.35);
+        expect(sliderPosition(1.0500000000000003, fromPoint35)).toBe(1.05);
+        expect(sliderPosition(100, fromPoint35)).toBe(100);
+        expect(sliderPosition(120, fromPoint35)).toBe(100);
+
+        // a minimum that is no multiple of the step: the positions are 1/3 + k/10, and the maximum
+        const fromThird = {...SLIDER, type: 'number', minimum: 1 / 3, maximum: 100} as const;
+        expect(sliderPosition(1 / 3, fromThird)).toBeCloseTo(1 / 3, 12);
+        expect(sliderPosition(2.4, fromThird)).toBeCloseTo(2.4 + 1 / 30, 12);
+        expect(sliderPosition(99.99, fromThird)).toBe(100);
+        expect(sliderPosition(100, fromThird)).toBe(100);
+
+        expect(sliderPosition(0.30000000000000004, {...SLIDER, type: 'number', maximum: 1})).toBe(0.3);
+        expect(sliderPosition(12.6, SLIDER)).toBe(13);
+        expect(sliderPosition(0.2, {...SLIDER, minimum: 0.5, maximum: 9.5})).toBe(1);
+        expect(sliderPosition(9.4, {...SLIDER, minimum: 0.5, maximum: 9.5})).toBe(9);
+        expect(sliderPosition(5, NUMBER)).toBe(5);
     });
 });
 
@@ -88,6 +109,12 @@ describe('ProcessingGraphParametersComponent', () => {
         const input = parameterElement(name).querySelector('input')!;
         input.value = text;
         input.dispatchEvent(new Event('input'));
+        fixture.detectChanges();
+    }
+
+    function commit(name: string, how: 'blur' | 'enter'): void {
+        const input = parameterElement(name).querySelector('input')!;
+        input.dispatchEvent(how === 'blur' ? new Event('blur') : new KeyboardEvent('keydown', {key: 'Enter'}));
         fixture.detectChanges();
     }
 
@@ -139,6 +166,18 @@ describe('ProcessingGraphParametersComponent', () => {
         expect(parameterElement('cloud').querySelector('.slider-value')?.textContent).toBe('0.3');
     });
 
+    it('emits the minimum of a slider whose minimum is no multiple of a power of ten above its step', () => {
+        fixture.componentRef.setInput('parameters', [{...SLIDER, type: 'number', minimum: 0.35}]);
+        fixture.componentRef.setInput('defaults', {cloud: 50});
+        fixture.detectChanges();
+        const thumb = fixture.debugElement.query(By.directive(MatSliderThumb)).injector.get(MatSliderThumb);
+        thumb.valueChange.emit(0.35);
+        vi.advanceTimersByTime(300);
+
+        expect(emitted).toEqual([{cloud: 0.35}]);
+        expect(parameterElement('cloud').querySelector('.error')).toBeNull();
+    });
+
     it('emits typed numbers, selections, toggles and texts', () => {
         typeInto('factor', '2.5');
         (fixture.debugElement.query(By.directive(MatSelect)).componentInstance as MatSelect).selectionChange.emit({
@@ -147,10 +186,39 @@ describe('ProcessingGraphParametersComponent', () => {
         (fixture.debugElement.query(By.directive(MatSlideToggle)).componentInstance as MatSlideToggle).change.emit({
             checked: true,
         } as MatSlideToggleChange);
-        typeInto('expression', 'A + 1');
         vi.advanceTimersByTime(300);
+        expect(emitted).toEqual([{factor: 2.5, band: 'green', mask: true}]);
 
-        expect(emitted).toEqual([{factor: 2.5, band: 'green', mask: true, expression: 'A + 1'}]);
+        typeInto('expression', 'A + 1');
+        commit('expression', 'enter');
+        expect(emitted).toEqual([
+            {factor: 2.5, band: 'green', mask: true},
+            {factor: 2.5, band: 'green', mask: true, expression: 'A + 1'},
+        ]);
+    });
+
+    it('commits a text on blur or Enter, not while it is typed', () => {
+        typeInto('expression', 'A +');
+        vi.advanceTimersByTime(1000);
+        expect(emitted).toEqual([]);
+        expect(resetButton('expression').disabled).toBe(false);
+
+        typeInto('expression', 'A + 2');
+        commit('expression', 'blur');
+        expect(emitted).toEqual([{expression: 'A + 2'}]);
+        vi.advanceTimersByTime(300);
+        expect(emitted).toEqual([{expression: 'A + 2'}]);
+    });
+
+    it('commits a pending text together with the other changes, and shows the error of a text while it is typed', () => {
+        typeInto('factor', '2');
+        typeInto('expression', 'x'.repeat(4097));
+        expect(parameterElement('expression').textContent).toContain('Must be at most 4096 bytes long');
+        commit('expression', 'enter');
+        expect(emitted).toEqual([]);
+
+        vi.advanceTimersByTime(300);
+        expect(emitted).toEqual([{factor: 2}]);
     });
 
     it('leaves out values that equal the defaults', () => {
@@ -181,12 +249,14 @@ describe('ProcessingGraphParametersComponent', () => {
     });
 
     it('still emits the change of another field after an invalid input', () => {
-        typeInto('expression', 'B');
+        (fixture.debugElement.query(By.directive(MatSelect)).componentInstance as MatSelect).selectionChange.emit({
+            value: 'green',
+        } as MatSelectChange);
         vi.advanceTimersByTime(100);
         typeInto('factor', '-1');
         vi.advanceTimersByTime(300);
 
-        expect(emitted).toEqual([{expression: 'B'}]);
+        expect(emitted).toEqual([{band: 'green'}]);
         expect(parameterElement('factor').textContent).toContain('Must be at least 0');
     });
 
@@ -256,8 +326,58 @@ describe('ProcessingGraphParametersComponent', () => {
         expect(parameterElement('factor').textContent).not.toContain('Must be');
     });
 
+    it('keeps the edits that are not emitted yet when the echo of an earlier emit arrives', () => {
+        const thumb = fixture.debugElement.query(By.directive(MatSliderThumb)).injector.get(MatSliderThumb);
+        thumb.valueChange.emit(20);
+        vi.advanceTimersByTime(300);
+        expect(emitted).toEqual([{cloud: 20}]);
+
+        // edits while the bindings are saved
+        typeInto('factor', '3');
+        typeInto('expression', 'A + 1');
+        (fixture.debugElement.query(By.directive(MatSlideToggle)).componentInstance as MatSlideToggle).change.emit({
+            checked: true,
+        } as MatSlideToggleChange);
+        fixture.detectChanges();
+
+        // the late echo of the first emit
+        fixture.componentRef.setInput('bindings', {cloud: 20});
+        fixture.detectChanges();
+        expect(parameterElement('factor').querySelector('input')!.value).toBe('3');
+        expect(parameterElement('expression').querySelector('input')!.value).toBe('A + 1');
+        expect(resetButton('mask').disabled).toBe(false);
+
+        vi.advanceTimersByTime(300);
+        expect(emitted).toEqual([{cloud: 20}, {cloud: 20, factor: 3, mask: true}]);
+        commit('expression', 'blur');
+        expect(emitted.at(-1)).toEqual({cloud: 20, factor: 3, mask: true, expression: 'A + 1'});
+    });
+
+    it('keeps an invalid input when new bindings arrive, and takes the bindings of the others', () => {
+        typeInto('factor', '-1');
+        fixture.componentRef.setInput('bindings', {cloud: 70, factor: 5});
+        fixture.detectChanges();
+
+        expect(parameterElement('factor').textContent).toContain('Must be at least 0');
+        expect(parameterElement('cloud').querySelector('.slider-value')?.textContent).toBe('70');
+    });
+
+    it('labels a slider with an id that is unique across instances', () => {
+        const other = TestBed.createComponent(ProcessingGraphParametersComponent);
+        other.componentRef.setInput('parameters', PARAMETERS);
+        other.detectChanges();
+
+        const labelId = (root: HTMLElement): string =>
+            root.querySelector('[data-parameter="cloud"] input')!.getAttribute('aria-labelledby')!;
+        const first = labelId(fixture.nativeElement as HTMLElement);
+        const second = labelId(other.nativeElement as HTMLElement);
+        expect(first).not.toBe(second);
+        expect((fixture.nativeElement as HTMLElement).querySelector(`[id="${first}"]`)?.textContent).toContain('Maximum cloud cover');
+        other.destroy();
+    });
+
     it('does not emit after it is destroyed', () => {
-        typeInto('expression', 'B');
+        typeInto('factor', '2');
         fixture.destroy();
         vi.advanceTimersByTime(300);
         expect(emitted).toEqual([]);

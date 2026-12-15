@@ -145,9 +145,30 @@ export function parameterDefaults(processingGraph: ProcessingGraph): Bindings {
         const value = target === undefined ? undefined : valueAtJsonPointer(json, target);
         if (typeof value === 'number' || typeof value === 'string' || typeof value === 'boolean') {
             defaults[parameter.name] = value;
+        } else {
+            warnUnresolvedTarget(json, parameter, target);
         }
     }
     return defaults;
+}
+
+/** The parameters with a target without a value that were warned about, by graph and parameter */
+const warnedTargets = new Set<string>();
+/** How many warnings `warnedTargets` remembers before it starts anew */
+const MAX_WARNED_TARGETS = 256;
+
+/**
+ * Warns once per graph and parameter that the first target of a parameter has no value, so it has no default, e.g. for
+ * the `initialBindings` of a required one. The backend checks the targets when a graph is registered, so this is a bug.
+ */
+function warnUnresolvedTarget(json: unknown, parameter: ProcessingGraphParameter, target: string | undefined): void {
+    const key = `${parameter.name}\u0000${target ?? ''}\u0000${JSON.stringify(json)}`;
+    if (warnedTargets.has(key)) return;
+    if (warnedTargets.size >= MAX_WARNED_TARGETS) warnedTargets.clear();
+    warnedTargets.add(key);
+    console.warn(
+        `The target ${target === undefined ? '(none)' : `"${target}"`} of the parameter "${parameter.name}" has no number, text or boolean, so the parameter has no default`,
+    );
 }
 
 /** The parameters that a processing graph declares, with their defaults, see `parameterDefaults` */
@@ -200,15 +221,31 @@ export function initialBindings(
 }
 
 /**
+ * The bindings of the data requests of a graph, see `initialBindings`: `undefined` while its declarations are not known,
+ * so that no request leaves out a required parameter, and the given ones for a graph without parameters.
+ */
+export function bindingsOfDeclarations(
+    declarations: ParameterDeclarations | undefined,
+    bindings: Bindings | undefined,
+): Bindings | undefined {
+    if (!declarations) return undefined;
+    if (!declarations.parameters.length) return bindings ?? NO_BINDINGS;
+    return initialBindings(declarations.parameters, declarations.defaults, bindings);
+}
+
+/**
  * A value for the parameter, parsed from a text like the backend parses a query string, e.g. from the URL of an app.
- * `undefined` if the value is not valid for the parameter.
+ * `undefined` if the value is not valid for the parameter. A number or boolean for a text parameter is its text, as it
+ * would be from the URL, e.g. a value that was set for another layer with a parameter of the same name.
  */
 export function coerceBinding(
     parameter: ProcessingGraphParameter,
     value: ProcessingGraphParameterValue,
 ): ProcessingGraphParameterValue | undefined {
     let parsed: ProcessingGraphParameterValue = value;
-    if (typeof value === 'string') {
+    if (parameter.type === 'string' && typeof value !== 'string') {
+        parsed = bindingValueToString(value);
+    } else if (typeof value === 'string') {
         switch (parameter.type) {
             case 'number':
             case 'integer':

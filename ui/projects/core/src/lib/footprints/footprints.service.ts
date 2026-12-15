@@ -19,6 +19,7 @@ import {
     timeStepDurationToDurationInputArg2,
     UUID,
     PromiseCache,
+    UserService,
 } from '@geoengine/common';
 import {MapState} from '../map/map-state';
 import {MapService, ViewportSize} from '../map/map.service';
@@ -131,6 +132,7 @@ export class FootprintsService {
     private readonly mapState = inject(MapState);
     private readonly mapService = inject(MapService);
     private readonly spatialReferenceService = inject(SpatialReferenceService);
+    private readonly userService = inject(UserService);
 
     private readonly mapSpatialReference = this.mapState.spatialReference;
     /** The time the footprints are for. */
@@ -529,6 +531,14 @@ export class FootprintsService {
     private overlayShows?: string;
 
     constructor() {
+        // another user may not read the graphs of the one before
+        let sessionToken = untracked(this.userService.sessionToken);
+        effect(() => {
+            const token = this.userService.sessionToken();
+            if (token === sessionToken) return;
+            sessionToken = token;
+            untracked(() => this.graphs.clear());
+        });
         // the first time at once, each later one once the selection rests, see `requestTime`
         effect((onCleanup) => {
             const time = this.time();

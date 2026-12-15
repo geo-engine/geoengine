@@ -3,7 +3,7 @@ import {TestBed} from '@angular/core/testing';
 import View from 'ol/View';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {RasterFootprints, TimeStepFootprintStatus} from '@geoengine/api-client';
-import {LayersService, ProcessingGraphsService, RasterLayerMetadata, Time} from '@geoengine/common';
+import {LayersService, ProcessingGraphsService, RasterLayerMetadata, Time, UserService} from '@geoengine/common';
 import type {MapContainerComponent} from '../map/map-container/map-container.component';
 import {MapState} from '../map/map-state';
 import {MapService} from '../map/map.service';
@@ -29,8 +29,11 @@ describe('FootprintsService overlay', () => {
     let projectTime: WritableSignal<Time>;
     /** The time of the layer's data in its metadata. */
     let dataTime: Time | undefined;
+    /** The token of the session, whose change is a login or logout */
+    const sessionToken = signal<string | undefined>('session');
 
     beforeEach(() => {
+        sessionToken.set('session');
         // a fixed now, after the dates of the tests, which never load dates after now
         vi.useFakeTimers({toFake: ['Date'], shouldAdvanceTime: true});
         vi.setSystemTime(Date.UTC(2027, 0, 1));
@@ -48,6 +51,7 @@ describe('FootprintsService overlay', () => {
 
         TestBed.configureTestingModule({
             providers: [
+                {provide: UserService, useValue: {sessionToken}},
                 {
                     provide: LayersService,
                     useValue: {
@@ -565,6 +569,21 @@ describe('FootprintsService overlay', () => {
 
         expect(getFootprints.mock.calls.length).toBeGreaterThan(1);
         expect(registerLayer).toHaveBeenCalledTimes(1);
+    });
+
+    it('registers the graph of a layer again for another session', async () => {
+        const service = createService();
+        service.overlayVisible.set(true);
+        openCalendar(service);
+        await settle();
+        expect(registerLayer).toHaveBeenCalledTimes(1);
+
+        sessionToken.set('another session');
+        await settle();
+        service.layer.set({key: 'provider/layer', processingGraphId: () => registerLayer('provider', 'layer')});
+        service.timeStepOverride.set({durationAmount: 2, durationUnit: 'days'});
+        await settle();
+        expect(registerLayer).toHaveBeenCalledTimes(2);
     });
 
     it('asks once when the app sets the same layer and time step again', async () => {

@@ -14,6 +14,7 @@ import {MatTooltipModule} from '@angular/material/tooltip';
 import {TimeStepFootprintStatus} from '@geoengine/api-client';
 import {
     LayersService,
+    NO_BINDINGS,
     ProcessingGraphParametersComponent,
     RasterColorizer,
     RasterLayer,
@@ -266,6 +267,12 @@ const STRIP_DATES = 15;
                     }
                 </mat-list-item>
             </mat-nav-list>
+            @if (eodysseyLayerService.layerFailed()) {
+                <div role="alert">
+                    <p class="catalogue-message catalogue-error">Could not load the layer.</p>
+                    <button mat-stroked-button type="button" class="retry-layer" (click)="eodysseyLayerService.retryLayers()">Retry</button>
+                </div>
+            }
         </section>
 
         @if (selectedParameters(); as parameters) {
@@ -275,7 +282,7 @@ const STRIP_DATES = 15;
                 <geoengine-processing-graph-parameters
                     [parameters]="parameters.parameters"
                     [defaults]="parameters.defaults"
-                    [bindings]="eodysseyLayerService.selectedBindings() ?? {}"
+                    [bindings]="eodysseyLayerService.selectedBindings() ?? NO_BINDINGS"
                     (bindingsChange)="eodysseyLayerService.setSelectedBindings($event)"
                 />
             </section>
@@ -728,6 +735,7 @@ export class LayersComponent {
     readonly footprintsService = inject(FootprintsService);
     readonly footprintCalendarHeader = FootprintCalendarHeaderComponent;
     private readonly layerService = inject(LayersService);
+    protected readonly NO_BINDINGS = NO_BINDINGS;
 
     /** The time the date field shows: the one of the project, which the footprints are for. */
     readonly currentTime = this.footprintsService.time;

@@ -8,14 +8,15 @@ import {
     LAYER_DB_ROOT_COLLECTION_ID,
     LayersService,
     NO_BINDINGS,
-    NO_PARAMETER_DECLARATIONS,
     ParameterDeclarations,
     PromiseCache,
     Time,
     UUID,
+    UserService,
     bindingsKey,
+    coerceBinding,
     coerceBindings,
-    initialBindings,
+    bindingsOfDeclarations,
     parameterDeclarations,
     timeStepDictTotimeStepDuration,
 } from '@geoengine/common';
@@ -51,6 +52,7 @@ export class EOdysseyLayerService {
     readonly layerService = inject(LayersService);
     private readonly mapService = inject(MapService);
     private readonly mapState = inject(MapStateService);
+    private readonly userService = inject(UserService);
 
     /** The selection to start with, until it is shown or the user selects something else, see `requestStartSelection` */
     private readonly startSelection = signal<StartSelection>({});
@@ -262,6 +264,13 @@ export class EOdysseyLayerService {
     private readonly processingGraphIds = new PromiseCache<string, UUID>(LAYERS_CACHED);
     /** The parameters that the graphs of layers declare, by layer key, once they are loaded, see `bindingsOf` */
     private readonly declarations = signal<ReadonlyMap<string, ParameterDeclarations>>(new Map());
+    /** The keys of the layers whose declarations could not be loaded, until they are loaded again, see `retryLayers` */
+    private readonly failedLayers = signal<ReadonlySet<string>>(new Set());
+    /** Whether the layer on the map or the selected one could not be loaded, so it shows no data */
+    readonly layerFailed = computed(() => {
+        const failed = this.failedLayers();
+        return this.presetsWithData().some((preset) => failed.has(layerKey(preset.connectorId, preset.layerId)));
+    });
     /** The parameters of the selected preset's layer, `undefined` while they load or if there is no preset */
     readonly selectedParameters = computed(() => {
         const preset = this.selectedPreset();
@@ -315,10 +324,36 @@ export class EOdysseyLayerService {
             if (source && variant) untracked(() => void this.ensureVariantPresets(source, variant));
         });
         // the declarations of the layers whose data is requested: the one on the map and the selected one
+        let sessionToken = untracked(this.userService.sessionToken);
         effect(() => {
-            for (const preset of [this.appliedVisualization()?.preset, this.selectedPreset()]) {
-                if (preset) untracked(() => void this.loadDeclarations(preset.connectorId, preset.layerId));
+            // another user may not read the layers of the one before, nor their graphs
+            const token = this.userService.sessionToken();
+            if (token !== sessionToken) {
+                sessionToken = token;
+                untracked(() => this.clearLayers());
             }
+            for (const preset of this.presetsWithData()) {
+                untracked(() => void this.loadDeclarations(preset.connectorId, preset.layerId));
+            }
+        });
+        // A value that is not valid for a parameter of the selected layer goes, e.g. one of the URL, which the controls
+        // would replace with their next change anyway. Values for parameters that the layer does not declare stay.
+        effect(() => {
+            const declarations = this.selectedParameters();
+            if (!declarations) return;
+            const values = this.parameterValues();
+            const invalid = declarations.parameters
+                .filter(({name}) => values[name] !== undefined)
+                .filter((parameter) => coerceBinding(parameter, values[parameter.name]) === undefined)
+                .map(({name}) => name);
+            if (!invalid.length) return;
+            untracked(() =>
+                this.parameterValues.update((current) => {
+                    const next = {...current};
+                    for (const name of invalid) delete next[name];
+                    return next;
+                }),
+            );
         });
         // Map notices can change the selected region while another panel is open.
         effect(() => {
@@ -333,6 +368,26 @@ export class EOdysseyLayerService {
     retryCatalogue(): void {
         this.invalidateVariantPresets();
         this.catalogueResource.reload();
+    }
+
+    /** Loads the layers again that could not be loaded, of those on the map and selected */
+    retryLayers(): void {
+        for (const preset of this.presetsWithData()) {
+            void this.loadDeclarations(preset.connectorId, preset.layerId);
+        }
+    }
+
+    /** Forgets the layers, their graphs and declarations, which are loaded again as needed */
+    private clearLayers(): void {
+        this.layers.clear();
+        this.processingGraphIds.clear();
+        if (this.declarations().size) this.declarations.set(new Map());
+        if (this.failedLayers().size) this.failedLayers.set(new Set());
+    }
+
+    /** The presets whose data is requested: the one on the map and the selected one */
+    private presetsWithData(): Array<VisualizationPreset> {
+        return [this.appliedVisualization()?.preset, this.selectedPreset()].filter((preset) => preset !== undefined);
     }
 
     retryVariant(): void {
@@ -438,13 +493,8 @@ export class EOdysseyLayerService {
      */
     bindingsOf(dataConnectorId: string, layerId: string): Bindings | undefined {
         const declarations = this.declarations().get(layerKey(dataConnectorId, layerId));
-        if (!declarations) return undefined;
-        if (!declarations.parameters.length) return NO_BINDINGS;
-        return initialBindings(
-            declarations.parameters,
-            declarations.defaults,
-            coerceBindings(this.parameterValues(), declarations.parameters),
-        );
+        // a value for a parameter that the layer does not declare is not bound
+        return bindingsOfDeclarations(declarations, declarations && coerceBindings(this.parameterValues(), declarations.parameters));
     }
 
     /** The layer of the catalogue, loaded once and shared, e.g. by the parameters and the legend */
@@ -459,17 +509,26 @@ export class EOdysseyLayerService {
         );
     }
 
-    /** Loads the declarations of a layer's parameters once, see `bindingsOf` */
+    /**
+     * Loads the declarations of a layer's parameters once, see `bindingsOf`. A failed load is not kept, so the layer
+     * requests no data, shows as `layerFailed`, and the next selection of the layer or `retryLayers` loads them again.
+     */
     private async loadDeclarations(dataConnectorId: string, layerId: string): Promise<void> {
         const key = layerKey(dataConnectorId, layerId);
-        if (this.declarations().has(key)) return;
+        if (untracked(this.declarations).has(key)) return;
         let declarations: ParameterDeclarations;
         try {
             declarations = parameterDeclarations((await this.layer(dataConnectorId, layerId)).processingGraph);
         } catch {
-            // the map and the legend tell the errors of the layer
-            declarations = NO_PARAMETER_DECLARATIONS;
+            this.failedLayers.update((failed) => (failed.has(key) ? failed : new Set(failed).add(key)));
+            return;
         }
+        this.failedLayers.update((failed) => {
+            if (!failed.has(key)) return failed;
+            const next = new Set(failed);
+            next.delete(key);
+            return next;
+        });
         this.declarations.update((all) => (all.has(key) ? all : new Map(all).set(key, declarations)));
     }
 

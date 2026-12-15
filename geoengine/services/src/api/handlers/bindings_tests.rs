@@ -998,6 +998,211 @@ async fn it_requires_required_parameters_for_data(app_ctx: PostgresContext<NoTls
     assert_eq!(number_of_processing_graphs(&app_ctx).await, before);
 }
 
+/// Error messages repeat at most the first 128 bytes of the name of a binding, in the query string
+/// and in a body.
+#[ge_context::test]
+async fn it_cuts_long_names_of_bindings_in_errors(app_ctx: PostgresContext<NoTls>) {
+    let graphs = register_test_graphs(&app_ctx).await;
+    let long = "a".repeat(10_000);
+    let cut = format!("`{}…`", "a".repeat(128));
+
+    let uri = format!(
+        "/processingGraphs/{}/metadata?param.{long}=1",
+        graphs.raster
+    );
+    let (status, _, body) = get(&app_ctx, graphs.session_id, &uri).await;
+    let body = String::from_utf8_lossy(&body);
+    assert_eq!(status, 400, "{body}");
+    assert!(body.contains(&cut), "{body}");
+    assert!(body.len() < 1000, "{body}");
+
+    let req = test::TestRequest::post()
+        .uri(&format!("/datasetFromProcessingGraph/{}", graphs.raster))
+        .append_header((
+            header::AUTHORIZATION,
+            Bearer::new(graphs.session_id.to_string()),
+        ))
+        .set_json(json!({
+            "displayName": "long",
+            "description": null,
+            "query": {
+                "spatialBounds": {
+                    "upperLeftCoordinate": { "x": 0.0, "y": 52.0 },
+                    "lowerRightCoordinate": { "x": 52.0, "y": 0.0 }
+                },
+                "timeInterval": { "start": 1_396_310_400_000_i64, "end": 1_396_310_401_000_i64 }
+            },
+            "bindings": { long.clone(): 1 }
+        }));
+    let res = send_test_request(req, app_ctx.clone()).await;
+    let status = res.status();
+    let body = read_body_string(res).await;
+    assert_eq!(status, 400, "{body}");
+    assert_eq!(
+        json_body(body.as_bytes())["error"],
+        "UnknownParameter",
+        "{body}"
+    );
+    assert!(body.contains(&cut), "{body}");
+    assert!(body.len() < 1000, "{body}");
+}
+
+/// A number that does not fit an integer parameter (64 bits) or the integer field of the operator
+/// that it targets (e.g. 32 bits) is a 400.
+#[ge_context::test]
+async fn it_rejects_numbers_that_do_not_fit_integer_fields(app_ctx: PostgresContext<NoTls>) {
+    let graphs = register_test_graphs(&app_ctx).await;
+    // `shift` without `minimum` and `maximum`, targeting the 32-bit `value` of `TimeShift`
+    let id = register(
+        &app_ctx,
+        graphs.session_id,
+        json!({
+            "type": "Raster",
+            "operator": shifted_raster("NDVI"),
+            "parameters": [{
+                "name": "shift",
+                "type": "integer",
+                "targets": ["/operator/params/value"]
+            }]
+        }),
+    )
+    .await;
+    let id = id.as_str().unwrap();
+
+    for (value, error) in [
+        ("99999999999999999999999", "expected an integer"),
+        ("-9223372036854775809", "expected an integer"),
+        ("1e300", "expected an integer"),
+        (
+            "9223372036854775807",
+            "The processing graph with bound parameters is invalid",
+        ),
+        (
+            "2147483648",
+            "The processing graph with bound parameters is invalid",
+        ),
+    ] {
+        let uri = format!("/processingGraphs/{id}/metadata?param.shift={value}");
+        let (status, _, body) = get(&app_ctx, graphs.session_id, &uri).await;
+        let body = String::from_utf8_lossy(&body);
+        assert_eq!(status, 400, "{value}: {body}");
+        assert!(body.contains(error), "{value}: {body}");
+    }
+
+    let (status, _, body) = get(
+        &app_ctx,
+        graphs.session_id,
+        &format!("/processingGraphs/{id}/metadata?param.shift=2147483647"),
+    )
+    .await;
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+}
+
+/// A string parameter that targets the data id of a source binds a dataset by its name. The bound
+/// dataset is loaded with the permissions of the requester: a user who can read the graph (or the
+/// layer) and its default dataset gets no data of a dataset that only another user can read, also
+/// right after that user requested the same binding.
+#[ge_context::test]
+#[allow(clippy::too_many_lines)]
+async fn it_loads_bound_datasets_with_the_permissions_of_the_requester(
+    app_ctx: PostgresContext<NoTls>,
+) {
+    use crate::api::handlers::ogc::tms_spec::CustomNativeTMS;
+    use crate::layers::{
+        layer::AddLayer,
+        listing::LayerCollectionProvider,
+        storage::{INTERNAL_PROVIDER_ID, LayerDb},
+    };
+    use crate::permissions::{Permission, PermissionDb, Role};
+    use crate::util::tests::create_session_helper;
+
+    // the admin owns the graph, the layer and both datasets: NDVI is readable by all registered
+    // users, the land cover only by the admin
+    let graphs = register_test_graphs(&app_ctx).await;
+    let admin = app_ctx.session_by_id(graphs.session_id).await.unwrap();
+    let db = app_ctx.session_context(admin).db();
+    let layer_id = db
+        .add_layer(
+            AddLayer {
+                name: "Parametrized NDVI".to_string(),
+                description: "NDVI with a parameter that selects the dataset".to_string(),
+                processing_graph: db.load_processing_graph(&graphs.raster).await.unwrap(),
+                symbology: None,
+                properties: vec![],
+                metadata: Default::default(),
+            },
+            &db.get_root_layer_collection_id().await.unwrap(),
+        )
+        .await
+        .unwrap();
+    db.add_permission(
+        Role::registered_user_role_id(),
+        layer_id.clone(),
+        Permission::Read,
+    )
+    .await
+    .unwrap();
+
+    let user = create_session_helper(&app_ctx).await.id;
+    let land_cover = &graphs.land_cover;
+    let id = graphs.raster;
+    let tile = format!(
+        "/ogc/{provider}/{layer_id}/collections/{layer_id}/map/tiles/{tms}/0/0/0?datetime=2014-04-01T00:00:00Z",
+        provider = INTERNAL_PROVIDER_ID,
+        tms = CustomNativeTMS::TILE_MATRIX_SET_ID,
+    );
+    let coverage_tile = tile.replace("/map/tiles/", "/coverage/tiles/");
+    let get_map = format!(
+        "/wms/{id}?service=WMS&version=1.3.0&request=GetMap&layers={id}&styles=&width=100&height=100&crs=EPSG:4326&bbox=-90.0,-180.0,90.0,180.0&format=image/png&transparent=FALSE&bgcolor=0xFFFFFF&time=2014-04-01T12%3A00%3A00.000%2B00%3A00&exceptions=application/json"
+    );
+    let metadata = format!("/processingGraphs/{id}/metadata?");
+    let footprints = format!(
+        "/processingGraphs/{id}/footprints?spatialBounds=-180,-90,180,90&timeInterval=2014-04-01T00:00:00.000Z/2014-05-01T00:00:00.000Z&attributes=0"
+    );
+    let uris = [tile, coverage_tile, get_map, metadata, footprints];
+    let with_land_cover = |uri: &str| format!("{uri}&param.data={land_cover}");
+
+    // the user reads the default dataset, so the binding is the only difference
+    for uri in &uris {
+        let (status, _, body) = get(&app_ctx, user, uri).await;
+        assert_eq!(status, 200, "{uri}: {}", String::from_utf8_lossy(&body));
+    }
+
+    // first the admin, then the user, so that every cache has the bound graph and its data
+    for uri in &uris {
+        let uri = with_land_cover(uri);
+        let (status, _, admin_body) = get(&app_ctx, graphs.session_id, &uri).await;
+        assert_eq!(
+            status,
+            200,
+            "{uri}: {}",
+            String::from_utf8_lossy(&admin_body)
+        );
+
+        let (status, content_type, body) = get(&app_ctx, user, &uri).await;
+        let text = String::from_utf8_lossy(&body);
+        // the status is the one of any graph with a source that the user cannot read, e.g. a
+        // WMS exception in JSON is a 200
+        assert!(
+            !status.is_success() || uri.starts_with("/wms/"),
+            "{uri} should be rejected for the user, but is {status}: {text}"
+        );
+        assert!(
+            content_type.contains("json"),
+            "{uri} should answer with an error, not with data: {content_type}"
+        );
+        assert_ne!(body, admin_body, "{uri}");
+        assert!(
+            text.contains("PermissionDenied") || text.contains("UnknownDatasetName"),
+            "{uri} should report a missing permission or an unknown dataset: {text}"
+        );
+    }
+
+    // the binding cache still serves the admin
+    let (status, _, body) = get(&app_ctx, graphs.session_id, &with_land_cover(&uris[0])).await;
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+}
+
 /// Every operation that takes a processing graph id or a layer, i.e. that loads a graph to query
 /// it or to describe its result, declares the `bindings` query parameter (or, for a POST, a
 /// `bindings` property in its body).

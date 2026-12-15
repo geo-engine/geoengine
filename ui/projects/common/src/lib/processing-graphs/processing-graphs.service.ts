@@ -1,4 +1,4 @@
-import {Injectable, inject} from '@angular/core';
+import {Injectable, effect, inject, untracked} from '@angular/core';
 import {
     GetProcessingGraphFootprintsHandlerRequest,
     ProcessingGraph,
@@ -26,6 +26,17 @@ export class ProcessingGraphsService {
      * loaded once, e.g. for the parameters of every layer of a project at each load of the project.
      */
     private readonly processingGraphs = new PromiseCache<string, ProcessingGraph>(PROCESSING_GRAPHS_CACHED);
+
+    constructor() {
+        // another user may not read the graphs of the one before
+        let sessionToken = untracked(this.sessionService.sessionToken);
+        effect(() => {
+            const token = this.sessionService.sessionToken();
+            if (token === sessionToken) return;
+            sessionToken = token;
+            untracked(() => this.processingGraphs.clear());
+        });
+    }
 
     /**
      * The processing graph. With bindings, it is the bound graph: the values are written into it and the bound

@@ -19,7 +19,6 @@ import {
     apiConfigurationWithAccessKey,
     Bindings,
     bindingsEqual,
-    bindingsToQueryParameters,
     extentToBboxDict,
     HasPlotId,
     Waiters,
@@ -421,10 +420,7 @@ export class ProjectService implements MapState, OnDestroy {
      * later changes of their bindings.
      */
     async getProcessingGraph(processingGraphId: UUID, bindings?: Bindings): Promise<ProcessingGraph> {
-        return await this.processingGraphAPI().loadProcessingGraphHandler({
-            id: processingGraphId,
-            bindings: bindingsToQueryParameters(bindings),
-        });
+        return await this.processingGraphsService.getProcessingGraph(processingGraphId, bindings);
     }
 
     async getProcessingGraphMetaData(processingGraphId: UUID, bindings?: Bindings): Promise<TypedResultDescriptor> {

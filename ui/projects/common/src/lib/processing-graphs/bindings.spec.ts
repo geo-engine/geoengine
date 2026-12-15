@@ -1,6 +1,6 @@
 // query parameters and JSON Pointers have names that are no identifiers
 /* eslint-disable @typescript-eslint/naming-convention */
-import {describe, expect, it} from 'vitest';
+import {describe, expect, it, vi} from 'vitest';
 import {ProcessingGraph, ProcessingGraphParameter} from '@geoengine/api-client';
 import {
     MAX_BINDING_BYTES,
@@ -15,6 +15,7 @@ import {
     bindingsOfParameters,
     bindingsToQueryParameters,
     bindingsWithoutDefaults,
+    bindingsOfDeclarations,
     initialBindings,
     parameterDeclarations,
     parameterDefaults,
@@ -123,8 +124,19 @@ describe('bindings', () => {
             ],
         } as unknown as ProcessingGraph;
 
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
         expect(parameterDefaults(graph)).toEqual({expression: 'A + 1', mapNoData: false});
         expect(parameterDeclarations(graph)).toEqual({parameters: graph.parameters, defaults: {expression: 'A + 1', mapNoData: false}});
+
+        // once per graph and parameter
+        expect(warn).toHaveBeenCalledTimes(1);
+        expect(warn.mock.calls[0][0]).toContain('"/operator/params/nothing" of the parameter "missing"');
+        parameterDefaults({
+            ...graph,
+            parameters: [...(graph.parameters ?? []), {name: 'other', type: 'number', targets: ['/operator/params/outputBand']}],
+        });
+        expect(warn).toHaveBeenCalledTimes(3);
+        warn.mockRestore();
     });
 
     it('has no declarations for a graph without parameters', () => {
@@ -151,6 +163,16 @@ describe('required parameters', () => {
         expect(initialBindings([REQUIRED, SHIFT], {r: 3, shift: 0}, {r: 4, shift: 2, other: 1})).toEqual({r: 4, shift: 2});
         expect(initialBindings([SHIFT], {shift: 0})).toBe(NO_BINDINGS);
     });
+
+    it('has no bindings for data requests while the declarations are not known', () => {
+        expect(bindingsOfDeclarations(undefined, {r: 4})).toBeUndefined();
+        expect(bindingsOfDeclarations(NO_PARAMETER_DECLARATIONS, undefined)).toBe(NO_BINDINGS);
+        expect(bindingsOfDeclarations(NO_PARAMETER_DECLARATIONS, {other: 1})).toEqual({other: 1});
+        expect(bindingsOfDeclarations({parameters: [REQUIRED, SHIFT], defaults: {r: 3, shift: 0}}, {shift: 2, other: 1})).toEqual({
+            r: 3,
+            shift: 2,
+        });
+    });
 });
 
 describe('bindings from texts', () => {
@@ -163,6 +185,11 @@ describe('bindings from texts', () => {
         expect(coerceBinding({name: 'b', type: 'boolean', targets: []}, 'true')).toBe(true);
         expect(coerceBinding({name: 'b', type: 'boolean', targets: []}, 'yes')).toBeUndefined();
         expect(coerceBinding({name: 's', type: 'string', targets: []}, '7')).toBe('7');
+        // a value of another layer's parameter of the same name, as it would be from the URL
+        expect(coerceBinding({name: 's', type: 'string', targets: []}, 7)).toBe('7');
+        expect(coerceBinding({name: 's', type: 'string', targets: []}, false)).toBe('false');
+        expect(coerceBinding({name: 's', type: 'string', targets: [], _enum: ['1', '2']}, 2)).toBe('2');
+        expect(coerceBinding({name: 's', type: 'string', targets: [], _enum: ['1', '2']}, 3)).toBeUndefined();
     });
 
     it('keeps the valid values of declared parameters', () => {

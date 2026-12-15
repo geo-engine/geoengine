@@ -544,6 +544,8 @@ async fn resolve_provenance<C: SessionContext>(
 /// The dataset is computed from the bound graph: `bindings` give the values, unbound parameters
 /// keep their defaults and every `required` parameter must be bound. If the graph has parameters,
 /// the bound graph is registered, because the dataset refers to it permanently.
+/// Unlike queries, which report under the graph `id`, the task reports its quota under the
+/// bound graph.
 #[utoipa::path(
     tag = "Processing Graphs",
     post,
