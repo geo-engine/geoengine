@@ -344,7 +344,8 @@ fn parse_bindings<'d>(
         return Err(unknown_parameter(name));
     }
 
-    let mut values = Vec::with_capacity(bindings.len());
+    // at most one value per declaration, and `check_limits` bounds the declarations
+    let mut values = Vec::with_capacity(graph.parameters.len());
     for declaration in &graph.parameters {
         match bindings.get(&declaration.name) {
             Some(value) => {
