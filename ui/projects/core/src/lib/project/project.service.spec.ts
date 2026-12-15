@@ -330,9 +330,7 @@ describe('test project methods in projectService', () => {
             expect(boundLayer.equals(layer)).toBe(false);
             expect(projectService.layerState(layer.id)?.layer()).toBe(boundLayer);
             TestBed.tick();
-            await vi.waitFor(() =>
-                expect(processingGraphsServiceSpy.getMetadata).toHaveBeenLastCalledWith(layer.workflowId, {shift: 2}),
-            );
+            await vi.waitFor(() => expect(processingGraphsServiceSpy.getMetadata).toHaveBeenLastCalledWith(layer.workflowId, {shift: 2}));
             expect(updateProject).not.toHaveBeenCalled();
 
             // the same values again request nothing

@@ -21,7 +21,15 @@ import {unByKey} from 'ol/Observable';
 import {get as olGetProj} from 'ol/proj';
 import {Source as OlSource, TileWMS as OlTileWmsSource, Vector as OlVectorSource, OGCMapTile, TileDebug, ImageTile} from 'ol/source';
 import TileGrid from 'ol/tilegrid/TileGrid';
-import {Bindings, NotificationService, UUID, bindingsEqual, bindingsKey, bindingsToQueryParameters, urlWithBindings} from '@geoengine/common';
+import {
+    Bindings,
+    NotificationService,
+    UUID,
+    bindingsEqual,
+    bindingsKey,
+    bindingsToQueryParameters,
+    urlWithBindings,
+} from '@geoengine/common';
 import {
     RasterColorizer,
     RasterSymbology,

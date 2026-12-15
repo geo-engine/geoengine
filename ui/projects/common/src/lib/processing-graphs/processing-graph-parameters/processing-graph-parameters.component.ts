@@ -124,7 +124,7 @@ export class ProcessingGraphParametersComponent {
             return {
                 parameter,
                 kind,
-                label: parameter.title || parameter.name,
+                label: parameter.title?.trim() ? parameter.title : parameter.name,
                 description: parameter.description ?? undefined,
                 value,
                 numberValue: typeof value === 'number' ? value : (parameter.minimum ?? 0),
@@ -157,6 +157,11 @@ export class ProcessingGraphParametersComponent {
             return;
         }
         this.setValid(parameter.name, value);
+    }
+
+    /** Sets the text of the input field of an event */
+    protected setTextOf(parameter: ProcessingGraphParameter, event: Event): void {
+        this.setText(parameter, (event.target as HTMLInputElement).value);
     }
 
     /** Sets the text of a number or text field, which is parsed by the type of the parameter */

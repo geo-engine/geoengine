@@ -142,10 +142,9 @@ export class ProjectLayerState implements LayerState {
         this.layer = this._layer.asReadonly();
 
         // the metadata depends on the bindings, but not on other changes of the layer, e.g. its name
-        const processingGraph = computed(
-            () => ({processingGraphId: this.layer().workflowId, bindings: this.layer().bindings}),
-            {equal: (a, b) => a.processingGraphId === b.processingGraphId && bindingsEqual(a.bindings, b.bindings)},
-        );
+        const processingGraph = computed(() => ({processingGraphId: this.layer().workflowId, bindings: this.layer().bindings}), {
+            equal: (a, b) => a.processingGraphId === b.processingGraphId && bindingsEqual(a.bindings, b.bindings),
+        });
 
         this.metadataResource = resource({
             params: () => processingGraph(),

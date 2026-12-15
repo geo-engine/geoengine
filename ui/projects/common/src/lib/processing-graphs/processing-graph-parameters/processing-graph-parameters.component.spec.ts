@@ -1,8 +1,8 @@
 import {ComponentFixture, TestBed} from '@angular/core/testing';
-import {By} from '@angular/platform-browser';
-import {MatSelect} from '@angular/material/select';
-import {MatSlideToggle} from '@angular/material/slide-toggle';
+import {MatSelect, MatSelectChange} from '@angular/material/select';
+import {MatSlideToggle, MatSlideToggleChange} from '@angular/material/slide-toggle';
 import {MatSliderThumb} from '@angular/material/slider';
+import {By} from '@angular/platform-browser';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {ProcessingGraphParameter} from '@geoengine/api-client';
 import {Bindings} from '../bindings';
@@ -68,18 +68,18 @@ describe('ProcessingGraphParametersComponent', () => {
     });
 
     function parameterElement(name: string): HTMLElement {
-        return fixture.nativeElement.querySelector(`[data-parameter="${name}"]`) as HTMLElement;
+        return (fixture.nativeElement as HTMLElement).querySelector(`[data-parameter="${name}"]`)!;
     }
 
     function typeInto(name: string, text: string): void {
-        const input = parameterElement(name).querySelector('input') as HTMLInputElement;
+        const input = parameterElement(name).querySelector('input')!;
         input.value = text;
         input.dispatchEvent(new Event('input'));
         fixture.detectChanges();
     }
 
     function resetButton(name: string): HTMLButtonElement {
-        return parameterElement(name).querySelector('button.reset') as HTMLButtonElement;
+        return parameterElement(name).querySelector('button.reset')!;
     }
 
     it('renders one control per parameter by its type, labelled by title or name', () => {
@@ -98,7 +98,7 @@ describe('ProcessingGraphParametersComponent', () => {
         fixture.detectChanges();
 
         expect(parameterElement('cloud').querySelector('.slider-value')?.textContent).toBe('20');
-        expect((parameterElement('expression').querySelector('input') as HTMLInputElement).value).toBe('B');
+        expect(parameterElement('expression').querySelector('input')!.value).toBe('B');
         expect(resetButton('cloud').disabled).toBe(false);
         expect(resetButton('factor').disabled).toBe(true);
     });
@@ -117,8 +117,12 @@ describe('ProcessingGraphParametersComponent', () => {
 
     it('emits typed numbers, selections, toggles and texts', () => {
         typeInto('factor', '2.5');
-        fixture.debugElement.query(By.directive(MatSelect)).componentInstance.selectionChange.emit({value: 'green'});
-        fixture.debugElement.query(By.directive(MatSlideToggle)).componentInstance.change.emit({checked: true});
+        (fixture.debugElement.query(By.directive(MatSelect)).componentInstance as MatSelect).selectionChange.emit({
+            value: 'green',
+        } as MatSelectChange);
+        (fixture.debugElement.query(By.directive(MatSlideToggle)).componentInstance as MatSlideToggle).change.emit({
+            checked: true,
+        } as MatSlideToggleChange);
         typeInto('expression', 'A + 1');
         vi.advanceTimersByTime(300);
 
@@ -180,11 +184,11 @@ describe('ProcessingGraphParametersComponent', () => {
         fixture.detectChanges();
         typeInto('factor', '-5');
 
-        (fixture.nativeElement.querySelector('button.reset-all') as HTMLButtonElement).click();
+        (fixture.nativeElement as HTMLElement).querySelector<HTMLButtonElement>('button.reset-all')?.click();
         fixture.detectChanges();
 
         expect(emitted).toEqual([{}]);
-        expect((parameterElement('factor').querySelector('input') as HTMLInputElement).value).toBe('1');
+        expect(parameterElement('factor').querySelector('input')!.value).toBe('1');
         expect(parameterElement('factor').textContent).not.toContain('Must be');
     });
 

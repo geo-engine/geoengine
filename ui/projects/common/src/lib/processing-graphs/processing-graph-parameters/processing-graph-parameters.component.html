@@ -29,7 +29,7 @@
                             [max]="control.max ?? null"
                             [step]="control.step ?? 'any'"
                             [value]="control.text"
-                            (input)="setText(control.parameter, $any($event.target).value)"
+                            (input)="setTextOf(control.parameter, $event)"
                         />
                         @if (control.error) {
                             <mat-hint class="error" role="alert">{{ control.error }}</mat-hint>
@@ -62,7 +62,7 @@
                 @case ('text') {
                     <mat-form-field subscriptSizing="dynamic">
                         <mat-label>{{ control.label }}</mat-label>
-                        <input matInput type="text" [value]="control.text" (input)="setText(control.parameter, $any($event.target).value)" />
+                        <input matInput type="text" [value]="control.text" (input)="setTextOf(control.parameter, $event)" />
                         @if (control.error) {
                             <mat-hint class="error" role="alert">{{ control.error }}</mat-hint>
                         } @else if (control.description) {
