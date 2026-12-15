@@ -47,6 +47,7 @@ describe('test project methods in projectService', () => {
     };
     let processingGraphsServiceSpy: {
         getMetadata: Mock;
+        getProcessingGraph: Mock;
     };
 
     let projectService: ProjectService;
@@ -79,6 +80,11 @@ describe('test project methods in projectService', () => {
             getMetadata: vi
                 .fn()
                 .mockName('ProcessingGraphsService.getMetadata')
+                .mockReturnValue(new Promise(() => undefined)),
+            // as is the graph, which tells the parameters of a layer
+            getProcessingGraph: vi
+                .fn()
+                .mockName('ProcessingGraphsService.getProcessingGraph')
                 .mockReturnValue(new Promise(() => undefined)),
         };
 
@@ -291,6 +297,66 @@ describe('test project methods in projectService', () => {
             const [changedLayer] = projectService.layers();
             expect(changedLayer.name).toBe('renamed');
             expect(changedLayer.isVisible).toBe(false);
+        });
+    });
+
+    describe('#setLayerBindings', () => {
+        const metadataDict = {
+            type: 'raster',
+            dataType: 'U8',
+            spatialReference: 'EPSG:4326',
+            time: {bounds: null, dimension: {type: 'irregular'}},
+            spatialGrid: {
+                descriptor: 'source',
+                spatialGrid: {
+                    geoTransform: {originCoordinate: {x: 0, y: 0}, xPixelSize: 1, yPixelSize: -1},
+                    gridBounds: {topLeftIdx: {xIdx: 0, yIdx: 0}, bottomRightIdx: {xIdx: 9, yIdx: 9}},
+                },
+            },
+            bands: [{name: 'band', measurement: {type: 'unitless'}}],
+        };
+
+        it('requests the metadata with the bindings and keeps them in the app without storing the project', async () => {
+            processingGraphsServiceSpy.getMetadata.mockResolvedValue(metadataDict);
+            const updateProject = vi.spyOn(ProjectsApi.prototype, 'updateProjectHandler');
+            const layer = makeLayer();
+            projectService.setProject(makeProject(new Time(moment.utc('2014-04-01 12:00:00')), [layer]));
+            await projectService.layerMetadata(layer);
+            expect(processingGraphsServiceSpy.getMetadata).toHaveBeenLastCalledWith(layer.workflowId, layer.bindings);
+
+            await projectService.setLayerBindings(layer, {shift: 2});
+            const [boundLayer] = projectService.layers();
+            expect(boundLayer.bindings).toEqual({shift: 2});
+            expect(boundLayer.equals(layer)).toBe(false);
+            expect(projectService.layerState(layer.id)?.layer()).toBe(boundLayer);
+            TestBed.tick();
+            await vi.waitFor(() =>
+                expect(processingGraphsServiceSpy.getMetadata).toHaveBeenLastCalledWith(layer.workflowId, {shift: 2}),
+            );
+            expect(updateProject).not.toHaveBeenCalled();
+
+            // the same values again request nothing
+            const metadataRequests = processingGraphsServiceSpy.getMetadata.mock.calls.length;
+            await projectService.setLayerBindings(boundLayer, {shift: 2});
+            TestBed.tick();
+            expect(projectService.layers()[0]).toBe(boundLayer);
+            expect(processingGraphsServiceSpy.getMetadata.mock.calls.length).toBe(metadataRequests);
+        });
+
+        it('keeps the bindings through a stored change of the layer', async () => {
+            const symbology = {opacity: 1, toDict: () => ({}), equals: () => true} as unknown as RasterSymbology;
+            const layer = makeLayer().updateFields({symbology});
+            projectService.setProject(makeProject(new Time(moment.utc('2014-04-01 12:00:00')), [layer]));
+            vi.spyOn(ProjectsApi.prototype, 'updateProjectHandler').mockResolvedValue(
+                makeProject(new Time(moment.utc('2014-04-01 12:00:00')), [layer]).toDict(),
+            );
+
+            await projectService.setLayerBindings(layer, {shift: 2});
+            await projectService.changeLayer(layer, {name: 'renamed'});
+
+            const [changedLayer] = projectService.layers();
+            expect(changedLayer.name).toBe('renamed');
+            expect(changedLayer.bindings).toEqual({shift: 2});
         });
     });
 
