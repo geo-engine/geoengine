@@ -5,13 +5,92 @@ title: error
 
 Package errors and backend mapped error types
 
+#### PROBLEM\_TYPE\_BASE\_URI
+
+The base URI of the problem types of Geo Engine, followed by the name of the problem in kebab case.
+
 ## GeoEngineException Objects
 
 ```python
 class GeoEngineException(Exception)
 ```
 
-Base class for exceptions from the backend
+An error response of the Geo Engine backend.
+
+The backend answers errors with problem details of [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457).
+A response that is no problem details object, e.g. an HTML page of a proxy, becomes a problem with the HTTP
+status and its reason phrase.
+The library itself raises it with a mapping of the members of a problem, e.g. `{"title": ..., "detail": ...}`.
+
+Attributes
+----------
+
+type : str
+The URI of the type of the problem, e.g. `https://geoengine.io/errors/unknown-dataset-name`.
+title : str
+A short summary of the type of the problem.
+status : int | None
+The HTTP status code of the response, if known.
+detail : str
+What went wrong.
+causes : list[str]
+The causes of `detail`, the most direct cause first.
+retryable : bool
+Whether retrying the same request may succeed.
+request_id : str | None
+The id of the request. Report it to the administrator to find the request in the server log.
+operator_path : str | None
+The path of the operator in the processing graph that failed, if known.
+
+#### from\_http\_response
+
+```python
+@classmethod
+def from_http_response(cls,
+                       status: int,
+                       body: bytes | str | None,
+                       headers: Mapping[str, str] | None = None,
+                       reason: str | None = None) -> GeoEngineException
+```
+
+Create the exception from an error response that was not received by the generated API client.
+
+Parameters
+----------
+
+status : int
+The HTTP status code of the response.
+body : bytes | str | None
+The body of the response.
+headers : Mapping[str, str] | None
+The headers of the response, to read the request id from if the body has none.
+reason : str | None
+The reason phrase of the status.
+
+Returns
+-------
+
+GeoEngineException
+The exception.
+
+#### name
+
+```python
+@property
+def name() -> str | None
+```
+
+The stable name of the problem type in kebab case, e.g. `unknown-dataset-name`.
+
+It is `None` if the problem type is not one of Geo Engine.
+
+#### is\_problem\_details
+
+```python
+def is_problem_details(body: Any) -> TypeGuard[Mapping[str, Any]]
+```
+
+Whether `body` is a problem details object of RFC 9457.
 
 ## InputException Objects
 
