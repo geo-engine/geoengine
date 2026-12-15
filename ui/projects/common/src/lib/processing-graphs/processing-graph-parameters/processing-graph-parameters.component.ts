@@ -1,4 +1,4 @@
-import {ChangeDetectionStrategy, Component, DestroyRef, computed, inject, input, linkedSignal, output} from '@angular/core';
+import {ChangeDetectionStrategy, Component, DestroyRef, computed, inject, input, linkedSignal, output, untracked} from '@angular/core';
 import {MatButtonModule} from '@angular/material/button';
 import {MatFormFieldModule} from '@angular/material/form-field';
 import {MatIconModule} from '@angular/material/icon';
@@ -153,8 +153,33 @@ export class ProcessingGraphParametersComponent {
     /** The new bindings, without the values that equal the defaults */
     readonly bindingsChange = output<Bindings>();
 
-    /** The values the controls show; a new set of bindings or parameters replaces them */
-    private readonly values = linkedSignal<Record<string, ProcessingGraphParameterValue>>(() => ({...this.defaults(), ...this.bindings()}));
+    /**
+     * The names of the parameters whose values changed since the last emit. New bindings do not replace their values, since
+     * they can be the late echo of an earlier emit, e.g. while a project is saved.
+     */
+    private readonly unsent = new Set<string>();
+
+    /**
+     * The values the controls show. New bindings or defaults replace them, apart from those of parameters with a change
+     * that is not emitted yet or that are edited, i.e. whose field holds a text as typed or an invalid one.
+     */
+    private readonly values = linkedSignal<{defaults: Bindings; bindings: Bindings}, Record<string, ProcessingGraphParameterValue>>({
+        source: () => ({defaults: this.defaults(), bindings: this.bindings()}),
+        computation: ({defaults, bindings}, previous) => {
+            const values: Record<string, ProcessingGraphParameterValue> = {...defaults, ...bindings};
+            if (!previous) return values;
+            const edited = new Set([
+                ...this.unsent,
+                ...Object.keys(untracked(this.typedTexts)),
+                ...Object.keys(untracked(this.invalidTexts)),
+            ]);
+            for (const name of edited) {
+                if (name in previous.value) values[name] = previous.value[name];
+                else delete values[name];
+            }
+            return values;
+        },
+    });
     /**
      * The texts of the fields as typed, by parameter name, until the field loses the focus. A field shows them instead of
      * the text of its value, so the text is not set anew while it is typed, e.g. `1e2` would become `100`.
@@ -163,10 +188,9 @@ export class ProcessingGraphParametersComponent {
         this.parameters();
         return {};
     });
-    /** The text of fields that is not valid, by parameter name */
+    /** The text of fields that is not valid, by parameter name; it stays while its field is edited */
     private readonly invalidTexts = linkedSignal<Record<string, {text: string; error: string}>>(() => {
         this.parameters();
-        this.bindings();
         return {};
     });
 
@@ -307,6 +331,7 @@ export class ProcessingGraphParametersComponent {
 
     private setValid(name: string, value: ProcessingGraphParameterValue): void {
         this.clearInvalid(name);
+        this.unsent.add(name);
         this.values.update((values) => ({...values, [name]: value}));
         this.scheduleEmit();
     }
@@ -342,6 +367,7 @@ export class ProcessingGraphParametersComponent {
     private emitNow(): void {
         clearTimeout(this.pendingEmit);
         this.pendingEmit = undefined;
+        this.unsent.clear();
 
         const parameters = this.parameters();
         const values = this.values();

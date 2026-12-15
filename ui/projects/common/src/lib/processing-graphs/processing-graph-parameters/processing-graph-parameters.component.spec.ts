@@ -326,6 +326,42 @@ describe('ProcessingGraphParametersComponent', () => {
         expect(parameterElement('factor').textContent).not.toContain('Must be');
     });
 
+    it('keeps the edits that are not emitted yet when the echo of an earlier emit arrives', () => {
+        const thumb = fixture.debugElement.query(By.directive(MatSliderThumb)).injector.get(MatSliderThumb);
+        thumb.valueChange.emit(20);
+        vi.advanceTimersByTime(300);
+        expect(emitted).toEqual([{cloud: 20}]);
+
+        // edits while the bindings are saved
+        typeInto('factor', '3');
+        typeInto('expression', 'A + 1');
+        (fixture.debugElement.query(By.directive(MatSlideToggle)).componentInstance as MatSlideToggle).change.emit({
+            checked: true,
+        } as MatSlideToggleChange);
+        fixture.detectChanges();
+
+        // the late echo of the first emit
+        fixture.componentRef.setInput('bindings', {cloud: 20});
+        fixture.detectChanges();
+        expect(parameterElement('factor').querySelector('input')!.value).toBe('3');
+        expect(parameterElement('expression').querySelector('input')!.value).toBe('A + 1');
+        expect(resetButton('mask').disabled).toBe(false);
+
+        vi.advanceTimersByTime(300);
+        expect(emitted).toEqual([{cloud: 20}, {cloud: 20, factor: 3, mask: true}]);
+        commit('expression', 'blur');
+        expect(emitted.at(-1)).toEqual({cloud: 20, factor: 3, mask: true, expression: 'A + 1'});
+    });
+
+    it('keeps an invalid input when new bindings arrive, and takes the bindings of the others', () => {
+        typeInto('factor', '-1');
+        fixture.componentRef.setInput('bindings', {cloud: 70, factor: 5});
+        fixture.detectChanges();
+
+        expect(parameterElement('factor').textContent).toContain('Must be at least 0');
+        expect(parameterElement('cloud').querySelector('.slider-value')?.textContent).toBe('70');
+    });
+
     it('does not emit after it is destroyed', () => {
         typeInto('factor', '2');
         fixture.destroy();
