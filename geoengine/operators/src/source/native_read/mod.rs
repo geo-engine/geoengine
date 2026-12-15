@@ -44,7 +44,7 @@ use geoengine_datatypes::raster::{
 };
 use geoengine_raster_reader::{
     Block, Cog, Error as ReaderError, Header, Jp2, Location, OpenJpeg, RasterFile, RasterStore,
-    ReadStats, to_usize,
+    RateLimited, ReadStats, to_usize,
 };
 pub use geoengine_raster_reader::{
     ByteSourceConfig, Fetch, HeaderLimits, PacePer, RasterStoreConfig, Retries,
@@ -204,7 +204,7 @@ impl NativeRasterReader {
     /// Runs `read`, a read of the file at `target`, and reports the rate limits of the file's
     /// host meanwhile to `listener`, as the GDAL workers report those of their reads. The host's
     /// requests pause after a rate limit, whichever read it hit, so every read of the host takes
-    /// longer then.
+    /// longer then, also one that starts during the pause.
     pub async fn reporting_rate_limits<T>(
         &self,
         target: &Target,
@@ -215,17 +215,27 @@ impl NativeRasterReader {
         let id = ReadId::next();
         // ends the reported read when this read is done or dropped
         let mut reported = ReportedThrottles::new(listener);
+        let mut report = |limit: RateLimited| {
+            let event = ThrottleEvent {
+                http_status: limit.http_status,
+                retry_in: limit.retry_in,
+            };
+            let at = limit.at;
+            reported.report(id, ObservedThrottle { event, at });
+        };
+        // a pause that is still on when the read starts: `changed` sees only the next rate limit
+        if let Some(limit) = *rate_limits.borrow_and_update()
+            && limit.at + limit.retry_in > Instant::now()
+        {
+            report(limit);
+        }
         tokio::pin!(read);
         loop {
             tokio::select! {
                 result = &mut read => return result,
                 Ok(()) = rate_limits.changed() => {
                     if let Some(limit) = *rate_limits.borrow_and_update() {
-                        let event = ThrottleEvent {
-                            http_status: limit.http_status,
-                            retry_in: limit.retry_in,
-                        };
-                        reported.report(id, ObservedThrottle { event, at: limit.at });
+                        report(limit);
                     }
                 }
             }
@@ -1574,6 +1584,51 @@ mod tests {
             first,
             "each ended once"
         );
+    }
+
+    /// A read that starts while its host pauses after a rate limit is reported as rate limited,
+    /// although the host sends no new rate limit meanwhile.
+    #[tokio::test]
+    async fn it_reports_a_pause_that_a_read_meets_at_its_start() {
+        use geoengine_raster_reader::test_server::RateLimit;
+        use std::num::NonZeroU32;
+        use std::sync::atomic::Ordering;
+        // the open is answered, the next request is not
+        let limit = RateLimit {
+            requests: NonZeroU32::MIN,
+            per: Duration::from_secs(60),
+            burst: NonZeroU32::MIN,
+        };
+        let server =
+            RangeServer::start_rate_limited(test_data!("raster").into(), Duration::ZERO, limit);
+        let mut config = config();
+        config.store.bytes.retries.max = 0;
+        config.store.bytes.retries.rate_limit_pause = Duration::from_secs(5);
+        let native = NativeRasterReader::new(&config, workers().iter().map(|(k, v)| (k, v)));
+        let params = remote(
+            &server,
+            "cloud_optimized_geotiff_from_stream_compressed.tiff",
+            (600, 600),
+        );
+        let target = native.target(&params).unwrap();
+        let mut rate_limits = native.store.rate_limits(&target.location);
+        let window = GridBoundingBox2D::new([0, 0], [255, 255]).unwrap();
+        let first = native.read_level::<u8>(&target, &params, NonZeroUsize::MIN, window);
+        let listener = CountingListener::default();
+        let second = async {
+            rate_limits.changed().await.unwrap();
+            // a read that needs no request: only the pause it meets can be reported
+            native
+                .reporting_rate_limits(&target, &listener, std::future::ready(()))
+                .await;
+        };
+        tokio::select! {
+            read = first => panic!("the first read was not rate limited: {:?}", read.err()),
+            () = second => {}
+        }
+        assert_eq!(server.requests_answered_with_429(), 1);
+        assert_eq!(listener.first.load(Ordering::Relaxed), 1);
+        assert_eq!(listener.ended.load(Ordering::Relaxed), 1);
     }
 
     /// A file in strips, which the reader does not support: its header and its pixels come from
