@@ -682,6 +682,9 @@ pub async fn add_pro_file_definition_to_datasets_as_admin(
 pub trait TestMethod: PartialEq + Sized {
     /// All methods that `check_allowed_http_methods` tries.
     fn all() -> [Self; 9];
+
+    /// Whether this is `HEAD`, whose responses have no body.
+    fn is_head(&self) -> bool;
 }
 
 impl TestMethod for Method {
@@ -697,6 +700,10 @@ impl TestMethod for Method {
             Method::TRACE,
             Method::PATCH,
         ]
+    }
+
+    fn is_head(&self) -> bool {
+        self == Method::HEAD
     }
 }
 
@@ -715,9 +722,17 @@ impl TestMethod for axum::http::Method {
             Method::PATCH,
         ]
     }
+
+    fn is_head(&self) -> bool {
+        self == axum::http::Method::HEAD
+    }
 }
 
 /// Checks that every method but `allowed_methods` is answered with `405`.
+///
+/// # Panics
+///
+/// Panics if a method is not answered with `405`.
 pub async fn check_allowed_http_methods2<M, T, TRes, P, PParam, R>(
     test_helper: T,
     allowed_methods: &[M],
@@ -730,10 +745,17 @@ pub async fn check_allowed_http_methods2<M, T, TRes, P, PParam, R>(
     R: TestResponseBody,
 {
     for method in M::all() {
-        if !allowed_methods.contains(&method) {
-            let res = test_helper(method).await;
-            let res = projector(res);
+        if allowed_methods.contains(&method) {
+            continue;
+        }
 
+        let is_head = method.is_head();
+        let res = projector(test_helper(method).await);
+
+        if is_head {
+            // the server drops the body of `HEAD` responses
+            assert_eq!(res.status_code(), 405);
+        } else {
             ErrorResponse::assert(res, 405, "MethodNotAllowed", "HTTP method not allowed.").await;
         }
     }
@@ -785,7 +807,6 @@ pub fn create_actix_test_app(
         .configure(configure_extractors)
         .configure(handlers::datasets::init_dataset_routes::<PostgresContext<NoTls>>)
         .configure(handlers::layers::init_layer_routes::<PostgresContext<NoTls>>)
-        .configure(handlers::plots::init_plot_routes::<PostgresContext<NoTls>>)
         .configure(handlers::projects::init_project_routes::<PostgresContext<NoTls>>)
         .configure(handlers::users::init_user_routes::<PostgresContext<NoTls>>)
         .configure(handlers::upload::init_upload_routes::<PostgresContext<NoTls>>)
@@ -1174,6 +1195,10 @@ impl Bearer {
 pub struct TestResponse(axum::response::Response);
 
 impl TestResponse {
+    pub fn new(response: axum::response::Response) -> Self {
+        Self(response)
+    }
+
     pub fn status(&self) -> axum::http::StatusCode {
         self.0.status()
     }

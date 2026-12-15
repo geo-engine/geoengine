@@ -1615,6 +1615,23 @@ impl From<crate::machine_learning::MlModel> for MlModel {
     }
 }
 
+/// The `x-computation-id` header of a response.
+impl axum::response::IntoResponseParts for ComputationId {
+    type Error = std::convert::Infallible;
+
+    fn into_response_parts(
+        self,
+        mut response: axum::response::ResponseParts,
+    ) -> std::result::Result<axum::response::ResponseParts, Self::Error> {
+        response.headers_mut().insert(
+            "x-computation-id",
+            axum::http::HeaderValue::from_str(&self.to_string())
+                .expect("an identifier is always a valid header value"),
+        );
+        Ok(response)
+    }
+}
+
 impl TryIntoHeaderPair for ComputationId {
     type Error = InvalidHeaderValue;
 

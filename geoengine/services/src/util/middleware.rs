@@ -1,3 +1,4 @@
+use axum::response::IntoResponse;
 use std::future::{Ready, ready};
 
 use actix_web::{
@@ -18,6 +19,18 @@ impl std::fmt::Display for RequestId {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         self.0.fmt(f)
     }
+}
+
+/// Answers `HEAD` requests with `405`, as actix did. axum would answer them with the `GET`
+/// handler, which computes the whole response only to drop its body.
+pub async fn reject_head_requests(
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    if request.method() == axum::http::Method::HEAD {
+        return axum::http::StatusCode::METHOD_NOT_ALLOWED.into_response();
+    }
+    next.run(request).await
 }
 
 /// Attaches a [`RequestId`] to the request, which [`request_span`](crate::util::server::request_span)

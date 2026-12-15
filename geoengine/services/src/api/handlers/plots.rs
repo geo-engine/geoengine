@@ -1,3 +1,5 @@
+use crate::util::extractors::{Path, Query};
+use crate::util::server::AppState;
 use crate::{
     api::{
         model::datatypes::TimeInterval,
@@ -11,7 +13,10 @@ use crate::{
     queries::{plot::plot, run_query},
     util::{parsing::parse_spatial_resolution_option, server::request_timeout},
 };
-use actix_web::{FromRequest, HttpResponse, Responder, web};
+use axum::Router;
+use axum::extract::{FromRequestParts, State};
+use axum::response::IntoResponse;
+use axum::routing::get;
 use geoengine_datatypes::{
     dataset::{DataProviderId, LayerId},
     plots::PlotOutputFormat,
@@ -23,16 +28,14 @@ use std::time::Duration;
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
-pub(crate) fn init_plot_routes<C>(cfg: &mut web::ServiceConfig)
+pub(crate) fn init_plot_routes<C>() -> Router<AppState<C>>
 where
     C: ApplicationContext,
-    C::Session: FromRequest,
+    C::Session: FromRequestParts<AppState<C>> + Send,
 {
-    cfg.service(web::resource("/plot/{id}").route(web::get().to(get_plot_handler::<C>)))
-        .service(
-            web::resource("/plot/{provider}/{layer}")
-                .route(web::get().to(get_layer_plot_handler::<C>)),
-        );
+    Router::new()
+        .route("/plot/{id}", get(get_plot_handler::<C>))
+        .route("/plot/{provider}/{layer}", get(get_layer_plot_handler::<C>))
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize, IntoParams)]
@@ -109,29 +112,27 @@ pub(crate) struct GetPlot {
     )
 )]
 async fn get_plot_handler<C: ApplicationContext>(
-    id: web::Path<Uuid>,
-    params: web::Query<GetPlot>,
+    State(state): State<AppState<C>>,
     session: C::Session,
-    app_ctx: web::Data<C>,
-) -> Result<impl Responder> {
+    Path(id): Path<Uuid>,
+    Query(params): Query<GetPlot>,
+) -> Result<impl IntoResponse> {
     let timeout = request_timeout(
         config::get_config_element::<config::Plots>()?
             .request_timeout_seconds
             .map(Duration::from_secs),
     );
 
-    let ctx = app_ctx.session_context(session);
-    let processing_graph_id = ProcessingGraphId(id.into_inner());
+    let ctx = state.app_ctx.session_context(session);
+    let processing_graph_id = ProcessingGraphId(id);
     let (output, computation_id) = run_query(
         &ctx,
         timeout,
-        plot(ctx.clone(), processing_graph_id, params.into_inner()),
+        plot(ctx.clone(), processing_graph_id, params),
     )
     .await?;
 
-    Ok(HttpResponse::Ok()
-        .append_header(computation_id)
-        .json(output))
+    Ok((computation_id, axum::Json(output)))
 }
 
 /// Generates the plot of a layer, e.g. of a plot in a project.
@@ -152,20 +153,18 @@ async fn get_plot_handler<C: ApplicationContext>(
     )
 )]
 async fn get_layer_plot_handler<C: ApplicationContext>(
-    path: web::Path<(DataProviderId, LayerId)>,
-    params: web::Query<GetPlot>,
+    State(state): State<AppState<C>>,
     session: C::Session,
-    app_ctx: web::Data<C>,
-) -> Result<impl Responder> {
+    Path((provider, layer)): Path<(DataProviderId, LayerId)>,
+    Query(params): Query<GetPlot>,
+) -> Result<impl IntoResponse> {
     let timeout = request_timeout(
         config::get_config_element::<config::Plots>()?
             .request_timeout_seconds
             .map(Duration::from_secs),
     );
 
-    let (provider, layer) = path.into_inner();
-
-    let ctx = app_ctx.session_context(session);
+    let ctx = state.app_ctx.session_context(session);
     let db = ctx.db();
     let layer = load_layer(&db, provider, &layer).await?;
     let processing_graph_id = db.register_processing_graph(layer.processing_graph).await?;
@@ -173,13 +172,11 @@ async fn get_layer_plot_handler<C: ApplicationContext>(
     let (output, computation_id) = run_query(
         &ctx,
         timeout,
-        plot(ctx.clone(), processing_graph_id, params.into_inner()),
+        plot(ctx.clone(), processing_graph_id, params),
     )
     .await?;
 
-    Ok(HttpResponse::Ok()
-        .append_header(computation_id)
-        .json(output))
+    Ok((computation_id, axum::Json(output)))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
@@ -197,6 +194,8 @@ mod tests {
     use super::*;
     use crate::contexts::SessionContext;
     use crate::processing_graphs::registry::ProcessingGraphRegistry;
+    use crate::util::tests::TestResponse;
+    use crate::util::tests::{Bearer, TestRequest};
     use crate::{
         api::model::datatypes::NamedData,
         api::model::processing_graphs::{
@@ -214,12 +213,7 @@ mod tests {
             send_test_request,
         },
     };
-    use actix_web::{
-        self,
-        dev::ServiceResponse,
-        http::{Method, header},
-    };
-    use actix_web_httpauth::headers::authorization::Bearer;
+    use axum::http::{Method, header};
     use geoengine_datatypes::primitives::DateTime;
     use geoengine_datatypes::raster::TileSize;
     use geoengine_datatypes::raster::TilingSpecification;
@@ -273,7 +267,7 @@ mod tests {
             ("time", "2014-05-01T00:00:00.0Z"),
             ("spatialResolution", "0.1,0.1"),
         ];
-        let req = actix_web::test::TestRequest::get()
+        let req = TestRequest::get()
             .uri(&format!(
                 "/plot/{}?{}",
                 id,
@@ -351,7 +345,7 @@ mod tests {
             .await
             .unwrap();
 
-        let req = actix_web::test::TestRequest::get()
+        let req = TestRequest::get()
             .uri(&format!(
                 "/plot/{}?{}",
                 id,
@@ -498,7 +492,7 @@ mod tests {
             ("time", "2014-05-01T00:00:00.0Z"),
             ("spatialResolution", "0.1,0.1"),
         ];
-        let req = actix_web::test::TestRequest::get()
+        let req = TestRequest::get()
             .uri(&format!(
                 "/plot/{}?{}",
                 id,
@@ -601,7 +595,7 @@ mod tests {
         async fn get_processing_graph_json(
             app_ctx: PostgresContext<NoTls>,
             method: Method,
-        ) -> ServiceResponse {
+        ) -> TestResponse {
             let session = app_ctx.create_anonymous_session().await.unwrap();
             let ctx = app_ctx.session_context(session.clone());
 
@@ -640,7 +634,7 @@ mod tests {
                 ("time", "2020-01-01T00:00:00.0Z"),
                 ("spatial_resolution", "0.1,0.1"),
             ];
-            let req = actix_web::test::TestRequest::default()
+            let req = TestRequest::default()
                 .method(method)
                 .uri(&format!(
                     "/plot/{}?{}",

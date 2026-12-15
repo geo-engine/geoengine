@@ -5,7 +5,7 @@ use crate::{
     error::{Error, Result},
     users::UserSession,
     util::{
-        middleware::{OutputRequestId, output_request_id},
+        middleware::{OutputRequestId, output_request_id, reject_head_requests},
         postgres::DatabaseConnectionConfig,
         server::{
             AppState, CustomRootSpanBuilder, ServerInfo, calculate_max_blocking_threads_per_worker,
@@ -65,7 +65,6 @@ where
             .configure(configure_extractors)
             .configure(handlers::datasets::init_dataset_routes::<C>)
             .configure(handlers::layers::init_layer_routes::<C>)
-            .configure(handlers::plots::init_plot_routes::<C>)
             .configure(handlers::projects::init_project_routes::<C>)
             .configure(handlers::users::init_user_routes::<C>)
             .configure(handlers::upload::init_upload_routes::<C>)
@@ -150,6 +149,7 @@ where
 {
     axum::Router::new()
         .merge(handlers::cache::init_cache_routes::<C>())
+        .merge(handlers::plots::init_plot_routes::<C>())
         .merge(handlers::machine_learning::init_ml_routes::<C>())
         .merge(handlers::permissions::init_permissions_routes::<C>())
         .merge(handlers::spatial_references::init_spatial_reference_routes::<C>())
@@ -171,7 +171,7 @@ where
     C: ApplicationContext,
     C::Session: axum::extract::FromRequestParts<AppState<C>> + Send,
 {
-    let api = api_routes::<C>();
+    let api = api_routes::<C>().route_layer(axum::middleware::from_fn(reject_head_requests));
     let api = if api_prefix.is_empty() || api_prefix == "/" {
         api
     } else {
