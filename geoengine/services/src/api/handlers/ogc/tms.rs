@@ -6,13 +6,12 @@ use crate::{
                 CustomNativeTMS, CustomWebMercatorTMS, TileMatrixSetProvider,
                 TypedTileMatrixSetProvider, WebMercatorQuadTMS,
             },
-            util::{
-                ensure_layer_exists, get_initialized_raster_operator, link_creator, load_layer,
-            },
+            util::{get_initialized_raster_operator, link_creator_with_bindings, load_bound_layer},
         },
         model::datatypes::{DataProviderId, LayerId},
     },
     contexts::{ApplicationContext, SessionContext},
+    util::extractors::OgcQueryBindings,
 };
 use actix_web::web;
 use geoengine_operators::engine::ExecutionContext;
@@ -35,6 +34,7 @@ use ogcapi_types::{
     params(
         ("dataConnectorId" = DataProviderId, description = "ID of the data connector"),
         ("layerId" = LayerId, description = "ID of the layer, which is used as collection ID"),
+        OgcQueryBindings,
     ),
     security(
         ("session_token" = [])
@@ -44,12 +44,22 @@ pub async fn tile_matrix_sets<C: ApplicationContext>(
     session: C::Session,
     app_ctx: web::Data<C>,
     path: web::Path<(DataProviderId, LayerId)>,
+    bindings: OgcQueryBindings,
 ) -> OgcApiResult<web::Json<TileMatrixSets>> {
     let (data_connector_id, layer_id) = path.into_inner();
 
-    ensure_layer_exists::<C>(&app_ctx, session, data_connector_id, layer_id.clone()).await?;
+    // the custom tile matrix sets derive from the bound graph, so the links keep the bindings
+    let ctx = app_ctx.session_context(session);
+    let layer = load_bound_layer::<C>(
+        &ctx,
+        data_connector_id,
+        layer_id.clone(),
+        bindings.into_inner(),
+    )
+    .await?;
 
-    let create_link = link_creator(data_connector_id, layer_id.clone());
+    let create_link =
+        link_creator_with_bindings(data_connector_id, layer_id.clone(), layer.bindings);
 
     Ok(web::Json(TileMatrixSets {
         tile_matrix_sets: vec![
@@ -121,7 +131,8 @@ pub async fn tile_matrix_sets<C: ApplicationContext>(
     params(
         ("dataConnectorId" = DataProviderId, description = "ID of the data connector"),
         ("layerId" = LayerId, description = "ID of the layer, which is used as collection ID"),
-        ("tileMatrixSetId" = TileMatrixSetId, description = "Tile matrix set identifier")
+        ("tileMatrixSetId" = TileMatrixSetId, description = "Tile matrix set identifier"),
+        OgcQueryBindings,
     ),
     security(
         ("session_token" = [])
@@ -131,15 +142,25 @@ pub async fn tile_matrix_set<C: ApplicationContext>(
     session: C::Session,
     app_ctx: web::Data<C>,
     path: web::Path<(DataProviderId, LayerId, TileMatrixSetId)>,
+    bindings: OgcQueryBindings,
 ) -> OgcApiResult<web::Json<TileMatrixSet>> {
     let (data_connector_id, layer_id, tile_matrix_set_id) = path.into_inner();
 
     let ctx = app_ctx.session_context(session);
     let execution_context = ctx.execution_context()?;
 
-    let layer = load_layer::<C>(&ctx, data_connector_id, layer_id.clone()).await?;
+    // the custom tile matrix sets derive from the result descriptor of the bound graph,
+    // the same as the tiles and the tileset
+    let layer = load_bound_layer::<C>(
+        &ctx,
+        data_connector_id,
+        layer_id.clone(),
+        bindings.into_inner(),
+    )
+    .await?;
     let initialized_operator =
-        get_initialized_raster_operator::<C::SessionContext>(&layer, &execution_context).await?;
+        get_initialized_raster_operator::<C::SessionContext>(&layer.layer, &execution_context)
+            .await?;
 
     let tiling_specification = execution_context.tiling_specification();
 
@@ -669,5 +690,128 @@ mod tests {
         }; // TODO: fix deserialization in `ogcapi` crate to handle this correctly
 
         assert_eq!(tile_matrix_set, expected_tile_matrix_set);
+    }
+
+    /// A layer of the NDVI in EPSG:4326, reprojected to the spatial reference of the parameter `crs`
+    /// (default `EPSG:4326`), so that a binding changes the custom tile matrix sets.
+    async fn session_and_reprojected_layer_id(
+        app_ctx: &PostgresContext<NoTls>,
+    ) -> (crate::contexts::SessionId, DataProviderId, LayerId) {
+        use crate::layers::{layer::AddLayer, storage::LayerDb};
+
+        let session = crate::util::tests::admin_login(app_ctx).await;
+        let db = app_ctx.session_context(session.clone()).db();
+        let (_, named_data) = crate::util::tests::add_ndvi_to_datasets2(app_ctx, true, true).await;
+
+        let api_graph: crate::api::model::processing_graphs::ProcessingGraph =
+            serde_json::from_value(serde_json::json!({
+                "type": "Raster",
+                "operator": {
+                    "type": "Reprojection",
+                    "params": { "targetSpatialReference": "EPSG:4326" },
+                    "sources": {
+                        "source": {
+                            "type": "GdalSource",
+                            "params": { "data": named_data.to_string() }
+                        }
+                    }
+                },
+                "parameters": [{
+                    "name": "crs",
+                    "type": "string",
+                    "targets": ["/operator/params/targetSpatialReference"],
+                    "enum": ["EPSG:4326", "EPSG:3857"]
+                }]
+            }))
+            .unwrap();
+        let processing_graph =
+            crate::processing_graphs::processing_graph::ProcessingGraph::try_from(api_graph)
+                .unwrap();
+        crate::processing_graphs::bind::validate_parameters(&processing_graph).unwrap();
+
+        let layer_id = db
+            .add_layer(
+                AddLayer {
+                    name: "Reprojected NDVI".to_string(),
+                    description: String::new(),
+                    processing_graph,
+                    symbology: None,
+                    properties: vec![],
+                    metadata: Default::default(),
+                },
+                &db.get_root_layer_collection_id().await.unwrap(),
+            )
+            .await
+            .unwrap();
+
+        (
+            session.id,
+            crate::layers::storage::INTERNAL_PROVIDER_ID.into(),
+            layer_id.into(),
+        )
+    }
+
+    #[ge_context::test]
+    async fn it_binds_parameters_of_custom_tile_matrix_sets(app_ctx: PostgresContext<NoTls>) {
+        let server_url = "http://127.0.0.1:3030";
+        let (session_id, data_connector_id, layer_id) =
+            session_and_reprojected_layer_id(&app_ctx).await;
+
+        let get = |path: String| {
+            let app_ctx = app_ctx.clone();
+            let uri = format!("/ogc/{data_connector_id}/{layer_id}/{path}");
+            async move {
+                let req = TestRequest::get()
+                    .uri(&uri)
+                    .append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())));
+                let res = send_test_request(req, app_ctx).await;
+                let status = res.status();
+                let body = read_body_json(res).await;
+                assert_eq!(status, 200, "{path}: {body}");
+                body
+            }
+        };
+
+        let id = CustomNativeTMS::TILE_MATRIX_SET_ID;
+        let no_binding = get(format!("tileMatrixSets/{id}")).await;
+        let default = get(format!("tileMatrixSets/{id}?param.crs=EPSG:4326")).await;
+        let bound = get(format!("tileMatrixSets/{id}?param.crs=EPSG:3857")).await;
+
+        // the custom tile matrix set derives from the bound graph, like its tiles
+        assert_eq!(no_binding, default);
+        assert_eq!(
+            no_binding["crs"],
+            "http://www.opengis.net/def/crs/EPSG/0/4326"
+        );
+        assert_eq!(bound["crs"], "http://www.opengis.net/def/crs/EPSG/0/3857");
+        assert_ne!(no_binding["tileMatrices"], bound["tileMatrices"]);
+
+        // the list of tile matrix sets and the tileset link them with the bindings
+        let list = get("tileMatrixSets?param.crs=EPSG:3857".to_string()).await;
+        assert_eq!(
+            list["tileMatrixSets"][0]["links"][0]["href"],
+            format!(
+                "{server_url}/api/ogc/{data_connector_id}/{layer_id}/tileMatrixSets/{id}?param.crs=EPSG%3A3857"
+            )
+        );
+        let tileset = get(format!(
+            "collections/{layer_id}/map/tiles/{id}?param.crs=EPSG:3857"
+        ))
+        .await;
+        let tiling_scheme = tileset["links"][1]["href"].as_str().unwrap();
+        assert_eq!(
+            tiling_scheme,
+            format!(
+                "{server_url}/api/ogc/{data_connector_id}/{layer_id}/tileMatrixSets/{id}?param.crs=EPSG%3A3857"
+            )
+        );
+        let followed = get(tiling_scheme
+            .strip_prefix(&format!(
+                "{server_url}/api/ogc/{data_connector_id}/{layer_id}/"
+            ))
+            .unwrap()
+            .to_string())
+        .await;
+        assert_eq!(followed, bound);
     }
 }

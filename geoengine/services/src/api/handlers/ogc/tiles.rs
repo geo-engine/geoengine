@@ -408,7 +408,8 @@ async fn tileset<C: ApplicationContext>(
         media_types: vec![media_type.to_string()],
         links: vec![
             create_link(&tileset_path, SELF, JSON)?,
-            link_to(
+            // a custom tile matrix set derives from the bound graph, so its link keeps the bindings
+            create_link(
                 &format!("tileMatrixSets/{tile_matrix_set_id}"),
                 TILING_SCHEME,
                 JSON,
@@ -2302,6 +2303,8 @@ mod tests {
         let mut uris = vec![
             format!("/ogc/{connector}/{layer}/collections/{layer}?{bindings}"),
             format!("/ogc/{connector}/{layer}/collections?{bindings}"),
+            format!("/ogc/{connector}/{layer}/tileMatrixSets?{bindings}"),
+            format!("/ogc/{connector}/{layer}/tileMatrixSets/{tile_matrix_set_id}?{bindings}"),
         ];
         for tiles in ["map", "coverage"] {
             uris.extend([
@@ -2373,7 +2376,7 @@ mod tests {
                     "type": "application/json"
                 },
                 {
-                    "href": format!("{server_url}/api/ogc/{data_connector_id}/{layer_id}/tileMatrixSets/{tile_matrix_set_id}"),
+                    "href": format!("{server_url}/api/ogc/{data_connector_id}/{layer_id}/tileMatrixSets/{tile_matrix_set_id}?param.shift=-1"),
                     "rel": "http://www.opengis.net/def/rel/ogc/1.0/tiling-scheme",
                     "type": "application/json"
                 },
