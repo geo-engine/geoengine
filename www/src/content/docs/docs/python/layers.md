@@ -332,13 +332,46 @@ def _repr_html_() -> str | None
 
 HTML representation for Jupyter notebooks
 
+#### parameters
+
+```python
+def parameters() -> list[ProcessingGraphParameter]
+```
+
+Return the parameters that the processing graph of the layer declares
+
+Each declaration has its type, constraints and its `default`, the value in the graph.
+The declarations are read from `processing_graph`, so this sends no request.
+
+Returns
+-------
+
+list[ProcessingGraphParameter]
+The declared parameters, empty if the graph declares none.
+
 #### save\_as\_dataset
 
 ```python
-def save_as_dataset(timeout: int = 60) -> Task
+def save_as_dataset(timeout: int = 60,
+                    bindings: Bindings | None = None) -> Task
 ```
 
 Save a layer as a new dataset.
+
+Parameters
+----------
+
+timeout : int
+HTTP request timeout in seconds
+bindings : Mapping[str, int | float | str | bool], optional
+Values for the parameters of the layer&#x27;s processing graph, keyed by parameter name.
+Unbound parameters keep their defaults.
+
+Returns
+-------
+
+Task
+The task that creates the dataset.
 
 #### to\_api\_dict
 
@@ -359,10 +392,26 @@ Register a layer as a processing graph and returns its `ProcessingGraphId`
 #### as\_processing\_graph
 
 ```python
-def as_processing_graph(timeout: int = 60) -> ProcessingGraph
+def as_processing_graph(timeout: int = 60,
+                        bindings: Bindings | None = None) -> ProcessingGraph
 ```
 
 Register a layer as a processing graph and returns the processing graph
+
+Parameters
+----------
+
+timeout : int
+HTTP request timeout in seconds
+bindings : Mapping[str, int | float | str | bool], optional
+Values for the parameters of the layer&#x27;s processing graph, keyed by parameter name.
+The returned `ProcessingGraph` uses them for all queries (see `ProcessingGraph.bind`).
+
+Returns
+-------
+
+ProcessingGraph
+The processing graph of the layer.
 
 #### as\_workflow\_id
 

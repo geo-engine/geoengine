@@ -43,10 +43,28 @@ Returns the type of the operator.
 #### to\_processing\_graph\_dict
 
 ```python
-def to_processing_graph_dict() -> dict[str, Any]
+def to_processing_graph_dict(
+    parameters: Sequence[ProcessingGraphParameter] | None = None
+) -> dict[str, Any]
 ```
 
-Returns a dictionary representation of a processing graph that calls the operator&quot; &quot;that can be used to create a JSON request for the processing graph API.
+Returns a dictionary representation of a processing graph that calls the operator
+that can be used to create a JSON request for the processing graph API.
+
+Parameters
+----------
+
+parameters : Sequence[ProcessingGraphParameter], optional
+Parameters that the graph declares. Their targets are JSON Pointers into the returned dict,
+so they start with `/operator/`, e.g. `/operator/params/expression` for a field of this
+operator or `/operator/sources/raster/params/data` for a field of its source.
+Without parameters, the dict has no `parameters` field.
+
+Returns
+-------
+
+dict[str, Any]
+The processing graph.
 
 #### to\_workflow\_dict
 
