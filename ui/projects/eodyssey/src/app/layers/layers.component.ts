@@ -275,7 +275,7 @@ const STRIP_DATES = 15;
                 <geoengine-processing-graph-parameters
                     [parameters]="parameters.parameters"
                     [defaults]="parameters.defaults"
-                    [bindings]="eodysseyLayerService.selectedBindings()"
+                    [bindings]="eodysseyLayerService.selectedBindings() ?? {}"
                     (bindingsChange)="eodysseyLayerService.setSelectedBindings($event)"
                 />
             </section>
@@ -827,12 +827,11 @@ export class LayersComponent {
         loader: async ({params: {layerId}}): Promise<{layer: RasterLayer; metadata: RasterLayerMetadata} | undefined> => {
             if (!layerId) return undefined;
 
-            const layer = await this.layerService.getLayer(layerId.dataConnectorId, layerId.layerId);
-
-            const processingGraphId = await this.layerService.registerAndGetLayerProcessingGraphId(
-                layerId.dataConnectorId,
-                layerId.layerId,
-            );
+            // both are loaded once for the layer, so that a change of its bindings loads only the metadata again
+            const [layer, processingGraphId] = await Promise.all([
+                this.eodysseyLayerService.layer(layerId.dataConnectorId, layerId.layerId),
+                this.eodysseyLayerService.processingGraphId(layerId.dataConnectorId, layerId.layerId),
+            ]);
 
             if (layer.symbology?.type !== 'raster') return undefined;
 

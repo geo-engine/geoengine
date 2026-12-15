@@ -1430,6 +1430,57 @@ describe('LayersComponent', () => {
             expect(eodysseyLayerService.mapTileLayer()?.bindings).toEqual({threshold: 20});
         });
 
+        it('keeps the bindings of the layer on the map while another preset is selected that is not applied', async () => {
+            getLayer.mockImplementation((_provider: string, layerId: string) =>
+                Promise.resolve({name: layerId, symbology: undefined, processingGraph: graphWith(layerId === 'vv' ? [parameter] : [])}),
+            );
+            await settle();
+            eodysseyLayerService.setSelectedBindings({threshold: 20});
+            // "None", where a selected preset is applied only on request
+            fixture.componentInstance.show();
+            await settle();
+            expect(eodysseyLayerService.mapTileLayer()).toBeUndefined();
+            eodysseyLayerService.applySelectedPreset();
+            expect(eodysseyLayerService.mapTileLayer()).toEqual({dataConnectorId: 'provider', layerId: 'vv', bindings: {threshold: 20}});
+            const applied = eodysseyLayerService.mapTileLayer();
+
+            eodysseyLayerService.setSelectedPreset(eodysseyLayerService.currentPresets()[1].key);
+            await settle();
+            expect(eodysseyLayerService.selectedBindings()).toEqual({});
+            expect(eodysseyLayerService.mapTileLayer()).toBe(applied);
+        });
+
+        it('requests no tiles of a layer before its parameters are known, and binds the default of a required one', async () => {
+            let resolveLayer: (layer: unknown) => void = () => undefined;
+            getLayer.mockReturnValue(new Promise((resolve) => (resolveLayer = resolve)));
+            await settle();
+            expect(eodysseyLayerService.appliedPresetKey()).toBeDefined();
+            expect(eodysseyLayerService.mapTileLayer()).toBeUndefined();
+            expect(eodysseyLayerService.selectedBindings()).toBeUndefined();
+
+            resolveLayer({name: 'Layer', symbology: undefined, processingGraph: graphWith([{...parameter, required: true}])});
+            await settle();
+            expect(eodysseyLayerService.mapTileLayer()).toEqual({dataConnectorId: 'provider', layerId: 'vv', bindings: {threshold: 50}});
+        });
+
+        it('loads a layer and registers its graph once, also for the legend and each change of its bindings', async () => {
+            getLayer.mockResolvedValue({
+                name: 'Layer',
+                symbology: {type: 'raster', opacity: 1, rasterColorizer: {type: 'singleBand', band: 0, bandColorizer: {}}},
+                processingGraph: graphWith([parameter]),
+            });
+            getProcessingGraphIdMetadata.mockRejectedValue(new Error('no metadata'));
+            await settle();
+            eodysseyLayerService.setSelectedBindings({threshold: 20});
+            await settle();
+            eodysseyLayerService.setSelectedBindings({threshold: 30});
+            await settle();
+
+            expect(getLayer.mock.calls.filter(([, layerId]) => layerId === 'vv')).toHaveLength(1);
+            expect(registerAndGetLayerProcessingGraphId.mock.calls.filter(([, layerId]) => layerId === 'vv')).toHaveLength(1);
+            expect(getProcessingGraphIdMetadata).toHaveBeenLastCalledWith('workflow-id', {threshold: 30});
+        });
+
         it('applies values of the start only to layers that declare them, as valid values of their type', async () => {
             getLayer.mockResolvedValue({name: 'Layer', symbology: undefined, processingGraph: graphWith([parameter])});
             eodysseyLayerService.requestStartBindings({threshold: '30', other: '1'});
@@ -1912,7 +1963,11 @@ describe('LayersComponent', () => {
         eodysseyLayerService.setSelectedPreset('ndvi');
         expect(eodysseyLayerService.canApplyPreset()).toBe(true);
         eodysseyLayerService.applySelectedPreset();
-        expect(eodysseyLayerService.mapTileLayer()?.layerId).toBe('ndvi32');
+        // once the parameters of the layer are known
+        await vi.waitFor(() => {
+            TestBed.tick();
+            expect(eodysseyLayerService.mapTileLayer()?.layerId).toBe('ndvi32');
+        });
         const appliedLayer = eodysseyLayerService.mapTileLayer();
         eodysseyLayerService.setSelectedVariant('EPSG:32633');
         fixture.detectChanges();
@@ -1920,7 +1975,11 @@ describe('LayersComponent', () => {
         await vi.waitFor(() => expect(eodysseyLayerService.currentPresets().length).toBe(1));
         eodysseyLayerService.setSelectedPreset('red_band');
         eodysseyLayerService.applySelectedPreset();
-        expect(eodysseyLayerService.mapTileLayer()?.layerId).toBe('red33');
+        // once the parameters of the layer are known
+        await vi.waitFor(() => {
+            TestBed.tick();
+            expect(eodysseyLayerService.mapTileLayer()?.layerId).toBe('red33');
+        });
         eodysseyLayerService.setSelectedVariant('EPSG:32632');
         fixture.detectChanges();
         expect(eodysseyLayerService.mapTileLayer()?.layerId).toBe('red33');

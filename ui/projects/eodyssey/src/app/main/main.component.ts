@@ -30,7 +30,6 @@ import {unByKey} from 'ol/Observable';
 import {
     BINDING_QUERY_PREFIX,
     Layer,
-    LayersService,
     Time,
     UserService,
     UUID,
@@ -94,7 +93,6 @@ export class MainComponent {
     private readonly mapService = inject(MapService);
     private readonly router = inject(Router);
     private readonly eodysseyLayerService = inject(EOdysseyLayerService);
-    private readonly layersService = inject(LayersService);
 
     private readonly spatialReferenceService = inject(SpatialReferenceService);
 
@@ -273,8 +271,7 @@ export class MainComponent {
     /** The processing graph of the shown layer, which the tile requests register as well. */
     private readonly mapTileProcessingGraphId = resource({
         params: () => this.mapTileLayer(),
-        loader: ({params}): Promise<string> =>
-            this.layersService.registerAndGetLayerProcessingGraphId(params.dataConnectorId, params.layerId),
+        loader: ({params}): Promise<string> => this.eodysseyLayerService.processingGraphId(params.dataConnectorId, params.layerId),
     });
 
     /** Whether the tiles of the shown layer wait for reads that their data source rate limits. */
@@ -305,15 +302,17 @@ export class MainComponent {
         effect(() => {
             const preset = this.eodysseyLayerService.selectedPreset();
             const layer = preset && {dataConnectorId: preset.connectorId, layerId: preset.layerId};
-            // the dates and boxes of the data with the values of its parameters
+            // the dates and boxes of the data with the values of its parameters, once they are known: a request without
+            // the bindings of required parameters fails
             const bindings = this.eodysseyLayerService.selectedBindings();
             this.footprintsService.layer.set(
-                layer && {
-                    key: `${layer.dataConnectorId}/${layer.layerId}`,
-                    processingGraphId: (): Promise<UUID> =>
-                        this.layersService.registerAndGetLayerProcessingGraphId(layer.dataConnectorId, layer.layerId),
-                    bindings,
-                },
+                layer &&
+                    bindings && {
+                        key: `${layer.dataConnectorId}/${layer.layerId}`,
+                        processingGraphId: (): Promise<UUID> =>
+                            this.eodysseyLayerService.processingGraphId(layer.dataConnectorId, layer.layerId),
+                        bindings,
+                    },
             );
         });
         // without a limit, the coverage of a date zoomed out would search the catalog over a large area

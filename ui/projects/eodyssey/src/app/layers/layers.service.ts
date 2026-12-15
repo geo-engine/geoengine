@@ -1,19 +1,22 @@
 import {computed, effect, inject, linkedSignal, resource, ResourceRef, Service, signal, untracked} from '@angular/core';
 import {unByKey} from 'ol/Observable';
 import {toLonLat} from 'ol/proj';
-import {CollectionItem, TimeStepFromJSON} from '@geoengine/api-client';
+import {CollectionItem, Layer as LayerDict, TimeStepFromJSON} from '@geoengine/api-client';
 import {
     Bindings,
     LAYER_DB_PROVIDER_ID,
     LAYER_DB_ROOT_COLLECTION_ID,
     LayersService,
     NO_BINDINGS,
+    NO_PARAMETER_DECLARATIONS,
     ParameterDeclarations,
+    PromiseCache,
     Time,
+    UUID,
     bindingsKey,
     coerceBindings,
     initialBindings,
-    parameterDefaults,
+    parameterDeclarations,
     timeStepDictTotimeStepDuration,
 } from '@geoengine/common';
 import {MapService} from '@geoengine/core';
@@ -21,6 +24,9 @@ import {MapStateService} from '../map-state.service';
 import {coverageContains, parseCoverage} from './coverage';
 import type {GeographicCenter} from './coverage';
 import {DataSourceCategory, DataSourceDefinition, DataSourceLayer, DataSourceVariant, MapExtent, VisualizationPreset} from './data-sources';
+
+/** How many layers and their graph ids `layer` and `processingGraphId` keep, more than a catalogue shows at once */
+const LAYERS_CACHED = 64;
 
 /** Initial catalogue path, matched by name so it works across deployments with different collection and layer ids. */
 const INITIAL_DATA_SOURCE = {
@@ -35,12 +41,6 @@ const INITIAL_DATA_SOURCE = {
 export interface StartSelection {
     readonly source?: string;
     readonly preset?: string;
-}
-
-/** The parameters that the processing graph of a layer declares, and their defaults */
-interface LayerDeclarations extends ParameterDeclarations {
-    /** Identifies the layer, `<data connector>/<layer>` */
-    readonly key: string;
 }
 
 /**
@@ -251,61 +251,41 @@ export class EOdysseyLayerService {
         );
     });
     /**
-     * The values for parameters that the user set, by name. They are kept when another layer is selected, so a layer
-     * that declares a parameter of the same name uses the same value, and each layer only binds those it declares.
-     * They can be texts, e.g. from the URL, until the declarations of a layer tell their types.
+     * The values for parameters that the user set or the URL started with, by name. A value applies to every layer that
+     * declares a parameter of that name, so it is kept when another layer is selected, and each layer binds only those
+     * it declares. They can be texts, e.g. from the URL, until the declarations of a layer tell their types.
      */
     readonly parameterValues = signal<Bindings>(NO_BINDINGS);
-    /** The parameters of the selected preset's layer, `undefined` while they load */
-    private readonly selectedParametersResource = resource({
-        params: () => {
-            const preset = this.selectedPreset();
-            return preset && {dataConnectorId: preset.connectorId, layerId: preset.layerId};
-        },
-        loader: async ({params: {dataConnectorId, layerId}}): Promise<LayerDeclarations> => {
-            const key = layerKey(dataConnectorId, layerId);
-            try {
-                const layer = await this.layerService.getLayer(dataConnectorId, layerId);
-                const parameters = layer.processingGraph.parameters ?? [];
-                return {key, parameters, defaults: parameters.length ? parameterDefaults(layer.processingGraph) : NO_BINDINGS};
-            } catch {
-                // the map and the legend tell the errors of the layer
-                return {key, parameters: [], defaults: NO_BINDINGS};
-            }
-        },
-    });
+    /** The layers of the catalogue, by layer key, which do not change while the app is open, see `layer` */
+    private readonly layers = new PromiseCache<string, LayerDict>(LAYERS_CACHED);
+    /** The processing graph ids of the layers, by layer key, see `processingGraphId` */
+    private readonly processingGraphIds = new PromiseCache<string, UUID>(LAYERS_CACHED);
+    /** The parameters that the graphs of layers declare, by layer key, once they are loaded, see `bindingsOf` */
+    private readonly declarations = signal<ReadonlyMap<string, ParameterDeclarations>>(new Map());
     /** The parameters of the selected preset's layer, `undefined` while they load or if there is no preset */
     readonly selectedParameters = computed(() => {
         const preset = this.selectedPreset();
-        const parameters = this.selectedParametersResource.hasValue() ? this.selectedParametersResource.value() : undefined;
-        return preset && parameters?.key === layerKey(preset.connectorId, preset.layerId) ? parameters : undefined;
+        return preset && this.declarations().get(layerKey(preset.connectorId, preset.layerId));
     });
-    /**
-     * The bindings of the selected preset's layer: the values the user set for the parameters it declares, and the
-     * defaults of its required ones. None while its declarations load, since a binding of an undeclared name fails.
-     */
-    readonly selectedBindings = computed<Bindings>(
+    /** The bindings of the selected preset's layer, see `bindingsOf` */
+    readonly selectedBindings = computed<Bindings | undefined>(
         () => {
-            const parameters = this.selectedParameters();
-            if (!parameters?.parameters.length) return NO_BINDINGS;
-            return initialBindings(
-                parameters.parameters,
-                parameters.defaults,
-                coerceBindings(this.parameterValues(), parameters.parameters),
-            );
+            const preset = this.selectedPreset();
+            return preset && this.bindingsOf(preset.connectorId, preset.layerId);
         },
-        {equal: (a, b) => bindingsKey(a) === bindingsKey(b)},
+        {equal: sameBindings},
     );
+    /**
+     * The layer on the map with its bindings, see `bindingsOf`. `undefined` while its declarations load, so that no tile
+     * is requested without the bindings of its required parameters.
+     */
     readonly mapTileLayer = computed<DataSourceLayer | undefined>(
         () => {
             const preset = this.appliedVisualization()?.preset;
-            if (!preset) {
-                return undefined;
-            }
-            // the bindings belong to the selected preset, which is the applied one unless the selection waits to be applied
-            const selected = this.selectedPreset();
-            const bindings =
-                selected?.connectorId === preset.connectorId && selected.layerId === preset.layerId ? this.selectedBindings() : NO_BINDINGS;
+            if (!preset) return undefined;
+            // the bindings of the applied layer itself, also while another preset is selected that is not applied yet
+            const bindings = this.bindingsOf(preset.connectorId, preset.layerId);
+            if (!bindings) return undefined;
             const layer = {dataConnectorId: preset.connectorId, layerId: preset.layerId};
             return bindingsKey(bindings) ? {...layer, bindings} : layer;
         },
@@ -333,6 +313,12 @@ export class EOdysseyLayerService {
             const source = this.selectedDataSource();
             const variant = this.selectedVariant();
             if (source && variant) untracked(() => void this.ensureVariantPresets(source, variant));
+        });
+        // the declarations of the layers whose data is requested: the one on the map and the selected one
+        effect(() => {
+            for (const preset of [this.appliedVisualization()?.preset, this.selectedPreset()]) {
+                if (preset) untracked(() => void this.loadDeclarations(preset.connectorId, preset.layerId));
+            }
         });
         // Map notices can change the selected region while another panel is open.
         effect(() => {
@@ -443,6 +429,48 @@ export class EOdysseyLayerService {
             }
             return {...next, ...bindings};
         });
+    }
+
+    /**
+     * The bindings of a layer's data requests: the values in `parameterValues` of the parameters that its graph declares,
+     * and the defaults of its required ones, without which a data request fails. `undefined` while its declarations load,
+     * since a request must neither bind a name that is not declared nor leave out a required one.
+     */
+    bindingsOf(dataConnectorId: string, layerId: string): Bindings | undefined {
+        const declarations = this.declarations().get(layerKey(dataConnectorId, layerId));
+        if (!declarations) return undefined;
+        if (!declarations.parameters.length) return NO_BINDINGS;
+        return initialBindings(
+            declarations.parameters,
+            declarations.defaults,
+            coerceBindings(this.parameterValues(), declarations.parameters),
+        );
+    }
+
+    /** The layer of the catalogue, loaded once and shared, e.g. by the parameters and the legend */
+    layer(dataConnectorId: string, layerId: string): Promise<LayerDict> {
+        return this.layers.get(layerKey(dataConnectorId, layerId), () => this.layerService.getLayer(dataConnectorId, layerId));
+    }
+
+    /** The processing graph id of a layer, registered once and shared, e.g. by the map, the legend and the footprints */
+    processingGraphId(dataConnectorId: string, layerId: string): Promise<UUID> {
+        return this.processingGraphIds.get(layerKey(dataConnectorId, layerId), () =>
+            this.layerService.registerAndGetLayerProcessingGraphId(dataConnectorId, layerId),
+        );
+    }
+
+    /** Loads the declarations of a layer's parameters once, see `bindingsOf` */
+    private async loadDeclarations(dataConnectorId: string, layerId: string): Promise<void> {
+        const key = layerKey(dataConnectorId, layerId);
+        if (this.declarations().has(key)) return;
+        let declarations: ParameterDeclarations;
+        try {
+            declarations = parameterDeclarations((await this.layer(dataConnectorId, layerId)).processingGraph);
+        } catch {
+            // the map and the legend tell the errors of the layer
+            declarations = NO_PARAMETER_DECLARATIONS;
+        }
+        this.declarations.update((all) => (all.has(key) ? all : new Map(all).set(key, declarations)));
     }
 
     /** Takes the visualization off the map, e.g. to see only the boxes where data exists. */
@@ -698,6 +726,11 @@ const requiredProperty = (item: CollectionItem, key: string): string => {
     if (!value) throw new Error('Missing ' + key + ' on ' + item.name);
     return value;
 };
+
+/** Whether two bindings are the same, where `undefined` stands for bindings that are not known yet */
+function sameBindings(a: Bindings | undefined, b: Bindings | undefined): boolean {
+    return a === b || (a !== undefined && b !== undefined && bindingsKey(a) === bindingsKey(b));
+}
 
 /** Identifies a layer of a data connector */
 function layerKey(dataConnectorId: string, layerId: string): string {

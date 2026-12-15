@@ -99,7 +99,14 @@ describe('ComputeComponent', () => {
             providers: [
                 provideZonelessChangeDetection(),
                 {provide: LayersService, useValue: layersService},
-                {provide: EOdysseyLayerService, useValue: {mapTileLayer: selectedLayerSignal}},
+                {
+                    provide: EOdysseyLayerService,
+                    useValue: {
+                        mapTileLayer: selectedLayerSignal,
+                        processingGraphId: (dataConnectorId: string, layerId: string): Promise<string> =>
+                            layersService.registerAndGetLayerProcessingGraphId(dataConnectorId, layerId) as Promise<string>,
+                    },
+                },
                 {
                     provide: MapService,
                     useValue: {

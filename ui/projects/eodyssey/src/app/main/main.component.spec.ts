@@ -143,6 +143,8 @@ describe('EOdyssey debug reprojection', () => {
                         requestStartBindings: vi.fn(),
                         selectedBindings: signal({}),
                         selectedParameters: signal(undefined),
+                        parameterValues: signal({}),
+                        processingGraphId: vi.fn().mockResolvedValue('graph'),
                     },
                 },
             ],
@@ -432,6 +434,21 @@ describe('EOdyssey debug reprojection', () => {
         layers.selectedDataSource.mockReturnValue({key: 'new'});
         fixture.detectChanges();
         expect(TestBed.inject(FootprintsService).layer()).toBeUndefined();
+    });
+
+    it('gives the dates the layer with its bindings only once the parameters of the layer are known', () => {
+        const layers = TestBed.inject(EOdysseyLayerService) as unknown as {
+            selectedPreset: Mock;
+            selectedBindings: WritableSignal<Record<string, unknown> | undefined>;
+        };
+        layers.selectedPreset.mockReturnValue({connectorId: 'data', layerId: 'layer'});
+        layers.selectedBindings.set(undefined);
+        fixture.detectChanges();
+        expect(TestBed.inject(FootprintsService).layer()).toBeUndefined();
+
+        layers.selectedBindings.set({threshold: 50});
+        fixture.detectChanges();
+        expect(TestBed.inject(FootprintsService).layer()).toEqual(expect.objectContaining({key: 'data/layer', bindings: {threshold: 50}}));
     });
 
     it('asks to zoom in on the map when the boxes of the coverage need too many catalog searches', () => {

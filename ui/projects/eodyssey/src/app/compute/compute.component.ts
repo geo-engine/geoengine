@@ -159,7 +159,8 @@ export class ComputeComponent {
         loader: async ({params: rasterLayer}): Promise<string | undefined> => {
             if (!rasterLayer) return undefined;
 
-            return await this.layerService.registerAndGetLayerProcessingGraphId(rasterLayer.dataConnectorId, rasterLayer.layerId);
+            // registered once for the layer, not again for each of its bindings
+            return await this.eodysseyLayerService.processingGraphId(rasterLayer.dataConnectorId, rasterLayer.layerId);
         },
     });
     readonly selectedLayerMetadata = resource<RasterLayerMetadata | undefined, {processingGraphId?: UUID; bindings?: Bindings}>({
