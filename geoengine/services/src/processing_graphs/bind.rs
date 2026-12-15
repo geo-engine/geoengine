@@ -1835,4 +1835,47 @@ mod tests {
             key(json!({"expression": " A"}))
         );
     }
+
+    #[tokio::test]
+    async fn it_does_not_mix_up_cached_bound_graphs() {
+        let graph_a = raster_graph(json!([shift_declaration()]));
+        let mut operator_b = raster_operator();
+        operator_b["sources"]["source"]["params"]["expression"] = json!("A * 3");
+        let graph_b = graph(json!({
+            "type": "Raster",
+            "operator": operator_b,
+            "parameters": [shift_declaration()],
+        }));
+        assert_ne!(
+            ProcessingGraphId::from_hash(&graph_a),
+            ProcessingGraphId::from_hash(&graph_b)
+        );
+
+        let cases = [
+            (&graph_a, json!({"shift": 2})),
+            (&graph_b, json!({"shift": 2})),
+            (&graph_a, json!({"shift": 3})),
+            (&graph_b, json!({"shift": 3})),
+            (&graph_a, json!({})),
+            (&graph_b, json!({})),
+        ];
+
+        // twice, so that the second round reads every case from the cache
+        let mut ids = HashSet::new();
+        for round in 0..2 {
+            for (stored, object) in &cases {
+                let b = bindings(object.clone());
+                let resolved = resolve_layer_graph((*stored).clone(), &b).await.unwrap();
+                let (expected, expected_id) = resolve_graph(stored, &b).unwrap();
+                assert_eq!(resolved.graph, expected, "{object}");
+                assert_eq!(resolved.id, expected_id, "{object}");
+                assert_eq!(resolved.stored_id, ProcessingGraphId::from_hash(stored));
+                if round == 0 {
+                    ids.insert(resolved.id);
+                }
+            }
+        }
+        // two graphs with equal bindings and one graph with two bindings are all different
+        assert_eq!(ids.len(), cases.len());
+    }
 }

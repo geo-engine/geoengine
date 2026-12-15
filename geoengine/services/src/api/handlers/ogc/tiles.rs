@@ -2578,4 +2578,155 @@ mod tests {
         );
         assert_eq!(number_of_processing_graphs(&app_ctx).await, rows + 1);
     }
+
+    /// A layer of the NDVI whose band name is the string parameter `band` (default `ndvi`).
+    async fn session_and_band_name_layer_id(
+        app_ctx: &PostgresContext<NoTls>,
+    ) -> (crate::contexts::SessionId, DataProviderId, LayerId) {
+        use crate::layers::{layer::AddLayer, listing::LayerCollectionProvider, storage::LayerDb};
+
+        let session = crate::util::tests::admin_login(app_ctx).await;
+        let db = app_ctx.session_context(session.clone()).db();
+        let (_, named_data) = crate::util::tests::add_ndvi_to_datasets2(app_ctx, true, true).await;
+
+        let api_graph: crate::api::model::processing_graphs::ProcessingGraph =
+            serde_json::from_value(serde_json::json!({
+                "type": "Raster",
+                "operator": {
+                    "type": "RasterStacker",
+                    "params": { "renameBands": { "type": "rename", "values": ["ndvi"] } },
+                    "sources": {
+                        "rasters": [{
+                            "type": "GdalSource",
+                            "params": { "data": named_data.to_string() }
+                        }]
+                    }
+                },
+                "parameters": [{
+                    "name": "band",
+                    "type": "string",
+                    "targets": ["/operator/params/renameBands/values/0"]
+                }]
+            }))
+            .unwrap();
+        let processing_graph =
+            crate::processing_graphs::processing_graph::ProcessingGraph::try_from(api_graph)
+                .unwrap();
+        crate::processing_graphs::bind::validate_parameters(&processing_graph).unwrap();
+
+        let layer_id = db
+            .add_layer(
+                AddLayer {
+                    name: "NDVI with a band name".to_string(),
+                    description: String::new(),
+                    processing_graph,
+                    symbology: Some(crate::util::tests::ndvi_255_symbology()),
+                    properties: vec![],
+                    metadata: Default::default(),
+                },
+                &db.get_root_layer_collection_id().await.unwrap(),
+            )
+            .await
+            .unwrap();
+
+        (
+            session.id,
+            crate::layers::storage::INTERNAL_PROVIDER_ID.into(),
+            layer_id.into(),
+        )
+    }
+
+    #[ge_context::test]
+    async fn it_encodes_bindings_in_the_tile_link_template(app_ctx: PostgresContext<NoTls>) {
+        let (session_id, data_connector_id, layer_id) =
+            session_and_band_name_layer_id(&app_ctx).await;
+        let tile_matrix_set_id = CustomNativeTMS::TILE_MATRIX_SET_ID;
+        let base = format!("/ogc/{data_connector_id}/{layer_id}/collections/{layer_id}");
+        // `{` and `}` would be template variables, `#` a fragment, `&` and `=` other parameters
+        let band = "{tileMatrix}#x&y=1 %";
+        let encoded = "%7BtileMatrix%7D%23x%26y%3D1+%25";
+
+        for tiles in ["map", "coverage"] {
+            let (status, _, body) = get_with_etag(
+                &app_ctx,
+                session_id,
+                &format!("{base}/{tiles}/tiles/{tile_matrix_set_id}?param.band={encoded}"),
+            )
+            .await;
+            assert_eq!(status, 200, "{:?}", std::str::from_utf8(&body));
+            let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+            let template = body["links"][2]["href"].as_str().unwrap();
+            assert!(
+                template.ends_with(&format!(
+                    "/{{tileMatrix}}/{{tileRow}}/{{tileCol}}?datetime={{datetime}}&param.band={encoded}"
+                )),
+                "{template}"
+            );
+
+            // a client that fills in the template gets the tile of the bound graph
+            let tile = template
+                .replace("{tileMatrix}", "2")
+                .replace("{tileRow}", "1")
+                .replace("{tileCol}", "4")
+                .replace("{datetime}", "2014-04-01T00:00:00Z");
+            let tile = tile.strip_prefix("http://127.0.0.1:3030/api").unwrap();
+            let (status, etag, body) = get_with_etag(&app_ctx, session_id, tile).await;
+            assert_eq!(status, 200, "{tile}: {:?}", std::str::from_utf8(&body));
+
+            if tiles == "coverage" {
+                // the band of the coverage tile has the bound name, so it is selected by it
+                let (status, _, _) = get_with_etag(
+                    &app_ctx,
+                    session_id,
+                    &format!("{tile}&properties={encoded}"),
+                )
+                .await;
+                assert_eq!(status, 200, "{band}");
+                let (status, _, _) =
+                    get_with_etag(&app_ctx, session_id, &format!("{tile}&properties=ndvi")).await;
+                assert_eq!(status, 400);
+            } else {
+                let (_, default_etag, _) = get_with_etag(
+                    &app_ctx,
+                    session_id,
+                    &format!(
+                        "{base}/map/tiles/{tile_matrix_set_id}/2/1/4?datetime=2014-04-01T00:00:00Z"
+                    ),
+                )
+                .await;
+                assert_ne!(etag, default_etag);
+            }
+        }
+    }
+
+    #[ge_context::test]
+    async fn it_binds_parameters_of_web_mercator_quad_tiles(app_ctx: PostgresContext<NoTls>) {
+        let (session_id, data_connector_id, layer_id) =
+            session_and_parametrized_ndvi_layer_id(&app_ctx).await;
+        let rows = number_of_processing_graphs(&app_ctx).await;
+
+        for tiles in ["map", "coverage"] {
+            let mut bodies = Vec::new();
+            for bindings in ["", "&param.shift=0", "&param.shift=-1", "&param.shift=1"] {
+                let uri = format!(
+                    "/ogc/{data_connector_id}/{layer_id}/collections/{layer_id}/{tiles}/tiles/{TILE_MATRIX_SET_ID}/1/0/1?datetime=2014-04-01T00:00:00Z{bindings}",
+                    TILE_MATRIX_SET_ID = WebMercatorQuadTMS::TILE_MATRIX_SET_ID
+                );
+                let (status, _, body) = get_with_etag(&app_ctx, session_id, &uri).await;
+                assert_eq!(status, 200, "{uri}: {:?}", std::str::from_utf8(&body));
+                bodies.push(if tiles == "coverage" {
+                    read_geotiff(&body).bands
+                } else {
+                    vec![body.iter().map(|b| f64::from(*b)).collect()]
+                });
+            }
+
+            assert_eq!(bodies[0], bodies[1], "{tiles}");
+            assert_ne!(bodies[2], bodies[3], "{tiles}");
+            assert_ne!(bodies[0], bodies[2], "{tiles}");
+            assert_ne!(bodies[0], bodies[3], "{tiles}");
+        }
+
+        assert_eq!(number_of_processing_graphs(&app_ctx).await, rows);
+    }
 }
