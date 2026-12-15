@@ -30,8 +30,16 @@ Bindings = Mapping[str, ParameterValue]
 """
 Values for the parameters of a processing graph, keyed by parameter name (without the `param.` prefix).
 
-Bind `integer` parameters as `int`: a float is sent as a float (e.g. `5.0`), which an `integer`
-parameter rejects. NumPy scalars are accepted.
+All values are sent as text, in the query and in request bodies alike, and Geo Engine parses them
+by the declared type of the parameter:
+
+- Bind `integer` parameters as `int`: a float is sent as a float (e.g. `5.0`), which an `integer`
+  parameter rejects.
+- A `bool` or a number bound to a `string` parameter arrives as its text (`"true"`, `"5"`) and is
+  accepted, unlike a raw JSON `true` or `5` in a body that a client builds by hand.
+- Integers stay exact, also above 2**53.
+
+NumPy scalars are accepted. NaN and infinite numbers raise an `InputException`.
 """
 
 BINDING_QUERY_PREFIX = "param."
