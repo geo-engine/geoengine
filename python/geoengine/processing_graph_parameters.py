@@ -37,7 +37,8 @@ parameter rejects. NumPy scalars are accepted.
 BINDING_QUERY_PREFIX = "param."
 """The prefix of the query parameters that carry bindings, e.g. `param.threshold=5`."""
 
-_PARAMETER_NAME_PATTERN = re.compile(r"^[A-Za-z0-9_]+$")
+_PARAMETER_NAME_PATTERN = re.compile(r"[A-Za-z0-9_]+")
+_ARRAY_INDEX_PATTERN = re.compile(r"0|[1-9][0-9]*")
 
 
 class ProcessingGraphParameterType(StrEnum):
@@ -50,7 +51,7 @@ class ProcessingGraphParameterType(StrEnum):
 
 
 def _check_parameter_name(name: str) -> None:
-    if not isinstance(name, str) or _PARAMETER_NAME_PATTERN.match(name) is None:
+    if not isinstance(name, str) or _PARAMETER_NAME_PATTERN.fullmatch(name) is None:
         raise InputException(
             f"Invalid parameter name {name!r}: it must consist of letters, digits and underscores only"
         )
@@ -281,7 +282,7 @@ def _resolve_json_pointer(document: Any, pointer: str) -> Any:
                 return None
             current = current[token]
         elif isinstance(current, list):
-            if not token.isdigit() or int(token) >= len(current):
+            if _ARRAY_INDEX_PATTERN.fullmatch(token) is None or int(token) >= len(current):
                 return None
             current = current[int(token)]
         else:
