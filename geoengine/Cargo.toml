@@ -142,6 +142,7 @@ image = { version = "0.25", default-features = false, features = ["png", "rayon"
 indoc = "2.0"
 ipc-channel = "0.23.2"
 itertools = "0.15"
+j2k-native = { version = "=0.15.0", default-features = false, features = ["std"] } # pinned: a decoder whose pixels are checked against OpenJPEG
 libloading = "0.9"
 lru = "0.19"
 lz4_flex = "0.14"

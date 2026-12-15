@@ -176,23 +176,24 @@ impl NativeRasterReader {
         Ok((location, format))
     }
 
-    /// Whether JPEG 2000 files of the location's host are decoded in the server. Local files are
-    /// trusted only if `local` is listed, not by `*`: user uploads are local files too.
+    /// Whether JPEG 2000 files of the location's host are decoded in the server: all with a
+    /// decoder that needs no trust. Local files are trusted only if `local` is listed, not by
+    /// `*`: user uploads are local files too.
     pub(super) fn trusts(&self, location: &Location) -> bool {
+        let Some(trusted_hosts) = &self.jp2_trusted_hosts else {
+            return true;
+        };
         let host = location.host().to_ascii_lowercase();
         // a local file has no host
         if host.is_empty() {
-            return self
-                .jp2_trusted_hosts
-                .iter()
-                .any(|trusted| trusted == "local");
+            return trusted_hosts.iter().any(|trusted| trusted == "local");
         }
         // a bucket is no host: one of a trusted host's name is not trusted with it
         let host = match host.split_once("://") {
             Some(("s3", _)) | None => host.as_str(),
             Some((_, host)) => host,
         };
-        self.jp2_trusted_hosts
+        trusted_hosts
             .iter()
             .any(|trusted| trusted == "*" || trusted == host)
     }

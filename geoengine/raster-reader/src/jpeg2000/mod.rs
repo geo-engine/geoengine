@@ -10,9 +10,12 @@
 
 mod gml;
 pub(crate) mod index;
+mod j2k_native;
 mod openjpeg;
 mod reader;
 
+pub use index::Wavelet;
+pub use j2k_native::J2kNative;
 pub use openjpeg::OpenJpeg;
 pub use reader::Jp2;
 
@@ -39,6 +42,17 @@ pub trait TileDecoder: Send + Sync {
     /// The threads one decode uses, which the store counts against its decode threads.
     fn threads(&self) -> u32 {
         1
+    }
+
+    /// Whether it decodes tiles of `wavelet`, else `Unsupported`; asked when a file's main
+    /// header is read, and by the decoder itself for a tile's own coding style.
+    fn supports(&self, _location: &str, _wavelet: Wavelet) -> Result<()> {
+        Ok(())
+    }
+
+    /// Its name in the decode spans.
+    fn name(&self) -> &'static str {
+        "other"
     }
 }
 

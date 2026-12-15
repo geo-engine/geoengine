@@ -195,20 +195,26 @@ header_kb = 64
 # 11% faster when zooming into files without one. Under load (32 users, 75 ms per request): 2048 as
 # fast with 22% more requests, 1024 44% slower with 83% more
 fetch_kb = 4096
-# threads of one JPEG 2000 tile decode (OpenJPEG), as GDAL_NUM_THREADS for the GDAL workers; a full
-# Sentinel-2 tile takes about 100 ms with 1 and 30 ms with 4
+# The decoder of JPEG 2000 tiles in the server: "openjpeg" (the system's OpenJPEG, the library GDAL
+# decodes with; C code, so only for files of `trusted_hosts`) or "j2k-native" (a decoder in Rust
+# without unsafe code, for files of every host, as COGs). j2k-native refuses files of the
+# irreversible 9/7 wavelet, whose pixels it rounds differently from OpenJPEG; GDAL reads those.
+decoder = "openjpeg"
+# threads of one JPEG 2000 tile decode with OpenJPEG, as GDAL_NUM_THREADS for the GDAL workers; a
+# full Sentinel-2 tile takes about 100 ms with 1 and 30 ms with 4. j2k-native decodes with 1.
 decode_threads = 4
 # Decoded tiles of files of several bands (e.g. Sentinel-2's TCI) kept in memory, next to the cache
 # of downloaded bytes: a decode yields all bands of a tile, and the reads of the other bands take
 # them from here instead of decoding the tile again. 0 keeps none.
 decoded_cache_mb = 64
-# The hosts whose JPEG 2000 files are decoded in the server, as "host" or "host:port", e.g.
-# ["eodata.cloudferro.com"]; for S3 without an endpoint the bucket as "s3://bucket"; ["*"] trusts
-# every remote host.
+# With "openjpeg", the hosts whose JPEG 2000 files are decoded in the server, as "host" or
+# "host:port", e.g. ["eodata.cloudferro.com"]; for S3 without an endpoint the bucket as
+# "s3://bucket"; ["*"] trusts every remote host.
 # "local" trusts local files (with `local_files`); "*" does not, as user uploads are local files.
 # JPEG 2000 is decoded by a C library (OpenJPEG) inside the server process, where a crash on a
 # crafted file would end the server and not only a worker. Files of hosts not listed here are read
-# with the GDAL workers. COGs need no trust: their decoders are Rust code.
+# with the GDAL workers. COGs need no trust: their decoders are Rust code. Neither does
+# "j2k-native", which ignores this list.
 trusted_hosts = []
 
 [query_context]
