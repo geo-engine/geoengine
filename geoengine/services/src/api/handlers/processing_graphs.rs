@@ -22,7 +22,6 @@ use crate::{
     error::Result,
     layers::storage::LayerProviderDb,
     processing_graphs::{
-        bind::validate_parameters,
         handle_websocket_message,
         processing_graph::{
             ProcessingGraph as ServicesProcessingGraph,
@@ -192,7 +191,6 @@ async fn register_processing_graph_handler<C: ApplicationContext>(
         .try_into()
         .context(crate::error::Api)?;
 
-    validate_parameters(&processing_graph)?;
     validate_processing_graph(&processing_graph, &ctx.execution_context()?).await?;
 
     let id: ProcessingGraphId = ctx
