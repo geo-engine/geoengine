@@ -30,6 +30,7 @@
                             [step]="control.step ?? 'any'"
                             [value]="control.text"
                             (input)="setTextOf(control.parameter, $event)"
+                            (blur)="endTyping(control.parameter)"
                         />
                         @if (control.error) {
                             <mat-hint class="error" role="alert">{{ control.error }}</mat-hint>
@@ -62,7 +63,13 @@
                 @case ('text') {
                     <mat-form-field subscriptSizing="dynamic">
                         <mat-label>{{ control.label }}</mat-label>
-                        <input matInput type="text" [value]="control.text" (input)="setTextOf(control.parameter, $event)" />
+                        <input
+                            matInput
+                            type="text"
+                            [value]="control.text"
+                            (input)="setTextOf(control.parameter, $event)"
+                            (blur)="endTyping(control.parameter)"
+                        />
                         @if (control.error) {
                             <mat-hint class="error" role="alert">{{ control.error }}</mat-hint>
                         } @else if (control.description) {

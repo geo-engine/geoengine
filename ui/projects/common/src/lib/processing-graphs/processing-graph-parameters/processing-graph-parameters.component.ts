@@ -113,6 +113,14 @@ export class ProcessingGraphParametersComponent {
 
     /** The values the controls show; a new set of bindings or parameters replaces them */
     private readonly values = linkedSignal<Record<string, ProcessingGraphParameterValue>>(() => ({...this.defaults(), ...this.bindings()}));
+    /**
+     * The texts of the fields as typed, by parameter name, until the field loses the focus. A field shows them instead of
+     * the text of its value, so the text is not set anew while it is typed, e.g. `1e2` would become `100`.
+     */
+    private readonly typedTexts = linkedSignal<Record<string, string>>(() => {
+        this.parameters();
+        return {};
+    });
     /** The text of fields that is not valid, by parameter name */
     private readonly invalidTexts = linkedSignal<Record<string, {text: string; error: string}>>(() => {
         this.parameters();
@@ -124,6 +132,7 @@ export class ProcessingGraphParametersComponent {
         const values = this.values();
         const defaults = this.defaults();
         const invalid = this.invalidTexts();
+        const typed = this.typedTexts();
         return this.parameters().map((parameter) => {
             const value = values[parameter.name];
             const defaultValue = defaults[parameter.name];
@@ -135,7 +144,7 @@ export class ProcessingGraphParametersComponent {
                 description: parameter.description ?? undefined,
                 value,
                 numberValue: typeof value === 'number' ? value : (parameter.minimum ?? 0),
-                text: invalid[parameter.name]?.text ?? (value === undefined ? '' : bindingValueToString(value)),
+                text: typed[parameter.name] ?? invalid[parameter.name]?.text ?? (value === undefined ? '' : bindingValueToString(value)),
                 defaultValue,
                 isDefault: value === defaultValue && !invalid[parameter.name],
                 error: invalid[parameter.name]?.error,
@@ -173,7 +182,20 @@ export class ProcessingGraphParametersComponent {
 
     /** Sets the text of the input field of an event */
     protected setTextOf(parameter: ProcessingGraphParameter, event: Event): void {
-        this.setText(parameter, (event.target as HTMLInputElement).value);
+        const input = event.target as HTMLInputElement;
+        // the value of a number field is empty while its text is no number yet, e.g. `-` or `1e`, which stays as typed
+        if (input.validity.badInput) {
+            const text = this.controls().find((control) => control.parameter.name === parameter.name)?.text ?? '';
+            this.setInvalid(parameter.name, text, 'Enter a number');
+            return;
+        }
+        this.typedTexts.update((typed) => ({...typed, [parameter.name]: input.value}));
+        this.setText(parameter, input.value);
+    }
+
+    /** Shows the text of the value in a field again, once it is no longer typed in */
+    protected endTyping(parameter: ProcessingGraphParameter): void {
+        this.forgetTyped(parameter.name);
     }
 
     /** Sets the text of a number or text field, which is parsed by the type of the parameter */
@@ -198,6 +220,7 @@ export class ProcessingGraphParametersComponent {
     protected reset(parameter: ProcessingGraphParameter): void {
         const defaultValue = this.defaults()[parameter.name];
         this.clearInvalid(parameter.name);
+        this.forgetTyped(parameter.name);
         this.values.update((values) => {
             const next = {...values};
             if (defaultValue === undefined) delete next[parameter.name];
@@ -210,6 +233,7 @@ export class ProcessingGraphParametersComponent {
     /** Resets all parameters to their defaults, at once */
     resetAll(): void {
         this.invalidTexts.set({});
+        this.typedTexts.set({});
         this.values.set({...this.defaults()});
         this.emitNow();
     }
@@ -223,6 +247,15 @@ export class ProcessingGraphParametersComponent {
     /** An invalid input keeps the last valid value of its parameter, and a pending change of the others still goes out */
     private setInvalid(name: string, text: string, error: string): void {
         this.invalidTexts.update((invalid) => ({...invalid, [name]: {text, error}}));
+    }
+
+    private forgetTyped(name: string): void {
+        if (!(name in this.typedTexts())) return;
+        this.typedTexts.update((typed) => {
+            const next = {...typed};
+            delete next[name];
+            return next;
+        });
     }
 
     private clearInvalid(name: string): void {

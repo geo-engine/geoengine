@@ -190,6 +190,36 @@ describe('ProcessingGraphParametersComponent', () => {
         expect(parameterElement('factor').textContent).toContain('Must be at least 0');
     });
 
+    it('keeps the text of a number field as typed until it loses the focus', () => {
+        typeInto('factor', '1e2');
+        vi.advanceTimersByTime(300);
+        expect(emitted).toEqual([{factor: 100}]);
+        fixture.componentRef.setInput('bindings', {factor: 100});
+        fixture.detectChanges();
+        const input = parameterElement('factor').querySelector('input')!;
+        expect(input.value).toBe('1e2');
+
+        input.dispatchEvent(new Event('blur'));
+        fixture.detectChanges();
+        expect(input.value).toBe('100');
+    });
+
+    it('keeps a text that is no number yet, e.g. `5e`, whose value is empty', () => {
+        typeInto('factor', '5');
+        const input = parameterElement('factor').querySelector('input')!;
+        // what a browser does for `5e`: the value is empty, but the field shows the text, which must not be set anew
+        const setValue = vi.fn();
+        Object.defineProperty(input, 'validity', {value: {badInput: true}});
+        Object.defineProperty(input, 'value', {get: () => '', set: setValue});
+        input.dispatchEvent(new Event('input'));
+        fixture.detectChanges();
+
+        expect(setValue).not.toHaveBeenCalled();
+        expect(parameterElement('factor').textContent).toContain('Enter a number');
+        vi.advanceTimersByTime(300);
+        expect(emitted).toEqual([{factor: 5}]);
+    });
+
     it('validates integers', () => {
         fixture.componentRef.setInput('parameters', [{...NUMBER, type: 'integer', minimum: null, maximum: 10}]);
         fixture.detectChanges();
