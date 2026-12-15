@@ -319,7 +319,8 @@ class ProcessingGraph:
 
         Without bindings, it is the registered graph with its parameter declarations.
         With bindings, it is the bound graph: the values are written into the graph and the
-        declarations are removed, so it can be embedded into another graph.
+        declarations are removed, so it can be embedded into another graph. Then a `required`
+        parameter without a binding makes the request fail with HTTP 400 (`BadRequestException`).
         """
 
         session = get_session()
