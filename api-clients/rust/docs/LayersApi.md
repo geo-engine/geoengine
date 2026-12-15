@@ -297,7 +297,7 @@ Name | Type | Description  | Required | Notes
 > models::TaskResponse layer_to_dataset(provider, layer, layer_to_dataset)
 Persist a raster layer from a provider as a dataset.
 
-The optional body binds values to the parameters of the layer's processing graph. The bound graph is registered, because the dataset refers to it permanently.
+The optional body binds values to the parameters of the layer's processing graph. The bound graph is registered, because the dataset refers to it permanently, and the task reports its quota under it.
 
 ### Parameters
 
