@@ -99,6 +99,7 @@ export * from './lib/util/assertions';
 export * from './lib/util/constants';
 export * from './lib/util/conversions';
 export * from './lib/util/paged-items';
+export * from './lib/util/promise-cache';
 export * from './lib/util/waiters';
 export * from './lib/util/directives/autocomplete-select.directive';
 export * from './lib/util/directives/flexbox-legacy.directive';

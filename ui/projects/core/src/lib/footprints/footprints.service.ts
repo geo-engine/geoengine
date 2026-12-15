@@ -18,6 +18,7 @@ import {
     TimeStepDuration,
     timeStepDurationToDurationInputArg2,
     UUID,
+    PromiseCache,
 } from '@geoengine/common';
 import {MapState} from '../map/map-state';
 import {MapService, ViewportSize} from '../map/map.service';
@@ -43,6 +44,8 @@ import {
 
 /** One request covers at most this many time steps of the dataset; a window has fewer of long steps, see `windowSteps`. */
 const MAX_REQUEST_TIME_STEPS = 100;
+/** How many layers and bindings `graphOf` keeps, e.g. while a slider for a parameter moves */
+const GRAPHS_CACHED = 32;
 /**
  * The most requests for one window. A month of hourly data needs 8, a year of daily data 5.
  * shortcut: a month of data with steps below an hour is cut off after 800 steps, it would need a window per day
@@ -172,7 +175,10 @@ export class FootprintsService {
         computation: (viewport, previous) => keptViewport(viewport, previous?.value, OVERLAY_MARGIN),
     });
 
-    private readonly graphs = new Map<string, Promise<{processingGraphId: UUID; metadata: RasterLayerMetadata | undefined}>>();
+    /** The graphs and metadata of the latest layers, by layer and bindings, see `graphOf` */
+    private readonly graphs = new PromiseCache<string, {processingGraphId: UUID; metadata: RasterLayerMetadata | undefined}>(
+        GRAPHS_CACHED,
+    );
 
     readonly calendarOpen = signal(false);
     /** The app shows the dates of the layer outside of the calendar, e.g. next to the date with arrows. Set by the app. */
@@ -625,22 +631,14 @@ export class FootprintsService {
 
     /**
      * The graph and the metadata of a layer with its bindings. They do not change while the page is open, so they are
-     * asked for once.
+     * asked for once, for the latest layers and bindings.
      */
     private graphOf(layer: FootprintLayer): Promise<{processingGraphId: UUID; metadata: RasterLayerMetadata | undefined}> {
-        const key = footprintLayerKey(layer) ?? layer.key;
-        let graph = this.graphs.get(key);
-        if (!graph) {
-            graph = (async (): Promise<{processingGraphId: UUID; metadata: RasterLayerMetadata | undefined}> => {
-                const processingGraphId = await layer.processingGraphId();
-                const metadata = await this.layerService.getProcessingGraphIdMetadata(processingGraphId, layer.bindings);
-                return {processingGraphId, metadata: metadata instanceof RasterLayerMetadata ? metadata : undefined};
-            })();
-            this.graphs.set(key, graph);
-            // a failure must not stay in the cache
-            graph.catch(() => this.graphs.delete(key));
-        }
-        return graph;
+        return this.graphs.get(footprintLayerKey(layer) ?? layer.key, async () => {
+            const processingGraphId = await layer.processingGraphId();
+            const metadata = await this.layerService.getProcessingGraphIdMetadata(processingGraphId, layer.bindings);
+            return {processingGraphId, metadata: metadata instanceof RasterLayerMetadata ? metadata : undefined};
+        });
     }
 
     /** The graph id and the view's bounds in the graph's spatial reference, for both requests. */

@@ -9,7 +9,11 @@ import {
 } from '@geoengine/api-client';
 import {UUID} from '../datasets/dataset.model';
 import {UserService} from '../user/user.service';
-import {Bindings, bindingsToQueryParameters} from './bindings';
+import {PromiseCache} from '../util/promise-cache';
+import {Bindings, bindingsKey, bindingsToQueryParameters} from './bindings';
+
+/** How many graphs `getProcessingGraph` keeps, e.g. those of the layers of a large project with a few bindings each */
+const PROCESSING_GRAPHS_CACHED = 128;
 
 @Injectable({
     providedIn: 'root',
@@ -18,16 +22,23 @@ export class ProcessingGraphsService {
     private sessionService = inject(UserService);
 
     /**
+     * The graphs by id and bindings. A stored graph never changes, nor does binding the same values to it, so each is
+     * loaded once, e.g. for the parameters of every layer of a project at each load of the project.
+     */
+    private readonly processingGraphs = new PromiseCache<string, ProcessingGraph>(PROCESSING_GRAPHS_CACHED);
+
+    /**
      * The processing graph. With bindings, it is the bound graph: the values are written into it and the bound
      * parameters are no longer declared, so it can be embedded into another graph.
+     *
+     * Each call gets a copy of its own, so that a caller may change it, e.g. to embed it into a new graph.
      */
     async getProcessingGraph(id: UUID, bindings?: Bindings): Promise<ProcessingGraph> {
-        const processingGraphsApi = await this.sessionService.api(ProcessingGraphsApi);
-
-        return processingGraphsApi.loadProcessingGraphHandler({
-            id,
-            bindings: bindingsToQueryParameters(bindings),
+        const processingGraph = await this.processingGraphs.get(`${id}?${bindingsKey(bindings)}`, async () => {
+            const processingGraphsApi = await this.sessionService.api(ProcessingGraphsApi);
+            return await processingGraphsApi.loadProcessingGraphHandler({id, bindings: bindingsToQueryParameters(bindings)});
         });
+        return structuredClone(processingGraph);
     }
 
     /** The result descriptor of the graph with the bindings, which can differ from the one of its defaults. */

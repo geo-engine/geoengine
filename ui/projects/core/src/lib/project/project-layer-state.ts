@@ -27,6 +27,7 @@ import {
     PROJECTS_PROVIDER_ID,
     PolygonSymbology,
     ProcessingGraphsService,
+    PromiseCache,
     RasterData,
     SpatialReference,
     SymbologyType,
@@ -51,6 +52,9 @@ import {
     createSimplifiedLinesOrPolygonsLayerQueryWorkflow,
 } from './layer-query-workflows';
 import {LoadingState} from './loading-state.model';
+
+/** How many graphs for clustered or simplified features a layer keeps, e.g. for zooming in and out again */
+const QUERY_PROCESSING_GRAPHS_CACHED = 16;
 
 /**
  * The state of a layer of the project: the layer with its latest changes, its metadata and the data for the map.
@@ -126,10 +130,11 @@ export class ProjectLayerState implements LayerState {
     private readonly parametersResource: ResourceRef<ParameterDeclarations | undefined>;
     readonly parameters: Signal<ParameterDeclarations | undefined>;
 
-    /** The processing graphs for clustered or simplified features, by projection, resolution and bindings */
-    private readonly queryProcessingGraphIds = new Map<string, UUID>();
-    /** The bound graphs of the layer, by bindings, which the graphs for clustered or simplified features embed */
-    private readonly originalProcessingGraphs = new Map<string, Promise<ProcessingGraph>>();
+    /**
+     * The processing graphs for clustered or simplified features, by graph, projection, resolution and bindings. Each
+     * zoom level or value of a parameter registers a graph of its own, so only the latest ones are kept.
+     */
+    private readonly queryProcessingGraphIds = new PromiseCache<string, UUID>(QUERY_PROCESSING_GRAPHS_CACHED);
 
     /** Binds the defaults of required parameters, see `LayerStateContext.setBindings` */
     private readonly bindRequired?: EffectRef;
@@ -351,47 +356,36 @@ export class ProjectLayerState implements LayerState {
 
     /** The processing graph that clusters or simplifies the features for the projection and the resolution of the query */
     private async queryProcessingGraphId(layer: Layer, query: VectorDataQuery): Promise<UUID> {
-        const bindings = bindingsKey(layer.bindings);
-        const key = `${query.spatialReference.srsString}@${query.viewport.resolution}?${bindings}`;
-        const cached = this.queryProcessingGraphIds.get(key);
-        if (cached) {
-            return cached;
-        }
+        const key = `${layer.workflowId}:${query.spatialReference.srsString}@${query.viewport.resolution}?${bindingsKey(layer.bindings)}`;
+        return await this.queryProcessingGraphIds.get(key, async () => {
+            // the bound graph, which the service loads once for each bindings
+            const originalProcessingGraph = await this.context.processingGraphsService.getProcessingGraph(layer.workflowId, layer.bindings);
 
-        // TODO: capture possible changes to the layers's processing graph?
-        let originalProcessingGraphRequest = this.originalProcessingGraphs.get(bindings);
-        if (!originalProcessingGraphRequest) {
-            originalProcessingGraphRequest = this.context.processingGraphsService.getProcessingGraph(layer.workflowId, layer.bindings);
-            this.originalProcessingGraphs.set(bindings, originalProcessingGraphRequest);
-        }
-        const originalProcessingGraph = await originalProcessingGraphRequest;
+            let processingGraph: ProcessingGraph;
+            switch (layer.symbology.getSymbologyType()) {
+                case SymbologyType.POINT:
+                    processingGraph = createClusteredPointLayerQueryWorkflow(
+                        originalProcessingGraph,
+                        query.metadata,
+                        query.spatialReference,
+                        query.viewport.resolution,
+                    );
+                    break;
+                case SymbologyType.LINE:
+                case SymbologyType.POLYGON:
+                    processingGraph = createSimplifiedLinesOrPolygonsLayerQueryWorkflow(
+                        originalProcessingGraph,
+                        query.metadata,
+                        query.spatialReference,
+                        query.viewport.resolution,
+                    );
+                    break;
+                default:
+                    throw new Error(`Unsupported symbology type for simplification: ${layer.symbology.getSymbologyType()}`);
+            }
 
-        let processingGraph: ProcessingGraph;
-        switch (layer.symbology.getSymbologyType()) {
-            case SymbologyType.POINT:
-                processingGraph = createClusteredPointLayerQueryWorkflow(
-                    originalProcessingGraph,
-                    query.metadata,
-                    query.spatialReference,
-                    query.viewport.resolution,
-                );
-                break;
-            case SymbologyType.LINE:
-            case SymbologyType.POLYGON:
-                processingGraph = createSimplifiedLinesOrPolygonsLayerQueryWorkflow(
-                    originalProcessingGraph,
-                    query.metadata,
-                    query.spatialReference,
-                    query.viewport.resolution,
-                );
-                break;
-            default:
-                throw new Error(`Unsupported symbology type for simplification: ${layer.symbology.getSymbologyType()}`);
-        }
-
-        const processingGraphId = await this.context.processingGraphsService.registerProcessingGraph(processingGraph);
-        this.queryProcessingGraphIds.set(key, processingGraphId);
-        return processingGraphId;
+            return await this.context.processingGraphsService.registerProcessingGraph(processingGraph);
+        });
     }
 }
 
