@@ -81,8 +81,9 @@ formats = []
 # threads that decode blocks at the same time, over all reads of the server; 0 = one per core.
 # Further decodes wait. A JPEG 2000 decode counts with its jp2.decode_threads.
 # One per core fits next to rayon_threads and the GDAL workers: a file is read here or by a worker,
-# and the Rayon pool works on tiles once they are decoded (read_load at 32 users: decodes filled 27
-# of 32 cores, the other pools added none). Lower it to leave cores to the operators.
+# and the Rayon pool works on tiles once they are decoded (read_load, JPEG 2000, 32 users: the
+# process used about 28 of 32 cores, COG about 19; the bench runs no operators). Lower it to leave
+# cores to the operators.
 decode_threads = 0
 # how long a file this reader cannot read is read with GDAL before it is tried again
 fallback_ttl_seconds = 3600
