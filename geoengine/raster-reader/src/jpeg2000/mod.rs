@@ -8,7 +8,7 @@
 //! halve evenly. A tile may be one tile-part or several; the reader's module says how it finds
 //! them and when a file is left to GDAL.
 
-mod gml;
+pub(crate) mod gml;
 pub(crate) mod index;
 mod openjpeg;
 mod reader;

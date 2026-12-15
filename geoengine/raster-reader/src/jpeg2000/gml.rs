@@ -25,7 +25,7 @@ pub struct Georeference {
 /// The box type of `uuid` boxes and the UUIDs of `GeoJP2` and `MSIG` (a world file), which
 /// GDAL reads besides GMLJP2 (`gdaljp2metadata.cpp`).
 const UUID: &[u8; 4] = b"uuid";
-const GEOJP2: [u8; 16] = [
+pub(crate) const GEOJP2: [u8; 16] = [
     0xb1, 0x4b, 0xf8, 0xbd, 0x08, 0x3d, 0x4b, 0x43, 0xa5, 0xae, 0x8c, 0xd7, 0xd5, 0xa6, 0xce, 0x03,
 ];
 const MSIG: [u8; 16] = [
@@ -42,7 +42,9 @@ pub fn georeference(bytes: &[u8]) -> Result<Option<Georeference>, &'static str> 
         match kind {
             k if k == UUID && content.get(..16) == Some(&GEOJP2) => return Err("a GeoJP2 box"),
             k if k == UUID && content.get(..16) == Some(&MSIG) => return Err("an MSIG box"),
-            k if k == b"asoc" && label(content) == Some(b"gml.data") => {
+            // GDAL looks for the other boxes inside JUMBF boxes too
+            k if k == b"jumb" => return Err("a JUMBF box"),
+            k if k == b"asoc" && labelled(content, b"gml.data") => {
                 gml = true;
                 xml = xml.or_else(|| gml_root_instance(content));
             }
@@ -77,19 +79,22 @@ pub(super) fn boxes(bytes: &[u8]) -> impl Iterator<Item = (&[u8; 4], &[u8])> {
     })
 }
 
-/// The text of the label box that starts the content of an `asoc` box, without the NUL that
-/// some writers end it with (GDAL reads it as a C string).
-fn label(asoc: &[u8]) -> Option<&[u8]> {
-    match boxes(asoc).next()? {
-        (b"lbl ", text) => Some(text.strip_suffix(b"\0").unwrap_or(text)),
-        _ => None,
+/// Whether the label box that starts the content of an `asoc` box says `name`, as GDAL compares
+/// it: as a C string, up to its first NUL, and in any case.
+fn labelled(asoc: &[u8], name: &[u8]) -> bool {
+    match boxes(asoc).next() {
+        Some((b"lbl ", text)) => text
+            .split(|&byte| byte == 0)
+            .next()
+            .is_some_and(|text| text.eq_ignore_ascii_case(name)),
+        _ => false,
     }
 }
 
 /// The XML of the `asoc` box labelled `gml.root-instance` in the content of `gml.data`.
 fn gml_root_instance(gml_data: &[u8]) -> Option<&[u8]> {
     boxes(gml_data)
-        .filter(|(kind, content)| kind == &b"asoc" && label(content) == Some(b"gml.root-instance"))
+        .filter(|(kind, content)| kind == &b"asoc" && labelled(content, b"gml.root-instance"))
         .find_map(|(_, content)| {
             boxes(content).find_map(|(kind, xml)| (kind == b"xml ").then_some(xml))
         })
@@ -232,21 +237,60 @@ mod tests {
         std::fs::read(path).unwrap()
     }
 
+    /// A box of `kind` with `content`.
+    fn boxed(kind: [u8; 4], content: &[u8]) -> Vec<u8> {
+        let length = u32::try_from(content.len() + 8).unwrap().to_be_bytes();
+        [&length[..], &kind, content].concat()
+    }
+
     /// A `gml.data` box with `xml` as its root instance.
     fn gml_data_box(xml: &str) -> Vec<u8> {
-        fn boxed(kind: [u8; 4], content: &[u8]) -> Vec<u8> {
-            let length = u32::try_from(content.len() + 8).unwrap().to_be_bytes();
-            [&length[..], &kind, content].concat()
-        }
+        labelled_gml_box(b"gml.data", b"gml.root-instance", xml)
+    }
+
+    /// [`gml_data_box`] with other labels.
+    fn labelled_gml_box(data: &[u8], root_instance: &[u8], xml: &str) -> Vec<u8> {
         let root = [
-            boxed(*b"lbl ", b"gml.root-instance"),
+            boxed(*b"lbl ", root_instance),
             boxed(*b"xml ", xml.as_bytes()),
         ];
-        let data = [
-            boxed(*b"lbl ", b"gml.data"),
-            boxed(*b"asoc", &root.concat()),
-        ];
+        let data = [boxed(*b"lbl ", data), boxed(*b"asoc", &root.concat())];
         boxed(*b"asoc", &data.concat())
+    }
+
+    /// A RectifiedGrid in EPSG:32632 that is read here.
+    const UTM_GRID: &str = r#"<gml:RectifiedGrid xmlns:gml="http://www.opengis.net/gml">
+        <gml:origin><gml:Point srsName="urn:ogc:def:crs:EPSG::32632"><gml:pos>399965 5900035</gml:pos>
+        </gml:Point></gml:origin><gml:offsetVector>10 0</gml:offsetVector>
+        <gml:offsetVector>0 -10</gml:offsetVector></gml:RectifiedGrid>"#;
+
+    /// GDAL compares labels as C strings, up to the first NUL, and in any case.
+    #[test]
+    fn it_reads_labels_as_gdal_does() {
+        for (data, root_instance) in [
+            (&b"gml.data"[..], &b"gml.root-instance"[..]),
+            (b"GML.DATA", b"GML.Root-Instance"),
+            (b"gml.data\0", b"gml.root-instance\0"),
+            (b"gml.data\0\0", b"gml.root-instance\0junk"),
+        ] {
+            let file = labelled_gml_box(data, root_instance, UTM_GRID);
+            assert!(
+                matches!(georeference(&file), Ok(Some(_))),
+                "{data:?} {root_instance:?}"
+            );
+        }
+        let other = labelled_gml_box(b"gml.dat", b"gml.root-instance", UTM_GRID);
+        assert_eq!(georeference(&other), Ok(None), "another label");
+    }
+
+    /// An MSIG box next to a GMLJP2 box that is read, or a JUMBF box in which GDAL looks for
+    /// the others, leaves the file to GDAL.
+    #[test]
+    fn it_leaves_msig_and_jumbf_boxes_to_gdal() {
+        let gml = gml_data_box(UTM_GRID);
+        let msig = boxed(*b"uuid", &[&MSIG[..], b"MSIG/"].concat());
+        assert!(georeference(&[gml.clone(), msig].concat()).is_err(), "MSIG");
+        assert!(georeference(&boxed(*b"jumb", &gml)).is_err(), "JUMBF");
     }
 
     /// UTM zones and Web Mercator list easting first; the others northing or latitude.
