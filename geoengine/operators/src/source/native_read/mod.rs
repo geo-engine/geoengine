@@ -155,7 +155,7 @@ impl NativeRasterReader {
 
     /// The names of those `environment` variables of the workers that GDAL may read as config
     /// options that change how the workers reach files: all but the harmless ones. This reader
-    /// reads no environment, so the server does not start with a native reader and any of them.
+    /// reads no environment, so it ignores them; the server warns of them.
     pub fn unknown_worker_environment<'a>(
         environment: impl IntoIterator<Item = (&'a String, &'a String)>,
     ) -> Vec<&'a str> {
