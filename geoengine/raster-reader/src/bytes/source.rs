@@ -12,10 +12,10 @@ use super::stores::{Retries, StoreRegistry};
 use crate::error::{Error, LimitExceededSnafu, Result, TransientSnafu};
 use crate::to_usize;
 use bytes::Bytes;
+use dashmap::DashSet;
 use futures::FutureExt;
 use futures::future::Shared;
 use object_store::{GetOptions, GetRange, ObjectStore};
-use snafu::ensure;
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroUsize;
 use std::ops::Range;
@@ -44,7 +44,8 @@ pub struct ByteSourceConfig {
     pub pace_per: PacePer,
     /// Bytes of all requests under way together; requests beyond it wait.
     pub max_bytes_in_flight: u64,
-    /// The most one read may ask for.
+    /// The most one read may need, over all its calls of [`ByteSource::read`]: see
+    /// [`ReadBudget`].
     pub max_bytes_per_read: u64,
     /// How long a file's version is trusted before the next open asks for it again.
     pub version_check: Duration,
@@ -142,6 +143,59 @@ impl std::ops::AddAssign for ReadStats {
         self.joined_bytes += other.joined_bytes;
         self.cached_chunks += other.cached_chunks;
         self.shared_chunks += other.shared_chunks;
+    }
+}
+
+/// What one read may still need of the bytes of its files, over all its calls of
+/// [`ByteSource::read`], concurrent ones included. Each chunk of a file counts once, the first time
+/// a call of the read needs it, cached or not: the budget bounds the bytes of the files the read
+/// touches, does not depend on the chunk cache, and read-ahead does not count.
+#[derive(Debug)]
+pub struct ReadBudget {
+    left: AtomicU64,
+    /// the chunks counted so far
+    counted: DashSet<ChunkKey>,
+}
+
+impl ReadBudget {
+    /// A budget of `bytes`.
+    pub fn new(bytes: u64) -> Self {
+        Self {
+            left: AtomicU64::new(bytes),
+            counted: DashSet::new(),
+        }
+    }
+
+    /// Takes the chunks `needed` of `file` of chunks of `chunk_size` that the read has not
+    /// counted yet. If they do not fit, the read fails; its other calls may then take them free.
+    fn take_chunks(&self, file: &OpenFile, needed: &BTreeSet<u64>, chunk_size: u64) -> Result<()> {
+        let bytes = needed
+            .iter()
+            .filter(|&&i| self.counted.insert((file.id.clone(), i)))
+            .map(|&i| (i + 1).saturating_mul(chunk_size).min(file.size) - i * chunk_size)
+            .fold(0_u64, u64::saturating_add);
+        self.take(bytes)
+    }
+
+    /// Takes `bytes`, or none if fewer are left.
+    fn take(&self, bytes: u64) -> Result<()> {
+        // one atomic step, so that concurrent takers never both pass a check of what is left
+        match self
+            .left
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |left| {
+                left.checked_sub(bytes)
+            }) {
+            Ok(_) => Ok(()),
+            Err(left) => LimitExceededSnafu {
+                what: format!("a read that needs {bytes} more bytes with {left} left of its limit"),
+            }
+            .fail(),
+        }
+    }
+
+    /// The bytes left.
+    pub fn left(&self) -> u64 {
+        self.left.load(Ordering::Relaxed)
     }
 }
 
@@ -272,6 +326,11 @@ impl ByteSource {
         }
     }
 
+    /// A budget of [`ByteSourceConfig::max_bytes_per_read`], for one read.
+    pub fn budget(&self) -> ReadBudget {
+        ReadBudget::new(self.config.max_bytes_per_read)
+    }
+
     /// Forgets the cached chunks and file versions. Downloads in flight finish and are kept.
     pub fn clear(&self) {
         self.chunks.invalidate_all();
@@ -353,41 +412,35 @@ impl ByteSource {
         Ok(Arc::new(version_of(&meta)))
     }
 
-    /// The bytes of `ranges` of `file`, clamped to its size, and what reading them cost.
+    /// The bytes of `ranges` of `file`, clamped to its size, and what reading them cost. Takes
+    /// the chunks the ranges need from `budget`, the budget of the read this call is part of.
     ///
     /// # Errors
-    /// Fails if the ranges exceed the limit per read, a request fails, or the file changed since
-    /// it was opened ([`Error::Changed`]: open it again).
+    /// Fails if the budget has too few bytes left ([`Error::LimitExceeded`], before any request),
+    /// a request fails, or the file changed since it was opened ([`Error::Changed`]: open it
+    /// again).
     pub async fn read(
         &self,
         file: &OpenFile,
         ranges: &[Range<u64>],
+        budget: &ReadBudget,
     ) -> Result<(Vec<Bytes>, ReadStats)> {
         let ranges: Vec<Range<u64>> = ranges
             .iter()
             .map(|r| r.start.min(file.size)..r.end.clamp(r.start.min(file.size), file.size))
             .collect();
-        let total = ranges
-            .iter()
-            .fold(0_u64, |sum, r| sum.saturating_add(r.end - r.start));
-        ensure!(
-            total <= self.config.max_bytes_per_read,
-            LimitExceededSnafu {
-                what: format!("a read of {total} bytes"),
-            }
-        );
-        if file.location().is_local() {
-            return self.read_local(file, &ranges).await;
-        }
-
-        // declared before the downloads it waits for, so it runs after they are dropped
-        let _forget = ForgetUnstarted(&self.in_flight, &file.id);
         let cs = self.config.chunk_size;
         let needed: BTreeSet<u64> = ranges
             .iter()
             .filter(|r| r.start < r.end)
             .flat_map(|r| r.start / cs..=(r.end - 1) / cs)
             .collect();
+        budget.take_chunks(file, &needed, cs)?;
+        if file.location().is_local() {
+            return self.read_local(file, &ranges).await;
+        }
+        // declared before the downloads it waits for, so it runs after they are dropped
+        let _forget = ForgetUnstarted(&self.in_flight, &file.id);
 
         let mut stats = ReadStats::default();
         let needed = needed.into_iter().collect();
@@ -429,9 +482,6 @@ impl ByteSource {
 
     /// The chunks `needed` of `file` that are cached, and for the others the downloads to wait
     /// for with the chunks to take from each: running ones, or new ones of this read.
-    ///
-    /// # Errors
-    /// Fails if this read's own requests would download more than the limit per read.
     async fn cached_or_downloading(
         &self,
         file: &OpenFile,
@@ -443,9 +493,6 @@ impl ByteSource {
         // the downloads this read waits for, and the chunks it takes from each
         let mut pending: Vec<(Shared<Download>, Vec<u64>)> = Vec::new();
         let mut open = needed;
-        // what this read's own requests download: more than it asks for, as they are widened to
-        // the fetch size and merged over gaps
-        let mut planned = 0_u64;
         // Until every chunk is cached or has a download. A chunk whose download ends between the
         // look into the cache and the look at the downloads is in the cache in the next round.
         while !open.is_empty() {
@@ -481,13 +528,7 @@ impl ByteSource {
                 let bytes_of = |request: &Range<u64>| {
                     request.end.saturating_mul(cs).min(file.size) - request.start * cs
                 };
-                planned = requests
-                    .iter()
-                    .map(bytes_of)
-                    .fold(planned, u64::saturating_add);
-                // none of them is started then; the downloads of others go on
-                let within_limit = planned <= self.config.max_bytes_per_read;
-                for request in requests.into_iter().filter(|_| within_limit) {
+                for request in requests {
                     let taken = missing
                         .iter()
                         .copied()
@@ -501,12 +542,6 @@ impl ByteSource {
             }
             self.in_flight
                 .remove_if(&file.id, |_, downloads| downloads.is_empty());
-            ensure!(
-                planned <= self.config.max_bytes_per_read,
-                LimitExceededSnafu {
-                    what: format!("a read that downloads {planned} bytes"),
-                }
-            );
         }
         Ok((have, pending))
     }

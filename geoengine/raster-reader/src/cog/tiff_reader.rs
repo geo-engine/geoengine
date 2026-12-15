@@ -1,6 +1,6 @@
 //! The byte source as the reader of `async-tiff`, and its errors as ours.
 
-use crate::bytes::{ByteSource, OpenFile, ReadStats};
+use crate::bytes::{ByteSource, OpenFile, ReadBudget, ReadStats};
 use crate::error::Error;
 use crate::to_usize;
 use async_tiff::error::{AsyncTiffError, AsyncTiffResult};
@@ -31,6 +31,8 @@ pub(super) fn from_tiff(location: &str, error: AsyncTiffError) -> Error {
 pub(super) struct TiffReader {
     source: Arc<ByteSource>,
     file: OpenFile,
+    /// of the read it serves, which may share it with the reader of another file
+    budget: Arc<ReadBudget>,
     /// what its reads cost together; locked only to add or copy, never across an await
     stats: Arc<Mutex<ReadStats>>,
 }
@@ -44,10 +46,11 @@ impl std::fmt::Debug for TiffReader {
 }
 
 impl TiffReader {
-    pub fn new(source: Arc<ByteSource>, file: OpenFile) -> Self {
+    pub fn new(source: Arc<ByteSource>, file: OpenFile, budget: Arc<ReadBudget>) -> Self {
         Self {
             source,
             file,
+            budget,
             stats: Arc::default(),
         }
     }
@@ -67,7 +70,7 @@ impl AsyncFileReader for TiffReader {
     async fn get_byte_ranges(&self, ranges: Vec<Range<u64>>) -> AsyncTiffResult<Vec<Bytes>> {
         let (bytes, stats) = self
             .source
-            .read(&self.file, &ranges)
+            .read(&self.file, &ranges, &self.budget)
             .await
             .map_err(|e| AsyncTiffError::External(Box::new(e)))?;
         *self.stats.lock().unwrap_or_else(PoisonError::into_inner) += stats;
