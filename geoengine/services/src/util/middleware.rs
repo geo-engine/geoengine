@@ -7,9 +7,46 @@ use actix_web::{
 };
 use futures_util::future::LocalBoxFuture;
 use tracing::{Level, event_enabled};
-use tracing_actix_web::RequestId;
 
 const REQUEST_ID_HEADER: &str = "x-request-id";
+
+/// The id of a request, attached to every request by [`output_request_id`].
+#[derive(Clone, Copy, Debug)]
+pub struct RequestId(uuid::Uuid);
+
+impl std::fmt::Display for RequestId {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+/// Attaches a [`RequestId`] to the request, which [`request_span`](crate::util::server::request_span)
+/// logs, and sends it in the `x-request-id` header of unsuccessful responses. The header is skipped
+/// if requests are not logged, because then there is nothing to correlate it with.
+///
+/// # Panics
+///
+/// Never: a uuid is always a valid header value.
+pub async fn output_request_id(
+    mut request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    let request_id = RequestId(uuid::Uuid::new_v4());
+    request.extensions_mut().insert(request_id);
+
+    let mut response = next.run(request).await;
+
+    let requests_are_logged = event_enabled!(target: "HTTP request", Level::INFO) || cfg!(test);
+    if requests_are_logged && !response.status().is_success() {
+        response.headers_mut().insert(
+            REQUEST_ID_HEADER,
+            axum::http::HeaderValue::from_str(&request_id.to_string())
+                .expect("uuid is always a valid header value"),
+        );
+    }
+
+    response
+}
 
 /// Middleware that sends the request id in the `x-request-id` header on failed requests.
 /// The header is skipped if actix tracing is deactivated.
@@ -58,7 +95,7 @@ where
     fn call(&self, req: ServiceRequest) -> Self::Future {
         let request_id = req
             .extensions()
-            .get::<RequestId>()
+            .get::<tracing_actix_web::RequestId>()
             .copied()
             .expect("`RequestId` was attached by `TracingLogger`");
 

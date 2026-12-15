@@ -25,9 +25,9 @@ use crate::{
         run_query,
     },
     quota::ComputationId,
-    util::server::{CacheControlHeader, connection_closed, not_implemented_handler},
+    util::server::{CacheControlHeader, not_implemented_handler, request_timeout},
 };
-use actix_web::{FromRequest, HttpRequest, HttpResponse, web};
+use actix_web::{FromRequest, HttpResponse, web};
 use geoengine_datatypes::primitives::{
     AxisAlignedRectangle, BandSelection, CacheHint, SpatialPartition2D, SpatialResolution,
 };
@@ -180,7 +180,6 @@ impl IntoParams for WmsQueryParams {
     )
 )]
 async fn wms_handler<C>(
-    req: HttpRequest,
     processing_graph: web::Path<ProcessingGraphId>,
     request: OgcQueryExtractor<WmsQueryParams>,
     app_ctx: web::Data<C>,
@@ -195,7 +194,6 @@ where
         }
         WmsQueryParams::GetMap(get_map) => {
             wms_get_map(
-                req,
                 processing_graph.into_inner().into(),
                 get_map,
                 app_ctx,
@@ -306,14 +304,12 @@ fn wms_url(processing_graph: ServicesProcessingGraphId) -> Result<Url> {
 
 #[allow(clippy::too_many_lines)]
 async fn wms_get_map<C: ApplicationContext>(
-    req: HttpRequest,
     processing_graph: ServicesProcessingGraphId,
     request: GetMap,
     app_ctx: web::Data<C>,
     session: C::Session,
 ) -> Result<HttpResponse> {
     async fn compute_result<C: ApplicationContext>(
-        req: HttpRequest,
         processing_graph: ServicesProcessingGraphId,
         request: &GetMap,
         app_ctx: web::Data<C>,
@@ -346,7 +342,7 @@ async fn wms_get_map<C: ApplicationContext>(
             }
         );
 
-        let conn_closed = connection_closed(&req, request_timeout_seconds.map(Duration::from_secs));
+        let timeout = request_timeout(request_timeout_seconds.map(Duration::from_secs));
 
         let crs = request.crs.ok_or(error::Error::MissingSpatialReference)?;
         let bounds: SpatialPartition2D = request
@@ -394,10 +390,10 @@ async fn wms_get_map<C: ApplicationContext>(
                 }
             };
 
-        run_query(&ctx, conn_closed, raster_grid(ctx.clone(), query, encoding)).await
+        run_query(&ctx, timeout, raster_grid(ctx.clone(), query, encoding)).await
     }
 
-    match compute_result(req, processing_graph, &request, app_ctx, session).await {
+    match compute_result(processing_graph, &request, app_ctx, session).await {
         Ok((image_bytes, cache_hint, computation_id)) => Ok(HttpResponse::Ok()
             .content_type(mime::IMAGE_PNG)
             .append_header(cache_hint.cache_control_header())

@@ -1,19 +1,19 @@
 use crate::{api::model::responses::ErrorResponse, config::get_config_element, error::Result};
 use actix_http::{
-    Extensions, HttpMessage, StatusCode,
+    HttpMessage, StatusCode,
     body::{BoxBody, EitherBody, MessageBody},
     header::{HeaderName, HeaderValue},
     uri::PathAndQuery,
 };
 use actix_web::{
-    HttpRequest, HttpResponse,
+    HttpResponse,
     dev::{ServiceFactory, ServiceRequest, ServiceResponse},
     error::{InternalError, JsonPayloadError, QueryPayloadError},
     http, middleware, web,
 };
 use futures::future::BoxFuture;
 use geoengine_datatypes::primitives::CacheHint;
-use std::{any::Any, fmt::Write, num::NonZeroUsize, time::Duration};
+use std::{fmt::Write, num::NonZeroUsize, time::Duration};
 use tracing::{Span, debug, info};
 use tracing_actix_web::{RequestId, RootSpanBuilder};
 use url::Url;
@@ -61,6 +61,72 @@ impl RootSpanBuilder for CustomRootSpanBuilder {
     }
 
     fn on_request_end<B>(_span: Span, _outcome: &Result<ServiceResponse<B>, actix_web::Error>) {}
+}
+
+/// State shared by all handlers: the application context and the build information.
+#[derive(Clone)]
+pub struct AppState<C> {
+    pub app_ctx: C,
+    pub server_info: ServerInfo,
+}
+
+/// The root span of a request: carries the request id, so every log line of the request has it,
+/// and logs the request at its start.
+pub fn request_span(request: &axum::extract::Request) -> Span {
+    let request_id = request
+        .extensions()
+        .get::<crate::util::middleware::RequestId>()
+        .map_or_else(String::new, ToString::to_string);
+    let route = request
+        .extensions()
+        .get::<axum::extract::MatchedPath>()
+        .map_or("default", axum::extract::MatchedPath::as_str);
+
+    let span = tracing::info_span!("Request", request_id = %request_id);
+    span.in_scope(|| {
+        tracing::info!(
+            target: "HTTP request",
+            method = %request.method(),
+            route = %route,
+            target = %request.uri().path_and_query().map_or("", |p| p.as_str()),
+        );
+    });
+    span
+}
+
+/// The fallback for unknown routes. Its body is replaced by [`render_404_405`] anyway.
+#[allow(clippy::unused_async)] // the function signature of request handlers requires it
+pub async fn not_found_handler() -> axum::http::StatusCode {
+    axum::http::StatusCode::NOT_FOUND
+}
+
+/// The JSON bodies of 404 and 405 responses. Like actix' `ErrorHandlers` did, they replace the
+/// body of **every** 404/405 response, including ones a handler created itself.
+#[allow(clippy::unused_async)] // `axum::middleware::map_response` requires an async fn
+pub async fn render_404_405(response: axum::response::Response) -> axum::response::Response {
+    use axum::http::{StatusCode, header};
+    use axum::response::IntoResponse;
+
+    let (error, message) = match response.status() {
+        StatusCode::NOT_FOUND => ("NotFound", "Not Found"),
+        StatusCode::METHOD_NOT_ALLOWED => ("MethodNotAllowed", "HTTP method not allowed."),
+        _ => return response,
+    };
+
+    let (mut parts, _body) = response.into_parts();
+    parts.headers.remove(header::CONTENT_LENGTH);
+    parts.headers.insert(
+        header::CONTENT_TYPE,
+        header::HeaderValue::from_static("application/json"),
+    );
+    let body = axum::Json(ErrorResponse {
+        error: error.to_string(),
+        message: message.to_string(),
+    })
+    .into_response()
+    .into_body();
+
+    axum::response::Response::from_parts(parts, body)
 }
 
 /// Calculate maximum number of blocking threads **per worker** for `workers` workers, `0` for
@@ -327,170 +393,13 @@ pub async fn not_implemented_handler() -> HttpResponse {
     HttpResponse::NotImplemented().finish()
 }
 
-#[cfg(target_os = "linux")]
-#[derive(Clone, Debug)]
-pub struct SocketFd {
-    pub fd: std::os::unix::prelude::RawFd,
-    /// Set to `false` when the fd number is re-used by a new connection; see [`connection_closed`].
-    pub still_open: std::sync::Arc<std::sync::atomic::AtomicBool>,
-}
-
-/// Peeks at a socket without ever waiting for data. The fd can be recycled for a blocking socket
-/// before the per-connection reuse flag is observed, so this probe must remain nonblocking.
-#[cfg(target_os = "linux")]
-fn peek_socket(fd: std::os::unix::prelude::RawFd, data: &mut [u8; 1]) -> nix::Result<usize> {
-    nix::sys::socket::recv(
-        fd,
-        data,
-        nix::sys::socket::MsgFlags::MSG_PEEK | nix::sys::socket::MsgFlags::MSG_DONTWAIT,
-    )
-}
-
-/// Global registry of socket fds that are currently held by connections, mapped to a flag
-/// that is set to `false` as soon as the fd number is claimed by a new connection. See
-/// [`connection_closed`] for the rationale.
-///
-/// All monitors of the same connection share one flag (stored in its connection data), since
-/// HTTP/1.1 keep-alive multiplexes many requests over a single connection. Entries are only
-/// overwritten when the fd number is re-used, so the map stays bounded by the fd limit.
-#[cfg(target_os = "linux")]
-static MONITORED_FDS: std::sync::LazyLock<
-    dashmap::DashMap<std::os::unix::prelude::RawFd, std::sync::Arc<std::sync::atomic::AtomicBool>>,
-> = std::sync::LazyLock::new(dashmap::DashMap::new);
-
-/// attach the connection's socket file descriptor and its "still open" flag to the connection data
-#[cfg(target_os = "linux")]
-pub fn connection_init(connection: &dyn Any, data: &mut Extensions) {
-    use actix_rt::net::TcpStream;
-    use std::os::unix::prelude::AsRawFd;
-
-    if let Some(sock) = connection.downcast_ref::<TcpStream>()
-        && let Some(socket_fd) = register_connection_fd(sock.as_raw_fd())
-    {
-        data.insert(socket_fd);
-    }
-}
-
-/// Register a newly accepted connection's socket fd in [`MONITORED_FDS`], independent of the
-/// web framework.
-#[cfg(target_os = "linux")]
-pub fn register_connection_fd(fd: std::os::unix::prelude::RawFd) -> Option<SocketFd> {
-    use std::num::NonZeroI32;
-    use std::os::unix::prelude::RawFd;
-
-    let fd = RawFd::from(NonZeroI32::try_from(fd).ok()?);
-
-    // Register the connection under its fd. If a previous, now-closed connection is
-    // still registered under this fd number, the kernel re-used it for the new
-    // connection. Invalidate the old flag so its monitors report the close
-    // immediately instead of polling the fd of an unrelated, live connection forever
-    // (which would delay cancellation).
-    let still_open = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
-    if let Some(previous) = MONITORED_FDS.insert(fd, still_open.clone()) {
-        // the fd is re-used: the old connection is definitely gone
-        previous.store(false, std::sync::atomic::Ordering::SeqCst);
-    }
-
-    Some(SocketFd { fd, still_open })
-}
-
-/// start a new task that monitors the request's socket file descriptor and tries to detect when the connection is closed.
-/// The returned join handle can be awaited to get notified when the connection is closed (or, if given, when the timeout is reached).
-///
-/// The socket fd number may be re-used by a subsequent connection before we notice that the
-/// old connection was closed. To detect this, [`connection_init`] registers every live
-/// connection's fd together with a per-connection `still_open` flag in [`MONITORED_FDS`] and
-/// stores that flag in the connection data. When the fd is re-used, `connection_init` flips the
-/// old flag, so the monitor observes the close even though the kernel would happily report the
-/// recycled fd as "still valid". Since the flag is registered when the connection is accepted,
-/// this also covers the race where the fd is already re-used before this function is called:
-/// the monitor then sees the flag already flipped.
-#[cfg(target_os = "linux")]
-pub fn connection_closed(req: &HttpRequest, timeout: Option<Duration>) -> BoxFuture<'static, ()> {
-    socket_closed(req.conn_data::<SocketFd>(), timeout)
-}
-
-/// [`connection_closed`] for a [`SocketFd`], independent of the web framework.
-#[cfg(target_os = "linux")]
-pub fn socket_closed(
-    socket_fd: Option<&SocketFd>,
-    timeout: Option<Duration>,
-) -> BoxFuture<'static, ()> {
-    use futures::TryFutureExt;
-    use nix::errno::Errno;
-    use std::time::Instant;
-
-    const CONNECTION_MONITOR_INTERVAL_SECONDS: u64 = 1;
-
-    if let Some(socket_fd) = socket_fd {
-        let fd = socket_fd.fd;
-        let still_open = socket_fd.still_open.clone();
-
-        // 1-byte peek buffer: `recv` fills one byte if the connection is alive, returns
-        // `Ok(0)` only on a closed connection, and `EAGAIN` on an idle-but-open socket.
-        let mut data = [0u8; 1];
-
-        let handle = crate::util::spawn(async move {
-            let start = Instant::now();
-
-            // NOTE: loop while the timeout has NOT elapsed yet; exits once the timeout
-            //       is reached so the caller learns about it (see function doc).
-            while timeout.is_none_or(|t| start.elapsed() < t) {
-                // the fd was handed back to the kernel and re-used by a new connection
-                if !still_open.load(std::sync::atomic::Ordering::SeqCst) {
-                    return;
-                }
-
-                let r = peek_socket(fd, &mut data);
-
-                match r {
-                    Ok(0)
-                    | Err(
-                        Errno::EBADF
-                        | Errno::ENOTCONN
-                        | Errno::ECONNRESET
-                        | Errno::ECONNABORTED
-                        | Errno::ENOTSOCK
-                        | Errno::EPIPE,
-                    ) => {
-                        // the connection seems to be closed
-                        return;
-                    }
-                    _ => (), // the connection seems to be still valid
-                }
-
-                tokio::time::sleep(std::time::Duration::from_secs(
-                    CONNECTION_MONITOR_INTERVAL_SECONDS,
-                ))
-                .await;
-            }
-        });
-
-        // stop monitoring once the request is done, not only when the connection closes
-        let handle = tokio_util::task::AbortOnDropHandle::new(handle);
-
-        // TODO: return `pending` on JoinError?
-        let handle = handle.unwrap_or_else(|_| ());
-
-        Box::pin(handle)
-    } else if let Some(timeout) = timeout {
-        Box::pin(tokio::time::sleep(timeout))
-    } else {
-        Box::pin(futures::future::pending())
-    }
-}
-
-// on non-linux systems we do not monitor the connections because they would require a different implementation
-
-#[cfg(not(target_os = "linux"))]
-pub fn connection_init(_connection: &dyn Any, _data: &mut Extensions) {}
-
-#[cfg(not(target_os = "linux"))]
-pub fn connection_closed(_req: &HttpRequest, timeout: Option<Duration>) -> BoxFuture<'static, ()> {
-    if let Some(timeout) = timeout {
-        Box::pin(tokio::time::sleep(timeout))
-    } else {
-        Box::pin(futures::future::pending())
+/// Resolves after `timeout`, or never without one. Pass it as `cancel` to
+/// [`run_query`](crate::queries::run_query): a closed connection needs no extra signal, since the
+/// server drops the handler future and with it the query.
+pub fn request_timeout(timeout: Option<Duration>) -> BoxFuture<'static, ()> {
+    match timeout {
+        Some(timeout) => Box::pin(tokio::time::sleep(timeout)),
+        None => Box::pin(futures::future::pending()),
     }
 }
 
@@ -516,7 +425,7 @@ impl CacheControlHeader for CacheHint {
     }
 }
 
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -529,153 +438,6 @@ mod tests {
         );
         assert_eq!(calculate_max_blocking_threads_per_worker(4), 128);
         assert_eq!(calculate_max_blocking_threads_per_worker(64), 32);
-    }
-
-    #[test]
-    fn it_does_not_block_when_peeking_an_idle_blocking_socket() {
-        use nix::errno::Errno;
-        use std::{os::fd::AsRawFd, os::unix::net::UnixStream, sync::mpsc, thread};
-
-        let (socket, peer) = UnixStream::pair().expect("should create a local socket pair");
-        let fd = socket.as_raw_fd();
-        let (sender, receiver) = mpsc::channel();
-        let probe = thread::spawn(move || {
-            let mut data = [0u8; 1];
-            let result = peek_socket(fd, &mut data);
-            let _ = sender.send(result);
-            drop(socket);
-        });
-
-        match receiver.recv_timeout(Duration::from_secs(1)) {
-            Ok(Err(Errno::EAGAIN)) => {}
-            Ok(result) => panic!("idle socket probe should return EAGAIN, got {result:?}"),
-            Err(mpsc::RecvTimeoutError::Timeout) => {
-                // If the probe regresses to a blocking recv, closing the peer makes it return EOF
-                // so the test can still join the worker instead of leaving a hung test thread.
-                drop(peer);
-                probe
-                    .join()
-                    .expect("probe thread should stop after peer close");
-                panic!("idle blocking socket probe should return promptly");
-            }
-            Err(error) => panic!("probe result channel should stay connected: {error}"),
-        }
-        probe.join().expect("probe thread should finish");
-    }
-
-    #[tokio::test]
-    async fn it_invalidates_old_fd_flag_on_fd_reuse() {
-        let listener =
-            std::net::TcpListener::bind("127.0.0.1:0").expect("should bind to a free port");
-        let address = listener
-            .local_addr()
-            .expect("should return the listener's address");
-
-        let client_a =
-            std::net::TcpStream::connect(address).expect("should connect to the listener");
-        let accepted_a = listener.accept().expect("should accept connection a").0;
-        accepted_a
-            .set_nonblocking(true)
-            .expect("should make connection a non-blocking");
-        let connection_a = tokio::net::TcpStream::from_std(accepted_a)
-            .expect("should register connection a with the io driver");
-
-        let mut data_a = Extensions::default();
-        connection_init(&connection_a, &mut data_a);
-        let socket_fd_a = data_a
-            .remove::<SocketFd>()
-            .expect("connection_init should insert a SocketFd");
-        assert!(
-            socket_fd_a
-                .still_open
-                .load(std::sync::atomic::Ordering::SeqCst)
-        );
-
-        let mut data_b = Extensions::default();
-        // Registering this accepted socket again simulates a new connection claiming the same fd,
-        // without relying on the kernel's fd allocation order while tests run in parallel.
-        connection_init(&connection_a, &mut data_b);
-
-        // the flag of the old connection must be invalidated so its monitor reports the close
-        assert!(
-            !socket_fd_a
-                .still_open
-                .load(std::sync::atomic::Ordering::SeqCst)
-        );
-        let socket_fd_b = data_b
-            .get::<SocketFd>()
-            .expect("connection_init should insert a SocketFd");
-        assert!(
-            socket_fd_b
-                .still_open
-                .load(std::sync::atomic::Ordering::SeqCst)
-        );
-
-        drop(client_a);
-    }
-
-    /// The premise [`connection_init`] relies on: the kernel hands back the lowest free fd number,
-    /// so a new connection really can land on the fd of a closed one. The deterministic test above
-    /// covers the flag invalidation without depending on this, but only this test proves the
-    /// premise. Ignored because it depends on the fd allocation order, which parallel tests can
-    /// disturb; run it with `--ignored` on an otherwise idle machine.
-    #[tokio::test]
-    #[ignore = "depends on the kernel's fd allocation order, which parallel tests disturb"]
-    async fn it_reuses_the_closed_connections_fd_number() {
-        use std::os::unix::io::AsRawFd;
-
-        let listener =
-            std::net::TcpListener::bind("127.0.0.1:0").expect("should bind to a free port");
-        let address = listener
-            .local_addr()
-            .expect("should return the listener's address");
-
-        let client_a =
-            std::net::TcpStream::connect(address).expect("should connect to the listener");
-        let accepted_a = listener.accept().expect("should accept connection a").0;
-        accepted_a
-            .set_nonblocking(true)
-            .expect("should make connection a non-blocking");
-        let connection_a = tokio::net::TcpStream::from_std(accepted_a)
-            .expect("should register connection a with the io driver");
-        let fd_a = connection_a.as_raw_fd();
-
-        let mut data_a = Extensions::default();
-        connection_init(&connection_a, &mut data_a);
-        let socket_fd_a = data_a
-            .remove::<SocketFd>()
-            .expect("connection_init should insert a SocketFd");
-
-        drop(connection_a);
-        drop(client_a);
-
-        let client_b =
-            std::net::TcpStream::connect(address).expect("should connect to the listener");
-        let accepted_b = listener.accept().expect("should accept connection b").0;
-        accepted_b
-            .set_nonblocking(true)
-            .expect("should make connection b non-blocking");
-        let connection_b = tokio::net::TcpStream::from_std(accepted_b)
-            .expect("should register connection b with the io driver");
-
-        assert_eq!(
-            connection_b.as_raw_fd(),
-            fd_a,
-            "the kernel should have reused the fd of the closed connection"
-        );
-
-        let mut data_b = Extensions::default();
-        connection_init(&connection_b, &mut data_b);
-
-        // the flag of the old connection must be invalidated so its monitor reports the close
-        assert!(
-            !socket_fd_a
-                .still_open
-                .load(std::sync::atomic::Ordering::SeqCst),
-            "re-using the fd number must invalidate the flag of the previous connection"
-        );
-
-        drop(client_b);
     }
 
     #[tokio::test]

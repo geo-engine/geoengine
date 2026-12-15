@@ -9,9 +9,9 @@ use crate::{
     layers::dispatch::load_layer,
     processing_graphs::{processing_graph::ProcessingGraphId, registry::ProcessingGraphRegistry},
     queries::{plot::plot, run_query},
-    util::{parsing::parse_spatial_resolution_option, server::connection_closed},
+    util::{parsing::parse_spatial_resolution_option, server::request_timeout},
 };
-use actix_web::{FromRequest, HttpRequest, HttpResponse, Responder, web};
+use actix_web::{FromRequest, HttpResponse, Responder, web};
 use geoengine_datatypes::{
     dataset::{DataProviderId, LayerId},
     plots::PlotOutputFormat,
@@ -109,14 +109,12 @@ pub(crate) struct GetPlot {
     )
 )]
 async fn get_plot_handler<C: ApplicationContext>(
-    req: HttpRequest,
     id: web::Path<Uuid>,
     params: web::Query<GetPlot>,
     session: C::Session,
     app_ctx: web::Data<C>,
 ) -> Result<impl Responder> {
-    let conn_closed = connection_closed(
-        &req,
+    let timeout = request_timeout(
         config::get_config_element::<config::Plots>()?
             .request_timeout_seconds
             .map(Duration::from_secs),
@@ -126,7 +124,7 @@ async fn get_plot_handler<C: ApplicationContext>(
     let processing_graph_id = ProcessingGraphId(id.into_inner());
     let (output, computation_id) = run_query(
         &ctx,
-        conn_closed,
+        timeout,
         plot(ctx.clone(), processing_graph_id, params.into_inner()),
     )
     .await?;
@@ -154,14 +152,12 @@ async fn get_plot_handler<C: ApplicationContext>(
     )
 )]
 async fn get_layer_plot_handler<C: ApplicationContext>(
-    req: HttpRequest,
     path: web::Path<(DataProviderId, LayerId)>,
     params: web::Query<GetPlot>,
     session: C::Session,
     app_ctx: web::Data<C>,
 ) -> Result<impl Responder> {
-    let conn_closed = connection_closed(
-        &req,
+    let timeout = request_timeout(
         config::get_config_element::<config::Plots>()?
             .request_timeout_seconds
             .map(Duration::from_secs),
@@ -176,7 +172,7 @@ async fn get_layer_plot_handler<C: ApplicationContext>(
 
     let (output, computation_id) = run_query(
         &ctx,
-        conn_closed,
+        timeout,
         plot(ctx.clone(), processing_graph_id, params.into_inner()),
     )
     .await?;

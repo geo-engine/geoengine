@@ -1,26 +1,16 @@
-//! Spike: the Geo Engine HTTP API on axum instead of actix-web (RFC 24).
+//! The parts of the HTTP API that are already ported from actix-web to axum (RFC 24).
 //!
-//! The starting point of the migration: the ported routes run next to the actix server, only with
-//! the `axum-spike` feature (set `GEOENGINE_AXUM_SPIKE_BIND`, e.g. `127.0.0.1:3031`, to start it).
+//! They move to their final modules while the migration goes on; the router in
+//! `crate::server::app` serves them. Until the switch, the server itself still runs actix.
 
 pub mod error;
 pub mod extractors;
-pub mod router;
-pub mod serve;
+pub mod general;
 pub mod tasks;
 pub mod ws;
 
 #[cfg(test)]
 pub mod test_util;
-
-use crate::util::server::ServerInfo;
-
-/// State shared by all handlers, replaces `web::Data<C>` and `web::Data<ServerInfo>`.
-#[derive(Clone)]
-pub struct AppState<C> {
-    pub app_ctx: C,
-    pub server_info: ServerInfo,
-}
 
 #[cfg(test)]
 mod tests {
@@ -34,7 +24,6 @@ mod tests {
     use crate::processing_graphs::processing_graph::ProcessingGraph as ServicesProcessingGraph;
     use crate::processing_graphs::registry::ProcessingGraphRegistry;
     use crate::users::UserAuth;
-    use crate::util::server::{SocketFd, socket_closed};
     use crate::util::tests::add_ndvi_to_datasets;
     use actix_http::header;
     use actix_web::test::TestRequest;
@@ -183,58 +172,33 @@ mod tests {
     async fn spawn_server(app: axum::Router) -> std::net::SocketAddr {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
-        tokio::spawn(super::serve::serve(
-            listener,
-            app,
-            futures::future::pending(),
-        ));
+        tokio::spawn(async move { axum::serve(listener, app).await });
         address
     }
 
-    /// What happens to a running handler when the client goes away.
-    #[derive(Debug, PartialEq)]
-    enum HandlerEnd {
-        /// `socket_closed` resolved, so the fd monitoring noticed the close
-        CloseDetected,
-        /// hyper dropped the handler future before it finished
-        Dropped,
-    }
-
-    struct DropGuard(
-        Option<tokio::sync::mpsc::UnboundedSender<(HandlerEnd, Duration)>>,
-        Instant,
-    );
+    /// Reports how long the handler ran when it is dropped.
+    struct DropGuard(tokio::sync::mpsc::UnboundedSender<Duration>, Instant);
 
     impl Drop for DropGuard {
         fn drop(&mut self) {
-            if let Some(tx) = self.0.take() {
-                let _ = tx.send((HandlerEnd::Dropped, self.1.elapsed()));
-            }
+            let _ = self.0.send(self.1.elapsed());
         }
     }
 
-    /// The accept loop hands the socket fd to the handlers. When the client goes away, hyper drops
-    /// the handler future (HTTP/1.1), so queries are cancelled even before `socket_closed` notices.
+    /// When the client goes away, hyper drops the handler future (HTTP/1.1), and with it the query
+    /// that `run_query` runs for the handler. This replaces the former monitoring of socket fds.
     #[tokio::test(flavor = "multi_thread")]
     async fn it_cancels_handlers_of_closed_connections() {
-        use axum::extract::Extension;
         use tokio::io::AsyncWriteExt;
 
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
         let app = axum::Router::new().route(
             "/wait",
-            axum::routing::get(move |socket_fd: Option<Extension<SocketFd>>| {
-                let tx = tx.clone();
+            axum::routing::get(move || {
+                let guard = DropGuard(tx.clone(), Instant::now());
                 async move {
-                    assert!(socket_fd.is_some(), "handler should get the socket fd");
-                    let mut guard = DropGuard(Some(tx), Instant::now());
-                    socket_closed(
-                        socket_fd.as_ref().map(|Extension(fd)| fd),
-                        Some(Duration::from_secs(10)),
-                    )
-                    .await;
-                    let tx = guard.0.take().unwrap();
-                    let _ = tx.send((HandlerEnd::CloseDetected, guard.1.elapsed()));
+                    tokio::time::sleep(Duration::from_secs(10)).await;
+                    drop(guard);
                     "done"
                 }
             }),
@@ -249,11 +213,10 @@ mod tests {
         tokio::time::sleep(Duration::from_millis(300)).await;
         drop(client);
 
-        let (end, elapsed) = tokio::time::timeout(Duration::from_secs(15), rx.recv())
+        let elapsed = tokio::time::timeout(Duration::from_secs(5), rx.recv())
             .await
-            .expect("the handler should end")
+            .expect("the handler should be dropped before it finishes")
             .unwrap();
-        assert_eq!(end, HandlerEnd::Dropped);
         assert!(
             elapsed < Duration::from_secs(1),
             "dropped after {elapsed:?}"

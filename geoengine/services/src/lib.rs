@@ -1,5 +1,4 @@
 pub mod api;
-#[cfg(feature = "axum-spike")]
 pub mod axum_spike;
 pub mod cli;
 pub mod config;

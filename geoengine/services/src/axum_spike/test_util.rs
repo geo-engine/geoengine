@@ -2,9 +2,9 @@
 //! their imports changed: it takes the actix `TestRequest` the tests already build, converts it into
 //! an http 1.x request and calls the router with `tower::ServiceExt::oneshot`.
 
-use super::AppState;
 use crate::api::model::responses::ErrorResponse;
 use crate::contexts::PostgresContext;
+use crate::util::server::AppState;
 use crate::util::server::ServerInfo;
 use axum::body::Body;
 use axum::http::{HeaderMap, Request, StatusCode};
@@ -22,7 +22,7 @@ pub const TEST_SERVER_INFO: ServerInfo = ServerInfo {
 };
 
 pub fn create_test_app(app_ctx: PostgresContext<NoTls>) -> axum::Router {
-    super::router::app(
+    crate::server::app(
         "",
         AppState {
             app_ctx,

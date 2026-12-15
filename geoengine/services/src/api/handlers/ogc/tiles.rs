@@ -23,7 +23,7 @@ use crate::{
         },
         run_query,
     },
-    util::server::{CacheControlHeader, connection_closed},
+    util::server::{CacheControlHeader, request_timeout},
 };
 use actix_web::{HttpRequest, HttpResponse, http::header, web};
 use geoengine_datatypes::primitives::{AxisAlignedRectangle, TimeInstance, TimeInterval};
@@ -491,7 +491,7 @@ pub async fn tile<C: ApplicationContext>(
 
     let ctx = app_ctx.session_context(session);
 
-    let connection_closed_handler = tile_connection_closed_handler(&req);
+    let timeout = tile_request_timeout();
 
     let layer = load_tile_layer::<C>(&ctx, &query).await?;
 
@@ -505,12 +505,8 @@ pub async fn tile<C: ApplicationContext>(
             .finish());
     }
 
-    let (image_bytes, cache_hint, computation_id) = run_query(
-        &ctx,
-        connection_closed_handler,
-        render_tile::<C>(ctx.clone(), query, layer),
-    )
-    .await?;
+    let (image_bytes, cache_hint, computation_id) =
+        run_query(&ctx, timeout, render_tile::<C>(ctx.clone(), query, layer)).await?;
 
     // Within the cache duration, the client uses its cached tile. After that, it revalidates the
     // tile with its `ETag`.
@@ -552,7 +548,6 @@ pub async fn tile<C: ApplicationContext>(
 	)
 )]
 pub async fn coverage_tile<C: ApplicationContext>(
-    req: HttpRequest,
     session: C::Session,
     app_ctx: web::Data<C>,
     path: TilePath,
@@ -569,11 +564,11 @@ pub async fn coverage_tile<C: ApplicationContext>(
 
     let ctx = app_ctx.session_context(session);
 
-    let connection_closed_handler = tile_connection_closed_handler(&req);
+    let timeout = tile_request_timeout();
 
     let (tiff_bytes, cache_hint, computation_id) = run_query(
         &ctx,
-        connection_closed_handler,
+        timeout,
         render_coverage_tile::<C>(ctx.clone(), query, field_selection),
     )
     .await?;
@@ -585,9 +580,8 @@ pub async fn coverage_tile<C: ApplicationContext>(
         .body(tiff_bytes))
 }
 
-fn tile_connection_closed_handler(req: &HttpRequest) -> futures::future::BoxFuture<'static, ()> {
-    connection_closed(
-        req,
+fn tile_request_timeout() -> futures::future::BoxFuture<'static, ()> {
+    request_timeout(
         config::get_config_element::<config::Ogc>()
             .ok()
             .and_then(|cfg| cfg.tiles)

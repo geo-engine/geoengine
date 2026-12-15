@@ -1,6 +1,5 @@
 //! `raster_stream_websocket` of `crate::api::handlers::processing_graphs` on axum.
 
-use super::AppState;
 use super::extractors::{Path, Query};
 use crate::api::handlers::processing_graphs::{
     RasterStreamWebsocketQuery, RasterStreamWebsocketResultType,
@@ -12,10 +11,11 @@ use crate::processing_graphs::WebsocketStreamTask;
 use crate::processing_graphs::processing_graph::ProcessingGraphId as ServicesProcessingGraphId;
 use crate::queries::run_query;
 use crate::queries::stream::raster_stream;
-use crate::util::server::{SocketFd, socket_closed};
+use crate::util::server::AppState;
+use crate::util::server::request_timeout;
 use axum::Router;
 use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade, close_code};
-use axum::extract::{Extension, FromRequestParts, State};
+use axum::extract::{FromRequestParts, State};
 use axum::response::Response;
 use axum::routing::get;
 use futures::{SinkExt, StreamExt};
@@ -61,7 +61,6 @@ pub(crate) async fn raster_stream_websocket<C: ApplicationContext>(
     session: C::Session,
     Path(id): Path<ProcessingGraphId>,
     Query(query): Query<RasterStreamWebsocketQuery>,
-    socket_fd: Option<Extension<SocketFd>>,
     upgrade: WebSocketUpgrade,
 ) -> Result<Response> {
     let ctx = state.app_ctx.session_context(session);
@@ -75,7 +74,7 @@ pub(crate) async fn raster_stream_websocket<C: ApplicationContext>(
 
     let stream_task = run_query(
         &ctx,
-        socket_closed(socket_fd.as_ref().map(|Extension(fd)| fd), None),
+        request_timeout(None),
         raster_stream(
             ctx.clone(),
             processing_graph_id,

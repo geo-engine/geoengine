@@ -136,8 +136,6 @@ geodesy = { version = "0.15" }
 geojson = { version = "1.0", features = ["geo-types"] }
 http-body-util = "0.1"
 httptest = "0.16"
-hyper = "1"
-hyper-util = { version = "0.1", features = ["server-auto", "server-graceful", "service", "tokio"] }
 image = { version = "0.25", default-features = false, features = ["png", "rayon", "tiff"] }
 indoc = "2.0"
 ipc-channel = "0.23.2"

@@ -15,9 +15,9 @@ use crate::{
         raster_grid::{RasterEncoding, RasterGridQuery, raster_grid},
         run_query,
     },
-    util::server::{CacheControlHeader, connection_closed},
+    util::server::{CacheControlHeader, request_timeout},
 };
-use actix_web::{FromRequest, HttpRequest, HttpResponse, web};
+use actix_web::{FromRequest, HttpResponse, web};
 use geoengine_datatypes::{
     primitives::{AxisAlignedRectangle, BandSelection},
     raster::GridShape2D,
@@ -118,7 +118,6 @@ fn wcs_url(processing_graph: ServicesProcessingGraphId) -> Result<Url> {
 )]
 
 async fn wcs_handler<C: ApplicationContext>(
-    req: HttpRequest,
     processing_graph: web::Path<ProcessingGraphId>,
     request: OgcQueryExtractor<WcsQueryParams>,
     app_ctx: web::Data<C>,
@@ -134,7 +133,7 @@ async fn wcs_handler<C: ApplicationContext>(
             wcs_describe_coverage::<C>(processing_graph, r, app_ctx, session).await
         }
         WcsQueryParams::GetCoverage(r) => {
-            wcs_get_coverage::<C>(req, processing_graph, r, app_ctx, session).await
+            wcs_get_coverage::<C>(processing_graph, r, app_ctx, session).await
         }
     }
 }
@@ -348,7 +347,6 @@ async fn wcs_describe_coverage<C: ApplicationContext>(
 
 #[allow(clippy::too_many_lines)]
 async fn wcs_get_coverage<C: ApplicationContext>(
-    req: HttpRequest,
     processing_graph: ServicesProcessingGraphId,
     request: GetCoverage,
     app_ctx: web::Data<C>,
@@ -373,8 +371,7 @@ async fn wcs_get_coverage<C: ApplicationContext>(
         error::WcsVersionNotSupported
     );
 
-    let conn_closed = connection_closed(
-        &req,
+    let timeout = request_timeout(
         config::get_config_element::<config::Wcs>()?
             .request_timeout_seconds
             .map(Duration::from_secs),
@@ -405,7 +402,7 @@ async fn wcs_get_coverage<C: ApplicationContext>(
 
     let ctx = app_ctx.session_context(session);
     let (bytes, cache_hint, computation_id) =
-        run_query(&ctx, conn_closed, raster_grid(ctx.clone(), query, encoding)).await?;
+        run_query(&ctx, timeout, raster_grid(ctx.clone(), query, encoding)).await?;
 
     Ok(HttpResponse::Ok()
         .append_header(cache_hint.cache_control_header())

@@ -15,9 +15,9 @@ use crate::{
         run_query,
         vector::{VectorQuery, features_geojson},
     },
-    util::server::{CacheControlHeader, connection_closed},
+    util::server::{CacheControlHeader, request_timeout},
 };
-use actix_web::{FromRequest, HttpRequest, HttpResponse, web};
+use actix_web::{FromRequest, HttpResponse, web};
 use geoengine_datatypes::{
     collections::{MultiPointCollection, ToGeoJson},
     primitives::{CacheHint, FeatureData, MultiPoint},
@@ -291,7 +291,6 @@ impl IntoParams for WfsQueryParams {
 )]
 
 async fn wfs_handler<C>(
-    req: HttpRequest,
     processing_graph: web::Path<ProcessingGraphId>,
     request: OgcQueryExtractor<WfsQueryParams>, // case insensitive query params
     app_ctx: web::Data<C>,
@@ -307,14 +306,7 @@ where
             wfs_get_capabilities(processing_graph.into_inner().into(), r, app_ctx, session).await
         }
         WfsQueryParams::GetFeature(r) => {
-            wfs_get_feature(
-                req,
-                processing_graph.into_inner().into(),
-                r,
-                app_ctx,
-                session,
-            )
-            .await
+            wfs_get_feature(processing_graph.into_inner().into(), r, app_ctx, session).await
         }
     }
 }
@@ -456,7 +448,6 @@ fn wfs_url(processing_graph: ServicesProcessingGraphId) -> Result<Url> {
 }
 
 async fn wfs_get_feature<C: ApplicationContext>(
-    req: HttpRequest,
     endpoint: ServicesProcessingGraphId,
     request: GetFeature,
     app_ctx: web::Data<C>,
@@ -489,8 +480,7 @@ async fn wfs_get_feature<C: ApplicationContext>(
         return get_feature_mock(&request);
     }
 
-    let conn_closed = connection_closed(
-        &req,
+    let timeout = request_timeout(
         config::get_config_element::<config::Wfs>()?
             .request_timeout_seconds
             .map(Duration::from_secs),
@@ -509,7 +499,7 @@ async fn wfs_get_feature<C: ApplicationContext>(
     };
 
     let (json, cache_hint, computation_id) =
-        run_query(&ctx, conn_closed, features_geojson(ctx.clone(), query)).await?;
+        run_query(&ctx, timeout, features_geojson(ctx.clone(), query)).await?;
 
     Ok(HttpResponse::Ok()
         .append_header(cache_hint.cache_control_header())

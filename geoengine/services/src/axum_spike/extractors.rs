@@ -1,13 +1,12 @@
 //! axum versions of the extractors in `crate::util::extractors` and `crate::users::session`, with the
 //! same error responses as their actix counterparts and `configure_extractors`.
 
-use super::AppState;
 use super::error::ErrorRejection;
-use crate::api::model::responses::ErrorResponse;
 use crate::contexts::{ApplicationContext, PostgresContext, SessionId};
 use crate::error::{Error, Result};
 use crate::users::UserSession;
 use crate::util::extractors::validation_errors_to_string;
+use crate::util::server::AppState;
 use axum::body::Bytes;
 use axum::extract::{FromRequest, FromRequestParts, Request};
 use axum::http::request::Parts;
@@ -186,30 +185,4 @@ impl<T: DeserializeOwned + Validate, S: Send + Sync> FromRequest<S> for Validate
         let Json(value) = Json::<T>::from_request(req, state).await?;
         validate(value).map(ValidatedJson)
     }
-}
-
-/// The 404 and 405 bodies of `render_404` and `render_405`. Like actix' `ErrorHandlers`, they
-/// replace the body of **every** 404/405 response, including ones a handler created itself.
-pub async fn render_404_405(response: axum::response::Response) -> axum::response::Response {
-    use axum::response::IntoResponse;
-
-    let (error, message) = match response.status() {
-        StatusCode::NOT_FOUND => ("NotFound", "Not Found"),
-        StatusCode::METHOD_NOT_ALLOWED => ("MethodNotAllowed", "HTTP method not allowed."),
-        _ => return response,
-    };
-
-    let (mut parts, _body) = response.into_parts();
-    parts.headers.remove(header::CONTENT_LENGTH);
-    let body = axum::Json(ErrorResponse {
-        error: error.to_string(),
-        message: message.to_string(),
-    })
-    .into_response()
-    .into_body();
-    parts.headers.insert(
-        header::CONTENT_TYPE,
-        header::HeaderValue::from_static("application/json"),
-    );
-    axum::response::Response::from_parts(parts, body)
 }

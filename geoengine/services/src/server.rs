@@ -5,12 +5,12 @@ use crate::{
     error::{Error, Result},
     users::UserSession,
     util::{
-        middleware::OutputRequestId,
+        middleware::{OutputRequestId, output_request_id},
         postgres::DatabaseConnectionConfig,
         server::{
-            CustomRootSpanBuilder, ServerInfo, calculate_max_blocking_threads_per_worker,
-            configure_extractors, connection_init, log_server_info, render_404, render_405,
-            serve_openapi_json,
+            AppState, CustomRootSpanBuilder, ServerInfo, calculate_max_blocking_threads_per_worker,
+            configure_extractors, log_server_info, not_found_handler, render_404, render_404_405,
+            render_405, request_span, serve_openapi_json,
         },
     },
 };
@@ -141,11 +141,49 @@ where
     };
     server
         .worker_max_blocking_threads(max_blocking_threads_per_worker)
-        .on_connect(connection_init)
         .bind(web_config.bind_address)?
         .run()
         .await
         .map_err(Into::into)
+}
+
+/// The API routes on axum, without prefix and middleware, so tests can use them as well.
+pub fn api_routes<C>() -> axum::Router<AppState<C>>
+where
+    C: ApplicationContext,
+    C::Session: axum::extract::FromRequestParts<AppState<C>> + Send,
+{
+    axum::Router::new()
+        .merge(crate::axum_spike::tasks::init_task_routes::<C>())
+        .merge(crate::axum_spike::ws::init_ws_routes::<C>())
+        .route(
+            "/available",
+            axum::routing::get(crate::axum_spike::general::available_handler),
+        )
+        .route(
+            "/info",
+            axum::routing::get(crate::axum_spike::general::server_info_handler::<C>),
+        )
+}
+
+/// The whole app on axum: the API routes under `api_prefix`, with all middleware.
+pub fn app<C>(api_prefix: &str, state: AppState<C>) -> axum::Router
+where
+    C: ApplicationContext,
+    C::Session: axum::extract::FromRequestParts<AppState<C>> + Send,
+{
+    let api = api_routes::<C>();
+    let api = if api_prefix.is_empty() || api_prefix == "/" {
+        api
+    } else {
+        axum::Router::new().nest(api_prefix, api)
+    };
+
+    api.fallback(not_found_handler)
+        .with_state(state)
+        .layer(axum::middleware::map_response(render_404_405))
+        .layer(tower_http::trace::TraceLayer::new_for_http().make_span_with(request_span))
+        .layer(axum::middleware::from_fn(output_request_id))
 }
 
 ///
@@ -231,28 +269,6 @@ async fn start_postgres(
             expression_environment,
         )
         .await?;
-
-        // RFC 24 spike: serve the ported routes with axum next to actix
-        #[cfg(feature = "axum-spike")]
-        if let Ok(bind_address) = std::env::var("GEOENGINE_AXUM_SPIKE_BIND") {
-            let app = crate::axum_spike::router::app(
-                &web_config.api_prefix,
-                crate::axum_spike::AppState {
-                    app_ctx: ctx.clone(),
-                    server_info,
-                },
-            );
-            let listener = tokio::net::TcpListener::bind(&bind_address).await?;
-            tracing::info!(%bind_address, "axum spike server listening");
-            crate::util::spawn(async move {
-                let shutdown = async {
-                    let _ = tokio::signal::ctrl_c().await;
-                };
-                if let Err(error) = crate::axum_spike::serve::serve(listener, app, shutdown).await {
-                    tracing::error!(%error, "axum spike server failed");
-                }
-            });
-        }
 
         start(static_files_dir, web_config, server_info, ctx).await
     }

@@ -38,7 +38,7 @@ use crate::{
     util::{
         parsing::{parse_band_selection, parse_spatial_partition},
         processing_graphs::validate_processing_graph,
-        server::connection_closed,
+        server::request_timeout,
     },
 };
 use actix_web::{FromRequest, HttpRequest, HttpResponse, Responder, web};
@@ -623,14 +623,13 @@ async fn get_processing_graph_footprints_handler<C: ApplicationContext>(
     session: C::Session,
     app_ctx: web::Data<C>,
     query: web::Query<RasterFootprintsQuery>,
-    request: HttpRequest,
 ) -> Result<impl Responder> {
     let ctx = app_ctx.session_context(session);
     let query = query.into_inner();
 
     let footprints = run_query(
         &ctx,
-        connection_closed(&request, None),
+        request_timeout(None),
         raster_footprints(
             ctx.clone(),
             id.into_inner().into(),
@@ -718,7 +717,7 @@ async fn raster_stream_websocket<C: ApplicationContext>(
 
     let mut stream_task = run_query(
         &ctx,
-        connection_closed(&request, None),
+        request_timeout(None),
         raster_stream(
             ctx.clone(),
             processing_graph_id,
@@ -826,7 +825,7 @@ async fn vector_stream_websocket<C: ApplicationContext>(
 
     let mut stream_task = run_query(
         &ctx,
-        connection_closed(&request, None),
+        request_timeout(None),
         vector_stream(ctx.clone(), processing_graph_id, query_rectangle),
     )
     .await?;
