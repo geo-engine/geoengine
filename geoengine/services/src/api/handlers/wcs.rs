@@ -162,17 +162,16 @@ async fn wcs_get_capabilities<C: ApplicationContext>(
     // TODO: host schema file(?)
     // TODO: load ServiceIdentification and ServiceProvider from config
 
-    // the capabilities do not depend on the graph, so it is only loaded to check bindings
-    if !bindings.is_empty() {
-        let ctx = app_ctx.session_context(session);
-        resolve(
-            &ctx.db(),
-            &processing_graph,
-            &bindings,
-            ResolveFor::Metadata,
-        )
-        .await?;
-    }
+    // the capabilities do not depend on the graph, but it is loaded and bound like on every
+    // other endpoint, so an unknown graph or an undeclared binding is an error
+    let ctx = app_ctx.session_context(session);
+    resolve(
+        &ctx.db(),
+        &processing_graph,
+        &bindings,
+        ResolveFor::Metadata,
+    )
+    .await?;
 
     let wcs_url = wcs_url(processing_graph)?;
     // the links keep the bindings, so that a client that follows them gets the bound graph

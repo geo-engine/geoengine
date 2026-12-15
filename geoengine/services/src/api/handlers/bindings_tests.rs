@@ -40,6 +40,7 @@ use futures::StreamExt;
 use geoengine_datatypes::primitives::{
     BandSelection, BoundingBox2D, DateTime, SpatialPartition2D, TimeInterval,
 };
+use geoengine_datatypes::util::Identifier;
 use serde_json::{Value, json};
 use std::sync::Arc;
 use tokio_postgres::NoTls;
@@ -640,6 +641,15 @@ async fn it_binds_wcs(app_ctx: PostgresContext<NoTls>) {
         bound.contains(&format!("/wcs/{id}?param.shift=1&amp;\"")),
         "{bound}"
     );
+
+    // an unknown graph is an error, with and without bindings
+    let unknown = ServicesProcessingGraphId::new();
+    for bindings in ["", "param.shift=1"] {
+        let uri =
+            format!("/wcs/{unknown}?service=WCS&request=GetCapabilities&version=1.1.1&{bindings}");
+        let (status, _, body) = get(&app_ctx, graphs.session_id, &uri).await;
+        assert_ne!(status, 200, "{uri}: {}", String::from_utf8_lossy(&body));
+    }
 }
 
 #[ge_context::test]
