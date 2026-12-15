@@ -7,9 +7,18 @@ use crate::{
     contexts::{ApplicationContext, SessionContext},
     error::Result,
     layers::dispatch::load_layer,
-    processing_graphs::{processing_graph::ProcessingGraphId, registry::ProcessingGraphRegistry},
-    queries::{plot::plot, run_query},
-    util::{parsing::parse_spatial_resolution_option, server::connection_closed},
+    processing_graphs::{
+        bind::resolve_layer_graph, processing_graph::ProcessingGraphId,
+        registry::ProcessingGraphRegistry,
+    },
+    queries::{
+        plot::{plot, plot_processing_graph},
+        run_query,
+    },
+    util::{
+        extractors::QueryBindings, parsing::parse_spatial_resolution_option,
+        server::connection_closed,
+    },
 };
 use actix_web::{FromRequest, HttpRequest, HttpResponse, Responder, web};
 use geoengine_datatypes::{
@@ -147,7 +156,8 @@ async fn get_plot_handler<C: ApplicationContext>(
     params(
         GetPlot,
         ("provider" = crate::api::model::datatypes::DataProviderId, description = "Data provider id"),
-        ("layer" = crate::api::model::datatypes::LayerId, description = "Layer id")
+        ("layer" = crate::api::model::datatypes::LayerId, description = "Layer id"),
+        QueryBindings,
     ),
     security(
         ("session_token" = [])
@@ -157,6 +167,7 @@ async fn get_layer_plot_handler<C: ApplicationContext>(
     req: HttpRequest,
     path: web::Path<(DataProviderId, LayerId)>,
     params: web::Query<GetPlot>,
+    bindings: QueryBindings,
     session: C::Session,
     app_ctx: web::Data<C>,
 ) -> Result<impl Responder> {
@@ -172,12 +183,22 @@ async fn get_layer_plot_handler<C: ApplicationContext>(
     let ctx = app_ctx.session_context(session);
     let db = ctx.db();
     let layer = load_layer(&db, provider, &layer).await?;
-    let processing_graph_id = db.register_processing_graph(layer.processing_graph).await?;
+    // the plot is reported under the layer's stored graph, which is registered as before;
+    // a bound graph is never registered
+    let stored_processing_graph_id = db
+        .register_processing_graph(layer.processing_graph.clone())
+        .await?;
+    let bound = resolve_layer_graph(layer.processing_graph, &bindings).await?;
 
     let (output, computation_id) = run_query(
         &ctx,
         conn_closed,
-        plot(ctx.clone(), processing_graph_id, params.into_inner()),
+        plot_processing_graph(
+            ctx.clone(),
+            bound.graph,
+            stored_processing_graph_id,
+            params.into_inner(),
+        ),
     )
     .await?;
 
@@ -664,5 +685,98 @@ mod tests {
             &[Method::GET],
         )
         .await;
+    }
+
+    #[ge_context::test(tiling_spec = "json_tiling_spec")]
+    async fn it_binds_parameters_of_layer_plots(app_ctx: PostgresContext<NoTls>) {
+        use crate::layers::{
+            layer::AddLayer,
+            listing::LayerCollectionProvider,
+            storage::{INTERNAL_PROVIDER_ID, LayerDb},
+        };
+        use crate::processing_graphs::processing_graph::ProcessingGraph as ServicesProcessingGraph;
+        use crate::util::tests::admin_login;
+
+        let (_, dataset_name) = add_ndvi_to_datasets(&app_ctx).await;
+        let session = admin_login(&app_ctx).await;
+        let db = app_ctx.session_context(session.clone()).db();
+
+        // statistics of the NDVI shifted by `shift` months
+        let api_graph: crate::api::model::processing_graphs::ProcessingGraph =
+            serde_json::from_value(json!({
+                "type": "Plot",
+                "operator": {
+                    "type": "Statistics",
+                    "params": { "percentiles": [] },
+                    "sources": {
+                        "source": {
+                            "type": "TimeShift",
+                            "params": { "type": "relative", "granularity": "months", "value": 0 },
+                            "sources": {
+                                "source": {
+                                    "type": "GdalSource",
+                                    "params": { "data": dataset_name.to_string() }
+                                }
+                            }
+                        }
+                    }
+                },
+                "parameters": [{
+                    "name": "shift",
+                    "type": "integer",
+                    "targets": ["/operator/sources/source/params/value"]
+                }]
+            }))
+            .unwrap();
+        let processing_graph = ServicesProcessingGraph::try_from(api_graph).unwrap();
+        crate::processing_graphs::bind::validate_parameters(&processing_graph).unwrap();
+
+        let layer_id = db
+            .add_layer(
+                AddLayer {
+                    name: "Statistics".to_string(),
+                    description: String::new(),
+                    processing_graph,
+                    symbology: None,
+                    properties: vec![],
+                    metadata: Default::default(),
+                },
+                &db.get_root_layer_collection_id().await.unwrap(),
+            )
+            .await
+            .unwrap();
+
+        let plot = |bindings: &'static str| {
+            let app_ctx = app_ctx.clone();
+            let uri = format!(
+                "/plot/{INTERNAL_PROVIDER_ID}/{layer_id}?bbox=51,10,52,11&crs=EPSG:4326&time=2014-05-01T00:00:00.0Z{bindings}"
+            );
+            let session_id = session.id();
+            async move {
+                let req = actix_web::test::TestRequest::get()
+                    .uri(&uri)
+                    .append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())));
+                let res = send_test_request(req, app_ctx).await;
+                let status = res.status();
+                (status, read_body_json(res).await)
+            }
+        };
+
+        let (status, default) = plot("").await;
+        assert_eq!(status, 200, "{default}");
+        let (status, default_binding) = plot("&param.shift=0").await;
+        assert_eq!(status, 200, "{default_binding}");
+        let (status, shifted) = plot("&param.shift=-2").await;
+        assert_eq!(status, 200, "{shifted}");
+
+        assert_eq!(default, default_binding);
+        assert_ne!(
+            default["data"]["vegaSpec"]["data"],
+            shifted["data"]["vegaSpec"]["data"]
+        );
+
+        let (status, error) = plot("&param.nope=1").await;
+        assert_eq!(status, 400);
+        assert_eq!(error["error"], "UnknownParameter", "{error}");
     }
 }
