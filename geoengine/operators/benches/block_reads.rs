@@ -201,9 +201,12 @@ fn cog() -> PathBuf {
 
 fn jp2() -> PathBuf {
     generate(
-        "granule.jp2",
+        // the name changed with `GeoJP2`: files written before have the box
+        "granule_gml.jp2",
         "JP2OpenJPEG",
         &[
+            // a GeoJP2 box leaves the file to GDAL; Sentinel-2 has none
+            ("GeoJP2", "NO"),
             ("BLOCKXSIZE", "1024"),
             ("BLOCKYSIZE", "1024"),
             ("TLM", "YES"),
