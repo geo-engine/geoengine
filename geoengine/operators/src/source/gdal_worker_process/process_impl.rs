@@ -197,6 +197,19 @@ pub struct WorkerRetryConfig {
     pub rate_limit_wait_in_worker: Duration,
 }
 
+impl WorkerRetryConfig {
+    /// The limits of retrying a dataset with `max_retries` retries.
+    pub fn limits(&self, max_retries: usize) -> SyncRetryLimits {
+        SyncRetryLimits {
+            max_retries,
+            initial_delay: GDAL_RETRY_INITIAL_BACKOFF,
+            backoff_factor: GDAL_RETRY_EXPONENTIAL_BACKOFF_FACTOR,
+            max_delay: Some(self.max_backoff),
+            max_duration: Some(self.max_duration),
+        }
+    }
+}
+
 impl Default for WorkerRetryConfig {
     fn default() -> Self {
         // as `Settings-default.toml`
@@ -484,13 +497,7 @@ impl GdalHandling {
         dataset_params: &GdalDatasetParameters,
         config: WorkerRetryConfig,
     ) -> SyncRetryLimits {
-        SyncRetryLimits {
-            max_retries: dataset_params.max_retries().unwrap_or(0),
-            initial_delay: GDAL_RETRY_INITIAL_BACKOFF,
-            backoff_factor: GDAL_RETRY_EXPONENTIAL_BACKOFF_FACTOR,
-            max_delay: Some(config.max_backoff),
-            max_duration: Some(config.max_duration),
-        }
+        config.limits(dataset_params.max_retries().unwrap_or(0))
     }
 
     /// Logs a failed attempt of [`Self::open_with_retry`]. A first attempt that is not retried

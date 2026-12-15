@@ -1115,6 +1115,8 @@ impl NativeRasterReader {
             fallback_ttl: Duration::from_secs(self.fallback_ttl_seconds),
             remembered_files: self.remembered_files,
             local_files: self.local_files,
+            // as the workers retry; each read takes the dataset's number of retries
+            retry: worker.retry.limits(0),
         };
         Some(Arc::new(native_read::NativeRasterReader::new(
             &config,
