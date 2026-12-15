@@ -4,10 +4,12 @@
 //! The GDAL workers ([`crate::source::gdal_worker_process::GdalPoolReader`]) and the native reader
 //! ([`crate::source::native_read::NativeRasterReader`]) both answer with the types of this
 //! module and know nothing of each other; [`crate::source::gdal_read::LevelSources`] picks one
-//! per file.
+//! per file, when it reads the file's header: whoever read the header reads every unit of it
+//! ([`HeaderReader`]).
 
 use crate::source::gdal_worker_process::{GdalDatasetGeoTransform, GdalProcessPoolError};
 use crate::source::grid_and_properties::GridAndProperties;
+use crate::source::native_read::Target;
 use crate::util::safe_lock_mutex;
 use geoengine_datatypes::primitives::CacheHint;
 use geoengine_datatypes::raster::{GridBoundingBox2D, RasterDataType};
@@ -42,7 +44,9 @@ pub enum LevelReadError {
     #[snafu(display("File {file} has no overview level {factor}, but its dataset declares it"))]
     MissingLevel { file: String, factor: NonZeroUsize },
 
-    /// This source does not read the file; another may.
+    /// This source does not read the file; another may. Found when the header is read, the file
+    /// is read by the other source; found by a read of the native reader later (a late refusal),
+    /// the header is read again by the other source, which then reads the file.
     #[snafu(display("The source does not read {file}: {source}"))]
     NotRead { file: String, source: Cause },
 
@@ -118,6 +122,30 @@ pub fn largest_overview_level(levels: &[RasterLevelLayout]) -> NonZeroU32 {
         .unwrap_or(NonZeroU32::MIN)
 }
 
+/// Who read a file's header, and so reads every unit of the file while the header is cached: the
+/// two sources may see other levels and blocks in one file, so a unit is read only by the source
+/// whose header planned it.
+#[derive(Clone, Debug)]
+pub enum HeaderReader {
+    /// the native reader, at the file as it reads it
+    Native(Target),
+    /// the GDAL workers
+    Gdal,
+}
+
+impl HeaderReader {
+    pub fn is_native(&self) -> bool {
+        matches!(self, Self::Native(_))
+    }
+}
+
+/// A file's header and who read it.
+#[derive(Clone, Debug)]
+pub struct ReadHeader {
+    pub info: RasterInfo,
+    pub reader: HeaderReader,
+}
+
 /// The size and the natural block size of one level of a band, in pixels.
 #[derive(Debug, Serialize, Deserialize, Clone, Copy, PartialEq, Eq)]
 pub struct RasterLevelLayout {
@@ -127,9 +155,9 @@ pub struct RasterLevelLayout {
     pub block_size_y: usize,
 }
 
-/// Recently read headers by file, whoever read them, so that a tile does not wait for a header
+/// Recently read headers by file, with who read them, so that a tile does not wait for a header
 /// on every read. One per server.
-pub struct HeaderCache(Mutex<LruCache<Arc<str>, (CacheHint, RasterInfo)>>);
+pub struct HeaderCache(Mutex<LruCache<Arc<str>, (CacheHint, ReadHeader)>>);
 
 /// Lets structs that hold the cache derive `Debug`, without listing its headers.
 impl std::fmt::Debug for HeaderCache {
@@ -154,21 +182,52 @@ impl HeaderCache {
     }
 
     /// The header of `file` if it is cached and still valid.
-    pub fn get(&self, file: &str) -> Option<RasterInfo> {
+    pub fn get(&self, file: &str) -> Option<ReadHeader> {
         let mut infos = safe_lock_mutex(&self.0);
-        let (cache_hint, info) = infos.get(file)?;
-        cache_hint.may_cache().then(|| info.clone())
+        let (cache_hint, header) = infos.get(file)?;
+        cache_hint.may_cache().then(|| header.clone())
     }
 
     /// Returns whether no valid header of the file was cached before. Tiles that wait for the
     /// same header all put it, this is true for the first one.
-    pub fn put(&self, file: Arc<str>, info: RasterInfo, cache_hint: CacheHint) -> bool {
+    pub fn put(&self, file: Arc<str>, header: ReadHeader, cache_hint: CacheHint) -> bool {
         let mut infos = safe_lock_mutex(&self.0);
         let is_new = !infos
             .peek(&*file)
             .is_some_and(|(cache_hint, _)| cache_hint.may_cache());
-        infos.put(file, (cache_hint, info));
+        infos.put(file, (cache_hint, header));
         is_new
+    }
+
+    /// Caches `header`, which the GDAL workers read after a late refusal of the native reader,
+    /// in place of the native header the refused read planned with. If a valid header of the
+    /// workers is cached already, e.g. one that another refused read cached meanwhile, that one
+    /// stays. Returns the header that is cached now, and whether this call put it.
+    pub fn replace_native(
+        &self,
+        file: Arc<str>,
+        header: ReadHeader,
+        cache_hint: CacheHint,
+    ) -> (ReadHeader, bool) {
+        let mut infos = safe_lock_mutex(&self.0);
+        if let Some(cached) = Self::valid_gdal_header(&infos, &file) {
+            return (cached, false);
+        }
+        infos.put(file, (cache_hint, header.clone()));
+        (header, true)
+    }
+
+    /// The valid header of the workers cached for `file`, if there is one.
+    pub fn gdal_header(&self, file: &str) -> Option<ReadHeader> {
+        Self::valid_gdal_header(&safe_lock_mutex(&self.0), file)
+    }
+
+    fn valid_gdal_header(
+        infos: &LruCache<Arc<str>, (CacheHint, ReadHeader)>,
+        file: &str,
+    ) -> Option<ReadHeader> {
+        let (cache_hint, cached) = infos.peek(file)?;
+        (cache_hint.may_cache() && !cached.reader.is_native()).then(|| cached.clone())
     }
 
     /// Forgets every header.
@@ -214,13 +273,16 @@ mod tests {
     #[test]
     fn it_reports_only_the_first_valid_header_of_a_file_as_new() {
         let infos = HeaderCache::default();
-        let info = RasterInfo {
-            data_type: geoengine_datatypes::raster::RasterDataType::U8,
-            spatial_reference:
-                geoengine_datatypes::spatial_reference::SpatialReferenceOption::Unreferenced,
-            geo_transform: None,
-            no_data_value: None,
-            levels: vec![],
+        let info = ReadHeader {
+            info: RasterInfo {
+                data_type: geoengine_datatypes::raster::RasterDataType::U8,
+                spatial_reference:
+                    geoengine_datatypes::spatial_reference::SpatialReferenceOption::Unreferenced,
+                geo_transform: None,
+                no_data_value: None,
+                levels: vec![],
+            },
+            reader: HeaderReader::Gdal,
         };
 
         assert!(infos.put("a".into(), info.clone(), CacheHint::seconds(60)));
@@ -229,5 +291,51 @@ mod tests {
 
         assert!(infos.put("expired".into(), info.clone(), CacheHint::no_cache()));
         assert!(infos.put("expired".into(), info, CacheHint::seconds(60)));
+    }
+
+    /// A read that meets a late refusal with the native header after another read of the file
+    /// replaced it with the workers' header leaves that one, and reads with it.
+    #[test]
+    fn it_keeps_a_gdal_header_that_another_read_cached() {
+        let headers = HeaderCache::default();
+        let header = |no_data_value| ReadHeader {
+            info: RasterInfo {
+                data_type: geoengine_datatypes::raster::RasterDataType::U8,
+                spatial_reference:
+                    geoengine_datatypes::spatial_reference::SpatialReferenceOption::Unreferenced,
+                geo_transform: None,
+                no_data_value: Some(no_data_value),
+                levels: vec![],
+            },
+            reader: HeaderReader::Gdal,
+        };
+        let hint = CacheHint::seconds(60);
+        // the native header: replaced
+        let native = Target::for_tests("http://127.0.0.1:1/a.tif");
+        headers.put(
+            "a".into(),
+            ReadHeader {
+                reader: HeaderReader::Native(native),
+                ..header(0.)
+            },
+            hint,
+        );
+        let no_data = |(header, put): (ReadHeader, bool)| (header.info.no_data_value, put);
+        assert_eq!(
+            no_data(headers.replace_native("a".into(), header(1.), hint)),
+            (Some(1.), true)
+        );
+        // the workers' header another read cached: kept
+        assert_eq!(
+            no_data(headers.replace_native("a".into(), header(2.), hint)),
+            (Some(1.), false)
+        );
+        assert_eq!(headers.get("a").unwrap().info.no_data_value, Some(1.));
+        // an expired one: replaced
+        headers.put("b".into(), header(1.), CacheHint::no_cache());
+        assert_eq!(
+            no_data(headers.replace_native("b".into(), header(2.), hint)),
+            (Some(2.), true)
+        );
     }
 }

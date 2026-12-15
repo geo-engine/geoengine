@@ -312,7 +312,7 @@ pub fn main_header(
         let mut segments = Vec::new();
         loop {
             if position - start > MAX_HEADER_BYTES {
-                return Err(Stop::Error(Error::LimitExceeded {
+                return Err(Stop::Error(Error::Unsupported {
                     what: format!(
                         "a JPEG 2000 main header of more than {MAX_HEADER_BYTES} bytes ({location})"
                     ),
@@ -357,7 +357,8 @@ pub fn main_header(
         let tile_samples = (u64::from(siz.tile.0) * u64::from(siz.tile.1))
             .saturating_mul(u64::from(siz.components));
         if tile_samples > limits.max_block_pixels {
-            return Err(Stop::Error(Error::LimitExceeded {
+            // a property of the file, which GDAL reads: not a limit of one read
+            return Err(Stop::Error(Error::Unsupported {
                 what: format!(
                     "JPEG 2000 tiles of {} by {} pixels ({location})",
                     siz.tile.0, siz.tile.1

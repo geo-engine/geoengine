@@ -3147,7 +3147,8 @@ mod tests {
                 &file.params,
             ))
             .expect("the probed header is cached for the tile");
-        assert_eq!((header.levels[0].size_x, header.levels[0].size_y), (16, 8));
+        let level = header.info.levels[0];
+        assert_eq!((level.size_x, level.size_y), (16, 8));
     }
 
     #[test]

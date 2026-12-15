@@ -154,8 +154,8 @@ pace_per = "credentials"
 max_download_mb = 256
 # the most one read may download, and the most it may decode to. The download counts what the
 # read's own requests ask for, read-ahead included, not only the bytes of its blocks; the decoded
-# size counts all bands of blocks that hold several. A read beyond is left to GDAL; the next read
-# of the file is the reader's again.
+# size counts all bands of blocks that hold several. A read beyond fails; the file is not left to
+# GDAL, whose read of the same window would need as much.
 max_read_mb = 256
 max_decoded_mb_per_read = 512
 # the most pixels a block of a file may have; files with larger blocks are read with GDAL

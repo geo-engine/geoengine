@@ -2116,4 +2116,118 @@ mod tests {
 
         assert!(cache.byte_size() > 0, "the reads went through the blocks");
     }
+
+    /// A full-resolution tile of 512 px of the `size`² file of `params`, at tile position `at`.
+    fn tile_of(params: &GdalDatasetParameters, at: [isize; 2]) -> (TilePlan, GdalReaderMode) {
+        let plan = TilePlan {
+            tile: TileInformation::new(
+                at.into(),
+                TileSize::new_unchecked(512, 512),
+                GeoTransform::new_unchecked((0., 64.).into(), 1., -1.),
+            ),
+            time: TimeInterval::default(),
+            band: 0,
+            files: vec![params.clone()],
+            cache_hint: CacheHint::max_duration(),
+        };
+        let mode = GdalReaderMode::OriginalResolution(ReaderState {
+            dataset_spatial_grid: params.spatial_grid_definition(),
+        });
+        (plan, mode)
+    }
+
+    /// The header of the file of `params` as the workers read it, with blocks of `block` px.
+    async fn header_with_blocks(
+        params: &GdalDatasetParameters,
+        gdal_worker: &GdalPoolDispatcher,
+        block: usize,
+    ) -> crate::source::level_source::ReadHeader {
+        let mut info = GdalPoolReader::from(gdal_worker.clone())
+            .raster_info(params)
+            .await
+            .unwrap()
+            .unwrap();
+        for level in &mut info.levels {
+            level.block_size_x = block;
+            level.block_size_y = block;
+        }
+        crate::source::level_source::ReadHeader {
+            info,
+            reader: crate::source::level_source::HeaderReader::Gdal,
+        }
+    }
+
+    /// Two headers of one file that cut its level into pieces of different sizes, as the native
+    /// reader and the workers may: the pieces cached under the first are not taken for the
+    /// second's, also where a piece of each has the same size.
+    #[tokio::test]
+    async fn it_does_not_mix_pieces_of_two_block_grids_of_a_file() {
+        let dir = tempfile::tempdir().unwrap();
+        // 1112 px: the second piece is 512 px wide in pieces of 600 px (units of two 300 px
+        // blocks) and of 512 px, but starts at 600 and at 512
+        let params = tiled_tiff(dir.path(), 1112, &[]);
+        let gpp = GdalProcessPool::new(2, 2, 2, WorkerConfig::default());
+        let gdal_worker = gpp.get_gdal_worker();
+        let cache = Arc::new(NewRasterCacheEnum::new_lru(100_000_000));
+        let blocks = BlockIo::new(cache, gdal_worker.clone(), CacheTtlSeconds::new(60));
+        let (plan, mode) = tile_of(&params, [1, 1]);
+        let expected = assemble_tile::<u16>(plan.clone(), mode, &gdal_worker, None)
+            .await
+            .unwrap();
+
+        for block in [300, 512] {
+            let info = header_with_blocks(&params, &gdal_worker, block).await;
+            blocks
+                .headers()
+                .put(blocks::file_id(&params), info, CacheHint::max_duration());
+            let read = assemble_tile::<u16>(plan.clone(), mode, &gdal_worker, Some(&blocks))
+                .await
+                .unwrap();
+            assert_eq!(read.grid_array, expected.grid_array, "blocks of {block} px");
+        }
+    }
+
+    /// Two reads at the same time of the unit [0, 0] of a file, under two headers of it with
+    /// units of 1024 and of 2048 px: each reads its own unit, not the other's.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn it_does_not_join_unit_reads_of_two_headers() {
+        let dir = tempfile::tempdir().unwrap();
+        let params = tiled_tiff(dir.path(), 2048, &[]);
+        let gpp = GdalProcessPool::new(2, 2, 2, WorkerConfig::default());
+        let gdal_worker = gpp.get_gdal_worker();
+        let cache = Arc::new(NewRasterCacheEnum::new_lru(100_000_000));
+        // one cache, each with a header cache of its own
+        let block_io = |block: usize| {
+            let (cache, gdal_worker, params) = (cache.clone(), gdal_worker.clone(), params.clone());
+            async move {
+                let blocks = BlockIo::new(cache, gdal_worker.clone(), CacheTtlSeconds::new(60));
+                let info = header_with_blocks(&params, &gdal_worker, block).await;
+                blocks
+                    .headers()
+                    .put(blocks::file_id(&params), info, CacheHint::max_duration());
+                blocks
+            }
+        };
+        let small = block_io(1024).await;
+        let large = block_io(2048).await;
+        // the first tile of the unit [0, 0] of 1024 px; a tile of the unit [0, 0] of 2048 px
+        // that the unit of 1024 px does not cover
+        let (small_plan, mode) = tile_of(&params, [0, 0]);
+        let (large_plan, _) = tile_of(&params, [2, 2]);
+
+        let (from_small, from_large) = futures::join!(
+            assemble_tile::<u16>(small_plan.clone(), mode, &gdal_worker, Some(&small)),
+            assemble_tile::<u16>(large_plan.clone(), mode, &gdal_worker, Some(&large)),
+        );
+        let expected_small = assemble_tile::<u16>(small_plan, mode, &gdal_worker, None);
+        let expected_large = assemble_tile::<u16>(large_plan, mode, &gdal_worker, None);
+        assert_eq!(
+            from_small.unwrap().grid_array,
+            expected_small.await.unwrap().grid_array
+        );
+        assert_eq!(
+            from_large.unwrap().grid_array,
+            expected_large.await.unwrap().grid_array
+        );
+    }
 }

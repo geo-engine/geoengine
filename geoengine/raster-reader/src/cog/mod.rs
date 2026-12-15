@@ -8,7 +8,7 @@ mod header;
 mod tiff_reader;
 
 use crate::bytes::{ByteSource, Fetch, Location, OpenFile, ReadStats};
-use crate::error::{Error, InvalidSnafu, LimitExceededSnafu, Result};
+use crate::error::{Error, InvalidSnafu, LimitExceededSnafu, Result, UnsupportedSnafu};
 use crate::raster::{Block, Header, HeaderLimits, Pixels};
 use crate::to_usize;
 use crate::{RasterFile, RasterStore};
@@ -217,7 +217,8 @@ impl Cog {
                     .await
                     .map_err(tiff)?
                 else {
-                    return LimitExceededSnafu {
+                    // a property of the file, which GDAL reads: not a limit of one read
+                    return UnsupportedSnafu {
                         what: format!(
                             "{location}: a header of more than {} values, or one that is cut off",
                             limits.max_header_values

@@ -1109,9 +1109,10 @@ async fn it_refuses_what_it_does_not_read() {
     }
 }
 
-/// Blocks of more pixels than the limit, in a file the reader reads otherwise.
+/// Blocks of more pixels than the limit, in a file the reader reads otherwise: the file is not
+/// supported, so GDAL reads it, not a read beyond a limit of one read.
 #[tokio::test]
-async fn it_refuses_blocks_beyond_the_limit() {
+async fn it_leaves_a_file_with_too_large_blocks_to_gdal() {
     let file = "cloud_optimized_geotiff_from_stream_compressed.tiff";
     let (_served, server) = serve(&[&test_data(&format!("raster/{file}"))]);
     assert!(Cog::open(&store(), &location(&server, file)).await.is_ok());
@@ -1121,7 +1122,7 @@ async fn it_refuses_blocks_beyond_the_limit() {
     });
     let result = Cog::open(&small_blocks, &location(&server, file)).await;
     assert!(
-        matches!(result, Err(Error::LimitExceeded { .. })),
+        matches!(result, Err(Error::Unsupported { .. })),
         "{result:?}"
     );
 }
@@ -1213,7 +1214,7 @@ async fn it_refuses_broken_headers() {
             .await
             .expect(name);
         let refused = match name {
-            "many_values.tif" => matches!(result, Err(Error::LimitExceeded { .. })),
+            "many_values.tif" => matches!(result, Err(Error::Unsupported { .. })),
             _ => matches!(result, Err(Error::Invalid { .. })),
         };
         assert!(refused, "{name}: {result:?}");

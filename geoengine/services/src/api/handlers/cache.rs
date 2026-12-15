@@ -87,7 +87,7 @@ mod tests {
         use crate::contexts::{ApplicationContext, SessionContext};
         use crate::layers::storage::LayerProviderDb;
         use geoengine_datatypes::primitives::CacheHint;
-        use geoengine_operators::source::level_source::RasterInfo;
+        use geoengine_operators::source::level_source::{HeaderReader, RasterInfo, ReadHeader};
 
         let admin = admin_login(&app_ctx).await;
         let headers = app_ctx
@@ -104,7 +104,11 @@ mod tests {
             no_data_value: None,
             levels: vec![],
         };
-        headers.put("a".into(), info, CacheHint::seconds(60));
+        let header = ReadHeader {
+            info,
+            reader: HeaderReader::Gdal,
+        };
+        headers.put("a".into(), header, CacheHint::seconds(60));
         assert!(headers.get("a").is_some());
 
         let response = send_test_request(

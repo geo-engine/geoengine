@@ -2,7 +2,7 @@
 //! and GDAL metadata.
 
 use super::LevelIfds;
-use crate::error::{Error, InvalidSnafu, LimitExceededSnafu, Result, UnsupportedSnafu};
+use crate::error::{Error, InvalidSnafu, Result, UnsupportedSnafu};
 use crate::raster::{DataType, Header, HeaderLimits, Level, MetadataItem};
 use async_tiff::ImageFileDirectory;
 use async_tiff::tags::{
@@ -329,7 +329,8 @@ fn level_of(location: &str, ifd: &ImageFileDirectory, limits: HeaderLimits) -> R
     };
     ensure!(
         block_pixels > 0 && block_pixels.saturating_mul(interleaved) <= limits.max_block_pixels,
-        LimitExceededSnafu {
+        // a property of the file, which GDAL reads: not a limit of one read
+        UnsupportedSnafu {
             what: format!("{location}: blocks of {block_width} by {block_height} pixels"),
         }
     );
