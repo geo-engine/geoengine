@@ -5,7 +5,7 @@ import type {MatDatepicker} from '@angular/material/datepicker';
 import View from 'ol/View';
 import {beforeEach, describe, expect, it, type Mock, vi} from 'vitest';
 import type {CollectionItem} from '@geoengine/api-client';
-import {LAYER_DB_ROOT_COLLECTION_ID, LayersService, Time, TimeStepDuration} from '@geoengine/common';
+import {LAYER_DB_ROOT_COLLECTION_ID, LayersService, Time, TimeStepDuration, UserService} from '@geoengine/common';
 import {FootprintsService, MapService, MapState} from '@geoengine/core';
 import {APP_CONFIG_DEFAULTS, AppConfig} from '../app-config.service';
 import {MapStateService} from '../map-state.service';
@@ -24,6 +24,9 @@ describe('formatDate', () => {
         expect(formatDate(time, 'seconds')).toBe('05.04.2024 06:07:08');
     });
 });
+
+/** The token of the session, whose change is a login or logout */
+const sessionToken = signal<string | undefined>('session');
 
 describe('LayersComponent', () => {
     let fixture: ComponentFixture<LayersComponent>;
@@ -158,10 +161,12 @@ describe('LayersComponent', () => {
         registerAndGetLayerProcessingGraphId.mockReset().mockResolvedValue('workflow-id');
         getProcessingGraphIdMetadata.mockReset();
         mapView = new View({projection: 'EPSG:4326'});
+        sessionToken.set('session');
         await TestBed.configureTestingModule({
             imports: [LayersComponent],
             providers: [
                 {provide: AppConfig, useValue: APP_CONFIG_DEFAULTS},
+                {provide: UserService, useValue: {sessionToken}},
                 {
                     provide: FootprintsService,
                     useValue: {
@@ -1390,6 +1395,25 @@ describe('LayersComponent', () => {
         fixture.detectChanges();
         await fixture.whenStable();
         expect(getLayer).toHaveBeenLastCalledWith('provider', 'alternate');
+    });
+
+    it('loads the layers again for another session', async () => {
+        for (let i = 0; i < 3; i++) {
+            fixture.detectChanges();
+            await fixture.whenStable();
+        }
+        expect(eodysseyLayerService.mapTileLayer()).toEqual({dataConnectorId: 'provider', layerId: 'vv'});
+        await eodysseyLayerService.processingGraphId('provider', 'vv');
+
+        sessionToken.set('another session');
+        await vi.waitFor(async () => {
+            fixture.detectChanges();
+            await fixture.whenStable();
+            expect(getLayer.mock.calls.filter(([, layerId]) => layerId === 'vv')).toHaveLength(2);
+            expect(eodysseyLayerService.mapTileLayer()).toEqual({dataConnectorId: 'provider', layerId: 'vv'});
+        });
+        await eodysseyLayerService.processingGraphId('provider', 'vv');
+        expect(registerAndGetLayerProcessingGraphId.mock.calls.filter(([, layerId]) => layerId === 'vv')).toHaveLength(2);
     });
 
     it('loads a layer again on retry after a failed load', async () => {

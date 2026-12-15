@@ -12,6 +12,7 @@ import {
     PromiseCache,
     Time,
     UUID,
+    UserService,
     bindingsKey,
     coerceBinding,
     coerceBindings,
@@ -51,6 +52,7 @@ export class EOdysseyLayerService {
     readonly layerService = inject(LayersService);
     private readonly mapService = inject(MapService);
     private readonly mapState = inject(MapStateService);
+    private readonly userService = inject(UserService);
 
     /** The selection to start with, until it is shown or the user selects something else, see `requestStartSelection` */
     private readonly startSelection = signal<StartSelection>({});
@@ -322,7 +324,14 @@ export class EOdysseyLayerService {
             if (source && variant) untracked(() => void this.ensureVariantPresets(source, variant));
         });
         // the declarations of the layers whose data is requested: the one on the map and the selected one
+        let sessionToken = untracked(this.userService.sessionToken);
         effect(() => {
+            // another user may not read the layers of the one before, nor their graphs
+            const token = this.userService.sessionToken();
+            if (token !== sessionToken) {
+                sessionToken = token;
+                untracked(() => this.clearLayers());
+            }
             for (const preset of this.presetsWithData()) {
                 untracked(() => void this.loadDeclarations(preset.connectorId, preset.layerId));
             }
@@ -366,6 +375,14 @@ export class EOdysseyLayerService {
         for (const preset of this.presetsWithData()) {
             void this.loadDeclarations(preset.connectorId, preset.layerId);
         }
+    }
+
+    /** Forgets the layers, their graphs and declarations, which are loaded again as needed */
+    private clearLayers(): void {
+        this.layers.clear();
+        this.processingGraphIds.clear();
+        if (this.declarations().size) this.declarations.set(new Map());
+        if (this.failedLayers().size) this.failedLayers.set(new Set());
     }
 
     /** The presets whose data is requested: the one on the map and the selected one */
