@@ -37,17 +37,15 @@ impl OpenJpeg {
         Self { threads }
     }
 
-    /// The version of the system's `OpenJPEG`, if its structs have the layout mirrored here:
-    /// that of 2.1 and every later 2.x. `Unsupported` for any other, which must not decode.
+    /// The version of the system's `OpenJPEG`, if it is one this decoder works with: 2.2 to 2.x.
+    /// `Unsupported` for any other, which must not decode.
     pub fn checked_version() -> Result<String> {
         // SAFETY: `opj_version` takes nothing and returns a static, NUL-terminated string
         let version = unsafe { CStr::from_ptr(ffi::opj_version()) };
         let version = version.to_string_lossy().into_owned();
         if !has_known_layout(&version) {
             return UnsupportedSnafu {
-                what: format!(
-                    "OpenJPEG {version}, whose structs may differ from those of 2.1 to 2.x"
-                ),
+                what: format!("OpenJPEG {version}; the decoder needs 2.2 to 2.x"),
             }
             .fail();
         }
@@ -55,11 +53,12 @@ impl OpenJpeg {
     }
 }
 
-/// Whether `OpenJPEG` of `version` has the layout of `opj_image_t` and `opj_image_comp_t` that
-/// is mirrored here: from 2.1 on, before 3.
+/// Whether `OpenJPEG` of `version` has what is bound here: the layout of `opj_image_t` and
+/// `opj_image_comp_t` (stable since 2.1) and `opj_codec_set_threads` (since 2.2, as Debian's
+/// symbols file of libopenjp2-7 states), before 3.
 fn has_known_layout(version: &str) -> bool {
     let mut numbers = version.split('.').map(str::parse::<u32>);
-    matches!((numbers.next(), numbers.next()), (Some(Ok(2)), Some(Ok(minor))) if minor >= 1)
+    matches!((numbers.next(), numbers.next()), (Some(Ok(2)), Some(Ok(minor))) if minor >= 2)
 }
 
 impl TileDecoder for OpenJpeg {
@@ -310,7 +309,8 @@ mod tests {
     fn it_accepts_openjpeg_versions_with_the_known_layout() {
         for (version, known) in [
             ("2.5.4", true),
-            ("2.1.0", true),
+            ("2.2.0", true),
+            ("2.1.2", false),
             ("2.10.1", true),
             ("2.0.1", false),
             ("1.5.2", false),
