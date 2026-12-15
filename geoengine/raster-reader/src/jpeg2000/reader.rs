@@ -356,7 +356,9 @@ impl RasterFile for Jp2 {
 
         // Without a tile index each tile is searched for. The searches run together: one after
         // the other, a read of a whole level waited for a window per tile row. Their windows lie
-        // all over the file, and what one finds, the others take from `parts`.
+        // all over the file, and what one finds, the others take from `parts`. They are not
+        // bounded: a bound saved no memory, which is the chunk cache's, and with many files the
+        // slower reads lost their read-ahead to the cache and downloaded it again.
         let (location_ref, budget_ref) = (&location, &budget);
         let searches = blocks.iter().map(|&(bx, by)| async move {
             let tile = usize::try_from(by * columns + bx).unwrap_or(usize::MAX);
