@@ -471,12 +471,32 @@ export function tileVersion(processingGraphId: UUID | undefined, symbology: Rast
 export type TMSId = 'Custom' | 'CustomWebMercator' | 'WebMercatorQuad';
 
 /**
- * The SRS string of a CRS URI like `http://www.opengis.net/def/crs/EPSG/0/32632`, e.g., `EPSG:32632`,
- * for the authorities that Geo Engine knows (EPSG, ESRI, SR-ORG and IAU2000), or `undefined` for others.
+ * The CRS of a tile matrix set, as OGC Two Dimensional Tile Matrix Set 2.0 allows it: a URI, or a definition
+ * as PROJJSON (`wkt`), whose `id` names the CRS. The standard also allows an ISO 19115 `referenceSystem`,
+ * which Geo Engine does not write.
  */
-export function srsStringOfCrsUri(uri: string): string | undefined {
-    const match = /\/def\/crs\/(EPSG|ESRI|SR-ORG|IAU2000)\/[^/]+\/(\d+)$/.exec(uri);
-    return match ? `${match[1]}:${match[2]}` : undefined;
+export type TilesCrs = string | {uri: string} | {wkt: {id?: {authority: string; code: string | number}}};
+
+/** The URI of the CRS of a tile matrix set, unless it is a definition */
+function uriOfTilesCrs(crs: TilesCrs | undefined): string | undefined {
+    if (typeof crs === 'string') {
+        return crs;
+    }
+    return crs && 'uri' in crs ? crs.uri : undefined;
+}
+
+/**
+ * The SRS string of the CRS of a tile matrix set, e.g., `EPSG:32632` for the URI
+ * `http://www.opengis.net/def/crs/EPSG/0/32632`, or `ESRI:102033` for a PROJJSON definition with that `id`
+ */
+export function srsStringOfTilesCrs(crs: TilesCrs | undefined): string | undefined {
+    const uri = uriOfTilesCrs(crs);
+    if (uri !== undefined) {
+        const match = /\/def\/crs\/([^/]+)\/[^/]+\/([^/]+)$/.exec(uri);
+        return match ? `${match[1]}:${match[2]}` : undefined;
+    }
+    const id = crs && typeof crs === 'object' && 'wkt' in crs ? crs.wkt.id : undefined;
+    return id ? `${id.authority}:${id.code}` : undefined;
 }
 
 /**
@@ -707,14 +727,18 @@ export class OlOgcApiMapTileLayerComponent
     }
 
     /**
-     * OpenLayers only knows EPSG:4326 and EPSG:3857 by their CRS URI. Registers the projection of
-     * the tile matrix set and refers to it by its code instead.
+     * OpenLayers knows only a few CRS by their URI, e.g., EPSG:4326, EPSG:3857 and CRS84. For any other
+     * CRS of the tile matrix set, registers its projection and refers to it by its SRS string instead.
      */
     private async useRegisteredCrs(metadata: unknown): Promise<void> {
-        const tileMatrixSet = metadata as {crs?: string | {uri?: string}};
-        const uri = typeof tileMatrixSet.crs === 'string' ? tileMatrixSet.crs : tileMatrixSet.crs?.uri;
-        const srsString = uri ? srsStringOfCrsUri(uri) : undefined;
-        if (!srsString || srsString === 'EPSG:4326' || srsString === 'EPSG:3857') {
+        const tileMatrixSet = metadata as {crs?: TilesCrs};
+        const uri = uriOfTilesCrs(tileMatrixSet.crs);
+        if (uri && olGetProj(uri)) {
+            tileMatrixSet.crs = uri;
+            return;
+        }
+        const srsString = srsStringOfTilesCrs(tileMatrixSet.crs);
+        if (!srsString) {
             return;
         }
 

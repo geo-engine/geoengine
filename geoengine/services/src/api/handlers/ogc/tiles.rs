@@ -783,9 +783,11 @@ mod tests {
             } else {
                 &body["crs"]
             };
+            // the OGC CRS register has no URI for ESRI:102033, so it is a definition as PROJJSON
+            assert_eq!(crs["wkt"]["type"], "ProjectedCRS", "{body}");
             assert_eq!(
-                crs,
-                &serde_json::json!({ "uri": "http://www.opengis.net/def/crs/ESRI/0/102033" })
+                crs["wkt"]["id"],
+                serde_json::json!({ "authority": "ESRI", "code": 102_033 })
             );
         }
     }

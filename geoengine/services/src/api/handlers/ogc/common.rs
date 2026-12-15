@@ -24,7 +24,12 @@ use chrono::{DateTime, Utc};
 use futures::{Stream, StreamExt, TryFutureExt, TryStreamExt, stream::BoxStream};
 use geoengine_datatypes::{
     error::BoxedResultExt,
+    operations::reproject::ReprojectClipped,
     primitives::{TimeInstance, TimeInterval},
+    spatial_reference::{
+        CoordinateProjection, DefaultCoordinateProjector, SpatialReference,
+        SpatialReferenceAuthority,
+    },
     util::Identifier,
 };
 use geoengine_operators::{
@@ -38,6 +43,7 @@ use ogcapi_types::common::{
     link_rel::{CONFORMANCE, DATA, SELF, TILING_SCHEMES},
     media_type::JSON,
 };
+use snafu::OptionExt;
 use std::collections::HashSet;
 use tracing::warn;
 use utoipa::{IntoParams, ToSchema};
@@ -468,16 +474,7 @@ async fn build_collection(
         futures::try_join!(descriptor, provenance, futures::future::ok(None))?
     };
 
-    // `Crs` only knows the authorities `OGC` and `EPSG`, so a collection in, e.g., `ESRI:102033` has no CRS
-    // here; its tilesets name it as a URI, see `tiles_crs_from_spatial_reference_option`
-    let crs = match crs_from_spatial_reference_option(descriptor.spatial_reference) {
-        Ok(crs) => Some(crs),
-        Err(
-            OgcApiError::MissingSpatialReference
-            | OgcApiError::UnsupportedSpatialReferenceAuthority { .. },
-        ) => None,
-        Err(error) => return Err(error),
-    };
+    let (crs, spatial_extent) = collection_crs_and_spatial_extent(&descriptor)?;
 
     Ok(Collection {
         title: Some(format!("Raster Layer [{collection_id}]")),
@@ -499,20 +496,62 @@ async fn build_collection(
             )?,
         ],
         extent: Some(Extent {
-            // without a CRS, clients would read the bounding box as WGS 84 longitude/latitude
-            spatial: crs.clone().map(|crs| SpatialExtent {
-                bbox: vec![to_ogc_bbox(descriptor.spatial_bounds())],
-                crs: Some(crs),
-            }),
+            spatial: Some(spatial_extent),
             temporal: timestamps.map(|timestamps| TemporalExtent {
                 interval: timestamps,
                 ..TemporalExtent::default()
             }),
         }),
-        crs: crs.into_iter().collect(),
+        crs,
         attribution: attribution_from_provenance(&provenance),
         ..Collection::new(collection_id.to_string())
     })
+}
+
+/// The CRS of a collection and its spatial extent.
+///
+/// For an EPSG code, both are in the CRS of the data. The OGC CRS register has no URI for other
+/// authorities, e.g., `ESRI:102033`, so such a collection lists no CRS and gives its extent in
+/// WGS 84 longitude/latitude (CRS84), the default of OGC API Common. Its tilesets and tile matrix
+/// sets define the CRS of the data as PROJJSON, see `tiles_crs_from_spatial_reference_option`.
+fn collection_crs_and_spatial_extent(
+    descriptor: &RasterResultDescriptor,
+) -> OgcApiResult<(Vec<Crs>, SpatialExtent)> {
+    let spatial_reference = descriptor
+        .spatial_reference
+        .as_option()
+        .context(error::MissingSpatialReference)?;
+
+    if *spatial_reference.authority() == SpatialReferenceAuthority::Epsg {
+        let crs = crs_from_spatial_reference_option(descriptor.spatial_reference)?;
+        return Ok((
+            vec![crs.clone()],
+            SpatialExtent {
+                bbox: vec![to_ogc_bbox(descriptor.spatial_bounds())],
+                crs: Some(crs),
+            },
+        ));
+    }
+
+    let projector = DefaultCoordinateProjector::from_known_srs(
+        spatial_reference,
+        SpatialReference::epsg_4326(),
+    )
+    .map_err(crate::error::Error::from)?;
+    let bounds = descriptor
+        .spatial_bounds()
+        .reproject_clipped(&projector)
+        .map_err(crate::error::Error::from)?
+        .ok_or(geoengine_operators::error::Error::ReprojectionFailed)
+        .map_err(crate::error::Error::from)?;
+
+    Ok((
+        Vec::new(),
+        SpatialExtent {
+            bbox: vec![to_ogc_bbox(bounds)],
+            crs: Some(Crs::default2d()),
+        },
+    ))
 }
 
 fn attribution_from_provenance(provenance: &[ProvenanceEntry]) -> Option<String> {
@@ -719,15 +758,31 @@ mod tests {
 
         assert_eq!(status, 200, "{body}");
 
-        // `Crs` cannot name ESRI:102033, the tilesets of the collection do
+        // the OGC CRS register has no URI for ESRI:102033, the tilesets define it as PROJJSON
         assert_eq!(body["id"], serde_json::json!(layer_id));
         assert_eq!(body["crs"], serde_json::json!([]));
-        // without a CRS, the bounding box in meters would be read as longitude/latitude
-        assert!(
-            body["extent"]
-                .get("spatial")
-                .is_none_or(serde_json::Value::is_null),
+
+        // the extent is in WGS 84 longitude/latitude, and covers South America
+        let spatial = &body["extent"]["spatial"];
+        assert_eq!(
+            spatial["crs"], "http://www.opengis.net/def/crs/OGC/1.3/CRS84",
             "{body}"
+        );
+        let bbox: Vec<f64> = serde_json::from_value(spatial["bbox"][0].clone()).unwrap();
+        let [west, south, east, north] = bbox[..] else {
+            panic!("bbox should have four values: {bbox:?}");
+        };
+        assert!(
+            (-180. ..=180.).contains(&west) && (-180. ..=180.).contains(&east),
+            "{bbox:?}"
+        );
+        assert!(
+            (-90. ..=90.).contains(&south) && (-90. ..=90.).contains(&north),
+            "{bbox:?}"
+        );
+        assert!(
+            west < -60. && east > -60. && south < -15. && north > -15.,
+            "{bbox:?}"
         );
     }
 

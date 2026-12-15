@@ -625,11 +625,14 @@ mod tests {
 
         let tile_matrix_set = serde_json::from_value::<TileMatrixSet>(body)
             .expect("Response body should be a valid TileMatrixSet JSON");
+        // the OGC CRS register has no URI for ESRI:102033, so it is a definition as PROJJSON
+        let TilesCrs::Wkt { wkt } = &tile_matrix_set.crs else {
+            panic!("CRS should be PROJJSON, but is {:?}", tile_matrix_set.crs);
+        };
+        assert_eq!(wkt["type"], "ProjectedCRS");
         assert_eq!(
-            tile_matrix_set.crs,
-            TilesCrs::Uri {
-                uri: "http://www.opengis.net/def/crs/ESRI/0/102033".to_string()
-            }
+            wkt["id"],
+            serde_json::json!({ "authority": "ESRI", "code": 102_033 })
         );
         assert_ne!(tile_matrix_set.tile_matrices.len(), 0);
     }

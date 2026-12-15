@@ -29,7 +29,13 @@ import {
 } from '@geoengine/common';
 import {CoreConfig, DEFAULT_CORE_CONFIG} from '../config.service';
 import {SpatialReferenceService} from '../spatial-references/spatial-reference.service';
-import {OlOgcApiMapTileLayerComponent, OlVectorLayerComponent, OlWmsLayerComponent, srsStringOfCrsUri} from './map-layer.component';
+import {
+    OlOgcApiMapTileLayerComponent,
+    OlVectorLayerComponent,
+    OlWmsLayerComponent,
+    srsStringOfTilesCrs,
+    TilesCrs,
+} from './map-layer.component';
 import {MapState} from './map-state';
 import {MapService} from './map.service';
 import {TileLoadState} from './tile-loader';
@@ -582,9 +588,8 @@ describe('OGC map tile resolution cutoff', () => {
 
 describe('OGC map tile projection switching', () => {
     let fixture: ComponentFixture<OlOgcApiMapTileLayerComponent>;
-    let nativeEpsg: number;
-    /** The CRS of the native tiles if it is not `nativeEpsg`, as the backend writes it */
-    let nativeCrs: string | {uri: string} | undefined;
+    /** The SRS of the native tiles, e.g., `EPSG:4326` */
+    let nativeSrs: string;
     let nativeMatrixCount: number;
     let tileRequests: AbortSignal[];
     let revokeObjectUrl: ReturnType<typeof vi.spyOn>;
@@ -592,8 +597,7 @@ describe('OGC map tile projection switching', () => {
     const baseUrl = 'https://example.com/ogc/data/layer';
 
     beforeEach(() => {
-        nativeEpsg = 4326;
-        nativeCrs = undefined;
+        nativeSrs = 'EPSG:4326';
         nativeMatrixCount = 1;
         tileRequests = [];
         const documents = new Map<string, Blob>();
@@ -635,8 +639,11 @@ describe('OGC map tile projection switching', () => {
                 });
             }
             const tms = url.endsWith('/CustomWebMercator') ? 'CustomWebMercator' : 'Custom';
-            const epsg = tms === 'CustomWebMercator' ? 3857 : nativeEpsg;
-            const crs = (tms === 'Custom' ? nativeCrs : undefined) ?? `http://www.opengis.net/def/crs/EPSG/0/${epsg}`;
+            const srs = tms === 'CustomWebMercator' ? 'EPSG:3857' : nativeSrs;
+            const [authority, code] = srs.split(':');
+            const epsg = authority === 'EPSG' ? Number(code) : undefined;
+            // as the backend writes it: a URI for an EPSG code, any other CRS as PROJJSON with its `id`
+            const crs: TilesCrs = epsg ? `http://www.opengis.net/def/crs/EPSG/0/${epsg}` : {wkt: {id: {authority, code: Number(code)}}};
             const metadata = url.includes('/tileMatrixSets/')
                 ? {
                       id: tms,
@@ -707,7 +714,7 @@ describe('OGC map tile projection switching', () => {
     it.each([4326, 32632, 32755, 3857].flatMap((epsg) => [1, 6].map((matrices) => ({epsg, matrices}))))(
         'keeps the Web Mercator cutoff for EPSG:$epsg imagery with $matrices native matrices',
         async ({epsg, matrices}) => {
-            nativeEpsg = epsg;
+            nativeSrs = `EPSG:${epsg}`;
             nativeMatrixCount = matrices;
             const mapService = TestBed.inject(MapService);
             const cutoff = 40075016.68557849 / 256 / 2 ** 4;
@@ -768,7 +775,7 @@ describe('OGC map tile projection switching', () => {
     );
 
     it.each([4326, 32632, 32633, 32755])('reloads native EPSG:%s tiles for OpenLayers reprojection and switches back', async (epsg) => {
-        nativeEpsg = epsg;
+        nativeSrs = `EPSG:${epsg}`;
         const backendSource = await readySource();
         expect(backendSource.getProjection()?.getCode()).toContain('3857');
         const metadataRequest = fetchMock.mock.calls[0] as [string, RequestInit];
@@ -797,9 +804,8 @@ describe('OGC map tile projection switching', () => {
         expect(restoredSource.getProjection()?.getCode()).toContain('3857');
     });
 
-    it('registers the projection of native tiles in an ESRI CRS, which the backend names by a URI object', async () => {
-        nativeEpsg = 102033;
-        nativeCrs = {uri: 'http://www.opengis.net/def/crs/ESRI/0/102033'};
+    it('registers the projection of native tiles in an ESRI CRS, which the backend defines as PROJJSON', async () => {
+        nativeSrs = 'ESRI:102033';
         const getSpecification = vi
             .spyOn(TestBed.inject(SpatialReferenceService), 'getSpatialReferenceSpecification')
             .mockImplementation((srsString) => {
@@ -823,17 +829,22 @@ describe('OGC map tile projection switching', () => {
     });
 });
 
-describe('srsStringOfCrsUri', () => {
-    it('reads the authorities that Geo Engine knows', () => {
-        expect(srsStringOfCrsUri('http://www.opengis.net/def/crs/EPSG/0/32632')).toBe('EPSG:32632');
-        expect(srsStringOfCrsUri('http://www.opengis.net/def/crs/ESRI/0/102033')).toBe('ESRI:102033');
-        expect(srsStringOfCrsUri('http://www.opengis.net/def/crs/SR-ORG/0/81')).toBe('SR-ORG:81');
-        expect(srsStringOfCrsUri('http://www.opengis.net/def/crs/IAU2000/0/49900')).toBe('IAU2000:49900');
+describe('srsStringOfTilesCrs', () => {
+    it('reads the authority and code of a CRS URI', () => {
+        expect(srsStringOfTilesCrs('http://www.opengis.net/def/crs/EPSG/0/32632')).toBe('EPSG:32632');
+        expect(srsStringOfTilesCrs({uri: 'http://www.opengis.net/def/crs/EPSG/0/32632'})).toBe('EPSG:32632');
+        expect(srsStringOfTilesCrs('http://www.opengis.net/def/crs/IAU/2015/49900')).toBe('IAU:49900');
     });
 
-    it('ignores other CRS', () => {
-        expect(srsStringOfCrsUri('http://www.opengis.net/def/crs/OGC/1.3/CRS84')).toBeUndefined();
-        expect(srsStringOfCrsUri('EPSG:4326')).toBeUndefined();
+    it('reads the id of a PROJJSON definition', () => {
+        expect(srsStringOfTilesCrs({wkt: {id: {authority: 'ESRI', code: 102033}}})).toBe('ESRI:102033');
+        expect(srsStringOfTilesCrs({wkt: {id: {authority: 'SR-ORG', code: '81'}}})).toBe('SR-ORG:81');
+    });
+
+    it('has no SRS string for a CRS it cannot name', () => {
+        expect(srsStringOfTilesCrs(undefined)).toBeUndefined();
+        expect(srsStringOfTilesCrs('EPSG:4326')).toBeUndefined();
+        expect(srsStringOfTilesCrs({wkt: {}})).toBeUndefined();
     });
 });
 
