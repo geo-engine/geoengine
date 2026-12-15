@@ -266,6 +266,12 @@ const STRIP_DATES = 15;
                     }
                 </mat-list-item>
             </mat-nav-list>
+            @if (eodysseyLayerService.layerFailed()) {
+                <div role="alert">
+                    <p class="catalogue-message catalogue-error">Could not load the layer.</p>
+                    <button mat-stroked-button type="button" class="retry-layer" (click)="eodysseyLayerService.retryLayers()">Retry</button>
+                </div>
+            }
         </section>
 
         @if (selectedParameters(); as parameters) {

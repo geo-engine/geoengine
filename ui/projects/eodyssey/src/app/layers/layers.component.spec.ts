@@ -150,7 +150,11 @@ describe('LayersComponent', () => {
             .mockReset()
             .mockImplementation((_provider, collection) => Promise.resolve(listings[collection] ?? {items: []}));
         // no raster symbology, so no legend is loaded
-        getLayer.mockReset().mockResolvedValue({name: 'Layer', symbology: undefined});
+        getLayer.mockReset().mockResolvedValue({
+            name: 'Layer',
+            symbology: undefined,
+            processingGraph: {type: 'Raster', operator: {type: 'GdalSource', params: {data: 'layer'}}},
+        });
         registerAndGetLayerProcessingGraphId.mockReset().mockResolvedValue('workflow-id');
         getProcessingGraphIdMetadata.mockReset();
         mapView = new View({projection: 'EPSG:4326'});
@@ -1376,8 +1380,9 @@ describe('LayersComponent', () => {
         const element = fixture.nativeElement as HTMLElement;
         // the first preset is shown at once, with its legend
         expect(getLayer).toHaveBeenCalledWith('provider', 'vv');
-        expect(element.querySelector('.legend-error')?.textContent).toContain('Failed to load legend');
-        expect(eodysseyLayerService.mapTileLayer()).toEqual({dataConnectorId: 'provider', layerId: 'vv'});
+        // without the parameters of the layer, no tiles are requested, and the layer shows its error
+        expect(eodysseyLayerService.mapTileLayer()).toBeUndefined();
+        expect(element.querySelector('[role="alert"] .catalogue-error')?.textContent).toContain('Could not load the layer.');
 
         eodysseyLayerService.setSelectedPreset(eodysseyLayerService.currentPresets()[1].key);
         fixture.detectChanges();
@@ -1385,6 +1390,28 @@ describe('LayersComponent', () => {
         fixture.detectChanges();
         await fixture.whenStable();
         expect(getLayer).toHaveBeenLastCalledWith('provider', 'alternate');
+    });
+
+    it('loads a layer again on retry after a failed load', async () => {
+        getLayer.mockRejectedValueOnce(new Error('Layer unavailable'));
+        for (let i = 0; i < 3; i++) {
+            fixture.detectChanges();
+            await fixture.whenStable();
+        }
+        const element = fixture.nativeElement as HTMLElement;
+        expect(eodysseyLayerService.mapTileLayer()).toBeUndefined();
+        expect(eodysseyLayerService.layerFailed()).toBe(true);
+
+        element.querySelector<HTMLButtonElement>('button.retry-layer')!.click();
+        await vi.waitFor(async () => {
+            fixture.detectChanges();
+            await fixture.whenStable();
+            expect(eodysseyLayerService.mapTileLayer()).toEqual({dataConnectorId: 'provider', layerId: 'vv'});
+        });
+        fixture.detectChanges();
+        expect(eodysseyLayerService.layerFailed()).toBe(false);
+        expect(element.querySelector('button.retry-layer')).toBeNull();
+        expect(getLayer.mock.calls.filter(([, layerId]) => layerId === 'vv')).toHaveLength(2);
     });
 
     describe('parameters of the layer', () => {

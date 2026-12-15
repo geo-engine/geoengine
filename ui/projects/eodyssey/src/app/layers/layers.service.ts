@@ -8,7 +8,6 @@ import {
     LAYER_DB_ROOT_COLLECTION_ID,
     LayersService,
     NO_BINDINGS,
-    NO_PARAMETER_DECLARATIONS,
     ParameterDeclarations,
     PromiseCache,
     Time,
@@ -262,6 +261,13 @@ export class EOdysseyLayerService {
     private readonly processingGraphIds = new PromiseCache<string, UUID>(LAYERS_CACHED);
     /** The parameters that the graphs of layers declare, by layer key, once they are loaded, see `bindingsOf` */
     private readonly declarations = signal<ReadonlyMap<string, ParameterDeclarations>>(new Map());
+    /** The keys of the layers whose declarations could not be loaded, until they are loaded again, see `retryLayers` */
+    private readonly failedLayers = signal<ReadonlySet<string>>(new Set());
+    /** Whether the layer on the map or the selected one could not be loaded, so it shows no data */
+    readonly layerFailed = computed(() => {
+        const failed = this.failedLayers();
+        return this.presetsWithData().some((preset) => failed.has(layerKey(preset.connectorId, preset.layerId)));
+    });
     /** The parameters of the selected preset's layer, `undefined` while they load or if there is no preset */
     readonly selectedParameters = computed(() => {
         const preset = this.selectedPreset();
@@ -316,8 +322,8 @@ export class EOdysseyLayerService {
         });
         // the declarations of the layers whose data is requested: the one on the map and the selected one
         effect(() => {
-            for (const preset of [this.appliedVisualization()?.preset, this.selectedPreset()]) {
-                if (preset) untracked(() => void this.loadDeclarations(preset.connectorId, preset.layerId));
+            for (const preset of this.presetsWithData()) {
+                untracked(() => void this.loadDeclarations(preset.connectorId, preset.layerId));
             }
         });
         // Map notices can change the selected region while another panel is open.
@@ -333,6 +339,18 @@ export class EOdysseyLayerService {
     retryCatalogue(): void {
         this.invalidateVariantPresets();
         this.catalogueResource.reload();
+    }
+
+    /** Loads the layers again that could not be loaded, of those on the map and selected */
+    retryLayers(): void {
+        for (const preset of this.presetsWithData()) {
+            void this.loadDeclarations(preset.connectorId, preset.layerId);
+        }
+    }
+
+    /** The presets whose data is requested: the one on the map and the selected one */
+    private presetsWithData(): Array<VisualizationPreset> {
+        return [this.appliedVisualization()?.preset, this.selectedPreset()].filter((preset) => preset !== undefined);
     }
 
     retryVariant(): void {
@@ -459,17 +477,26 @@ export class EOdysseyLayerService {
         );
     }
 
-    /** Loads the declarations of a layer's parameters once, see `bindingsOf` */
+    /**
+     * Loads the declarations of a layer's parameters once, see `bindingsOf`. A failed load is not kept, so the layer
+     * requests no data, shows as `layerFailed`, and the next selection of the layer or `retryLayers` loads them again.
+     */
     private async loadDeclarations(dataConnectorId: string, layerId: string): Promise<void> {
         const key = layerKey(dataConnectorId, layerId);
-        if (this.declarations().has(key)) return;
+        if (untracked(this.declarations).has(key)) return;
         let declarations: ParameterDeclarations;
         try {
             declarations = parameterDeclarations((await this.layer(dataConnectorId, layerId)).processingGraph);
         } catch {
-            // the map and the legend tell the errors of the layer
-            declarations = NO_PARAMETER_DECLARATIONS;
+            this.failedLayers.update((failed) => (failed.has(key) ? failed : new Set(failed).add(key)));
+            return;
         }
+        this.failedLayers.update((failed) => {
+            if (!failed.has(key)) return failed;
+            const next = new Set(failed);
+            next.delete(key);
+            return next;
+        });
         this.declarations.update((all) => (all.has(key) ? all : new Map(all).set(key, declarations)));
     }
 
