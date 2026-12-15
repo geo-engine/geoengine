@@ -203,7 +203,7 @@ async fn require_api_key(
     let authorized = request
         .headers()
         .get(actix_web::http::header::AUTHORIZATION)
-        .is_some_and(|value| value.as_bytes() == &state.authorization);
+        .is_some_and(|value| value.as_bytes() == state.authorization);
 
     if !authorized {
         return Err(ApiError::new(StatusCode::UNAUTHORIZED, "missing or wrong API key").into());
