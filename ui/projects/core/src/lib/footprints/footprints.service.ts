@@ -257,9 +257,9 @@ export class FootprintsService {
                             limit: MAX_REQUEST_TIME_STEPS,
                             // the calendar only needs to know which days have data
                             includeAreas: false,
+                            bindings: layer.bindings,
                         },
                         abortSignal,
-                        layer.bindings,
                     ),
                 );
 
@@ -320,9 +320,9 @@ export class FootprintsService {
                             attributes: '0',
                             limit: 1,
                             includeAreas: true,
+                            bindings: layer.bindings,
                         },
                         controller.signal,
-                        layer.bindings,
                     ),
                 );
             } finally {

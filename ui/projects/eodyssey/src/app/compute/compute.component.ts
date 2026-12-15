@@ -31,6 +31,8 @@ import {
     UUID,
     VegaChartData,
     VegaViewerComponent,
+    Bindings,
+    bindingsToQueryParameters,
 } from '@geoengine/common';
 import {MapService} from '@geoengine/core';
 import {EOdysseyLayerService} from '../layers/layers.service';
@@ -160,12 +162,13 @@ export class ComputeComponent {
             return await this.layerService.registerAndGetLayerProcessingGraphId(rasterLayer.dataConnectorId, rasterLayer.layerId);
         },
     });
-    readonly selectedLayerMetadata = resource<RasterLayerMetadata | undefined, UUID | undefined>({
-        params: () => this.selectedProcessingGraphId.value(),
-        loader: async ({params: processingGraphId}): Promise<RasterLayerMetadata | undefined> => {
+    readonly selectedLayerMetadata = resource<RasterLayerMetadata | undefined, {processingGraphId?: UUID; bindings?: Bindings}>({
+        // the metadata of the layer with the values of its parameters
+        params: () => ({processingGraphId: this.selectedProcessingGraphId.value(), bindings: this.selectedRasterLayer()?.bindings}),
+        loader: async ({params: {processingGraphId, bindings}}): Promise<RasterLayerMetadata | undefined> => {
             if (!processingGraphId) return undefined;
 
-            const processingGraphIdMetadata = await this.layerService.getProcessingGraphIdMetadata(processingGraphId);
+            const processingGraphIdMetadata = await this.layerService.getProcessingGraphIdMetadata(processingGraphId, bindings);
 
             if (processingGraphIdMetadata.layerType !== 'raster') return undefined;
 
@@ -277,7 +280,11 @@ export class ComputeComponent {
         try {
             const sourceProcessingGraph = (await this.userService
                 .processingGraphAPI()
-                .loadProcessingGraphHandler({id: processingGraphId})) as TypedRasterOperator;
+                // the bound graph, so the histogram is computed with the values of the layer's parameters
+                .loadProcessingGraphHandler({
+                    id: processingGraphId,
+                    bindings: bindingsToQueryParameters(layer.bindings),
+                })) as TypedRasterOperator;
             const measurementType = bandMeasurementType(metadata.bands, band);
             let processingGraph: TypedPlotOperator;
             if (measurementType === 'classification') {

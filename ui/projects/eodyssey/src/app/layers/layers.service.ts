@@ -1,8 +1,20 @@
 import {computed, effect, inject, linkedSignal, resource, ResourceRef, Service, signal, untracked} from '@angular/core';
 import {unByKey} from 'ol/Observable';
 import {toLonLat} from 'ol/proj';
-import {CollectionItem, TimeStepFromJSON} from '@geoengine/api-client';
-import {LAYER_DB_PROVIDER_ID, LAYER_DB_ROOT_COLLECTION_ID, LayersService, Time, timeStepDictTotimeStepDuration} from '@geoengine/common';
+import {CollectionItem, ProcessingGraphParameter, TimeStepFromJSON} from '@geoengine/api-client';
+import {
+    Bindings,
+    LAYER_DB_PROVIDER_ID,
+    LAYER_DB_ROOT_COLLECTION_ID,
+    LayersService,
+    NO_BINDINGS,
+    Time,
+    bindingsKey,
+    coerceBindings,
+    initialBindings,
+    parameterDefaults,
+    timeStepDictTotimeStepDuration,
+} from '@geoengine/common';
 import {MapService} from '@geoengine/core';
 import {MapStateService} from '../map-state.service';
 import {coverageContains, parseCoverage} from './coverage';
@@ -22,6 +34,14 @@ const INITIAL_DATA_SOURCE = {
 export interface StartSelection {
     readonly source?: string;
     readonly preset?: string;
+}
+
+/** The parameters that the processing graph of a layer declares, and their defaults */
+export interface LayerParameters {
+    /** Identifies the layer, `<data connector>/<layer>` */
+    readonly key: string;
+    readonly parameters: ReadonlyArray<ProcessingGraphParameter>;
+    readonly defaults: Bindings;
 }
 
 /**
@@ -231,13 +251,73 @@ export class EOdysseyLayerService {
                 this.selectedDataSource()?.key !== applied?.source.key)
         );
     });
-    readonly mapTileLayer = computed<DataSourceLayer | undefined>(() => {
-        const preset = this.appliedVisualization()?.preset;
-        if (!preset) {
-            return undefined;
-        }
-        return {dataConnectorId: preset.connectorId, layerId: preset.layerId};
+    /**
+     * The values for parameters that the user set, by name. They are kept when another layer is selected, so a layer
+     * that declares a parameter of the same name uses the same value, and each layer only binds those it declares.
+     * They can be texts, e.g. from the URL, until the declarations of a layer tell their types.
+     */
+    readonly parameterValues = signal<Bindings>(NO_BINDINGS);
+    /** The parameters of the selected preset's layer, `undefined` while they load */
+    private readonly selectedParametersResource = resource({
+        params: () => {
+            const preset = this.selectedPreset();
+            return preset && {dataConnectorId: preset.connectorId, layerId: preset.layerId};
+        },
+        loader: async ({params: {dataConnectorId, layerId}}): Promise<LayerParameters> => {
+            const key = layerKey(dataConnectorId, layerId);
+            try {
+                const layer = await this.layerService.getLayer(dataConnectorId, layerId);
+                const parameters = layer.processingGraph.parameters ?? [];
+                return {key, parameters, defaults: parameters.length ? parameterDefaults(layer.processingGraph) : NO_BINDINGS};
+            } catch {
+                // the map and the legend tell the errors of the layer
+                return {key, parameters: [], defaults: NO_BINDINGS};
+            }
+        },
     });
+    /** The parameters of the selected preset's layer, `undefined` while they load or if there is no preset */
+    readonly selectedParameters = computed(() => {
+        const preset = this.selectedPreset();
+        const parameters = this.selectedParametersResource.hasValue() ? this.selectedParametersResource.value() : undefined;
+        return preset && parameters?.key === layerKey(preset.connectorId, preset.layerId) ? parameters : undefined;
+    });
+    /**
+     * The bindings of the selected preset's layer: the values the user set for the parameters it declares, and the
+     * defaults of its required ones. None while its declarations load, since a binding of an undeclared name fails.
+     */
+    readonly selectedBindings = computed<Bindings>(
+        () => {
+            const parameters = this.selectedParameters();
+            if (!parameters?.parameters.length) return NO_BINDINGS;
+            return initialBindings(
+                parameters.parameters,
+                parameters.defaults,
+                coerceBindings(this.parameterValues(), parameters.parameters),
+            );
+        },
+        {equal: (a, b) => bindingsKey(a) === bindingsKey(b)},
+    );
+    readonly mapTileLayer = computed<DataSourceLayer | undefined>(
+        () => {
+            const preset = this.appliedVisualization()?.preset;
+            if (!preset) {
+                return undefined;
+            }
+            // the bindings belong to the selected preset, which is the applied one unless the selection waits to be applied
+            const selected = this.selectedPreset();
+            const bindings =
+                selected?.connectorId === preset.connectorId && selected.layerId === preset.layerId ? this.selectedBindings() : NO_BINDINGS;
+            const layer = {dataConnectorId: preset.connectorId, layerId: preset.layerId};
+            return bindingsKey(bindings) ? {...layer, bindings} : layer;
+        },
+        // the same layer stays the same object, e.g. while another preset is selected that is not applied yet
+        {
+            equal: (a, b) =>
+                a?.dataConnectorId === b?.dataConnectorId &&
+                a?.layerId === b?.layerId &&
+                bindingsKey(a?.bindings) === bindingsKey(b?.bindings),
+        },
+    );
 
     constructor() {
         effect((onCleanup) => {
@@ -344,6 +424,26 @@ export class EOdysseyLayerService {
             this.timeSource.set(source);
             if (sourceChanged && source.defaultTimeStep) this.mapState.setTimeStepDuration(source.defaultTimeStep);
         }
+    }
+
+    /** Values for parameters to start with, e.g. from the URL; they apply to every layer that declares them. */
+    requestStartBindings(bindings: Bindings): void {
+        this.parameterValues.set(bindings);
+    }
+
+    /**
+     * Sets the values for the parameters of the selected preset's layer, e.g. from its controls. The values of other
+     * parameters stay, and a parameter without a value in `bindings` goes back to its default.
+     */
+    setSelectedBindings(bindings: Bindings): void {
+        const declared = new Set(this.selectedParameters()?.parameters.map((parameter) => parameter.name) ?? Object.keys(bindings));
+        this.parameterValues.update((values) => {
+            const next: Record<string, Bindings[string]> = {};
+            for (const [name, value] of Object.entries(values)) {
+                if (!declared.has(name)) next[name] = value;
+            }
+            return {...next, ...bindings};
+        });
     }
 
     /** Takes the visualization off the map, e.g. to see only the boxes where data exists. */
@@ -599,6 +699,11 @@ const requiredProperty = (item: CollectionItem, key: string): string => {
     if (!value) throw new Error('Missing ' + key + ' on ' + item.name);
     return value;
 };
+
+/** Identifies a layer of a data connector */
+function layerKey(dataConnectorId: string, layerId: string): string {
+    return `${dataConnectorId}/${layerId}`;
+}
 
 const requireUniqueKeys = (items: readonly {key: string}[], context: string): void => {
     const keys = new Set<string>();

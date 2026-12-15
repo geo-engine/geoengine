@@ -178,3 +178,55 @@ export function initialBindings(
     }
     return Object.keys(result).length ? result : NO_BINDINGS;
 }
+
+/**
+ * A value for the parameter, parsed from a text like the backend parses a query string, e.g. from the URL of an app.
+ * `undefined` if the value is not valid for the parameter.
+ */
+export function coerceBinding(
+    parameter: ProcessingGraphParameter,
+    value: ProcessingGraphParameterValue,
+): ProcessingGraphParameterValue | undefined {
+    let parsed: ProcessingGraphParameterValue = value;
+    if (typeof value === 'string') {
+        switch (parameter.type) {
+            case 'number':
+            case 'integer':
+                parsed = value.trim() === '' ? Number.NaN : Number(value);
+                break;
+            case 'boolean':
+                if (value !== 'true' && value !== 'false') return undefined;
+                parsed = value === 'true';
+                break;
+            case 'string':
+                break;
+        }
+    }
+    return bindingError(parameter, parsed) === undefined ? parsed : undefined;
+}
+
+/**
+ * The bindings of the declared parameters as typed values, e.g. from the texts of a URL; invalid values are left out.
+ */
+export function coerceBindings(bindings: Bindings | undefined, parameters: ReadonlyArray<ProcessingGraphParameter>): Bindings {
+    if (!bindings) return NO_BINDINGS;
+    const result: Record<string, ProcessingGraphParameterValue> = {};
+    for (const parameter of parameters) {
+        const value = bindings[parameter.name];
+        if (value === undefined) continue;
+        const coerced = coerceBinding(parameter, value);
+        if (coerced !== undefined) result[parameter.name] = coerced;
+    }
+    return Object.keys(result).length ? result : NO_BINDINGS;
+}
+
+/** The bindings in the query parameters of a URL, e.g. `param.shift=2`, as texts. */
+export function bindingsFromQueryParameters(queryParameters: Readonly<Record<string, unknown>>): Bindings {
+    const result: Record<string, string> = {};
+    for (const [key, value] of Object.entries(queryParameters)) {
+        if (key.startsWith(BINDING_QUERY_PREFIX) && typeof value === 'string' && key.length > BINDING_QUERY_PREFIX.length) {
+            result[key.slice(BINDING_QUERY_PREFIX.length)] = value;
+        }
+    }
+    return Object.keys(result).length ? result : NO_BINDINGS;
+}

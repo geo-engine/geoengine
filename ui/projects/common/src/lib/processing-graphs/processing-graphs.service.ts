@@ -40,16 +40,17 @@ export class ProcessingGraphsService {
         });
     }
 
+    /** The footprints of the graph; `query.bindings` are values for its parameters. */
     async getFootprints(
         id: UUID,
-        query: Omit<GetProcessingGraphFootprintsHandlerRequest, 'id' | 'bindings'>,
+        query: Omit<GetProcessingGraphFootprintsHandlerRequest, 'id' | 'bindings'> & {bindings?: Bindings},
         signal?: AbortSignal,
-        bindings?: Bindings,
     ): Promise<RasterFootprints> {
         const processingGraphsApi = await this.sessionService.api(ProcessingGraphsApi);
+        const {bindings, ...footprintsQuery} = query;
 
         return processingGraphsApi.getProcessingGraphFootprintsHandler(
-            {id, ...query, bindings: bindingsToQueryParameters(bindings)},
+            {id, ...footprintsQuery, bindings: bindingsToQueryParameters(bindings)},
             {signal},
         );
     }
