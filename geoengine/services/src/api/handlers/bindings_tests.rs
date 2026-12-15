@@ -1047,6 +1047,57 @@ async fn it_cuts_long_names_of_bindings_in_errors(app_ctx: PostgresContext<NoTls
     assert!(body.len() < 1000, "{body}");
 }
 
+/// A number that does not fit an integer parameter (64 bits) or the integer field of the operator
+/// that it targets (e.g. 32 bits) is a 400.
+#[ge_context::test]
+async fn it_rejects_numbers_that_do_not_fit_integer_fields(app_ctx: PostgresContext<NoTls>) {
+    let graphs = register_test_graphs(&app_ctx).await;
+    // `shift` without `minimum` and `maximum`, targeting the 32-bit `value` of `TimeShift`
+    let id = register(
+        &app_ctx,
+        graphs.session_id,
+        json!({
+            "type": "Raster",
+            "operator": shifted_raster("NDVI"),
+            "parameters": [{
+                "name": "shift",
+                "type": "integer",
+                "targets": ["/operator/params/value"]
+            }]
+        }),
+    )
+    .await;
+    let id = id.as_str().unwrap();
+
+    for (value, error) in [
+        ("99999999999999999999999", "expected an integer"),
+        ("-9223372036854775809", "expected an integer"),
+        ("1e300", "expected an integer"),
+        (
+            "9223372036854775807",
+            "The processing graph with bound parameters is invalid",
+        ),
+        (
+            "2147483648",
+            "The processing graph with bound parameters is invalid",
+        ),
+    ] {
+        let uri = format!("/processingGraphs/{id}/metadata?param.shift={value}");
+        let (status, _, body) = get(&app_ctx, graphs.session_id, &uri).await;
+        let body = String::from_utf8_lossy(&body);
+        assert_eq!(status, 400, "{value}: {body}");
+        assert!(body.contains(error), "{value}: {body}");
+    }
+
+    let (status, _, body) = get(
+        &app_ctx,
+        graphs.session_id,
+        &format!("/processingGraphs/{id}/metadata?param.shift=2147483647"),
+    )
+    .await;
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+}
+
 /// A string parameter that targets the data id of a source binds a dataset by its name. The bound
 /// dataset is loaded with the permissions of the requester: a user who can read the graph (or the
 /// layer) and its default dataset gets no data of a dataset that only another user can read, also
