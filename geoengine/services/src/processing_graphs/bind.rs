@@ -964,6 +964,70 @@ mod tests {
     }
 
     #[test]
+    fn it_accepts_escaped_pointers() {
+        let graph = graph(json!({
+            "type": "Vector",
+            "operator": {
+                "type": "VisualPointClustering",
+                "params": {
+                    "minRadiusPx": 8.0,
+                    "deltaPx": 1.0,
+                    "resolution": 1.0,
+                    "radiusColumn": "__radius",
+                    "countColumn": "__count",
+                    "columnAggregates": {
+                        "a/b~c": {
+                            "columnName": "population",
+                            "aggregateType": "meanNumber"
+                        }
+                    }
+                },
+                "sources": {
+                    "vector": {
+                        "type": "MockPointSource",
+                        "params": { "points": [{ "x": 0.0, "y": 0.0 }] }
+                    }
+                }
+            },
+            "parameters": [{
+                "name": "column",
+                "type": "string",
+                "targets": ["/operator/params/columnAggregates/a~1b~0c/columnName"]
+            }]
+        }));
+        validate_parameters(&graph).unwrap();
+
+        let bound = bind(
+            &graph,
+            &bindings(json!({ "column": "area" })),
+            BindMode::Full,
+        )
+        .unwrap();
+        assert_eq!(
+            api_json(&bound)["operator"]["params"]["columnAggregates"]["a/b~c"]["columnName"],
+            json!("area")
+        );
+    }
+
+    #[test]
+    fn it_rejects_non_canonical_array_indices() {
+        for index in ["00", "-", "+1", "01", " 1", "1 ", "0x1"] {
+            let target = format!("/operator/params/points/{index}/x");
+            let declaration = json!({
+                "name": "x",
+                "type": "number",
+                "targets": [target]
+            });
+            match validate_parameters(&points_graph(json!([declaration]))) {
+                Err(ParameterError::InvalidParameterDeclaration { reason, .. }) => {
+                    assert!(reason.contains("does not exist"), "{target}: {reason}");
+                }
+                other => panic!("{target}: expected an invalid declaration, got {other:?}"),
+            }
+        }
+    }
+
+    #[test]
     fn it_rejects_defaults_that_violate_constraints() {
         let mut declaration = shift_declaration();
         declaration["minimum"] = json!(2);
