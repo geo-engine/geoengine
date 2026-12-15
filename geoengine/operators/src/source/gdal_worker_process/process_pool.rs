@@ -4578,6 +4578,178 @@ mod tests {
         );
     }
 
+    /// Reads `s3://bucket/data.tif` in the scope 1 with the credentials `identity`, see
+    /// [`scoped_s3_request`].
+    fn spawn_scoped_read(
+        dispatcher: &GdalPoolDispatcher,
+        identity: &'static str,
+    ) -> tokio::task::JoinHandle<Result<GdalIpcPayload<u8>, GdalProcessPoolError>> {
+        let dispatcher = dispatcher.clone();
+        tokio::spawn(async move {
+            dispatcher
+                .read_data::<u8>(scoped_s3_request(identity, 1))
+                .await
+        })
+    }
+
+    async fn next_read(
+        held: &mut mpsc::UnboundedReceiver<Box<QueuedRequest>>,
+    ) -> Box<QueuedRequest> {
+        tokio::time::timeout(Duration::from_secs(5), held.recv())
+            .await
+            .expect("a read should reach the broker")
+            .expect("the broker forwards reads")
+    }
+
+    async fn wait_until_joined(pool: &GdalProcessPool, reads_joined: u64) {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while pool.request_stats().reads_joined < reads_joined {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("the callers should join the read in flight");
+    }
+
+    /// The credentials that the worker signs `read` with.
+    fn credentials_of(read: &QueuedRequest) -> Option<Vec<(String, String)>> {
+        read.request
+            .0
+            .dataset_params
+            .gdal_config_options_for_request()
+    }
+
+    fn failed_read_result() -> ReadResult {
+        ReadResult {
+            result: Err(GdalProcessPoolError::WorkerPanic),
+            companion_span: None,
+        }
+    }
+
+    fn reads(reads: u64, reads_joined: u64) -> PoolRequestStats {
+        PoolRequestStats {
+            reads,
+            reads_joined,
+            ..Default::default()
+        }
+    }
+
+    #[tokio::test]
+    async fn it_shares_one_s3_read_among_callers_of_a_scope_with_mixed_credentials() {
+        let (pool, mut held) = pool_with_holding_broker();
+        let dispatcher = GdalPoolDispatcher::new(pool.clone());
+        let mut callers = vec![spawn_scoped_read(&dispatcher, "a")];
+        let read = next_read(&mut held).await;
+        for identity in ["a", "b", "b", "c"] {
+            callers.push(spawn_scoped_read(&dispatcher, identity));
+        }
+        wait_until_joined(&pool, 4).await;
+
+        assert_eq!(credentials_of(&read), Some(s3_read_options("a")));
+        read.respond_to.send(empty_read_result()).ok().unwrap();
+        for caller in callers {
+            assert!(caller.await.unwrap().is_ok());
+        }
+        assert_eq!(pool.request_stats(), reads(1, 4));
+        assert!(pool.in_flight_tiles.is_empty());
+    }
+
+    #[tokio::test]
+    async fn it_retries_with_each_callers_own_credentials_and_does_not_retry_twice() {
+        let (pool, mut held) = pool_with_holding_broker();
+        let dispatcher = GdalPoolDispatcher::new(pool.clone());
+        let expired = spawn_scoped_read(&dispatcher, "expired");
+        let read = next_read(&mut held).await;
+        let b = spawn_scoped_read(&dispatcher, "b");
+        let c = spawn_scoped_read(&dispatcher, "c");
+        wait_until_joined(&pool, 2).await;
+        read.respond_to.send(failed_read_result()).ok().unwrap();
+
+        let mut retries = [next_read(&mut held).await, next_read(&mut held).await];
+        retries.sort_by_key(|retry| credentials_of(retry));
+        let [retry_b, retry_c] = retries;
+        assert_eq!(credentials_of(&retry_b), Some(s3_read_options("b")));
+        assert_eq!(credentials_of(&retry_c), Some(s3_read_options("c")));
+        retry_b.respond_to.send(failed_read_result()).ok().unwrap();
+        retry_c.respond_to.send(empty_read_result()).ok().unwrap();
+
+        assert!(expired.await.unwrap().is_err());
+        assert!(b.await.unwrap().is_err(), "b retries only once");
+        assert!(c.await.unwrap().is_ok());
+        assert_eq!(pool.request_stats(), reads(3, 2));
+        assert!(pool.in_flight_tiles.is_empty());
+    }
+
+    #[tokio::test]
+    async fn it_resumes_followers_with_their_own_credentials_after_the_leaders_caller_cancels() {
+        let (pool, mut held) = pool_with_holding_broker();
+        let dispatcher = GdalPoolDispatcher::new(pool.clone());
+        let leader = spawn_scoped_read(&dispatcher, "expired");
+        let read = next_read(&mut held).await;
+        let followers = [
+            spawn_scoped_read(&dispatcher, "renewed"),
+            spawn_scoped_read(&dispatcher, "renewed"),
+        ];
+        wait_until_joined(&pool, 2).await;
+
+        leader.abort();
+        assert!(leader.await.unwrap_err().is_cancelled());
+        assert!(!read.respond_to.is_closed(), "the followers still wait");
+        read.respond_to.send(failed_read_result()).ok().unwrap();
+
+        let retry = next_read(&mut held).await;
+        assert_eq!(credentials_of(&retry), Some(s3_read_options("renewed")));
+        wait_until_joined(&pool, 3).await;
+        retry.respond_to.send(empty_read_result()).ok().unwrap();
+        for follower in followers {
+            assert!(follower.await.unwrap().is_ok());
+        }
+        assert_eq!(pool.request_stats(), reads(2, 3));
+        assert!(pool.in_flight_tiles.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_follower_that_cancels_neither_retries_nor_affects_the_shared_read() {
+        let (pool, mut held) = pool_with_holding_broker();
+        let dispatcher = GdalPoolDispatcher::new(pool.clone());
+        let leader = spawn_scoped_read(&dispatcher, "expired");
+        let read = next_read(&mut held).await;
+        let follower = spawn_scoped_read(&dispatcher, "renewed");
+        wait_until_joined(&pool, 1).await;
+
+        follower.abort();
+        assert!(follower.await.unwrap_err().is_cancelled());
+        assert!(
+            !read.respond_to.is_closed(),
+            "the leader's caller still waits"
+        );
+        read.respond_to.send(failed_read_result()).ok().unwrap();
+
+        assert!(leader.await.unwrap().is_err());
+        assert_eq!(pool.request_stats(), reads(1, 1), "nobody retries");
+        assert!(pool.in_flight_tiles.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_retry_is_abandoned_when_all_its_callers_cancel() {
+        let (pool, mut held) = pool_with_holding_broker();
+        let dispatcher = GdalPoolDispatcher::new(pool.clone());
+        let expired = spawn_scoped_read(&dispatcher, "expired");
+        let read = next_read(&mut held).await;
+        let renewed = spawn_scoped_read(&dispatcher, "renewed");
+        wait_until_joined(&pool, 1).await;
+        read.respond_to.send(failed_read_result()).ok().unwrap();
+        assert!(expired.await.unwrap().is_err());
+
+        let mut retry = next_read(&mut held).await;
+        renewed.abort();
+        tokio::time::timeout(Duration::from_secs(5), retry.respond_to.closed())
+            .await
+            .expect("the retry should be abandoned once its only caller is gone");
+        assert!(pool.in_flight_tiles.is_empty());
+        assert_eq!(pool.request_stats(), reads(2, 1));
+    }
+
     #[tokio::test]
     async fn file_not_found_error_survives_dispatcher() {
         use crate::source::gdal_worker_process::process_common::IpcProcessGdalErrorKind;
