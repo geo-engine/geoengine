@@ -2249,6 +2249,38 @@ mod tests {
         );
     }
 
+    /// A rate limit that the requests waited out for `rate_limit_timeout` is not waited out again
+    /// by the dataset's retries.
+    #[tokio::test]
+    async fn it_does_not_retry_a_rate_limit() {
+        let (dir, _server, mut params) = noise_file(3);
+        // no request is ever answered; the stated wait of an hour is beyond the timeout
+        let window = geoengine_raster_reader::test_server::FixedWindow {
+            requests: 0,
+            window: Duration::from_secs(3600),
+        };
+        let server = RangeServer::start_with_window(dir.path().into(), Duration::ZERO, window);
+        params.file_path = server.url("a.tif").into();
+        let mut config = config();
+        config.store.bytes.retries.rate_limit_timeout = Duration::from_millis(200);
+        config.retry = retries_after_an_hour();
+        let native = without_store_retries(config);
+        let target = native.target(&params).unwrap();
+
+        let read = tokio::time::timeout(
+            Duration::from_secs(30),
+            native.raster_info(&target, &params),
+        )
+        .await
+        .expect("no retry");
+
+        assert!(
+            matches!(read, Err(LevelReadError::Failed { .. })),
+            "{:?}",
+            read.err()
+        );
+    }
+
     /// A missing file is told at once.
     #[tokio::test]
     async fn it_does_not_retry_a_missing_file() {
