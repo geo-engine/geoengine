@@ -294,11 +294,31 @@ impl FileAccess {
                     Some(current) => current,
                     None => credentials.insert(self.s3_credentials().await?),
                 };
-                params.share_s3_reads(self.grant_revision.id);
+                params.share_s3_reads(self.s3_read_scope());
                 current.clone().apply_to(params);
             }
         }
         Ok(())
+    }
+
+    /// The scope that the GDAL pool shares S3 reads, headers and blocks in: the upstream account
+    /// whose credentials sign the reads, so that one account's rate limit neither delays nor
+    /// notifies other accounts. A delegated account is its issuer and subject, which stay the same
+    /// across sessions and grant renewals. Anonymous and service reads use the provider's keys and
+    /// share one scope per provider grant revision.
+    ///
+    /// It is a hash, so that the subject does not appear in cache keys or logs.
+    fn s3_read_scope(&self) -> uuid::Uuid {
+        match &self.access.mode {
+            AccessMode::Oidc { subject, .. } => uuid::Uuid::new_v5(
+                &self.grant_revision.id,
+                format!("oidc\n{}\n{subject}", self.access.policy.issuer).as_bytes(),
+            ),
+            // `Unavailable` gets no credentials, so it never reads
+            AccessMode::Service | AccessMode::Anonymous(_) | AccessMode::Unavailable => {
+                self.grant_revision.id
+            }
+        }
     }
 
     fn needs_s3_credentials(
@@ -516,5 +536,196 @@ mod tests {
             DelegationPolicy::resolve(&settings, &provider(), issuer),
             Err(Error::InvalidStacDelegationConfig)
         ));
+    }
+
+    #[derive(Debug)]
+    struct TestSession {
+        id: SessionId,
+        token: &'static str,
+    }
+
+    #[async_trait]
+    impl SessionAccess for TestSession {
+        fn session_id(&self) -> SessionId {
+            self.id
+        }
+
+        async fn login_origin(&self, _issuer: &Url) -> Result<LoginOrigin> {
+            Ok(LoginOrigin::Anonymous)
+        }
+
+        async fn validate(&self) -> Result<()> {
+            Ok(())
+        }
+
+        async fn token(&self, _rejected: Option<&AccessToken>) -> Result<AccessToken> {
+            Ok(AccessToken::new(self.token.to_owned()))
+        }
+    }
+
+    fn session(id: u128, token: &'static str) -> Arc<dyn SessionAccess> {
+        Arc::new(TestSession {
+            id: SessionId::from_u128(id),
+            token,
+        })
+    }
+
+    fn oidc(subject: &str, session: Arc<dyn SessionAccess>) -> AccessMode {
+        AccessMode::Oidc {
+            session,
+            subject: subject.to_owned(),
+        }
+    }
+
+    /// The parameters of the delegated file `s3://data/file.tif` after `prepare_reads` with
+    /// `mode`.
+    async fn prepared_read(
+        server: &httptest::Server,
+        grants: &super::super::ted::TedGrants,
+        mode: AccessMode,
+    ) -> geoengine_operators::source::gdal_worker_process::GdalDatasetParameters {
+        use geoengine_datatypes::{primitives::Coordinate2D, util::NonZeroFiniteF64};
+        use geoengine_operators::source::gdal_worker_process::{
+            FileNotFoundHandling, GdalDatasetGeoTransform, GdalDatasetParameters,
+        };
+
+        let policy: DelegationPolicy = serde_json::from_value(serde_json::json!({
+            "issuer": "https://issuer.example/realm",
+            "stac_origin": "https://catalog.example/",
+            "ted_credentials_url": server.url_str("/api/v1/credentials"),
+            "s3_endpoint": "https://storage.example/",
+            "s3_buckets": ["data"],
+            "duration_seconds": 3600,
+        }))
+        .unwrap();
+        let access = FileAccess {
+            access: ProviderAccess {
+                policy: Arc::new(policy),
+                mode,
+            },
+            static_s3: provider().s3_config,
+            grants: grants.clone(),
+            grant_revision: grants
+                .provider_revision(geoengine_datatypes::dataset::DataProviderId::from_u128(1)),
+            client: reqwest::Client::new(),
+        };
+        let mut params = GdalDatasetParameters {
+            file_path: "s3://data/file.tif".into(),
+            rasterband_channel: 1,
+            geo_transform: GdalDatasetGeoTransform {
+                origin_coordinate: Coordinate2D::new(0., 0.),
+                x_pixel_size: NonZeroFiniteF64::new_unchecked(1.),
+                y_pixel_size: NonZeroFiniteF64::new_unchecked(-1.),
+            },
+            width: 1,
+            height: 1,
+            file_not_found_handling: FileNotFoundHandling::Error,
+            no_data_value: None,
+            properties_mapping: None,
+            gdal_open_options: None,
+            gdal_config_options: Some(vec![(
+                "AWS_S3_ENDPOINT".to_owned(),
+                "storage.example".to_owned(),
+            )]),
+            allow_alphaband_as_mask: false,
+            retry: None,
+        };
+        access
+            .prepare_reads(std::iter::once(&mut params))
+            .await
+            .unwrap();
+        params
+    }
+
+    fn option<'a>(
+        params: &'a geoengine_operators::source::gdal_worker_process::GdalDatasetParameters,
+        key: &str,
+    ) -> &'a str {
+        params
+            .gdal_config_options
+            .iter()
+            .flatten()
+            .find_map(|(k, value)| (k == key).then_some(value.as_str()))
+            .unwrap()
+    }
+
+    fn routing_hash(
+        params: &geoengine_operators::source::gdal_worker_process::GdalDatasetParameters,
+    ) -> u64 {
+        use std::hash::Hasher;
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        params.partial_hash(&mut hasher);
+        hasher.finish()
+    }
+
+    #[tokio::test]
+    async fn it_shares_delegated_s3_reads_per_upstream_account() {
+        use geoengine_operators::source::gdal_read::file_id;
+        use httptest::{Expectation, all_of, matchers::request, responders::json_encoded};
+
+        let server = httptest::Server::run();
+        for (bearer, access_key) in [
+            ("alice-1", "alice-access-1"),
+            ("alice-2", "alice-access-2"),
+            ("bob", "bob-access"),
+        ] {
+            server.expect(
+                Expectation::matching(all_of![
+                    request::method_path("POST", "/api/v1/credentials"),
+                    request::headers(httptest::matchers::contains((
+                        "authorization",
+                        format!("Bearer {bearer}")
+                    ))),
+                ])
+                .respond_with(json_encoded(serde_json::json!({
+                    "access_key_id": access_key,
+                    "secret_access_key": "secret",
+                    "session_token": "token",
+                    "expiration": chrono::Utc::now() + chrono::TimeDelta::hours(1),
+                }))),
+            );
+        }
+        let grants = super::super::ted::TedGrants::default();
+
+        let alice = prepared_read(&server, &grants, oidc("alice", session(1, "alice-1"))).await;
+        // another login of the same account gets its own credentials
+        let alice_again =
+            prepared_read(&server, &grants, oidc("alice", session(2, "alice-2"))).await;
+        let bob = prepared_read(&server, &grants, oidc("bob", session(3, "bob"))).await;
+        let anonymous =
+            prepared_read(&server, &grants, AccessMode::Anonymous(session(4, ""))).await;
+        let anonymous_again =
+            prepared_read(&server, &grants, AccessMode::Anonymous(session(5, ""))).await;
+        let service = prepared_read(&server, &grants, AccessMode::Service).await;
+
+        assert_eq!(option(&alice, "AWS_ACCESS_KEY_ID"), "alice-access-1");
+        assert_eq!(option(&alice_again, "AWS_ACCESS_KEY_ID"), "alice-access-2");
+        assert_eq!(option(&bob, "AWS_ACCESS_KEY_ID"), "bob-access");
+        assert_eq!(
+            option(&anonymous, "AWS_ACCESS_KEY_ID"),
+            "anonymous-access-key"
+        );
+
+        // the same account shares reads, headers and blocks despite other credentials
+        assert_eq!(file_id(&alice), file_id(&alice_again));
+        assert_eq!(routing_hash(&alice), routing_hash(&alice_again));
+        // anonymous visitors and the service share the provider's keys and their reads
+        assert_eq!(file_id(&anonymous), file_id(&anonymous_again));
+        assert_eq!(file_id(&anonymous), file_id(&service));
+        assert_eq!(routing_hash(&anonymous), routing_hash(&anonymous_again));
+
+        // other accounts read on their own
+        for (a, b) in [(&alice, &bob), (&alice, &anonymous), (&bob, &anonymous)] {
+            assert_ne!(file_id(a), file_id(b));
+            assert_ne!(routing_hash(a), routing_hash(b));
+        }
+
+        // neither the subject nor credentials appear in the cache key
+        for params in [&alice, &bob, &anonymous] {
+            let key = file_id(params);
+            for secret in ["alice", "bob", "access", "secret", "token"] {
+                assert!(!key.contains(secret), "{secret} in {key}");
+            }
+        }
     }
 }

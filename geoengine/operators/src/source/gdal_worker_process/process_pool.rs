@@ -2065,7 +2065,10 @@ impl GdalPoolDispatcher {
             tracing::Span::current().follows_from(span.id());
         }
 
-        // An upstream failure under another account does not decide this caller's read.
+        // A shared S3 read is signed with the leader's credentials. Within one sharing scope, the
+        // credentials of a follower only differ if they were renewed, e.g. while the leader's
+        // expired during the read, so a failure under the leader's credentials does not decide
+        // this caller's read, which retries once with its own, unshared.
         if different_credentials && shared_res.0.is_err() {
             let params = &mut request.0.dataset_params;
             params.gdal_config_options = params.gdal_config_options_for_request();
@@ -4364,6 +4367,141 @@ mod tests {
         b.0.dataset_params.share_s3_reads(uuid::Uuid::from_u128(43));
         assert!(!same_read(&a, &b));
         assert_ne!(key, file_id(&b.0.dataset_params));
+    }
+
+    /// A read of `s3://bucket/data.tif`, signed with the credentials `identity`, that is shared
+    /// within `scope`, e.g. the upstream account of the credentials.
+    fn scoped_s3_request(identity: &str, scope: u128) -> IpcChannelMessage {
+        let mut request = make_request(42, 1, window([0, 0], [255, 255])).0.request;
+        let params = &mut request.0.dataset_params;
+        params.file_path = "s3://bucket/data.tif".into();
+        params.gdal_config_options = Some(s3_read_options(identity));
+        params.share_s3_reads(uuid::Uuid::from_u128(scope));
+        request
+    }
+
+    fn routing_hash(request: &IpcChannelMessage) -> u64 {
+        let mut hasher = rustc_hash::FxHasher::default();
+        request.0.dataset_params.partial_hash(&mut hasher);
+        hasher.finish()
+    }
+
+    #[test]
+    fn it_shares_s3_reads_within_a_scope_only() {
+        use crate::source::gdal_read::file_id;
+
+        let account_a = scoped_s3_request("a", 1);
+        let account_a_renewed = scoped_s3_request("a-renewed", 1);
+        let account_b = scoped_s3_request("b", 2);
+
+        // renewed credentials of the same scope keep the identity
+        assert!(same_read(&account_a, &account_a_renewed));
+        assert_eq!(
+            file_id(&account_a.0.dataset_params),
+            file_id(&account_a_renewed.0.dataset_params)
+        );
+        assert_eq!(routing_hash(&account_a), routing_hash(&account_a_renewed));
+        assert_eq!(tile_key(&account_a), tile_key(&account_a_renewed));
+
+        // another scope reads the same file on its own
+        assert!(!same_read(&account_a, &account_b));
+        assert_ne!(
+            file_id(&account_a.0.dataset_params),
+            file_id(&account_b.0.dataset_params)
+        );
+        assert_ne!(routing_hash(&account_a), routing_hash(&account_b));
+        assert_ne!(tile_key(&account_a), tile_key(&account_b));
+    }
+
+    #[tokio::test]
+    async fn it_does_not_join_the_in_flight_s3_read_of_another_scope() {
+        let (pool, mut held) = pool_with_holding_broker();
+        let dispatcher = GdalPoolDispatcher::new(pool.clone());
+        let broker = async {
+            let first = held.recv().await.unwrap();
+            let second = held.recv().await.unwrap();
+            assert_ne!(
+                first.dataset_hash, second.dataset_hash,
+                "each scope has its own queue"
+            );
+            assert_ne!(first.domain, second.domain);
+            for read in [first, second] {
+                read.respond_to.send(empty_read_result()).ok().unwrap();
+            }
+        };
+
+        let (a, b, a_renewed, ()) = tokio::time::timeout(Duration::from_secs(5), async {
+            tokio::join!(
+                dispatcher.read_data::<u8>(scoped_s3_request("a", 1)),
+                dispatcher.read_data::<u8>(scoped_s3_request("b", 2)),
+                dispatcher.read_data::<u8>(scoped_s3_request("a-renewed", 1)),
+                broker,
+            )
+        })
+        .await
+        .unwrap();
+
+        assert!(a.is_ok() && b.is_ok() && a_renewed.is_ok());
+        assert_eq!(
+            pool.request_stats(),
+            PoolRequestStats {
+                reads: 2,
+                reads_joined: 1,
+                ..Default::default()
+            },
+            "only the renewed credentials of the first scope join its read"
+        );
+    }
+
+    #[test]
+    fn it_does_not_tell_a_read_of_another_scope_about_a_rate_limit_of_the_same_file() {
+        let queued = |identity, scope| {
+            let request = scoped_s3_request(identity, scope);
+            let (respond_to, response) = oneshot::channel();
+            let queued = Box::new(QueuedRequest {
+                dataset_hash: routing_hash(&request),
+                domain: request.0.dataset_params.rate_limit_domain(),
+                request,
+                respond_to,
+                status: Arc::default(),
+                deferred: None,
+            });
+            (queued, response)
+        };
+        let (w0, mut rx0) = dummy_worker(0);
+        let (w1, mut rx1) = dummy_worker(1);
+        let mut state = BrokerState::new(vec![w0, w1], 2, 2, SchedulingStrategy::GlobalMatrix);
+        let (account_a, _a_rx) = queued("a", 1);
+        let (account_a_again, _a_again_rx) = queued("a", 1);
+        let a_again_status = account_a_again.status.clone();
+        let (account_b, _b_rx) = queued("b", 2);
+        let b_status = account_b.status.clone();
+        let b_hash = account_b.dataset_hash;
+
+        state.enqueue_request(account_a);
+        state.try_dispatch();
+        let job = read_job(rx0.try_recv().unwrap());
+        state.enqueue_request(account_a_again);
+        let now = Instant::now();
+        defer(&mut state, WorkerId(0), job, now, Duration::from_secs(5));
+
+        // the other account reads the same file on a free worker
+        state.enqueue_request(account_b);
+        state.try_dispatch();
+        let dispatched: Vec<u64> = [rx0.try_recv(), rx1.try_recv()]
+            .into_iter()
+            .flatten()
+            .map(|command| read_job(command).dataset_hash)
+            .collect();
+        assert_eq!(dispatched, vec![b_hash]);
+
+        state.tell_queue_about_rate_limits(Instant::now());
+        assert_eq!(
+            a_again_status.borrow().map(|throttle| throttle.at),
+            Some(now),
+            "a read of the same account waits behind the rate limited one"
+        );
+        assert_eq!(*b_status.borrow(), None, "the other account is not told");
     }
 
     #[tokio::test]

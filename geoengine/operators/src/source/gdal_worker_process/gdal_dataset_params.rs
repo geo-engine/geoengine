@@ -25,7 +25,7 @@ use rustc_hash::FxHasher;
 
 use super::process_common::GdalReadAdvise;
 
-// Read identity policy set by services after validating the S3 destination.
+// Read sharing scope set by services after validating the S3 destination, see `share_s3_reads`.
 const SHARE_S3_READS: &str = "GEOENGINE_SHARE_S3_READS";
 
 /// Parameters for loading data using Gdal
@@ -175,14 +175,21 @@ impl GdalDatasetParameters {
         Some(options)
     }
 
-    /// Permit callers with different AWS credentials to reuse reads of this S3 object.
-    /// The original options still go to the worker for signing any upstream request.
-    pub fn share_s3_reads(&mut self, provider_revision: uuid::Uuid) {
+    /// Shares the reads of this S3 object among the parameters with the same `scope`, which the
+    /// caller defines, e.g. one per upstream account. The AWS credentials are left out of the
+    /// read identity, so concurrent reads, cached headers and cached blocks stay shared when the
+    /// credentials of a scope are renewed. Parameters of different scopes never share them.
+    ///
+    /// The credentials still go to the worker for signing any upstream request. `scope` is part
+    /// of cache keys that may be logged, so it must not carry personal data or secrets.
+    pub fn share_s3_reads(&mut self, scope: uuid::Uuid) {
         let options = self.gdal_config_options.get_or_insert_with(Vec::new);
         options.retain(|(key, _)| key != SHARE_S3_READS);
-        options.push((SHARE_S3_READS.to_owned(), provider_revision.to_string()));
+        options.push((SHARE_S3_READS.to_owned(), scope.to_string()));
     }
 
+    /// The parameters that identify a read: all of them, except the AWS credentials of an S3
+    /// object whose reads are shared within a scope, see [`Self::share_s3_reads`].
     pub(crate) fn read_identity(&self) -> Cow<'_, Self> {
         if self.file_path.to_string_lossy().starts_with("s3://")
             && self
