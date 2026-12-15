@@ -1,13 +1,14 @@
 import {computed, effect, inject, linkedSignal, resource, ResourceRef, Service, signal, untracked} from '@angular/core';
 import {unByKey} from 'ol/Observable';
 import {toLonLat} from 'ol/proj';
-import {CollectionItem, ProcessingGraphParameter, TimeStepFromJSON} from '@geoengine/api-client';
+import {CollectionItem, TimeStepFromJSON} from '@geoengine/api-client';
 import {
     Bindings,
     LAYER_DB_PROVIDER_ID,
     LAYER_DB_ROOT_COLLECTION_ID,
     LayersService,
     NO_BINDINGS,
+    ParameterDeclarations,
     Time,
     bindingsKey,
     coerceBindings,
@@ -37,11 +38,9 @@ export interface StartSelection {
 }
 
 /** The parameters that the processing graph of a layer declares, and their defaults */
-export interface LayerParameters {
+interface LayerDeclarations extends ParameterDeclarations {
     /** Identifies the layer, `<data connector>/<layer>` */
     readonly key: string;
-    readonly parameters: ReadonlyArray<ProcessingGraphParameter>;
-    readonly defaults: Bindings;
 }
 
 /**
@@ -263,7 +262,7 @@ export class EOdysseyLayerService {
             const preset = this.selectedPreset();
             return preset && {dataConnectorId: preset.connectorId, layerId: preset.layerId};
         },
-        loader: async ({params: {dataConnectorId, layerId}}): Promise<LayerParameters> => {
+        loader: async ({params: {dataConnectorId, layerId}}): Promise<LayerDeclarations> => {
             const key = layerKey(dataConnectorId, layerId);
             try {
                 const layer = await this.layerService.getLayer(dataConnectorId, layerId);

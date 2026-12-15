@@ -4,6 +4,7 @@ import {describe, expect, it} from 'vitest';
 import {ProcessingGraph, ProcessingGraphParameter} from '@geoengine/api-client';
 import {
     NO_BINDINGS,
+    NO_PARAMETER_DECLARATIONS,
     bindingError,
     bindingsFromQueryParameters,
     coerceBinding,
@@ -14,6 +15,7 @@ import {
     bindingsToQueryParameters,
     bindingsWithoutDefaults,
     initialBindings,
+    parameterDeclarations,
     parameterDefaults,
     urlWithBindings,
     valueAtJsonPointer,
@@ -110,6 +112,13 @@ describe('bindings', () => {
         } as unknown as ProcessingGraph;
 
         expect(parameterDefaults(graph)).toEqual({expression: 'A + 1', mapNoData: false});
+        expect(parameterDeclarations(graph)).toEqual({parameters: graph.parameters, defaults: {expression: 'A + 1', mapNoData: false}});
+    });
+
+    it('has no declarations for a graph without parameters', () => {
+        const graph = {type: 'Raster', operator: {type: 'GdalSource', params: {data: 'ndvi'}}} as unknown as ProcessingGraph;
+        expect(parameterDeclarations(graph)).toBe(NO_PARAMETER_DECLARATIONS);
+        expect(parameterDeclarations({...graph, parameters: []})).toBe(NO_PARAMETER_DECLARATIONS);
     });
 
     it('drops bindings that equal the defaults', () => {

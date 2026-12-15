@@ -12,7 +12,7 @@ import {
     signal,
     untracked,
 } from '@angular/core';
-import {OGCWFSApi, ProcessingGraph, ProcessingGraphParameter} from '@geoengine/api-client';
+import {OGCWFSApi, ProcessingGraph} from '@geoengine/api-client';
 import {
     Bindings,
     bindingsEqual,
@@ -37,7 +37,9 @@ import {
     errorMessage,
     extentToBboxDict,
     initialBindings,
-    parameterDefaults,
+    NO_PARAMETER_DECLARATIONS,
+    ParameterDeclarations,
+    parameterDeclarations,
     unixTimestampToIsoString,
     UUID,
 } from '@geoengine/common';
@@ -67,16 +69,8 @@ export interface LayerState {
      * The parameters that the processing graph of the layer declares, with their defaults, or `undefined` while they load.
      * Empty for a graph without parameters or if the graph could not be loaded.
      */
-    readonly parameters: Signal<LayerParameters | undefined>;
+    readonly parameters: Signal<ParameterDeclarations | undefined>;
 }
-
-/** The parameters of a layer's processing graph and their defaults, the values at their targets in the graph */
-export interface LayerParameters {
-    readonly parameters: ReadonlyArray<ProcessingGraphParameter>;
-    readonly defaults: Bindings;
-}
-
-const NO_PARAMETERS: LayerParameters = {parameters: [], defaults: {}};
 
 /** What the state of a layer needs from the project and its services */
 export interface LayerStateContext {
@@ -129,8 +123,8 @@ export class ProjectLayerState implements LayerState {
 
     readonly status: Signal<LoadingState>;
 
-    private readonly parametersResource: ResourceRef<LayerParameters | undefined>;
-    readonly parameters: Signal<LayerParameters | undefined>;
+    private readonly parametersResource: ResourceRef<ParameterDeclarations | undefined>;
+    readonly parameters: Signal<ParameterDeclarations | undefined>;
 
     /** The processing graphs for clustered or simplified features, by projection, resolution and bindings */
     private readonly queryProcessingGraphIds = new Map<string, UUID>();
@@ -194,14 +188,12 @@ export class ProjectLayerState implements LayerState {
         // the declarations are those of the stored graph, so they do not depend on the bindings
         this.parametersResource = resource({
             params: () => this.layer().workflowId,
-            loader: async ({params: processingGraphId}): Promise<LayerParameters> => {
+            loader: async ({params: processingGraphId}): Promise<ParameterDeclarations> => {
                 try {
-                    const graph = await context.processingGraphsService.getProcessingGraph(processingGraphId);
-                    const parameters = graph.parameters ?? [];
-                    return parameters.length ? {parameters, defaults: parameterDefaults(graph)} : NO_PARAMETERS;
+                    return parameterDeclarations(await context.processingGraphsService.getProcessingGraph(processingGraphId));
                 } catch {
                     // the metadata reports the errors of the graph already
-                    return NO_PARAMETERS;
+                    return NO_PARAMETER_DECLARATIONS;
                 }
             },
             injector: context.injector,

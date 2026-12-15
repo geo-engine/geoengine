@@ -145,6 +145,21 @@ export function parameterDefaults(processingGraph: ProcessingGraph): Bindings {
     return defaults;
 }
 
+/** The parameters that a processing graph declares, with their defaults, see `parameterDefaults` */
+export interface ParameterDeclarations {
+    readonly parameters: ReadonlyArray<ProcessingGraphParameter>;
+    readonly defaults: Bindings;
+}
+
+/** The declarations of a graph without parameters */
+export const NO_PARAMETER_DECLARATIONS: ParameterDeclarations = Object.freeze({parameters: Object.freeze([]), defaults: NO_BINDINGS});
+
+/** The parameters that the graph declares, with their defaults */
+export function parameterDeclarations(processingGraph: ProcessingGraph): ParameterDeclarations {
+    const parameters = processingGraph.parameters ?? [];
+    return parameters.length ? {parameters, defaults: parameterDefaults(processingGraph)} : NO_PARAMETER_DECLARATIONS;
+}
+
 /**
  * The bindings without the values that equal the defaults, since binding a default is the same as binding nothing.
  * Parameters that are `required` keep their binding, because a data query without one fails.
