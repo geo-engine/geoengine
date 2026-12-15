@@ -467,13 +467,11 @@ export class MainComponent {
             untracked(() => {
                 // the URL itself, since the inputs of the router only follow it
                 const current = this.router.parseUrl(this.router.url).queryParamMap;
-                if (bindings) {
-                    // the bindings of the layer, and no more those of parameters that are not bound anymore
-                    for (const key of current.keys) {
-                        if (key.startsWith(BINDING_QUERY_PREFIX)) queryParams[key] = null;
-                    }
-                    Object.assign(queryParams, bindings);
+                // the values for parameters, and no more those that were reset
+                for (const key of current.keys) {
+                    if (key.startsWith(BINDING_QUERY_PREFIX)) queryParams[key] = null;
                 }
+                Object.assign(queryParams, bindings);
                 const changed = Object.entries(queryParams).some(([key, value]) => value !== undefined && value !== current.get(key));
                 if (!changed) return;
                 void this.router.navigate([], {queryParams, queryParamsHandling: 'merge', replaceUrl: true});
@@ -497,13 +495,12 @@ export class MainComponent {
     }
 
     /**
-     * The `param.*` query parameters of the bindings of the selected layer, or `undefined` while its parameters load, so
-     * that values of the URL stay in it until they can be applied.
+     * The `param.*` query parameters: all values for parameters, see `EOdysseyLayerService.parameterValues`, also those
+     * that the selected layer does not declare. So the URL holds what the app holds, and a value applies again to the
+     * layers that declare it, as after a selection of another layer in the app.
      */
-    private bindingsQueryParams(): Record<string, string> | undefined {
-        const layers = this.eodysseyLayerService;
-        if (!layers.selectedPreset() || !layers.selectedParameters()) return undefined;
-        return bindingsToQueryParameters(layers.selectedBindings()) ?? {};
+    private bindingsQueryParams(): Record<string, string> {
+        return bindingsToQueryParameters(this.eodysseyLayerService.parameterValues()) ?? {};
     }
 
     /** Selects the date again that a newly selected data source moved, see `mapNotice`. */
