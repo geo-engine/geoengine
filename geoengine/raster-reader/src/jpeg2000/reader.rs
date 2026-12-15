@@ -279,7 +279,7 @@ impl RasterFile for Jp2 {
         let parse = async {
             let jp2 = Self::parse(source, file, store.limits).await?;
             // a refusal by the main header's coding style, before any tile is read
-            decoder.supports(&jp2.file.location().to_string(), jp2.main.wavelet)?;
+            decoder.supports(&jp2.file.location().to_string(), jp2.main.coding)?;
             Ok(jp2)
         };
         store.jp2s.header(location, version, parse).await

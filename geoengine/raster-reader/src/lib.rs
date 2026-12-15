@@ -33,7 +33,7 @@ pub use bytes::{
 };
 pub use cog::Cog;
 pub use error::{Error, Result};
-pub use jpeg2000::{DecodedTile, J2kNative, Jp2, OpenJpeg, TileDecoder};
+pub use jpeg2000::{Coding, DecodedTile, J2kNative, Jp2, OpenJpeg, TileDecoder, Wavelet};
 pub use raster::{Block, DataType, Header, HeaderLimits, Level, MetadataItem, Pixels};
 pub use store::{RasterFile, RasterStore, RasterStoreConfig};
 

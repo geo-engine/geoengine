@@ -14,7 +14,7 @@ mod j2k_native;
 mod openjpeg;
 mod reader;
 
-pub use index::Wavelet;
+pub use index::{Coding, Wavelet};
 pub use j2k_native::J2kNative;
 pub use openjpeg::OpenJpeg;
 pub use reader::Jp2;
@@ -44,9 +44,9 @@ pub trait TileDecoder: Send + Sync {
         1
     }
 
-    /// Whether it decodes tiles of `wavelet`, else `Unsupported`; asked when a file's main
-    /// header is read, and by the decoder itself for a tile's own coding style.
-    fn supports(&self, _location: &str, _wavelet: Wavelet) -> Result<()> {
+    /// Whether it decodes tiles coded as `coding` as GDAL does, else `Unsupported`; asked when a
+    /// file's main header is read, and by the decoder itself for a tile's own coding style.
+    fn supports(&self, _location: &str, _coding: Coding) -> Result<()> {
         Ok(())
     }
 

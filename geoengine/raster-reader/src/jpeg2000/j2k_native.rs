@@ -7,7 +7,7 @@
 //! parser first ([`index::check_cut_out`]), which refuses header values it does not decode as
 //! `OpenJPEG` does.
 
-use super::index::{self, Wavelet};
+use super::index::{self, Coding, MainHeader, Wavelet};
 use crate::Pixels;
 use crate::error::{Error, Result};
 use crate::jpeg2000::{DecodedTile, TileDecoder};
@@ -26,8 +26,8 @@ impl TileDecoder for J2kNative {
         tile: u32,
         reduce: u32,
     ) -> Result<DecodedTile> {
-        let wavelet = index::check_cut_out(location, codestream, tile)?;
-        self.supports(location, wavelet)?;
+        let (header, coding) = index::check_cut_out(location, codestream, tile)?;
+        self.supports(location, coding)?;
         let invalid = |message: String| Error::Invalid {
             location: location.to_string(),
             message: format!("j2k-native could not decode tile {tile}: {message}"),
@@ -41,7 +41,7 @@ impl TileDecoder for J2kNative {
             .map_err(|e| invalid(e.to_string()))?;
         // a raw codestream has no channel definitions; keep every component, as OpenJPEG does
         image.keep_ignored_components();
-        let rect = tile_rect(codestream, tile, reduce)
+        let rect = tile_rect(&header, tile, reduce)
             .ok_or_else(|| invalid("a tile outside the grid".to_string()))?;
         let mut context = DecoderContext::default();
         context.set_cpu_decode_parallelism(CpuDecodeParallelism::Serial);
@@ -82,13 +82,19 @@ impl TileDecoder for J2kNative {
         })
     }
 
-    fn supports(&self, location: &str, wavelet: Wavelet) -> Result<()> {
-        match wavelet {
-            Wavelet::Reversible => Ok(()),
-            Wavelet::Irreversible => Err(Error::Unsupported {
-                what: format!("JPEG 2000 of the 9/7 wavelet with j2k-native ({location})"),
-            }),
-        }
+    fn supports(&self, location: &str, coding: Coding) -> Result<()> {
+        let what = if coding.wavelet == Wavelet::Irreversible {
+            "the 9/7 wavelet"
+        } else if coding.roi {
+            "a region of interest (RGN)"
+        } else if coding.quantized {
+            "quantization steps with the 5/3 wavelet"
+        } else {
+            return Ok(());
+        };
+        Err(Error::Unsupported {
+            what: format!("JPEG 2000 of {what} with j2k-native ({location})"),
+        })
     }
 
     fn name(&self) -> &'static str {
@@ -119,38 +125,19 @@ fn pixels(data: &[u8], n: usize, bits: u8, signed: bool) -> Option<Pixels> {
 
 /// `(x, y, width, height)` of `tile` in the image at `reduce`, as `Image` counts it: from the
 /// image's first sample on the reduced grid (T.800 B.5: `ceil(x / 2^reduce)`).
-fn tile_rect(codestream: &[u8], tile: u32, reduce: u8) -> Option<(u32, u32, u32, u32)> {
-    // Xsiz, Ysiz, XOsiz, YOsiz, XTsiz, YTsiz, XTOsiz, YTOsiz of the SIZ after SOC; the check of
-    // the cut-out read it already
-    let siz = codestream.get(8..40)?;
-    // in u64, as a tile-part may name a tile beyond the grid
-    let [xs, ys, xo, yo, xt, yt, xto, yto]: [u64; 8] = std::array::from_fn(|i| {
-        u64::from(u32::from_be_bytes([
-            siz[4 * i],
-            siz[4 * i + 1],
-            siz[4 * i + 2],
-            siz[4 * i + 3],
-        ]))
-    });
-    // the check of the cut-out found the grid valid: tiles of at least one sample
-    let columns = xs.checked_sub(xto)?.div_ceil(xt).max(1);
-    let (tx, ty) = (u64::from(tile) % columns, u64::from(tile) / columns);
-    let (x0, y0) = ((xto + tx * xt).max(xo), (yto + ty * yt).max(yo));
-    let (x1, y1) = ((xto + (tx + 1) * xt).min(xs), (yto + (ty + 1) * yt).min(ys));
+fn tile_rect(header: &MainHeader, tile: u32, reduce: u8) -> Option<(u32, u32, u32, u32)> {
+    let (x0, y0, x1, y1) = header.tile_area(tile);
     let s = 1_u64 << reduce.min(32);
-    let (ix, iy) = (xo.div_ceil(s), yo.div_ceil(s));
-    let (rx0, ry0) = (x0.div_ceil(s), y0.div_ceil(s));
-    let rect = (
-        rx0.checked_sub(ix)?,
-        ry0.checked_sub(iy)?,
-        x1.div_ceil(s).checked_sub(rx0)?,
-        y1.div_ceil(s).checked_sub(ry0)?,
+    let (ix, iy) = (
+        u64::from(header.origin.0).div_ceil(s),
+        u64::from(header.origin.1).div_ceil(s),
     );
+    let (rx0, ry0) = (x0.div_ceil(s), y0.div_ceil(s));
     Some((
-        u32::try_from(rect.0).ok()?,
-        u32::try_from(rect.1).ok()?,
-        u32::try_from(rect.2).ok()?,
-        u32::try_from(rect.3).ok()?,
+        u32::try_from(rx0.checked_sub(ix)?).ok()?,
+        u32::try_from(ry0.checked_sub(iy)?).ok()?,
+        u32::try_from(x1.div_ceil(s).checked_sub(rx0)?).ok()?,
+        u32::try_from(y1.div_ceil(s).checked_sub(ry0)?).ok()?,
     ))
 }
 
@@ -306,8 +293,8 @@ mod tests {
                     equal += 1;
                 }
                 (_, Err(Error::Unsupported { what })) if what.contains("9/7") => {
-                    let wavelet = index::check_cut_out("t", &cut.codestream, cut.tile).unwrap();
-                    assert_eq!(wavelet, Wavelet::Irreversible, "{place}");
+                    let (_, coding) = index::check_cut_out("t", &cut.codestream, cut.tile).unwrap();
+                    assert_eq!(coding.wavelet, Wavelet::Irreversible, "{place}");
                     refused += 1;
                 }
                 (Err(_), Err(_)) => {}
@@ -462,11 +449,7 @@ mod tests {
         let length = 2 + usize::from(u16::from_be_bytes([bytes[cod + 2], bytes[cod + 3]]));
         let mut own = bytes[cod..cod + length].to_vec();
         own[4 + 9] = 0;
-        // the COD after the tile-part's SOT, which grows by it
-        let sot = first_tile_part(&bytes);
-        let psot = u32::from_be_bytes(bytes[sot + 6..sot + 10].try_into().unwrap());
-        bytes[sot + 6..sot + 10].copy_from_slice(&(psot + length as u32).to_be_bytes());
-        bytes.splice(sot + 12..sot + 12, own);
+        into_tile_part(&mut bytes, own);
 
         let error = J2kNative
             .decode("t", &bytes, cut.tile, cut.reduce)
@@ -475,6 +458,116 @@ mod tests {
             matches!(&error, Error::Unsupported { what } if what.contains("9/7")),
             "{error}"
         );
+    }
+
+    /// `segment` after the SOT of the first tile-part of `codestream`, which grows by it.
+    fn into_tile_part(codestream: &mut Vec<u8>, segment: Vec<u8>) {
+        let sot = first_tile_part(codestream);
+        let psot = u32::from_be_bytes(codestream[sot + 6..sot + 10].try_into().unwrap());
+        let grown = psot + u32::try_from(segment.len()).unwrap();
+        codestream[sot + 6..sot + 10].copy_from_slice(&grown.to_be_bytes());
+        codestream.splice(sot + 12..sot + 12, segment);
+    }
+
+    /// The marker segment at `at` of `codestream`, with its marker and length.
+    fn segment_bytes(codestream: &[u8], at: usize) -> &[u8] {
+        let length = usize::from(u16::from_be_bytes([codestream[at + 2], codestream[at + 3]]));
+        &codestream[at..at + 2 + length]
+    }
+
+    /// A 5/3 tile whose QCD states quantization steps (style 2, scalar expounded) instead of
+    /// none: `OpenJPEG` ignores them for the reversible wavelet, `j2k-native` scales by them.
+    #[tokio::test]
+    async fn it_refuses_quantization_steps_with_the_5_3_wavelet() {
+        let dir = tempfile::tempdir().unwrap();
+        let cut = middle_tile(&written(dir.path())[0]).await;
+        let original = OpenJpeg::default()
+            .decode("t", &cut.codestream, cut.tile, cut.reduce)
+            .unwrap();
+        let mut bytes = cut.codestream.clone();
+        let qcd = segment(&bytes, 0xFF5C);
+        let old = segment_bytes(&bytes, qcd).to_vec();
+        assert_eq!(old[4] & 0x1F, 0, "GDAL writes no quantization for 5/3");
+        // each exponent as before, with a mantissa: steps of 1.5
+        let steps: Vec<u8> = old[5..]
+            .iter()
+            .flat_map(|e| ((u16::from(e >> 3) << 11) | 1024).to_be_bytes())
+            .collect();
+        let mut new = vec![0xFF, 0x5C];
+        new.extend(u16::try_from(3 + steps.len()).unwrap().to_be_bytes());
+        new.push((old[4] & 0xE0) | 2);
+        new.extend(steps);
+        bytes.splice(qcd..qcd + old.len(), new);
+
+        let openjpeg = OpenJpeg::default()
+            .decode("t", &bytes, cut.tile, cut.reduce)
+            .unwrap();
+        assert!(openjpeg == original, "OpenJPEG ignores the steps");
+        let native = J2kNative.decode("t", &bytes, cut.tile, cut.reduce);
+        assert!(
+            matches!(&native, Err(Error::Unsupported { .. })),
+            "j2k-native: {:?}",
+            native.map(|tile| if tile == original {
+                "equal"
+            } else {
+                "other pixels"
+            })
+        );
+    }
+
+    /// A component's own coding style, which may switch the wavelet, is refused in the main
+    /// header and in a tile-part header.
+    #[tokio::test]
+    async fn it_refuses_a_components_own_coding_style() {
+        let dir = tempfile::tempdir().unwrap();
+        let cut = middle_tile(&written(dir.path())[2]).await;
+        let cod = segment(&cut.codestream, 0xFF52);
+        let body = &segment_bytes(&cut.codestream, cod)[4..];
+        // Ccoc 0, Scoc the precinct bit of Scod, SPcoc as SPcod, with the 9/7 wavelet
+        let mut coc = vec![0xFF, 0x53];
+        coc.extend(u16::try_from(4 + body.len() - 5).unwrap().to_be_bytes());
+        coc.extend([0, body[0] & 1]);
+        coc.extend(&body[5..]);
+        coc[6 + 4] = 0;
+
+        let mut main = cut.codestream.clone();
+        let after_cod = cod + segment_bytes(&main, cod).len();
+        main.splice(after_cod..after_cod, coc.clone());
+        let mut tile = cut.codestream.clone();
+        into_tile_part(&mut tile, coc);
+        for (place, bytes) in [("main header", main), ("tile-part header", tile)] {
+            let error = J2kNative
+                .decode("t", &bytes, cut.tile, cut.reduce)
+                .unwrap_err();
+            assert!(
+                matches!(&error, Error::Unsupported { what } if what.contains("COC")),
+                "{place}: {error}"
+            );
+        }
+    }
+
+    /// Regions of interest (RGN) are refused: no sample shows that `j2k-native` decodes them as
+    /// `OpenJPEG` does, and GDAL does not write them.
+    #[tokio::test]
+    async fn it_refuses_regions_of_interest() {
+        let dir = tempfile::tempdir().unwrap();
+        let cut = middle_tile(&written(dir.path())[0]).await;
+        // Crgn 0, Srgn 0 (maxshift), SPrgn 4
+        let rgn = vec![0xFF, 0x5E, 0, 5, 0, 0, 4];
+        let mut main = cut.codestream.clone();
+        let cod = segment(&main, 0xFF52);
+        let after_cod = cod + segment_bytes(&main, cod).len();
+        main.splice(after_cod..after_cod, rgn.clone());
+        let mut tile = cut.codestream.clone();
+        into_tile_part(&mut tile, rgn);
+        for (place, bytes) in [("main header", main), ("tile-part header", tile)] {
+            let decoded = J2kNative.decode("t", &bytes, cut.tile, cut.reduce);
+            assert!(
+                matches!(&decoded, Err(Error::Unsupported { what }) if what.contains("RGN")),
+                "{place}: {:?}",
+                decoded.map(|_| "decoded")
+            );
+        }
     }
 
     /// The headers of which one decoder gave pixels without an error, while `OpenJPEG` failed,
@@ -511,6 +604,47 @@ mod tests {
     /// The start of the first tile-part of `codestream`.
     fn first_tile_part(codestream: &[u8]) -> usize {
         segment(codestream, 0xFF90)
+    }
+
+    /// What one decode of a tile of 64 pixels costs in a file of 16 tiles and in one of 4096:
+    /// `j2k-native` builds a record of every tile of the grid per decode.
+    /// `cargo test --release -p geoengine-raster-reader --lib -- --ignored --nocapture
+    /// small_tiles`
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    #[ignore = "a measurement"]
+    #[allow(clippy::print_stdout, reason = "a measurement prints what it measured")]
+    async fn it_measures_decodes_of_small_tiles() {
+        let dir = tempfile::tempdir().unwrap();
+        let tiles = ["BLOCKXSIZE=64", "BLOCKYSIZE=64", "RESOLUTIONS=3", "PLT=YES"];
+        let value = |x: usize, y: usize| ((x * 997 + y * 31) % 4096) as u16;
+        for side in [256, 4096] {
+            let name = format!("small_{side}.jp2");
+            let path = write_jpeg2000(dir.path(), &name, (side, side), 1, value, &tiles);
+            let recording = Arc::new(Recording::default());
+            let store = store(recording.clone());
+            let jp2 = Jp2::open(&store, &local(&path)).await.unwrap();
+            jp2.read_blocks(&store, 0, 0, 0..1, 0..1).await.unwrap();
+            let cut = recording.0.lock().unwrap()[0].clone();
+            let median = |decoder: &dyn TileDecoder| {
+                let mut ms: Vec<f64> = (0..21)
+                    .map(|_| {
+                        let start = std::time::Instant::now();
+                        decoder
+                            .decode("t", &cut.codestream, cut.tile, cut.reduce)
+                            .unwrap();
+                        start.elapsed().as_secs_f64() * 1e3
+                    })
+                    .collect();
+                ms.sort_by(f64::total_cmp);
+                ms[10]
+            };
+            println!(
+                "{} tiles: OpenJPEG {:.2} ms, j2k-native {:.2} ms per tile of 64 px",
+                (side / 64) * (side / 64),
+                median(&OpenJpeg::default()),
+                median(&J2kNative)
+            );
+        }
     }
 
     /// A seeded xorshift.
@@ -627,7 +761,7 @@ mod tests {
             let file = cut_outs(&path).await.into_iter();
             cuts.extend(file.filter(|cut| {
                 index::check_cut_out("t", &cut.codestream, cut.tile)
-                    .is_ok_and(|wavelet| wavelet == Wavelet::Reversible)
+                    .is_ok_and(|(_, coding)| coding.wavelet == Wavelet::Reversible)
             }));
         }
         let clean: Vec<DecodedTile> = cuts
