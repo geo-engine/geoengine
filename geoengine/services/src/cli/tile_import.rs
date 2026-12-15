@@ -248,6 +248,7 @@ async fn add_dataset_to_collection(
                 }
                 .typed(),
             ),
+            parameters: Vec::new(),
         },
         symbology: None, // TODO: add symbology
         properties: vec![],

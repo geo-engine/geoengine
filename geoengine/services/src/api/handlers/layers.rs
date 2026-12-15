@@ -1447,6 +1447,7 @@ mod tests {
                         ))
                         .try_into()
                         .unwrap(),
+                        parameters: Vec::new(),
                     },
                     symbology: None,
                     metadata: Default::default(),
@@ -1577,6 +1578,7 @@ mod tests {
                 }))
                 .try_into()
                 .unwrap(),
+                parameters: Vec::new(),
             },
             symbology: None,
             metadata: Default::default(),
@@ -1604,6 +1606,7 @@ mod tests {
                 }))
                 .try_into()
                 .unwrap(),
+                parameters: Vec::new(),
             },
             symbology: None,
             metadata: Default::default(),
@@ -1686,6 +1689,7 @@ mod tests {
                 }))
                 .try_into()
                 .unwrap(),
+                parameters: Vec::new(),
             },
             symbology: None,
             metadata: Default::default(),
@@ -1736,6 +1740,7 @@ mod tests {
                 }))
                 .try_into()
                 .unwrap(),
+                parameters: Vec::new(),
             },
             symbology: None,
             metadata: Default::default(),
@@ -1856,6 +1861,7 @@ mod tests {
                         ))
                         .try_into()
                         .unwrap(),
+                        parameters: Vec::new(),
                     },
                     symbology: None,
                     metadata: Default::default(),
@@ -2642,6 +2648,7 @@ mod tests {
             let processing_graph = if time_shift_millis == 0 {
                 ServicesProcessingGraph {
                     operator: raster_source.into(),
+                    parameters: Vec::new(),
                 }
             } else {
                 ServicesProcessingGraph {
@@ -2656,6 +2663,7 @@ mod tests {
                             },
                         },
                     )),
+                    parameters: Vec::new(),
                 }
             };
 

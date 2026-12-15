@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use utoipa::{OpenApi, ToSchema};
 
 mod back_conversion;
+mod graph_parameters;
 mod macros;
 mod parameters;
 mod plots;
@@ -18,6 +19,9 @@ mod source_parameters;
 #[cfg(test)]
 pub(crate) use crate::api::model::processing_graphs::parameters::SpatialBoundsDerive;
 pub use crate::api::model::processing_graphs::{
+    graph_parameters::{
+        ProcessingGraphParameter, ProcessingGraphParameterType, ProcessingGraphParameterValue,
+    },
     plots::{
         BoxPlot, BoxPlotParameters, ClassHistogram, ClassHistogramParameters,
         FeatureAttributeValuesOverTime, FeatureAttributeValuesOverTimeParameters, Histogram,
@@ -78,34 +82,97 @@ impl From<ProcessingGraphId> for ServicesProcessingGraphId {
     }
 }
 
+/// A processing graph: a root operator and the parameters that a request can bind.
+///
 /// Operator outputs are distinguished by their data type.
 /// There are `raster`, `vector` and `plot` operators.
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq, ToSchema)]
 #[schema(no_recursion)]
-#[serde(tag = "type", content = "operator")]
+#[serde(tag = "type")]
 pub enum ProcessingGraph {
     #[schema(title = "TypedVectorOperator")]
-    Vector(VectorOperator),
+    Vector {
+        operator: VectorOperator,
+        /// The parameters of the graph. Each one names the paths in this graph that a binding sets.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        parameters: Vec<ProcessingGraphParameter>,
+    },
     #[schema(title = "TypedRasterOperator")]
-    Raster(RasterOperator),
+    Raster {
+        operator: RasterOperator,
+        /// The parameters of the graph. Each one names the paths in this graph that a binding sets.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        parameters: Vec<ProcessingGraphParameter>,
+    },
     #[schema(title = "TypedPlotOperator")]
-    Plot(PlotOperator),
+    Plot {
+        operator: PlotOperator,
+        /// The parameters of the graph. Each one names the paths in this graph that a binding sets.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        parameters: Vec<ProcessingGraphParameter>,
+    },
+}
+
+impl ProcessingGraph {
+    /// Creates a processing graph without parameters from an operator.
+    pub fn from_operator(operator: TypedOperator) -> Self {
+        match operator {
+            TypedOperator::Vector(operator) => Self::Vector {
+                operator,
+                parameters: Vec::new(),
+            },
+            TypedOperator::Raster(operator) => Self::Raster {
+                operator,
+                parameters: Vec::new(),
+            },
+            TypedOperator::Plot(operator) => Self::Plot {
+                operator,
+                parameters: Vec::new(),
+            },
+        }
+    }
+
+    /// The parameter declarations of the graph.
+    pub fn parameters(&self) -> &[ProcessingGraphParameter] {
+        match self {
+            Self::Vector { parameters, .. }
+            | Self::Raster { parameters, .. }
+            | Self::Plot { parameters, .. } => parameters,
+        }
+    }
 }
 
 impl TryFrom<ProcessingGraph> for ServicesProcessingGraph {
     type Error = anyhow::Error;
 
     fn try_from(value: ProcessingGraph) -> Result<Self, Self::Error> {
-        let operator = match value {
-            ProcessingGraph::Vector(operator) => {
-                OperatorsTypedOperator::Vector(operator.try_into()?)
-            }
-            ProcessingGraph::Raster(operator) => {
-                OperatorsTypedOperator::Raster(operator.try_into()?)
-            }
-            ProcessingGraph::Plot(operator) => OperatorsTypedOperator::Plot(operator.try_into()?),
+        let (operator, parameters) = match value {
+            ProcessingGraph::Vector {
+                operator,
+                parameters,
+            } => (
+                OperatorsTypedOperator::Vector(operator.try_into()?),
+                parameters,
+            ),
+            ProcessingGraph::Raster {
+                operator,
+                parameters,
+            } => (
+                OperatorsTypedOperator::Raster(operator.try_into()?),
+                parameters,
+            ),
+            ProcessingGraph::Plot {
+                operator,
+                parameters,
+            } => (
+                OperatorsTypedOperator::Plot(operator.try_into()?),
+                parameters,
+            ),
         };
-        Ok(Self { operator })
+        Ok(Self {
+            operator,
+            parameters: graph_parameters::parameters_from_api(parameters)?,
+        })
     }
 }
 
@@ -113,11 +180,21 @@ impl TryFrom<&ServicesProcessingGraph> for ProcessingGraph {
     type Error = anyhow::Error;
 
     fn try_from(value: &ServicesProcessingGraph) -> Result<Self, Self::Error> {
+        let parameters = graph_parameters::parameters_to_api(&value.parameters)?;
         Ok(
             match back_conversion::services_processing_graph_to_api(value)? {
-                TypedOperator::Vector(operator) => ProcessingGraph::Vector(operator),
-                TypedOperator::Raster(operator) => ProcessingGraph::Raster(operator),
-                TypedOperator::Plot(operator) => ProcessingGraph::Plot(operator),
+                TypedOperator::Vector(operator) => ProcessingGraph::Vector {
+                    operator,
+                    parameters,
+                },
+                TypedOperator::Raster(operator) => ProcessingGraph::Raster {
+                    operator,
+                    parameters,
+                },
+                TypedOperator::Plot(operator) => ProcessingGraph::Plot {
+                    operator,
+                    parameters,
+                },
             },
         )
     }
@@ -302,6 +379,9 @@ impl TryFrom<TypedOperator> for OperatorsTypedOperator {
     // General
     PlotOperator,
     ProcessingGraph,
+    ProcessingGraphParameter,
+    ProcessingGraphParameterType,
+    ProcessingGraphParameterValue,
     RasterOperator,
     TypedOperator,
     VectorOperator,
@@ -426,14 +506,16 @@ mod tests {
 
     #[test]
     fn it_serializes_processing_graphs() {
-        let processing_graph =
-            ProcessingGraph::Vector(VectorOperator::MockPointSource(MockPointSource {
+        let processing_graph = ProcessingGraph::Vector {
+            operator: VectorOperator::MockPointSource(MockPointSource {
                 r#type: Default::default(),
                 params: MockPointSourceParameters {
                     points: vec![Coordinate2D { x: 1., y: 2. }; 3],
                     spatial_bounds: SpatialBoundsDerive::None(Default::default()),
                 },
-            }));
+            }),
+            parameters: Vec::new(),
+        };
 
         let serialized_processing_graph = serde_json::to_value(&processing_graph).unwrap();
 
@@ -476,13 +558,17 @@ mod tests {
                     },
                 },
             )),
+            parameters: Vec::new(),
         };
 
         let processing_graph = ProcessingGraph::try_from(&processing_graph).unwrap();
 
         assert!(matches!(
             processing_graph,
-            ProcessingGraph::Vector(VectorOperator::MockPointSource(_))
+            ProcessingGraph::Vector {
+                operator: VectorOperator::MockPointSource(_),
+                ..
+            }
         ));
     }
 }

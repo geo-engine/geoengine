@@ -101,6 +101,7 @@ async fn register(
 ) -> String {
     let graph = ProcessingGraph {
         operator: TypedOperator::Raster(operator),
+        parameters: Vec::new(),
     };
     app_ctx
         .session_context(session)

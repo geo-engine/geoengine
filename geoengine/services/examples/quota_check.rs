@@ -69,6 +69,7 @@ async fn bench() {
             ))
             .try_into()
             .unwrap(),
+            parameters: Vec::new(),
         };
 
         let id = ctx

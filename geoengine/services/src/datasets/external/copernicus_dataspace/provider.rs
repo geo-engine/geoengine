@@ -317,6 +317,7 @@ impl CopernicusDataspaceDataProvider {
                     }
                     .typed(),
                 ),
+                parameters: Vec::new(),
             },
             symbology: Some(crate::projects::Symbology::Raster(RasterSymbology {
                 r#type: Default::default(),

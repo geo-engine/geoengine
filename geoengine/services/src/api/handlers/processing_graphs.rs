@@ -22,6 +22,7 @@ use crate::{
     error::Result,
     layers::storage::LayerProviderDb,
     processing_graphs::{
+        bind::validate_parameters,
         handle_websocket_message,
         processing_graph::{
             ProcessingGraph as ServicesProcessingGraph,
@@ -110,6 +111,9 @@ where
 }
 
 /// Registers a new processing graph.
+///
+/// The graph may declare `parameters`. Each one names JSON Pointers (`targets`) into this graph;
+/// the values there are the defaults. The declarations are validated on registration.
 #[utoipa::path(
     tag = "Processing Graphs",
     post,
@@ -143,6 +147,30 @@ where
                     }
                 }
             }
+        }))),
+        ("Expression with a parameter" = (value = json!({
+            "type": "Raster",
+            "operator": {
+                "type": "Expression",
+                "params": {
+                    "expression": "A * 2",
+                    "outputType": "F32",
+                    "outputBand": {"name": "result", "measurement": {"type": "unitless"}},
+                    "mapNoData": false
+                },
+                "sources": {
+                    "raster": {
+                        "type": "GdalSource",
+                        "params": {"data": "ndvi"}
+                    }
+                }
+            },
+            "parameters": [{
+                "name": "expression",
+                "type": "string",
+                "title": "Expression",
+                "targets": ["/operator/params/expression"]
+            }]
         }))))
     ),
     responses(
@@ -164,6 +192,7 @@ async fn register_processing_graph_handler<C: ApplicationContext>(
         .try_into()
         .context(crate::error::Api)?;
 
+    validate_parameters(&processing_graph)?;
     validate_processing_graph(&processing_graph, &ctx.execution_context()?).await?;
 
     let id: ProcessingGraphId = ctx
@@ -974,6 +1003,7 @@ mod tests {
             }))
             .try_into()
             .unwrap(),
+            parameters: Vec::new(),
         };
 
         // insert processing graph
@@ -1025,6 +1055,7 @@ mod tests {
             }))
             .try_into()
             .unwrap(),
+            parameters: Vec::new(),
         };
 
         // insert processing graph
@@ -1135,6 +1166,94 @@ mod tests {
         );
     }
 
+    fn parametrized_points_graph(target: &str) -> serde_json::Value {
+        json!({
+            "type": "Vector",
+            "operator": {
+                "type": "MockPointSource",
+                "params": {
+                    "points": [{ "x": 0.0, "y": 0.1 }, { "x": 1.0, "y": 1.1 }]
+                }
+            },
+            "parameters": [{
+                "name": "x",
+                "type": "number",
+                "title": "First x",
+                "description": "The x coordinate of the first point",
+                "targets": [target],
+                "minimum": -10.0,
+                "maximum": 10.0,
+                "required": true
+            }]
+        })
+    }
+
+    #[ge_context::test]
+    async fn it_registers_and_loads_parameters(app_ctx: PostgresContext<NoTls>) {
+        let session = app_ctx.create_anonymous_session().await.unwrap();
+        let processing_graph = parametrized_points_graph("/operator/params/points/0/x");
+
+        let req = test::TestRequest::post()
+            .uri("/processingGraphs")
+            .append_header((header::AUTHORIZATION, Bearer::new(session.id().to_string())))
+            .set_json(&processing_graph);
+        let res = send_test_request(req, app_ctx.clone()).await;
+        assert_eq!(res.status(), 200, "{:?}", res.response().body());
+        let IdResponse { id } = test::read_body_json::<IdResponse<ProcessingGraphId>, _>(res).await;
+
+        let services_graph: ServicesProcessingGraph =
+            serde_json::from_value::<ProcessingGraph>(processing_graph.clone())
+                .unwrap()
+                .try_into()
+                .unwrap();
+        assert_eq!(services_graph.parameters.len(), 1);
+        assert_eq!(
+            ServicesProcessingGraphId::from(id),
+            ServicesProcessingGraphId::from_hash(&services_graph)
+        );
+
+        let req = test::TestRequest::get()
+            .uri(&format!("/processingGraphs/{id}"))
+            .append_header((header::AUTHORIZATION, Bearer::new(session.id().to_string())));
+        let res = send_test_request(req, app_ctx).await;
+        assert_eq!(res.status(), 200);
+        let loaded: serde_json::Value = test::read_body_json(res).await;
+        assert_eq!(loaded, processing_graph);
+    }
+
+    #[ge_context::test]
+    async fn it_rejects_invalid_parameter_declarations(app_ctx: PostgresContext<NoTls>) {
+        let session = app_ctx.create_anonymous_session().await.unwrap();
+
+        let req = test::TestRequest::post()
+            .uri("/processingGraphs")
+            .append_header((header::AUTHORIZATION, Bearer::new(session.id().to_string())))
+            .set_json(parametrized_points_graph("/operator/params/points/5/x"));
+        let res = send_test_request(req, app_ctx.clone()).await;
+        ErrorResponse::assert(
+            res,
+            400,
+            "InvalidParameterDeclaration",
+            "Invalid declaration of parameter `x`: target `/operator/params/points/5/x` does not exist in the graph",
+        )
+        .await;
+
+        let mut out_of_range = parametrized_points_graph("/operator/params/points/1/y");
+        out_of_range["parameters"][0]["maximum"] = json!(1.0);
+        let req = test::TestRequest::post()
+            .uri("/processingGraphs")
+            .append_header((header::AUTHORIZATION, Bearer::new(session.id().to_string())))
+            .set_json(out_of_range);
+        let res = send_test_request(req, app_ctx).await;
+        ErrorResponse::assert(
+            res,
+            400,
+            "InvalidParameterDeclaration",
+            "Invalid declaration of parameter `x`: the default value 1.1: 1.1 is greater than the maximum 1",
+        )
+        .await;
+    }
+
     #[ge_context::test]
     async fn load_invalid_method(app_ctx: PostgresContext<NoTls>) {
         check_allowed_http_methods2(
@@ -1202,6 +1321,7 @@ mod tests {
             )
             .typed()
             .into(),
+            parameters: Vec::new(),
         };
 
         let id = ctx
@@ -1284,6 +1404,7 @@ mod tests {
             }
             .typed()
             .into(),
+            parameters: Vec::new(),
         };
 
         let id = ctx
@@ -1380,6 +1501,7 @@ mod tests {
             }
             .typed()
             .into(),
+            parameters: Vec::new(),
         };
 
         ctx.db()
@@ -1558,6 +1680,7 @@ mod tests {
             }))
             .try_into()
             .unwrap(),
+            parameters: Vec::new(),
         };
 
         let id = ctx
@@ -1606,6 +1729,7 @@ mod tests {
             }))
             .try_into()
             .unwrap(),
+            parameters: Vec::new(),
         };
 
         let id = ctx
@@ -1654,6 +1778,7 @@ mod tests {
             }))
             .try_into()
             .unwrap(),
+            parameters: Vec::new(),
         };
 
         let id = ctx
@@ -1763,6 +1888,7 @@ mod tests {
             }))
             .try_into()
             .unwrap(),
+            parameters: Vec::new(),
         };
 
         let processing_graph_id = ctx
@@ -1902,6 +2028,7 @@ mod tests {
             }))
             .try_into()
             .unwrap(),
+            parameters: Vec::new(),
         };
 
         let processing_graph_id = ctx
@@ -2015,6 +2142,7 @@ mod tests {
             }))
             .try_into()
             .unwrap(),
+            parameters: Vec::new(),
         };
 
         let processing_graph_id = ctx
@@ -2101,6 +2229,7 @@ mod tests {
             ))
             .try_into()
             .unwrap(),
+            parameters: Vec::new(),
         };
 
         let processing_graph_id = ctx

@@ -323,6 +323,7 @@ pub async fn session_and_ndvi_multi_band_layer_id(
             description: "NDVI data loaded via MultiBandGdalSource".to_string(),
             processing_graph: crate::processing_graphs::processing_graph::ProcessingGraph {
                 operator: operator.try_into().unwrap(),
+                parameters: Vec::new(),
             },
             symbology: Some(ndvi_255_symbology()),
             properties: vec![],

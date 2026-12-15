@@ -933,6 +933,7 @@ mod tests {
                     }
                     .typed(),
                 ),
+                parameters: Vec::new(),
             })
             .await
             .unwrap();

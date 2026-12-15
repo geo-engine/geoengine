@@ -148,6 +148,7 @@ async fn render(env: &Env, source: &TypedRasterOperator, tile: Tile, describe: b
             };
             let graph = ProcessingGraph {
                 operator: TypedOperator::Raster(source.clone()),
+                parameters: Vec::new(),
             };
             // nearest neighbour in both paths, so that they compare the same
             let tile = tile_on_grid(graph, exec_ctx, &query, |_| Ok((WarpMethods::NEAREST, ())))
