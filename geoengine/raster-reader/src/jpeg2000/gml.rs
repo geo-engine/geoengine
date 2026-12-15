@@ -43,7 +43,7 @@ pub fn georeference(bytes: &[u8]) -> Result<Option<Georeference>, &'static str> 
             k if k == UUID && content.get(..16) == Some(&GEOJP2) => return Err("a GeoJP2 box"),
             k if k == UUID && content.get(..16) == Some(&MSIG) => return Err("an MSIG box"),
             // GDAL looks for the other boxes inside JUMBF boxes too
-            k if k == b"jumb" => return Err("a JUMBF box"),
+            b"jumb" => return Err("a JUMBF box"),
             k if k == b"asoc" && labelled(content, b"gml.data") => {
                 gml = true;
                 xml = xml.or_else(|| gml_root_instance(content));
@@ -258,7 +258,7 @@ mod tests {
         boxed(*b"asoc", &data.concat())
     }
 
-    /// A RectifiedGrid in EPSG:32632 that is read here.
+    /// A `RectifiedGrid` in EPSG:32632 that is read here.
     const UTM_GRID: &str = r#"<gml:RectifiedGrid xmlns:gml="http://www.opengis.net/gml">
         <gml:origin><gml:Point srsName="urn:ogc:def:crs:EPSG::32632"><gml:pos>399965 5900035</gml:pos>
         </gml:Point></gml:origin><gml:offsetVector>10 0</gml:offsetVector>

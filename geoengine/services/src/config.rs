@@ -697,12 +697,13 @@ impl GdalProcessPool {
                 "the native raster reader does not know the GDAL config options or environment variables {unknown:?} of gdal_process_pool.worker, which may change how the workers reach files: remove them, add them to the options it knows (`harmless` in the native reader's routing), or empty raster.native_reader.formats"
             ));
         }
-        if self.number_of_processes == 0 && native.formats.contains(&NativeFormat::Jp2) {
-            if let Err(error) = openjpeg() {
-                return invalid(format!(
-                    "gdal_process_pool.number_of_processes = 0 with \"jp2\" in raster.native_reader.formats needs an OpenJPEG the native reader decodes with: {error}"
-                ));
-            }
+        if self.number_of_processes == 0
+            && native.formats.contains(&NativeFormat::Jp2)
+            && let Err(error) = openjpeg()
+        {
+            return invalid(format!(
+                "gdal_process_pool.number_of_processes = 0 with \"jp2\" in raster.native_reader.formats needs an OpenJPEG the native reader decodes with: {error}"
+            ));
         }
         Ok(())
     }
