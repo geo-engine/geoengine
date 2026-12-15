@@ -90,6 +90,7 @@ from .processing_graph import (
     update_quota,
     workflow_by_id,  # deprecated
 )
+from .processing_graph_parameters import ParameterValue, ProcessingGraphParameter, ProcessingGraphParameterType
 from .raster import RasterTile2D
 from .raster_processing_graph_rio_writer import RasterProcessingGraphRioWriter
 from .resource_identifier import (
