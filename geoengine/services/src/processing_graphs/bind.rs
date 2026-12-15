@@ -265,8 +265,30 @@ pub fn bind(
     bindings: &Bindings,
     mode: BindMode,
 ) -> Result<ProcessingGraph, ParameterError> {
-    let values = parse_bindings(graph, bindings, mode == BindMode::Full)?;
+    let values = parse_bindings_of_valid_declarations(graph, bindings, mode == BindMode::Full)?;
     bind_values(graph, &values, mode)
+}
+
+/// [`parse_bindings`], but an invalid declaration of `graph` takes precedence over an error of the
+/// bindings, so that a broken stored graph is reported as such (500) and not as a fault of the
+/// request (400).
+///
+/// The declarations are only validated when the bindings fail. Bindings that parse are bound by
+/// [`bind_values`], which validates the declarations, or are served from the cache of [`resolve`],
+/// which only holds graphs whose declarations were validated.
+fn parse_bindings_of_valid_declarations<'d>(
+    graph: &'d ProcessingGraph,
+    bindings: &Bindings,
+    check_required: bool,
+) -> Result<Vec<ParsedBinding<'d>>, ParameterError> {
+    parse_bindings(graph, bindings, check_required).map_err(|error| {
+        match validate_parameters(graph) {
+            Err(declaration_error @ ParameterError::InvalidParameterDeclaration { .. }) => {
+                declaration_error
+            }
+            _ => error,
+        }
+    })
 }
 
 /// A bound value, parsed by the type of its declaration and checked against its constraints.
@@ -507,7 +529,8 @@ async fn resolve_with_id(
     }
 
     // the bound graph does not depend on `resolve_for`, which only decides whether binding fails
-    let values = parse_bindings(&graph, bindings, resolve_for.check_required())?;
+    let values =
+        parse_bindings_of_valid_declarations(&graph, bindings, resolve_for.check_required())?;
     let key = (stored_id, bindings_cache_key(&values)?);
     if let Some(cached) = BOUND_GRAPH_CACHE.get(&key).await {
         return Ok(ResolvedGraph {
@@ -1943,6 +1966,43 @@ mod tests {
         }
         // two graphs with equal bindings and one graph with two bindings are all different
         assert_eq!(ids.len(), cases.len());
+    }
+
+    /// An invalid declaration is a fault of the stored graph, which is reported before any fault
+    /// of the bindings.
+    #[tokio::test]
+    async fn it_reports_invalid_declarations_before_invalid_bindings() {
+        let mut declaration = shift_declaration();
+        declaration["targets"] = json!(["/operator/params/nope"]);
+        let graph = raster_graph(json!([declaration]));
+
+        for object in [
+            json!({}),
+            json!({ "shift": 1 }),
+            json!({ "nope": 1 }),
+            json!({ "shift": "abc" }),
+            json!({ "shift": 99 }),
+        ] {
+            let b = bindings(object.clone());
+            for mode in [BindMode::Full, BindMode::Partial] {
+                assert!(
+                    matches!(
+                        bind(&graph, &b, mode),
+                        Err(ParameterError::InvalidParameterDeclaration { .. })
+                    ),
+                    "{object}"
+                );
+            }
+            for resolve_for in [ResolveFor::Query, ResolveFor::Metadata] {
+                assert!(
+                    matches!(
+                        resolve_layer_graph(graph.clone(), &b, resolve_for).await,
+                        Err(ParameterError::InvalidParameterDeclaration { .. })
+                    ),
+                    "{object}"
+                );
+            }
+        }
     }
 
     #[tokio::test]
