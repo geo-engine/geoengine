@@ -789,12 +789,8 @@ pub fn create_actix_test_app(
         .configure(handlers::plots::init_plot_routes::<PostgresContext<NoTls>>)
         .configure(handlers::projects::init_project_routes::<PostgresContext<NoTls>>)
         .configure(handlers::users::init_user_routes::<PostgresContext<NoTls>>)
-        .configure(
-            handlers::spatial_references::init_spatial_reference_routes::<PostgresContext<NoTls>>,
-        )
         .configure(handlers::upload::init_upload_routes::<PostgresContext<NoTls>>)
         .configure(handlers::tasks::init_task_routes::<PostgresContext<NoTls>>)
-        .configure(handlers::cache::init_cache_routes::<PostgresContext<NoTls>>)
         .configure(handlers::wcs::init_wcs_routes::<PostgresContext<NoTls>>)
         .configure(handlers::wfs::init_wfs_routes::<PostgresContext<NoTls>>)
         .configure(handlers::wms::init_wms_routes::<PostgresContext<NoTls>>)
@@ -815,13 +811,66 @@ pub fn create_test_app(
     let app = crate::server::app(
         "",
         AppState {
-            app_ctx,
+            app_ctx: app_ctx.clone(),
             server_info: TEST_SERVER_INFO,
         },
     )
-    .route("/dummy", axum::routing::get(|| async { "Hey there!" }));
+    .route("/dummy", axum::routing::get(|| async { "Hey there!" }))
+    .fallback(move |request: axum::extract::Request| forward_to_actix(app_ctx.clone(), request));
 
     tower_http::normalize_path::NormalizePathLayer::trim_trailing_slash().layer(app)
+}
+
+/// Sends a request that no axum route matches to the actix app, so tests reach the endpoints of
+/// modules that are not ported yet. Only while both frameworks are in use.
+///
+/// # Panics
+///
+/// Panics if the request cannot be forwarded.
+async fn forward_to_actix(
+    app_ctx: PostgresContext<NoTls>,
+    request: axum::extract::Request,
+) -> axum::response::Response {
+    use http_body_util::BodyExt;
+
+    let (parts, body) = request.into_parts();
+    let body = body
+        .collect()
+        .await
+        .expect("the test body should be readable")
+        .to_bytes();
+
+    let runtime = Handle::current();
+    // the actix app is not `Send`, so it runs on its own thread
+    tokio::task::spawn_blocking(move || {
+        let local = tokio::task::LocalSet::new();
+        runtime.block_on(local.run_until(async move {
+            let mut actix_request = test::TestRequest::default()
+                .method(
+                    Method::from_bytes(parts.method.as_str().as_bytes())
+                        .expect("the test method should be valid"),
+                )
+                .uri(&parts.uri.to_string())
+                .set_payload(body);
+            for (name, value) in &parts.headers {
+                actix_request = actix_request.append_header((name.as_str(), value.as_bytes()));
+            }
+
+            let actix_response = send_test_request(actix_request, app_ctx).await;
+
+            let mut response =
+                axum::http::Response::builder().status(actix_response.status().as_u16());
+            for (name, value) in actix_response.headers() {
+                response = response.header(name.as_str(), value.as_bytes());
+            }
+            let body = test::read_body(actix_response).await;
+            response
+                .body(axum::body::Body::from(body))
+                .expect("the actix response should be a valid response")
+        }))
+    })
+    .await
+    .expect("the actix app should not panic")
 }
 
 /// The server info in tests.
@@ -929,6 +978,15 @@ pub async fn read_body_string<R: TestResponseBody>(res: R) -> String {
 ///
 pub async fn read_body_json<R: TestResponseBody>(res: R) -> serde_json::Value {
     serde_json::from_str(&read_body_string(res).await).expect("Body is valid json")
+}
+
+/// The response body as JSON of type `T`.
+///
+/// # Panics
+///
+/// Panics if the body is not a valid `T`.
+pub async fn read_body_json_as<T: serde::de::DeserializeOwned, R: TestResponseBody>(res: R) -> T {
+    serde_json::from_slice(&res.into_bytes().await).expect("the body should be valid JSON")
 }
 
 /// A test request for the axum router, with the API of actix' `TestRequest` that the tests use.
