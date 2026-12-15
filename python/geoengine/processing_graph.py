@@ -220,7 +220,8 @@ class ProcessingGraph:
     A `required` parameter without a binding is not reported when the `ProcessingGraph` is created
     or bound, because the result descriptor is computed with the defaults. It fails with a
     `BadRequestException` at the first query that returns data (e.g. `get_xarray`, the streams,
-    the plots, `save_as_dataset`) or at `definition()` with bindings.
+    the plots, `save_as_dataset`) or at `definition()` with bindings. Exception: Geo Engine runs
+    `save_as_dataset` of a `ProcessingGraph` without any bindings on the stored graph with its defaults.
     """
 
     __processing_graph_id: ProcessingGraphId
