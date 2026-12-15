@@ -31,6 +31,33 @@ pub const MAX_PARAMETERS: usize = 64;
 /// The largest number of targets of one parameter, e.g. the sources of one large stack that share a value.
 pub const MAX_TARGETS_PER_PARAMETER: usize = 64;
 
+/// The largest length of the name of a parameter in bytes.
+///
+/// Names are identifiers such as `threshold`. Error messages repeat names from requests, which
+/// have no limit, so they repeat at most this many bytes of a name, see [`echoed_name`].
+pub const MAX_NAME_LENGTH: usize = 128;
+
+/// A name as error messages repeat it: a name longer than [`MAX_NAME_LENGTH`] bytes, which can
+/// never be declared, is cut there (at a character boundary) and ends with `…`.
+fn echoed_name(name: &str) -> String {
+    if name.len() <= MAX_NAME_LENGTH {
+        return name.to_string();
+    }
+    let mut end = MAX_NAME_LENGTH;
+    while !name.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}…", &name[..end])
+}
+
+/// The error for a binding to `name`, which the graph does not declare. The message repeats at
+/// most [`MAX_NAME_LENGTH`] bytes of the name, see [`echoed_name`].
+fn unknown_parameter(name: &str) -> ParameterError {
+    ParameterError::UnknownParameter {
+        name: echoed_name(name),
+    }
+}
+
 /// The largest length of a bound string value in bytes, e.g. of `param.expression=...`.
 ///
 /// Parameters are scalars such as a threshold, a band name or a short expression.
@@ -128,7 +155,7 @@ impl Bindings {
         let name = name.into();
         if self.0.contains_key(&name) {
             return Err(ParameterError::InvalidParameterValue {
-                name,
+                name: echoed_name(&name),
                 reason: "the parameter is bound more than once".to_string(),
             });
         }
@@ -228,7 +255,7 @@ pub enum BindMode {
 
 /// Checks the parameter declarations of a processing graph:
 ///
-/// - names are unique and consist of letters, digits and underscores,
+/// - names are unique, at most [`MAX_NAME_LENGTH`] bytes long and consist of letters, digits and underscores,
 /// - every target is a JSON Pointer into the operator that resolves to an existing value,
 /// - all targets of one parameter hold the same value, and it has the declared type and satisfies the constraints,
 /// - no target lies inside another target or is the same as another target,
@@ -311,9 +338,7 @@ fn parse_bindings<'d>(
         .iter()
         .find(|(name, _)| !graph.parameters.iter().any(|d| d.name == *name))
     {
-        return Err(ParameterError::UnknownParameter {
-            name: name.to_string(),
-        });
+        return Err(unknown_parameter(name));
     }
 
     let mut values = Vec::with_capacity(bindings.len());
@@ -517,9 +542,7 @@ async fn resolve_with_id(
 ) -> Result<ResolvedGraph, ParameterError> {
     if graph.parameters.is_empty() {
         if let Some((name, _)) = bindings.iter().next() {
-            return Err(ParameterError::UnknownParameter {
-                name: name.to_string(),
-            });
+            return Err(unknown_parameter(name));
         }
         return Ok(ResolvedGraph {
             graph,
@@ -614,7 +637,9 @@ fn graph_to_api_json(graph: &ProcessingGraph) -> Result<serde_json::Value, Param
 }
 
 fn is_valid_name(name: &str) -> bool {
-    !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+    !name.is_empty()
+        && name.len() <= MAX_NAME_LENGTH
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
 /// Splits a JSON Pointer into its unescaped reference tokens.
@@ -646,7 +671,7 @@ fn check_limits(declarations: &[ParameterDeclaration]) -> Result<(), ParameterEr
         return Err(ParameterError::InvalidParameterDeclaration {
             name: declarations
                 .get(MAX_PARAMETERS)
-                .map_or_else(String::new, |d| d.name.clone()),
+                .map_or_else(String::new, |d| echoed_name(&d.name)),
             reason: format!("a processing graph declares at most {MAX_PARAMETERS} parameters"),
         });
     }
@@ -655,7 +680,7 @@ fn check_limits(declarations: &[ParameterDeclaration]) -> Result<(), ParameterEr
         .find(|d| d.targets.len() > MAX_TARGETS_PER_PARAMETER)
     {
         return Err(ParameterError::InvalidParameterDeclaration {
-            name: declaration.name.clone(),
+            name: echoed_name(&declaration.name),
             reason: format!("a parameter has at most {MAX_TARGETS_PER_PARAMETER} targets"),
         });
     }
@@ -673,15 +698,14 @@ fn validate_declarations(
 
     for declaration in declarations {
         let invalid = |reason: String| ParameterError::InvalidParameterDeclaration {
-            name: declaration.name.clone(),
+            name: echoed_name(&declaration.name),
             reason,
         };
 
         if !is_valid_name(&declaration.name) {
-            return Err(invalid(
-                "the name must be non-empty and consist of letters, digits and underscores"
-                    .to_string(),
-            ));
+            return Err(invalid(format!(
+                "the name must be non-empty, at most {MAX_NAME_LENGTH} bytes long and consist of letters, digits and underscores"
+            )));
         }
         if !names.insert(declaration.name.as_str()) {
             return Err(invalid("the name is declared more than once".to_string()));
@@ -1966,6 +1990,59 @@ mod tests {
         }
         // two graphs with equal bindings and one graph with two bindings are all different
         assert_eq!(ids.len(), cases.len());
+    }
+
+    /// Names come from requests without a limit, so error messages repeat only their start.
+    #[tokio::test]
+    async fn it_cuts_long_names_in_error_messages() {
+        let long = "a".repeat(10_000);
+        let cut = format!("{}…", "a".repeat(MAX_NAME_LENGTH));
+        // a multi-byte character across the limit is not split
+        let multi_byte = format!("a{}", "ä".repeat(100));
+        let multi_byte_cut = format!("a{}…", "ä".repeat((MAX_NAME_LENGTH - 1) / 2));
+
+        for (name, expected) in [
+            (long.as_str(), cut.as_str()),
+            (multi_byte.as_str(), multi_byte_cut.as_str()),
+            ("a-b", "a-b"),
+        ] {
+            let b =
+                Bindings::from_json_object([(name.to_string(), json!(1))].into_iter().collect());
+            for graph in [
+                raster_graph(json!([])),
+                raster_graph(all_raster_declarations()),
+            ] {
+                match bind(&graph, &b, BindMode::Full) {
+                    Err(ParameterError::UnknownParameter { name }) => assert_eq!(name, expected),
+                    other => panic!("expected an unknown parameter, got {other:?}"),
+                }
+                match resolve_layer_graph(graph, &b, ResolveFor::Query).await {
+                    Err(ParameterError::UnknownParameter { name }) => assert_eq!(name, expected),
+                    other => panic!("expected an unknown parameter, got {other:?}"),
+                }
+            }
+
+            let twice = format!("param.{name}=1&param.{name}=2");
+            match Bindings::from_query_string(&twice) {
+                Err(ParameterError::InvalidParameterValue { name, .. }) => {
+                    assert_eq!(name, expected);
+                }
+                other => panic!("expected a duplicate binding, got {other:?}"),
+            }
+        }
+
+        // a declaration may not have a longer name
+        let mut declaration = shift_declaration();
+        declaration["name"] = json!("a".repeat(MAX_NAME_LENGTH));
+        validate_parameters(&raster_graph(json!([declaration.clone()]))).unwrap();
+        declaration["name"] = json!(long);
+        match validate_parameters(&raster_graph(json!([declaration]))) {
+            Err(ParameterError::InvalidParameterDeclaration { name, reason }) => {
+                assert_eq!(name, cut);
+                assert!(reason.contains("at most 128 bytes"), "{reason}");
+            }
+            other => panic!("expected an invalid declaration, got {other:?}"),
+        }
     }
 
     /// An invalid declaration is a fault of the stored graph, which is reported before any fault

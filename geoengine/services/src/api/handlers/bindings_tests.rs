@@ -998,6 +998,55 @@ async fn it_requires_required_parameters_for_data(app_ctx: PostgresContext<NoTls
     assert_eq!(number_of_processing_graphs(&app_ctx).await, before);
 }
 
+/// Error messages repeat at most the first 128 bytes of the name of a binding, in the query string
+/// and in a body.
+#[ge_context::test]
+async fn it_cuts_long_names_of_bindings_in_errors(app_ctx: PostgresContext<NoTls>) {
+    let graphs = register_test_graphs(&app_ctx).await;
+    let long = "a".repeat(10_000);
+    let cut = format!("`{}…`", "a".repeat(128));
+
+    let uri = format!(
+        "/processingGraphs/{}/metadata?param.{long}=1",
+        graphs.raster
+    );
+    let (status, _, body) = get(&app_ctx, graphs.session_id, &uri).await;
+    let body = String::from_utf8_lossy(&body);
+    assert_eq!(status, 400, "{body}");
+    assert!(body.contains(&cut), "{body}");
+    assert!(body.len() < 1000, "{body}");
+
+    let req = test::TestRequest::post()
+        .uri(&format!("/datasetFromProcessingGraph/{}", graphs.raster))
+        .append_header((
+            header::AUTHORIZATION,
+            Bearer::new(graphs.session_id.to_string()),
+        ))
+        .set_json(json!({
+            "displayName": "long",
+            "description": null,
+            "query": {
+                "spatialBounds": {
+                    "upperLeftCoordinate": { "x": 0.0, "y": 52.0 },
+                    "lowerRightCoordinate": { "x": 52.0, "y": 0.0 }
+                },
+                "timeInterval": { "start": 1_396_310_400_000_i64, "end": 1_396_310_401_000_i64 }
+            },
+            "bindings": { long.clone(): 1 }
+        }));
+    let res = send_test_request(req, app_ctx.clone()).await;
+    let status = res.status();
+    let body = read_body_string(res).await;
+    assert_eq!(status, 400, "{body}");
+    assert_eq!(
+        json_body(body.as_bytes())["error"],
+        "UnknownParameter",
+        "{body}"
+    );
+    assert!(body.contains(&cut), "{body}");
+    assert!(body.len() < 1000, "{body}");
+}
+
 /// A string parameter that targets the data id of a source binds a dataset by its name. The bound
 /// dataset is loaded with the permissions of the requester: a user who can read the graph (or the
 /// layer) and its default dataset gets no data of a dataset that only another user can read, also
