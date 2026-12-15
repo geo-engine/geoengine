@@ -9,6 +9,7 @@ import {
 } from '@geoengine/api-client';
 import {UUID} from '../datasets/dataset.model';
 import {UserService} from '../user/user.service';
+import {Bindings, bindingsToQueryParameters} from './bindings';
 
 @Injectable({
     providedIn: 'root',
@@ -16,37 +17,49 @@ import {UserService} from '../user/user.service';
 export class ProcessingGraphsService {
     private sessionService = inject(UserService);
 
-    async getProcessingGraph(id: UUID): Promise<ProcessingGraph> {
+    /**
+     * The processing graph. With bindings, it is the bound graph: the values are written into it and the bound
+     * parameters are no longer declared, so it can be embedded into another graph.
+     */
+    async getProcessingGraph(id: UUID, bindings?: Bindings): Promise<ProcessingGraph> {
         const processingGraphsApi = await this.sessionService.api(ProcessingGraphsApi);
 
         return processingGraphsApi.loadProcessingGraphHandler({
             id,
+            bindings: bindingsToQueryParameters(bindings),
         });
     }
 
-    async getMetadata(id: UUID): Promise<TypedResultDescriptor> {
+    /** The result descriptor of the graph with the bindings, which can differ from the one of its defaults. */
+    async getMetadata(id: UUID, bindings?: Bindings): Promise<TypedResultDescriptor> {
         const processingGraphsApi = await this.sessionService.api(ProcessingGraphsApi);
 
         return processingGraphsApi.getProcessingGraphMetadataHandler({
             id,
+            bindings: bindingsToQueryParameters(bindings),
         });
     }
 
     async getFootprints(
         id: UUID,
-        query: Omit<GetProcessingGraphFootprintsHandlerRequest, 'id'>,
+        query: Omit<GetProcessingGraphFootprintsHandlerRequest, 'id' | 'bindings'>,
         signal?: AbortSignal,
+        bindings?: Bindings,
     ): Promise<RasterFootprints> {
         const processingGraphsApi = await this.sessionService.api(ProcessingGraphsApi);
 
-        return processingGraphsApi.getProcessingGraphFootprintsHandler({id, ...query}, {signal});
+        return processingGraphsApi.getProcessingGraphFootprintsHandler(
+            {id, ...query, bindings: bindingsToQueryParameters(bindings)},
+            {signal},
+        );
     }
 
-    async getProvenance(id: UUID): Promise<Array<ProvenanceEntry>> {
+    async getProvenance(id: UUID, bindings?: Bindings): Promise<Array<ProvenanceEntry>> {
         const processingGraphsApi = await this.sessionService.api(ProcessingGraphsApi);
 
         return processingGraphsApi.getProcessingGraphProvenanceHandler({
             id,
+            bindings: bindingsToQueryParameters(bindings),
         });
     }
 
@@ -54,11 +67,12 @@ export class ProcessingGraphsService {
      * Downloads a ZIP archive of the processing graph, its provenance and the output metadata.
      * Returns the archive together with the response headers, e.g., to derive the filename.
      */
-    async getMetadataZip(id: UUID): Promise<{blob: Blob; headers: Headers}> {
+    async getMetadataZip(id: UUID, bindings?: Bindings): Promise<{blob: Blob; headers: Headers}> {
         const processingGraphsApi = await this.sessionService.api(ProcessingGraphsApi);
 
         const response = await processingGraphsApi.getProcessingGraphAllMetadataZipHandlerRaw({
             id,
+            bindings: bindingsToQueryParameters(bindings),
         });
 
         return {blob: await response.value(), headers: response.raw.headers};

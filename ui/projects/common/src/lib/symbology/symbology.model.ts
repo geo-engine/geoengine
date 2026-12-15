@@ -25,6 +25,7 @@ import {Colorizer, LinearGradient, LogarithmicGradient, PaletteColorizer} from '
 import {LineIconStyle} from '../layer-icons/line-icon/line-icon.component';
 import {PointIconStyle} from '../layer-icons/point-icon/point-icon.component';
 import {PolygonIconStyle} from '../layer-icons/polygon-icon/polygon-icon.component';
+import {Bindings} from '../processing-graphs/bindings';
 import {SpatialReference} from '../spatial-references/spatial-reference.model';
 import {Time} from '../time/time.model';
 
@@ -60,6 +61,8 @@ export type VectorSymbologyDict = PointSymbologyDict | LineSymbologyDict | Polyg
 export interface SymbologyWorkflow<SymbologyType> {
     symbology: SymbologyType;
     workflowId: string;
+    /** Values for the parameters of the processing graph, which the metadata and statistics are computed with */
+    bindings?: Bindings;
 }
 
 // eslint-disable-next-line @typescript-eslint/no-empty-object-type

@@ -12,6 +12,7 @@ import {UUID} from '../../datasets/dataset.model';
 import {VegaChartData} from '../../plots/plot.model';
 import {PlotsService} from '../../plots/plots.service';
 import {statisticsFromPlotData} from '../../plots/statistics';
+import {Bindings} from '../../processing-graphs/bindings';
 import {ProcessingGraphsService} from '../../processing-graphs/processing-graphs.service';
 import {SymbologyQueryParams, MultiBandRasterColorizer} from '../symbology.model';
 
@@ -86,6 +87,8 @@ export class RasterMultibandSymbologyEditorComponent {
     private readonly plotsService = inject(PlotsService);
 
     readonly workflowId = input.required<UUID>();
+    /** Values for the parameters of the processing graph, which the statistics are computed with */
+    readonly bindings = input<Bindings>();
     readonly queryParams = input<SymbologyQueryParams>();
     readonly band1 = input.required<{
         name: string;
@@ -161,7 +164,7 @@ export class RasterMultibandSymbologyEditorComponent {
 
         this.isLoadingRasterStats.set(true);
         try {
-            const workflow = await this.processingGraphsService.getProcessingGraph(this.workflowId());
+            const workflow = await this.processingGraphsService.getProcessingGraph(this.workflowId(), this.bindings());
 
             if (workflow.type !== 'Raster') {
                 throw new Error('Expected a raster processing graph for multiband statistics.');

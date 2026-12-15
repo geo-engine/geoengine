@@ -19,6 +19,7 @@ import {
 import {UUID} from '../datasets/dataset.model';
 import {LayerMetadata, RasterLayerMetadata, VectorLayerMetadata} from '../layers/layer-metadata.model';
 import {Layer, RasterLayer, VectorLayer} from '../layers/layer.model';
+import {Bindings} from '../processing-graphs/bindings';
 import {ProcessingGraphsService} from '../processing-graphs/processing-graphs.service';
 import {RasterSymbology, VectorSymbology, VectorSymbologyDict} from '../symbology/symbology.model';
 import {UserService} from '../user/user.service';
@@ -59,13 +60,14 @@ export class LayersService {
         return processingGraph.id;
     }
 
-    async getProcessingGraphIdMetadata(processingGraphId: UUID): Promise<VectorLayerMetadata | RasterLayerMetadata> {
-        const processingGraphMetadataDict = await this.getProcessingGraphIdMetadataDict(processingGraphId);
+    /** The metadata of the graph with the bindings, which can differ from the one of its defaults. */
+    async getProcessingGraphIdMetadata(processingGraphId: UUID, bindings?: Bindings): Promise<VectorLayerMetadata | RasterLayerMetadata> {
+        const processingGraphMetadataDict = await this.getProcessingGraphIdMetadataDict(processingGraphId, bindings);
         return LayerMetadata.fromDict(processingGraphMetadataDict);
     }
 
-    async getProcessingGraphIdMetadataDict(processingGraphId: UUID): Promise<TypedResultDescriptor> {
-        return await this.processingGraphsService.getMetadata(processingGraphId);
+    async getProcessingGraphIdMetadataDict(processingGraphId: UUID, bindings?: Bindings): Promise<TypedResultDescriptor> {
+        return await this.processingGraphsService.getMetadata(processingGraphId, bindings);
     }
 
     /**

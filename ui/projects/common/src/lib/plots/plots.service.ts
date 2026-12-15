@@ -1,6 +1,7 @@
 import {Injectable, inject} from '@angular/core';
 import {BoundingBox2D, PlotsApi, WrappedPlotOutput} from '@geoengine/api-client';
 import {UUID} from '../datasets/dataset.model';
+import {Bindings, bindingsToQueryParameters} from '../processing-graphs/bindings';
 import {SpatialReference} from '../spatial-references/spatial-reference.model';
 import {Time} from '../time/time.model';
 import {UserService} from '../user/user.service';
@@ -20,6 +21,8 @@ export class PlotsService {
      * Otherwise, raster inputs are read at their native resolution.
      *
      * Aborting `signal` cancels the request, which also stops the computation in the backend.
+     *
+     * `bindings` are values for the parameters that the plot's processing graph declares.
      */
     async getPlot(
         id: UUID,
@@ -28,6 +31,7 @@ export class PlotsService {
         spatialResolution?: {x: number; y: number},
         crs?: SpatialReference,
         signal?: AbortSignal,
+        bindings?: Bindings,
     ): Promise<WrappedPlotOutput> {
         const plotApi = await this.sessionService.api(PlotsApi);
 
@@ -38,6 +42,7 @@ export class PlotsService {
                 spatialResolution: spatialResolution ? `${spatialResolution.x},${spatialResolution.y}` : undefined,
                 id,
                 crs: crs?.srsString,
+                bindings: bindingsToQueryParameters(bindings),
             },
             {signal},
         );
@@ -53,6 +58,7 @@ export class PlotsService {
         time: Time,
         crs?: SpatialReference,
         signal?: AbortSignal,
+        bindings?: Bindings,
     ): Promise<WrappedPlotOutput> {
         const plotApi = await this.sessionService.api(PlotsApi);
 
@@ -63,6 +69,7 @@ export class PlotsService {
                 provider,
                 layer,
                 crs: crs?.srsString,
+                bindings: bindingsToQueryParameters(bindings),
             },
             {signal},
         );

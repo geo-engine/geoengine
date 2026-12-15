@@ -475,7 +475,7 @@ export class VectorSymbologyEditorComponent {
     }
 
     protected async initializeAttributes(): Promise<void> {
-        await this.processingGraphsService.getMetadata(this.symbologyWorkflow().workflowId).then((metadata) => {
+        await this.processingGraphsService.getMetadata(this.symbologyWorkflow().workflowId, this.symbologyWorkflow().bindings).then((metadata) => {
             if (!(metadata.type === 'vector')) {
                 return;
             }

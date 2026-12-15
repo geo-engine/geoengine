@@ -15,6 +15,7 @@ export * from './lib/plots/plots.service';
 export * from './lib/util/services/random-color.service';
 export * from './lib/user/user.service';
 export * from './lib/processing-graphs/processing-graphs.service';
+export * from './lib/processing-graphs/bindings';
 
 // Components
 export * from './lib/colors/color-attribute-input/color-attribute-input.component';
