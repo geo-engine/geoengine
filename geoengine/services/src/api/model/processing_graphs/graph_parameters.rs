@@ -23,7 +23,8 @@ pub struct ProcessingGraphParameter {
     /// JSON Pointers (RFC 6901) into the processing graph as the API serializes it,
     /// e.g. `/operator/params/expression`.
     /// The value is written at each of them, and all of them must hold the same default value.
-    #[schema(min_items = 1, example = json!(["/operator/params/expression"]))]
+    /// A parameter has at most 64 targets.
+    #[schema(min_items = 1, max_items = 64, example = json!(["/operator/params/expression"]))]
     pub targets: Vec<String>,
     /// A short title for clients that render a control.
     #[serde(default, skip_serializing_if = "Option::is_none")]

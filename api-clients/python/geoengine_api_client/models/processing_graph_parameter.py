@@ -32,7 +32,7 @@ class ProcessingGraphParameter(BaseModel):
     """ # noqa: E501
     name: Annotated[str, Field(strict=True)] = Field(description="The name of the parameter, unique in the graph. It consists of letters, digits and underscores, so it is safe in a query string.", json_schema_extra={"examples": ["threshold"]})
     type: ProcessingGraphParameterType = Field(description="The type of the value. It decides how a value from a query string is parsed.")
-    targets: Annotated[List[StrictStr], Field(min_length=1)] = Field(description="JSON Pointers (RFC 6901) into the processing graph as the API serializes it, e.g. `/operator/params/expression`. The value is written at each of them, and all of them must hold the same default value.", json_schema_extra={"examples": [["/operator/params/expression"]]})
+    targets: Annotated[List[StrictStr], Field(min_length=1, max_length=64)] = Field(description="JSON Pointers (RFC 6901) into the processing graph as the API serializes it, e.g. `/operator/params/expression`. The value is written at each of them, and all of them must hold the same default value. A parameter has at most 64 targets.", json_schema_extra={"examples": [["/operator/params/expression"]]})
     title: Optional[StrictStr] = Field(default=None, description="A short title for clients that render a control.")
     description: Optional[StrictStr] = Field(default=None, description="A description for clients that render a control.")
     required: Optional[StrictBool] = Field(default=False, description="If `true`, a data query without a binding for this parameter fails.")

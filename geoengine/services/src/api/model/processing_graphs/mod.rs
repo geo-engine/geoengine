@@ -94,21 +94,27 @@ pub enum ProcessingGraph {
     Vector {
         operator: VectorOperator,
         /// The parameters of the graph. Each one names the paths in this graph that a binding sets.
+        /// A graph declares at most 64 parameters.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        #[schema(max_items = 64)]
         parameters: Vec<ProcessingGraphParameter>,
     },
     #[schema(title = "TypedRasterOperator")]
     Raster {
         operator: RasterOperator,
         /// The parameters of the graph. Each one names the paths in this graph that a binding sets.
+        /// A graph declares at most 64 parameters.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        #[schema(max_items = 64)]
         parameters: Vec<ProcessingGraphParameter>,
     },
     #[schema(title = "TypedPlotOperator")]
     Plot {
         operator: PlotOperator,
         /// The parameters of the graph. Each one names the paths in this graph that a binding sets.
+        /// A graph declares at most 64 parameters.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        #[schema(max_items = 64)]
         parameters: Vec<ProcessingGraphParameter>,
     },
 }

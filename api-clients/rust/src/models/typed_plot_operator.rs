@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 pub struct TypedPlotOperator {
     #[serde(rename = "operator")]
     pub operator: Box<models::PlotOperator>,
-    /// The parameters of the graph. Each one names the paths in this graph that a binding sets.
+    /// The parameters of the graph. Each one names the paths in this graph that a binding sets. A graph declares at most 64 parameters.
     #[serde(rename = "parameters", skip_serializing_if = "Option::is_none")]
     pub parameters: Option<Vec<models::ProcessingGraphParameter>>,
     #[serde(rename = "type")]

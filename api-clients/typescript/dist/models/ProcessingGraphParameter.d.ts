@@ -34,6 +34,7 @@ export interface ProcessingGraphParameter {
      * JSON Pointers (RFC 6901) into the processing graph as the API serializes it,
      * e.g. `/operator/params/expression`.
      * The value is written at each of them, and all of them must hold the same default value.
+     * A parameter has at most 64 targets.
      */
     targets: Array<string>;
     /**

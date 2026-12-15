@@ -12985,7 +12985,8 @@
                 "items": {
                   "$ref": "#/components/schemas/ProcessingGraphParameter"
                 },
-                "description": "The parameters of the graph. Each one names the paths in this graph that a binding sets."
+                "description": "The parameters of the graph. Each one names the paths in this graph that a binding sets.\nA graph declares at most 64 parameters.",
+                "maxItems": 64
               },
               "type": {
                 "type": "string",
@@ -13011,7 +13012,8 @@
                 "items": {
                   "$ref": "#/components/schemas/ProcessingGraphParameter"
                 },
-                "description": "The parameters of the graph. Each one names the paths in this graph that a binding sets."
+                "description": "The parameters of the graph. Each one names the paths in this graph that a binding sets.\nA graph declares at most 64 parameters.",
+                "maxItems": 64
               },
               "type": {
                 "type": "string",
@@ -13037,7 +13039,8 @@
                 "items": {
                   "$ref": "#/components/schemas/ProcessingGraphParameter"
                 },
-                "description": "The parameters of the graph. Each one names the paths in this graph that a binding sets."
+                "description": "The parameters of the graph. Each one names the paths in this graph that a binding sets.\nA graph declares at most 64 parameters.",
+                "maxItems": 64
               },
               "type": {
                 "type": "string",
@@ -13078,10 +13081,11 @@
             "items": {
               "type": "string"
             },
-            "description": "JSON Pointers (RFC 6901) into the processing graph as the API serializes it,\ne.g. `/operator/params/expression`.\nThe value is written at each of them, and all of them must hold the same default value.",
+            "description": "JSON Pointers (RFC 6901) into the processing graph as the API serializes it,\ne.g. `/operator/params/expression`.\nThe value is written at each of them, and all of them must hold the same default value.\nA parameter has at most 64 targets.",
             "example": [
               "/operator/params/expression"
             ],
+            "maxItems": 64,
             "minItems": 1
           },
           "title": {

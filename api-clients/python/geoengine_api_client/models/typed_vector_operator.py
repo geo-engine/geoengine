@@ -19,6 +19,7 @@ import json
 
 from pydantic import BaseModel, ConfigDict, Field, StrictStr, field_validator
 from typing import Any, ClassVar, Dict, List, Optional
+from typing_extensions import Annotated
 from geoengine_api_client.models.processing_graph_parameter import ProcessingGraphParameter
 from geoengine_api_client.models.vector_operator import VectorOperator
 from typing import Optional, Set
@@ -30,7 +31,7 @@ class TypedVectorOperator(BaseModel):
     TypedVectorOperator
     """ # noqa: E501
     operator: VectorOperator
-    parameters: Optional[List[ProcessingGraphParameter]] = Field(default=None, description="The parameters of the graph. Each one names the paths in this graph that a binding sets.")
+    parameters: Optional[Annotated[List[ProcessingGraphParameter], Field(max_length=64)]] = Field(default=None, description="The parameters of the graph. Each one names the paths in this graph that a binding sets. A graph declares at most 64 parameters.")
     type: StrictStr
     __properties: ClassVar[List[str]] = ["operator", "parameters", "type"]
 

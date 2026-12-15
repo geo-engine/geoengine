@@ -19,7 +19,7 @@ pub struct ProcessingGraphParameter {
     /// The type of the value. It decides how a value from a query string is parsed.
     #[serde(rename = "type")]
     pub r#type: models::ProcessingGraphParameterType,
-    /// JSON Pointers (RFC 6901) into the processing graph as the API serializes it, e.g. `/operator/params/expression`. The value is written at each of them, and all of them must hold the same default value.
+    /// JSON Pointers (RFC 6901) into the processing graph as the API serializes it, e.g. `/operator/params/expression`. The value is written at each of them, and all of them must hold the same default value. A parameter has at most 64 targets.
     #[serde(rename = "targets")]
     pub targets: Vec<String>,
     /// A short title for clients that render a control.
