@@ -1,22 +1,20 @@
 import {A11yModule} from '@angular/cdk/a11y';
 import {ChangeDetectionStrategy, Component, DestroyRef, computed, effect, inject, linkedSignal, resource, untracked} from '@angular/core';
+import {MatButtonModule} from '@angular/material/button';
 import {MatCalendarView, MatDatepicker, MatDatepickerInputEvent, MatDatepickerModule} from '@angular/material/datepicker';
 import {MatFormFieldModule} from '@angular/material/form-field';
+import {MatIconModule} from '@angular/material/icon';
+import {MatInputModule} from '@angular/material/input';
 import {MatListModule} from '@angular/material/list';
 import {MatProgressBarModule} from '@angular/material/progress-bar';
 import {MatProgressSpinnerModule} from '@angular/material/progress-spinner';
 import {MatSelectModule} from '@angular/material/select';
 import {MatSlideToggleModule} from '@angular/material/slide-toggle';
+import {MatTooltipModule} from '@angular/material/tooltip';
 import {TimeStepFootprintStatus} from '@geoengine/api-client';
 import {LayersService, RasterColorizer, RasterLayer, RasterLayerMetadata, RasterSymbology, Time} from '@geoengine/common';
-import {
-    CoreModule,
-    FootprintCalendarHeaderComponent,
-    FootprintsService,
-    ProjectService,
-    RasterLegendViewComponent,
-    stepContains,
-} from '@geoengine/core';
+import {FootprintCalendarHeaderComponent, FootprintsService, RasterLegendComponent, stepContains} from '@geoengine/core';
+import {MapStateService} from '../map-state.service';
 import {DataSourceNavigationComponent} from './data-source-navigation.component';
 import {formatDate} from './format-date';
 import {EOdysseyLayerService} from './layers.service';
@@ -44,13 +42,13 @@ const STRIP_DATES = 15;
             <h2 id="data-source-heading">Data Source</h2>
             @if (eodysseyLayerService.catalogueLoading()) {
                 <div class="catalogue-loading" role="status">
-                    <mat-spinner diameter="24" aria-label="Loading data sources"></mat-spinner>
+                    <mat-spinner diameter="24" aria-label="Loading data sources" />
                     <span>Loading data sources…</span>
                 </div>
             }
-            <geoengine-data-source-navigation></geoengine-data-source-navigation>
+            <geoengine-data-source-navigation />
         </section>
-        <mat-divider></mat-divider>
+        <mat-divider />
 
         @if (eodysseyLayerService.currentVariants().length > 1) {
             <section class="panel-section" aria-labelledby="region-heading">
@@ -92,7 +90,7 @@ const STRIP_DATES = 15;
                     <p class="catalogue-message" role="status">Map-center selection is unavailable for this source.</p>
                 }
             </section>
-            <mat-divider></mat-divider>
+            <mat-divider />
         }
 
         <section class="panel-section time-selection" aria-labelledby="time-heading">
@@ -118,7 +116,7 @@ const STRIP_DATES = 15;
                     (yearSelected)="selectCoarseUnit($event, 'multi-year', picker)"
                     [dateClass]="footprintsService.dateClass"
                     [calendarHeaderComponent]="footprintCalendarHeader"
-                ></mat-datepicker>
+                />
             </div>
             @if (strip(); as ticks) {
                 <!-- the strip keeps its place while dates load, so the panel below it does not move -->
@@ -130,11 +128,11 @@ const STRIP_DATES = 15;
                         aria-label="Dates around the selected date"
                         [attr.aria-busy]="footprintsService.isLoading()"
                     >
-                        @for (tick of ticks; track tick.start; let index = $index) {
+                        @for (tick of ticks; track tick.start) {
                             <!-- one bar is in the tab order, the arrow keys go to the others -->
                             <button
                                 type="button"
-                                [attr.tabindex]="index === stripTabIndex() ? 0 : -1"
+                                [attr.tabindex]="$index === stripTabIndex() ? 0 : -1"
                                 (keydown.arrowleft)="focusTick($event, -1)"
                                 (keydown.arrowright)="focusTick($event, 1)"
                                 class="tick"
@@ -148,7 +146,7 @@ const STRIP_DATES = 15;
                             ></button>
                         }
                         @if (footprintsService.isLoading()) {
-                            <mat-progress-bar class="strip-loading" mode="query" aria-label="Loading the dates"></mat-progress-bar>
+                            <mat-progress-bar class="strip-loading" mode="query" aria-label="Loading the dates" />
                         }
                     </div>
                     <!-- why the map shows nothing, and the way out, is told on the map, see MainComponent.mapNotice -->
@@ -177,7 +175,7 @@ const STRIP_DATES = 15;
                 </div>
             }
         </section>
-        <mat-divider></mat-divider>
+        <mat-divider />
         <section class="panel-section" aria-labelledby="availability-heading">
             <div class="availability-heading">
                 <h2 id="availability-heading">Data availability</h2>
@@ -205,13 +203,13 @@ const STRIP_DATES = 15;
                 }
             }
         </section>
-        <mat-divider></mat-divider>
+        <mat-divider />
 
         <section class="panel-section" aria-labelledby="presets-heading">
             <h2 id="presets-heading">Visualization</h2>
             @if (eodysseyLayerService.catalogueLoading() || eodysseyLayerService.variantLoading()) {
                 <div class="catalogue-loading" role="status">
-                    <mat-spinner diameter="24" aria-label="Loading visualization presets"></mat-spinner>
+                    <mat-spinner diameter="24" aria-label="Loading visualization presets" />
                     <span>Loading visualization presets…</span>
                 </div>
             }
@@ -264,16 +262,16 @@ const STRIP_DATES = 15;
 
         <!-- last, because a legend can be long -->
         @if (isLegendVisible()) {
-            <mat-divider></mat-divider>
+            <mat-divider />
             <section class="panel-section legend" aria-labelledby="legend-heading">
                 <h2 id="legend-heading">Legend</h2>
                 @if (legendLayer.isLoading()) {
-                    <mat-progress-spinner mode="indeterminate" diameter="32"></mat-progress-spinner>
+                    <mat-progress-spinner mode="indeterminate" diameter="32" />
                 } @else if (legendLayer.status() === 'error') {
                     <span class="legend-error">Failed to load legend</span>
                 } @else if (legend(); as legend) {
                     <span class="legend-layer-name" [matTooltip]="legend.layer.name">{{ legend.layer.name }}</span>
-                    <geoengine-raster-legend-view [layer]="legend.layer" [metadata]="legend.metadata"></geoengine-raster-legend-view>
+                    <geoengine-raster-legend [layer]="legend.layer" [metadata]="legend.metadata" />
                 }
             </section>
         }
@@ -287,7 +285,7 @@ const STRIP_DATES = 15;
                 display: block;
                 min-width: 0;
                 padding: 1rem 0.5rem;
-                color: var(--geoengine-foreground-text-color);
+                color: var(--mat-sys-on-surface);
 
                 --mat-button-outlined-label-text-tracking: normal;
             }
@@ -326,18 +324,18 @@ const STRIP_DATES = 15;
                 margin: 0;
                 font-size: $text2;
                 line-height: 1.5;
-                color: var(--geoengine-foreground-secondary-text-color);
+                color: var(--mat-sys-on-surface-variant);
             }
 
             .stripe-swatch {
                 flex: none;
                 width: 0.9rem;
                 height: 0.9rem;
-                border: 1px solid var(--geoengine-accent-color);
+                border: 1px solid var(--mat-sys-tertiary);
                 background: repeating-linear-gradient(
                     45deg,
-                    var(--geoengine-accent-color) 0 2px,
-                    var(--geoengine-faded-accent-color) 2px 5px
+                    var(--mat-sys-tertiary) 0 2px,
+                    color-mix(in srgb, var(--mat-sys-tertiary) 32%, transparent) 2px 5px
                 );
             }
 
@@ -345,7 +343,7 @@ const STRIP_DATES = 15;
             .stripe-swatch.light-swatch {
                 background: repeating-linear-gradient(
                     45deg,
-                    color-mix(in srgb, var(--geoengine-accent-color) 85%, transparent) 0 2px,
+                    color-mix(in srgb, var(--mat-sys-tertiary) 85%, transparent) 0 2px,
                     transparent 2px 5px
                 );
             }
@@ -381,17 +379,17 @@ const STRIP_DATES = 15;
                 box-sizing: border-box;
                 width: 0.8rem;
                 height: 0.8rem;
-                border: 2px solid var(--geoengine-foreground-secondary-text-color);
+                border: 2px solid var(--mat-sys-on-surface-variant);
                 border-radius: 50%;
 
                 &.status-full {
-                    border-color: var(--geoengine-primary-color);
-                    background: var(--geoengine-primary-color);
+                    border-color: var(--mat-sys-primary);
+                    background: var(--mat-sys-primary);
                 }
 
                 &.status-part {
-                    border-color: var(--geoengine-primary-color);
-                    background: linear-gradient(90deg, var(--geoengine-primary-color) 50%, transparent 50%);
+                    border-color: var(--mat-sys-primary);
+                    background: linear-gradient(90deg, var(--mat-sys-primary) 50%, transparent 50%);
                 }
 
                 &.status-unknown {
@@ -411,7 +409,7 @@ const STRIP_DATES = 15;
                 height: 2.75rem;
                 padding: 0.5rem;
                 border-radius: 0.5rem;
-                background: color-mix(in srgb, var(--geoengine-primary-color) 7%, var(--geoengine-card-background-color));
+                background: color-mix(in srgb, var(--mat-sys-primary) 7%, var(--mat-sys-surface));
             }
 
             // the bar of a date: tall with scenes, short without, faint where the layer cannot tell
@@ -432,30 +430,30 @@ const STRIP_DATES = 15;
                     height: 25%;
                     min-height: 0.25rem;
                     border-radius: 0.25rem;
-                    background: color-mix(in srgb, var(--geoengine-primary-color) 30%, transparent);
+                    background: color-mix(in srgb, var(--mat-sys-primary) 30%, transparent);
                 }
 
                 &.tick-data::after {
                     height: 100%;
-                    background: var(--geoengine-primary-color);
+                    background: var(--mat-sys-primary);
                 }
 
                 &.tick-unknown::after {
-                    background: color-mix(in srgb, var(--geoengine-primary-color) 12%, transparent);
+                    background: color-mix(in srgb, var(--mat-sys-primary) 12%, transparent);
                 }
 
                 // rings around the bar that take no space, so they lie evenly around it
                 &:hover {
-                    outline: 2px solid color-mix(in srgb, var(--geoengine-primary-color) 35%, transparent);
+                    outline: 2px solid color-mix(in srgb, var(--mat-sys-primary) 35%, transparent);
                     outline-offset: 2px;
                 }
 
                 // the selected date: a white box with a dark ring, clear also among tall bars
                 &.tick-selected {
-                    background: var(--geoengine-card-background-color);
-                    outline: 2px solid var(--geoengine-foreground-text-color);
+                    background: var(--mat-sys-surface);
+                    outline: 2px solid var(--mat-sys-on-surface);
                     outline-offset: 2px;
-                    box-shadow: 0 0 0 2px var(--geoengine-card-background-color);
+                    box-shadow: 0 0 0 2px var(--mat-sys-surface);
                 }
             }
 
@@ -475,7 +473,7 @@ const STRIP_DATES = 15;
             }
 
             .catalogue-error {
-                color: var(--geoengine-warn-color);
+                color: var(--mat-sys-error);
             }
 
             .catalogue-loading {
@@ -484,7 +482,7 @@ const STRIP_DATES = 15;
                 gap: 0.75rem;
                 padding: 0.25rem 0;
                 font-size: $text2;
-                color: var(--geoengine-foreground-secondary-text-color);
+                color: var(--mat-sys-on-surface-variant);
             }
 
             // one row where the panel is wide enough for both, else the button below the select
@@ -515,9 +513,9 @@ const STRIP_DATES = 15;
                 white-space: nowrap;
 
                 &:not(:disabled) {
-                    color: var(--geoengine-primary-color);
-                    border-color: var(--geoengine-primary-color);
-                    background-color: color-mix(in srgb, var(--geoengine-primary-color) 6%, var(--geoengine-card-background-color));
+                    color: var(--mat-sys-primary);
+                    border-color: var(--mat-sys-primary);
+                    background-color: color-mix(in srgb, var(--mat-sys-primary) 6%, var(--mat-sys-surface));
                 }
             }
 
@@ -612,14 +610,14 @@ const STRIP_DATES = 15;
 
                     // no image: nothing on the map
                     &.preset-none {
-                        border: 1px dashed var(--geoengine-foreground-secondary-text-color);
+                        border: 1px dashed var(--mat-sys-on-surface-variant);
 
                         ::ng-deep .mdc-list-item__content {
                             align-self: center;
                         }
 
                         [matListItemTitle] {
-                            color: var(--geoengine-foreground-text-color);
+                            color: var(--mat-sys-on-surface);
                             text-shadow: none;
                         }
                     }
@@ -628,7 +626,7 @@ const STRIP_DATES = 15;
                     &.preset-active {
                         border-style: solid;
                         border-color: white;
-                        box-shadow: 0 0 0 3px var(--geoengine-primary-color);
+                        box-shadow: 0 0 0 3px var(--mat-sys-primary);
 
                         [matListItemTitle] {
                             font-weight: 600;
@@ -650,7 +648,7 @@ const STRIP_DATES = 15;
                 margin: 0;
                 border: 2px solid white;
                 border-radius: 50%;
-                background-color: var(--geoengine-primary-color);
+                background-color: var(--mat-sys-primary);
                 color: white;
                 pointer-events: none;
 
@@ -668,7 +666,7 @@ const STRIP_DATES = 15;
                     display: block;
                     line-height: 1.5;
                     font-size: $text2;
-                    color: var(--geoengine-foreground-secondary-text-color);
+                    color: var(--mat-sys-on-surface-variant);
                     white-space: nowrap;
                     overflow: hidden;
                     text-overflow: ellipsis;
@@ -676,7 +674,7 @@ const STRIP_DATES = 15;
 
                 .legend-error {
                     font-size: $text2;
-                    color: var(--geoengine-warn-color);
+                    color: var(--mat-sys-error);
                 }
 
                 mat-progress-spinner {
@@ -687,20 +685,23 @@ const STRIP_DATES = 15;
     ],
     imports: [
         A11yModule,
-        CoreModule,
+        MatButtonModule,
         MatDatepickerModule,
         MatFormFieldModule,
+        MatIconModule,
+        MatInputModule,
         MatListModule,
         MatSelectModule,
         MatProgressBarModule,
         MatProgressSpinnerModule,
         MatSlideToggleModule,
-        RasterLegendViewComponent,
+        MatTooltipModule,
+        RasterLegendComponent,
         DataSourceNavigationComponent,
     ],
 })
 export class LayersComponent {
-    readonly projectService = inject(ProjectService);
+    readonly mapState = inject(MapStateService);
     readonly eodysseyLayerService = inject(EOdysseyLayerService);
     readonly footprintsService = inject(FootprintsService);
     readonly footprintCalendarHeader = FootprintCalendarHeaderComponent;
@@ -859,7 +860,7 @@ export class LayersComponent {
                 if (!pending.silently) {
                     this.eodysseyLayerService.dateMoved.set({from: time, to: outside.step.time.start, direction: outside.direction});
                 }
-                void this.projectService.setTime(new Time(outside.step.time.start));
+                this.mapState.setTime(new Time(outside.step.time.start));
             });
         });
     }
@@ -876,12 +877,12 @@ export class LayersComponent {
         this.shown.set(presetKey ? 'preset' : 'none');
     }
 
-    async timeForward(): Promise<void> {
-        await this.stepTime(1);
+    timeForward(): void {
+        this.stepTime(1);
     }
 
-    async timeBackwards(): Promise<void> {
-        await this.stepTime(-1);
+    timeBackwards(): void {
+        this.stepTime(-1);
     }
 
     /**
@@ -928,9 +929,9 @@ export class LayersComponent {
         return {time: stepped, label: direction === 1 ? `${amount} on` : `${amount} back`};
     }
 
-    private async stepTime(direction: 1 | -1): Promise<void> {
+    private stepTime(direction: 1 | -1): void {
         const jump = this.jump(direction);
-        if (jump?.time) await this.projectService.setTime(jump.time);
+        if (jump?.time) this.mapState.setTime(jump.time);
     }
 
     /** Moves the focus to the next bar of the strip in `direction`, as in a toolbar. */
@@ -943,24 +944,24 @@ export class LayersComponent {
         }
     }
 
-    async selectTime(start: number): Promise<void> {
-        await this.projectService.setTime(new Time(start));
+    selectTime(start: number): void {
+        this.mapState.setTime(new Time(start));
     }
 
-    async setDate(event: MatDatepickerInputEvent<Date>): Promise<void> {
+    setDate(event: MatDatepickerInputEvent<Date>): void {
         if (!event?.value) return;
-        await this.setCalendarDate(event.value);
+        this.setCalendarDate(event.value);
     }
 
     /** A month (or year) is the time step, so picking one selects it. Else the calendar goes on to the days. */
-    async selectCoarseUnit(date: Date, view: MatCalendarView, picker: MatDatepicker<Date>): Promise<void> {
+    selectCoarseUnit(date: Date, view: MatCalendarView, picker: MatDatepicker<Date>): void {
         if (this.footprintsService.calendarStartView() !== view) return;
         picker.close();
-        await this.setCalendarDate(date);
+        this.setCalendarDate(date);
     }
 
-    private async setCalendarDate(date: Date): Promise<void> {
+    private setCalendarDate(date: Date): void {
         const utcDate = new Date(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()));
-        await this.projectService.setTime(new Time(utcDate));
+        this.mapState.setTime(new Time(utcDate));
     }
 }

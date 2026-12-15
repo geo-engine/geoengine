@@ -187,6 +187,40 @@ jobs:
       - name: SQLFluff
         run: just backend lint-sql
 
+  # Checks the dependencies with cargo-deny (`geoengine/deny.toml`). It only reads the manifests and the lock file, so
+  # it builds nothing.
+  geoengine-dependencies:
+    name: "geoengine / dependencies"
+    needs: changes
+    if: ${{ needs.changes.outputs.backend == 'true' }}
+
+    runs-on: ubuntu-26.04
+    container: quay.io/geoengine/devcontainer:latest
+
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+      - name: Init rustup toolchain
+        working-directory: geoengine
+        run: rustup toolchain install
+      - name: Install cargo-deny
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deny
+      # licenses, sources and bans only change with the dependencies of the pull request
+      - name: Check licenses, sources, bans
+        run: just backend lint-deny licenses sources bans
+      # a new advisory appears without any change of the pull request, so it must not block unrelated pull requests;
+      # the daily `security-audit` workflow fails for it instead
+      - name: Check security advisories
+        # run even if the check above failed, to report both
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        run: just backend lint-deny advisories
+
   # Builds the debug binaries once and shares them with the jobs that only run them (OGC validation, Python,
   # generated code). Always runs, since the generated code is checked on every pull request.
   geoengine-build:
@@ -478,11 +512,23 @@ jobs:
           # Add the workspace to safe.directory to bypass the ownership check
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
       - name: Install
-        run: just www install
+        run: just www install --with-deps
       - name: Check formatting and lints
         run: just www lint
       - name: Build
         run: just www build
+      - name: Compare screenshots
+        run: just www test
+      - name: Upload screenshot report
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: www-screenshot-report-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            www/playwright-report/
+            www/test-results/
+          retention-days: 7
+          if-no-files-found: ignore
       - name: Idempotency check
         run: just common check-no-changes-in-git-repo
 
@@ -647,6 +693,9 @@ jobs:
     runs-on: ubuntu-26.04
     container: quay.io/geoengine/devcontainer:latest
 
+    outputs:
+      coverage-artifact-id: ${{ steps.upload-coverage-artifact.outputs.artifact-id }}
+
     permissions:
       contents: read
 
@@ -658,13 +707,26 @@ jobs:
       - name: Install Dependencies
         run: just ui install --with-deps
       - run: just ui test --ci
-      # TODO: coverage for UI tests
       - name: Download binaries
         uses: ./.github/actions/download-geoengine-binaries
         with:
           artifact-id: ${{ needs.geoengine-build.outputs.binaries-artifact-id }}
       - name: Start PostgreSQL
         run: service postgresql start
+      - name: Test against a backend
+        run: just ui test-integration --prebuilt
+      # one report of the unit and integration tests of all projects, since Coveralls only sums up the hits of a source
+      # file within one report; the paths become relative to the repository
+      - name: Combine coverage reports
+        run: cat ui/coverage/*/lcov.info | sed 's|^SF:|SF:ui/|' > ui/lcov.info
+      - id: upload-coverage-artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: lcov-report-ui-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ui/lcov.info
+          compression-level: 9
+          retention-days: 3
+          if-no-files-found: error
       - name: Start backend for screenshots
         id: screenshot-backend
         run: just ui screenshot-backend --prebuilt
@@ -741,9 +803,12 @@ jobs:
     needs:
       - geoengine-test
       - python
+      - ui-test
 
-    # the coverage is only complete if both test jobs ran
-    if: ${{ always() && needs.geoengine-test.result == 'success' && needs.python.result == 'success' }}
+    # the coverage is only complete if all test jobs ran
+    if: >-
+      ${{ always() && needs.geoengine-test.result == 'success' && needs.python.result == 'success'
+      && needs.ui-test.result == 'success' }}
 
     runs-on: ubuntu-26.04
 
@@ -763,6 +828,11 @@ jobs:
         with:
           artifact-ids: ${{ needs.python.outputs.coverage-artifact-id }}
           path: python/
+      - name: Download UI Coverage Report
+        uses: actions/download-artifact@v8
+        with:
+          artifact-ids: ${{ needs.ui-test.outputs.coverage-artifact-id }}
+          path: ui/
       - name: Modify lcov paths
         run: |
           sed -i 's|/github/workspace/geoengine/||g' geoengine/lcov.info
@@ -783,6 +853,7 @@ jobs:
       - light-gate
       - geoengine-test
       - geoengine-lint
+      - geoengine-dependencies
       - geoengine-build
       - geoengine-build-release
       - geoengine-ogc-validation

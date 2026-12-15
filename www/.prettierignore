@@ -7,3 +7,7 @@ node_modules/
 # Ignore build outputs (optional but recommended)
 dist/
 build/
+
+# Playwright output
+test-results/
+playwright-report/

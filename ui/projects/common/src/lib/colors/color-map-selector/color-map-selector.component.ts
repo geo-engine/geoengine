@@ -1,35 +1,29 @@
-import {NgClass, KeyValuePipe} from '@angular/common';
-import {
-    ChangeDetectionStrategy,
-    ChangeDetectorRef,
-    Component,
-    OnChanges,
-    OnDestroy,
-    OnInit,
-    SimpleChanges,
-    inject,
-    input,
-    output,
-} from '@angular/core';
-import {FormControl, FormGroup, NonNullableFormBuilder, Validators, FormsModule, ReactiveFormsModule} from '@angular/forms';
+import {KeyValuePipe} from '@angular/common';
+import {ChangeDetectionStrategy, Component, computed, effect, input, output, signal, untracked} from '@angular/core';
+import {form, FormField, required, validate} from '@angular/forms/signals';
 import {MatOption} from '@angular/material/autocomplete';
 import {MatCheckbox} from '@angular/material/checkbox';
 import {MatFormField, MatLabel, MatInput, MatHint} from '@angular/material/input';
 import {MatSelect} from '@angular/material/select';
 import {MatSlider, MatSliderThumb} from '@angular/material/slider';
-import {Subscription} from 'rxjs';
 import {FxLayoutDirective, FxLayoutAlignDirective, FxFlexDirective} from '../../util/directives/flexbox-legacy.directive';
-import {geoengineValidators} from '../../util/form.validators';
 import {ColorBreakpointsCssGradientPipe, RgbaArrayCssGradientPipe} from '../../util/pipes/color-gradients.pipe';
 import {Color, RgbaTuple} from '../color';
 import {ColorBreakpoint} from '../color-breakpoint.model';
 import {ALL_COLORMAPS} from '../colormaps/colormaps';
 
-interface ColorMapSelectorForm {
-    bounds: FormGroup<{min: FormControl<number>; max: FormControl<number>}>;
-    colorMap: FormControl<Array<RgbaTuple>>;
-    colorMapSteps: FormControl<number>;
-    colorMapReverseColors: FormControl<boolean>;
+interface ColorMapSelectorModel {
+    bounds: {min: number | null; max: number | null};
+    colorMap: Array<RgbaTuple>;
+    colorMapSteps: number;
+    colorMapReverseColors: boolean;
+}
+
+interface ColorMapConfig {
+    bounds: {min: number; max: number};
+    colorMap: Array<RgbaTuple>;
+    colorMapSteps: number;
+    colorMapReverseColors: boolean;
 }
 
 /**
@@ -41,16 +35,14 @@ interface ColorMapSelectorForm {
     styleUrls: ['color-map-selector.component.scss'],
     changeDetection: ChangeDetectionStrategy.OnPush,
     imports: [
-        FormsModule,
+        FormField,
         FxLayoutDirective,
-        ReactiveFormsModule,
         FxLayoutAlignDirective,
         MatFormField,
         FxFlexDirective,
         MatLabel,
         MatInput,
         MatHint,
-        NgClass,
         MatSelect,
         MatOption,
         MatCheckbox,
@@ -61,19 +53,11 @@ interface ColorMapSelectorForm {
         RgbaArrayCssGradientPipe,
     ],
 })
-export class ColorMapSelectorComponent implements OnInit, OnDestroy, OnChanges {
-    protected readonly changeDetectorRef = inject(ChangeDetectorRef);
-    protected readonly formBuilder = inject(NonNullableFormBuilder);
-
+export class ColorMapSelectorComponent {
     /**
      * Emmits colorizer breakpoint arrays
      */
     readonly breakpointsChange = output<Array<ColorBreakpoint>>();
-
-    /**
-     * Informs parent to enable "Apply Changes" button
-     */
-    readonly changesToForm = output<void>();
 
     /**
      * Number of breakpoints used in the ColorizerData.
@@ -97,149 +81,72 @@ export class ColorMapSelectorComponent implements OnInit, OnDestroy, OnChanges {
 
     readonly scale = input<'linear' | 'logarithmic'>('linear');
 
-    /**
-     * Sends the min value selected in the ui.
-     */
-    readonly minValueChange = output<number>();
-
-    /**
-     * Sends the max value selected in the ui.
-     */
-    readonly maxValueChange = output<number>();
-
     readonly colorMaps = ALL_COLORMAPS;
 
-    /**
-     * The form control used in the template.
-     */
-    form: FormGroup<ColorMapSelectorForm>;
+    readonly model = signal<ColorMapSelectorModel>({
+        bounds: {min: 0, max: 1},
+        colorMap: Object.values(this.colorMaps)[0],
+        colorMapSteps: this.defaultNumberOfSteps(),
+        colorMapReverseColors: false,
+    });
+    readonly form = form(this.model, (path) => {
+        required(path.bounds.min, {message: 'Specify a minimum and a maximum.'});
+        required(path.bounds.max, {message: 'Specify a minimum and a maximum.'});
+        validate(path.bounds.min, (ctx) => {
+            const minimum = ctx.value();
+            return this.scale() === 'logarithmic' && minimum !== null && minimum <= 0
+                ? {kind: 'valueNotLarger', message: 'Must be positive for logarithmic gradient.'}
+                : null;
+        });
+        validate(path.bounds.max, (ctx) => {
+            const minimum = ctx.valueOf(path.bounds.min);
+            const maximum = ctx.value();
+            return minimum !== null && maximum !== null && minimum >= maximum
+                ? {kind: 'minOverMax', message: 'The maximum must be greater than the minimum.'}
+                : null;
+        });
+        required(path.colorMap);
+    });
 
     /**
-     * The local (work-in-progress) Colorizer.
+     * The local (work-in-progress) Colorizer, `undefined` for an invalid configuration.
      */
-    breakpoints?: Array<ColorBreakpoint>;
+    readonly breakpoints = computed((): Array<ColorBreakpoint> | undefined => {
+        const config = this.validConfig();
+        return config ? this.createBreakpoints(config) : undefined;
+    });
 
-    protected subscriptions: Array<Subscription> = [];
+    /** The configuration of the form, `undefined` if it is invalid */
+    private readonly validConfig = computed((): ColorMapConfig | undefined => {
+        const {colorMap, colorMapSteps, colorMapReverseColors, bounds} = this.model();
+        const {min, max} = bounds;
 
-    protected readonly largerThanZeroValidator = geoengineValidators.largerThan(0);
+        if (!colorMap || min === null || max === null) return undefined;
+        if (colorMapSteps > this.maxColormapSteps()) return undefined;
+        if (min >= max) return undefined;
+        if (this.scale() === 'logarithmic' && min <= 0) return undefined;
+
+        return {colorMap, colorMapSteps, colorMapReverseColors, bounds: {min, max}};
+    });
 
     constructor() {
-        const formBuilder = this.formBuilder;
-
-        const initialColorMapName = Object.keys(this.colorMaps)[0];
-
-        this.form = formBuilder.group({
-            bounds: formBuilder.group(
-                {
-                    min: formBuilder.control(0),
-                    max: formBuilder.control(1),
-                },
-                {
-                    validators: [geoengineValidators.minAndMax('min', 'max', {checkBothExist: true, mustNotEqual: true})],
-                },
-            ),
-            colorMap: formBuilder.control(this.colorMaps[initialColorMapName], [Validators.required]),
-            colorMapSteps: formBuilder.control(this.defaultNumberOfSteps(), [Validators.required, Validators.min(2)]),
-            colorMapReverseColors: formBuilder.control(false),
-        });
-
-        this.breakpoints = this.createBreakpoints();
-
-        this.updateOnScaleChange();
-    }
-
-    ngOnInit(): void {
-        const sub = this.form.valueChanges.subscribe((_) => {
-            if (this.form.invalid) {
-                this.removeColorizerData();
-            }
-            this.updateColorizerData();
-        });
-        this.subscriptions.push(sub);
-
-        const minValue = this.minValue();
-        const maxValue = this.maxValue();
-        if (minValue && maxValue) {
-            this.patchMinMaxValues(minValue, maxValue);
-        }
-
-        const subMinMax = this.form.controls.bounds.valueChanges.subscribe((x) => {
-            if (x.min !== undefined && Number.isFinite(x.min)) {
-                this.minValueChange.emit(x.min);
-            }
-            if (x.max !== undefined && Number.isFinite(x.max)) {
-                this.maxValueChange.emit(x.max);
+        effect(() => {
+            const min = this.minValue();
+            const max = this.maxValue();
+            if (typeof min === 'number' && typeof max === 'number') {
+                untracked(() => this.form.bounds().value.set({min, max}));
             }
         });
-        this.subscriptions.push(subMinMax);
-
-        this.form.valueChanges.subscribe(() => {
-            this.changesToForm.emit(undefined);
-        });
-    }
-
-    ngOnDestroy(): void {
-        this.subscriptions.forEach((s) => s.unsubscribe());
-    }
-
-    ngOnChanges(changes: SimpleChanges): void {
-        if (changes.minValue || changes.maxValue) {
-            this.patchMinMaxValues(this.minValue(), this.maxValue());
-        }
-
-        if (changes.scale) {
-            this.updateOnScaleChange();
-        }
-    }
-
-    /**
-     * Replace the min and max values.
-     */
-    patchMinMaxValues(min?: number, max?: number): void {
-        if (typeof min !== 'number' || typeof max !== 'number') {
-            return;
-        }
-
-        const bounds = this.form.controls.bounds.getRawValue();
-
-        if (bounds.min === min && bounds.max === max) {
-            return;
-        }
-
-        this.form.controls.bounds.setValue({min, max});
-
-        this.updateColorizerData();
-    }
-
-    updateOnScaleChange(): void {
-        const minControl = this.form.controls.bounds.controls.min;
-
-        const scale = this.scale();
-        if (scale === 'linear') {
-            minControl.removeValidators(this.largerThanZeroValidator);
-        } else if (scale === 'logarithmic') {
-            minControl.setValidators(this.largerThanZeroValidator);
-        }
-
-        minControl.updateValueAndValidity();
-    }
-
-    /**
-     * Clears the local colorizer data.
-     */
-    removeColorizerData(): void {
-        this.breakpoints = undefined;
     }
 
     /**
      * Apply changes to color table to the colorizer data.
      */
     applyChanges(): void {
-        if (!this.breakpoints) {
-            return;
-        }
+        const breakpoints = this.breakpoints();
+        if (!breakpoints) return;
 
-        this.breakpointsChange.emit(this.breakpoints);
+        this.breakpointsChange.emit(breakpoints);
     }
 
     public static createLinearBreakpoints(
@@ -291,42 +198,7 @@ export class ColorMapSelectorComponent implements OnInit, OnDestroy, OnChanges {
         return breakpoints;
     }
 
-    protected updateColorizerData(): void {
-        if (!this.checkValidConfig()) {
-            this.breakpoints = undefined;
-            return;
-        }
-
-        this.breakpoints = this.createBreakpoints();
-
-        this.changeDetectorRef.markForCheck();
-    }
-
-    protected checkValidConfig(): boolean {
-        const {colorMap, colorMapSteps, bounds} = this.form.getRawValue();
-        const boundsMin = bounds.min;
-        const boundsMax = bounds.max;
-
-        if (!colorMap) {
-            return false;
-        }
-        if (colorMapSteps > this.maxColormapSteps()) {
-            return false;
-        }
-        if (boundsMin >= boundsMax) {
-            return false;
-        }
-
-        if (this.scale() === 'logarithmic' && boundsMin <= 0) {
-            return false;
-        }
-
-        return true;
-    }
-
-    protected createBreakpoints(): Array<ColorBreakpoint> {
-        const {colorMap, colorMapSteps, colorMapReverseColors, bounds} = this.form.getRawValue();
-
+    protected createBreakpoints({colorMap, colorMapSteps, colorMapReverseColors, bounds}: ColorMapConfig): Array<ColorBreakpoint> {
         if (this.scale() === 'logarithmic') {
             return this.createLogarithmicBreakpoints(colorMap, colorMapSteps, colorMapReverseColors, bounds);
         } else {

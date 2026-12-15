@@ -84,16 +84,16 @@ class TasksApi extends runtime.BaseAPI {
      */
     listHandlerRequestOpts(requestParameters) {
         return __awaiter(this, void 0, void 0, function* () {
-            if (requestParameters['filter'] == null) {
-                throw new runtime.RequiredError('filter', 'Required parameter "filter" was null or undefined when calling listHandler().');
-            }
-            if (requestParameters['offset'] == null) {
-                throw new runtime.RequiredError('offset', 'Required parameter "offset" was null or undefined when calling listHandler().');
-            }
-            if (requestParameters['limit'] == null) {
-                throw new runtime.RequiredError('limit', 'Required parameter "limit" was null or undefined when calling listHandler().');
-            }
             const queryParameters = {};
+            if (requestParameters['filter'] != null) {
+                queryParameters['filter'] = requestParameters['filter'];
+            }
+            if (requestParameters['offset'] != null) {
+                queryParameters['offset'] = requestParameters['offset'];
+            }
+            if (requestParameters['limit'] != null) {
+                queryParameters['limit'] = requestParameters['limit'];
+            }
             const headerParameters = {};
             if (this.configuration && this.configuration.accessToken) {
                 const token = this.configuration.accessToken;
@@ -103,9 +103,6 @@ class TasksApi extends runtime.BaseAPI {
                 }
             }
             let urlPath = `/tasks/list`;
-            urlPath = urlPath.replace('{filter}', encodeURIComponent(String(requestParameters['filter'])));
-            urlPath = urlPath.replace('{offset}', encodeURIComponent(String(requestParameters['offset'])));
-            urlPath = urlPath.replace('{limit}', encodeURIComponent(String(requestParameters['limit'])));
             return {
                 path: urlPath,
                 method: 'GET',
@@ -127,8 +124,8 @@ class TasksApi extends runtime.BaseAPI {
     /**
      * Retrieve the status of all tasks.
      */
-    listHandler(requestParameters, initOverrides) {
-        return __awaiter(this, void 0, void 0, function* () {
+    listHandler() {
+        return __awaiter(this, arguments, void 0, function* (requestParameters = {}, initOverrides) {
             const response = yield this.listHandlerRaw(requestParameters, initOverrides);
             return yield response.value();
         });

@@ -1,14 +1,12 @@
-import {Component, OnChanges, signal, SimpleChanges, WritableSignal, inject, input, output, ChangeDetectionStrategy} from '@angular/core';
+import {Component, effect, signal, untracked, WritableSignal, inject, input, output, ChangeDetectionStrategy} from '@angular/core';
 import {FormArray, FormControl, FormGroup, Validators, FormsModule, ReactiveFormsModule} from '@angular/forms';
 import {MatIconButton, MatButton} from '@angular/material/button';
 import {MatCard, MatCardHeader, MatCardTitle, MatCardContent} from '@angular/material/card';
-import {MatDialog} from '@angular/material/dialog';
 import {MatIcon} from '@angular/material/icon';
 import {MatFormField, MatLabel, MatInput} from '@angular/material/input';
 import {MatSnackBar} from '@angular/material/snack-bar';
-import {firstValueFrom} from 'rxjs';
 import {LayerCollection, LayerCollectionListing, LayerListing, ProviderLayerCollectionId} from '@geoengine/api-client';
-import {CollectionNavigation, ConfirmationComponent, errorToText, LayersService} from '@geoengine/common';
+import {CollectionNavigation, ConfirmationService, LayersService, GeoEngineError} from '@geoengine/common';
 import {AppConfig} from '../../app-config.service';
 import {PermissionsComponent} from '../../permissions/permissions.component';
 import {LayerCollectionChildListComponent} from '../layer-collection-child-list/layer-collection-child-list.component';
@@ -41,9 +39,9 @@ export interface CollectionForm {
         PermissionsComponent,
     ],
 })
-export class LayerCollectionEditorComponent implements OnChanges {
+export class LayerCollectionEditorComponent {
     private readonly layersService = inject(LayersService);
-    private readonly dialog = inject(MatDialog);
+    private readonly confirmationService = inject(ConfirmationService);
     private readonly snackBar = inject(MatSnackBar);
     private readonly config = inject(AppConfig);
 
@@ -65,17 +63,29 @@ export class LayerCollectionEditorComponent implements OnChanges {
     selectedLayer?: LayerListing;
     selectedCollection?: LayerCollectionListing;
 
-    // eslint-disable-next-line @typescript-eslint/no-misused-promises
-    async ngOnChanges(changes: SimpleChanges): Promise<void> {
-        if (changes.collectionListing) {
+    constructor() {
+        effect(() => {
+            const collectionListing = this.collectionListing();
+            untracked(() => void this.loadCollection(collectionListing));
+        });
+    }
+
+    private async loadCollection(collectionListing: LayerCollectionListing): Promise<void> {
+        try {
             const collection = await this.layersService.getLayerCollectionItems(
-                this.collectionListing().id.providerId,
-                this.collectionListing().id.collectionId,
+                collectionListing.id.providerId,
+                collectionListing.id.collectionId,
                 0,
                 0,
             );
+            if (collectionListing !== this.collectionListing()) {
+                return; // another collection was selected meanwhile
+            }
             this.collection.set(collection);
             this.setUpForm(collection);
+        } catch (error) {
+            const errorMessage = await GeoEngineError.toText(error, 'Loading collection failed.');
+            this.snackBar.open(errorMessage, 'Close', {panelClass: ['error-snackbar']});
         }
     }
 
@@ -163,17 +173,17 @@ export class LayerCollectionEditorComponent implements OnChanges {
 
             this.collectionUpdated.emit(undefined);
         } catch (error) {
-            const errorMessage = await errorToText(error, 'Updating collection failed.');
+            const errorMessage = await GeoEngineError.toText(error, 'Updating collection failed.');
             this.snackBar.open(errorMessage, 'Close', {panelClass: ['error-snackbar']});
         }
     }
 
     async deleteCollection(): Promise<void> {
-        const dialogRef = this.dialog.open<ConfirmationComponent, {message: string}, boolean>(ConfirmationComponent, {
-            data: {message: 'Confirm the deletion of the collection. It will be removed from ALL collections. This cannot be undone.'},
+        const confirm = await this.confirmationService.confirm({
+            action: 'delete',
+            subject: 'collection',
+            note: 'It will be removed from ALL collections.',
         });
-
-        const confirm = await firstValueFrom(dialogRef.afterClosed());
 
         if (!confirm) {
             return;
@@ -184,17 +194,13 @@ export class LayerCollectionEditorComponent implements OnChanges {
             this.snackBar.open('Collection successfully deleted.', 'Close', {duration: this.config.DEFAULTS.SNACKBAR_DURATION});
             this.collectionDeleted.emit(undefined);
         } catch (error) {
-            const errorMessage = await errorToText(error, 'Deleting collection failed.');
+            const errorMessage = await GeoEngineError.toText(error, 'Deleting collection failed.');
             this.snackBar.open(errorMessage, 'Close', {panelClass: ['error-snackbar']});
         }
     }
 
     async deleteCollectionFromParent(): Promise<void> {
-        const dialogRef = this.dialog.open<ConfirmationComponent, {message: string}, boolean>(ConfirmationComponent, {
-            data: {message: 'Confirm the removal of the collection from the parent collection.'},
-        });
-
-        const confirm = await firstValueFrom(dialogRef.afterClosed());
+        const confirm = await this.confirmationService.confirm({action: 'remove', subject: 'collection', from: 'parent collection'});
 
         if (!confirm) {
             return;
@@ -208,7 +214,7 @@ export class LayerCollectionEditorComponent implements OnChanges {
             this.snackBar.open('Collection successfully deleted.', 'Close', {duration: this.config.DEFAULTS.SNACKBAR_DURATION});
             this.collectionDeleted.emit(undefined);
         } catch (error) {
-            const errorMessage = await errorToText(error, 'Removing collection failed.');
+            const errorMessage = await GeoEngineError.toText(error, 'Removing collection failed.');
             this.snackBar.open(errorMessage, 'Close', {panelClass: ['error-snackbar']});
         }
     }

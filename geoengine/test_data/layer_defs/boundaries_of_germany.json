@@ -1,0 +1,16 @@
+{
+  "id": "fbffe03d-68f4-4232-b653-1327645b96ab",
+  "name": "Boundaries of Germany",
+  "description": "The outline of Germany as a polygon",
+  "processingGraph": {
+    "type": "Vector",
+    "operator": {
+      "type": "OgrSource",
+      "params": {
+        "data": "germany_outline",
+        "attributeProjection": null,
+        "attributeFilters": null
+      }
+    }
+  }
+}

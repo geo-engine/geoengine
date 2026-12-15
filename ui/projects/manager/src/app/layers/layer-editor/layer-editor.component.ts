@@ -2,11 +2,9 @@ import {Component, signal, WritableSignal, inject, input, linkedSignal, effect, 
 import {FormArray, FormControl, FormGroup, Validators, FormsModule, ReactiveFormsModule} from '@angular/forms';
 import {MatIconButton, MatButton} from '@angular/material/button';
 import {MatCard, MatCardHeader, MatCardTitle, MatCardContent} from '@angular/material/card';
-import {MatDialog} from '@angular/material/dialog';
 import {MatIcon} from '@angular/material/icon';
 import {MatFormField, MatLabel, MatInput} from '@angular/material/input';
 import {MatSnackBar} from '@angular/material/snack-bar';
-import {firstValueFrom} from 'rxjs';
 import {
     Layer,
     LayerListing,
@@ -16,8 +14,7 @@ import {
     ProcessingGraph,
 } from '@geoengine/api-client';
 import {
-    ConfirmationComponent,
-    errorToText,
+    ConfirmationService,
     LayersService,
     RasterSymbology,
     Symbology,
@@ -27,7 +24,10 @@ import {
     createVectorSymbology as createDefaultVectorSymbology,
     WHITE,
     UUID,
-    CommonModule,
+    GeoEngineError,
+    CodeEditorComponent,
+    RasterSymbologyEditorComponent,
+    VectorSymbologyEditorComponent,
 } from '@geoengine/common';
 import {AppConfig} from '../../app-config.service';
 import {PermissionsComponent} from '../../permissions/permissions.component';
@@ -58,19 +58,21 @@ export interface LayerForm {
         MatFormField,
         MatLabel,
         MatInput,
-        CommonModule,
         MatIconButton,
         MatIcon,
         MatButton,
         RasterResultDescriptorComponent,
         VectorResultDescriptorComponent,
         PermissionsComponent,
+        CodeEditorComponent,
+        RasterSymbologyEditorComponent,
+        VectorSymbologyEditorComponent,
     ],
 })
 export class LayerEditorComponent {
     private readonly layersService = inject(LayersService);
     private readonly processingGraphsService = inject(ProcessingGraphsService);
-    private readonly dialog = inject(MatDialog);
+    private readonly confirmationService = inject(ConfirmationService);
     private readonly snackBar = inject(MatSnackBar);
     private readonly config = inject(AppConfig);
 
@@ -376,17 +378,17 @@ export class LayerEditorComponent {
             // TODO: make changes properly appear in the layer navigation, like for collection.
             this.layerUpdated.emit(undefined);
         } catch (error) {
-            const errorMessage = await errorToText(error, 'Updating layer failed.');
+            const errorMessage = await GeoEngineError.toText(error, 'Updating layer failed.');
             this.snackBar.open(errorMessage, 'Close', {panelClass: ['error-snackbar']});
         }
     }
 
     async deleteLayer(): Promise<void> {
-        const dialogRef = this.dialog.open<ConfirmationComponent, {message: string}, boolean>(ConfirmationComponent, {
-            data: {message: 'Confirm the deletion of the layer. It will be removed from ALL collections. This cannot be undone.'},
+        const confirm = await this.confirmationService.confirm({
+            action: 'delete',
+            subject: 'layer',
+            note: 'It will be removed from ALL collections.',
         });
-
-        const confirm = await firstValueFrom(dialogRef.afterClosed());
 
         if (!confirm) {
             return;
@@ -397,17 +399,13 @@ export class LayerEditorComponent {
             this.snackBar.open('Layer successfully deleted.', 'Close', {duration: this.config.DEFAULTS.SNACKBAR_DURATION});
             this.layerDeleted.emit(undefined);
         } catch (error) {
-            const errorMessage = await errorToText(error, 'Deleting layer failed.');
+            const errorMessage = await GeoEngineError.toText(error, 'Deleting layer failed.');
             this.snackBar.open(errorMessage, 'Close', {panelClass: ['error-snackbar']});
         }
     }
 
     async deleteLayerFromParent(): Promise<void> {
-        const dialogRef = this.dialog.open<ConfirmationComponent, {message: string}, boolean>(ConfirmationComponent, {
-            data: {message: 'Confirm the removal of the layer from the parent collection.'},
-        });
-
-        const confirm = await firstValueFrom(dialogRef.afterClosed());
+        const confirm = await this.confirmationService.confirm({action: 'remove', subject: 'layer', from: 'parent collection'});
 
         if (!confirm) {
             return;
@@ -418,7 +416,7 @@ export class LayerEditorComponent {
             this.snackBar.open('Layer successfully removed.', 'Close', {duration: this.config.DEFAULTS.SNACKBAR_DURATION});
             this.layerDeleted.emit(undefined);
         } catch (error) {
-            const errorMessage = await errorToText(error, 'Removing layer failed.');
+            const errorMessage = await GeoEngineError.toText(error, 'Removing layer failed.');
             this.snackBar.open(errorMessage, 'Close', {panelClass: ['error-snackbar']});
         }
     }
