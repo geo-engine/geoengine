@@ -17,6 +17,9 @@ import {
 import {BoundingBox2D as BBoxDict} from '@geoengine/api-client';
 import {
     apiConfigurationWithAccessKey,
+    Bindings,
+    bindingsEqual,
+    bindingsToQueryParameters,
     extentToBboxDict,
     HasPlotId,
     Waiters,
@@ -408,16 +411,23 @@ export class ProjectService implements MapState, OnDestroy {
         return response.id;
     }
 
-    async getProcessingGraph(processingGraphId: UUID): Promise<ProcessingGraph> {
-        return await this.processingGraphAPI().loadProcessingGraphHandler({id: processingGraphId});
+    /**
+     * The processing graph. With bindings, it is the bound graph, e.g. for embedding the graph of a layer into a new one
+     * with the values the layer uses.
+     */
+    async getProcessingGraph(processingGraphId: UUID, bindings?: Bindings): Promise<ProcessingGraph> {
+        return await this.processingGraphAPI().loadProcessingGraphHandler({
+            id: processingGraphId,
+            bindings: bindingsToQueryParameters(bindings),
+        });
     }
 
-    async getProcessingGraphMetaData(processingGraphId: UUID): Promise<TypedResultDescriptor> {
-        return await this.processingGraphsService.getMetadata(processingGraphId);
+    async getProcessingGraphMetaData(processingGraphId: UUID, bindings?: Bindings): Promise<TypedResultDescriptor> {
+        return await this.processingGraphsService.getMetadata(processingGraphId, bindings);
     }
 
-    async getProcessingGraphProvenance(processingGraphId: UUID): Promise<Array<ProvenanceEntry>> {
-        return await this.processingGraphsService.getProvenance(processingGraphId);
+    async getProcessingGraphProvenance(processingGraphId: UUID, bindings?: Bindings): Promise<Array<ProvenanceEntry>> {
+        return await this.processingGraphsService.getProvenance(processingGraphId, bindings);
     }
 
     /**
@@ -425,8 +435,9 @@ export class ProjectService implements MapState, OnDestroy {
      */
     async getAutomaticallyProjectedOperatorsFromLayers(layers: Array<Layer>): Promise<Array<ProcessingGraph>> {
         const [descriptors, processingGraphs] = await Promise.all([
-            Promise.all(layers.map((l) => this.getProcessingGraphMetaData(l.workflowId))),
-            Promise.all(layers.map((l) => this.getProcessingGraph(l.workflowId))),
+            Promise.all(layers.map((l) => this.getProcessingGraphMetaData(l.workflowId, l.bindings))),
+            // the bound graphs, so the new graph computes with the values of the layers
+            Promise.all(layers.map((l) => this.getProcessingGraph(l.workflowId, l.bindings))),
         ]);
         const srefs = descriptors.map((l) => SpatialReference.fromSrsString(l.spatialReference));
         const targetSref = getProjectionTarget(srefs);
@@ -593,6 +604,25 @@ export class ProjectService implements MapState, OnDestroy {
         await this.changeProjectConfig((project) => ({
             layers: project.layers.map((l) => (l.id === layer.id ? l.updateFields(changes) : l)),
         }));
+    }
+
+    /**
+     * Sets the values for the parameters of the layer's processing graph, which all requests for its data then pass.
+     *
+     * Projects have no field for them, so they are not stored: they change the layer in this app only and are gone
+     * once the project is loaded again, e.g. after a reload of the page.
+     */
+    async setLayerBindings(layer: Layer, bindings: Bindings): Promise<void> {
+        // in turn with the stored changes, so that none of them overwrites the other
+        await this.projectChanges.enqueue(async () => {
+            const project = await this.loadedProject();
+            const current = project.layers.find((l) => l.id === layer.id);
+            if (!current || bindingsEqual(current.bindings, bindings)) return;
+
+            this.propagateProject(
+                project.updateFields({layers: project.layers.map((l) => (l.id === layer.id ? l.updateFields({bindings}) : l))}),
+            );
+        });
     }
 
     /**

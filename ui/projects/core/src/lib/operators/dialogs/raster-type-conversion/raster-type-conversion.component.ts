@@ -73,7 +73,7 @@ export class RasterTypeConversionComponent {
         if (!(layer instanceof RasterLayer)) return;
 
         try {
-            const inputWorkflow = await this.projectService.getProcessingGraph(layer.workflowId);
+            const inputWorkflow = await this.projectService.getProcessingGraph(layer.workflowId, layer.bindings);
             const workflowId = await this.projectService.registerProcessingGraph({
                 type: 'Raster',
                 operator: {

@@ -116,7 +116,7 @@ export class BoxPlotOperatorComponent {
             : {type: 'all'};
 
         try {
-            const inputWorkflow = await this.projectService.getProcessingGraph(layer.workflowId);
+            const inputWorkflow = await this.projectService.getProcessingGraph(layer.workflowId, layer.bindings);
             if (inputWorkflow.type !== 'Raster' && inputWorkflow.type !== 'Vector') {
                 throw new Error(`Invalid workflow type ${inputWorkflow.type}.`);
             }

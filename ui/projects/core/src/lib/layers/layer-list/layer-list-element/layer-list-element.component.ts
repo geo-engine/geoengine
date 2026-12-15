@@ -196,7 +196,7 @@ export class LayerListElementComponent {
         this.notificationService.info(`Downloading metadata for layer ${layer.name}`);
 
         try {
-            const {blob, headers} = await this.processingGraphsService.getMetadataZip(layer.workflowId);
+            const {blob, headers} = await this.processingGraphsService.getMetadataZip(layer.workflowId, layer.bindings);
 
             const zipArchive = new File([blob], filenameFromHttpHeaders(headers) ?? 'metadata.zip');
             const url = window.URL.createObjectURL(zipArchive);

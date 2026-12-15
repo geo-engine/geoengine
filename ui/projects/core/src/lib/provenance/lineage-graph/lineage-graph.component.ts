@@ -151,7 +151,7 @@ export class LineageGraphComponent {
     private async drawGraph(): Promise<void> {
         let workflow: ProcessingGraph;
         try {
-            workflow = await this.projectService.getProcessingGraph(this.layer.workflowId);
+            workflow = await this.projectService.getProcessingGraph(this.layer.workflowId, this.layer.bindings);
         } catch (error) {
             this.isLoading.set(false);
             this.notificationService.error(await GeoEngineError.toText(error, 'Could not load the lineage'));

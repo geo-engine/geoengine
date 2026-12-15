@@ -115,7 +115,7 @@ export class TimeShiftComponent {
         if (!source || !params) return;
 
         try {
-            const inputWorkflow = await this.projectService.getProcessingGraph(source.workflowId);
+            const inputWorkflow = await this.projectService.getProcessingGraph(source.workflowId, source.bindings);
 
             if (inputWorkflow.type === 'Raster' && source instanceof RasterLayer) {
                 const workflowId = await this.projectService.registerProcessingGraph({

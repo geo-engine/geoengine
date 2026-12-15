@@ -83,7 +83,7 @@ export class SymbologyEditorComponent implements OnInit {
         }
         const layer = this.layer();
         void this.projectService.changeLayer(layer, {symbology: this.rasterSymbology});
-        this.rasterSymbologyWorkflow.set({workflowId: layer.workflowId, symbology: this.rasterSymbology});
+        this.rasterSymbologyWorkflow.set({workflowId: layer.workflowId, bindings: layer.bindings, symbology: this.rasterSymbology});
         this.unappliedRasterChanges = false;
     }
 
@@ -124,6 +124,7 @@ export class SymbologyEditorComponent implements OnInit {
             this.rasterSymbologyWorkflow.set({
                 symbology: layer.symbology,
                 workflowId: layer.workflowId,
+                bindings: layer.bindings,
             });
         }
 
@@ -131,6 +132,7 @@ export class SymbologyEditorComponent implements OnInit {
             this.vectorSymbologyWorkflow.set({
                 symbology: layer.symbology,
                 workflowId: layer.workflowId,
+                bindings: layer.bindings,
             });
         }
     }

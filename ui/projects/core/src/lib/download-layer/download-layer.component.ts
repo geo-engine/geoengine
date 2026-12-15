@@ -27,6 +27,7 @@ import {
     FxFlexDirective,
     FxLayoutGapDirective,
     unixTimestampToIsoString,
+    bindingsToQueryParameters,
     GeoEngineError,
     TimeIntervalInputComponent,
 } from '@geoengine/common';
@@ -191,7 +192,7 @@ export class DownloadLayerComponent implements OnInit {
         const layer = this.layer();
         this.isDownloading.set(true);
         try {
-            const resultDescriptor = await this.projectService.getProcessingGraphMetaData(layer.workflowId);
+            const resultDescriptor = await this.projectService.getProcessingGraphMetaData(layer.workflowId, layer.bindings);
             const file =
                 layer.layerType === 'raster'
                     ? await this.rasterFile(layer, sref, resultDescriptor)
@@ -264,6 +265,7 @@ export class DownloadLayerComponent implements OnInit {
             gridorigin: gridOriginAsOgcString(minX, maxY, sref.srsString),
             gridoffsets: gridOffsetsAsOgcString(resolution.x, resolution.y, sref.srsString),
             time: time.asRequestString(),
+            bindings: bindingsToQueryParameters(layer.bindings),
         };
     }
 
@@ -286,6 +288,7 @@ export class DownloadLayerComponent implements OnInit {
             bbox,
             time: `${unixTimestampToIsoString(time.start)}/${unixTimestampToIsoString(time.end)}`,
             srsName: sref.srsString,
+            bindings: bindingsToQueryParameters(layer.bindings),
         };
     }
 

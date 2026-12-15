@@ -8,6 +8,8 @@ import OlSourceVector from 'ol/source/Vector';
 import {Style} from 'ol/style';
 import {TimeInterval, TimeStepFootprint, TimeStepFootprintStatus} from '@geoengine/api-client';
 import {
+    Bindings,
+    bindingsKey,
     LayersService,
     ProcessingGraphsService,
     RasterLayerMetadata,
@@ -77,9 +79,16 @@ function bufferedExtent([minX, minY, maxX, maxY]: ViewportSize['extent'], margin
     return [minX - width * margin, minY - height * margin, maxX + width * margin, maxY + height * margin];
 }
 
+/** Identifies the data of a layer: the layer and the values for its parameters, since other values give other dates. */
+export function footprintLayerKey(layer: FootprintLayer | undefined): string | undefined {
+    if (!layer) return undefined;
+    const bindings = bindingsKey(layer.bindings);
+    return bindings ? `${layer.key}?${bindings}` : layer.key;
+}
+
 /** Which layer and time step dates belong to. */
 function datesKeyOf(layer: FootprintLayer | undefined, timeStep: TimeStepDuration | undefined): string {
-    return `${layer?.key}/${timeStep?.durationAmount} ${timeStep?.durationUnit}`;
+    return `${footprintLayerKey(layer)}/${timeStep?.durationAmount} ${timeStep?.durationUnit}`;
 }
 
 /**
@@ -104,6 +113,8 @@ export interface FootprintLayer {
     key: string;
     /** The id of the processing graph, registering the layer first if it is not one yet. */
     processingGraphId: () => Promise<UUID>;
+    /** Values for the parameters of the processing graph, which the metadata and the footprints are asked for with. */
+    bindings?: Bindings;
 }
 
 /**
@@ -138,7 +149,7 @@ export class FootprintsService {
     /** The layer to show the footprints of. Set by the app. */
     readonly layer = signal<FootprintLayer | undefined>(undefined, {
         // an app sets a new object for the layer it has set already, which must not ask again
-        equal: (a, b) => a?.key === b?.key,
+        equal: (a, b) => footprintLayerKey(a) === footprintLayerKey(b),
     });
     /** A step to use instead of the project's, e.g. the one of a layer that is not applied yet. Set by the app. */
     readonly timeStepOverride = signal<TimeStepDuration | undefined>(undefined);
@@ -248,6 +259,7 @@ export class FootprintsService {
                             includeAreas: false,
                         },
                         abortSignal,
+                        layer.bindings,
                     ),
                 );
 
@@ -310,6 +322,7 @@ export class FootprintsService {
                             includeAreas: true,
                         },
                         controller.signal,
+                        layer.bindings,
                     ),
                 );
             } finally {
@@ -610,14 +623,17 @@ export class FootprintsService {
         this.footprintsResource.reload();
     }
 
-    /** The graph and the metadata of a layer. They do not change while the page is open, so they are asked for once. */
+    /**
+     * The graph and the metadata of a layer with its bindings. They do not change while the page is open, so they are
+     * asked for once.
+     */
     private graphOf(layer: FootprintLayer): Promise<{processingGraphId: UUID; metadata: RasterLayerMetadata | undefined}> {
-        const key = layer.key;
+        const key = footprintLayerKey(layer) ?? layer.key;
         let graph = this.graphs.get(key);
         if (!graph) {
             graph = (async (): Promise<{processingGraphId: UUID; metadata: RasterLayerMetadata | undefined}> => {
                 const processingGraphId = await layer.processingGraphId();
-                const metadata = await this.layerService.getProcessingGraphIdMetadata(processingGraphId);
+                const metadata = await this.layerService.getProcessingGraphIdMetadata(processingGraphId, layer.bindings);
                 return {processingGraphId, metadata: metadata instanceof RasterLayerMetadata ? metadata : undefined};
             })();
             this.graphs.set(key, graph);
@@ -714,6 +730,6 @@ export class FootprintsService {
 
     /** What the boxes of the overlay belong to: the layer and the date. */
     private overlayKey(): string {
-        return `${this.layer()?.key}/${this.time()?.start.valueOf()}`;
+        return `${footprintLayerKey(this.layer())}/${this.time()?.start.valueOf()}`;
     }
 }
