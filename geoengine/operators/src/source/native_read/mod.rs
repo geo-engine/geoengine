@@ -118,11 +118,6 @@ pub struct NativeRasterReader {
     formats: Vec<NativeFormat>,
     /// lower-case hosts whose JPEG 2000 files it decodes, see [`NativeReaderConfig`]
     jp2_trusted_hosts: Vec<String>,
-    /// the S3 options of the workers' GDAL config options, which datasets' options override
-    base: S3Options,
-    /// those of the workers' GDAL config options that are [`FOLLOWED`], which datasets' options
-    /// override
-    followed: Vec<(String, String)>,
     /// files it turned down, which it does not try again for a while
     turned_down: moka::future::Cache<Location, ()>,
     /// whether it reads local files
@@ -140,41 +135,29 @@ impl std::fmt::Debug for NativeRasterReader {
 }
 
 impl NativeRasterReader {
-    /// The names of those `worker_options`, the GDAL config options of the workers, that this
-    /// reader does not follow and that may change how the workers reach files, e.g. a proxy or
-    /// extra headers. The server does not start with a native reader and any of them.
-    pub fn unknown_worker_options<'a>(
-        worker_options: impl IntoIterator<Item = (&'a String, &'a String)>,
+    /// The names of those of the server's GDAL settings, the workers' GDAL config options or
+    /// environment variables, with which GDAL may reach or read files otherwise than this reader
+    /// does for a dataset that does not state them: all but the harmless ones, and those it
+    /// follows from a dataset's options (except `GDAL_DISABLE_READDIR_ON_OPEN`, without which it
+    /// leaves a remote file to GDAL). This reader takes none of them.
+    pub fn ignored_server_settings<'a>(
+        settings: impl IntoIterator<Item = (&'a String, &'a String)>,
     ) -> Vec<&'a str> {
-        worker_options
+        settings
             .into_iter()
-            .filter(|(key, value)| !S3Options::default().apply(key, value) && !harmless(key, value))
+            .filter(|(key, value)| {
+                !harmless(key, value) || key.eq_ignore_ascii_case(HONOUR_NEGATIVE_SCALE_Y)
+            })
             .map(|(key, _)| key.as_str())
             .collect()
     }
 
-    /// The names of those `environment` variables of the workers that GDAL may read as config
-    /// options that change how the workers reach files: all but the harmless ones. This reader
-    /// reads no environment, so it ignores them; the server warns of them.
-    pub fn unknown_worker_environment<'a>(
-        environment: impl IntoIterator<Item = (&'a String, &'a String)>,
-    ) -> Vec<&'a str> {
-        environment
-            .into_iter()
-            .filter(|(key, value)| !harmless(key, value))
-            .map(|(key, _)| key.as_str())
-            .collect()
-    }
-
-    /// `worker_options` are the GDAL config options of the workers, from which it takes the S3
-    /// settings; none of them may be [unknown](Self::unknown_worker_options). It reads no JPEG
-    /// 2000 if the system's `OpenJPEG` is of a version whose structs it does not know.
-    pub fn new<'a>(
-        config: &NativeReaderConfig,
-        worker_options: impl IntoIterator<Item = (&'a String, &'a String)>,
-    ) -> Self {
+    /// A reader that takes only the GDAL config options of a file's dataset, never the server's
+    /// GDAL settings or environment. It reads no JPEG 2000 if the system's `OpenJPEG` is of a
+    /// version whose structs it does not know.
+    pub fn new(config: &NativeReaderConfig) -> Self {
         let decoder = Arc::new(OpenJpeg::with_threads(config.jp2_decoding.threads));
-        let mut reader = Self::with_jp2_decoder(config, worker_options, decoder);
+        let mut reader = Self::with_jp2_decoder(config, decoder);
         if reader.formats.contains(&NativeFormat::Jp2) {
             match OpenJpeg::checked_version() {
                 Ok(version) => tracing::info!(version, "JPEG 2000 tiles decode with OpenJPEG"),
@@ -188,31 +171,20 @@ impl NativeRasterReader {
     }
 
     /// [`Self::new`] with `decoder` for JPEG 2000 tiles; tests pass one that makes tiles fail.
-    pub(crate) fn with_jp2_decoder<'a>(
+    pub(crate) fn with_jp2_decoder(
         config: &NativeReaderConfig,
-        worker_options: impl IntoIterator<Item = (&'a String, &'a String)>,
         decoder: Arc<dyn geoengine_raster_reader::TileDecoder>,
     ) -> Self {
-        let mut base = S3Options::default();
-        let mut followed = Vec::new();
-        for (key, value) in worker_options {
-            if FOLLOWED.iter().any(|name| key.eq_ignore_ascii_case(name)) {
-                followed.push((key.clone(), value.clone()));
-            }
-            base.apply(key, value);
-        }
         let store = RasterStore::new(config.store).with_jp2_decoder(decoder);
         Self {
             store,
             formats: config.formats.clone(),
-            followed,
             jp2_trusted_hosts: config
                 .jp2_decoding
                 .trusted_hosts
                 .iter()
                 .map(|host| host.to_ascii_lowercase())
                 .collect(),
-            base,
             turned_down: moka::future::Cache::builder()
                 .time_to_live(config.fallback_ttl)
                 .max_capacity(config.remembered_files)
@@ -431,9 +403,8 @@ impl NativeRasterReader {
                     band_of(file.header(), params)?;
                     let mut info = raster_info(file.header());
                     let honoured = file.header().geo_transform_of_negative_scale_y;
-                    let honours = self
-                        .option(params, HONOUR_NEGATIVE_SCALE_Y)
-                        .is_some_and(cpl_test_bool);
+                    let honours =
+                        Self::option(params, HONOUR_NEGATIVE_SCALE_Y).is_some_and(cpl_test_bool);
                     if let Some(honoured) = honoured.filter(|_| honours) {
                         info.geo_transform = GdalDatasetGeoTransform::try_from(honoured).ok();
                     }
@@ -796,16 +767,8 @@ mod tests {
         }
     }
 
-    /// The workers' GDAL config options of the default settings that the reader follows.
-    fn workers() -> [(String, String); 1] {
-        [(READDIR_ON_OPEN.to_string(), "EMPTY_DIR".to_string())]
-    }
-
     fn native() -> Arc<NativeRasterReader> {
-        Arc::new(NativeRasterReader::new(
-            &config(),
-            workers().iter().map(|(k, v)| (k, v)),
-        ))
+        Arc::new(NativeRasterReader::new(&config()))
     }
 
     /// Reads that turn a file down at the same time remember it once, and only that one logs.
@@ -1251,13 +1214,10 @@ mod tests {
         let path = test_data!("raster/geotiff_with_mask_from_stream_compressed.tiff").to_path_buf();
         let params = at(path.to_str().unwrap(), (600, 600));
         assert!(native().target(&params).is_err());
-        let local = Arc::new(NativeRasterReader::new(
-            &NativeReaderConfig {
-                local_files: true,
-                ..config()
-            },
-            workers().iter().map(|(k, v)| (k, v)),
-        ));
+        let local = Arc::new(NativeRasterReader::new(&NativeReaderConfig {
+            local_files: true,
+            ..config()
+        }));
         assert!(local.target(&params).is_ok());
 
         let with_gdal = tiles(&params, 1, &pool(), None).await;
@@ -1606,10 +1566,7 @@ mod tests {
         let mut config = config();
         // without the store's own retries, so that each rate limit reaches the reader
         config.store.bytes.retries.max = 0;
-        let native = Arc::new(NativeRasterReader::new(
-            &config,
-            workers().iter().map(|(k, v)| (k, v)),
-        ));
+        let native = Arc::new(NativeRasterReader::new(&config));
         let listener = Arc::new(CountingListener::default());
         let pool = pool();
         let gdal_worker = pool
@@ -1674,7 +1631,7 @@ mod tests {
         let mut config = config();
         config.store.bytes.retries.max = 0;
         config.store.bytes.retries.rate_limit_pause = Duration::from_secs(5);
-        let native = NativeRasterReader::new(&config, workers().iter().map(|(k, v)| (k, v)));
+        let native = NativeRasterReader::new(&config);
         let params = remote(
             &server,
             "cloud_optimized_geotiff_from_stream_compressed.tiff",
@@ -1936,7 +1893,7 @@ mod tests {
         let mut config = config();
         // one block of 512 by 512 bytes, not the four of the whole file
         config.store.limits.max_decoded_bytes_per_read = 300_000;
-        let native = NativeRasterReader::new(&config, workers().iter().map(|(k, v)| (k, v)));
+        let native = NativeRasterReader::new(&config);
         let target = native.target(&params).unwrap();
         let read = |side: isize| {
             let window = GridBoundingBox2D::new([0, 0], [side - 1, side - 1]).unwrap();
@@ -2062,10 +2019,7 @@ mod tests {
         let mut config = config();
         // more than opening the file fetches, less than a unit
         config.store.bytes.max_bytes_per_read = 100 * 1024;
-        let native = Arc::new(NativeRasterReader::new(
-            &config,
-            workers().iter().map(|(k, v)| (k, v)),
-        ));
+        let native = Arc::new(NativeRasterReader::new(&config));
         let pool = pool();
         let gdal_worker = pool.get_gdal_worker();
         let blocks = block_io(&gdal_worker, Some(native.clone()));
@@ -2094,13 +2048,10 @@ mod tests {
         let mut params = at(path.to_str().unwrap(), (600, 600));
         // where GDAL looks for files next to it
         params.gdal_config_options = Some(vec![(READDIR_ON_OPEN.to_string(), "FALSE".to_string())]);
-        let local = Arc::new(NativeRasterReader::new(
-            &NativeReaderConfig {
-                local_files: true,
-                ..config()
-            },
-            workers().iter().map(|(k, v)| (k, v)),
-        ));
+        let local = Arc::new(NativeRasterReader::new(&NativeReaderConfig {
+            local_files: true,
+            ..config()
+        }));
         let pool = pool();
         let gdal_worker = pool.get_gdal_worker();
         let blocks = block_io(&gdal_worker, Some(local));
@@ -2205,7 +2156,6 @@ mod tests {
         };
         let native = Arc::new(NativeRasterReader::with_jp2_decoder(
             &config(),
-            workers().iter().map(|(k, v)| (k, v)),
             Arc::new(decoder),
         ));
         (dir, server, params, native)
@@ -2542,17 +2492,29 @@ mod tests {
     }
 
     #[test]
-    fn it_names_the_options_by_which_the_workers_reach_files_in_ways_it_does_not_know() {
+    fn it_names_the_server_settings_with_which_gdal_may_read_otherwise() {
         let options = [
             "GDAL_HTTP_PROXY",
             "gdal_http_headers",
             "AWS_REGION",
+            "GTIFF_HONOUR_NEGATIVE_SCALEY",
             "GDAL_CACHEMAX",
+            "GDAL_DISABLE_READDIR_ON_OPEN",
+            "OPJ_TILE_SEARCH",
+            "LD_LIBRARY_PATH",
         ]
         .map(|key| (key.to_string(), "x".to_string()));
-        let unknown =
-            NativeRasterReader::unknown_worker_options(options.iter().map(|(k, v)| (k, v)));
-        assert_eq!(unknown, ["GDAL_HTTP_PROXY", "gdal_http_headers"]);
+        let ignored =
+            NativeRasterReader::ignored_server_settings(options.iter().map(|(k, v)| (k, v)));
+        assert_eq!(
+            ignored,
+            [
+                "GDAL_HTTP_PROXY",
+                "gdal_http_headers",
+                "AWS_REGION",
+                "GTIFF_HONOUR_NEGATIVE_SCALEY"
+            ]
+        );
     }
 
     #[test]
@@ -2610,16 +2572,13 @@ mod tests {
     #[test]
     fn it_reads_jpeg_2000_only_from_trusted_hosts() {
         let reader = |trusted: &[&str]| {
-            NativeRasterReader::new(
-                &NativeReaderConfig {
-                    jp2_decoding: Jp2Decoding {
-                        trusted_hosts: trusted.iter().map(|h| (*h).to_string()).collect(),
-                        ..config().jp2_decoding
-                    },
-                    ..config()
+            NativeRasterReader::new(&NativeReaderConfig {
+                jp2_decoding: Jp2Decoding {
+                    trusted_hosts: trusted.iter().map(|h| (*h).to_string()).collect(),
+                    ..config().jp2_decoding
                 },
-                workers().iter().map(|(k, v)| (k, v)),
-            )
+                ..config()
+            })
         };
         let s3 = |endpoint: Option<&str>| GdalDatasetParameters {
             gdal_config_options: Some(

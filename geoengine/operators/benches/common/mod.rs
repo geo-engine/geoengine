@@ -806,7 +806,17 @@ impl QuotaCheck for NoQuota {
     }
 }
 
-/// The native raster reader as the server's settings make it, with both formats on and every
+/// The GDAL config options of a remote bench file's dataset: it is read alone, as the STAC
+/// provider's datasets state, which the native reader needs.
+pub fn read_alone() -> Vec<(String, String)> {
+    vec![(
+        "GDAL_DISABLE_READDIR_ON_OPEN".to_string(),
+        "EMPTY_DIR".to_string(),
+    )]
+}
+
+/// The native raster reader as the server's settings make it (it takes none of the workers'
+/// GDAL settings), with both formats on and every
 /// host trusted. `GEOENGINE_BENCH_NATIVE_CACHE_MB`, `GEOENGINE_BENCH_CONNECTIONS`,
 /// `GEOENGINE_BENCH_DECODE_THREADS` and `GEOENGINE_BENCH_JP2_THREADS` change its byte cache,
 /// connections per host, decode threads in all and threads per JPEG 2000 decode;
@@ -877,19 +887,7 @@ pub fn native_reader() -> Arc<geoengine_operators::source::native_read::NativeRa
     };
     // the workers' options as the server hands them to the reader: without
     // `GDAL_DISABLE_READDIR_ON_OPEN=EMPTY_DIR` it leaves every remote file to GDAL
-    let worker_options: HashMap<String, String> = setting(
-        &settings(),
-        "gdal_process_pool.worker.gdal_config_options",
-        HashMap::new(),
-    );
-    let worker_options: Vec<(String, String)> = worker_options
-        .into_iter()
-        .map(|(name, value)| (name.to_ascii_uppercase(), value))
-        .collect();
-    Arc::new(NativeRasterReader::new(
-        &config,
-        worker_options.iter().map(|(name, value)| (name, value)),
-    ))
+    Arc::new(NativeRasterReader::new(&config))
 }
 
 /// The number in the environment variable `name`, or `default`.

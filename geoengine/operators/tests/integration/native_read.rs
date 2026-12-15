@@ -128,7 +128,7 @@ async fn it_reports_reads_requests_and_decodes_as_spans() {
 
     let server = RangeServer::start(test_data!("raster").into(), Duration::ZERO);
     let params = remote(&server.url("cloud_optimized_geotiff_from_stream_compressed.tiff"));
-    let reader = NativeRasterReader::new(&config(), std::iter::empty());
+    let reader = NativeRasterReader::new(&config());
     let target = reader.target(&params).unwrap();
     let header = reader.raster_info(&target, &params).await.unwrap();
     let header = header.unwrap();

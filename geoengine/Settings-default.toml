@@ -66,17 +66,17 @@ tile_shape_pixels_y = 512
 # downloads only the first; of files with packets in another order, also a coarse level downloads
 # whole tiles; without a tile index (TLM), the parts of a tile must follow each
 # other); empty: none, every file is read with GDAL. A file of a listed format that the reader
-# cannot read is read with GDAL. So is a file on S3 whose keys (or AWS_NO_SIGN_REQUEST) are not in
-# the dataset's or the workers' GDAL config options: this reader takes no credentials from the
-# environment, from files or from the machine. For the same reason it does not read `~/.netrc`
-# or GDAL_HTTP_* variables of the server's environment: a file over HTTP(S) that needs them is
-# denied, not passed on to GDAL. State the credentials in the GDAL config options instead, or
-# leave the format out here.
-# A remote file is read only with GDAL_DISABLE_READDIR_ON_OPEN=EMPTY_DIR among the dataset's or the
-# workers' GDAL config options (the default of `[gdal_process_pool.worker.gdal_config_options]`):
-# without it GDAL looks for files next to a raster (overviews, masks, world files) and reads them
-# with it, which this reader does only for local files. It also follows
-# GTIFF_HONOUR_NEGATIVE_SCALEY as GDAL does; a dataset's value of an option goes before the workers'.
+# cannot read is read with GDAL. This reader takes only the dataset's GDAL config options, never
+# the server's GDAL settings (`[gdal_process_pool.worker]`), the environment, files or the
+# machine; worker settings with which GDAL may read otherwise are named in a warning at start.
+# So a file on S3 whose keys (or AWS_NO_SIGN_REQUEST) and endpoint or region are not in the
+# dataset's GDAL config options is read with GDAL, as is a remote file without
+# GDAL_DISABLE_READDIR_ON_OPEN=EMPTY_DIR among them (without it GDAL looks for files next to a
+# raster, such as overviews, masks and world files, and reads them with it, which this reader does
+# only for local files). A file over HTTP(S) that needs `~/.netrc` or GDAL_HTTP_* variables of
+# the server's environment is denied, not passed on to GDAL: state them in the dataset's GDAL
+# config options, or leave the format out here. GTIFF_HONOUR_NEGATIVE_SCALEY counts only from the
+# dataset's options as well.
 formats = []
 # threads that decode blocks at the same time, over all reads of the server; 0 = one per core.
 # Further decodes wait. A JPEG 2000 decode counts with its jp2.decode_threads.

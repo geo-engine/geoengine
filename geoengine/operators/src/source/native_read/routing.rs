@@ -1,5 +1,8 @@
 //! Which files the native reader reads, and which it leaves to GDAL: by the file's place and
-//! format and by the GDAL options of its dataset and of the workers.
+//! format and by the GDAL config options of its dataset. The server's GDAL settings (the workers'
+//! GDAL config options and environment) are never taken: what a remote file needs, e.g.
+//! `GDAL_DISABLE_READDIR_ON_OPEN=EMPTY_DIR` or S3 credentials, its dataset states, or the file
+//! stays with GDAL.
 
 use super::*;
 use crate::source::gdal_worker_process::{GdalDatasetParameters, GdalMetadataMapping};
@@ -69,16 +72,13 @@ pub(super) fn jp2_left_to_gdal(
 pub(super) const MAPPED_METADATA: &str = "mapped metadata it does not read";
 
 impl NativeRasterReader {
-    /// The value of the GDAL config option `name` for the file of `params`: the dataset's, or
-    /// else the workers'.
-    pub(super) fn option<'a>(
-        &'a self,
-        params: &'a GdalDatasetParameters,
-        name: &str,
-    ) -> Option<&'a str> {
-        let of_dataset = params.gdal_config_options.iter().flatten().rev();
-        of_dataset
-            .chain(self.followed.iter().rev())
+    /// The value of the GDAL config option `name` of the dataset of `params`, its last one.
+    pub(super) fn option<'a>(params: &'a GdalDatasetParameters, name: &str) -> Option<&'a str> {
+        params
+            .gdal_config_options
+            .iter()
+            .flatten()
+            .rev()
             .find(|(key, _)| key.eq_ignore_ascii_case(name))
             .map(|(_, value)| value.as_str())
     }
@@ -131,7 +131,7 @@ impl NativeRasterReader {
             reason,
             candidate: true,
         };
-        let mut options = self.base.clone();
+        let mut options = S3Options::default();
         for (key, value) in params.gdal_config_options.iter().flatten() {
             if !options.apply(key, value) && !harmless(key, value) {
                 // an option that may change what or how GDAL reads, e.g. extra HTTP headers
@@ -159,8 +159,7 @@ impl NativeRasterReader {
         let mut location = Location::parse(&url, options.store_options())
             .map_err(|_| left("a URL it does not read, e.g. one with a query"))?;
         // GDAL reads files next to a raster as part of it, unless it takes the directory as empty
-        let alone = self
-            .option(params, READDIR_ON_OPEN)
+        let alone = Self::option(params, READDIR_ON_OPEN)
             .is_some_and(|value| value.eq_ignore_ascii_case("EMPTY_DIR"));
         if alone {
             location = location.alone();
@@ -294,8 +293,6 @@ impl S3Options {
 pub(super) const HONOUR_NEGATIVE_SCALE_Y: &str = "GTIFF_HONOUR_NEGATIVE_SCALEY";
 /// The GDAL config option that says whether GDAL looks for files next to the one it opens.
 pub(super) const READDIR_ON_OPEN: &str = "GDAL_DISABLE_READDIR_ON_OPEN";
-/// The GDAL config options that change what this reader reads, as they do for GDAL.
-pub(super) const FOLLOWED: [&str; 2] = [HONOUR_NEGATIVE_SCALE_Y, READDIR_ON_OPEN];
 
 /// GDAL's `CPLTestBool`: everything but these is true.
 pub(super) fn cpl_test_bool(value: &str) -> bool {
