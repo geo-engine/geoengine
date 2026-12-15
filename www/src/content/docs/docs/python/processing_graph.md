@@ -78,6 +78,12 @@ bindings, i.e. values for these parameters (see `bind`). All queries of a `Proce
 bindings, including its result descriptor, use the graph with these values. Without bindings,
 the parameters keep their defaults.
 
+A `required` parameter without a binding is not reported when the `ProcessingGraph` is created
+or bound, because the result descriptor is computed with the defaults. It fails with a
+`BadRequestException` at the first query that returns data (e.g. `get_xarray`, the streams,
+the plots, `save_as_dataset`), also if the `ProcessingGraph` has no bindings at all.
+`ProcessingGraph`0 only fails with bindings: without them, it returns the stored graph.
+
 #### \_\_init\_\_
 
 ```python
@@ -127,6 +133,9 @@ The new bindings are added to the bindings of this `ProcessingGraph`; a name tha
 again gets the new value. This `ProcessingGraph` does not change.
 The result descriptor of the bound graph is queried right away, so an undeclared name or an
 invalid value fails here with a `BadRequestException`.
+A `required` parameter that stays unbound does not fail here, since the result descriptor
+uses the defaults. It fails with a `BadRequestException` at the first query that returns
+data (e.g. `get_xarray`, the streams, the plots, `save_as_dataset`) or at `definition()`.
 
 Parameters
 ----------
@@ -134,7 +143,7 @@ Parameters
 bindings : Mapping[str, int | float | str | bool], optional
 Values keyed by parameter name (without the `param.` prefix).
 **values : int | float | str | bool
-Further values as keyword arguments, e.g. `graph.bind(threshold=5)`.
+Further values as keyword arguments, e.g. `ProcessingGraph`0.
 
 Returns
 -------

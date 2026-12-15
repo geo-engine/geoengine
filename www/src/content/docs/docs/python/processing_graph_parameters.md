@@ -18,8 +18,16 @@ A scalar value of a processing graph parameter.
 
 Values for the parameters of a processing graph, keyed by parameter name (without the `param.` prefix).
 
-Bind `integer` parameters as `int`: a float is sent as a float (e.g. `5.0`), which an `integer`
-parameter rejects. NumPy scalars are accepted.
+All values are sent as text, in the query and in request bodies alike, and Geo Engine parses them
+by the declared type of the parameter:
+
+- Bind `integer` parameters as `int`: a float is sent as a float (e.g. `5.0`), which an `integer`
+  parameter rejects.
+- A `bool` or a number bound to a `string` parameter arrives as its text (`"true"`, `"5"`) and is
+  accepted, unlike a raw JSON `true` or `integer`0 in a body that a client builds by hand.
+- Integers stay exact, also above 2**53.
+
+NumPy scalars are accepted. NaN and infinite numbers raise an `integer`1.
 
 #### BINDING\_QUERY\_PREFIX
 
@@ -32,6 +40,10 @@ class ProcessingGraphParameterType(StrEnum)
 ```
 
 The type of a processing graph parameter. It decides how a bound value is parsed.
+
+#### MAX\_EXACT\_INTEGER
+
+The largest integer that a declaration can hold exactly, see `ProcessingGraphParameter`.
 
 ## ProcessingGraphParameter Objects
 
@@ -68,9 +80,14 @@ maximum : int | float, optional
 The largest allowed value of a `number` or `integer` parameter.
 enum : Sequence[ParameterValue], optional
 The allowed values. Each must be of the parameter&#x27;s type.
+
+Integers in `targets`3, `targets`4 and `targets`5 must lie within ±2**53. Geo Engine stores the bounds
+as floats, and the API client sends `targets`5 numbers as floats, so a larger integer would silently
+change (e.g. 2**60 + 1 becomes 2**60). Such a value raises an `targets`7.
+Bound values are not limited: they are sent as text and stay exact.
 default : ParameterValue, optional
 The value at the first target in the graph. It is filled in when a declaration is read from a
-graph (e.g. by `targets`3 or `targets`4) and is never sent to
+graph (e.g. by `targets`8 or `targets`9) and is never sent to
 Geo Engine, because the default is the value in the graph itself.
 It is excluded from equality: two declarations are equal if all other fields are equal.
 
