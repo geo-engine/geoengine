@@ -1,4 +1,6 @@
 use crate::api::model::processing_graphs::ProcessingGraphId;
+use crate::util::extractors::Path;
+use crate::util::server::AppState;
 use crate::{
     api::ogc::{
         util::{OgcProtocol, OgcQueryExtractor, ogc_endpoint_url},
@@ -17,7 +19,11 @@ use crate::{
     },
     util::server::{CacheControlHeader, request_timeout},
 };
-use actix_web::{FromRequest, HttpResponse, web};
+use axum::Router;
+use axum::extract::{FromRequestParts, State};
+use axum::http::{HeaderValue, header};
+use axum::response::{IntoResponse, Response};
+use axum::routing::get;
 use geoengine_datatypes::{
     primitives::{AxisAlignedRectangle, BandSelection},
     raster::GridShape2D,
@@ -34,12 +40,21 @@ use utoipa::{
     openapi::{Ref, Required},
 };
 
-pub(crate) fn init_wcs_routes<C>(cfg: &mut web::ServiceConfig)
+pub(crate) fn init_wcs_routes<C>() -> Router<AppState<C>>
 where
     C: ApplicationContext,
-    C::Session: FromRequest,
+    C::Session: FromRequestParts<AppState<C>> + Send,
 {
-    cfg.service(web::resource("/wcs/{processingGraph}").route(web::get().to(wcs_handler::<C>)));
+    Router::new().route("/wcs/{processingGraph}", get(wcs_handler::<C>))
+}
+
+/// An XML response.
+fn xml_response(body: String) -> Response {
+    (
+        [(header::CONTENT_TYPE, HeaderValue::from_static("text/xml"))],
+        body,
+    )
+        .into_response()
 }
 
 #[derive(Debug, Deserialize)]
@@ -118,12 +133,13 @@ fn wcs_url(processing_graph: ServicesProcessingGraphId) -> Result<Url> {
 )]
 
 async fn wcs_handler<C: ApplicationContext>(
-    processing_graph: web::Path<ProcessingGraphId>,
-    request: OgcQueryExtractor<WcsQueryParams>,
-    app_ctx: web::Data<C>,
+    State(state): State<AppState<C>>,
     session: C::Session,
-) -> Result<HttpResponse> {
-    let processing_graph: ServicesProcessingGraphId = processing_graph.into_inner().into();
+    Path(processing_graph): Path<ProcessingGraphId>,
+    request: OgcQueryExtractor<WcsQueryParams>,
+) -> Result<Response> {
+    let processing_graph: ServicesProcessingGraphId = processing_graph.into();
+    let app_ctx = state.app_ctx;
 
     match request.into_inner() {
         WcsQueryParams::GetCapabilities(r) => {
@@ -146,7 +162,7 @@ async fn wcs_get_capabilities<C: ApplicationContext>(
     processing_graph: ServicesProcessingGraphId,
     request: GetCapabilities,
     _session: C::Session,
-) -> Result<HttpResponse> {
+) -> Result<Response> {
     info!("{request:?}");
 
     // TODO: processing graph bounding box
@@ -209,16 +225,16 @@ async fn wcs_get_capabilities<C: ApplicationContext>(
     </wcs:Capabilities>"#
     );
 
-    Ok(HttpResponse::Ok().content_type(mime::TEXT_XML).body(mock))
+    Ok(xml_response(mock))
 }
 
 #[allow(clippy::too_many_lines)]
 async fn wcs_describe_coverage<C: ApplicationContext>(
     processing_graph: ServicesProcessingGraphId,
     request: DescribeCoverage,
-    app_ctx: web::Data<C>,
+    app_ctx: C,
     session: C::Session,
-) -> Result<HttpResponse> {
+) -> Result<Response> {
     let endpoint = processing_graph;
 
     info!("{request:?}");
@@ -342,16 +358,16 @@ async fn wcs_describe_coverage<C: ApplicationContext>(
         pixel_size_x = pixel_size_x
     );
 
-    Ok(HttpResponse::Ok().content_type(mime::TEXT_XML).body(mock))
+    Ok(xml_response(mock))
 }
 
 #[allow(clippy::too_many_lines)]
 async fn wcs_get_coverage<C: ApplicationContext>(
     processing_graph: ServicesProcessingGraphId,
     request: GetCoverage,
-    app_ctx: web::Data<C>,
+    app_ctx: C,
     session: C::Session,
-) -> Result<HttpResponse> {
+) -> Result<Response> {
     let endpoint = processing_graph;
 
     info!("{request:?}");
@@ -404,15 +420,20 @@ async fn wcs_get_coverage<C: ApplicationContext>(
     let (bytes, cache_hint, computation_id) =
         run_query(&ctx, timeout, raster_grid(ctx.clone(), query, encoding)).await?;
 
-    Ok(HttpResponse::Ok()
-        .append_header(cache_hint.cache_control_header())
-        .append_header(computation_id)
-        .content_type("image/tiff")
-        .body(bytes))
+    Ok((
+        [
+            cache_hint.cache_control(),
+            (header::CONTENT_TYPE, HeaderValue::from_static("image/tiff")),
+        ],
+        computation_id,
+        bytes,
+    )
+        .into_response())
 }
 
 #[cfg(test)]
 mod tests {
+    use crate::util::tests::{Bearer, TestRequest, read_body};
 
     use crate::contexts::PostgresContext;
     use crate::contexts::Session;
@@ -420,9 +441,7 @@ mod tests {
     use crate::users::UserAuth;
     use crate::util::tests::register_ndvi_processing_graph_helper;
     use crate::util::tests::{read_body_string, send_test_request};
-    use actix_web::http::header;
-    use actix_web::test;
-    use actix_web_httpauth::headers::authorization::Bearer;
+    use axum::http::header;
     use geoengine_datatypes::raster::{TileSize, TilingSpecification};
     use geoengine_datatypes::test_data;
     use geoengine_datatypes::util::ImageFormat;
@@ -447,7 +466,7 @@ mod tests {
             ("version", "1.1.1"),
         ];
 
-        let req = test::TestRequest::get()
+        let req = TestRequest::get()
             .uri(&format!(
                 "/wcs/{}?{}",
                 processing_graph_id,
@@ -532,7 +551,7 @@ mod tests {
             ("identifiers", &processing_graph_id.to_string()),
         ];
 
-        let req = test::TestRequest::get()
+        let req = TestRequest::get()
             .uri(&format!(
                 "/wcs/{}?{}",
                 processing_graph_id,
@@ -621,7 +640,7 @@ mod tests {
             ("nodatavalue", "0.0"),
         ];
 
-        let req = test::TestRequest::get()
+        let req = TestRequest::get()
             .uri(&format!(
                 "/wcs/{}?{}",
                 id,
@@ -634,7 +653,7 @@ mod tests {
         assert_eq!(res.status(), 200, "{:?}", res.response());
         assert_image_equals_with_format(
             test_data!("raster/geotiff_from_stream_compressed.tiff"),
-            test::read_body(res).await.as_ref(),
+            read_body(res).await.as_ref(),
             ImageFormat::Tiff,
         );
     }
@@ -663,7 +682,7 @@ mod tests {
             ("nodatavalue", "0.0"),
         ];
 
-        let req = test::TestRequest::get()
+        let req = TestRequest::get()
             .uri(&format!(
                 "/wcs/{}?{}",
                 id,

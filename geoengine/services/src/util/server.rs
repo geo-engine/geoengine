@@ -404,24 +404,39 @@ pub fn request_timeout(timeout: Option<Duration>) -> BoxFuture<'static, ()> {
 }
 
 pub trait CacheControlHeader {
+    /// The `Cache-Control` header.
+    fn cache_control(&self) -> (axum::http::HeaderName, axum::http::HeaderValue);
+
+    /// The `Cache-Control` header for actix responses.
     fn cache_control_header(&self) -> (HeaderName, HeaderValue);
 }
 
 impl CacheControlHeader for CacheHint {
-    fn cache_control_header(&self) -> (HeaderName, HeaderValue) {
-        let value = match self.expires().seconds_to_expiration() {
-            // RFC 2616:
-            // "To mark a response as "never expires," an origin server sends an Expires date approximately one year
-            // from the time the response is sent. HTTP/1.1 servers SHOULD NOT send Expires dates more than one year in the future."
-            s if s > 31_536_000 => HeaderValue::from_str("private, max-age=31536000")
+    fn cache_control(&self) -> (axum::http::HeaderName, axum::http::HeaderValue) {
+        (
+            axum::http::header::CACHE_CONTROL,
+            axum::http::HeaderValue::from_str(&cache_control_value(self))
                 .expect("should be a valid header value according to the HTTP standard"),
-            0 => HeaderValue::from_str("no-cache")
-                .expect("should be a valid header value according to the HTTP standard"),
-            s => HeaderValue::from_str(&format!("private, max-age={s}"))
-                .expect("should be a valid header value according to the HTTP standard"),
-        };
+        )
+    }
 
-        (actix_http::header::CACHE_CONTROL, value)
+    fn cache_control_header(&self) -> (HeaderName, HeaderValue) {
+        (
+            actix_http::header::CACHE_CONTROL,
+            HeaderValue::from_str(&cache_control_value(self))
+                .expect("should be a valid header value according to the HTTP standard"),
+        )
+    }
+}
+
+fn cache_control_value(cache_hint: &CacheHint) -> String {
+    match cache_hint.expires().seconds_to_expiration() {
+        // RFC 2616:
+        // "To mark a response as "never expires," an origin server sends an Expires date approximately one year
+        // from the time the response is sent. HTTP/1.1 servers SHOULD NOT send Expires dates more than one year in the future."
+        s if s > 31_536_000 => "private, max-age=31536000".to_string(),
+        0 => "no-cache".to_string(),
+        s => format!("private, max-age={s}"),
     }
 }
 

@@ -810,7 +810,6 @@ pub fn create_actix_test_app(
         .configure(handlers::projects::init_project_routes::<PostgresContext<NoTls>>)
         .configure(handlers::users::init_user_routes::<PostgresContext<NoTls>>)
         .configure(handlers::upload::init_upload_routes::<PostgresContext<NoTls>>)
-        .configure(handlers::wcs::init_wcs_routes::<PostgresContext<NoTls>>)
         .configure(handlers::wfs::init_wfs_routes::<PostgresContext<NoTls>>)
         .configure(handlers::wms::init_wms_routes::<PostgresContext<NoTls>>)
         .configure(
@@ -1192,6 +1191,7 @@ impl Bearer {
 }
 
 /// A response of the axum router, with the parts of actix' `ServiceResponse` API that the tests use.
+#[derive(Debug)]
 pub struct TestResponse(axum::response::Response);
 
 impl TestResponse {
